@@ -62,17 +62,17 @@ def render_keeper_operator_turn_snapshot_panel(keeper_view: dict[str, Any] | Non
     return f"""
       <section class="panel" id="keeper-operator-turn-snapshot">
         <h2>Keeper Operator Turn Snapshot</h2>
-        <p class="help">只读、deterministic 的 KP 第一屏摘要；内容直接来自 canonical keeper projection snapshot。</p>
+        <p class="help">KP 首屏概览：当前局面、待审草稿和下一步入口优先显示；内部版本与索引信息以弱化诊断形式保留。</p>
         <div class="summary-grid">
-          <article class="summary-card">
-            <h3>State identity</h3>
+          <details class="summary-card debug-card">
+            <summary>State identity · 诊断详情</summary>
             <ul>
               <li>session_id：<code>{escape(str(operator_snapshot.get('session_id') or '—'))}</code></li>
               <li>state_version：<span class="mono">{escape(str(operator_snapshot.get('state_version') or '—'))}</span></li>
               <li>projection_from_version：<span class="mono">{escape(str(operator_snapshot.get('projection_generated_from_version') or '—'))}</span></li>
               <li>language：<span class="mono">{escape(str(operator_snapshot.get('language') or '—'))}</span></li>
             </ul>
-          </article>
+          </details>
           <article class="summary-card">
             <h3>Current situation</h3>
             <ul>
@@ -93,8 +93,8 @@ def render_keeper_operator_turn_snapshot_panel(keeper_view: dict[str, Any] | Non
             </ul>
             {_render_operator_snapshot_values(pending_draft_ids, empty_text='当前没有 pending draft id。', limit=3)}
           </article>
-          <article class="summary-card">
-            <h3>Consequence & coverage</h3>
+          <details class="summary-card debug-card">
+            <summary>Consequence & coverage · 诊断详情</summary>
             <ul>
               <li>bucket coverage：<span class="mono">{escape(str(bool(operator_snapshot.get('has_bucket_coverage'))).lower())}</span></li>
               <li>membership coverage：<span class="mono">{escape(str(bool(operator_snapshot.get('has_membership_coverage'))).lower())}</span></li>
@@ -111,7 +111,7 @@ def render_keeper_operator_turn_snapshot_panel(keeper_view: dict[str, Any] | Non
             {_render_operator_snapshot_values(operator_snapshot.get('affected_owner_keys') or [], empty_text='当前没有 affected owner key。', limit=3)}
             <h4>Unresolved keys</h4>
             {_render_operator_snapshot_values(operator_snapshot.get('top_unresolved_consequence_keys') or [], empty_text='当前没有 top unresolved consequence key。', limit=3)}
-          </article>
+          </details>
           <article class="summary-card">
             <h3>Recent timeline</h3>
             <ul>

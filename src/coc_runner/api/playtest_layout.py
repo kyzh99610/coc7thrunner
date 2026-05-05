@@ -172,6 +172,49 @@ button:disabled {
 .feedback-code, .muted, .empty-state, .help, .meta-line, .activity-meta {
   color: var(--muted);
 }
+.debug-meta {
+  color: var(--muted);
+  font-size: 13px;
+}
+.debug-card {
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.5);
+  color: var(--muted);
+}
+.debug-card > summary {
+  cursor: pointer;
+  font-weight: 800;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.ai-provenance {
+  margin: 10px 0;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(108, 79, 61, 0.16);
+  background: rgba(108, 79, 61, 0.06);
+  color: var(--muted);
+  font-size: 13px;
+}
+.ai-provenance > summary {
+  cursor: pointer;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.ai-provenance > summary::-webkit-details-marker {
+  display: none;
+}
+.ai-provenance > summary::after {
+  content: " · 诊断详情";
+  color: var(--accent);
+  font-weight: 700;
+}
+.ai-provenance[open] > summary::after {
+  content: " · 收起诊断";
+}
+.ai-provenance ul {
+  margin-top: 8px;
+}
 .warning-box {
   margin-top: 14px;
   padding: 14px;

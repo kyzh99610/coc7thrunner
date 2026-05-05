@@ -89,3 +89,16 @@ def test_workspace_layouts_wrap_long_debug_keys_at_720p() -> None:
     assert ".surface-grid > *" in app_styles
     assert "overflow-wrap: anywhere" in playtest_styles
     assert ".summary-grid > *" in playtest_styles
+
+
+def test_workspace_layouts_deemphasize_ai_and_debug_metadata() -> None:
+    app_styles = WEB_APP_LAYOUT.read_text(encoding="utf-8")
+    playtest_styles = PLAYTEST_LAYOUT.read_text(encoding="utf-8")
+
+    assert ".review-gate-note" in app_styles
+    assert ".debug-card" in app_styles
+    assert ".ai-provenance > summary" in app_styles
+    assert "诊断详情" in app_styles
+    assert ".debug-card" in playtest_styles
+    assert ".ai-provenance > summary" in playtest_styles
+    assert "诊断详情" in playtest_styles

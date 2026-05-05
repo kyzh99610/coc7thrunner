@@ -6562,6 +6562,8 @@ def test_web_app_keeper_workspace_reuses_operator_turn_snapshot_panel(
     assert "Pending review" in html
     assert "Consequence & coverage" in html
     assert "Suggested actions" in html
+    assert "KP 首屏概览" in html
+    assert html.count('class="summary-card debug-card"') >= 2
     assert session_id in html
     assert "state_version" in html
     assert "旅店账房" in html
@@ -6710,14 +6712,20 @@ def test_web_app_keeper_workspace_shows_compact_ai_provenance_for_ai_draft(
     assert second_response.status_code == 200
     html = first_response.text
     assert "AI supervised draft" in html
+    assert '<details class="ai-provenance">' in html
+    assert '<summary>AI supervised draft' in html
+    assert "诊断详情" in html
     assert "fake" in html
     assert "keeper" in html
     assert "valid" in html
     assert "enqueued_review" in html
+    assert "context fingerprint: ctx" in html
+    assert "proposal fingerprint: proposal" in html
     assert f"ctx {ai_payload['context_fingerprint'][:8]}" in html
     assert f"proposal {ai_payload['proposal']['fingerprint'][:8]}" in html
     assert "version current" in html
     assert "requires approval" in html
+    assert "审核提示：AI 草稿不会自动改写权威历史" in html
     assert "raw_context" not in html
     assert "raw_model_output" not in html
     assert "AI_PLAYER_SECRET_MARKER" not in html

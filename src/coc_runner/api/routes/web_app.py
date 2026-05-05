@@ -8306,6 +8306,7 @@ def _render_draft_cards(
               </div>
               <p>{escape(_excerpt(draft.get('rationale_summary') or '待人工审核'))}</p>
               {ai_provenance_html}
+              <p class="helper review-gate-note">审核提示：AI 草稿不会自动改写权威历史；若 provenance 显示 version stale，请重新生成或人工编辑后再决定。</p>
               {_render_draft_generation_preview(draft, local_context=draft_local_context)}
               <form method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/assistant">
                 <button class="button-button secondary" type="submit">为这条草稿生成审阅说明</button>

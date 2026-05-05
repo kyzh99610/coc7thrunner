@@ -645,6 +645,56 @@ legend {
   border: 1px solid rgba(49, 107, 72, 0.22);
   background: rgba(237, 247, 239, 0.92);
 }
+.review-gate-note,
+.debug-meta {
+  font-size: 13px;
+}
+.review-gate-note {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px dashed rgba(133, 94, 60, 0.28);
+  background: rgba(255, 249, 243, 0.76);
+}
+.debug-card {
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.48);
+  color: var(--muted);
+}
+.debug-card > summary {
+  cursor: pointer;
+  font-weight: 800;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.ai-provenance {
+  margin: 10px 0;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(36, 90, 87, 0.14);
+  background: rgba(36, 90, 87, 0.06);
+  color: var(--muted);
+  font-size: 13px;
+}
+.ai-provenance > summary {
+  cursor: pointer;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.ai-provenance > summary::-webkit-details-marker {
+  display: none;
+}
+.ai-provenance > summary::after {
+  content: " · 诊断详情";
+  color: var(--accent-2);
+  font-weight: 700;
+}
+.ai-provenance[open] > summary::after {
+  content: " · 收起诊断";
+}
+.ai-provenance .meta-list {
+  margin-top: 8px;
+}
 .assistant-draft-source {
   position: absolute;
   left: -9999px;

@@ -81,19 +81,34 @@ def render_ai_provenance_compact(
         current_state_version=current_state_version,
     )
 
-    parts = [
+    summary_parts = [
         "AI supervised draft",
         agent_source,
         role,
         f"actor {actor_id}" if actor_id else "",
         validation_status,
         result_status,
-        f"ctx {context_fingerprint}" if context_fingerprint else "",
-        f"proposal {proposal_fingerprint}" if proposal_fingerprint else "",
         f"version {version_consistency}" if version_consistency else "",
         "requires approval" if requires_human_approval else "review metadata only",
     ]
     if authoritative_invoked:
-        parts.append("authoritative invoked")
-    compact = " · ".join(escape(part) for part in parts if part)
-    return f'<p class="meta-line ai-provenance">{compact}</p>'
+        summary_parts.append("authoritative invoked")
+    summary = " · ".join(escape(part) for part in summary_parts if part)
+
+    detail_items = [
+        f"context fingerprint: ctx {context_fingerprint}" if context_fingerprint else "",
+        f"proposal fingerprint: proposal {proposal_fingerprint}" if proposal_fingerprint else "",
+    ]
+    detail_list = "".join(
+        f"<li>{escape(item)}</li>"
+        for item in detail_items
+        if item
+    )
+    if not detail_list:
+        detail_list = "<li>no fingerprint diagnostics</li>"
+    return f"""
+      <details class="ai-provenance">
+        <summary>{summary}</summary>
+        <ul class="meta-list debug-meta">{detail_list}</ul>
+      </details>
+    """
