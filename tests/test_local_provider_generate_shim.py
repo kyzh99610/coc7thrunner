@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+import importlib.util
+import io
+import sys
+from pathlib import Path
+
+import pytest
+
+from coc_runner.application.ai_provider_contracts import AiRawModelOutput, AiTableRole
+from coc_runner.application.ai_turn_agents import AiModelOutputAdapter
+from coc_runner.application.ai_turn_context import AiTurnContext
+from coc_runner.application.ai_turn_loop_service import AiTurnMode
+from coc_runner.application.ai_turn_validation import AiProposalValidator
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SHIM_SCRIPT = ROOT / "scripts" / "local_provider_generate_shim.py"
+
+
+def _load_shim_module():
+    spec = importlib.util.spec_from_file_location("local_provider_generate_shim", SHIM_SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _context(role: AiTableRole, *, actor_id: str | None = None) -> AiTurnContext:
+    return AiTurnContext(
+        session_id="session-shim-test",
+        state_version=1,
+        role=role,
+        actor_id=actor_id,
+        role_scoped_projection_payload={},
+        keeper_operator_turn_snapshot={} if role == AiTableRole.KEEPER else None,
+        recent_visible_timeline=[],
+        pending_review_summary=None,
+        context_payload={},
+        fingerprint=f"{role.value}-ctx",
+    )
+
+
+def _assert_passes_adapter_and_validator(payload: dict, role: AiTableRole) -> None:
+    context = _context(
+        role,
+        actor_id="investigator-1" if role == AiTableRole.PLAYER else None,
+    )
+    proposal = AiModelOutputAdapter().to_turn_proposal(
+        context=context,
+        raw_output=AiRawModelOutput(
+            provider_name="local_mock",
+            role=role,
+            source_marker="local_mock",
+            raw_json=payload,
+        ),
+    )
+    validation = AiProposalValidator().validate(
+        context=context,
+        proposal=proposal,
+        mode=AiTurnMode.DRY_RUN,
+    )
+    assert validation.is_valid is True
+    assert validation.policy_decision == "allow_dry_run"
+
+
+def test_sample_mode_returns_valid_keeper_and_player_proposals() -> None:
+    shim = _load_shim_module()
+
+    keeper_payload = shim.build_sample_proposal(
+        {
+            "role": "keeper",
+            "allowed_proposal_kinds": ["keeper_supervised_turn_hint"],
+            "sanitized_context": {
+                "keeper_operator_turn_snapshot": {"safe": "diagnostic"},
+            },
+        }
+    )
+    assert keeper_payload["kind"] == "keeper_supervised_turn_hint"
+    assert keeper_payload["review_required"] is True
+    _assert_passes_adapter_and_validator(keeper_payload, AiTableRole.KEEPER)
+
+    player_payload = shim.build_sample_proposal(
+        {
+            "role": "player",
+            "actor_id": "investigator-1",
+            "allowed_proposal_kinds": ["player_supervised_intent"],
+            "sanitized_context": {
+                "keeper_operator_turn_snapshot": "AI_PLAYER_SECRET_MARKER",
+            },
+        }
+    )
+    assert player_payload["kind"] == "player_supervised_intent"
+    assert "keeper_operator_turn_snapshot" not in str(player_payload)
+    assert "AI_PLAYER_SECRET_MARKER" not in str(player_payload)
+    _assert_passes_adapter_and_validator(player_payload, AiTableRole.PLAYER)
+
+
+def test_sample_mode_logs_only_sanitized_metadata() -> None:
+    shim = _load_shim_module()
+    stream = io.StringIO()
+
+    shim.log_request_metadata(
+        {
+            "role": "player",
+            "actor_id": "investigator-1",
+            "context_fingerprint": "ctx123",
+            "allowed_proposal_kinds": ["player_supervised_intent"],
+            "sanitized_context": {
+                "raw_context": "AI_PLAYER_SECRET_MARKER",
+                "keeper_operator_turn_snapshot": {"secret": True},
+            },
+        },
+        stream=stream,
+    )
+
+    output = stream.getvalue()
+    assert "ctx123" in output
+    assert "player_supervised_intent" in output
+    assert "sanitized_context" not in output
+    assert "raw_context" not in output
+    assert "keeper_operator_turn_snapshot" not in output
+    assert "AI_PLAYER_SECRET_MARKER" not in output
+
+
+def test_shim_rejects_nonlocal_bind_and_upstream_without_opt_in() -> None:
+    shim = _load_shim_module()
+
+    with pytest.raises(shim.ShimError) as bind_error:
+        shim.validate_config(
+            shim.ShimConfig(
+                host="0.0.0.0",
+                port=11434,
+                mode="sample",
+                upstream_url=None,
+                upstream_format="raw-envelope",
+                model=None,
+                allow_upstream_network=False,
+                upstream_timeout_seconds=10.0,
+            )
+        )
+    assert bind_error.value.code == "bind_host_not_localhost"
+
+    with pytest.raises(shim.ShimError) as opt_in_error:
+        shim.validate_config(
+            shim.ShimConfig(
+                host="127.0.0.1",
+                port=11434,
+                mode="upstream",
+                upstream_url="http://127.0.0.1:11435/generate",
+                upstream_format="raw-envelope",
+                model=None,
+                allow_upstream_network=False,
+                upstream_timeout_seconds=10.0,
+            )
+        )
+    assert opt_in_error.value.code == "upstream_network_opt_in_required"
+
+    with pytest.raises(shim.ShimError) as url_error:
+        shim.validate_config(
+            shim.ShimConfig(
+                host="127.0.0.1",
+                port=11434,
+                mode="upstream",
+                upstream_url="https://api.openai.com/v1/chat/completions",
+                upstream_format="openai-chat",
+                model="cloud-model",
+                allow_upstream_network=True,
+                upstream_timeout_seconds=10.0,
+            )
+        )
+    assert url_error.value.code == "upstream_url_not_localhost"
+
+
+def test_upstream_response_extraction_accepts_common_local_shapes() -> None:
+    shim = _load_shim_module()
+    minimal = {
+        "kind": "keeper_supervised_turn_hint",
+        "summary": "Local model keeper hint.",
+        "action": {
+            "type": "ai_keeper_fake_turn_proposal",
+            "suggested_action": "inspect_keeper_coverage",
+        },
+        "rationale": "Review-gated local model output.",
+        "review_required": True,
+    }
+
+    assert shim.extract_minimal_proposal(minimal) == minimal
+    assert shim.extract_minimal_proposal({"response": f"```json\n{shim.json.dumps(minimal)}\n```"}) == minimal
+    assert (
+        shim.extract_minimal_proposal(
+            {"choices": [{"message": {"content": shim.json.dumps(minimal)}}]}
+        )
+        == minimal
+    )
+
+    with pytest.raises(shim.ShimError) as unknown_error:
+        shim.extract_minimal_proposal({**minimal, "unexpected": "AI_PLAYER_SECRET_MARKER"})
+    assert unknown_error.value.code == "upstream_unknown_proposal_field"
+
+    with pytest.raises(shim.ShimError) as review_error:
+        shim.extract_minimal_proposal({**minimal, "review_required": False})
+    assert review_error.value.code == "upstream_review_required_not_true"

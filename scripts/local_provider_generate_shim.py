@@ -1,0 +1,507 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, TextIO
+from urllib import error as urllib_error
+from urllib import request as urllib_request
+from urllib.parse import urlparse
+
+
+JsonObject = dict[str, Any]
+
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+MINIMAL_PROPOSAL_FIELDS = frozenset(
+    {"kind", "summary", "action", "rationale", "review_required"}
+)
+DEFAULT_MAX_REQUEST_BYTES = 64 * 1024
+DEFAULT_MAX_RESPONSE_BYTES = 4000
+MODEL_OUTPUT_INSTRUCTION = """Return only valid JSON matching this schema:
+{
+  "kind": "...",
+  "summary": "...",
+  "action": {...},
+  "rationale": "...",
+  "review_required": true
+}
+Do not include markdown fences, chain-of-thought, tool calls, direct execution
+requests, raw context echoes, or approval/mutation requests."""
+
+
+class ShimError(ValueError):
+    def __init__(self, *, code: str, message: str, status_code: int = 400) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status_code = status_code
+
+
+@dataclass(frozen=True)
+class ShimConfig:
+    host: str
+    port: int
+    mode: str
+    upstream_url: str | None
+    upstream_format: str
+    model: str | None
+    allow_upstream_network: bool
+    upstream_timeout_seconds: float
+    max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES
+    max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES
+
+
+class GenerateShimServer(ThreadingHTTPServer):
+    def __init__(self, server_address: tuple[str, int], config: ShimConfig) -> None:
+        super().__init__(server_address, GenerateShimRequestHandler)
+        self.config = config
+
+
+class GenerateShimRequestHandler(BaseHTTPRequestHandler):
+    server: GenerateShimServer
+
+    def do_GET(self) -> None:  # noqa: N802 - stdlib handler name
+        if self.path == "/healthz":
+            self._write_json(200, {"ok": True, "mode": self.server.config.mode})
+            return
+        self._write_json(
+            404,
+            {"error": {"code": "not_found", "message": "Only /generate is supported."}},
+        )
+
+    def do_POST(self) -> None:  # noqa: N802 - stdlib handler name
+        if urlparse(self.path).path != "/generate":
+            self._write_json(
+                404,
+                {
+                    "error": {
+                        "code": "unsupported_path",
+                        "message": "The local provider shim only exposes /generate.",
+                    }
+                },
+            )
+            return
+        try:
+            request_body = self._read_request_json()
+            log_request_metadata(request_body, stream=sys.stderr)
+            if self.server.config.mode == "sample":
+                proposal = build_sample_proposal(request_body)
+            else:
+                proposal = fetch_upstream_proposal(request_body, self.server.config)
+            self._write_json(200, proposal)
+        except ShimError as exc:
+            self._write_json(
+                exc.status_code,
+                {"error": {"code": exc.code, "message": exc.message}},
+            )
+
+    def log_message(self, format: str, *args: object) -> None:
+        # Keep stdlib request logging from printing request bodies.
+        sys.stderr.write(f"local-provider-shim http {self.command} {self.path}\n")
+
+    def _read_request_json(self) -> JsonObject:
+        length_header = self.headers.get("content-length")
+        try:
+            length = int(length_header or "0")
+        except ValueError as exc:
+            raise ShimError(
+                code="invalid_content_length",
+                message="Content-Length must be an integer.",
+            ) from exc
+        if length <= 0:
+            raise ShimError(code="empty_request", message="Request body is required.")
+        if length > self.server.config.max_request_bytes:
+            raise ShimError(
+                code="request_too_large",
+                message="Request body exceeds the shim safety limit.",
+                status_code=413,
+            )
+        raw_body = self.rfile.read(length)
+        try:
+            payload = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ShimError(
+                code="invalid_request_json",
+                message="Request body must be valid UTF-8 JSON.",
+            ) from exc
+        if not isinstance(payload, dict):
+            raise ShimError(
+                code="invalid_request_json",
+                message="Request body must be a JSON object.",
+            )
+        return payload
+
+    def _write_json(self, status_code: int, payload: JsonObject) -> None:
+        body = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("content-type", "application/json; charset=utf-8")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Dev-only localhost /generate shim for manual local-provider dry-run smoke. "
+            "It does not touch the CoC Runner DB or production HTTP routes."
+        )
+    )
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=11434)
+    parser.add_argument("--mode", choices=("sample", "upstream"), default="sample")
+    parser.add_argument(
+        "--upstream-format",
+        choices=("raw-envelope", "ollama-generate", "openai-chat"),
+        default="raw-envelope",
+    )
+    parser.add_argument("--upstream-url")
+    parser.add_argument("--model")
+    parser.add_argument("--allow-upstream-network", action="store_true")
+    parser.add_argument("--upstream-timeout-seconds", type=float, default=10.0)
+    return parser
+
+
+def validate_config(config: ShimConfig) -> None:
+    validate_bind_host(config.host)
+    if config.port <= 0 or config.port > 65535:
+        raise ShimError(code="invalid_port", message="--port must be 1..65535.")
+    if config.mode == "sample":
+        return
+    if not config.allow_upstream_network:
+        raise ShimError(
+            code="upstream_network_opt_in_required",
+            message="Upstream mode requires explicit --allow-upstream-network.",
+        )
+    if not config.upstream_url:
+        raise ShimError(
+            code="upstream_url_required",
+            message="Upstream mode requires --upstream-url.",
+        )
+    validate_local_http_url(config.upstream_url)
+    if config.upstream_format in {"ollama-generate", "openai-chat"} and not config.model:
+        raise ShimError(
+            code="upstream_model_required",
+            message="This upstream format requires --model.",
+        )
+    if config.upstream_timeout_seconds <= 0:
+        raise ShimError(
+            code="upstream_timeout_invalid",
+            message="--upstream-timeout-seconds must be greater than zero.",
+        )
+
+
+def validate_bind_host(host: str) -> None:
+    normalized = (host or "").strip().lower()
+    if normalized not in LOCAL_HOSTS:
+        raise ShimError(
+            code="bind_host_not_localhost",
+            message="The shim may only bind to localhost, 127.0.0.1, or ::1.",
+        )
+
+
+def validate_local_http_url(url: str) -> None:
+    parsed = urlparse((url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "http" or host not in LOCAL_HOSTS:
+        raise ShimError(
+            code="upstream_url_not_localhost",
+            message="Upstream URL must be an explicit localhost HTTP URL.",
+        )
+
+
+def build_sample_proposal(request_body: JsonObject) -> JsonObject:
+    role = str(request_body.get("role") or "").strip().lower()
+    allowed_kinds = request_body.get("allowed_proposal_kinds")
+    allowed = {
+        str(kind).strip()
+        for kind in allowed_kinds
+        if str(kind).strip()
+    } if isinstance(allowed_kinds, list) else set()
+
+    if role == "keeper":
+        kind = "keeper_supervised_turn_hint"
+        if allowed and kind not in allowed:
+            raise ShimError(
+                code="sample_kind_not_allowed",
+                message="Request does not allow the keeper sample proposal kind.",
+            )
+        return {
+            "kind": kind,
+            "summary": "建议 KP 先审查当前局面、待审草稿与 coverage 诊断。",
+            "action": {
+                "type": "ai_keeper_fake_turn_proposal",
+                "suggested_action": "inspect_keeper_coverage",
+            },
+            "rationale": "sample shim 只返回 review-gated 草稿建议；不会执行、审批或改写状态。",
+            "review_required": True,
+        }
+    if role == "player":
+        kind = "player_supervised_intent"
+        if allowed and kind not in allowed:
+            raise ShimError(
+                code="sample_kind_not_allowed",
+                message="Request does not allow the player sample proposal kind.",
+            )
+        return {
+            "kind": kind,
+            "summary": "调查员想观察当前场景中的可见线索。",
+            "action": {
+                "type": "ai_player_fake_intent",
+                "intent": "observe_current_scene",
+            },
+            "rationale": "sample shim 只基于 player-visible intent；不会访问 KP-only 内容。",
+            "review_required": True,
+        }
+    raise ShimError(
+        code="unsupported_role",
+        message="Sample shim only supports role=keeper or role=player.",
+    )
+
+
+def fetch_upstream_proposal(request_body: JsonObject, config: ShimConfig) -> JsonObject:
+    if config.upstream_url is None:
+        raise ShimError(code="upstream_url_required", message="Upstream URL is required.")
+    upstream_request = urllib_request.Request(
+        config.upstream_url,
+        data=json.dumps(
+            build_upstream_payload(request_body, config),
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8"),
+        headers={"content-type": "application/json", "accept": "application/json"},
+        method="POST",
+    )
+    try:
+        opened = urllib_request.urlopen(
+            upstream_request,
+            timeout=config.upstream_timeout_seconds,
+        )
+        with opened as response:
+            raw_body = response.read(config.max_response_bytes + 1)
+    except urllib_error.HTTPError as exc:
+        raise ShimError(
+            code="upstream_non_2xx",
+            message="Upstream local model endpoint returned a non-2xx response.",
+            status_code=502,
+        ) from exc
+    except TimeoutError as exc:
+        raise ShimError(
+            code="upstream_timeout",
+            message="Upstream local model endpoint timed out.",
+            status_code=504,
+        ) from exc
+    except OSError as exc:
+        raise ShimError(
+            code="upstream_transport_error",
+            message="Could not reach upstream local model endpoint.",
+            status_code=502,
+        ) from exc
+    if len(raw_body) > config.max_response_bytes:
+        raise ShimError(
+            code="upstream_response_too_large",
+            message="Upstream response exceeds the shim safety limit.",
+            status_code=502,
+        )
+    try:
+        upstream_payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ShimError(
+            code="upstream_invalid_json",
+            message="Upstream response must be valid UTF-8 JSON.",
+            status_code=502,
+        ) from exc
+    return extract_minimal_proposal(upstream_payload)
+
+
+def build_upstream_payload(request_body: JsonObject, config: ShimConfig) -> JsonObject:
+    if config.upstream_format == "raw-envelope":
+        return {
+            "instruction": MODEL_OUTPUT_INSTRUCTION,
+            "request": request_body,
+        }
+    prompt = build_model_prompt(request_body)
+    if config.upstream_format == "ollama-generate":
+        return {"model": config.model, "prompt": prompt, "stream": False}
+    return {
+        "model": config.model,
+        "messages": [
+            {"role": "system", "content": MODEL_OUTPUT_INSTRUCTION},
+            {"role": "user", "content": prompt},
+        ],
+        "stream": False,
+    }
+
+
+def build_model_prompt(request_body: JsonObject) -> str:
+    safe_body = {
+        "role": request_body.get("role"),
+        "actor_id": request_body.get("actor_id"),
+        "state_version": request_body.get("state_version"),
+        "context_fingerprint": request_body.get("context_fingerprint"),
+        "allowed_proposal_kinds": request_body.get("allowed_proposal_kinds"),
+        "sanitized_context": request_body.get("sanitized_context"),
+        "safety_rules": request_body.get("safety_rules"),
+    }
+    return (
+        f"{MODEL_OUTPUT_INSTRUCTION}\n\n"
+        "Use this sanitized local provider request. Return only the proposal JSON:\n"
+        f"{json.dumps(safe_body, ensure_ascii=False, sort_keys=True)}"
+    )
+
+
+def extract_minimal_proposal(upstream_payload: Any) -> JsonObject:
+    if isinstance(upstream_payload, dict) and _looks_like_minimal_proposal(upstream_payload):
+        return validate_minimal_proposal(upstream_payload)
+    text_candidates: list[str] = []
+    if isinstance(upstream_payload, dict):
+        if isinstance(upstream_payload.get("response"), str):
+            text_candidates.append(upstream_payload["response"])
+        if isinstance(upstream_payload.get("content"), str):
+            text_candidates.append(upstream_payload["content"])
+        message = upstream_payload.get("message")
+        if isinstance(message, dict) and isinstance(message.get("content"), str):
+            text_candidates.append(message["content"])
+        choices = upstream_payload.get("choices")
+        if isinstance(choices, list):
+            for choice in choices[:1]:
+                if not isinstance(choice, dict):
+                    continue
+                choice_message = choice.get("message")
+                if isinstance(choice_message, dict) and isinstance(
+                    choice_message.get("content"), str
+                ):
+                    text_candidates.append(choice_message["content"])
+                elif isinstance(choice.get("text"), str):
+                    text_candidates.append(choice["text"])
+    for text in text_candidates:
+        try:
+            decoded = json.loads(strip_markdown_fence(text))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(decoded, dict):
+            return validate_minimal_proposal(decoded)
+    raise ShimError(
+        code="upstream_missing_minimal_proposal",
+        message="Upstream response did not contain a valid minimal proposal JSON object.",
+        status_code=502,
+    )
+
+
+def validate_minimal_proposal(payload: JsonObject) -> JsonObject:
+    unknown_fields = sorted(set(payload) - MINIMAL_PROPOSAL_FIELDS)
+    if unknown_fields:
+        raise ShimError(
+            code="upstream_unknown_proposal_field",
+            message="Minimal proposal contains unsupported top-level fields.",
+            status_code=502,
+        )
+    missing = sorted(MINIMAL_PROPOSAL_FIELDS - set(payload))
+    if missing:
+        raise ShimError(
+            code="upstream_missing_proposal_field",
+            message="Minimal proposal is missing required fields.",
+            status_code=502,
+        )
+    if not isinstance(payload["kind"], str) or not payload["kind"].strip():
+        raise ShimError(code="upstream_invalid_kind", message="Proposal kind is invalid.", status_code=502)
+    if not isinstance(payload["summary"], str) or not payload["summary"].strip():
+        raise ShimError(code="upstream_invalid_summary", message="Proposal summary is invalid.", status_code=502)
+    if not isinstance(payload["action"], dict):
+        raise ShimError(code="upstream_invalid_action", message="Proposal action must be an object.", status_code=502)
+    if not isinstance(payload["rationale"], str) or not payload["rationale"].strip():
+        raise ShimError(code="upstream_invalid_rationale", message="Proposal rationale is invalid.", status_code=502)
+    if payload["review_required"] is not True:
+        raise ShimError(
+            code="upstream_review_required_not_true",
+            message="Proposal review_required must be true.",
+            status_code=502,
+        )
+    return {
+        "kind": payload["kind"],
+        "summary": payload["summary"],
+        "action": dict(payload["action"]),
+        "rationale": payload["rationale"],
+        "review_required": True,
+    }
+
+
+def strip_markdown_fence(text: str) -> str:
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+    lines = stripped.splitlines()
+    if len(lines) >= 3 and lines[0].startswith("```") and lines[-1].strip() == "```":
+        return "\n".join(lines[1:-1]).strip()
+    return stripped
+
+
+def _looks_like_minimal_proposal(payload: JsonObject) -> bool:
+    return bool(MINIMAL_PROPOSAL_FIELDS & set(payload))
+
+
+def log_request_metadata(request_body: JsonObject, *, stream: TextIO) -> None:
+    metadata = {
+        "role": request_body.get("role"),
+        "actor_id": request_body.get("actor_id"),
+        "context_fingerprint": request_body.get("context_fingerprint"),
+        "allowed_proposal_kinds": request_body.get("allowed_proposal_kinds"),
+    }
+    stream.write(f"local-provider-shim request {json.dumps(metadata, sort_keys=True)}\n")
+    stream.flush()
+
+
+def config_from_args(args: argparse.Namespace) -> ShimConfig:
+    return ShimConfig(
+        host=args.host,
+        port=args.port,
+        mode=args.mode,
+        upstream_url=args.upstream_url,
+        upstream_format=args.upstream_format,
+        model=args.model,
+        allow_upstream_network=args.allow_upstream_network,
+        upstream_timeout_seconds=args.upstream_timeout_seconds,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    config = config_from_args(args)
+    try:
+        validate_config(config)
+    except ShimError as exc:
+        print(
+            json.dumps(
+                {"ok": False, "code": exc.code, "message": exc.message},
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+            file=sys.stderr,
+        )
+        return 2
+    server = GenerateShimServer((config.host, config.port), config)
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "mode": config.mode,
+                "url": f"http://{config.host}:{config.port}/generate",
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        ),
+        flush=True,
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
