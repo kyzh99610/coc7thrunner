@@ -238,6 +238,10 @@ def test_upstream_payload_is_compact_bounded_and_does_not_echo_context() -> None
     assert payload["options"]["num_predict"] <= 256
     prompt = payload["prompt"]
     assert "player_supervised_intent" in prompt
+    assert "Chinese-first" in prompt
+    assert "human-review-friendly" in prompt
+    assert "Do not request direct execution" in prompt
+    assert "safe review/checking step" in prompt
     assert "context_shape" in prompt
     assert "keeper_operator_turn_snapshot" not in prompt
     assert "private_notes" not in prompt

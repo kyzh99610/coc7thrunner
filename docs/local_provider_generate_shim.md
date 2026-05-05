@@ -126,6 +126,9 @@ from role, actor, state version, context fingerprint, allowed proposal kinds, an
 context shape metadata. It intentionally does not paste raw context values into
 the model prompt. Ollama requests also disable streaming/thinking and bound the
 response length to keep the manual CLI dry-run within its localhost timeout.
+Because raw scene facts are intentionally withheld, upstream mode should produce
+short Chinese-first review/checking proposals rather than scene-specific
+narration.
 
 For a custom local endpoint that already accepts a sanitized request:
 

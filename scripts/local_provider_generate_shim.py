@@ -360,11 +360,14 @@ def build_model_prompt(request_body: JsonObject) -> str:
     }
     return (
         "You are helping with a CoC Runner manual localhost dry-run smoke.\n"
+        "Use Chinese-first, human-review-friendly wording.\n"
         "Return ONLY one compact JSON object. No markdown, no explanation, "
         "no chain-of-thought, no tool calls.\n"
         "Do not request direct execution, approval, mutation, enqueue, table-loop, "
         "or resume. review_required must be true.\n"
-        "Use only the role and allowed kind metadata below. Do not echo context.\n"
+        "Use only the role and allowed kind metadata below. Do not echo context. "
+        "If no scene facts are provided, be honest and frame the output as a "
+        "safe review/checking step rather than claiming scene-specific knowledge.\n"
         f"Request metadata: {json.dumps(safe_metadata, ensure_ascii=False, sort_keys=True)}\n"
         "Return JSON in exactly this shape, changing only summary/rationale if needed:\n"
         f"{json.dumps(proposal, ensure_ascii=False, sort_keys=True)}"
@@ -375,22 +378,22 @@ def build_prompt_proposal_skeleton(role: str) -> JsonObject:
     if role == "player":
         return {
             "kind": "player_supervised_intent",
-            "summary": "调查员想观察当前场景中的可见线索。",
+            "summary": "调查员提出低风险观察意图，等待 KP 根据可见信息反馈。",
             "action": {
                 "type": "ai_player_fake_intent",
                 "intent": "observe_current_scene",
             },
-            "rationale": "Manual local dry-run only; this remains a review-gated draft.",
+            "rationale": "该 dry-run 不假定隐藏真相，只表达可审核的玩家意图，仍需人类 KP 裁定。",
             "review_required": True,
         }
     return {
         "kind": "keeper_supervised_turn_hint",
-        "summary": "建议 KP 审查当前局面和待审草稿。",
+        "summary": "建议 KP 先核对局面摘要、待审草稿和玩家可见边界，再决定下一步。",
         "action": {
             "type": "ai_keeper_fake_turn_proposal",
             "suggested_action": "inspect_keeper_coverage",
         },
-        "rationale": "Manual local dry-run only; this remains a review-gated draft.",
+        "rationale": "该 dry-run 只提醒人类 KP 做审核检查，不推进剧情、审批草稿或改写状态。",
         "review_required": True,
     }
 
