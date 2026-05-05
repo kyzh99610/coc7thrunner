@@ -19,6 +19,7 @@ MINIMAL_PROPOSAL_FIELDS = frozenset(
 )
 DEFAULT_MAX_REQUEST_BYTES = 64 * 1024
 DEFAULT_MAX_RESPONSE_BYTES = 4000
+DEFAULT_UPSTREAM_NUM_PREDICT = 192
 MODEL_OUTPUT_INSTRUCTION = """Return only valid JSON matching this schema:
 {
   "kind": "...",
@@ -324,7 +325,16 @@ def build_upstream_payload(request_body: JsonObject, config: ShimConfig) -> Json
         }
     prompt = build_model_prompt(request_body)
     if config.upstream_format == "ollama-generate":
-        return {"model": config.model, "prompt": prompt, "stream": False}
+        return {
+            "model": config.model,
+            "prompt": prompt,
+            "stream": False,
+            "think": False,
+            "options": {
+                "temperature": 0,
+                "num_predict": DEFAULT_UPSTREAM_NUM_PREDICT,
+            },
+        }
     return {
         "model": config.model,
         "messages": [
@@ -332,24 +342,66 @@ def build_upstream_payload(request_body: JsonObject, config: ShimConfig) -> Json
             {"role": "user", "content": prompt},
         ],
         "stream": False,
+        "temperature": 0,
+        "max_tokens": DEFAULT_UPSTREAM_NUM_PREDICT,
     }
 
 
 def build_model_prompt(request_body: JsonObject) -> str:
-    safe_body = {
+    role = str(request_body.get("role") or "").strip().lower()
+    proposal = build_prompt_proposal_skeleton(role)
+    safe_metadata = {
         "role": request_body.get("role"),
         "actor_id": request_body.get("actor_id"),
         "state_version": request_body.get("state_version"),
         "context_fingerprint": request_body.get("context_fingerprint"),
         "allowed_proposal_kinds": request_body.get("allowed_proposal_kinds"),
-        "sanitized_context": request_body.get("sanitized_context"),
-        "safety_rules": request_body.get("safety_rules"),
+        "context_shape": summarize_context_shape(request_body.get("sanitized_context")),
     }
     return (
-        f"{MODEL_OUTPUT_INSTRUCTION}\n\n"
-        "Use this sanitized local provider request. Return only the proposal JSON:\n"
-        f"{json.dumps(safe_body, ensure_ascii=False, sort_keys=True)}"
+        "You are helping with a CoC Runner manual localhost dry-run smoke.\n"
+        "Return ONLY one compact JSON object. No markdown, no explanation, "
+        "no chain-of-thought, no tool calls.\n"
+        "Do not request direct execution, approval, mutation, enqueue, table-loop, "
+        "or resume. review_required must be true.\n"
+        "Use only the role and allowed kind metadata below. Do not echo context.\n"
+        f"Request metadata: {json.dumps(safe_metadata, ensure_ascii=False, sort_keys=True)}\n"
+        "Return JSON in exactly this shape, changing only summary/rationale if needed:\n"
+        f"{json.dumps(proposal, ensure_ascii=False, sort_keys=True)}"
     )
+
+
+def build_prompt_proposal_skeleton(role: str) -> JsonObject:
+    if role == "player":
+        return {
+            "kind": "player_supervised_intent",
+            "summary": "调查员想观察当前场景中的可见线索。",
+            "action": {
+                "type": "ai_player_fake_intent",
+                "intent": "observe_current_scene",
+            },
+            "rationale": "Manual local dry-run only; this remains a review-gated draft.",
+            "review_required": True,
+        }
+    return {
+        "kind": "keeper_supervised_turn_hint",
+        "summary": "建议 KP 审查当前局面和待审草稿。",
+        "action": {
+            "type": "ai_keeper_fake_turn_proposal",
+            "suggested_action": "inspect_keeper_coverage",
+        },
+        "rationale": "Manual local dry-run only; this remains a review-gated draft.",
+        "review_required": True,
+    }
+
+
+def summarize_context_shape(sanitized_context: Any) -> JsonObject:
+    if not isinstance(sanitized_context, dict):
+        return {"type": type(sanitized_context).__name__}
+    return {
+        "type": "object",
+        "top_level_key_count": len(sanitized_context),
+    }
 
 
 def extract_minimal_proposal(upstream_payload: Any) -> JsonObject:
@@ -378,7 +430,7 @@ def extract_minimal_proposal(upstream_payload: Any) -> JsonObject:
                     text_candidates.append(choice["text"])
     for text in text_candidates:
         try:
-            decoded = json.loads(strip_markdown_fence(text))
+            decoded = json.loads(extract_json_object_text(strip_markdown_fence(text)))
         except json.JSONDecodeError:
             continue
         if isinstance(decoded, dict):
@@ -435,6 +487,34 @@ def strip_markdown_fence(text: str) -> str:
     lines = stripped.splitlines()
     if len(lines) >= 3 and lines[0].startswith("```") and lines[-1].strip() == "```":
         return "\n".join(lines[1:-1]).strip()
+    return stripped
+
+
+def extract_json_object_text(text: str) -> str:
+    stripped = text.strip()
+    start = stripped.find("{")
+    if start < 0:
+        return stripped
+    depth = 0
+    in_string = False
+    escaped = False
+    for offset, char in enumerate(stripped[start:], start=start):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return stripped[start : offset + 1]
     return stripped
 
 

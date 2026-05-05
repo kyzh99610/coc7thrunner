@@ -189,6 +189,7 @@ def test_upstream_response_extraction_accepts_common_local_shapes() -> None:
 
     assert shim.extract_minimal_proposal(minimal) == minimal
     assert shim.extract_minimal_proposal({"response": f"```json\n{shim.json.dumps(minimal)}\n```"}) == minimal
+    assert shim.extract_minimal_proposal({"response": f"Result:\n{shim.json.dumps(minimal)}\n"}) == minimal
     assert (
         shim.extract_minimal_proposal(
             {"choices": [{"message": {"content": shim.json.dumps(minimal)}}]}
@@ -203,3 +204,57 @@ def test_upstream_response_extraction_accepts_common_local_shapes() -> None:
     with pytest.raises(shim.ShimError) as review_error:
         shim.extract_minimal_proposal({**minimal, "review_required": False})
     assert review_error.value.code == "upstream_review_required_not_true"
+
+
+def test_upstream_payload_is_compact_bounded_and_does_not_echo_context() -> None:
+    shim = _load_shim_module()
+    request_body = {
+        "role": "player",
+        "actor_id": "investigator-1",
+        "state_version": 7,
+        "context_fingerprint": "ctx-test",
+        "allowed_proposal_kinds": ["player_supervised_intent"],
+        "sanitized_context": {
+            "keeper_operator_turn_snapshot": "AI_PLAYER_SECRET_MARKER",
+            "private_notes": "never echo this",
+        },
+    }
+    config = shim.ShimConfig(
+        host="127.0.0.1",
+        port=11500,
+        mode="upstream",
+        upstream_url="http://127.0.0.1:11434/api/generate",
+        upstream_format="ollama-generate",
+        model="local-test-model",
+        allow_upstream_network=True,
+        upstream_timeout_seconds=10.0,
+    )
+
+    payload = shim.build_upstream_payload(request_body, config)
+
+    assert payload["stream"] is False
+    assert payload["think"] is False
+    assert payload["options"]["temperature"] == 0
+    assert payload["options"]["num_predict"] <= 256
+    prompt = payload["prompt"]
+    assert "player_supervised_intent" in prompt
+    assert "context_shape" in prompt
+    assert "keeper_operator_turn_snapshot" not in prompt
+    assert "private_notes" not in prompt
+    assert "AI_PLAYER_SECRET_MARKER" not in prompt
+    assert "never echo this" not in prompt
+
+    chat_config = shim.ShimConfig(
+        host="127.0.0.1",
+        port=11500,
+        mode="upstream",
+        upstream_url="http://127.0.0.1:8080/v1/chat/completions",
+        upstream_format="openai-chat",
+        model="local-test-model",
+        allow_upstream_network=True,
+        upstream_timeout_seconds=10.0,
+    )
+    chat_payload = shim.build_upstream_payload(request_body, chat_config)
+    assert chat_payload["stream"] is False
+    assert chat_payload["temperature"] == 0
+    assert chat_payload["max_tokens"] <= 256

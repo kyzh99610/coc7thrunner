@@ -121,6 +121,12 @@ Use upstream mode only for localhost model servers. The shim sends the sanitized
 request to a local model endpoint and extracts a minimal proposal JSON from the
 response.
 
+For `ollama-generate` and `openai-chat`, the shim sends a compact prompt built
+from role, actor, state version, context fingerprint, allowed proposal kinds, and
+context shape metadata. It intentionally does not paste raw context values into
+the model prompt. Ollama requests also disable streaming/thinking and bound the
+response length to keep the manual CLI dry-run within its localhost timeout.
+
 For a custom local endpoint that already accepts a sanitized request:
 
 ```powershell
@@ -162,6 +168,7 @@ For an OpenAI-compatible local chat endpoint such as llama.cpp server:
 Then point the manual smoke CLI at the shim port:
 
 ```powershell
+$env:PYTHONIOENCODING = "utf-8"
 .\.venv\Scripts\python.exe -m coc_runner.cli.local_provider_smoke `
   --session-id <session-id> `
   --role keeper `
@@ -174,6 +181,8 @@ Then point the manual smoke CLI at the shim port:
 ## Troubleshooting
 
 - Connection refused or timeout: start the shim, confirm the port, then retry.
+- Windows `UnicodeEncodeError` while printing CLI JSON: set
+  `$env:PYTHONIOENCODING = "utf-8"` before running the manual smoke command.
 - `upstream_network_opt_in_required`: add `--allow-upstream-network`.
 - `upstream_url_not_localhost`: use only `http://localhost`, `http://127.0.0.1`,
   or `http://[::1]`.
