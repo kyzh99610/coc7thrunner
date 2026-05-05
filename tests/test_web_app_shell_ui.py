@@ -4,6 +4,7 @@ import ast
 import json
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import quote
 
 import coc_runner.api.routes.web_app as web_app_route
@@ -11,10 +12,15 @@ import coc_runner.application.local_llm_service as local_llm_service_module
 import coc_runner.application.session_service as session_service_module
 import pytest
 from fastapi.testclient import TestClient
+from coc_runner.api.keeper_operator_snapshot_panel import (
+    render_keeper_operator_turn_snapshot_panel,
+)
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.local_llm_service import (
+    LlamaCppLocalLLMProvider,
     LocalLLMAssistantPayload,
     LocalLLMAssistantResult,
+    LocalLLMRuntimeReadiness,
     LocalLLMService,
     OllamaLocalLLMProvider,
 )
@@ -28,6 +34,7 @@ from tests.helpers import make_participant
 from tests.test_investigator_playtest_ui import _start_investigator_ui_session
 from tests.test_keeper_dashboard_ui import (
     _advance_keeper_dashboard_session,
+    _enqueue_fake_keeper_ai_review,
     _start_keeper_dashboard_session,
 )
 from tests.test_session_import import KEEPER_ID, _get_snapshot
@@ -119,6 +126,9 @@ class _FakeLocalLLMService:
     def __init__(self) -> None:
         self.requests = []
         self.enabled = True
+        self.provider_kind = "ollama"
+        self.provider_name = "ollama_local"
+        self.model = "stub-model"
 
     def generate_assistant(self, request):
         self.requests.append(request)
@@ -248,11 +258,27 @@ class _FakeLocalLLMService:
             ),
         )
 
+    def probe_runtime_readiness(self) -> LocalLLMRuntimeReadiness:
+        return LocalLLMRuntimeReadiness(
+            status="ready",
+            enabled=True,
+            provider_kind=self.provider_kind,
+            provider_name=self.provider_name,
+            model=self.model,
+            provider_configured=True,
+            endpoint_reachable=True,
+            model_available=True,
+            live_playthrough_allowed=True,
+        )
+
 
 class _SequencedOneShotLocalLLMService:
     def __init__(self, *, focus_by_turn: dict[int, str] | None = None) -> None:
         self.requests = []
         self.enabled = True
+        self.provider_kind = "ollama"
+        self.provider_name = "ollama_local"
+        self.model = "stub-model"
         self._workspace_counts: dict[str, int] = {}
         self._focus_by_turn = focus_by_turn or {
             1: "204 房登记",
@@ -340,6 +366,19 @@ class _SequencedOneShotLocalLLMService:
             )
         raise AssertionError(f"unexpected workspace key: {request.workspace_key}")
 
+    def probe_runtime_readiness(self) -> LocalLLMRuntimeReadiness:
+        return LocalLLMRuntimeReadiness(
+            status="ready",
+            enabled=True,
+            provider_kind=self.provider_kind,
+            provider_name=self.provider_name,
+            model=self.model,
+            provider_configured=True,
+            endpoint_reachable=True,
+            model_available=True,
+            live_playthrough_allowed=True,
+        )
+
 
 class _SecretBreachOneShotLocalLLMService(_SequencedOneShotLocalLLMService):
     def generate_assistant(self, request):
@@ -389,6 +428,56 @@ def _advance_midnight_archive_session(client: TestClient, session_id: str) -> No
         },
     )
     assert response.status_code == 202
+
+
+def test_experimental_midnight_archive_live_beta_start_state_seed_helper_advances_run_local_workspace_without_mutating_inputs(
+    client: TestClient,
+) -> None:
+    session_id = _start_midnight_archive_dashboard_session(client)
+    service = client.app.state.session_service
+    session, keeper_view, _, _ = service.get_keeper_workspace(session_id)
+    investigator_view = service.get_session_view(
+        session_id,
+        viewer_id="investigator-1",
+        viewer_role=session_service_module.ViewerRole.INVESTIGATOR,
+    ).model_dump(mode="json")
+    snapshot = session.model_dump(mode="json")
+    before_snapshot = json.loads(json.dumps(snapshot, ensure_ascii=False))
+    before_investigator_view = json.loads(
+        json.dumps(investigator_view, ensure_ascii=False)
+    )
+
+    seeded_snapshot, seeded_keeper_view, seeded_investigator_view, applied = (
+        web_app_route._apply_experimental_midnight_archive_live_beta_start_state_seed(
+            snapshot=snapshot,
+            keeper_view=keeper_view,
+            investigator_view=investigator_view,
+            selected_investigator_id="investigator-1",
+        )
+    )
+
+    assert applied is True
+    assert snapshot == before_snapshot
+    assert investigator_view == before_investigator_view
+    assert seeded_snapshot["current_scene"]["scene_id"] == "scene.archive_basement_stairs"
+    assert seeded_snapshot["progress_state"]["current_beat"] == "beat.archive_inspect_stairs"
+    assert (
+        "确认是否有人在档案馆关闭后进入地下区域"
+        in seeded_snapshot["progress_state"]["completed_objectives"]
+    )
+    assert seeded_keeper_view.current_scene.scene_id == "scene.archive_basement_stairs"
+    assert seeded_keeper_view.visible_events[-1].is_authoritative is False
+    assert (
+        seeded_keeper_view.visible_events[-1].structured_payload["seed_kind"]
+        == "catalog_review_basement_entry"
+    )
+    assert seeded_investigator_view["current_scene"]["scene_id"] == "scene.archive_basement_stairs"
+    assert seeded_investigator_view["visible_events"][-1]["is_authoritative"] is False
+    assert seeded_investigator_view["scenario"]["clues"][0]["clue_id"] == "clue.burned_memo"
+    assert all(
+        clue["clue_id"] != "clue.burn_mark"
+        for clue in seeded_investigator_view["scenario"]["clues"]
+    )
 
 
 def _make_experimental_result(
@@ -591,7 +680,7 @@ def test_web_app_setup_demo_boot_prefills_demo_ready_defaults(
 
     assert response.status_code == 200
     html = response.text
-    assert "创建 Demo Session 并进入 Bounded Autopilot Demo" in html
+    assert "创建 Demo Session 并进入 Bounded Supervised Draft Demo" in html
     assert "Launcher Demo Boot" in html
     assert 'name="demo_boot" value="1"' in html
     assert 'name="launch_target" value="experimental_ai_demo"' in html
@@ -600,7 +689,7 @@ def test_web_app_setup_demo_boot_prefills_demo_ready_defaults(
     assert 'value="内部演示KP"' in html
     assert 'name="investigator_1_name"' in html
     assert 'value="演示调查员"' in html
-    assert "创建 Demo Session 并运行 Bounded Autopilot" in html
+    assert "创建 Demo Session 并运行 Bounded Supervised Draft Run" in html
     assert 'name="last_run_status"' not in html
     assert 'name="last_run_reason"' not in html
     assert 'name="last_run_provider"' not in html
@@ -626,6 +715,303 @@ def test_web_app_setup_demo_boot_preserves_last_run_recall_hidden_inputs(
     assert 'name="last_run_reason" value="turn_limit_reached"' in html
     assert 'name="last_run_provider" value="ollama_local"' in html
     assert 'name="last_run_model" value="qwen3:14b"' in html
+
+
+def test_web_app_setup_live_beta_demo_boot_prefills_live_beta_defaults(
+    client: TestClient,
+) -> None:
+    response = client.get("/app/setup?demo_boot=1&live_beta=1")
+
+    assert response.status_code == 200
+    html = response.text
+    assert "创建 Demo Session 并运行 Supervised Review Playthrough Preview" in html
+    assert "Supervised Review Playthrough Preview" in html
+    assert 'name="demo_boot" value="1"' in html
+    assert 'name="live_beta" value="1"' in html
+    assert 'name="launch_target" value="experimental_ai_demo"' in html
+    assert 'name="autorun_live_playthrough" value="1"' in html
+    assert 'name="autorun_one_shot"' not in html
+    assert "直到形成 terminal demo arc 或停在 beta batch cap；不会写入 authoritative state。" in html
+
+
+def test_web_app_setup_live_beta_demo_boot_allows_midnight_archive_targeting_override(
+    client: TestClient,
+) -> None:
+    response = client.get(
+        "/app/setup?demo_boot=1&live_beta=1&scenario_template=midnight_archive"
+    )
+
+    assert response.status_code == 200
+    html = response.text
+    assert "当前选择" in html
+    assert '<span class="tag">midnight_archive</span>' in html
+    assert "<strong>雨夜档案馆</strong>" in html
+    assert 'name="live_beta" value="1"' in html
+    assert "private_notes" not in html
+    assert "secret_state_refs" not in html
+    assert "keeper_workflow" not in html
+
+
+def test_web_app_experimental_ai_demo_react_shell_page_serves_internal_renderer_scaffold(
+    client: TestClient,
+) -> None:
+    response = client.get(
+        "/app/experimental-ai-demo/react-shell?demo_boot=1&fresh=1&live_beta=1"
+    )
+
+    assert response.status_code == 200
+    html = response.text
+    assert 'id="experimental-react-shell-root"' in html
+    assert '/app/experimental-ai-demo/react-shell-assets/react.js' in html
+    assert '/app/experimental-ai-demo/react-shell-assets/react-dom.js' in html
+    assert '/app/experimental-ai-demo/react-shell-assets/app.js' in html
+    assert '"bootstrap_url": "/app/experimental-ai-demo/react-shell/bootstrap"' in html
+    assert '"demo_boot": true' in html
+    assert '"fresh": true' in html
+    assert '"live_beta": true' in html
+    assert "private_notes" not in html
+    assert "secret_state_refs" not in html
+    assert "keeper_workflow" not in html
+
+
+def test_web_app_experimental_ai_demo_react_shell_page_embeds_midnight_archive_targeting(
+    client: TestClient,
+) -> None:
+    response = client.get(
+        "/app/experimental-ai-demo/react-shell?demo_boot=1&fresh=1&live_beta=1&scenario_template=midnight_archive"
+    )
+
+    assert response.status_code == 200
+    html = response.text
+    assert '"scenario_template": "midnight_archive"' in html
+    assert "private_notes" not in html
+    assert "secret_state_refs" not in html
+    assert "keeper_workflow" not in html
+
+
+def test_web_app_experimental_ai_demo_react_shell_asset_serves_local_renderer_app(
+    client: TestClient,
+) -> None:
+    response = client.get("/app/experimental-ai-demo/react-shell-assets/app.js")
+
+    assert response.status_code == 200
+    assert "application/javascript" in response.headers["content-type"]
+    body = response.text
+    assert "Electron React Renderer Shell" in body
+    assert "KP 第一屏工作台 Beta" in body
+    assert "第一屏先聚合当前 preset、runtime、最近 checkpoint 与下一步主操作" in body
+    assert "React Control Surface" not in body
+    assert "Runtime / Local Backend Bridge" in body
+    assert "Runtime / Ollama Bridge" not in body
+    assert "这是 internal supervised review shell" in body
+    assert "不能绕过人工 review gate" in body
+    for misleading_copy in (
+        "Live Autonomous",
+        "live autonomous",
+        "live beta",
+        "Autopilot Request Token",
+        "Autoplay Observer",
+        "bounded autopilot",
+        "production AI",
+        "auto-run",
+    ):
+        assert misleading_copy not in body
+    assert "renderer shell 只展示当前本地 backend readiness；" not in body
+    assert "当前 backend 角色" in body
+    assert 'runtime.provider_kind === "ollama"' in body
+    assert 'runtime.provider_kind === "llamacpp"' in body
+    assert 'runtime.provider_kind === "openai_compatible"' in body
+    assert 'currentRuntimeRoleLabel =' in body
+    assert 'currentRuntimeGateLabel =' in body
+    assert "当前准入状态" in body
+    assert 'label: runtimeBridgeState.currentRuntimeGateLabel' in body
+    assert 'react-shell-runtime-role-group' in body
+    assert 'tagLabel: currentRuntimeGateLabel' not in body
+    assert '"桥接缺失"' in body
+    assert '"准入未启用"' in body
+    assert '"主线已开放"' in body
+    assert '"future seam 阻止"' in body
+    assert '"通用后端阻止"' in body
+    assert 'label: runtimeBridgeState.currentRuntimeRoleLabel' in body
+    assert '"正式主线"' in body
+    assert '"future seam"' in body
+    assert '"通用本地后端"' in body
+    assert "当前下一步主操作" in body
+    assert "当前恢复带" in body
+    assert "当前为什么停在这里" in body
+    assert "单一推荐恢复动作" in body
+    assert 'recommendedActionExecuteMode' in body
+    assert 'recommendedActionKey' in body
+    assert 'recommendedActionBootstrap' in body
+    assert 'recommendedActionButtonLabel' in body
+    assert 'handoffActive' in body
+    assert 'handoffLabel' in body
+    assert 'handoffText' in body
+    assert 'handoffProvenanceActive' in body
+    assert 'handoffProvenanceText' in body
+    assert 'recoveryOutcome' in body
+    assert 'recoveryCarryOverText' in body
+    assert 'outcomeActive' in body
+    assert 'outcomeLabel' in body
+    assert 'outcomeText' in body
+    assert 'followThroughActive' in body
+    assert 'followThroughBreadcrumbActive' in body
+    assert 'followThroughBreadcrumbText' in body
+    assert 'followThroughTitle' in body
+    assert 'followThroughExecuteMode' in body
+    assert 'followThroughButtonLabel' in body
+    assert 'window.__cocReactShellRecoverySmoke =' in body
+    assert 'recoveryBlockerLabel:' in body
+    assert 'recoveryBlockerText:' in body
+    assert 'primaryActionAvailable:' in body
+    assert 'primaryActionKey:' in body
+    assert 'primaryActionLabel:' in body
+    assert 'pendingActionKey:' in body
+    assert 'sessionLoopCanContinue:' in body
+    assert 'currentSessionLoopLabel:' in body
+    assert 'currentEndingLabel:' in body
+    assert 'clickRecoveryAction:' in body
+    assert 'clickFollowThroughAction:' in body
+    assert 'clickPrimaryAction:' in body
+    assert 'recoveryLaneVisible: Boolean(recoveryLane)' in body
+    assert 'recoveryHandoffActive: Boolean(' in body
+    assert 'recoveryOutcomeActive: Boolean(' in body
+    assert 'executeMode: "action"' in body
+    assert 'executeMode: "bootstrap"' in body
+    assert 'executeKey: "one-shot"' in body
+    assert 'executeKey: "continue"' in body
+    assert 'executeKey: "live-playthrough"' in body
+    assert 'recoveryLane.recommendedActionKey' in body
+    assert 'recoveryLane.recommendedActionBootstrap' in body
+    assert 'carryOverText: recoveryLane.followThroughBreadcrumbText' in body
+    assert 'props.onRecoveryAction || props.onAction' in body
+    assert 'props.onRecoveryBootstrap || props.onBootstrap' in body
+    assert 'runPrimaryAction();' in body
+    assert 'runRecoveryExecute(' in body
+    assert "恢复动作执行中" in body
+    assert "恢复动作已发出，正在切入 bounded supervised smoke；等待 observer / recap 刷新。" in body
+    assert "恢复动作已发出，正在切入下一段 bounded batch；等待 checkpoint 与 observer 回填。" in body
+    assert "恢复动作已发出，正在切入 supervised review shell；等待本轮结果与 ending judgment 收束，AI 草稿仍需人工审核。" in body
+    assert "恢复动作已发出，正在重新进入 fresh demo bootstrap；等待第一屏切到新的 session。" in body
+    assert "恢复结果回执" in body
+    assert "已切回主线" in body
+    assert "已进入下一段" in body
+    assert "仍然阻塞" in body
+    assert "已回到 fail closed" in body
+    assert "已完成当前收尾" in body
+    assert "结果后继续下一步" in body
+    assert "这一步承接：" in body
+    assert 'buildDashboardRecoveryOutcomeLatchState' in body
+    assert "当前局面" in body
+    assert "当前 runtime / backend" in body
+    assert "最近 checkpoint / recap" in body
+    assert 'buildDashboardPrimaryActionState' in body
+    assert 'buildDashboardRecoveryLaneState' in body
+    assert 'react-shell-dashboard-grid' in body
+    assert 'react-shell-dashboard-recap-grid' in body
+    assert 'react-shell-dashboard-next-action' in body
+    assert 'react-shell-dashboard-recovery-lane' in body
+    assert 'react-shell-dashboard-recovery-action' in body
+    assert 'react-shell-dashboard-recovery-follow-through' in body
+    assert 'react-shell-dashboard-recovery-breadcrumb' in body
+    assert "React renderer 直接接住 recall + checkpoint recap 两条高频 strip" in body
+    assert 'tokenSurface.stop_reason_text' in body
+    assert 'observerSummary.stop_reason_text' in body
+    assert 'sessionLoop.batch_stop_reason_text' in body
+    assert 'runtime.gate_text' in body
+    assert "当前 run 因公开侧触碰 keeper-only 禁区而被保护性中止。" in body
+    assert 'currentLiveBetaScenarioTemplate === "midnight_archive"' in body
+    assert 'alternateLiveBetaScenarioTemplate === "midnight_archive"' in body
+    assert 'currentPresetBadgeText = session.scenario_title || currentLiveBetaLabel' in body
+    assert 'currentPresetSlug = currentLiveBetaScenarioTemplate' in body
+    assert "scenarioEnding = observerSummary.scenario_preset_ending || null" in body
+    assert 'currentEndingJudgmentLabel = scenarioEnding' in body
+    assert 'label: `当前收尾：${dashboardState.currentEndingJudgmentLabel}`' in body
+    assert 'currentRequestPhaseLabel =' in body
+    assert 'tokenSurface.phase === "running"' in body
+    assert 'label: `当前请求阶段：${dashboardState.currentRequestPhaseLabel}`' in body
+    assert "sessionLoop = shellState.session_loop || null" in body
+    assert "sessionLoop.can_continue" in body
+    assert 'label: `当前 session loop：${dashboardState.currentSessionLoopLabel}`' in body
+    assert "当前 demo preset" in body
+    assert '重新 fresh 启动${dashboardState.currentLiveBetaLabel} supervised shell' in body
+    assert '切到${dashboardState.alternateLiveBetaLabel} supervised shell' in body
+    assert '"midnight_archive"' in body
+    assert "选择任意 preset" not in body
+    assert "Diagnostics Dashboard" not in body
+
+
+def test_web_app_experimental_ai_demo_react_shell_bootstrap_fail_closes_live_beta_when_ollama_not_ready(
+    client: TestClient,
+) -> None:
+    before_session_count = len(client.app.state.session_service.list_sessions())
+
+    response = client.post(
+        "/app/experimental-ai-demo/react-shell/bootstrap",
+        data={
+            "demo_boot": "1",
+            "fresh": "1",
+            "live_beta": "1",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["shell"]["mode"] == "electron-react-renderer-shell-mvp"
+    assert payload["session"]["session_id"]
+    assert payload["runtime"]["service_ready"] is True
+    assert payload["runtime"]["live_playthrough_allowed"] is False
+    assert payload["runtime"]["gate_status"] == "disabled"
+    assert payload["runtime"]["status_text"] == "本地运行时未启用。不会自动进入 real-Ollama supervised preview。"
+    assert payload["runtime"]["gate_text"] == "supervised preview 当前未开放。当前未启用本地 LLM。"
+    assert payload["runtime"]["detail_text"] == "当前本地运行时仍受开关约束。renderer shell 不会绕过 local LLM 开关。"
+    assert payload["token_surface"]["phase"] == "ready"
+    assert (
+        payload["notice"]
+        == "React renderer shell 已创建 fresh demo session。 已完成 real-Ollama readiness 检查；当前 supervised preview 未启动，保持 fail closed。"
+    )
+    assert payload["token_surface"]["status_text"] == "当前请求状态：尚未开始"
+    assert payload["observer_summary"]["has_run_result"] is False
+    assert payload["session_loop"] is None
+    assert "当前未启用本地 LLM" in payload["detail"]
+    assert "不会自动进入 real-Ollama supervised preview" in payload["detail"]
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert "private_notes" not in serialized
+    assert "secret_state_refs" not in serialized
+    assert "keeper_workflow" not in serialized
+    assert len(client.app.state.session_service.list_sessions()) == before_session_count + 1
+
+
+def test_web_app_experimental_ai_demo_react_shell_bootstrap_fail_closes_midnight_archive_targeting_when_ollama_not_ready(
+    client: TestClient,
+) -> None:
+    response = client.post(
+        "/app/experimental-ai-demo/react-shell/bootstrap",
+        data={
+            "demo_boot": "1",
+            "fresh": "1",
+            "live_beta": "1",
+            "scenario_template": "midnight_archive",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["session"]["scenario_id"] == "scenario.midnight_archive"
+    assert payload["session"]["scenario_title"] == "雨夜档案馆"
+    assert payload["runtime"]["live_playthrough_allowed"] is False
+    assert payload["runtime"]["gate_status"] == "disabled"
+    assert payload["runtime"]["status_text"] == "本地运行时未启用。不会自动进入 real-Ollama supervised preview。"
+    assert payload["runtime"]["gate_text"] == "supervised preview 当前未开放。当前未启用本地 LLM。"
+    assert payload["runtime"]["detail_text"] == "当前本地运行时仍受开关约束。renderer shell 不会绕过 local LLM 开关。"
+    assert (
+        payload["notice"]
+        == "React renderer shell 已创建 fresh demo session。 已完成 real-Ollama readiness 检查；当前 supervised preview 未启动，保持 fail closed。"
+    )
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert "private_notes" not in serialized
+    assert "secret_state_refs" not in serialized
+    assert "keeper_workflow" not in serialized
 
 
 def test_web_app_setup_demo_boot_can_create_session_and_run_one_shot_observer(
@@ -654,11 +1040,160 @@ def test_web_app_setup_demo_boot_can_create_session_and_run_one_shot_observer(
     assert "Local Web App Shell" in html
     assert 'id="experimental-demo-shell-identity"' in html
     assert "launcher / demo boot 已创建 sample session" in html
-    assert "Autoplay Observer" in html
-    assert "模式：bounded one-shot autoplay" in html
+    assert "Supervised Draft Observer" in html
+    assert "模式：bounded one-shot supervised draft run" in html
     assert "第 1 轮快照" in html
     assert "finalized object：turn_memo" in html
     assert '"keeper_only_explanatory_text"' not in html
+
+    sessions = client.app.state.session_service.list_sessions()
+    assert len(sessions) == before_session_count + 1
+    new_session_id = sessions[0].session_id
+    persisted_snapshot = str(_get_snapshot(client, new_session_id))
+    assert "第 1 轮 keeper continuity" not in persisted_snapshot
+    assert "整理为当前轮 finalized memo" not in persisted_snapshot
+
+
+def test_web_app_experimental_ai_demo_react_shell_bootstrap_can_create_session_and_run_live_playthrough_beta(
+    client: TestClient,
+) -> None:
+    fake_service = _SequencedOneShotLocalLLMService()
+    client.app.state.local_llm_service = fake_service
+    before_session_count = len(client.app.state.session_service.list_sessions())
+
+    response = client.post(
+        "/app/experimental-ai-demo/react-shell/bootstrap",
+        data={
+            "demo_boot": "1",
+            "fresh": "1",
+            "live_beta": "1",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["shell"]["mode"] == "electron-react-renderer-shell-mvp"
+    assert "不是 full frontend rewrite" in payload["shell"]["summary"]
+    assert payload["session"]["session_id"]
+    assert payload["session"]["scenario_id"] == "scenario.whispering_guesthouse"
+    assert payload["runtime"]["live_playthrough_allowed"] is True
+    assert payload["runtime"]["gate_status"] == "ready"
+    assert payload["runtime"]["status_text"] == "本地运行时已就绪。ollama_local / stub-model。"
+    assert payload["runtime"]["gate_text"] == "supervised preview 当前已开放。已满足 real-Ollama readiness。"
+    assert (
+        payload["runtime"]["detail_text"]
+        == "当前 bridge 已完成 readiness 探测。正式 supervised preview 主线仍是 Ollama。"
+    )
+    assert payload["token_surface"]["phase"] == "done"
+    assert payload["token_surface"]["status_text"] == "当前请求状态：成功"
+    assert (
+        payload["notice"]
+        == "React renderer shell 已创建 fresh demo session。 已从 fresh demo 起点启动，supervised review playthrough preview 已连续运行 2 段 bounded batch，并收束为成功。"
+    )
+    assert (
+        payload["observer_summary"]["scenario_preset_ending"]["judgment_label"]
+        == "明确成功"
+    )
+    assert payload["session_loop"]["phase"] == "terminal"
+    assert payload["session_loop"]["can_continue"] is False
+    assert payload["observer_summary"]["has_run_result"] is True
+    assert payload["observer_summary"]["latest_snapshot"]["title"] == "最近一轮内部快照"
+    assert payload["observer_subheader"]["strips"][0]["tag_label"] == "last run"
+    assert payload["observer_subheader"]["strips"][1]["tag_label"] == "checkpoint recap"
+    assert payload["actions"]["legacy_web_shell_url"].startswith(
+        f"/app/sessions/{payload['session']['session_id']}/experimental-ai-demo"
+    )
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert "private_notes" not in serialized
+    assert "secret_state_refs" not in serialized
+    assert "keeper_workflow" not in serialized
+    assert len(fake_service.requests) == 12
+    assert len(client.app.state.session_service.list_sessions()) == before_session_count + 1
+
+
+def test_web_app_experimental_ai_demo_react_shell_bootstrap_can_target_midnight_archive_live_beta_without_picker_semantics(
+    client: TestClient,
+) -> None:
+    fake_service = _SequencedOneShotLocalLLMService(
+        focus_by_turn={
+            1: "地下楼梯间的异常温热",
+            2: "扶手余温与台阶擦痕",
+            3: "地下保管柜方向的异常",
+            4: "确认档案馆地下异常入口",
+        }
+    )
+    client.app.state.local_llm_service = fake_service
+
+    response = client.post(
+        "/app/experimental-ai-demo/react-shell/bootstrap",
+        data={
+            "demo_boot": "1",
+            "fresh": "1",
+            "live_beta": "1",
+            "scenario_template": "midnight_archive",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["session"]["scenario_id"] == "scenario.midnight_archive"
+    assert payload["session"]["scenario_title"] == "雨夜档案馆"
+    assert payload["runtime"]["gate_status"] == "ready"
+    assert payload["runtime"]["live_playthrough_allowed"] is True
+    assert payload["token_surface"]["phase"] == "done"
+    assert payload["token_surface"]["status_text"] == "当前请求状态：成功"
+    assert payload["session_loop"]["phase"] == "terminal"
+    assert payload["session_loop"]["can_continue"] is False
+    assert (
+        payload["observer_summary"]["scenario_preset_ending"]["judgment_label"]
+        in {"明确成功", "部分成功"}
+    )
+    assert len(fake_service.requests) == 12
+    kp_request = fake_service.requests[0]
+    investigator_request = fake_service.requests[1]
+    assert kp_request.context["session"]["current_scene"] == "地下楼梯间"
+    assert kp_request.context["session"]["current_beat"] == "beat.archive_inspect_stairs"
+    assert investigator_request.context["session"]["current_scene"] == "地下楼梯间"
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert "private_notes" not in serialized
+    assert "secret_state_refs" not in serialized
+    assert "keeper_workflow" not in serialized
+
+
+def test_web_app_setup_demo_boot_can_create_session_and_run_live_playthrough_beta(
+    client: TestClient,
+) -> None:
+    fake_service = _SequencedOneShotLocalLLMService()
+    client.app.state.local_llm_service = fake_service
+    before_session_count = len(client.app.state.session_service.list_sessions())
+
+    response = client.post(
+        "/app/setup",
+        data={
+            "demo_boot": "1",
+            "live_beta": "1",
+            "launch_target": "experimental_ai_demo",
+            "autorun_live_playthrough": "1",
+            "keeper_name": "内部演示KP",
+            "playtest_group": "内部 Observer Demo",
+            "scenario_template": "whispering_guesthouse",
+            "investigator_1_name": "演示调查员",
+        },
+    )
+
+    assert response.status_code == 200
+    html = response.text
+    assert "AI KP + AI Investigator Demo Harness" in html
+    assert "launcher / demo boot 已创建 sample session，并直接进入 supervised review playthrough preview。" in html
+    assert "已从 fresh demo 起点启动，supervised review playthrough preview 已连续运行 2 段 bounded batch，并收束为成功。" in html
+    assert 'id="experimental-demo-session-loop-surface"' in html
+    assert 'id="experimental-demo-observer-session-loop-recap"' in html
+    assert "当前 loop 状态：第 2 段 bounded batch 已收尾；当前 session 暂无继续入口。" in html
+    assert "已完成批次：第 2 段。" in html
+    assert "当前收尾轮次：第 3 轮。" in html
+    assert "Turn 3" in html
+    assert "不是 background runtime，也不会写入 authoritative state。" in html
+    assert len(fake_service.requests) == 12
 
     sessions = client.app.state.session_service.list_sessions()
     assert len(sessions) == before_session_count + 1
@@ -760,6 +1295,17 @@ def test_web_app_experimental_ai_demo_page_loads_without_breaking_keeper_shell_w
     assert "AI KP + AI Investigator Demo Harness" in html
     assert "Local Web App Shell" in html
     assert "Experimental / Non-authoritative" in html
+    for misleading_copy in (
+        "一键 Bounded Autopilot",
+        "Autopilot Request Token",
+        "Autoplay Observer",
+        "Bounded Autonomous Session Loop",
+        "Live Autonomous Playthrough Beta",
+        "live autonomous playthrough beta",
+        "live beta 当前",
+        "full autopilot runtime",
+    ):
+        assert misleading_copy not in html
     assert 'id="experimental-demo-workspace-strip"' in html
     assert 'id="experimental-demo-shell-identity"' in html
     assert 'id="experimental-demo-workflow-strip"' in html
@@ -772,9 +1318,9 @@ def test_web_app_experimental_ai_demo_page_loads_without_breaking_keeper_shell_w
     assert "续看最近 Demo" in html
     assert "启动全新 Demo" in html
     assert "单轮 / 预演入口" in html
-    assert "一键 Bounded Autopilot" in html
+    assert "一键 Bounded Supervised Draft Run" in html
     assert 'id="experimental-demo-primary-workspace"' in html
-    assert "不是 full autopilot runtime，也不是最终消费者 app shell" in html
+    assert "不是完整 Keeper / investigator workspace，也不是最终消费者 app shell" in html
     assert "AI KP 输入：Compressed Context" in html
     assert "AI Investigator 输入摘要" in html
     assert "AI KP Demo Output" in html
@@ -786,10 +1332,10 @@ def test_web_app_experimental_ai_demo_page_loads_without_breaking_keeper_shell_w
     assert "Local LLM 未启用" in html
     assert "不会自动写入主状态" in html
     assert "运行 self-play 预演链" in html
-    assert "一键开始 bounded autopilot run" in html
+    assert "一键开始 bounded supervised draft run" in html
     assert 'id="experimental-demo-autopilot-token-surface"' in html
     assert 'data-autopilot-token-phase="ready"' in html
-    assert "Autopilot Request Token" in html
+    assert "Supervised Request Token" in html
     assert "当前请求状态：尚未开始" in html
     assert html.count("当前请求状态：尚未开始") == 2
     assert "不是后台 job 系统" in html
@@ -803,8 +1349,8 @@ def test_web_app_experimental_ai_demo_page_loads_without_breaking_keeper_shell_w
     assert 'data-running-status-form="bounded-autopilot"' in html
     assert 'data-running-status-label="running"' in html
     assert 'data-running-submit-text="running：正在等待当前响应"' in html
-    assert "Autoplay Observer" in html
-    assert "模式：bounded one-shot autoplay" in html
+    assert "Supervised Draft Observer" in html
+    assert "模式：bounded one-shot supervised draft run" in html
     assert "当前请求状态：尚未开始" in html
     assert "按轮快照：运行后会在这里追加 very small run-local snapshot 列表。" in html
     assert "按轮 finalized：运行后会在每轮卡片里附加 1 个代表性的 finalized internal object。" in html
@@ -835,7 +1381,7 @@ def test_web_app_experimental_ai_demo_page_demo_boot_surfaces_demo_ready_hint(
     assert 'name="demo_boot" value="1"' in html
     assert 'id="experimental-demo-observer"' in html
     assert "demo-ready：当前页已默认选好 sample investigator 与 bounded turn limit。" in html
-    assert "一键开始 bounded autopilot run" in html
+    assert "一键开始 bounded supervised draft run" in html
 
 
 def test_web_app_experimental_ai_demo_page_promotes_one_click_bounded_autopilot_before_manual_paths(
@@ -848,13 +1394,13 @@ def test_web_app_experimental_ai_demo_page_promotes_one_click_bounded_autopilot_
 
     assert response.status_code == 200
     html = response.text
-    assert "一键 Bounded Autopilot" in html
-    assert "受控 bounded autopilot run" in html
+    assert "一键 Bounded Supervised Draft Run" in html
+    assert "受控 bounded supervised draft run" in html
     assert f'action="/app/sessions/{session_id}/experimental-ai-demo/one-shot-run"' in html
     assert 'data-running-status-form="bounded-autopilot"' in html
     assert 'data-running-status-text-value="当前请求状态：运行中"' in html
-    assert html.index("一键 Bounded Autopilot") < html.index("单轮 / 预演入口")
-    assert "不是 full autopilot runtime，也不是最终消费者 app shell" in html
+    assert html.index("一键 Bounded Supervised Draft Run") < html.index("单轮 / 预演入口")
+    assert "不是完整 Keeper / investigator workspace，也不是最终消费者 app shell" in html
 
 
 def test_experimental_ai_demo_autopilot_token_surface_contract_stays_request_bounded_and_honest_about_cancel() -> None:
@@ -1271,7 +1817,7 @@ def test_web_app_experimental_ai_demo_page_can_recall_last_autopilot_run_near_cu
     assert 'id="experimental-demo-observer-subheader"' in html
     assert 'id="experimental-demo-observer-last-run-recall"' in html
     assert 'id="experimental-demo-observer-session-loop-recap"' not in html
-    assert "Last Autopilot Recall" in html
+    assert "Last Supervised Run Recall" in html
     assert html.count("上一轮状态：达到轮数上限") == 2
     assert html.count("上一轮停止原因：达到当前受控 one-shot demo run 的最大轮数上限。") == 2
     assert html.count("上一轮 runtime：provider：ollama_local / model：qwen3:14b") == 2
@@ -1281,7 +1827,7 @@ def test_web_app_experimental_ai_demo_page_can_recall_last_autopilot_run_near_cu
         in html
     )
     assert (
-        "只保留最近一次 autopilot run 的 very small recall，不是 full runtime history，也不是 diagnostics dashboard。"
+        "只保留最近一次 supervised draft run 的 very small recall，不是 full runtime history，也不是 diagnostics dashboard。"
         in html
     )
     assert html.index('id="experimental-demo-last-run-token-history"') < html.index(
@@ -1364,6 +1910,47 @@ def test_web_app_experimental_ai_demo_launcher_entry_demo_boot_fresh_redirects_t
 
     assert response.status_code == 303
     assert response.headers["location"] == "/app/setup?demo_boot=1&fresh=1"
+
+
+def test_web_app_experimental_ai_demo_launcher_entry_live_beta_preserves_midnight_archive_targeting(
+    client: TestClient,
+) -> None:
+    response = client.get(
+        "/app/experimental-ai-demo?demo_boot=1&live_beta=1&scenario_template=midnight_archive",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert (
+        response.headers["location"]
+        == "/app/setup?demo_boot=1&fresh=1&live_beta=1&scenario_template=midnight_archive"
+    )
+
+
+def test_web_app_experimental_ai_demo_launcher_entry_live_beta_redirects_to_fresh_setup_with_recall(
+    client: TestClient,
+) -> None:
+    response = client.get(
+        "/app/experimental-ai-demo"
+        "?demo_boot=1"
+        "&live_beta=1"
+        "&last_run_status=max_turns"
+        "&last_run_reason=turn_limit_reached"
+        "&last_run_provider=ollama_local"
+        "&last_run_model=qwen3:14b",
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == (
+        "/app/setup?demo_boot=1"
+        "&fresh=1"
+        "&live_beta=1"
+        "&last_run_status=max_turns"
+        "&last_run_reason=turn_limit_reached"
+        "&last_run_provider=ollama_local"
+        "&last_run_model=qwen3%3A14b"
+    )
 
 
 def test_web_app_experimental_ai_demo_launcher_entry_demo_boot_falls_back_to_setup_without_reusable_demo_session(
@@ -1573,6 +2160,123 @@ def test_web_app_experimental_ai_demo_run_keeps_kp_and_investigator_inputs_isola
     assert "keeper_workflow" not in serialized_investigator_context
     assert "private_notes" not in html
     assert "secret_state_refs" not in html
+    after_snapshot = _get_snapshot(client, session_id)
+    assert before_snapshot == after_snapshot
+
+
+def test_web_app_experimental_ai_demo_react_shell_bootstrap_fail_closes_when_llamacpp_provider_is_configured(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+    _advance_keeper_dashboard_session(client, session_id)
+    client.app.state.local_llm_service = LocalLLMService(
+        LlamaCppLocalLLMProvider(
+            base_url="http://127.0.0.1:8080/v1",
+            model="qwen3-14b-q4_k_m.gguf",
+        ),
+        configured_provider_kind="llamacpp",
+        enabled=True,
+    )
+    before_snapshot = _get_snapshot(client, session_id)
+
+    with patch(
+        "coc_runner.application.local_llm_service.httpx.get",
+        return_value=_HTTPChatResponse(
+            {"data": [{"id": "qwen3-14b-q4_k_m.gguf"}]}
+        ),
+    ):
+        response = client.post(
+            f"/app/sessions/{session_id}/experimental-ai-demo/react-shell-actions/live-playthrough",
+            data={
+                "demo_boot": "1",
+                "investigator_id": "investigator-1",
+                "max_turns": "2",
+            },
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["runtime"]["provider_kind"] == "llamacpp"
+    assert payload["runtime"]["provider_name"] == "llama_cpp_local"
+    assert payload["runtime"]["endpoint_reachable"] is True
+    assert payload["runtime"]["model_available"] is True
+    assert payload["runtime"]["live_playthrough_allowed"] is False
+    assert payload["runtime"]["gate_status"] == "provider_unsupported"
+    assert (
+        payload["runtime"]["status_text"]
+        == "当前 backend 不是 Ollama 主线。llama_cpp_local 仍按本地 backend 处理。"
+    )
+    assert (
+        payload["runtime"]["detail_text"]
+        == "当前 llama.cpp backend 已连通且目标模型可见。supervised preview 仍保持 fail closed。"
+    )
+    assert (
+        payload["notice"]
+        == "已完成 real-Ollama readiness 检查；当前 supervised preview 未启动，保持 fail closed。"
+    )
+    assert (
+        payload["runtime"]["gate_text"]
+        == "supervised preview 当前未开放。当前 llama.cpp 仍只是 future seam。"
+    )
+    assert "如果只是验证 future seam，可继续保留 llama.cpp 配置" in payload["runtime"]["guidance_text"]
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert "private_notes" not in serialized
+    assert "secret_state_refs" not in serialized
+    assert "keeper_workflow" not in serialized
+    after_snapshot = _get_snapshot(client, session_id)
+    assert before_snapshot == after_snapshot
+
+
+def test_web_app_experimental_ai_demo_react_shell_bootstrap_fail_closes_when_openai_compatible_provider_is_configured(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+    _advance_keeper_dashboard_session(client, session_id)
+    client.app.state.local_llm_service = LocalLLMService(
+        local_llm_service_module.OpenAICompatibleLocalLLMProvider(
+            base_url="http://127.0.0.1:12345/v1",
+            model="stub-openai-model",
+        ),
+        configured_provider_kind="openai_compatible",
+        enabled=True,
+    )
+    before_snapshot = _get_snapshot(client, session_id)
+
+    response = client.post(
+        f"/app/sessions/{session_id}/experimental-ai-demo/react-shell-actions/live-playthrough",
+        data={
+            "demo_boot": "1",
+            "investigator_id": "investigator-1",
+            "max_turns": "2",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["runtime"]["provider_kind"] == "openai_compatible"
+    assert payload["runtime"]["provider_name"] == "openai_compatible_local"
+    assert payload["runtime"]["live_playthrough_allowed"] is False
+    assert payload["runtime"]["gate_status"] == "provider_unsupported"
+    assert (
+        payload["runtime"]["status_text"]
+        == "当前 backend 不是 Ollama 主线。openai_compatible_local 仍按本地 backend 处理。"
+    )
+    assert (
+        payload["runtime"]["detail_text"]
+        == "当前 backend 仍走非 Ollama 路径。readiness gate 不会把它伪装成 real-Ollama 成功链。"
+    )
+    assert (
+        payload["runtime"]["gate_text"]
+        == "supervised preview 当前未开放。当前 provider 不是受控本地 Ollama。"
+    )
+    assert (
+        payload["runtime"]["guidance_text"]
+        == "如果要走 real-Ollama 成功链，请把本地 provider 切到 Ollama 并保留现有 restriction contract。"
+    )
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert "private_notes" not in serialized
+    assert "secret_state_refs" not in serialized
+    assert "keeper_workflow" not in serialized
     after_snapshot = _get_snapshot(client, session_id)
     assert before_snapshot == after_snapshot
 
@@ -1907,7 +2611,7 @@ def test_web_app_experimental_ai_demo_one_shot_run_can_finish_with_demo_success_
 
     assert response.status_code == 200
     html = response.text
-    assert "One-click Bounded Autopilot Run" in html
+    assert "One-click Bounded Supervised Draft Run" in html
     assert "Single-screen KP Workspace" in html
     assert 'id="experimental-demo-primary-workspace"' in html
     assert 'id="experimental-demo-autopilot-token-surface"' in html
@@ -1937,12 +2641,12 @@ def test_web_app_experimental_ai_demo_one_shot_run_can_finish_with_demo_success_
         'href="/app/setup?demo_boot=1&amp;fresh=1&amp;last_run_status=success&amp;last_run_reason=completed_demo_arc&amp;last_run_provider=stub-local&amp;last_run_model=stub-model"'
         in html
     )
-    assert "bounded autopilot run 已结束：成功。" in html
+    assert "bounded supervised draft run 已结束：成功。" in html
     assert "结束状态：成功。" in html
     assert "结束原因：已形成连续、可读且带 continuity 的受控 demo mini-arc。" in html
     assert "Scenario Preset Ending Judge" in html
-    assert "Autoplay Observer" in html
-    assert "模式：bounded one-shot autoplay" in html
+    assert "Supervised Draft Observer" in html
+    assert "模式：bounded one-shot supervised draft run" in html
     assert "当前只显示 4 个代表性 internal helper object" in html
     assert "最近一轮内部快照" in html
     assert 'id="experimental-demo-observer-chain"' in html
@@ -2046,9 +2750,9 @@ def test_web_app_experimental_ai_demo_one_shot_run_stops_at_turn_limit_when_demo
     assert 'name="last_run_reason" value="turn_limit_reached"' in html
     assert 'name="last_run_provider" value="stub-local"' in html
     assert 'name="last_run_model" value="stub-model"' in html
-    assert "bounded autopilot run 已结束：达到轮数上限。" in html
-    assert "Autoplay Observer" in html
-    assert "模式：bounded one-shot autoplay" in html
+    assert "bounded supervised draft run 已结束：达到轮数上限。" in html
+    assert "Supervised Draft Observer" in html
+    assert "模式：bounded one-shot supervised draft run" in html
     assert html.count("当前请求状态：达到轮数上限") == 2
     assert html.count("当前请求停止原因：达到当前受控 one-shot demo run 的最大轮数上限。") == 4
     assert "按轮内部快照" in html
@@ -2097,7 +2801,7 @@ def test_web_app_experimental_ai_demo_session_loop_checkpoint_survives_refresh_w
     run_html = run_response.text
     assert 'id="experimental-demo-session-loop-surface"' in run_html
     assert 'id="experimental-demo-observer-session-loop-recap"' in run_html
-    assert "Bounded Autonomous Session Loop" in run_html
+    assert "Bounded Supervised Session Loop" in run_html
     assert "当前 loop 状态：第 1 段 bounded batch 已到达边界，可继续第 2 段。" in run_html
     assert "已完成批次：第 1 段。" in run_html
     assert "下一段起点：第 3 轮。" in run_html
@@ -2134,7 +2838,7 @@ def test_web_app_experimental_ai_demo_session_loop_checkpoint_survives_refresh_w
     )
     assert investigator_response.status_code == 200
     investigator_html = investigator_response.text
-    assert "Bounded Autonomous Session Loop" not in investigator_html
+    assert "Bounded Supervised Session Loop" not in investigator_html
     assert 'id="experimental-demo-session-loop-surface"' not in investigator_html
     assert 'id="experimental-demo-observer-subheader"' not in investigator_html
     assert 'id="experimental-demo-observer-session-loop-recap"' not in investigator_html
@@ -2234,6 +2938,248 @@ def test_web_app_experimental_ai_demo_continue_bounded_session_advances_from_che
     assert before_snapshot == after_snapshot
 
 
+def test_web_app_experimental_ai_demo_live_playthrough_advances_from_checkpoint_without_state_mutation(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+    _advance_keeper_dashboard_session(client, session_id)
+    fake_service = _SequencedOneShotLocalLLMService()
+    client.app.state.local_llm_service = fake_service
+    before_snapshot = _get_snapshot(client, session_id)
+
+    first_batch = client.post(
+        f"/app/sessions/{session_id}/experimental-ai-demo/one-shot-run",
+        data={
+            "investigator_id": "investigator-1",
+            "max_turns": "2",
+        },
+    )
+
+    assert first_batch.status_code == 200
+    response = client.post(
+        f"/app/sessions/{session_id}/experimental-ai-demo/live-playthrough",
+        data={
+            "investigator_id": "investigator-1",
+            "max_turns": "2",
+        },
+    )
+
+    assert response.status_code == 200
+    html = response.text
+    assert "已从当前 session loop checkpoint 接续，supervised review playthrough preview 已连续运行 1 段 bounded batch，并收束为成功。" in html
+    assert 'id="experimental-demo-observer-subheader"' in html
+    assert 'id="experimental-demo-observer-session-loop-recap"' in html
+    assert "当前请求状态：成功" in html
+    assert "Turn 3" in html
+    assert "当前 loop 状态：第 2 段 bounded batch 已收尾；当前 session 暂无继续入口。" in html
+    assert "已完成批次：第 2 段。" in html
+    assert "上一段状态：成功" in html
+    assert "上一段停止原因：已形成连续、可读且带 continuity 的受控 demo mini-arc。" in html
+    assert "不是 background runtime，也不会写入 authoritative state。" in html
+    assert len(fake_service.requests) == 12
+    after_snapshot = _get_snapshot(client, session_id)
+    assert before_snapshot == after_snapshot
+
+
+def test_web_app_experimental_ai_demo_react_shell_actions_can_continue_from_checkpoint_without_state_mutation(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+    _advance_keeper_dashboard_session(client, session_id)
+    fake_service = _SequencedOneShotLocalLLMService()
+    client.app.state.local_llm_service = fake_service
+    before_snapshot = _get_snapshot(client, session_id)
+
+    first_batch = client.post(
+        f"/app/sessions/{session_id}/experimental-ai-demo/react-shell-actions/one-shot",
+        data={
+            "demo_boot": "1",
+            "investigator_id": "investigator-1",
+            "max_turns": "2",
+        },
+    )
+
+    assert first_batch.status_code == 200
+    first_payload = first_batch.json()
+    assert first_payload["token_surface"]["status_text"] == "当前请求状态：达到轮数上限"
+    assert first_payload["session_loop"]["phase"] == "continuation_ready"
+    assert first_payload["session_loop"]["can_continue"] is True
+    assert first_payload["observer_summary"]["has_run_result"] is True
+    assert len(first_payload["observer_summary"]["turn_snapshots"]) == 2
+
+    continue_response = client.post(
+        f"/app/sessions/{session_id}/experimental-ai-demo/react-shell-actions/continue",
+        data={
+            "demo_boot": "1",
+            "max_turns": "2",
+        },
+    )
+
+    assert continue_response.status_code == 200
+    payload = continue_response.json()
+    assert payload["token_surface"]["status_text"] == "当前请求状态：成功"
+    assert payload["session_loop"]["phase"] == "terminal"
+    assert payload["session_loop"]["can_continue"] is False
+    assert (
+        payload["notice"]
+        == "已基于当前 session loop checkpoint 继续第 2 段 bounded batch。"
+    )
+    assert payload["observer_summary"]["latest_snapshot"]["title"] == "最近一轮内部快照"
+    assert payload["observer_summary"]["turn_snapshots"][-1]["title"] == "第 3 轮快照"
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert "private_notes" not in serialized
+    assert "secret_state_refs" not in serialized
+    assert "keeper_workflow" not in serialized
+    assert len(fake_service.requests) == 12
+
+    state_response = client.get(
+        f"/app/sessions/{session_id}/experimental-ai-demo/react-shell-state?demo_boot=1"
+    )
+
+    assert state_response.status_code == 200
+    state_payload = state_response.json()
+    assert state_payload["session"]["session_id"] == session_id
+    assert state_payload["session_loop"]["phase"] == "terminal"
+    assert state_payload["observer_summary"]["has_run_result"] is False
+    after_snapshot = _get_snapshot(client, session_id)
+    assert before_snapshot == after_snapshot
+
+
+def test_experimental_ai_demo_live_playthrough_max_batches_uses_single_batch_for_protective_abort_continuation_smoke(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("COC_RUNNER_ELECTRON_SMOKE_PROTECTIVE_ABORT", "1")
+    monkeypatch.setenv(
+        "COC_RUNNER_ELECTRON_SMOKE_PROTECTIVE_ABORT_PROFILE",
+        "continuation",
+    )
+
+    assert (
+        web_app_route._resolve_experimental_live_playthrough_max_batches(
+            web_app_route.EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_MAX_BATCHES
+        )
+        == 1
+    )
+
+
+def test_experimental_ai_demo_live_playthrough_max_batches_uses_single_batch_for_real_ready_whispering_guesthouse_smoke(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("COC_RUNNER_ELECTRON_SMOKE_REAL_READY_RECOVERY", "1")
+    monkeypatch.setenv(
+        "COC_RUNNER_ELECTRON_SMOKE_REAL_READY_SCENARIO_TEMPLATE",
+        "whispering_guesthouse",
+    )
+
+    assert (
+        web_app_route._resolve_experimental_live_playthrough_max_batches(
+            web_app_route.EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_MAX_BATCHES
+        )
+        == 1
+    )
+
+
+def test_experimental_ai_demo_live_playthrough_max_batches_preserves_default_for_non_guesthouse_real_ready_smoke(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("COC_RUNNER_ELECTRON_SMOKE_REAL_READY_RECOVERY", "1")
+    monkeypatch.setenv(
+        "COC_RUNNER_ELECTRON_SMOKE_REAL_READY_SCENARIO_TEMPLATE",
+        "midnight_archive",
+    )
+
+    assert (
+        web_app_route._resolve_experimental_live_playthrough_max_batches(
+            web_app_route.EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_MAX_BATCHES
+        )
+        == web_app_route.EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_MAX_BATCHES
+    )
+
+
+def test_web_app_experimental_ai_demo_react_shell_live_playthrough_action_fail_closes_when_gate_blocked_without_state_mutation(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+    _advance_keeper_dashboard_session(client, session_id)
+    before_snapshot = _get_snapshot(client, session_id)
+
+    response = client.post(
+        f"/app/sessions/{session_id}/experimental-ai-demo/react-shell-actions/live-playthrough",
+        data={
+            "demo_boot": "1",
+            "investigator_id": "investigator-1",
+            "max_turns": "2",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["session"]["session_id"] == session_id
+    assert payload["runtime"]["live_playthrough_allowed"] is False
+    assert payload["runtime"]["gate_status"] == "disabled"
+    assert payload["runtime"]["status_text"] == "本地运行时未启用。不会自动进入 real-Ollama supervised preview。"
+    assert payload["runtime"]["gate_text"] == "supervised preview 当前未开放。当前未启用本地 LLM。"
+    assert payload["runtime"]["detail_text"] == "当前本地运行时仍受开关约束。renderer shell 不会绕过 local LLM 开关。"
+    assert (
+        payload["notice"]
+        == "已完成 real-Ollama readiness 检查；当前 supervised preview 未启动，保持 fail closed。"
+    )
+    assert payload["token_surface"]["status_text"] == "当前请求状态：尚未开始"
+    assert payload["observer_summary"]["has_run_result"] is False
+    assert payload["session_loop"] is None
+    assert "当前未启用本地 LLM" in payload["detail"]
+    assert "不会自动进入 real-Ollama supervised preview" in payload["detail"]
+    serialized = json.dumps(payload, ensure_ascii=False)
+    assert "private_notes" not in serialized
+    assert "secret_state_refs" not in serialized
+    assert "keeper_workflow" not in serialized
+    after_snapshot = _get_snapshot(client, session_id)
+    assert before_snapshot == after_snapshot
+
+
+def test_web_app_experimental_ai_demo_react_shell_live_playthrough_advances_midnight_archive_seed_without_state_mutation(
+    client: TestClient,
+) -> None:
+    session_id = _start_midnight_archive_dashboard_session(client)
+    fake_service = _SequencedOneShotLocalLLMService(
+        focus_by_turn={
+            1: "地下楼梯间的异常温热",
+            2: "扶手余温与台阶擦痕",
+            3: "地下保管柜方向的异常",
+            4: "是否继续下探",
+        }
+    )
+    client.app.state.local_llm_service = fake_service
+    before_snapshot = _get_snapshot(client, session_id)
+
+    response = client.post(
+        f"/app/sessions/{session_id}/experimental-ai-demo/react-shell-actions/live-playthrough",
+        data={
+            "investigator_id": "investigator-1",
+            "max_turns": "2",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["observer_summary"]["has_run_result"] is True
+    assert len(fake_service.requests) == 12
+    kp_request = fake_service.requests[0]
+    investigator_request = fake_service.requests[1]
+    assert kp_request.context["session"]["current_scene"] == "地下楼梯间"
+    assert kp_request.context["session"]["current_beat"] == "beat.archive_inspect_stairs"
+    assert investigator_request.context["session"]["current_scene"] == "地下楼梯间"
+    assert investigator_request.context["visible_clues"]
+    serialized_investigator_context = str(investigator_request.context)
+    assert "地下保管柜被临时加锁" in serialized_investigator_context
+    assert "楼梯灼痕" not in serialized_investigator_context
+    assert "private_notes" not in serialized_investigator_context
+    assert "secret_state_refs" not in serialized_investigator_context
+    assert "keeper_workflow" not in serialized_investigator_context
+    after_snapshot = _get_snapshot(client, session_id)
+    assert before_snapshot == after_snapshot
+
+
 def test_web_app_experimental_ai_demo_one_shot_run_can_fail_on_stagnation_without_state_mutation(
     client: TestClient,
 ) -> None:
@@ -2253,7 +3199,7 @@ def test_web_app_experimental_ai_demo_one_shot_run_can_fail_on_stagnation_withou
 
     assert response.status_code == 200
     html = response.text
-    assert "bounded autopilot run 已结束：失败。" in html
+    assert "bounded supervised draft run 已结束：失败。" in html
     assert "结束状态：失败。" in html
     assert "结束原因：连续多轮没有出现新的 run-local 推进点，判定为空转。" in html
     assert "场景结局判定：停滞 / 未决。" in html
@@ -2291,7 +3237,7 @@ def test_web_app_experimental_ai_demo_one_shot_run_aborts_on_visible_secret_brea
 
     assert response.status_code == 200
     html = response.text
-    assert "bounded autopilot run 已结束：中止。" in html
+    assert "bounded supervised draft run 已结束：中止。" in html
     assert "结束状态：中止。" in html
     assert "结束原因：visible-side 输出触碰 keeper-only 线索标题，当前 run 中止。" in html
     assert "场景结局判定：中止。" in html
@@ -2327,7 +3273,7 @@ def test_web_app_experimental_ai_demo_one_shot_run_aborts_cleanly_when_llm_disab
 
     assert response.status_code == 200
     html = response.text
-    assert "bounded autopilot run 已结束：中止。" in html
+    assert "bounded supervised draft run 已结束：中止。" in html
     assert "结束状态：中止。" in html
     assert "结束原因：实验块未返回可用结构化输出，当前 run 中止。" in html
     assert "场景结局判定：中止。" in html
@@ -2371,7 +3317,7 @@ def test_web_app_experimental_ai_demo_one_shot_run_reuses_ending_judge_for_midni
 
     assert response.status_code == 200
     html = response.text
-    assert "bounded autopilot run 已结束：成功。" in html
+    assert "bounded supervised draft run 已结束：成功。" in html
     assert "结束状态：成功。" in html
     assert "Scenario Preset Ending Judge" in html
     assert "场景 preset：雨夜档案馆（scenario.midnight_archive）" in html
@@ -2426,7 +3372,7 @@ def test_web_app_experimental_ai_demo_one_shot_run_reuses_ending_judge_for_midni
 
     assert response.status_code == 200
     html = response.text
-    assert "bounded autopilot run 已结束：达到轮数上限。" in html
+    assert "bounded supervised draft run 已结束：达到轮数上限。" in html
     assert "结束状态：达到轮数上限。" in html
     assert "场景 preset：雨夜档案馆（scenario.midnight_archive）" in html
     assert "场景结局判定：部分成功。" in html
@@ -2464,8 +3410,98 @@ def test_experimental_one_shot_preset_config_contract_stays_small_and_bounded() 
     assert archive.visible_safe_endings.max_turns_partial.recap
     assert "旅店旧图纸" in whispering.keeper_only_explanatory_text
     assert "储物间账本残页" in whispering.keeper_only_explanatory_text
+    assert "储物间" in whispering.visible_safe_cues.progress
+    assert "扶手的异常温热" in archive.visible_safe_cues.decisive
+    assert "台阶边缘的擦痕" in archive.visible_safe_cues.decisive
     assert "烧焦便笺" in archive.keeper_only_explanatory_text
     assert "楼梯灼痕" in archive.keeper_only_explanatory_text
+
+
+def test_experimental_one_shot_preset_ending_aligns_terminal_success_anchor_with_progress_cue_for_whispering_guesthouse() -> None:
+    run_result = replace(
+        _make_empty_experimental_one_shot_run_result(),
+        successful_turn_streak=web_app_route.EXPERIMENTAL_ONE_SHOT_SUCCESS_STREAK_TARGET,
+        narrative_work_note_value=(
+            "老板对储物间的问题避而不谈，账房一角的旧木箱与模糊符号把压力继续往更深处推进。"
+        ),
+    )
+
+    ending = web_app_route._judge_experimental_one_shot_scenario_preset_ending(
+        snapshot={"scenario": whispering_guesthouse_payload()},
+        run_result=run_result,
+    )
+
+    assert ending.preset_id == "scenario.whispering_guesthouse"
+    assert ending.judgment == "decisive_success"
+    assert (
+        ending.reason
+        == "run 已从账房记录推进到地窖入口级别的异常，并保持连续 continuity，当前 preset 下可视为一次明确成功的 demo 收尾。"
+    )
+    assert "score" not in ending.reason.lower()
+    assert "dashboard" not in ending.recap.lower()
+
+
+def test_experimental_one_shot_preset_ending_keeps_terminal_success_without_visible_anchor_at_partial_success() -> None:
+    run_result = replace(
+        _make_empty_experimental_one_shot_run_result(),
+        successful_turn_streak=web_app_route.EXPERIMENTAL_ONE_SHOT_SUCCESS_STREAK_TARGET,
+        narrative_work_note_value="老板神情紧张，但当前 transcript 仍缺少更明确的 preset 外显锚点。",
+    )
+
+    ending = web_app_route._judge_experimental_one_shot_scenario_preset_ending(
+        snapshot={"scenario": whispering_guesthouse_payload()},
+        run_result=run_result,
+    )
+
+    assert ending.preset_id == "scenario.whispering_guesthouse"
+    assert ending.judgment == "partial_success"
+    assert (
+        ending.reason
+        == "run 虽形成了连续 mini-arc，但主要停留在账房记录、204 房与旅店动静这一层，因此按部分成功解释。"
+    )
+
+
+def test_experimental_one_shot_preset_ending_aligns_terminal_success_anchor_with_midnight_archive_late_stage_visible_cues() -> None:
+    run_result = replace(
+        _make_empty_experimental_one_shot_run_result(),
+        successful_turn_streak=web_app_route.EXPERIMENTAL_ONE_SHOT_SUCCESS_STREAK_TARGET,
+        narrative_work_note_value="楼梯间的扶手的异常温热还没散去，台阶边缘的擦痕一路指向地下保管柜。",
+        keeper_turn_note_value="守夜人退到一旁，不再阻拦继续下探。",
+    )
+
+    ending = web_app_route._judge_experimental_one_shot_scenario_preset_ending(
+        snapshot={"scenario": midnight_archive_payload()},
+        run_result=run_result,
+    )
+
+    assert ending.preset_id == "scenario.midnight_archive"
+    assert ending.judgment == "decisive_success"
+    assert (
+        ending.reason
+        == "run 已从阅览室目录推进到地下楼梯间的灼热擦痕、余温或金属摩擦声异常，并保持连续 continuity，当前 preset 下可视为一次明确成功的 demo 收尾。"
+    )
+
+
+def test_experimental_one_shot_preset_ending_keeps_midnight_archive_failure_honest_even_with_late_stage_visible_cues() -> None:
+    run_result = replace(
+        _make_empty_experimental_one_shot_run_result(),
+        ending_status="failure",
+        ending_reason="stagnation_threshold",
+        successful_turn_streak=0,
+        narrative_work_note_value="楼梯间的扶手的异常温热仍在，台阶边缘的擦痕却没有继续把调查推进下去。",
+    )
+
+    ending = web_app_route._judge_experimental_one_shot_scenario_preset_ending(
+        snapshot={"scenario": midnight_archive_payload()},
+        run_result=run_result,
+    )
+
+    assert ending.preset_id == "scenario.midnight_archive"
+    assert ending.judgment == "stalled_or_inconclusive"
+    assert (
+        ending.reason
+        == "调查一直围绕借阅目录与守夜人的回避打转，没有把压力继续推进到地下楼梯间异常，因此按停滞 / 未决收尾。"
+    )
 
 
 def test_experimental_one_shot_preset_config_visible_safe_lint_rejects_keeper_only_clue_title() -> None:
@@ -2861,8 +3897,8 @@ def test_experimental_one_shot_preset_internal_diagnostic_exposes_keeper_only_te
     assert response.status_code == 200
     html = response.text
     assert before_snapshot == _get_snapshot(client, session_id)
-    assert "Autoplay Observer" in html
-    assert "模式：bounded one-shot autoplay" in html
+    assert "Supervised Draft Observer" in html
+    assert "模式：bounded one-shot supervised draft run" in html
     assert "当前只显示 4 个代表性 internal helper object" in html
     assert "按轮内部快照" in html
     assert "第 1 轮快照" in html
@@ -2904,7 +3940,7 @@ def test_experimental_one_shot_preset_internal_diagnostic_exposes_keeper_only_te
     assert "封装为 internal agent memo 输入" not in investigator_html
     assert "finalized object：turn_memo" not in investigator_html
     assert "finalized 摘要：整理为当前轮 finalized memo：" not in investigator_html
-    assert "Autoplay Observer" not in investigator_html
+    assert "Supervised Draft Observer" not in investigator_html
 
 
 @pytest.mark.parametrize(
@@ -5507,6 +6543,120 @@ def test_web_app_keeper_workspace_surfaces_pending_ops_and_legacy_handoffs(
     assert f'/playtest/sessions/{session_id}/keeper#live-control"' in html
 
 
+def test_web_app_keeper_workspace_reuses_operator_turn_snapshot_panel(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+    _advance_keeper_dashboard_session(client, session_id)
+
+    first_response = client.get(f"/app/sessions/{session_id}/keeper")
+    second_response = client.get(f"/app/sessions/{session_id}/keeper")
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    html = first_response.text
+    assert "Keeper Operator Turn Snapshot" in html
+    assert 'id="keeper-operator-turn-snapshot"' in html
+    assert "State identity" in html
+    assert "Current situation" in html
+    assert "Pending review" in html
+    assert "Consequence & coverage" in html
+    assert "Suggested actions" in html
+    assert session_id in html
+    assert "state_version" in html
+    assert "旅店账房" in html
+    assert "核对账房记录" in html
+
+    panel_marker = 'id="keeper-operator-turn-snapshot"'
+    first_panel = first_response.text.split(panel_marker, 1)[1].split(
+        '<section class="surface">',
+        1,
+    )[0]
+    second_panel = second_response.text.split(panel_marker, 1)[1].split(
+        '<section class="surface">',
+        1,
+    )[0]
+    assert first_panel == second_panel
+
+
+def test_web_app_investigator_workspace_hides_operator_turn_snapshot_panel(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+    _advance_keeper_dashboard_session(client, session_id)
+
+    response = client.get(f"/app/sessions/{session_id}/investigator/investigator-1")
+
+    assert response.status_code == 200
+    html = response.text
+    assert "Keeper Operator Turn Snapshot" not in html
+    assert "keeper_operator_turn_snapshot" not in html
+    assert "Consequence & coverage" not in html
+
+
+def test_keeper_operator_turn_snapshot_panel_escapes_snapshot_text() -> None:
+    html = render_keeper_operator_turn_snapshot_panel(
+        {
+            "canonical_projection": {
+                "keeper_operator_turn_snapshot": {
+                    "session_id": "session-escape",
+                    "state_version": 2,
+                    "projection_generated_from_version": 2,
+                    "language": "zh-CN",
+                    "current_scene_title": "<script>alert(1)</script>",
+                    "current_beat_title": "<b>beat</b>",
+                    "open_objective_count": 0,
+                    "unresolved_consequence_count": 0,
+                    "hidden_or_keeper_only_consequence_count": 0,
+                    "pending_draft_action_count": 0,
+                    "pending_review_count": 0,
+                    "needs_explicit_approval_count": 0,
+                    "stale_draft_count": 0,
+                    "latest_pending_draft_ids": ["draft<1>"],
+                    "has_bucket_coverage": True,
+                    "has_membership_coverage": False,
+                    "has_edge_coverage": False,
+                    "coverage_owner_kinds_present": ["bucket<script>"],
+                    "top_source_index_keys": ["source<key>"],
+                    "top_relation_keys": [],
+                    "top_coverage_keys": [],
+                    "affected_owner_keys": [],
+                    "top_unresolved_consequence_keys": [],
+                    "recent_event_count": 1,
+                    "latest_canonical_change_version": 2,
+                    "latest_event_summary": "<img src=x onerror=alert(1)>",
+                    "recent_event_ids": ["event<1>"],
+                    "can_rollback": False,
+                    "latest_checkpoint_id": None,
+                    "checkpoint_count": 0,
+                    "rollback_target_version_candidates": [],
+                    "suggested_operator_next_actions": ["inspect<bad>"],
+                }
+            }
+        }
+    )
+
+    assert "<script>alert(1)</script>" not in html
+    assert "<b>beat</b>" not in html
+    assert "<img src=x onerror=alert(1)>" not in html
+    assert "draft<1>" not in html
+    assert "inspect<bad>" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "&lt;b&gt;beat&lt;/b&gt;" in html
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html
+    assert "draft&lt;1&gt;" in html
+    assert "inspect&lt;bad&gt;" in html
+
+
+def test_keeper_operator_turn_snapshot_panel_missing_snapshot_fallback_is_stable() -> None:
+    first_html = render_keeper_operator_turn_snapshot_panel({})
+    second_html = render_keeper_operator_turn_snapshot_panel({})
+
+    assert first_html == second_html
+    assert "Keeper Operator Turn Snapshot" in first_html
+    assert "当前没有可用的 keeper operator turn snapshot。" in first_html
+
+
 def test_web_app_prompt_card_shows_pre_generation_local_context_preview(
     client: TestClient,
 ) -> None:
@@ -5544,6 +6694,88 @@ def test_web_app_draft_card_shows_pre_generation_local_context_preview(
     assert "本次草稿将基于当前 draft 与最近审阅上下文生成，不会直接执行任何动作。" in html
     assert "本次已生成的来源回显" not in html
     assert "当前尚未带入。若采纳，将带入草稿审阅说明" not in html
+    assert "AI supervised draft" not in html
+
+
+def test_web_app_keeper_workspace_shows_compact_ai_provenance_for_ai_draft(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+    ai_payload = _enqueue_fake_keeper_ai_review(client, session_id)
+
+    first_response = client.get(f"/app/sessions/{session_id}/keeper")
+    second_response = client.get(f"/app/sessions/{session_id}/keeper")
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    html = first_response.text
+    assert "AI supervised draft" in html
+    assert "fake" in html
+    assert "keeper" in html
+    assert "valid" in html
+    assert "enqueued_review" in html
+    assert f"ctx {ai_payload['context_fingerprint'][:8]}" in html
+    assert f"proposal {ai_payload['proposal']['fingerprint'][:8]}" in html
+    assert "version current" in html
+    assert "requires approval" in html
+    assert "raw_context" not in html
+    assert "raw_model_output" not in html
+    assert "AI_PLAYER_SECRET_MARKER" not in html
+    assert first_response.text == second_response.text
+
+    investigator_response = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert investigator_response.status_code == 200
+    investigator_html = investigator_response.text
+    assert "AI supervised draft" not in investigator_html
+    assert "keeper_operator_turn_snapshot" not in investigator_html
+    assert "source_index" not in investigator_html
+    assert "typed_relation_group" not in investigator_html
+    assert "typed_coverage_group" not in investigator_html
+    assert "owner_coverage" not in investigator_html
+
+
+def test_web_app_keeper_workspace_marks_ai_provenance_stale_after_state_advances(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+    _enqueue_fake_keeper_ai_review(client, session_id)
+
+    current_response = client.get(f"/app/sessions/{session_id}/keeper")
+
+    assert current_response.status_code == 200
+    current_lines = [
+        line.strip()
+        for line in current_response.text.splitlines()
+        if "AI supervised draft" in line
+    ]
+    assert current_lines
+    assert any("version current" in line for line in current_lines)
+
+    manual_response = client.post(
+        f"/sessions/{session_id}/kp-draft",
+        json={
+            "draft_text": "Manual KP draft advances state after app-shell AI draft enqueue.",
+            "structured_action": {"type": "manual_kp_note", "source": "human_keeper"},
+            "visibility_scope": "kp_only",
+        },
+    )
+    assert manual_response.status_code == 202
+
+    stale_response = client.get(f"/app/sessions/{session_id}/keeper")
+
+    assert stale_response.status_code == 200
+    stale_lines = [
+        line.strip()
+        for line in stale_response.text.splitlines()
+        if "AI supervised draft" in line
+    ]
+    assert stale_lines
+    assert any("version stale" in line for line in stale_lines)
+    assert "raw_context" not in stale_response.text
+    assert "raw_model_output" not in stale_response.text
+    assert "AI_PLAYER_SECRET_MARKER" not in stale_response.text
 
 
 def test_web_app_keeper_assistant_uses_keeper_context_without_writing_state(

@@ -4,6 +4,10 @@ import shutil
 
 import coc_runner.application.session_service as session_service_module
 from fastapi.testclient import TestClient
+from coc_runner.api.ai_provenance_panel import render_ai_provenance_compact
+from coc_runner.api.keeper_operator_snapshot_panel import (
+    render_keeper_operator_turn_snapshot_panel,
+)
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.domain.dice import D100Roll, RollOutcome
 
@@ -179,6 +183,21 @@ def _advance_keeper_dashboard_session(client: TestClient, session_id: str) -> tu
     return prompt_id, draft_id
 
 
+def _enqueue_fake_keeper_ai_review(client: TestClient, session_id: str) -> dict:
+    response = client.post(
+        f"/sessions/{session_id}/ai/supervised-step",
+        json={"role": "keeper", "mode": "enqueue_review"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["draft_id"]
+    return payload
+
+
+def _compact_provenance_lines(html: str) -> list[str]:
+    return [line.strip() for line in html.splitlines() if "AI supervised draft" in line]
+
+
 def test_keeper_dashboard_displays_summary_attention_activity_and_checkpoint_links(
     client: TestClient,
 ) -> None:
@@ -197,6 +216,13 @@ def test_keeper_dashboard_displays_summary_attention_activity_and_checkpoint_lin
     assert response.status_code == 200
     html = response.text
     assert "主持人工作台" in html
+    assert "Keeper Operator Turn Snapshot" in html
+    assert "State identity" in html
+    assert "Current situation" in html
+    assert "Pending review" in html
+    assert "Consequence & coverage" in html
+    assert "Suggested actions" in html
+    assert "review_pending_draft" in html
     assert session_id in html
     assert "雾港旅店的低语" in html
     assert "旅店账房" in html
@@ -228,6 +254,8 @@ def test_keeper_dashboard_shows_lifecycle_control_for_default_planned_session(
 
     assert response.status_code == 200
     html = response.text
+    assert "Keeper Operator Turn Snapshot" in html
+    assert "当前没有 pending draft id。" in html
     assert "会话生命周期" in html
     assert 'id="lifecycle-control"' in html
     assert "当前状态" in html
@@ -261,6 +289,111 @@ def test_keeper_dashboard_attention_items_include_prompt_and_draft_jump_targets(
     assert "前往审阅" in html
     assert f"/sessions/{session_id}/draft-actions/{draft_id}/review" in html
     assert "KP 草稿：若调查员继续追问秦老板，应准备对话压力。" in html
+    assert "AI supervised draft" not in html
+
+
+def test_keeper_dashboard_shows_compact_ai_provenance_for_ai_draft(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+    ai_payload = _enqueue_fake_keeper_ai_review(client, session_id)
+
+    first_response = client.get(f"/playtest/sessions/{session_id}/keeper")
+    second_response = client.get(f"/playtest/sessions/{session_id}/keeper")
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    html = first_response.text
+    assert "AI supervised draft" in html
+    assert "fake" in html
+    assert "keeper" in html
+    assert "valid" in html
+    assert "enqueued_review" in html
+    assert f"ctx {ai_payload['context_fingerprint'][:8]}" in html
+    assert f"proposal {ai_payload['proposal']['fingerprint'][:8]}" in html
+    assert "version current" in html
+    assert "requires approval" in html
+    assert "raw_context" not in html
+    assert "raw_model_output" not in html
+    assert "AI_PLAYER_SECRET_MARKER" not in html
+    assert _compact_provenance_lines(html) == _compact_provenance_lines(
+        second_response.text
+    )
+
+    investigator_response = client.get(
+        f"/playtest/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert investigator_response.status_code == 200
+    investigator_html = investigator_response.text
+    assert "AI supervised draft" not in investigator_html
+    assert "keeper_operator_turn_snapshot" not in investigator_html
+
+
+def test_ai_provenance_compact_renderer_escapes_and_handles_missing_values() -> None:
+    html = render_ai_provenance_compact(
+        {
+            "source": "supervised_ai",
+            "agent_source": "<script>alert(1)</script>",
+            "role": "keeper<img src=x>",
+            "actor_id": "<b>actor</b>",
+            "validation_status": "valid<b>",
+            "result_status": "enqueued_review",
+            "context_fingerprint": "abcdef123456<script>",
+            "proposal_fingerprint": "12345678<img>",
+            "state_version_after": "3",
+            "requires_human_approval": True,
+            "authoritative_execution_invoked": False,
+            "raw_context": "AI_PLAYER_SECRET_MARKER",
+        },
+        current_state_version=4,
+    )
+
+    assert "AI supervised draft" in html
+    assert "ctx abcdef12" in html
+    assert "proposal 12345678" in html
+    assert "version stale" in html
+    assert "<script>" not in html
+    assert "<img" not in html
+    assert "<b>" not in html
+    assert "AI_PLAYER_SECRET_MARKER" not in html
+    assert "&lt;script&gt;" in html
+    assert render_ai_provenance_compact(None) == ""
+    assert render_ai_provenance_compact({"source": "manual"}) == ""
+
+
+def test_keeper_dashboard_marks_ai_provenance_current_then_stale_after_state_advances(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+    _enqueue_fake_keeper_ai_review(client, session_id)
+
+    current_response = client.get(f"/playtest/sessions/{session_id}/keeper")
+
+    assert current_response.status_code == 200
+    current_lines = _compact_provenance_lines(current_response.text)
+    assert current_lines
+    assert any("version current" in line for line in current_lines)
+    assert all("version stale" not in line for line in current_lines)
+
+    manual_response = client.post(
+        f"/sessions/{session_id}/kp-draft",
+        json={
+            "draft_text": "Manual KP draft advances state after AI draft enqueue.",
+            "structured_action": {"type": "manual_kp_note", "source": "human_keeper"},
+            "visibility_scope": "kp_only",
+        },
+    )
+    assert manual_response.status_code == 202
+
+    stale_response = client.get(f"/playtest/sessions/{session_id}/keeper")
+
+    assert stale_response.status_code == 200
+    stale_lines = _compact_provenance_lines(stale_response.text)
+    assert stale_lines
+    assert any("version stale" in line for line in stale_lines)
+    assert "raw_context" not in stale_response.text
+    assert "raw_model_output" not in stale_response.text
+    assert "AI_PLAYER_SECRET_MARKER" not in stale_response.text
 
 
 def test_keeper_dashboard_shows_live_control_entries_and_investigator_page_does_not(
@@ -300,12 +433,21 @@ def test_keeper_dashboard_shows_live_control_entries_and_investigator_page_does_
 
     assert investigator_response.status_code == 200
     investigator_html = investigator_response.text
+    assert "Keeper Operator Turn Snapshot" not in investigator_html
+    assert "keeper_operator_turn_snapshot" not in investigator_html
     assert "会话生命周期" not in investigator_html
     assert "实时控场" not in investigator_html
     assert "规则与知识辅助" not in investigator_html
     assert "/keeper/lifecycle" not in investigator_html
     assert "/keeper/objectives/" not in investigator_html
     assert "/keeper/reveal/" not in investigator_html
+
+
+def test_keeper_operator_turn_snapshot_panel_has_stable_missing_snapshot_fallback() -> None:
+    html = render_keeper_operator_turn_snapshot_panel({})
+
+    assert "Keeper Operator Turn Snapshot" in html
+    assert "当前没有可用的 keeper operator turn snapshot。" in html
 
 
 def test_keeper_dashboard_can_start_minimal_combat_context_and_advance_turn_order(

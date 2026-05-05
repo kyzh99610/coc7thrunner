@@ -10,12 +10,18 @@ import httpx
 from fastapi.testclient import TestClient
 
 from coc_runner.application.local_llm_service import (
+    LlamaCppLocalLLMProvider,
     LocalLLMAssistantRequest,
     LocalLLMService,
     OllamaLocalLLMProvider,
     build_local_llm_generation_restriction,
 )
-from coc_runner.config import Settings, get_settings, resolve_ollama_model_selection
+from coc_runner.config import (
+    Settings,
+    get_settings,
+    normalize_local_llm_provider_setting,
+    resolve_ollama_model_selection,
+)
 from coc_runner.main import create_app
 
 
@@ -201,6 +207,19 @@ def test_local_llm_service_disabled_short_circuits_provider() -> None:
     assert provider.called is False
     assert result.assistant is None
     assert "未启用" in str(result.error_message)
+
+
+def test_local_llm_service_probe_runtime_readiness_reports_disabled_gate() -> None:
+    service = LocalLLMService(enabled=False)
+
+    readiness = service.probe_runtime_readiness()
+
+    assert readiness.status == "disabled"
+    assert readiness.enabled is False
+    assert readiness.live_playthrough_allowed is False
+    assert readiness.endpoint_reachable is None
+    assert readiness.model_available is None
+    assert "不会假装可以走真实成功链" in readiness.not_ready_reason
 
 
 def test_local_llm_service_provider_failure_returns_unavailable() -> None:
@@ -396,6 +415,20 @@ def test_build_local_llm_generation_restriction_for_ollama_stays_small_and_exper
     assert "session_recap" not in restriction.allowed_workspace_keys
 
 
+def test_build_local_llm_generation_restriction_preserves_llamacpp_kind_without_ollama_clamps() -> None:
+    restriction = build_local_llm_generation_restriction(
+        provider_kind="llamacpp",
+        requested_temperature=0.7,
+        requested_max_output_tokens=900,
+    )
+
+    assert restriction.provider_kind == "llamacpp"
+    assert restriction.temperature == 0.7
+    assert restriction.max_output_tokens == 900
+    assert "keeper_workspace" in restriction.allowed_workspace_keys
+    assert "session_recap" in restriction.allowed_workspace_keys
+
+
 def test_resolve_ollama_model_selection_defaults_to_qwen3_14b_and_exposes_quality_and_fallback() -> None:
     selection = resolve_ollama_model_selection("local-model")
 
@@ -489,6 +522,49 @@ def test_local_llm_service_surfaces_missing_ollama_model_cleanly() -> None:
     assert "qwen3:14b" in str(result.error_message)
 
 
+def test_local_llm_service_probe_runtime_readiness_reports_ollama_ready() -> None:
+    provider = OllamaLocalLLMProvider(
+        base_url="http://127.0.0.1:11434",
+        model="qwen3:14b",
+    )
+    service = LocalLLMService(provider, enabled=True)
+
+    with patch(
+        "coc_runner.application.local_llm_service.httpx.get",
+        return_value=_HTTPXResponse({"data": [{"id": "qwen3:14b"}]}),
+    ):
+        readiness = service.probe_runtime_readiness()
+
+    assert readiness.status == "ready"
+    assert readiness.enabled is True
+    assert readiness.provider_kind == "ollama"
+    assert readiness.provider_name == "ollama_local"
+    assert readiness.model == "qwen3:14b"
+    assert readiness.endpoint_reachable is True
+    assert readiness.model_available is True
+    assert readiness.live_playthrough_allowed is True
+
+
+def test_local_llm_service_probe_runtime_readiness_reports_missing_ollama_model() -> None:
+    provider = OllamaLocalLLMProvider(
+        base_url="http://127.0.0.1:11434",
+        model="qwen3:14b",
+    )
+    service = LocalLLMService(provider, enabled=True)
+
+    with patch(
+        "coc_runner.application.local_llm_service.httpx.get",
+        return_value=_HTTPXResponse({"data": [{"id": "other-model"}]}),
+    ):
+        readiness = service.probe_runtime_readiness()
+
+    assert readiness.status == "model_unavailable"
+    assert readiness.endpoint_reachable is True
+    assert readiness.model_available is False
+    assert readiness.live_playthrough_allowed is False
+    assert "未在当前 /models 列表中找到 qwen3:14b" in readiness.not_ready_reason
+
+
 def test_local_llm_service_surfaces_timeout_cleanly() -> None:
     provider = OllamaLocalLLMProvider(
         base_url="http://127.0.0.1:11434",
@@ -512,6 +588,128 @@ def test_local_llm_service_surfaces_timeout_cleanly() -> None:
     assert result.status == "unavailable"
     assert result.assistant is None
     assert result.error_message == "本地 LLM 调用超时。"
+
+
+def test_local_llm_service_probe_runtime_readiness_reports_unreachable_ollama_endpoint() -> None:
+    provider = OllamaLocalLLMProvider(
+        base_url="http://127.0.0.1:11434",
+        model="qwen3:14b",
+    )
+    service = LocalLLMService(provider, enabled=True)
+
+    def _raise_connect_error(url: str, **kwargs):  # pragma: no cover - exercised by service
+        del kwargs
+        raise httpx.ConnectError(
+            "connect failed",
+            request=httpx.Request("GET", url),
+        )
+
+    with patch(
+        "coc_runner.application.local_llm_service.httpx.get",
+        side_effect=_raise_connect_error,
+    ):
+        readiness = service.probe_runtime_readiness()
+
+    assert readiness.status == "endpoint_unreachable"
+    assert readiness.endpoint_reachable is False
+    assert readiness.model_available is None
+    assert readiness.live_playthrough_allowed is False
+    assert readiness.not_ready_reason == "本地 LLM 当前不可连接。"
+
+
+def test_local_llm_service_probe_runtime_readiness_reports_llamacpp_as_provider_unsupported_for_live_beta() -> None:
+    provider = LlamaCppLocalLLMProvider(
+        base_url="http://127.0.0.1:8080/v1",
+        model="qwen3-14b-q4_k_m.gguf",
+    )
+    service = LocalLLMService(provider, enabled=True)
+
+    with patch(
+        "coc_runner.application.local_llm_service.httpx.get",
+        return_value=_HTTPXResponse({"data": [{"id": "qwen3-14b-q4_k_m.gguf"}]}),
+    ):
+        readiness = service.probe_runtime_readiness()
+
+    assert readiness.status == "provider_unsupported"
+    assert readiness.provider_kind == "llamacpp"
+    assert readiness.provider_name == "llama_cpp_local"
+    assert readiness.endpoint_reachable is True
+    assert readiness.model_available is True
+    assert readiness.live_playthrough_allowed is False
+    assert "目标模型可见" in readiness.not_ready_reason
+
+
+def test_local_llm_service_probe_runtime_readiness_reports_llamacpp_endpoint_unreachable() -> None:
+    provider = LlamaCppLocalLLMProvider(
+        base_url="http://127.0.0.1:8080/v1",
+        model="qwen3-14b-q4_k_m.gguf",
+    )
+    service = LocalLLMService(provider, enabled=True)
+
+    def _raise_connect_error(url: str, **kwargs):  # pragma: no cover - exercised by service
+        del kwargs
+        raise httpx.ConnectError(
+            "connect failed",
+            request=httpx.Request("GET", url),
+        )
+
+    with patch(
+        "coc_runner.application.local_llm_service.httpx.get",
+        side_effect=_raise_connect_error,
+    ):
+        readiness = service.probe_runtime_readiness()
+
+    assert readiness.status == "endpoint_unreachable"
+    assert readiness.provider_kind == "llamacpp"
+    assert readiness.endpoint_reachable is False
+    assert readiness.model_available is None
+    assert readiness.live_playthrough_allowed is False
+    assert readiness.not_ready_reason == "本地 LLM 当前不可连接。"
+
+
+def test_local_llm_service_probe_runtime_readiness_reports_llamacpp_catalog_missing_without_promoting_live_beta() -> None:
+    provider = LlamaCppLocalLLMProvider(
+        base_url="http://127.0.0.1:8080/v1",
+        model="qwen3-14b-q4_k_m.gguf",
+    )
+    service = LocalLLMService(provider, enabled=True)
+
+    with patch(
+        "coc_runner.application.local_llm_service.httpx.get",
+        return_value=_HTTPXErrorResponse(
+            status_code=404,
+            payload={"error": {"message": "models endpoint missing"}},
+        ),
+    ):
+        readiness = service.probe_runtime_readiness()
+
+    assert readiness.status == "provider_unsupported"
+    assert readiness.provider_kind == "llamacpp"
+    assert readiness.endpoint_reachable is True
+    assert readiness.model_available is None
+    assert readiness.live_playthrough_allowed is False
+    assert "/models serving 信息当前不可用" in readiness.not_ready_reason
+
+
+def test_local_llm_service_probe_runtime_readiness_reports_llamacpp_model_missing() -> None:
+    provider = LlamaCppLocalLLMProvider(
+        base_url="http://127.0.0.1:8080/v1",
+        model="qwen3-14b-q4_k_m.gguf",
+    )
+    service = LocalLLMService(provider, enabled=True)
+
+    with patch(
+        "coc_runner.application.local_llm_service.httpx.get",
+        return_value=_HTTPXResponse({"data": [{"id": "other-model.gguf"}]}),
+    ):
+        readiness = service.probe_runtime_readiness()
+
+    assert readiness.status == "model_unavailable"
+    assert readiness.provider_kind == "llamacpp"
+    assert readiness.endpoint_reachable is True
+    assert readiness.model_available is False
+    assert readiness.live_playthrough_allowed is False
+    assert "未在 /models 列表中找到 qwen3-14b-q4_k_m.gguf" in readiness.not_ready_reason
 
 
 def test_ollama_local_llm_provider_normalizes_base_url_and_uses_chat_completions_api() -> None:
@@ -596,6 +794,35 @@ def test_get_settings_reads_ollama_provider_and_output_cap_from_env() -> None:
     assert settings.local_llm_max_output_tokens == 640
 
 
+def test_get_settings_normalizes_llamacpp_provider_alias_from_env() -> None:
+    try:
+        with patch.dict(
+            os.environ,
+            {
+                "COC_RUNNER_LOCAL_LLM_ENABLED": "1",
+                "COC_RUNNER_LOCAL_LLM_PROVIDER": "llama.cpp",
+                "COC_RUNNER_LOCAL_LLM_BASE_URL": "http://127.0.0.1:8080/v1",
+                "COC_RUNNER_LOCAL_LLM_MODEL": "qwen3-14b-q4_k_m.gguf",
+            },
+            clear=False,
+        ):
+            get_settings.cache_clear()
+            settings = get_settings()
+    finally:
+        get_settings.cache_clear()
+
+    assert settings.local_llm_enabled is True
+    assert settings.local_llm_provider == "llamacpp"
+    assert settings.local_llm_base_url == "http://127.0.0.1:8080/v1"
+    assert settings.local_llm_runtime_model == "qwen3-14b-q4_k_m.gguf"
+
+
+def test_normalize_local_llm_provider_setting_accepts_llama_cpp_aliases() -> None:
+    assert normalize_local_llm_provider_setting("llama.cpp") == "llamacpp"
+    assert normalize_local_llm_provider_setting("llama_cpp") == "llamacpp"
+    assert normalize_local_llm_provider_setting("llamacpp") == "llamacpp"
+
+
 def test_create_app_builds_ollama_local_llm_service_from_settings() -> None:
     base_dir = Path("test-artifacts")
     base_dir.mkdir(exist_ok=True)
@@ -623,5 +850,148 @@ def test_create_app_builds_ollama_local_llm_service_from_settings() -> None:
         assert service.max_output_tokens == 700
         assert service.generation_restriction.provider_kind == "ollama"
         assert "keeper_workspace" not in service.generation_restriction.allowed_workspace_keys
+    finally:
+        shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def test_create_app_builds_llamacpp_local_llm_service_without_promoting_it_to_ollama_path() -> None:
+    base_dir = Path("test-artifacts")
+    base_dir.mkdir(exist_ok=True)
+    run_dir = base_dir / f"llamacpp_local_llm_service_{uuid4().hex}"
+    run_dir.mkdir()
+    db_path = run_dir / "llamacpp-app.db"
+    try:
+        app = create_app(
+            Settings(
+                db_url=f"sqlite:///{db_path.as_posix()}",
+                local_llm_enabled=True,
+                local_llm_provider="llama.cpp",
+                local_llm_base_url="http://127.0.0.1:8080/v1",
+                local_llm_model="qwen3-14b-q4_k_m.gguf",
+                local_llm_max_output_tokens=1200,
+            )
+        )
+
+        with TestClient(app):
+            service = app.state.local_llm_service
+            with patch(
+                "coc_runner.application.local_llm_service.httpx.get",
+                return_value=_HTTPXResponse({"data": [{"id": "qwen3-14b-q4_k_m.gguf"}]}),
+            ):
+                readiness = service.probe_runtime_readiness()
+
+        assert isinstance(service.provider, LlamaCppLocalLLMProvider)
+        assert service.provider.base_url == "http://127.0.0.1:8080/v1"
+        assert service.provider.model == "qwen3-14b-q4_k_m.gguf"
+        assert service.max_output_tokens == 1200
+        assert service.generation_restriction.provider_kind == "llamacpp"
+        assert "keeper_workspace" in service.generation_restriction.allowed_workspace_keys
+        assert readiness.status == "provider_unsupported"
+        assert readiness.endpoint_reachable is True
+        assert readiness.model_available is True
+        assert readiness.live_playthrough_allowed is False
+    finally:
+        shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def test_create_app_injects_protective_abort_smoke_local_llm_service_when_env_enabled() -> None:
+    base_dir = Path("test-artifacts")
+    base_dir.mkdir(exist_ok=True)
+    run_dir = base_dir / f"protective_abort_smoke_local_llm_service_{uuid4().hex}"
+    run_dir.mkdir()
+    db_path = run_dir / "protective-abort-smoke-app.db"
+    try:
+        with patch.dict(
+            os.environ,
+            {
+                "COC_RUNNER_ELECTRON_SMOKE_PROTECTIVE_ABORT": "1",
+            },
+            clear=False,
+        ):
+            app = create_app(
+                Settings(
+                    db_url=f"sqlite:///{db_path.as_posix()}",
+                    local_llm_enabled=True,
+                    local_llm_provider="ollama",
+                )
+            )
+
+            with TestClient(app):
+                service = app.state.local_llm_service
+                readiness = service.probe_runtime_readiness()
+                result = service.generate_assistant(
+                    LocalLLMAssistantRequest(
+                        workspace_key="experimental_ai_visible_continuity_draft",
+                        task_key="draft_bridge",
+                        task_label="Visible continuity bridge 草稿",
+                        context={"viewer": {"actor_id": "investigator-1"}},
+                    )
+                )
+
+        assert readiness.status == "ready"
+        assert readiness.provider_kind == "ollama"
+        assert readiness.live_playthrough_allowed is True
+        assert result.status == "success"
+        assert result.assistant is not None
+        assert "储物间账本残页" in (result.assistant.draft_text or "")
+    finally:
+        shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def test_create_app_injects_protective_abort_continuation_smoke_profile_when_env_enabled() -> None:
+    base_dir = Path("test-artifacts")
+    base_dir.mkdir(exist_ok=True)
+    run_dir = (
+        base_dir
+        / f"protective_abort_continuation_smoke_local_llm_service_{uuid4().hex}"
+    )
+    run_dir.mkdir()
+    db_path = run_dir / "protective-abort-continuation-smoke-app.db"
+    try:
+        with patch.dict(
+            os.environ,
+            {
+                "COC_RUNNER_ELECTRON_SMOKE_PROTECTIVE_ABORT": "1",
+                "COC_RUNNER_ELECTRON_SMOKE_PROTECTIVE_ABORT_PROFILE": "continuation",
+            },
+            clear=False,
+        ):
+            app = create_app(
+                Settings(
+                    db_url=f"sqlite:///{db_path.as_posix()}",
+                    local_llm_enabled=True,
+                    local_llm_provider="ollama",
+                )
+            )
+
+            with TestClient(app):
+                service = app.state.local_llm_service
+                readiness = service.probe_runtime_readiness()
+                first_result = service.generate_assistant(
+                    LocalLLMAssistantRequest(
+                        workspace_key="experimental_ai_visible_continuity_draft",
+                        task_key="draft_bridge",
+                        task_label="Visible continuity bridge 草稿",
+                        context={"viewer": {"actor_id": "investigator-1"}},
+                    )
+                )
+                second_result = service.generate_assistant(
+                    LocalLLMAssistantRequest(
+                        workspace_key="experimental_ai_visible_continuity_draft",
+                        task_key="draft_bridge",
+                        task_label="Visible continuity bridge 草稿",
+                        context={"viewer": {"actor_id": "investigator-1"}},
+                    )
+                )
+
+        assert readiness.status == "ready"
+        assert readiness.provider_kind == "ollama"
+        assert readiness.live_playthrough_allowed is True
+        assert getattr(service, "model", "") == "smoke-protective-abort-continuation"
+        assert first_result.assistant is not None
+        assert second_result.assistant is not None
+        assert "储物间账本残页" in (first_result.assistant.draft_text or "")
+        assert "储物间账本残页" not in (second_result.assistant.draft_text or "")
+        assert "公开继续围绕" in (second_result.assistant.draft_text or "")
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)

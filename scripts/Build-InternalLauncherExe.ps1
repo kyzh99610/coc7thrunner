@@ -90,3 +90,6 @@ if (-not (Test-Path $exePath)) {
 
 Write-Host "Built internal launcher exe:"
 Write-Host $exePath
+$exeItem = Get-Item $exePath
+Write-Host ("Size bytes: {0}" -f $exeItem.Length)
+Write-Host ("Last write time: {0:o}" -f $exeItem.LastWriteTime)

@@ -16,6 +16,7 @@ import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping
+from urllib.parse import quote
 
 
 DEFAULT_HOST = "127.0.0.1"
@@ -24,12 +25,22 @@ DEFAULT_WEB_PATH = "/app/sessions"
 DEFAULT_EXPERIMENTAL_DEMO_PATH = "/app/experimental-ai-demo"
 DEFAULT_EXPERIMENTAL_DEMO_BOOT_QUERY = "?demo_boot=1"
 DEFAULT_EXPERIMENTAL_DEMO_FRESH_BOOT_QUERY = "?demo_boot=1&fresh=1"
+DEFAULT_EXPERIMENTAL_LIVE_BETA_BOOT_QUERY = "?demo_boot=1&fresh=1&live_beta=1"
+MIDNIGHT_ARCHIVE_SCENARIO_TEMPLATE = "midnight_archive"
 DEFAULT_HEALTH_PATH = "/healthz"
 MAX_LOG_LINES = 200
 ENV_PROBE_TIMEOUT_SECONDS = 15.0
 HEALTHCHECK_TIMEOUT_SECONDS = 0.5
 STARTUP_TIMEOUT_SECONDS = 15.0
 PROJECT_ROOT_SENTINEL = Path("src") / "coc_runner" / "main.py"
+DEFAULT_ELECTRON_ENTRY_DIR = Path("desktop") / "electron"
+DEFAULT_ELECTRON_RUNTIME_SPEC = "electron@41.1.1"
+LOCAL_ELECTRON_BINARY = (
+    DEFAULT_ELECTRON_ENTRY_DIR
+    / "node_modules"
+    / ".bin"
+    / ("electron.cmd" if os.name == "nt" else "electron")
+)
 FATAL_ERROR_LOG_NAME = "internal-local-launcher-fatal.log"
 FATAL_ERROR_TITLE = "CoC Runner Internal Local Launcher"
 _UNSET = object()
@@ -158,6 +169,31 @@ def bundled_python(project_root: Path) -> Path:
     return project_root / ".tools" / "python312" / "python.exe"
 
 
+def default_electron_entry(project_root: Path) -> Path:
+    return project_root / DEFAULT_ELECTRON_ENTRY_DIR
+
+
+def default_electron_runner() -> str:
+    return "npx.cmd" if os.name == "nt" else "npx"
+
+
+def local_electron_runner(project_root: Path) -> Path:
+    return project_root / LOCAL_ELECTRON_BINARY
+
+
+def build_electron_runner_command_prefix(
+    *,
+    project_root: Path,
+    electron_runner: str | None = None,
+) -> list[str]:
+    if electron_runner:
+        return [electron_runner, "--yes", DEFAULT_ELECTRON_RUNTIME_SPEC]
+    local_runner = local_electron_runner(project_root)
+    if local_runner.exists():
+        return [str(local_runner)]
+    return [default_electron_runner(), "--yes", DEFAULT_ELECTRON_RUNTIME_SPEC]
+
+
 def build_launcher_subprocess_env(
     project_root: Path,
     base_env: Mapping[str, str] | None = None,
@@ -174,6 +210,34 @@ def build_launcher_subprocess_env(
     env["TMP"] = str(temp_root)
     env["TEMP"] = str(temp_root)
     return env
+
+
+def build_electron_live_beta_command(
+    *,
+    project_root: Path,
+    service_python: Path,
+    host: str = DEFAULT_HOST,
+    port: int = DEFAULT_PORT,
+    scenario_template: str | None = None,
+    electron_runner: str | None = None,
+    electron_entry: Path | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> tuple[list[str], dict[str, str], Path]:
+    entry = (electron_entry or default_electron_entry(project_root)).resolve()
+    env = build_launcher_subprocess_env(project_root, base_env)
+    env["COC_RUNNER_ELECTRON_SERVICE_PYTHON"] = str(service_python)
+    env["COC_RUNNER_ELECTRON_HOST"] = host
+    env["COC_RUNNER_ELECTRON_PORT"] = str(port)
+    command = [
+        *build_electron_runner_command_prefix(
+            project_root=project_root,
+            electron_runner=electron_runner,
+        ),
+        str(entry),
+    ]
+    if scenario_template:
+        command.extend(["--scenario-template", scenario_template])
+    return command, env, entry
 
 
 def build_service_command(
@@ -431,12 +495,23 @@ class LocalServiceManager:
     def experimental_demo_url(self) -> str:
         return f"http://{self.host}:{self.port}{DEFAULT_EXPERIMENTAL_DEMO_PATH}"
 
-    def build_experimental_demo_boot_url(self, *, fresh: bool = False) -> str:
-        query = (
-            DEFAULT_EXPERIMENTAL_DEMO_FRESH_BOOT_QUERY
-            if fresh
-            else DEFAULT_EXPERIMENTAL_DEMO_BOOT_QUERY
-        )
+    def build_experimental_demo_boot_url(
+        self,
+        *,
+        fresh: bool = False,
+        live_beta: bool = False,
+        scenario_template: str | None = None,
+    ) -> str:
+        if live_beta:
+            query = DEFAULT_EXPERIMENTAL_LIVE_BETA_BOOT_QUERY
+        else:
+            query = (
+                DEFAULT_EXPERIMENTAL_DEMO_FRESH_BOOT_QUERY
+                if fresh
+                else DEFAULT_EXPERIMENTAL_DEMO_BOOT_QUERY
+            )
+        if scenario_template:
+            query += "&scenario_template=" + quote(str(scenario_template), safe="")
         return f"{self.experimental_demo_url}{query}"
 
     @property
@@ -446,6 +521,17 @@ class LocalServiceManager:
     @property
     def experimental_demo_fresh_boot_url(self) -> str:
         return self.build_experimental_demo_boot_url(fresh=True)
+
+    @property
+    def experimental_live_beta_boot_url(self) -> str:
+        return self.build_experimental_demo_boot_url(live_beta=True)
+
+    @property
+    def experimental_midnight_archive_live_beta_boot_url(self) -> str:
+        return self.build_experimental_demo_boot_url(
+            live_beta=True,
+            scenario_template=MIDNIGHT_ARCHIVE_SCENARIO_TEMPLATE,
+        )
 
     @property
     def health_url(self) -> str:
@@ -552,12 +638,49 @@ class LocalServiceManager:
     def open_browser(self) -> bool:
         return self._open_url(self.web_url)
 
-    def open_experimental_demo(self, *, fresh: bool = False) -> bool:
+    def open_experimental_demo(
+        self,
+        *,
+        fresh: bool = False,
+        live_beta: bool = False,
+        scenario_template: str | None = None,
+    ) -> bool:
         if not probe_healthz(self.health_url):
             self.poll()
             self._last_error = "当前服务未运行；请先启动本地应用后再打开 experimental AI demo。"
             return False
-        return self._open_url(self.build_experimental_demo_boot_url(fresh=fresh))
+        return self._open_url(
+            self.build_experimental_demo_boot_url(
+                fresh=fresh,
+                live_beta=live_beta,
+                scenario_template=scenario_template,
+            )
+        )
+
+    def launch_electron_live_beta(self, *, scenario_template: str | None = None) -> bool:
+        command, env, entry = build_electron_live_beta_command(
+            project_root=self.project_root,
+            service_python=self.service_python,
+            host=self.host,
+            port=self.port,
+            scenario_template=scenario_template,
+            base_env=self.base_env,
+        )
+        if not entry.exists():
+            self._last_error = f"当前缺少 Electron wrapper 入口：{entry}"
+            return False
+        try:
+            subprocess.Popen(
+                command,
+                cwd=self.project_root,
+                env=env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except OSError as exc:
+            self._last_error = str(exc)
+            return False
+        self._last_error = ""
+        return True
 
     def _open_url(self, url: str) -> bool:
         try:
@@ -764,6 +887,10 @@ def run_launcher_window(
     status_var = tk.StringVar(value=manager.snapshot().status_text)
     reuse_url_var = tk.StringVar(value=manager.experimental_demo_boot_url)
     fresh_url_var = tk.StringVar(value=manager.experimental_demo_fresh_boot_url)
+    live_beta_url_var = tk.StringVar(value=manager.experimental_live_beta_boot_url)
+    midnight_archive_live_beta_url_var = tk.StringVar(
+        value=manager.experimental_midnight_archive_live_beta_boot_url
+    )
     port_var = tk.StringVar(value=str(manager.port))
     error_var = tk.StringVar(value="")
     env_var = tk.StringVar(value=_environment_display_text(manager.snapshot().environment))
@@ -780,7 +907,7 @@ def run_launcher_window(
     ).pack(anchor="w")
     ttk.Label(
         header,
-        text="仅供本地 / internal 使用：默认续看最近 experimental observer demo，也可显式从 fresh demo 重新开始；仍只复用现有 demo boot 主链。",
+        text="仅供本地 / internal 使用：可续看当前 demo、从 fresh demo 重开，或打开 Electron supervised review shell；AI 草稿仍需人工审核。",
     ).pack(anchor="w", pady=(4, 10))
 
     controls = ttk.Frame(frame)
@@ -788,6 +915,18 @@ def run_launcher_window(
     ttk.Button(controls, text="检查环境", command=lambda: _refresh_environment()).pack(side="left")
     ttk.Button(controls, text="启动并续看 Demo", command=lambda: _start_service()).pack(side="left", padx=(8, 0))
     ttk.Button(controls, text="启动全新 Demo", command=lambda: _start_service(fresh=True)).pack(side="left", padx=(8, 0))
+    ttk.Button(
+        controls,
+        text="打开 Supervised Review Shell",
+        command=lambda: _launch_electron_live_beta(),
+    ).pack(side="left", padx=(8, 0))
+    ttk.Button(
+        controls,
+        text="打开 Review Shell（雨夜档案馆）",
+        command=lambda: _launch_electron_live_beta(
+            scenario_template=MIDNIGHT_ARCHIVE_SCENARIO_TEMPLATE
+        ),
+    ).pack(side="left", padx=(8, 0))
     ttk.Button(controls, text="停止本地应用", command=lambda: _stop_service()).pack(side="left", padx=(8, 0))
     ttk.Button(controls, text="打开 Sessions 首页", command=lambda: _open_browser()).pack(side="left", padx=(8, 0))
     ttk.Button(
@@ -803,6 +942,10 @@ def run_launcher_window(
     ttk.Label(status_frame, textvariable=reuse_url_var).pack(anchor="w", padx=(18, 0))
     ttk.Label(status_frame, text="全新 Demo URL：").pack(anchor="w", pady=(6, 0))
     ttk.Label(status_frame, textvariable=fresh_url_var).pack(anchor="w", padx=(18, 0))
+    ttk.Label(status_frame, text="Supervised Shell URL：").pack(anchor="w", pady=(6, 0))
+    ttk.Label(status_frame, textvariable=live_beta_url_var).pack(anchor="w", padx=(18, 0))
+    ttk.Label(status_frame, text="Supervised Shell URL（雨夜档案馆）：").pack(anchor="w", pady=(6, 0))
+    ttk.Label(status_frame, textvariable=midnight_archive_live_beta_url_var).pack(anchor="w", padx=(18, 0))
     ttk.Label(status_frame, text="端口：").pack(anchor="w", pady=(6, 0))
     ttk.Label(status_frame, textvariable=port_var).pack(anchor="w", padx=(18, 0))
     ttk.Label(
@@ -838,6 +981,10 @@ def run_launcher_window(
         status_var.set(snapshot.status_text)
         reuse_url_var.set(snapshot.url)
         fresh_url_var.set(manager.experimental_demo_fresh_boot_url)
+        live_beta_url_var.set(manager.experimental_live_beta_boot_url)
+        midnight_archive_live_beta_url_var.set(
+            manager.experimental_midnight_archive_live_beta_boot_url
+        )
         port_var.set(str(snapshot.port))
         error_var.set(snapshot.last_error)
         env_var.set(_environment_display_text(snapshot.environment))
@@ -868,6 +1015,10 @@ def run_launcher_window(
 
     def _open_experimental_demo(*, fresh: bool = False) -> None:
         manager.open_experimental_demo(fresh=fresh)
+        _apply_snapshot(manager.snapshot())
+
+    def _launch_electron_live_beta(*, scenario_template: str | None = None) -> None:
+        manager.launch_electron_live_beta(scenario_template=scenario_template)
         _apply_snapshot(manager.snapshot())
 
     def _poll() -> None:

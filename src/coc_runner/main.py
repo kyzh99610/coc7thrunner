@@ -19,9 +19,7 @@ from coc_runner.application.dice_execution import (
 )
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.local_llm_service import (
-    LocalLLMService,
-    OllamaLocalLLMProvider,
-    OpenAICompatibleLocalLLMProvider,
+    build_local_llm_service_from_settings,
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.config import Settings, get_settings
@@ -34,8 +32,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     runtime_settings = settings or get_settings()
     database = Database(runtime_settings.db_url)
     dice_execution_backend = None
-    local_llm_provider = None
-    local_llm_configuration_error = None
     if runtime_settings.dice_backend_mode == "dice_style_subprocess":
         dice_execution_backend = DiceStyleExecutionBackend(
             client=DiceStyleSubprocessClient(
@@ -45,30 +41,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 timeout_seconds=runtime_settings.dice_subprocess_timeout_seconds,
             )
         )
-    if runtime_settings.local_llm_enabled:
-        if runtime_settings.local_llm_base_url:
-            if runtime_settings.local_llm_provider == "ollama":
-                local_llm_provider = OllamaLocalLLMProvider(
-                    base_url=runtime_settings.local_llm_base_url,
-                    model=runtime_settings.local_llm_runtime_model,
-                    timeout_seconds=runtime_settings.local_llm_timeout_seconds,
-                )
-            else:
-                local_llm_provider = OpenAICompatibleLocalLLMProvider(
-                    base_url=runtime_settings.local_llm_base_url,
-                    model=runtime_settings.local_llm_runtime_model,
-                    api_key=runtime_settings.local_llm_api_key,
-                    timeout_seconds=runtime_settings.local_llm_timeout_seconds,
-                )
-        else:
-            if runtime_settings.local_llm_provider == "ollama":
-                local_llm_configuration_error = (
-                    "已启用本地 LLM，但尚未配置本地 Ollama endpoint。"
-                )
-            else:
-                local_llm_configuration_error = (
-                    "已启用本地 LLM，但尚未配置本地 OpenAI-compatible endpoint。"
-                )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -86,13 +58,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             knowledge_repository,
             default_language=runtime_settings.default_language,
         )
-        app.state.local_llm_service = LocalLLMService(
-            local_llm_provider,
-            enabled=runtime_settings.local_llm_enabled,
-            configuration_error=local_llm_configuration_error,
-            max_output_tokens=runtime_settings.local_llm_max_output_tokens,
+        app.state.local_llm_service = build_local_llm_service_from_settings(
+            runtime_settings
         )
         app.state.experimental_autonomous_session_loop_store = {}
+        app.state.enable_internal_ai_table_loop_api = (
+            runtime_settings.enable_internal_ai_table_loop_api
+        )
         app.state.settings = runtime_settings
         yield
 

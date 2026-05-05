@@ -10,6 +10,10 @@ from fastapi.responses import HTMLResponse
 from pydantic import ValidationError
 
 from coc_runner.api.dependencies import get_knowledge_service, get_session_service
+from coc_runner.api.ai_provenance_panel import render_ai_provenance_compact
+from coc_runner.api.keeper_operator_snapshot_panel import (
+    render_keeper_operator_turn_snapshot_panel,
+)
 from coc_runner.api.routes.playtest_knowledge import router as playtest_knowledge_router
 from coc_runner.api.routes.playtest_setup import router as playtest_setup_router
 from coc_runner.api.routes.playtest_shared import (
@@ -1051,6 +1055,7 @@ def _render_draft_jump_targets(
     *,
     session_id: str,
     reviewer_id: str,
+    current_state_version: int | None = None,
 ) -> str:
     if not drafts:
         return ""
@@ -1058,6 +1063,13 @@ def _render_draft_jump_targets(
     for draft in drafts[:3]:
         draft_id = str(draft.get("draft_id", "draft"))
         draft_text = escape(str(draft.get("draft_text", "未命名草稿")))
+        structured_action = draft.get("structured_action")
+        ai_provenance_html = render_ai_provenance_compact(
+            structured_action.get("ai_provenance")
+            if isinstance(structured_action, dict)
+            else None,
+            current_state_version=current_state_version,
+        )
         review_status = draft.get("review_status")
         risk_level = draft.get("risk_level")
         rationale_summary = draft.get("rationale_summary")
@@ -1079,6 +1091,7 @@ def _render_draft_jump_targets(
                 requires_explicit_approval:
                 <span class="mono">{escape(str(requires_explicit_approval).lower())}</span>
               </p>
+              {ai_provenance_html}
               {
                   f'<p>{escape(str(rationale_summary))}</p>'
                   if rationale_summary
@@ -2341,6 +2354,7 @@ def _render_keeper_dashboard_page(
       {_render_notice(notice)}
       {_render_detail(detail)}
       {_render_warning_summary(warnings)}
+      {render_keeper_operator_turn_snapshot_panel(current_view)}
       <section class="panel">
         <h2>会话摘要</h2>
         <div class="summary-grid">
@@ -2412,7 +2426,12 @@ def _render_keeper_dashboard_page(
           operator_id=keeper_id,
           san_aftermath_suggestions=san_aftermath_suggestions,
       )}
-      {_render_draft_jump_targets(pending_drafts, session_id=session_id, reviewer_id=keeper_id)}
+      {_render_draft_jump_targets(
+          pending_drafts,
+          session_id=session_id,
+          reviewer_id=keeper_id,
+          current_state_version=current_view.get('state_version'),
+      )}
       <section class="panel" id="recent-activity">
         <h2>最近活动</h2>
         <div class="recent-list">

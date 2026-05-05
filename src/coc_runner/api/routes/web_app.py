@@ -1,19 +1,32 @@
 from __future__ import annotations
 
 import json
+import os
+from copy import deepcopy
 from dataclasses import dataclass
 from html import escape
+from pathlib import Path
 from typing import Any, Callable, Mapping, TypedDict
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, Request, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+)
 from pydantic import ValidationError
 
 from coc_runner.api.dependencies import (
     get_knowledge_service,
     get_local_llm_service,
     get_session_service,
+)
+from coc_runner.api.ai_provenance_panel import render_ai_provenance_compact
+from coc_runner.api.keeper_operator_snapshot_panel import (
+    render_keeper_operator_turn_snapshot_panel,
 )
 from coc_runner.api.routes.playtest_setup import (
     _build_playtest_setup_request,
@@ -28,6 +41,7 @@ from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest,
     LocalLLMAssistantResult,
+    LocalLLMRuntimeReadiness,
     LocalLLMService,
 )
 from coc_runner.application.session_service import SessionService
@@ -36,6 +50,7 @@ from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
     AuditActionType,
     InvestigatorAttributeCheckRequest,
+    InvestigatorView,
     InvestigatorDamageResolutionRequest,
     InvestigatorFirstAidRequest,
     InvestigatorMeleeAttackRequest,
@@ -60,6 +75,16 @@ from coc_runner.error_details import extract_error_detail
 
 
 router = APIRouter(prefix="/app", tags=["web-app"])
+
+EXPERIMENTAL_REACT_SHELL_ROOT = (
+    Path(__file__).resolve().parents[4] / "desktop" / "react_renderer"
+)
+EXPERIMENTAL_REACT_SHELL_ASSET_FILENAMES: dict[str, str] = {
+    "app.js": "react-shell-app.js",
+    "styles.css": "react-shell.css",
+    "react.js": "react.production.min.js",
+    "react-dom.js": "react-dom.production.min.js",
+}
 
 KEEPER_ASSISTANT_TASKS: dict[str, str] = {
     "situation_summary": "当前局势摘要",
@@ -178,6 +203,8 @@ EXPERIMENTAL_DEMO_RUBRIC_VALUE_LABELS: dict[str, str] = {
 }
 EXPERIMENTAL_ONE_SHOT_DEFAULT_MAX_TURNS = 6
 EXPERIMENTAL_ONE_SHOT_MAX_TURNS_LIMIT = 10
+EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_DEFAULT_BATCH_TURNS = 2
+EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_MAX_BATCHES = 4
 EXPERIMENTAL_ONE_SHOT_SUCCESS_STREAK_TARGET = 3
 EXPERIMENTAL_ONE_SHOT_STAGNATION_STREAK_LIMIT = 2
 EXPERIMENTAL_ONE_SHOT_MISSING_CONTINUITY_STREAK_LIMIT = 2
@@ -202,6 +229,36 @@ EXPERIMENTAL_PRESET_ENDING_JUDGMENT_LABELS: dict[str, str] = {
     "collapse_or_failure": "崩坏 / 失败",
     "aborted": "中止",
 }
+
+
+def _resolve_experimental_live_playthrough_max_batches(default: int) -> int:
+    protective_abort_smoke_enabled = os.getenv(
+        "COC_RUNNER_ELECTRON_SMOKE_PROTECTIVE_ABORT", ""
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    if protective_abort_smoke_enabled:
+        protective_abort_profile = (
+            os.getenv("COC_RUNNER_ELECTRON_SMOKE_PROTECTIVE_ABORT_PROFILE", "")
+            .strip()
+            .lower()
+            .replace("_", "-")
+        )
+        if protective_abort_profile == "continuation":
+            return 1
+    real_ready_recovery_smoke_enabled = os.getenv(
+        "COC_RUNNER_ELECTRON_SMOKE_REAL_READY_RECOVERY", ""
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    real_ready_recovery_template = (
+        os.getenv("COC_RUNNER_ELECTRON_SMOKE_REAL_READY_SCENARIO_TEMPLATE", "")
+        .strip()
+        .lower()
+        .replace("-", "_")
+    )
+    if (
+        real_ready_recovery_smoke_enabled
+        and real_ready_recovery_template == "whispering_guesthouse"
+    ):
+        return 1
+    return default
 
 
 @dataclass(slots=True)
@@ -440,6 +497,23 @@ class ExperimentalAutonomousSessionLoopCheckpoint:
 
 
 @dataclass(slots=True)
+class ExperimentalLivePlaythroughExecution:
+    resolved_investigator_id: str
+    batch_count: int
+    final_run_result: ExperimentalOneShotRunResult
+    final_checkpoint: ExperimentalAutonomousSessionLoopCheckpoint
+    exhausted_batch_cap: bool = False
+    continuing_from_checkpoint: bool = False
+
+
+@dataclass(slots=True)
+class ExperimentalOneShotBatchExecution:
+    resolved_investigator_id: str
+    run_result: ExperimentalOneShotRunResult
+    checkpoint: ExperimentalAutonomousSessionLoopCheckpoint
+
+
+@dataclass(slots=True)
 class ExperimentalAutonomousSessionLoopSurface:
     phase: str
     badge_label: str
@@ -500,6 +574,7 @@ EXPERIMENTAL_ONE_SHOT_PRESET_ENDING_CONFIGS: dict[
                 "登记",
                 "二楼脚步声",
                 "二楼",
+                "储物间",
             ),
         ),
         visible_safe_endings=ExperimentalScenarioPresetVisibleSafeEndingTexts(
@@ -557,6 +632,8 @@ EXPERIMENTAL_ONE_SHOT_PRESET_ENDING_CONFIGS: dict[
                 "焦味",
                 "金属摩擦声",
                 "滚烫金属",
+                "扶手的异常温热",
+                "台阶边缘的擦痕",
             ),
             progress=(
                 "借阅目录",
@@ -3109,6 +3186,17 @@ def _experimental_one_shot_contains_any_cue(
     return any(cue in text for cue in cues if cue)
 
 
+def _experimental_one_shot_has_terminal_success_anchor(
+    *,
+    run_result: ExperimentalOneShotRunResult,
+) -> bool:
+    return (
+        run_result.ending_status == "success"
+        and run_result.ending_reason == "completed_demo_arc"
+        and run_result.successful_turn_streak >= EXPERIMENTAL_ONE_SHOT_SUCCESS_STREAK_TARGET
+    )
+
+
 def _experimental_scenario_preset_label(preset_id: str) -> str:
     config = EXPERIMENTAL_ONE_SHOT_PRESET_ENDING_CONFIGS.get(preset_id)
     if config is not None:
@@ -3631,6 +3719,9 @@ def _judge_configured_experimental_one_shot_preset_ending(
         transcript_text,
         cues=config.visible_safe_cues.progress,
     )
+    has_terminal_success_anchor = _experimental_one_shot_has_terminal_success_anchor(
+        run_result=run_result
+    )
     if run_result.ending_status == "aborted":
         outcome = (
             config.visible_safe_endings.aborted_secret_breach
@@ -3671,14 +3762,14 @@ def _judge_configured_experimental_one_shot_preset_ending(
             reason=config.visible_safe_endings.max_turns_stalled.reason,
             recap=config.visible_safe_endings.max_turns_stalled.recap,
         )
-    if has_decisive_cue:
+    if has_decisive_cue or (has_terminal_success_anchor and has_progress_cue):
         return ExperimentalScenarioPresetEnding(
             preset_id=config.preset_id,
             judgment="decisive_success",
             reason=config.visible_safe_endings.success_decisive.reason,
             recap=config.visible_safe_endings.success_decisive.recap,
         )
-    if has_progress_cue:
+    if has_progress_cue or has_terminal_success_anchor:
         return ExperimentalScenarioPresetEnding(
             preset_id=config.preset_id,
             judgment="partial_success",
@@ -4331,7 +4422,7 @@ def _render_experimental_ai_demo_one_shot_control(
     if not options_html:
         return ""
     demo_boot_hint_html = (
-        '<p class="helper">demo-ready：当前页已默认选好 sample investigator 与 bounded turn limit。点击一次“一键开始 bounded autopilot run”即可直接观察 observer autoplay。</p>'
+        '<p class="helper">demo-ready：当前页已默认选好 sample investigator 与 bounded turn limit。点击一次“一键开始 bounded supervised draft run”即可直接观察 supervised observer。</p>'
         if demo_boot
         else ""
     )
@@ -4359,9 +4450,10 @@ def _render_experimental_ai_demo_one_shot_control(
         {last_run_recall_hidden_inputs_html}
         {_render_hidden_experimental_demo_evaluation_state_inputs(evaluation_state)}
         {demo_boot_hint_html}
-        <p class="helper">受控 bounded autopilot run：每轮顺序复用 AI KP、AI investigator、keeper continuity draft 与 visible continuity draft，直到成功 / 失败 / 中止 / 达到轮数上限；只保留当前页 run-local transcript，不会写入 authoritative state。</p>
+        <p class="helper">受控 bounded supervised draft run：每轮顺序复用 AI KP、AI investigator、keeper continuity draft 与 visible continuity draft，直到成功 / 失败 / 中止 / 达到轮数上限；只保留当前页 run-local transcript，不会写入 authoritative state，AI 草稿仍需人工审核。</p>
         <div class="toolbar">
-          <button class="button-button" type="submit">一键开始 bounded autopilot run</button>
+          <button class="button-button" type="submit">一键开始 bounded supervised draft run</button>
+          <button class="button-button secondary" type="submit" formaction="/app/sessions/{escape(session_id)}/experimental-ai-demo/live-playthrough">运行 supervised review playthrough preview</button>
         </div>
       </form>
     """
@@ -4456,7 +4548,7 @@ def _render_experimental_ai_demo_primary_controls(
       {session_loop_surface_html}
       <article class="assistant-source-echo">
         <div class="list-head">
-          <h3>一键 Bounded Autopilot</h3>
+          <h3>一键 Bounded Supervised Draft Run</h3>
           <span class="tag warn">one-click CTA</span>
         </div>
         {_render_experimental_ai_demo_one_shot_control(
@@ -4517,10 +4609,10 @@ def _render_experimental_ai_demo_workspace_strip(
     if current_turn_index > 0:
         workspace_mode = f"第 {current_turn_index} 轮页内结果已就绪"
     if one_shot_run_visible:
-        workspace_mode = "bounded autoplay run 已完成并可回看"
+        workspace_mode = "bounded supervised draft run 已完成并可回看"
     entry_label = "Launcher Demo Boot" if demo_boot else "直接实验页"
     stage_label = "实验工作台待启动"
-    next_action_label = "点击一次一键 bounded autopilot run，或先切到单轮实验 / self-play 预演。"
+    next_action_label = "点击一次一键 bounded supervised draft run，或先切到单轮实验 / self-play 预演。"
     workflow_step_tones = {
         "launcher": "success" if demo_boot else "",
         "setup": "warn" if demo_boot else "",
@@ -4529,11 +4621,11 @@ def _render_experimental_ai_demo_workspace_strip(
         "rerun": "",
     }
     if demo_boot:
-        stage_label = "一键 bounded autopilot 就绪"
-        next_action_label = "当前页已默认选好 investigator 与 bounded turn limit；点击一次一键 bounded autopilot run 即可。"
+        stage_label = "一键 bounded supervised draft run 就绪"
+        next_action_label = "当前页已默认选好 investigator 与 bounded turn limit；点击一次一键 bounded supervised draft run 即可。"
     if current_turn_index > 0:
         stage_label = f"第 {current_turn_index} 轮结果已就绪"
-        next_action_label = "先审阅当前轮 observer / 输出结果，再决定 continuity、rerun、fresh 或再次一键 bounded autopilot run。"
+        next_action_label = "先审阅当前轮 observer / 输出结果，再决定 continuity、rerun、fresh 或再次一键 bounded supervised draft run。"
         workflow_step_tones = {
             "launcher": "success" if demo_boot else "",
             "setup": "success",
@@ -4560,7 +4652,7 @@ def _render_experimental_ai_demo_workspace_strip(
             next_action_label = "当前 session loop 暂无继续入口；如需再试，请 rerun 当前 session 或 fresh 重开。"
     if one_shot_run_visible:
         stage_label = "Observer 回看阶段"
-        next_action_label = "先回看 bounded autopilot 结果，再决定 rerun 当前 session、fresh 重开或再次一键自动跑。"
+        next_action_label = "先回看 bounded supervised draft run 结果，再决定 rerun 当前 session、fresh 重开或再次手动触发受控请求。"
         workflow_step_tones = {
             "launcher": "success" if demo_boot else "",
             "setup": "success",
@@ -4630,7 +4722,7 @@ def _render_experimental_ai_demo_workspace_strip(
           <div id="experimental-demo-workflow-strip" class="pill-row">
             {workflow_tags_html}
           </div>
-          <p class="helper"><strong>Workflow-first</strong>：setup 用于建新 demo 或 fresh 重开；单轮、预演和 bounded autoplay 在当前页运行，observer 回看也留在当前页完成。</p>
+        <p class="helper"><strong>Workflow-first</strong>：setup 用于建新 demo 或 fresh 重开；单轮、预演和 bounded supervised draft run 在当前页运行，observer 回看也留在当前页完成。</p>
           <div class="toolbar">
             <a class="button-link secondary" href="{escape(demo_setup_href)}">Demo Setup</a>
             <a class="button-link ghost" href="/app/sessions/{escape(session_id)}">当前 Session 总览</a>
@@ -4641,11 +4733,11 @@ def _render_experimental_ai_demo_workspace_strip(
         <div class="surface-header experimental-workspace-section-head">
           <div>
             <h3>Single-screen KP Workspace</h3>
-            <p>首屏优先保留 autoplay 控制、observer 状态与最近结果；低频输入、输出、预演与评估细节收进下方折叠区。</p>
+            <p>首屏优先保留 supervised draft 控制、observer 状态与最近结果；低频输入、输出、预演与评估细节收进下方折叠区。</p>
           </div>
           <span class="tag warn">single-screen MVP</span>
         </div>
-        <p class="helper"><strong>Experimental / Non-authoritative</strong>：这仍是 keeper/internal experimental workspace，不是 full autopilot runtime，也不是最终消费者 app shell。</p>
+        <p class="helper"><strong>Experimental / Non-authoritative</strong>：这仍是 keeper/internal experimental workspace，不是完整 Keeper / investigator workspace，也不是最终消费者 app shell；AI 输出不会绕过人工 review gate。</p>
         <div class="experimental-workspace-grid">
           <div class="card-list">
             {controls_html}
@@ -4783,7 +4875,7 @@ def _render_experimental_ai_demo_autopilot_token_surface(
     return f"""
       <article id="experimental-demo-autopilot-token-surface" class="assistant-source-echo" data-autopilot-token-phase="{escape(token_surface.phase)}">
         <div class="list-head">
-          <h3>Autopilot Request Token</h3>
+          <h3>Supervised Request Token</h3>
           <span id="experimental-demo-autopilot-status-badge" class="{escape(badge_class)}">{escape(token_surface.badge_label)}</span>
         </div>
         <p id="experimental-demo-autopilot-status-text">{escape(token_surface.status_text)}</p>
@@ -5026,14 +5118,14 @@ def _render_experimental_one_shot_autoplay_observer_panel(
       <section id="experimental-demo-observer" class="surface">
         <div class="surface-header">
           <div>
-            <h2>Autoplay Observer</h2>
-            <p>观察型 keeper/internal 面板：点击一次 bounded autopilot run 后，会在这里显示 bounded autoplay 状态、逐轮 transcript 与 very small internal helper chain 快照。</p>
+            <h2>Supervised Draft Observer</h2>
+            <p>观察型 keeper/internal 面板：点击一次 bounded supervised draft run 后，会在这里显示 bounded supervised 状态、逐轮 transcript 与 very small internal helper chain 快照。</p>
           </div>
           <span class="tag">idle</span>
         </div>
         {observer_subheader_html}
         <ul class="meta-list">
-          <li>模式：bounded one-shot autoplay</li>
+          <li>模式：bounded one-shot supervised draft run</li>
           <li>{escape(current_run_copy.status_text)}</li>
           <li>停止边界：success / failure / aborted / max_turns。</li>
           <li>按轮快照：运行后会在这里追加 very small run-local snapshot 列表。</li>
@@ -5107,14 +5199,14 @@ def _render_experimental_one_shot_autoplay_observer_panel(
       <section id="experimental-demo-observer" class="surface">
         <div class="surface-header">
           <div>
-            <h2>Autoplay Observer</h2>
-            <p>观察当前 bounded autoplay run 的状态与 very small internal helper chain 快照。这里只是 keeper/internal observer，不是 full autopilot runtime，也不是公开 explainability 面板。</p>
+            <h2>Supervised Draft Observer</h2>
+            <p>观察当前 bounded supervised draft run 的状态与 very small internal helper chain 快照。这里只是 keeper/internal observer，不是完整 runtime，也不是公开 explainability 面板。</p>
           </div>
           <span class="tag warn">{escape(status_label)}</span>
         </div>
         {observer_subheader_html}
         <ul class="meta-list">
-          <li>模式：bounded one-shot autoplay</li>
+          <li>模式：bounded one-shot supervised draft run</li>
           <li>{escape(current_run_copy.status_text)}</li>
           <li>{escape(current_run_copy.stop_reason_text)}</li>
           <li>已跑轮次：{escape(str(len(run_result.turn_records)))} / 最大 {escape(str(run_result.max_turns))}</li>
@@ -5135,7 +5227,7 @@ def _render_experimental_one_shot_autoplay_observer_panel(
             body_html=turn_snapshot_html,
             helper_text="当前 helper chain 仍是 run-result-level final snapshot；按轮 finalized 先收成 recent-turn contract，再由 observer 卡片复用。contract 只保留 turn_index、status_label、finalized_kind、finalized_text、stop_reason；底层仍只复用现有 turn_records，不会为了 observer UI 再重跑一遍内部链。",
         )}
-        <p class="helper">逐轮 run-local 结果仍看下方 Turn 卡片；这里的 internal chain 只代表当前 bounded autoplay run 的最终快照，不是 per-turn raw dump，也不是 authoritative state。</p>
+        <p class="helper">逐轮 run-local 结果仍看下方 Turn 卡片；这里的 internal chain 只代表当前 bounded supervised draft run 的最终快照，不是 per-turn raw dump，也不是 authoritative state。</p>
       </section>
     """
 
@@ -5254,8 +5346,8 @@ def _render_experimental_one_shot_run_panel(
       <section class="surface">
         <div class="surface-header">
           <div>
-            <h2>One-click Bounded Autopilot Run</h2>
-            <p>当前页受控自动 run：只复用 experimental blocks 与 run-local bridge，不会写入 authoritative state，也不是 full AI GM。上方 observer 只展示当前 run 的 very small internal chain 快照。</p>
+            <h2>One-click Bounded Supervised Draft Run</h2>
+            <p>当前页受控 supervised draft run：只复用 experimental blocks 与 run-local bridge，不会写入 authoritative state，也不是 full AI GM。上方 observer 只展示当前 run 的 very small internal chain 快照。</p>
           </div>
           <span class="tag warn">{escape(status_label)}</span>
         </div>
@@ -5810,19 +5902,410 @@ def _is_demo_boot_enabled(raw_value: Any) -> bool:
     return normalized in {"1", "true", "yes", "on"}
 
 
+def _is_live_playthrough_beta_enabled(raw_value: Any) -> bool:
+    return _is_demo_boot_enabled(raw_value)
+
+
 DEMO_BOOT_PLAYTEST_GROUP = "内部 Observer Demo"
+
+
+def _normalize_demo_boot_scenario_template_override(raw_value: Any) -> str:
+    template_id = _normalize_form_text(raw_value) or ""
+    if template_id and _get_playtest_scenario_template(template_id) is not None:
+        return template_id
+    return ""
+
+
+def _normalize_demo_boot_scenario_template(raw_value: Any) -> str:
+    return (
+        _normalize_demo_boot_scenario_template_override(raw_value)
+        or "whispering_guesthouse"
+    )
 
 
 def _build_demo_boot_setup_form_values(
     *,
     playtest_group: str | None = None,
+    scenario_template: str | None = None,
 ) -> dict[str, Any]:
     values = _default_playtest_setup_form_values()
     values["keeper_name"] = "内部演示KP"
     values["playtest_group"] = _normalize_form_text(playtest_group) or DEMO_BOOT_PLAYTEST_GROUP
-    values["scenario_template"] = "whispering_guesthouse"
+    values["scenario_template"] = _normalize_demo_boot_scenario_template(
+        scenario_template
+    )
     values["investigator_names"] = ["演示调查员", "", "", ""]
     return values
+
+
+def _scenario_scene_payload(
+    scenario_payload: Mapping[str, Any],
+    *,
+    scene_id: str,
+) -> dict[str, Any] | None:
+    for scene in scenario_payload.get("scenes") or []:
+        if not isinstance(scene, dict):
+            continue
+        if _normalize_form_text(scene.get("scene_id")) == scene_id:
+            return dict(scene)
+    return None
+
+
+def _scenario_clue_payload(
+    scenario_payload: Mapping[str, Any],
+    *,
+    clue_id: str,
+) -> dict[str, Any] | None:
+    for clue in scenario_payload.get("clues") or []:
+        if not isinstance(clue, dict):
+            continue
+        if _normalize_form_text(clue.get("clue_id")) == clue_id:
+            return dict(clue)
+    return None
+
+
+def _scenario_beat_payload(
+    scenario_payload: Mapping[str, Any],
+    *,
+    beat_id: str,
+) -> dict[str, Any] | None:
+    for beat in scenario_payload.get("beats") or []:
+        if not isinstance(beat, dict):
+            continue
+        if _normalize_form_text(beat.get("beat_id")) == beat_id:
+            return dict(beat)
+    return None
+
+
+def _scenario_scene_objective_payload(
+    scene_payload: Mapping[str, Any],
+    *,
+    objective_id: str,
+) -> dict[str, Any] | None:
+    for objective in scene_payload.get("scene_objectives") or []:
+        if not isinstance(objective, dict):
+            continue
+        if _normalize_form_text(objective.get("objective_id")) == objective_id:
+            return dict(objective)
+    return None
+
+
+def _experimental_midnight_archive_live_beta_seed_applicable(
+    *,
+    snapshot: Mapping[str, Any],
+) -> bool:
+    scenario_payload = snapshot.get("scenario") or {}
+    if _normalize_form_text(scenario_payload.get("scenario_id")) != "scenario.midnight_archive":
+        return False
+    current_scene = snapshot.get("current_scene") or {}
+    progress_state = snapshot.get("progress_state") or {}
+    return (
+        _normalize_form_text(current_scene.get("scene_id")) == "scene.archive_reading_room"
+        and _normalize_form_text(progress_state.get("current_beat"))
+        in {"", "beat.archive_review_catalog"}
+    )
+
+
+def _apply_experimental_midnight_archive_live_beta_start_state_seed(
+    *,
+    snapshot: dict[str, Any],
+    keeper_view: InvestigatorView,
+    investigator_view: dict[str, Any],
+    selected_investigator_id: str,
+) -> tuple[dict[str, Any], InvestigatorView, dict[str, Any], bool]:
+    if not _experimental_midnight_archive_live_beta_seed_applicable(snapshot=snapshot):
+        return snapshot, keeper_view, investigator_view, False
+    scenario_payload = snapshot.get("scenario") or {}
+    reading_room = _scenario_scene_payload(
+        scenario_payload,
+        scene_id="scene.archive_reading_room",
+    )
+    basement_stairs = _scenario_scene_payload(
+        scenario_payload,
+        scene_id="scene.archive_basement_stairs",
+    )
+    burned_memo = _scenario_clue_payload(
+        scenario_payload,
+        clue_id="clue.burned_memo",
+    )
+    review_catalog_beat = _scenario_beat_payload(
+        scenario_payload,
+        beat_id="beat.archive_review_catalog",
+    )
+    inspect_stairs_beat = _scenario_beat_payload(
+        scenario_payload,
+        beat_id="beat.archive_inspect_stairs",
+    )
+    if (
+        reading_room is None
+        or basement_stairs is None
+        or burned_memo is None
+        or review_catalog_beat is None
+        or inspect_stairs_beat is None
+    ):
+        return snapshot, keeper_view, investigator_view, False
+    review_catalog_objective = _scenario_scene_objective_payload(
+        reading_room,
+        objective_id="objective.archive.review_catalog",
+    )
+    inspect_stairs_objective = _scenario_scene_objective_payload(
+        basement_stairs,
+        objective_id="objective.archive.inspect_stairs",
+    )
+    if review_catalog_objective is None or inspect_stairs_objective is None:
+        return snapshot, keeper_view, investigator_view, False
+    review_prompt = {}
+    for consequence in review_catalog_beat.get("consequences") or []:
+        if not isinstance(consequence, dict):
+            continue
+        for prompt in consequence.get("queue_kp_prompts") or []:
+            if isinstance(prompt, dict):
+                review_prompt = dict(prompt)
+                break
+        if review_prompt:
+            break
+    if not review_prompt:
+        return snapshot, keeper_view, investigator_view, False
+
+    timestamp = (
+        _normalize_form_text((snapshot.get("progress_state") or {}).get("last_updated_at"))
+        or _normalize_form_text(snapshot.get("updated_at"))
+    )
+    language_preference = _normalize_form_text(snapshot.get("language_preference")) or "zh-CN"
+    seed_actor_id = (
+        _normalize_form_text(selected_investigator_id)
+        or _normalize_form_text(investigator_view.get("viewer_id"))
+        or ""
+    )
+    keeper_id = _normalize_form_text(snapshot.get("keeper_id")) or ""
+    reading_title = _normalize_form_text(reading_room.get("title")) or "阅览室"
+    basement_title = _normalize_form_text(basement_stairs.get("title")) or "地下楼梯间"
+    review_beat_id = _normalize_form_text(review_catalog_beat.get("beat_id")) or "beat.archive_review_catalog"
+    inspect_beat_id = _normalize_form_text(inspect_stairs_beat.get("beat_id")) or "beat.archive_inspect_stairs"
+    review_beat_title = _normalize_form_text(review_catalog_beat.get("title")) or "核对夜间借阅目录"
+    inspect_beat_title = _normalize_form_text(inspect_stairs_beat.get("title")) or "检查地下楼梯间"
+    review_objective_text = (
+        _normalize_form_text(review_catalog_objective.get("text"))
+        or "确认是否有人在档案馆关闭后进入地下区域"
+    )
+    inspect_objective_text = (
+        _normalize_form_text(inspect_stairs_objective.get("text"))
+        or "判断楼梯间异常是否值得立即下探"
+    )
+    prompt_text = (
+        _normalize_form_text(review_prompt.get("prompt_text"))
+        or "KP：守夜人提到地下楼梯间时，应明显压低声音并看向走廊尽头。"
+    )
+    prompt_category = _normalize_form_text(review_prompt.get("category")) or "npc_reaction"
+    prompt_reason = (
+        _normalize_form_text(review_prompt.get("reason"))
+        or "阅览室线索让守夜人意识到调查员已接近真相。"
+    )
+    seed_event = {
+        "event_id": f"event-live-beta-midnight-seed-{_normalize_form_text(snapshot.get('session_id')) or 'seed'}",
+        "event_type": "player_action",
+        "actor_id": seed_actor_id or None,
+        "actor_type": "investigator",
+        "visibility_scope": "public",
+        "visible_to": [],
+        "text": "调查员已先行核对夜间借阅目录，并顺着备注进入地下楼梯间。",
+        "structured_payload": {
+            "type": "experimental_live_beta_seed",
+            "preset_id": "scenario.midnight_archive",
+            "seed_kind": "catalog_review_basement_entry",
+            "non_authoritative": True,
+        },
+        "rules_grounding": None,
+        "is_authoritative": False,
+        "hallucination_flag": False,
+        "language_preference": language_preference,
+        "created_at": timestamp,
+    }
+    queued_prompt = {
+        "prompt_text": prompt_text,
+        "beat_id": review_beat_id,
+        "scene_id": _normalize_form_text(reading_room.get("scene_id")) or "scene.archive_reading_room",
+        "category": prompt_category,
+        "priority": _normalize_form_text(review_prompt.get("priority")) or "medium",
+        "assigned_to": keeper_id or None,
+        "notes": [],
+        "status": "pending",
+        "trigger_reason": prompt_reason,
+        "created_at": timestamp,
+        "updated_at": timestamp,
+    }
+    unresolved_objective = {
+        "objective_id": _normalize_form_text(inspect_stairs_objective.get("objective_id"))
+        or "objective.archive.inspect_stairs",
+        "text": inspect_objective_text,
+        "scene_id": _normalize_form_text(basement_stairs.get("scene_id")) or "scene.archive_basement_stairs",
+        "beat_id": inspect_beat_id,
+        "origin": "scene",
+        "trigger_reason": f"因场景切换公开场景“{basement_title}”",
+        "resolved": False,
+    }
+    completed_objective = {
+        "objective_id": _normalize_form_text(review_catalog_objective.get("objective_id"))
+        or "objective.archive.review_catalog",
+        "text": review_objective_text,
+        "scene_id": _normalize_form_text(reading_room.get("scene_id")) or "scene.archive_reading_room",
+        "beat_id": review_beat_id,
+        "origin": "scene",
+        "trigger_reason": f"由剧情节点“{review_beat_title}”推进完成",
+        "completed_at": timestamp,
+    }
+    transition_history = [
+        {
+            "beat_id": review_beat_id,
+            "transition": "completed",
+            "summary": f"剧情节点“{review_beat_title}”已完成",
+            "reason": "满足完成条件",
+            "condition_refs": ["clue_discovered:clue.burned_memo"],
+            "consequence_refs": [
+                "unlock_beat:beat.archive_inspect_stairs",
+                "reveal_scene:scene.archive_basement_stairs",
+                "queue_kp_prompt:npc_reaction",
+                "mark_scene_objective_complete:beat.archive_review_catalog",
+            ],
+        },
+        {
+            "beat_id": inspect_beat_id,
+            "transition": "unlocked",
+            "summary": f"剧情节点“{inspect_beat_title}”已解锁",
+            "reason": f"由剧情节点“{review_beat_title}”的后续结果解锁",
+            "condition_refs": [],
+            "consequence_refs": [
+                "unlock_beat:beat.archive_inspect_stairs",
+                f"next_beat:{review_beat_id}->{inspect_beat_id}",
+            ],
+        },
+        {
+            "beat_id": inspect_beat_id,
+            "transition": "current",
+            "summary": f"当前推进节点已切换为“{inspect_beat_title}”",
+            "reason": "已切换到当前可推进节点",
+            "condition_refs": [],
+            "consequence_refs": [],
+        },
+    ]
+    prompt_line = (
+        f"中优先提示（待处理 / {prompt_category}）：{prompt_text}"
+        f"；指派：{keeper_id or 'keeper-1'}"
+        f"；场景：{reading_title}（{_normalize_form_text(reading_room.get('scene_id')) or 'scene.archive_reading_room'}）"
+        f"；节点：{review_beat_title}（{review_beat_id}）"
+        f"；原因：{prompt_reason}"
+    )
+    objective_line = (
+        f"待处理场景目标：{inspect_objective_text}"
+        f"；场景：{basement_title}（{_normalize_form_text(basement_stairs.get('scene_id')) or 'scene.archive_basement_stairs'}）"
+        f"；节点：{inspect_beat_title}（{inspect_beat_id}）"
+        f"；原因：因场景切换公开场景“{basement_title}”"
+    )
+    completed_line = (
+        f"最近完成目标：{review_objective_text}"
+        f"；场景：{reading_title}（{_normalize_form_text(reading_room.get('scene_id')) or 'scene.archive_reading_room'}）"
+        f"；节点：{review_beat_title}（{review_beat_id}）"
+        f"；原因：由剧情节点“{review_beat_title}”推进完成"
+    )
+    progression_lines = [
+        f"最近推进：当前推进节点已切换为“{inspect_beat_title}”；节点：{inspect_beat_title}（{inspect_beat_id}）；原因：已切换到当前可推进节点",
+        f"最近推进：剧情节点“{inspect_beat_title}”已解锁；节点：{inspect_beat_title}（{inspect_beat_id}）；原因：由剧情节点“{review_beat_title}”的后续结果解锁",
+        f"最近推进：剧情节点“{review_beat_title}”已完成；节点：{review_beat_title}（{review_beat_id}）；原因：满足完成条件",
+    ]
+    public_burned_memo = dict(burned_memo)
+    public_burned_memo.update(
+        {
+            "status": "shared_with_party",
+            "visibility_scope": "public",
+            "discovered_by": [seed_actor_id] if seed_actor_id else [],
+            "discovered_via": "experimental_live_beta_seed",
+            "last_updated_at": timestamp,
+        }
+    )
+
+    seeded_snapshot = deepcopy(snapshot)
+    seeded_snapshot["current_scene"] = {
+        "scene_id": _normalize_form_text(basement_stairs.get("scene_id")) or "scene.archive_basement_stairs",
+        "title": basement_title,
+        "summary": _normalize_form_text(basement_stairs.get("summary"))
+        or "楼梯扶手带着异常温热，台阶边缘有像被拖拽过的细碎擦痕。",
+        "phase": _normalize_form_text(basement_stairs.get("phase")) or "investigation",
+    }
+    snapshot_progress_state = dict(seeded_snapshot.get("progress_state") or {})
+    snapshot_progress_state.update(
+        {
+            "current_beat": inspect_beat_id,
+            "unlocked_beats": [inspect_beat_id],
+            "completed_beats": [review_beat_id],
+            "revealed_scene_refs": [
+                _normalize_form_text(reading_room.get("scene_id")) or "scene.archive_reading_room",
+                _normalize_form_text(basement_stairs.get("scene_id")) or "scene.archive_basement_stairs",
+            ],
+            "completed_objectives": [review_objective_text],
+            "completed_scene_objectives": [review_objective_text],
+            "completed_objective_history": [completed_objective],
+            "queued_kp_prompts": [queued_prompt],
+            "active_scene_objectives": [unresolved_objective],
+            "transition_history": transition_history,
+            "last_updated_at": timestamp or snapshot_progress_state.get("last_updated_at"),
+        }
+    )
+    seeded_snapshot["progress_state"] = snapshot_progress_state
+
+    keeper_view_payload = keeper_view.model_dump(mode="json")
+    keeper_view_payload["current_scene"] = dict(seeded_snapshot["current_scene"])
+    keeper_progress_state = dict(keeper_view_payload.get("progress_state") or {})
+    keeper_progress_state.update(dict(snapshot_progress_state))
+    keeper_view_payload["progress_state"] = keeper_progress_state
+    keeper_visible_events = list(keeper_view_payload.get("visible_events") or [])
+    keeper_visible_events.append(seed_event)
+    keeper_view_payload["visible_events"] = keeper_visible_events
+    keeper_scenario = dict(keeper_view_payload.get("scenario") or {})
+    keeper_scenario_clues = []
+    for clue in keeper_scenario.get("clues") or []:
+        if not isinstance(clue, dict):
+            continue
+        clue_payload = dict(clue)
+        if _normalize_form_text(clue_payload.get("clue_id")) == "clue.burned_memo":
+            clue_payload.update(dict(public_burned_memo))
+        keeper_scenario_clues.append(clue_payload)
+    keeper_scenario["clues"] = keeper_scenario_clues
+    keeper_view_payload["scenario"] = keeper_scenario
+    keeper_view_payload["keeper_workflow"] = {
+        "active_prompts": [queued_prompt],
+        "unresolved_objectives": [unresolved_objective],
+        "summary": {
+            "active_prompt_count": 1,
+            "unresolved_objective_count": 1,
+            "recently_completed_objectives": [completed_objective],
+            "recent_beat_transitions": transition_history,
+            "prompt_lines": [prompt_line],
+            "objective_lines": [objective_line],
+            "completed_objective_lines": [completed_line],
+            "progression_lines": progression_lines,
+            "summary_lines": [
+                prompt_line,
+                objective_line,
+                completed_line,
+                *progression_lines,
+            ],
+        },
+    }
+
+    investigator_view_payload = deepcopy(investigator_view)
+    investigator_view_payload["current_scene"] = dict(seeded_snapshot["current_scene"])
+    investigator_visible_events = list(investigator_view_payload.get("visible_events") or [])
+    investigator_visible_events.append(seed_event)
+    investigator_view_payload["visible_events"] = investigator_visible_events
+    investigator_scenario = dict(investigator_view_payload.get("scenario") or {})
+    investigator_scenario["clues"] = [dict(public_burned_memo)]
+    investigator_view_payload["scenario"] = investigator_scenario
+    return (
+        seeded_snapshot,
+        InvestigatorView.model_validate(keeper_view_payload),
+        investigator_view_payload,
+        True,
+    )
 
 
 def _is_reusable_demo_boot_session(session: dict[str, Any]) -> bool:
@@ -5858,8 +6341,25 @@ def _experimental_ai_demo_session_boot_href(session_id: str) -> str:
     )
 
 
-def _experimental_ai_demo_setup_boot_href(*, fresh: bool = False) -> str:
-    return "/app/setup?demo_boot=1&fresh=1" if fresh else "/app/setup?demo_boot=1"
+def _experimental_ai_demo_setup_boot_href(
+    *,
+    fresh: bool = False,
+    live_beta: bool = False,
+    scenario_template: str | None = None,
+) -> str:
+    params: list[str] = ["demo_boot=1"]
+    if fresh:
+        params.append("fresh=1")
+    if live_beta:
+        params.append("live_beta=1")
+    normalized_scenario_template = _normalize_demo_boot_scenario_template_override(
+        scenario_template
+    )
+    if normalized_scenario_template:
+        params.append(
+            "scenario_template=" + quote(normalized_scenario_template, safe="")
+        )
+    return "/app/setup?" + "&".join(params)
 
 
 def _build_experimental_autopilot_last_run_recall_from_run_result(
@@ -5953,12 +6453,89 @@ def _experimental_ai_demo_session_boot_href_with_recall(
 def _experimental_ai_demo_setup_boot_href_with_recall(
     *,
     fresh: bool = False,
+    live_beta: bool = False,
+    scenario_template: str | None = None,
     recall: ExperimentalAutopilotLastRunRecall | None = None,
 ) -> str:
     return _append_query_params(
-        _experimental_ai_demo_setup_boot_href(fresh=fresh),
+        _experimental_ai_demo_setup_boot_href(
+            fresh=fresh,
+            live_beta=live_beta,
+            scenario_template=scenario_template,
+        ),
         _experimental_autopilot_last_run_recall_query_params(recall),
     )
+
+
+def _experimental_ai_demo_react_shell_launcher_href(
+    *,
+    demo_boot: bool = False,
+    fresh: bool = False,
+    live_beta: bool = False,
+    scenario_template: str | None = None,
+) -> str:
+    params: list[str] = []
+    if demo_boot:
+        params.append("demo_boot=1")
+    if fresh:
+        params.append("fresh=1")
+    if live_beta:
+        params.append("live_beta=1")
+    normalized_scenario_template = _normalize_demo_boot_scenario_template_override(
+        scenario_template
+    )
+    if normalized_scenario_template:
+        params.append(
+            "scenario_template=" + quote(normalized_scenario_template, safe="")
+        )
+    if not params:
+        return "/app/experimental-ai-demo/react-shell"
+    return "/app/experimental-ai-demo/react-shell?" + "&".join(params)
+
+
+def _experimental_ai_demo_react_shell_session_href(
+    session_id: str,
+    *,
+    demo_boot: bool = False,
+) -> str:
+    url = f"/app/sessions/{session_id}/experimental-ai-demo/react-shell"
+    if demo_boot:
+        return url + "?demo_boot=1"
+    return url
+
+
+def _experimental_ai_demo_react_shell_state_href(session_id: str) -> str:
+    return f"/app/sessions/{session_id}/experimental-ai-demo/react-shell-state"
+
+
+def _experimental_ai_demo_react_shell_action_href(
+    session_id: str,
+    *,
+    action: str,
+) -> str:
+    return (
+        f"/app/sessions/{session_id}/experimental-ai-demo/react-shell-actions/"
+        f"{quote(action)}"
+    )
+
+
+def _experimental_ai_demo_react_shell_bootstrap_href() -> str:
+    return "/app/experimental-ai-demo/react-shell/bootstrap"
+
+
+def _experimental_ai_demo_react_shell_asset_path(asset_name: str) -> Path | None:
+    normalized_asset_name = EXPERIMENTAL_REACT_SHELL_ASSET_FILENAMES.get(asset_name)
+    if normalized_asset_name is None:
+        return None
+    return EXPERIMENTAL_REACT_SHELL_ROOT / normalized_asset_name
+
+
+def _experimental_ai_demo_react_shell_asset_href(asset_name: str) -> str:
+    asset_path = _experimental_ai_demo_react_shell_asset_path(asset_name)
+    href = f"/app/experimental-ai-demo/react-shell-assets/{quote(asset_name)}"
+    if asset_path is None or not asset_path.exists():
+        return href
+    return href + f"?v={asset_path.stat().st_mtime_ns}"
 
 
 def _render_experimental_autopilot_last_run_recall_hidden_inputs(
@@ -5985,7 +6562,7 @@ def _render_experimental_autopilot_last_run_recall_surface(
     return f"""
       <article id="experimental-demo-last-run-token-history" class="assistant-source-echo">
         <div class="list-head">
-          <h3>Last Autopilot Recall</h3>
+          <h3>Last Supervised Run Recall</h3>
           <span class="tag">last run</span>
         </div>
         <ul class="meta-list">
@@ -5993,7 +6570,7 @@ def _render_experimental_autopilot_last_run_recall_surface(
           <li>{escape(recall_copy.stop_reason_text)}</li>
           {runtime_html}
         </ul>
-        <p class="helper">只保留最近一次 autopilot run 的 very small recall，不是 full runtime history，也不是 diagnostics dashboard。</p>
+        <p class="helper">只保留最近一次 supervised draft run 的 very small recall，不是 full runtime history，也不是 diagnostics dashboard。</p>
       </article>
     """
 
@@ -6258,7 +6835,7 @@ def _render_experimental_autonomous_session_loop_surface(
     return f"""
       <article id="experimental-demo-session-loop-surface" class="assistant-source-echo">
         <div class="list-head">
-          <h3>Bounded Autonomous Session Loop</h3>
+          <h3>Bounded Supervised Session Loop</h3>
           <span class="tag{(' ' + surface.badge_tone) if surface.badge_tone else ''}">{escape(surface.badge_label)}</span>
         </div>
         <ul class="meta-list">
@@ -6422,10 +6999,631 @@ def _render_experimental_observer_subheader_cluster(
     )
 
 
+def _experimental_ai_demo_react_shell_detail_text(
+    detail: dict[str, Any] | str | None,
+) -> str:
+    if detail is None:
+        return ""
+    if isinstance(detail, dict):
+        return _normalize_form_text(detail.get("detail")) or json.dumps(
+            detail,
+            ensure_ascii=False,
+        )
+    return str(detail)
+
+
+def _experimental_ai_demo_react_shell_live_beta_gate_detail(
+    runtime_state: Mapping[str, Any],
+) -> str:
+    detail_parts = [
+        _normalize_form_text(runtime_state.get("status_text")),
+        _normalize_form_text(runtime_state.get("gate_text")),
+        _normalize_form_text(runtime_state.get("guidance_text")),
+    ]
+    return " ".join(part for part in detail_parts if part)
+
+
+def _experimental_ai_demo_session_title(snapshot: Mapping[str, Any]) -> str:
+    scenario_payload = snapshot.get("scenario")
+    if isinstance(scenario_payload, dict):
+        return (
+            _normalize_form_text(scenario_payload.get("title"))
+            or _normalize_form_text(scenario_payload.get("title_zh"))
+            or _normalize_form_text(scenario_payload.get("scenario_id"))
+            or _normalize_form_text(snapshot.get("session_id"))
+            or "未命名 Demo Session"
+        )
+    return _normalize_form_text(snapshot.get("session_id")) or "未命名 Demo Session"
+
+
+def _experimental_ai_demo_selected_investigator_label(
+    *,
+    investigator_candidates: list[dict[str, Any]],
+    selected_investigator_id: str,
+) -> str:
+    for item in investigator_candidates:
+        actor_id = _normalize_form_text(item.get("actor_id")) or ""
+        if actor_id == selected_investigator_id:
+            return (
+                _normalize_form_text(item.get("display_name"))
+                or actor_id
+                or "调查员"
+            )
+    return selected_investigator_id or "未选择"
+
+
+def _experimental_observer_subheader_strip_payload(
+    strip: ExperimentalObserverSubheaderStrip | None,
+) -> dict[str, Any] | None:
+    if strip is None:
+        return None
+    return {
+        "element_id": strip.element_id,
+        "tag_label": strip.tag_label,
+        "tag_tone": strip.tag_tone,
+        "item_texts": list(strip.item_texts),
+        "boundary_text": strip.boundary_text,
+    }
+
+
+def _build_experimental_ai_demo_react_shell_llm_state(
+    local_llm_service: LocalLLMService | None,
+) -> dict[str, Any]:
+    if local_llm_service is None:
+        return {
+            "service_ready": False,
+            "enabled": False,
+            "provider_kind": "",
+            "provider_name": "",
+            "model": "",
+            "provider_configured": False,
+            "endpoint_reachable": None,
+            "model_available": None,
+            "live_playthrough_allowed": False,
+            "gate_status": "service_missing",
+            "gate_label": "gate blocked",
+            "gate_tone": "warn",
+            "status_text": "本地运行时服务缺失。当前未注入 local LLM service。",
+            "detail_text": "当前 bridge 服务尚未注入。renderer shell 不会直接接管 provider。",
+            "gate_text": "supervised preview 当前未开放。当前没有可验证的本地运行时。",
+            "guidance_text": "请先确认 local service 已注入，再判断当前本地 backend endpoint 与模型是否就绪；当前 supervised preview 主线仍是 Ollama。",
+        }
+    readiness = None
+    probe_runtime_readiness = getattr(local_llm_service, "probe_runtime_readiness", None)
+    if callable(probe_runtime_readiness):
+        candidate = probe_runtime_readiness()
+        if isinstance(candidate, LocalLLMRuntimeReadiness):
+            readiness = candidate
+        else:
+            readiness = LocalLLMRuntimeReadiness(
+                status=getattr(candidate, "status", "ready"),
+                enabled=bool(getattr(candidate, "enabled", False)),
+                provider_kind=_normalize_form_text(
+                    getattr(candidate, "provider_kind", "")
+                )
+                or "",
+                provider_name=_normalize_form_text(
+                    getattr(candidate, "provider_name", "")
+                )
+                or "",
+                model=_normalize_form_text(getattr(candidate, "model", "")) or "",
+                provider_configured=bool(
+                    getattr(candidate, "provider_configured", False)
+                ),
+                endpoint_reachable=getattr(candidate, "endpoint_reachable", None),
+                model_available=getattr(candidate, "model_available", None),
+                live_playthrough_allowed=bool(
+                    getattr(candidate, "live_playthrough_allowed", False)
+                ),
+                configuration_error=_normalize_form_text(
+                    getattr(candidate, "configuration_error", "")
+                )
+                or "",
+                not_ready_reason=_normalize_form_text(
+                    getattr(candidate, "not_ready_reason", "")
+                )
+                or "",
+            )
+    if readiness is None:
+        provider = getattr(local_llm_service, "provider", None)
+        enabled = bool(getattr(local_llm_service, "enabled", False))
+        provider_name = _normalize_form_text(
+            getattr(provider, "provider_name", "")
+        ) or ""
+        model = _normalize_form_text(getattr(provider, "model", "")) or ""
+        provider_kind = _normalize_form_text(
+            getattr(provider, "provider_kind", "")
+        ) or "service_double"
+        if not enabled:
+            return {
+                "service_ready": True,
+                "enabled": False,
+                "provider_kind": provider_kind,
+                "provider_name": provider_name,
+                "model": model,
+                "provider_configured": provider is not None,
+                "endpoint_reachable": None,
+                "model_available": None,
+                "live_playthrough_allowed": False,
+                "gate_status": "disabled",
+                "gate_label": "gate blocked",
+                "gate_tone": "warn",
+                "status_text": "本地运行时未启用。不会自动进入 real-Ollama supervised preview。",
+                "detail_text": "当前本地运行时仍受开关约束。renderer shell 不会绕过 local LLM 开关。",
+                "gate_text": "supervised preview 当前未开放。当前未启用本地运行时。",
+                "guidance_text": "启用受控本地 Ollama 并确认模型可用后，再启动 supervised preview。",
+            }
+        return {
+            "service_ready": True,
+            "enabled": True,
+            "provider_kind": provider_kind,
+            "provider_name": provider_name,
+            "model": model,
+            "provider_configured": True,
+            "endpoint_reachable": True,
+            "model_available": True,
+            "live_playthrough_allowed": True,
+            "gate_status": "service_double_ready",
+            "gate_label": "supervised preview allowed",
+            "gate_tone": "success",
+            "status_text": f"本地运行时已就绪。{provider_name or 'stub-local'} / {model or 'stub-model'}。",
+            "detail_text": "当前 bridge 已受控接入。React shell 只复用 Local Backend Bridge 输出。",
+            "gate_text": "supervised preview 当前已开放。当前运行时已标记 ready。",
+            "guidance_text": "当前 high-frequency shell 只负责 honest Local Backend Bridge 呈现，不会改 provider contract。",
+        }
+    provider_summary = readiness.provider_name or (
+        "ollama_local" if readiness.provider_kind == "ollama" else "local_llm"
+    )
+    model_summary = readiness.model or "未记录模型"
+    if readiness.status == "disabled":
+        return {
+            "service_ready": True,
+            "enabled": False,
+            "provider_kind": readiness.provider_kind,
+            "provider_name": readiness.provider_name,
+            "model": readiness.model,
+            "provider_configured": readiness.provider_configured,
+            "endpoint_reachable": readiness.endpoint_reachable,
+            "model_available": readiness.model_available,
+            "live_playthrough_allowed": False,
+            "gate_status": readiness.status,
+            "gate_label": "gate blocked",
+            "gate_tone": "warn",
+            "status_text": "本地运行时未启用。不会自动进入 real-Ollama supervised preview。",
+            "detail_text": "当前本地运行时仍受开关约束。renderer shell 不会绕过 local LLM 开关。",
+            "gate_text": "supervised preview 当前未开放。当前未启用本地 LLM。",
+            "guidance_text": "启用受控本地 Ollama 并确认目标模型可用后，再启动 supervised preview。",
+        }
+    if readiness.status == "provider_missing":
+        provider_guidance_text = "请先确认本地服务配置已指向当前 local backend；如果要跑正式 supervised preview，请继续使用受控 Ollama 主线。"
+        if readiness.provider_kind == "llamacpp":
+            provider_guidance_text = (
+                "请先配置本地 llama.cpp endpoint；即使配置完成，supervised preview 也仍默认保留给 Ollama 主线。"
+            )
+        return {
+            "service_ready": True,
+            "enabled": False,
+            "provider_kind": readiness.provider_kind,
+            "provider_name": readiness.provider_name,
+            "model": readiness.model,
+            "provider_configured": False,
+            "endpoint_reachable": None,
+            "model_available": None,
+            "live_playthrough_allowed": False,
+            "gate_status": readiness.status,
+            "gate_label": "gate blocked",
+            "gate_tone": "warn",
+            "status_text": "本地运行时未就绪。当前 provider 尚未完成配置。",
+            "detail_text": readiness.configuration_error
+            or readiness.not_ready_reason
+            or "当前 provider 未配置；renderer shell 不会替你接管本地模型进程。",
+            "gate_text": "supervised preview 当前未开放。当前还没有可用 provider。",
+            "guidance_text": provider_guidance_text,
+        }
+    if readiness.status == "provider_unsupported":
+        detail_text = "当前 backend 仍走非 Ollama 路径。readiness gate 不会把它伪装成 real-Ollama 成功链。"
+        gate_text = "supervised preview 当前未开放。当前 provider 不是受控本地 Ollama。"
+        guidance_text = "如果要走 real-Ollama 成功链，请把本地 provider 切到 Ollama 并保留现有 restriction contract。"
+        if readiness.provider_kind == "llamacpp":
+            if readiness.endpoint_reachable and readiness.model_available:
+                detail_text = "当前 llama.cpp backend 已连通且目标模型可见。supervised preview 仍保持 fail closed。"
+            elif readiness.endpoint_reachable:
+                detail_text = "当前 llama.cpp backend 已连通。serving/model 信息仍不完整。"
+            gate_text = "supervised preview 当前未开放。当前 llama.cpp 仍只是 future seam。"
+            guidance_text = "如果只是验证 future seam，可继续保留 llama.cpp 配置；如果要跑当前正式 demo，请切回 Ollama。"
+        return {
+            "service_ready": True,
+            "enabled": True,
+            "provider_kind": readiness.provider_kind,
+            "provider_name": readiness.provider_name,
+            "model": readiness.model,
+            "provider_configured": readiness.provider_configured,
+            "endpoint_reachable": readiness.endpoint_reachable,
+            "model_available": readiness.model_available,
+            "live_playthrough_allowed": False,
+            "gate_status": readiness.status,
+            "gate_label": "gate blocked",
+            "gate_tone": "warn",
+            "status_text": f"当前 backend 不是 Ollama 主线。{provider_summary} 仍按本地 backend 处理。",
+            "detail_text": detail_text,
+            "gate_text": gate_text,
+            "guidance_text": guidance_text,
+        }
+    if readiness.status == "endpoint_unreachable":
+        detail_text = "当前 Ollama endpoint 还不可达。Local Backend Bridge 尚未连通。"
+        gate_text = "supervised preview 当前未开放。当前 Ollama endpoint 不可达。"
+        guidance_text = "请先确认本地 Ollama 进程与 endpoint 已启动，再触发 supervised preview。"
+        if readiness.provider_kind == "llamacpp":
+            detail_text = "当前 llama.cpp endpoint 还不可达。future seam probe 尚未连通。"
+            gate_text = "supervised preview 当前未开放。当前 llama.cpp endpoint 不可达。"
+            guidance_text = "请先确认本地 llama.cpp 兼容服务已启动；即使连通，supervised preview 仍默认保留给 Ollama。"
+        return {
+            "service_ready": True,
+            "enabled": True,
+            "provider_kind": readiness.provider_kind,
+            "provider_name": readiness.provider_name,
+            "model": readiness.model,
+            "provider_configured": readiness.provider_configured,
+            "endpoint_reachable": False,
+            "model_available": None,
+            "live_playthrough_allowed": False,
+            "gate_status": readiness.status,
+            "gate_label": "gate blocked",
+            "gate_tone": "warn",
+            "status_text": f"本地运行时不可连接。{provider_summary} endpoint 未连通。",
+            "detail_text": detail_text,
+            "gate_text": gate_text,
+            "guidance_text": guidance_text,
+        }
+    if readiness.status == "model_unavailable":
+        guidance_text = "请先拉起目标 Ollama 模型，再触发完整 demo arc。"
+        gate_text = "supervised preview 当前未开放。当前模型不可用。"
+        if readiness.provider_kind == "llamacpp":
+            gate_text = "supervised preview 当前未开放。当前 llama.cpp serving/model 信息未满足 probe。"
+            guidance_text = "请先确认 llama.cpp 当前服务已加载目标模型；即使模型可见，supervised preview 仍默认保留给 Ollama。"
+        return {
+            "service_ready": True,
+            "enabled": True,
+            "provider_kind": readiness.provider_kind,
+            "provider_name": readiness.provider_name,
+            "model": readiness.model,
+            "provider_configured": readiness.provider_configured,
+            "endpoint_reachable": True,
+            "model_available": False,
+            "live_playthrough_allowed": False,
+            "gate_status": readiness.status,
+            "gate_label": "gate blocked",
+            "gate_tone": "warn",
+            "status_text": f"本地运行时已连接。模型 {model_summary} 当前不可用。",
+            "detail_text": readiness.not_ready_reason,
+            "gate_text": gate_text,
+            "guidance_text": guidance_text,
+        }
+    return {
+        "service_ready": True,
+        "enabled": True,
+        "provider_kind": readiness.provider_kind,
+        "provider_name": readiness.provider_name,
+        "model": readiness.model,
+        "provider_configured": readiness.provider_configured,
+        "endpoint_reachable": readiness.endpoint_reachable,
+        "model_available": readiness.model_available,
+        "live_playthrough_allowed": readiness.live_playthrough_allowed,
+        "gate_status": readiness.status,
+        "gate_label": "supervised preview allowed",
+        "gate_tone": "success",
+        "status_text": f"本地运行时已就绪。{provider_summary} / {model_summary}。",
+        "detail_text": "当前 bridge 已完成 readiness 探测。正式 supervised preview 主线仍是 Ollama。",
+        "gate_text": "supervised preview 当前已开放。已满足 real-Ollama readiness。",
+        "guidance_text": "如果要现场演示，现在可以直接从 React shell 触发 supervised review playthrough preview；AI 输出仍需人工审核。",
+    }
+
+
+def _build_experimental_ai_demo_react_shell_state(
+    *,
+    service: SessionService,
+    local_llm_service: LocalLLMService | None,
+    session_id: str,
+    selected_investigator_id: str | None = None,
+    one_shot_max_turns: int = EXPERIMENTAL_ONE_SHOT_DEFAULT_MAX_TURNS,
+    last_run_recall: ExperimentalAutopilotLastRunRecall | None = None,
+    one_shot_run_result: ExperimentalOneShotRunResult | None = None,
+    session_loop_checkpoint: ExperimentalAutonomousSessionLoopCheckpoint | None = None,
+    demo_boot: bool = False,
+    notice: str | None = None,
+    detail: dict[str, Any] | str | None = None,
+    runtime_state: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    session, keeper_view, _, _ = service.get_keeper_workspace(session_id)
+    snapshot = session.model_dump(mode="json")
+    participants = [
+        participant
+        for participant in snapshot.get("participants") or []
+        if isinstance(participant, dict)
+    ]
+    investigator_candidates = _demo_investigator_candidates(
+        participants,
+        keeper_id=snapshot.get("keeper_id"),
+    )
+    resolved_investigator_id = _normalize_form_text(selected_investigator_id) or ""
+    if not resolved_investigator_id and investigator_candidates:
+        resolved_investigator_id = (
+            _normalize_form_text(investigator_candidates[0].get("actor_id")) or ""
+        )
+    investigator_label = _experimental_ai_demo_selected_investigator_label(
+        investigator_candidates=investigator_candidates,
+        selected_investigator_id=resolved_investigator_id,
+    )
+    effective_last_run_recall = last_run_recall
+    if effective_last_run_recall is None and session_loop_checkpoint is not None:
+        effective_last_run_recall = _build_experimental_autonomous_session_loop_recall(
+            session_loop_checkpoint
+        )
+    token_surface = _build_experimental_ai_demo_autopilot_token_surface(
+        run_result=one_shot_run_result if one_shot_run_result and one_shot_run_result.turn_records else None
+    )
+    current_observer_copy = _build_experimental_observer_current_state_copy(
+        run_result=one_shot_run_result if one_shot_run_result and one_shot_run_result.turn_records else None
+    )
+    observer_turn_snapshots = (
+        _build_experimental_one_shot_autoplay_turn_observer_snapshots(
+            run_result=one_shot_run_result
+        )
+        if one_shot_run_result is not None and one_shot_run_result.turn_records
+        else []
+    )
+    latest_observer_snapshot = None
+    if observer_turn_snapshots:
+        latest_observer_snapshot = dict(observer_turn_snapshots[-1])
+        latest_observer_snapshot["title"] = "最近一轮内部快照"
+    summary_lines = (
+        _build_experimental_one_shot_run_summary_lines(run_result=one_shot_run_result)
+        if one_shot_run_result is not None and one_shot_run_result.turn_records
+        else []
+    )
+    scenario_preset_ending = None
+    if (
+        one_shot_run_result is not None
+        and one_shot_run_result.scenario_preset_ending is not None
+    ):
+        judgment_label = EXPERIMENTAL_PRESET_ENDING_JUDGMENT_LABELS.get(
+            one_shot_run_result.scenario_preset_ending.judgment,
+            one_shot_run_result.scenario_preset_ending.judgment,
+        )
+        scenario_preset_ending = {
+            "preset_label": _experimental_scenario_preset_label(
+                one_shot_run_result.scenario_preset_ending.preset_id
+            ),
+            "preset_id": one_shot_run_result.scenario_preset_ending.preset_id,
+            "judgment_label": judgment_label,
+            "reason": one_shot_run_result.scenario_preset_ending.reason,
+            "recap": one_shot_run_result.scenario_preset_ending.recap,
+        }
+    session_loop_surface_payload = None
+    if session_loop_checkpoint is not None:
+        session_loop_surface = _build_experimental_autonomous_session_loop_surface(
+            session_loop_checkpoint
+        )
+        session_loop_surface_payload = {
+            "phase": session_loop_surface.phase,
+            "badge_label": session_loop_surface.badge_label,
+            "badge_tone": session_loop_surface.badge_tone,
+            "loop_status_text": session_loop_surface.loop_status_text,
+            "detail_text": session_loop_surface.detail_text,
+            "batch_status_text": session_loop_surface.batch_status_text,
+            "batch_stop_reason_text": session_loop_surface.batch_stop_reason_text,
+            "batch_runtime_text": session_loop_surface.batch_runtime_text,
+            "continuation_count_text": f"已完成批次：第 {session_loop_checkpoint.continuation_count} 段。",
+            "turn_boundary_text": (
+                f"下一段起点：第 {session_loop_checkpoint.current_turn_index + 1} 轮。"
+                if _experimental_autonomous_session_loop_can_continue(
+                    session_loop_checkpoint
+                )
+                else f"当前收尾轮次：第 {session_loop_checkpoint.current_turn_index} 轮。"
+            ),
+            "can_continue": _experimental_autonomous_session_loop_can_continue(
+                session_loop_checkpoint
+            ),
+        }
+    legacy_web_shell_url = _append_query_params(
+        f"/app/sessions/{session_id}/experimental-ai-demo",
+        (
+            {"demo_boot": "1"}
+            if demo_boot
+            else {}
+        ),
+    )
+    legacy_web_shell_url = _append_query_params(
+        legacy_web_shell_url,
+        _experimental_autopilot_last_run_recall_query_params(effective_last_run_recall),
+    )
+    selected_scenario_id = ""
+    scenario_payload = snapshot.get("scenario")
+    if isinstance(scenario_payload, dict):
+        selected_scenario_id = (
+            _normalize_form_text(scenario_payload.get("scenario_id"))
+            or _normalize_form_text(scenario_payload.get("template_id"))
+            or ""
+        )
+    return {
+        "shell": {
+            "mode": "electron-react-renderer-shell-mvp",
+            "heading": "Electron React Renderer Shell",
+            "summary": (
+                "React 只接管当前高频 control / observer shell；"
+                "完整 server-rendered web shell 继续保留为 fallback，不是 full frontend rewrite。"
+            ),
+            "boundary_text": (
+                "当前 renderer shell 只服务 keeper/internal/experimental 路径；"
+                "不会把 observer internals 扩成 public explainability UI，也不会写入 authoritative state。"
+            ),
+        },
+        "session": {
+            "session_id": session_id,
+            "title": _experimental_ai_demo_session_title(snapshot),
+            "playtest_group": _normalize_form_text(snapshot.get("playtest_group")) or "",
+            "selected_investigator_id": resolved_investigator_id,
+            "selected_investigator_label": investigator_label,
+            "scenario_id": selected_scenario_id,
+            "scenario_title": _experimental_ai_demo_session_title(snapshot),
+        },
+        "investigator_options": [
+            {
+                "actor_id": _normalize_form_text(item.get("actor_id")) or "",
+                "display_name": _normalize_form_text(item.get("display_name"))
+                or _normalize_form_text(item.get("actor_id"))
+                or "调查员",
+            }
+            for item in investigator_candidates
+        ],
+        "runtime": dict(runtime_state)
+        if runtime_state is not None
+        else _build_experimental_ai_demo_react_shell_llm_state(local_llm_service),
+        "token_surface": {
+            "phase": token_surface.phase,
+            "badge_label": token_surface.badge_label,
+            "badge_tone": token_surface.badge_tone,
+            "status_text": token_surface.status_text,
+            "detail_text": token_surface.detail_text,
+            "stop_reason_text": token_surface.stop_reason_text,
+            "runtime_text": token_surface.runtime_text,
+            "cancel_like_text": token_surface.cancel_like_text,
+        },
+        "observer_subheader": {
+            "strips": [
+                strip_payload
+                for strip_payload in (
+                    _experimental_observer_subheader_strip_payload(
+                        _build_experimental_observer_last_run_recall_strip(
+                            effective_last_run_recall
+                        )
+                    ),
+                    _experimental_observer_subheader_strip_payload(
+                        _build_experimental_observer_session_loop_checkpoint_recap_strip(
+                            session_loop_checkpoint
+                        )
+                    ),
+                )
+                if strip_payload is not None
+            ]
+        },
+        "observer_summary": {
+        "mode_text": "bounded one-shot supervised draft run",
+            "status_text": current_observer_copy.status_text,
+            "stop_reason_text": current_observer_copy.stop_reason_text,
+            "turn_count_text": (
+                f"已跑轮次：{len(one_shot_run_result.turn_records)} / 最大 {one_shot_run_result.max_turns}"
+                if one_shot_run_result is not None and one_shot_run_result.turn_records
+                else "停止边界：success / failure / aborted / max_turns。"
+            ),
+            "latest_snapshot": latest_observer_snapshot,
+            "turn_snapshots": observer_turn_snapshots,
+            "summary_lines": summary_lines,
+            "scenario_preset_ending": scenario_preset_ending,
+            "has_run_result": bool(
+                one_shot_run_result is not None and one_shot_run_result.turn_records
+            ),
+        },
+        "session_loop": session_loop_surface_payload,
+        "actions": {
+            "bootstrap_url": _experimental_ai_demo_react_shell_bootstrap_href(),
+            "state_url": _experimental_ai_demo_react_shell_state_href(session_id),
+            "one_shot_url": _experimental_ai_demo_react_shell_action_href(
+                session_id,
+                action="one-shot",
+            ),
+            "live_playthrough_url": _experimental_ai_demo_react_shell_action_href(
+                session_id,
+                action="live-playthrough",
+            ),
+            "continue_url": _experimental_ai_demo_react_shell_action_href(
+                session_id,
+                action="continue",
+            ),
+            "legacy_web_shell_url": legacy_web_shell_url,
+            "session_overview_url": f"/app/sessions/{session_id}",
+            "fresh_launcher_url": _experimental_ai_demo_react_shell_launcher_href(
+                demo_boot=True,
+                fresh=True,
+                live_beta=True,
+            ),
+            "react_session_url": _experimental_ai_demo_react_shell_session_href(
+                session_id,
+                demo_boot=demo_boot,
+            ),
+        },
+        "control_defaults": {
+            "max_turns": one_shot_max_turns,
+            "can_continue": bool(
+                session_loop_checkpoint
+                and _experimental_autonomous_session_loop_can_continue(
+                    session_loop_checkpoint
+                )
+            ),
+        },
+        "notice": _normalize_form_text(notice) or "",
+        "detail": _experimental_ai_demo_react_shell_detail_text(detail),
+    }
+
+
+def _render_experimental_ai_demo_react_shell_page(
+    *,
+    session_id: str | None = None,
+    demo_boot: bool = False,
+    fresh: bool = False,
+    live_beta: bool = False,
+    scenario_template: str | None = None,
+) -> HTMLResponse:
+    normalized_scenario_template = _normalize_demo_boot_scenario_template_override(
+        scenario_template
+    )
+    bootstrap_payload = {
+        "session_id": session_id,
+        "demo_boot": demo_boot,
+        "fresh": fresh,
+        "live_beta": live_beta,
+        "scenario_template": normalized_scenario_template,
+        "bootstrap_url": _experimental_ai_demo_react_shell_bootstrap_href(),
+        "state_url": (
+            _experimental_ai_demo_react_shell_state_href(session_id)
+            if session_id
+            else ""
+        ),
+        "asset_urls": {
+            asset_name: _experimental_ai_demo_react_shell_asset_href(asset_name)
+            for asset_name in EXPERIMENTAL_REACT_SHELL_ASSET_FILENAMES
+        },
+    }
+    bootstrap_json = json.dumps(bootstrap_payload, ensure_ascii=False).replace(
+        "</",
+        "<\\/",
+    )
+    body = f"""
+    <!doctype html>
+    <html lang="zh-CN">
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>CoC Runner Electron React Shell</title>
+        <link rel="stylesheet" href="{escape(_experimental_ai_demo_react_shell_asset_href('styles.css'))}" />
+      </head>
+      <body class="experimental-react-shell-body">
+        <div id="experimental-react-shell-root"></div>
+        <script id="experimental-react-shell-bootstrap" type="application/json">{bootstrap_json}</script>
+        <script src="{escape(_experimental_ai_demo_react_shell_asset_href('react.js'))}"></script>
+        <script src="{escape(_experimental_ai_demo_react_shell_asset_href('react-dom.js'))}"></script>
+        <script src="{escape(_experimental_ai_demo_react_shell_asset_href('app.js'))}"></script>
+      </body>
+    </html>
+    """
+    return HTMLResponse(content=body, status_code=status.HTTP_200_OK)
+
+
 def _render_setup_page(
     *,
     form_values: dict[str, Any] | None = None,
     demo_boot: bool = False,
+    live_beta: bool = False,
     last_run_recall: ExperimentalAutopilotLastRunRecall | None = None,
     detail: dict[str, Any] | str | None = None,
     status_code: int = status.HTTP_200_OK,
@@ -6492,33 +7690,62 @@ def _render_setup_page(
     hidden_fields_html = ""
     demo_boot_intro_html = ""
     if demo_boot:
-        page_title = "创建 Demo Session 并进入 Bounded Autopilot Demo"
+        page_title = "创建 Demo Session 并进入 Bounded Supervised Draft Demo"
         page_summary = (
-            "launcher / exe demo boot 只补一条 internal 引导链：复用现有模板建局与 bounded autopilot run，"
+            "launcher / exe demo boot 只补一条 internal 引导链：复用现有模板建局与 bounded supervised draft run，"
             "让 keeper 不必先翻 Session 列表再找 experimental observer。"
         )
         section_title = "Demo-ready setup"
         section_summary = (
-            "只为 internal observer demo 预填 very small sample session：创建后直接进入 bounded autopilot observer，"
-            "不扩成最终产品级 launcher 或 full autopilot runtime。"
+            "只为 internal observer demo 预填 very small sample session：创建后直接进入 bounded supervised observer，"
+            "不扩成最终产品级 launcher 或完整自动 runtime。"
         )
         helper_text = (
             "这条入口只服务 keeper/internal demo boot。提交后会先创建 sample session，"
-            "再直接复用现有 bounded autopilot 主链展示 observer autoplay run；不会自动改写该 session 的 authoritative 历史。"
+            "再直接复用现有 bounded supervised draft 主链展示 observer run；不会自动改写该 session 的 authoritative 历史。"
         )
-        submit_label = "创建 Demo Session 并运行 Bounded Autopilot"
+        submit_label = "创建 Demo Session 并运行 Bounded Supervised Draft Run"
         hidden_fields_html = """
             <input type="hidden" name="demo_boot" value="1" />
             <input type="hidden" name="launch_target" value="experimental_ai_demo" />
             <input type="hidden" name="autorun_one_shot" value="1" />
         """
+        if live_beta:
+            page_title = "创建 Demo Session 并运行 Supervised Review Playthrough Preview"
+            page_summary = (
+                "internal beta 入口继续复用现有 setup / experimental-ai-demo / session loop 主链，"
+                "但只显式触发 bounded batch，直到 demo arc 收尾或到达 batch cap。"
+            )
+            section_title = "Supervised Preview setup"
+            section_summary = (
+                "默认创建一个 fresh demo session，并直接进入 supervised review playthrough preview；"
+                "它仍然只是 internal/local preview，不是 background runtime，也不是完整游戏运行平台。"
+            )
+            helper_text = (
+                "提交后会先创建 sample session，再显式触发现有 bounded batch / observer / session-loop checkpoint 主链，"
+                "直到形成 terminal demo arc 或停在 beta batch cap；不会写入 authoritative state。"
+            )
+            submit_label = "创建 Demo Session 并运行 Supervised Review Playthrough Preview"
+            hidden_fields_html = """
+                <input type="hidden" name="demo_boot" value="1" />
+                <input type="hidden" name="live_beta" value="1" />
+                <input type="hidden" name="launch_target" value="experimental_ai_demo" />
+                <input type="hidden" name="autorun_live_playthrough" value="1" />
+            """
         hidden_fields_html += _render_experimental_autopilot_last_run_recall_hidden_inputs(
             last_run_recall
         )
         demo_boot_intro_html = """
         <section class="notice-panel">
           <h2>Launcher Demo Boot</h2>
-          <p>当前是 keeper/internal 的 demo boot 引导页。默认使用 sample template 与 sample investigator；点击一次即可创建 demo session 并直接看到 bounded autopilot observer 的过程与结果。</p>
+          <p>当前是 keeper/internal 的 demo boot 引导页。默认使用 sample template 与 sample investigator；点击一次即可创建 demo session 并直接看到 bounded supervised observer 的过程与结果。</p>
+        </section>
+        """
+        if live_beta:
+            demo_boot_intro_html = """
+        <section class="notice-panel">
+          <h2>Supervised Review Playthrough Preview</h2>
+          <p>当前是 keeper/internal 的 supervised preview 引导页。默认会创建一个 fresh demo session，并显式触发多段 bounded batch，直到跑出完整 demo arc 或停在 batch cap；observer / token / recall / session-loop recap 会继续复用现有主链，AI 输出仍不会写入 authoritative state。</p>
         </section>
         """
     body = (
@@ -7049,6 +8276,7 @@ def _render_draft_cards(
     snapshot: dict[str, Any],
     session_id: str,
     reviewer_id: str,
+    current_state_version: int | None = None,
     completion_notices: dict[str, str] | None = None,
     assistant_scope: dict[str, str] | None = None,
     assistant_adoption: dict[str, str] | None = None,
@@ -7062,6 +8290,13 @@ def _render_draft_cards(
         adoption_status_id = f"draft-review-status-{draft_id}"
         flow_status_id = f"draft-flow-status-{draft_id}"
         draft_local_context = _build_draft_local_context(snapshot, draft)
+        structured_action = draft.get("structured_action")
+        ai_provenance_html = render_ai_provenance_compact(
+            structured_action.get("ai_provenance")
+            if isinstance(structured_action, dict)
+            else None,
+            current_state_version=current_state_version,
+        )
         cards.append(
             f"""
             <article class="list-card">
@@ -7070,6 +8305,7 @@ def _render_draft_cards(
                 <span class="tag warn">{escape(str(draft.get('risk_level') or 'low'))}</span>
               </div>
               <p>{escape(_excerpt(draft.get('rationale_summary') or '待人工审核'))}</p>
+              {ai_provenance_html}
               {_render_draft_generation_preview(draft, local_context=draft_local_context)}
               <form method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/assistant">
                 <button class="button-button secondary" type="submit">为这条草稿生成审阅说明</button>
@@ -7582,6 +8818,7 @@ def _render_keeper_workspace_page(
         + _notice_block(notice)
         + _detail_block(detail)
         + _render_keeper_operation_result(action_result)
+        + render_keeper_operator_turn_snapshot_panel(keeper_view)
         + f"""
         <section class="surface">
           <div class="metric-grid">
@@ -7680,6 +8917,7 @@ def _render_keeper_workspace_page(
                         snapshot=snapshot,
                         session_id=session_id,
                         reviewer_id=operator_id,
+                        current_state_version=keeper_view.get('state_version'),
                         completion_notices=draft_completion_notices,
                         assistant_scope=assistant_scope,
                         assistant_adoption=assistant_adoption,
@@ -9169,7 +10407,7 @@ def _render_experimental_ai_demo_page(
         _page_head(
             eyebrow="Local Web App Shell",
             title="AI KP + AI Investigator Demo Harness",
-            summary="当前本地 Web App Shell 的受控 demo 操作台：把 launcher demo boot、bounded autoplay observer、单轮实验与 rerun / fresh 回链收进同一工作表面。仍是 experimental / non-authoritative，不是 full autopilot runtime。",
+        summary="当前本地 Web App Shell 的受控 demo 操作台：把 launcher demo boot、bounded supervised observer、单轮实验与 rerun / fresh 回链收进同一工作表面。仍是 experimental / non-authoritative，不是完整自动 runtime。",
             actions=[
                 (
                     "Demo Setup / Fresh",
@@ -9520,15 +10758,13 @@ def _render_app_experimental_ai_demo_from_service(
     return response
 
 
-def _render_experimental_ai_demo_one_shot_run_from_service(
+def _execute_experimental_ai_demo_one_shot_batch_from_service(
     *,
     service: SessionService,
     local_llm_service: LocalLLMService,
     session_id: str,
-    session_loop_store: dict[str, ExperimentalAutonomousSessionLoopCheckpoint] | None = None,
     selected_investigator_id: str = "",
     max_turns: int = EXPERIMENTAL_ONE_SHOT_DEFAULT_MAX_TURNS,
-    last_run_recall: ExperimentalAutopilotLastRunRecall | None = None,
     evaluation_state: Mapping[str, str] | None = None,
     narrative_work_note_value: str = "",
     keeper_turn_note_value: str = "",
@@ -9541,24 +10777,9 @@ def _render_experimental_ai_demo_one_shot_run_from_service(
     initial_missing_continuity_streak: int = 0,
     initial_previous_signature: str = "",
     previous_batch_count: int = 0,
-    demo_boot: bool = False,
-    notice_prefix: str | None = None,
-) -> HTMLResponse:
-    try:
-        session, keeper_view, _, _ = service.get_keeper_workspace(session_id)
-    except LookupError as exc:
-        body = _detail_block(extract_error_detail(exc)) + _page_head(
-            eyebrow="Experimental AI Demo",
-            title="Experimental AI Demo 不可用",
-            summary="当前无法加载实验 harness 所需的 keeper workspace。",
-            actions=[("返回 Sessions", "/app/sessions", "ghost")],
-        )
-        return render_web_app_shell(
-            title=f"Session {session_id} Experimental AI Demo Missing",
-            sidebar_html=_render_sidebar(active_section="keeper"),
-            body_html=body,
-            status_code=status.HTTP_404_NOT_FOUND,
-        )
+    apply_live_beta_start_state_seed: bool = False,
+) -> ExperimentalOneShotBatchExecution:
+    session, keeper_view, _, _ = service.get_keeper_workspace(session_id)
     snapshot = session.model_dump(mode="json")
     participants = [
         participant
@@ -9578,25 +10799,23 @@ def _render_experimental_ai_demo_one_shot_run_from_service(
     if not resolved_investigator_id and candidates:
         resolved_investigator_id = str(candidates[0].get("actor_id") or "")
     if not resolved_investigator_id or resolved_investigator_id not in candidate_ids:
-        return _render_app_experimental_ai_demo_from_service(
-            service=service,
-            session_id=session_id,
-            local_llm_service=local_llm_service,
-            selected_investigator_id=resolved_investigator_id,
-            last_run_recall=last_run_recall,
-            one_shot_max_turns=max_turns,
-            demo_boot=demo_boot,
-            narrative_work_note_value=narrative_work_note_value,
-            keeper_turn_note_value=keeper_turn_note_value,
-            visible_turn_note_value=visible_turn_note_value,
-            detail="当前无法建立可用的 investigator visible summary；请先选择一个有效调查员视角。",
-            status_code=status.HTTP_404_NOT_FOUND,
+        raise ValueError(
+            "当前无法建立可用的 investigator visible summary；请先选择一个有效调查员视角。"
         )
     investigator_view = service.get_session_view(
         session_id,
         viewer_id=resolved_investigator_id,
         viewer_role=ViewerRole.INVESTIGATOR,
     ).model_dump(mode="json")
+    if apply_live_beta_start_state_seed:
+        snapshot, keeper_view, investigator_view, _ = (
+            _apply_experimental_midnight_archive_live_beta_start_state_seed(
+                snapshot=snapshot,
+                keeper_view=keeper_view,
+                investigator_view=investigator_view,
+                selected_investigator_id=resolved_investigator_id,
+            )
+        )
     run_result = _run_experimental_one_shot_demo(
         service=service,
         local_llm_service=local_llm_service,
@@ -9622,14 +10841,94 @@ def _render_experimental_ai_demo_one_shot_run_from_service(
         snapshot=snapshot,
         run_result=run_result,
     )
-    session_loop_checkpoint = (
-        _build_experimental_autonomous_session_loop_checkpoint_from_run_result(
-            run_result=run_result,
-            selected_investigator_id=resolved_investigator_id,
+    checkpoint = _build_experimental_autonomous_session_loop_checkpoint_from_run_result(
+        run_result=run_result,
+        selected_investigator_id=resolved_investigator_id,
+        max_turns=max_turns,
+        previous_batch_count=previous_batch_count,
+    )
+    return ExperimentalOneShotBatchExecution(
+        resolved_investigator_id=resolved_investigator_id,
+        run_result=run_result,
+        checkpoint=checkpoint,
+    )
+
+
+def _render_experimental_ai_demo_one_shot_run_from_service(
+    *,
+    service: SessionService,
+    local_llm_service: LocalLLMService,
+    session_id: str,
+    session_loop_store: dict[str, ExperimentalAutonomousSessionLoopCheckpoint] | None = None,
+    selected_investigator_id: str = "",
+    max_turns: int = EXPERIMENTAL_ONE_SHOT_DEFAULT_MAX_TURNS,
+    last_run_recall: ExperimentalAutopilotLastRunRecall | None = None,
+    evaluation_state: Mapping[str, str] | None = None,
+    narrative_work_note_value: str = "",
+    keeper_turn_note_value: str = "",
+    visible_turn_note_value: str = "",
+    initial_turn_index: int = 0,
+    initial_kp_payload: dict[str, str] | None = None,
+    initial_investigator_payload: dict[str, str] | None = None,
+    initial_successful_turn_streak: int = 0,
+    initial_stagnation_streak: int = 0,
+    initial_missing_continuity_streak: int = 0,
+    initial_previous_signature: str = "",
+    previous_batch_count: int = 0,
+    demo_boot: bool = False,
+    notice_prefix: str | None = None,
+) -> HTMLResponse:
+    try:
+        batch_execution = _execute_experimental_ai_demo_one_shot_batch_from_service(
+            service=service,
+            local_llm_service=local_llm_service,
+            session_id=session_id,
+            selected_investigator_id=selected_investigator_id,
             max_turns=max_turns,
+            evaluation_state=evaluation_state,
+            narrative_work_note_value=narrative_work_note_value,
+            keeper_turn_note_value=keeper_turn_note_value,
+            visible_turn_note_value=visible_turn_note_value,
+            initial_turn_index=initial_turn_index,
+            initial_kp_payload=initial_kp_payload,
+            initial_investigator_payload=initial_investigator_payload,
+            initial_successful_turn_streak=initial_successful_turn_streak,
+            initial_stagnation_streak=initial_stagnation_streak,
+            initial_missing_continuity_streak=initial_missing_continuity_streak,
+            initial_previous_signature=initial_previous_signature,
             previous_batch_count=previous_batch_count,
         )
-    )
+    except LookupError as exc:
+        body = _detail_block(extract_error_detail(exc)) + _page_head(
+            eyebrow="Experimental AI Demo",
+            title="Experimental AI Demo 不可用",
+            summary="当前无法加载实验 harness 所需的 keeper workspace。",
+            actions=[("返回 Sessions", "/app/sessions", "ghost")],
+        )
+        return render_web_app_shell(
+            title=f"Session {session_id} Experimental AI Demo Missing",
+            sidebar_html=_render_sidebar(active_section="keeper"),
+            body_html=body,
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    except ValueError as exc:
+        return _render_app_experimental_ai_demo_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            selected_investigator_id=selected_investigator_id,
+            last_run_recall=last_run_recall,
+            one_shot_max_turns=max_turns,
+            demo_boot=demo_boot,
+            narrative_work_note_value=narrative_work_note_value,
+            keeper_turn_note_value=keeper_turn_note_value,
+            visible_turn_note_value=visible_turn_note_value,
+            detail=str(exc),
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    run_result = batch_execution.run_result
+    session_loop_checkpoint = batch_execution.checkpoint
+    resolved_investigator_id = batch_execution.resolved_investigator_id
     if session_loop_store is not None:
         _write_experimental_autonomous_session_loop_checkpoint(
             store=session_loop_store,
@@ -9643,7 +10942,7 @@ def _render_experimental_ai_demo_one_shot_run_from_service(
     notice_parts = [
         _normalize_form_text(notice_prefix) or "",
         (
-            f"bounded autopilot run 已结束：{ending_status_label}。"
+            f"bounded supervised draft run 已结束：{ending_status_label}。"
             "当前只保留 run-local transcript / ending summary，不会写入 authoritative state。"
         ),
     ]
@@ -9680,6 +10979,292 @@ def _render_experimental_ai_demo_one_shot_run_from_service(
             run_result=run_result,
             last_run_recall=last_run_recall,
             session_loop_checkpoint=session_loop_checkpoint,
+        ),
+        demo_boot=demo_boot,
+        notice=notice,
+    )
+
+
+def _execute_experimental_ai_demo_live_playthrough(
+    *,
+    service: SessionService,
+    local_llm_service: LocalLLMService,
+    session_id: str,
+    session_loop_store: dict[str, ExperimentalAutonomousSessionLoopCheckpoint] | None = None,
+    selected_investigator_id: str = "",
+    batch_max_turns: int = EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_DEFAULT_BATCH_TURNS,
+    max_batches: int = EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_MAX_BATCHES,
+    last_run_recall: ExperimentalAutopilotLastRunRecall | None = None,
+    evaluation_state: Mapping[str, str] | None = None,
+    narrative_work_note_value: str = "",
+    keeper_turn_note_value: str = "",
+    visible_turn_note_value: str = "",
+) -> ExperimentalLivePlaythroughExecution:
+    checkpoint = (
+        _read_experimental_autonomous_session_loop_checkpoint(
+            store=session_loop_store,
+            session_id=session_id,
+        )
+        if session_loop_store is not None
+        else None
+    )
+    continuing_from_checkpoint = _experimental_autonomous_session_loop_can_continue(
+        checkpoint
+    )
+    initial_turn_index = checkpoint.current_turn_index if continuing_from_checkpoint and checkpoint is not None else 0
+    initial_kp_payload = checkpoint.previous_kp_payload if continuing_from_checkpoint and checkpoint is not None else None
+    initial_investigator_payload = (
+        checkpoint.previous_investigator_payload
+        if continuing_from_checkpoint and checkpoint is not None
+        else None
+    )
+    initial_successful_turn_streak = (
+        checkpoint.successful_turn_streak
+        if continuing_from_checkpoint and checkpoint is not None
+        else 0
+    )
+    initial_stagnation_streak = (
+        checkpoint.stagnation_streak if continuing_from_checkpoint and checkpoint is not None else 0
+    )
+    initial_missing_continuity_streak = (
+        checkpoint.missing_continuity_streak
+        if continuing_from_checkpoint and checkpoint is not None
+        else 0
+    )
+    initial_previous_signature = (
+        checkpoint.previous_signature if continuing_from_checkpoint and checkpoint is not None else ""
+    )
+    previous_batch_count = (
+        checkpoint.continuation_count if continuing_from_checkpoint and checkpoint is not None else 0
+    )
+    resolved_investigator_seed = (
+        checkpoint.selected_investigator_id
+        if continuing_from_checkpoint and checkpoint is not None
+        else selected_investigator_id
+    )
+    if last_run_recall is None and continuing_from_checkpoint and checkpoint is not None:
+        last_run_recall = _build_experimental_autonomous_session_loop_recall(checkpoint)
+    carried_narrative_note = (
+        checkpoint.narrative_work_note_value
+        if continuing_from_checkpoint and checkpoint is not None
+        else narrative_work_note_value
+    )
+    carried_keeper_note = (
+        checkpoint.keeper_turn_note_value
+        if continuing_from_checkpoint and checkpoint is not None
+        else keeper_turn_note_value
+    )
+    carried_visible_note = (
+        checkpoint.visible_turn_note_value
+        if continuing_from_checkpoint and checkpoint is not None
+        else visible_turn_note_value
+    )
+    batch_count = 0
+    final_execution: ExperimentalOneShotBatchExecution | None = None
+    exhausted_batch_cap = False
+    while batch_count < max_batches:
+        final_execution = _execute_experimental_ai_demo_one_shot_batch_from_service(
+            service=service,
+            local_llm_service=local_llm_service,
+            session_id=session_id,
+            selected_investigator_id=resolved_investigator_seed,
+            max_turns=batch_max_turns,
+            evaluation_state=evaluation_state,
+            narrative_work_note_value=carried_narrative_note,
+            keeper_turn_note_value=carried_keeper_note,
+            visible_turn_note_value=carried_visible_note,
+            initial_turn_index=initial_turn_index,
+            initial_kp_payload=initial_kp_payload,
+            initial_investigator_payload=initial_investigator_payload,
+            initial_successful_turn_streak=initial_successful_turn_streak,
+            initial_stagnation_streak=initial_stagnation_streak,
+            initial_missing_continuity_streak=initial_missing_continuity_streak,
+            initial_previous_signature=initial_previous_signature,
+            previous_batch_count=previous_batch_count,
+            apply_live_beta_start_state_seed=(
+                not continuing_from_checkpoint and batch_count == 0
+            ),
+        )
+        batch_count += 1
+        if final_execution.run_result.ending_status != "max_turns":
+            break
+        if not _experimental_autonomous_session_loop_can_continue(
+            final_execution.checkpoint
+        ):
+            break
+        initial_turn_index = final_execution.checkpoint.current_turn_index
+        initial_kp_payload = final_execution.checkpoint.previous_kp_payload
+        initial_investigator_payload = (
+            final_execution.checkpoint.previous_investigator_payload
+        )
+        initial_successful_turn_streak = (
+            final_execution.checkpoint.successful_turn_streak
+        )
+        initial_stagnation_streak = final_execution.checkpoint.stagnation_streak
+        initial_missing_continuity_streak = (
+            final_execution.checkpoint.missing_continuity_streak
+        )
+        initial_previous_signature = final_execution.checkpoint.previous_signature
+        previous_batch_count = final_execution.checkpoint.continuation_count
+        carried_narrative_note = final_execution.checkpoint.narrative_work_note_value
+        carried_keeper_note = final_execution.checkpoint.keeper_turn_note_value
+        carried_visible_note = final_execution.checkpoint.visible_turn_note_value
+        resolved_investigator_seed = final_execution.resolved_investigator_id
+        if batch_count >= max_batches:
+            exhausted_batch_cap = True
+            break
+    if final_execution is None:
+        raise ValueError(
+                "当前无法开始 supervised review playthrough preview；请先确认 demo investigator 视角可用。"
+        )
+    live_execution = ExperimentalLivePlaythroughExecution(
+        resolved_investigator_id=final_execution.resolved_investigator_id,
+        batch_count=batch_count,
+        final_run_result=final_execution.run_result,
+        final_checkpoint=final_execution.checkpoint,
+        exhausted_batch_cap=(
+            exhausted_batch_cap
+            or (
+                batch_count >= max_batches
+                and final_execution.run_result.ending_status == "max_turns"
+            )
+        ),
+        continuing_from_checkpoint=continuing_from_checkpoint,
+    )
+    if session_loop_store is not None:
+        _write_experimental_autonomous_session_loop_checkpoint(
+            store=session_loop_store,
+            session_id=session_id,
+            checkpoint=live_execution.final_checkpoint,
+        )
+    return live_execution
+
+
+def _render_experimental_ai_demo_live_playthrough_from_service(
+    *,
+    service: SessionService,
+    local_llm_service: LocalLLMService,
+    session_id: str,
+    session_loop_store: dict[str, ExperimentalAutonomousSessionLoopCheckpoint] | None = None,
+    selected_investigator_id: str = "",
+    batch_max_turns: int = EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_DEFAULT_BATCH_TURNS,
+    max_batches: int = EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_MAX_BATCHES,
+    last_run_recall: ExperimentalAutopilotLastRunRecall | None = None,
+    evaluation_state: Mapping[str, str] | None = None,
+    narrative_work_note_value: str = "",
+    keeper_turn_note_value: str = "",
+    visible_turn_note_value: str = "",
+    demo_boot: bool = False,
+    notice_prefix: str | None = None,
+) -> HTMLResponse:
+    try:
+        live_execution = _execute_experimental_ai_demo_live_playthrough(
+            service=service,
+            local_llm_service=local_llm_service,
+            session_id=session_id,
+            session_loop_store=session_loop_store,
+            selected_investigator_id=selected_investigator_id,
+            batch_max_turns=batch_max_turns,
+            max_batches=max_batches,
+            last_run_recall=last_run_recall,
+            evaluation_state=evaluation_state,
+            narrative_work_note_value=narrative_work_note_value,
+            keeper_turn_note_value=keeper_turn_note_value,
+            visible_turn_note_value=visible_turn_note_value,
+        )
+    except LookupError as exc:
+        body = _detail_block(extract_error_detail(exc)) + _page_head(
+            eyebrow="Experimental AI Demo",
+            title="Experimental AI Demo 不可用",
+            summary="当前无法加载实验 harness 所需的 keeper workspace。",
+            actions=[("返回 Sessions", "/app/sessions", "ghost")],
+        )
+        return render_web_app_shell(
+            title=f"Session {session_id} Experimental AI Demo Missing",
+            sidebar_html=_render_sidebar(active_section="keeper"),
+            body_html=body,
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    except ValueError as exc:
+        return _render_app_experimental_ai_demo_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            selected_investigator_id=selected_investigator_id,
+            last_run_recall=last_run_recall,
+            one_shot_max_turns=batch_max_turns,
+            demo_boot=demo_boot,
+            narrative_work_note_value=narrative_work_note_value,
+            keeper_turn_note_value=keeper_turn_note_value,
+            visible_turn_note_value=visible_turn_note_value,
+            detail=str(exc),
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    if session_loop_store is not None:
+        _write_experimental_autonomous_session_loop_checkpoint(
+            store=session_loop_store,
+            session_id=session_id,
+            checkpoint=live_execution.final_checkpoint,
+        )
+    ending_status_label = EXPERIMENTAL_ONE_SHOT_ENDING_STATUS_LABELS.get(
+        live_execution.final_run_result.ending_status,
+        live_execution.final_run_result.ending_status,
+    )
+    if live_execution.exhausted_batch_cap:
+        live_notice = (
+            f"supervised review playthrough preview 已连续运行 {live_execution.batch_count} 段 bounded batch，"
+            f"当前先停在 beta batch cap；可从第 {live_execution.final_checkpoint.current_turn_index + 1} 轮继续手动推进。"
+        )
+    else:
+        live_notice = (
+            f"supervised review playthrough preview 已连续运行 {live_execution.batch_count} 段 bounded batch，"
+            f"并收束为{ending_status_label}。"
+        )
+    if live_execution.continuing_from_checkpoint:
+        live_notice = "已从当前 session loop checkpoint 接续，" + live_notice
+    else:
+        live_notice = "已从 fresh demo 起点启动，" + live_notice
+    notice_parts = [
+        _normalize_form_text(notice_prefix) or "",
+        live_notice,
+        (
+            "当前仍只保留 run-local transcript / observer snapshot / session-loop recap；"
+            "不是 background runtime，也不会写入 authoritative state。"
+        ),
+    ]
+    notice = " ".join(part for part in notice_parts if part)
+    return _render_app_experimental_ai_demo_from_service(
+        service=service,
+        session_id=session_id,
+        local_llm_service=local_llm_service,
+        selected_investigator_id=live_execution.resolved_investigator_id,
+        last_run_recall=last_run_recall,
+        kp_result=live_execution.final_run_result.kp_result,
+        investigator_result=live_execution.final_run_result.investigator_result,
+        current_turn_index=live_execution.final_run_result.current_turn_index,
+        kp_turn_bridge=live_execution.final_run_result.kp_turn_bridge,
+        investigator_turn_bridge=live_execution.final_run_result.investigator_turn_bridge,
+        evaluation_state=evaluation_state,
+        narrative_work_note_value=live_execution.final_run_result.narrative_work_note_value,
+        keeper_turn_note_value=live_execution.final_run_result.keeper_turn_note_value,
+        visible_turn_note_value=live_execution.final_run_result.visible_turn_note_value,
+        keeper_draft_applied=live_execution.final_run_result.keeper_draft_applied,
+        visible_draft_applied=live_execution.final_run_result.visible_draft_applied,
+        orchestration_preview_html=_render_experimental_ai_demo_preview_chain(
+            session_id=session_id,
+            current_turn_index=live_execution.final_run_result.current_turn_index,
+            kp_result=live_execution.final_run_result.kp_result,
+            investigator_result=live_execution.final_run_result.investigator_result,
+            keeper_draft_result=live_execution.final_run_result.keeper_draft_result,
+            visible_draft_result=live_execution.final_run_result.visible_draft_result,
+        ),
+        one_shot_max_turns=batch_max_turns,
+        one_shot_run_result=live_execution.final_run_result,
+        session_loop_checkpoint=live_execution.final_checkpoint,
+        one_shot_run_html=_render_experimental_one_shot_run_panel(
+            run_result=live_execution.final_run_result,
+            last_run_recall=last_run_recall,
+            session_loop_checkpoint=live_execution.final_checkpoint,
         ),
         demo_boot=demo_boot,
         notice=notice,
@@ -9736,12 +11321,15 @@ def web_app_root() -> RedirectResponse:
 def web_app_setup(
     playtest_group: str | None = None,
     demo_boot: str | None = None,
+    live_beta: str | None = None,
+    scenario_template: str | None = None,
     last_run_status: str | None = None,
     last_run_reason: str | None = None,
     last_run_provider: str | None = None,
     last_run_model: str | None = None,
 ) -> HTMLResponse:
     demo_boot_enabled = _is_demo_boot_enabled(demo_boot)
+    live_beta_enabled = demo_boot_enabled and _is_live_playthrough_beta_enabled(live_beta)
     normalized_group = _normalize_form_text(playtest_group)
     last_run_recall = _read_experimental_autopilot_last_run_recall(
         {
@@ -9752,7 +11340,10 @@ def web_app_setup(
         }
     )
     form_values = (
-        _build_demo_boot_setup_form_values(playtest_group=normalized_group)
+        _build_demo_boot_setup_form_values(
+            playtest_group=normalized_group,
+            scenario_template=scenario_template,
+        )
         if demo_boot_enabled
         else _default_playtest_setup_form_values()
     )
@@ -9761,6 +11352,7 @@ def web_app_setup(
     return _render_setup_page(
         form_values=form_values,
         demo_boot=demo_boot_enabled,
+        live_beta=live_beta_enabled,
         last_run_recall=last_run_recall,
     )
 
@@ -9774,7 +11366,13 @@ async def web_app_create_session(
     raw_form = await _read_form_payload(request)
     session_loop_store = _read_experimental_autonomous_session_loop_store(request)
     demo_boot_enabled = _is_demo_boot_enabled(raw_form.get("demo_boot"))
+    live_beta_enabled = demo_boot_enabled and _is_live_playthrough_beta_enabled(
+        raw_form.get("live_beta")
+    )
     launch_target = _normalize_form_text(raw_form.get("launch_target")) or ""
+    autorun_live_playthrough = _is_live_playthrough_beta_enabled(
+        raw_form.get("autorun_live_playthrough")
+    )
     autorun_one_shot = _is_demo_boot_enabled(raw_form.get("autorun_one_shot"))
     last_run_recall = _read_experimental_autopilot_last_run_recall(raw_form)
     form = _normalize_playtest_setup_form_values(raw_form)
@@ -9782,6 +11380,22 @@ async def web_app_create_session(
         start_request = _build_playtest_setup_request(form)
         response = service.start_session(start_request)
         if demo_boot_enabled and launch_target == "experimental_ai_demo":
+            if autorun_live_playthrough:
+                return _render_experimental_ai_demo_live_playthrough_from_service(
+                    service=service,
+                    local_llm_service=local_llm_service,
+                    session_id=response.session_id,
+                    session_loop_store=session_loop_store,
+                    batch_max_turns=EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_DEFAULT_BATCH_TURNS,
+                    max_batches=_resolve_experimental_live_playthrough_max_batches(
+                        EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_MAX_BATCHES
+                    ),
+                    last_run_recall=last_run_recall,
+                    demo_boot=True,
+                    notice_prefix=(
+                        "launcher / demo boot 已创建 sample session，并直接进入 supervised review playthrough preview。"
+                    ),
+                )
             if autorun_one_shot:
                 return _render_experimental_ai_demo_one_shot_run_from_service(
                     service=service,
@@ -9792,7 +11406,7 @@ async def web_app_create_session(
                     last_run_recall=last_run_recall,
                     demo_boot=True,
                     notice_prefix=(
-                        "launcher / demo boot 已创建 sample session，并直接复用现有 bounded autoplay observer 主链。"
+                        "launcher / demo boot 已创建 sample session，并直接复用现有 bounded supervised observer 主链。"
                     ),
                 )
             return RedirectResponse(
@@ -9810,6 +11424,7 @@ async def web_app_create_session(
         return _render_setup_page(
             form_values=form,
             demo_boot=demo_boot_enabled,
+            live_beta=live_beta_enabled,
             last_run_recall=last_run_recall,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
@@ -9825,10 +11440,196 @@ def web_app_sessions(
     )
 
 
+@router.get(
+    "/experimental-ai-demo/react-shell-assets/{asset_name}",
+    include_in_schema=False,
+)
+def web_app_experimental_ai_demo_react_shell_asset(
+    asset_name: str,
+) -> Response:
+    asset_path = _experimental_ai_demo_react_shell_asset_path(asset_name)
+    if asset_path is None or not asset_path.exists():
+        return JSONResponse(
+            {"detail": "当前未找到 React renderer shell asset。"},
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    media_type = "text/plain"
+    if asset_name.endswith(".css"):
+        media_type = "text/css"
+    elif asset_name.endswith(".js"):
+        media_type = "application/javascript"
+    return FileResponse(
+        asset_path,
+        media_type=media_type,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/experimental-ai-demo/react-shell", response_class=HTMLResponse)
+def web_app_experimental_ai_demo_react_shell(
+    demo_boot: str | None = None,
+    fresh: str | None = None,
+    live_beta: str | None = None,
+    scenario_template: str | None = None,
+) -> HTMLResponse:
+    return _render_experimental_ai_demo_react_shell_page(
+        demo_boot=_is_demo_boot_enabled(demo_boot),
+        fresh=_is_demo_boot_enabled(fresh),
+        live_beta=_is_live_playthrough_beta_enabled(live_beta),
+        scenario_template=_normalize_demo_boot_scenario_template_override(
+            scenario_template
+        ),
+    )
+
+
+@router.post("/experimental-ai-demo/react-shell/bootstrap", response_class=JSONResponse)
+async def web_app_experimental_ai_demo_react_shell_bootstrap(
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> JSONResponse:
+    raw_form = await _read_form_payload(request)
+    demo_boot_enabled = _is_demo_boot_enabled(raw_form.get("demo_boot"))
+    fresh_requested = _is_demo_boot_enabled(raw_form.get("fresh"))
+    live_beta_enabled = _is_live_playthrough_beta_enabled(raw_form.get("live_beta"))
+    targeted_scenario_template = _normalize_demo_boot_scenario_template_override(
+        raw_form.get("scenario_template")
+    )
+    if not demo_boot_enabled:
+        return JSONResponse(
+            {
+                "detail": (
+                    "当前 React renderer shell bootstrap 只服务 keeper/internal 的 "
+                    "demo boot 路径。"
+                )
+            },
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    session_loop_store = _read_experimental_autonomous_session_loop_store(request)
+    existing_sessions = [
+        session.model_dump(mode="json") for session in service.list_sessions()
+    ]
+    session_id = (
+        None
+        if fresh_requested
+        else _resolve_recent_demo_boot_session_id(existing_sessions)
+    )
+    bootstrap_notice = ""
+    if session_id is None:
+        start_request = _build_playtest_setup_request(
+            _build_demo_boot_setup_form_values(
+                scenario_template=targeted_scenario_template
+            )
+        )
+        start_response = service.start_session(start_request)
+        session_id = start_response.session_id
+        bootstrap_notice = "React renderer shell 已创建 fresh demo session。"
+    else:
+        bootstrap_notice = "React renderer shell 已复用最近一个 demo session。"
+    try:
+        runtime_state = _build_experimental_ai_demo_react_shell_llm_state(
+            local_llm_service
+        )
+        if live_beta_enabled:
+            if not bool(runtime_state.get("live_playthrough_allowed")):
+                checkpoint = _read_experimental_autonomous_session_loop_checkpoint(
+                    store=session_loop_store,
+                    session_id=session_id,
+                )
+                state = _build_experimental_ai_demo_react_shell_state(
+                    service=service,
+                    local_llm_service=local_llm_service,
+                    session_id=session_id,
+                    session_loop_checkpoint=checkpoint,
+                    demo_boot=True,
+                    notice=(
+                        bootstrap_notice
+                        + " 已完成 real-Ollama readiness 检查；当前 supervised preview 未启动，保持 fail closed。"
+                    ),
+                    detail={
+                        "detail": _experimental_ai_demo_react_shell_live_beta_gate_detail(
+                            runtime_state
+                        )
+                    },
+                    runtime_state=runtime_state,
+                )
+                return JSONResponse(state)
+            live_execution = _execute_experimental_ai_demo_live_playthrough(
+                service=service,
+                local_llm_service=local_llm_service,
+                session_id=session_id,
+                session_loop_store=session_loop_store,
+                batch_max_turns=EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_DEFAULT_BATCH_TURNS,
+                max_batches=_resolve_experimental_live_playthrough_max_batches(
+                    EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_MAX_BATCHES
+                ),
+            )
+            ending_status_label = EXPERIMENTAL_ONE_SHOT_ENDING_STATUS_LABELS.get(
+                live_execution.final_run_result.ending_status,
+                live_execution.final_run_result.ending_status,
+            )
+            if live_execution.exhausted_batch_cap:
+                live_notice = (
+                    f"supervised review playthrough preview 已连续运行 {live_execution.batch_count} 段 bounded batch，"
+                    f"当前先停在 beta batch cap；可从第 {live_execution.final_checkpoint.current_turn_index + 1} 轮继续手动推进。"
+                )
+            else:
+                live_notice = (
+                    f"supervised review playthrough preview 已连续运行 {live_execution.batch_count} 段 bounded batch，"
+                    f"并收束为{ending_status_label}。"
+                )
+            if live_execution.continuing_from_checkpoint:
+                live_notice = "已从当前 session loop checkpoint 接续，" + live_notice
+            else:
+                live_notice = "已从 fresh demo 起点启动，" + live_notice
+            state = _build_experimental_ai_demo_react_shell_state(
+                service=service,
+                local_llm_service=local_llm_service,
+                session_id=session_id,
+                selected_investigator_id=live_execution.resolved_investigator_id,
+                one_shot_max_turns=EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_DEFAULT_BATCH_TURNS,
+                last_run_recall=_build_experimental_autopilot_last_run_recall_from_run_result(
+                    live_execution.final_run_result
+                ),
+                one_shot_run_result=live_execution.final_run_result,
+                session_loop_checkpoint=live_execution.final_checkpoint,
+                demo_boot=True,
+                notice=bootstrap_notice + " " + live_notice,
+                runtime_state=runtime_state,
+            )
+            return JSONResponse(state)
+        checkpoint = _read_experimental_autonomous_session_loop_checkpoint(
+            store=session_loop_store,
+            session_id=session_id,
+        )
+        state = _build_experimental_ai_demo_react_shell_state(
+            service=service,
+            local_llm_service=local_llm_service,
+            session_id=session_id,
+            session_loop_checkpoint=checkpoint,
+            demo_boot=True,
+            notice=bootstrap_notice,
+            runtime_state=runtime_state,
+        )
+        return JSONResponse(state)
+    except LookupError as exc:
+        return JSONResponse(
+            {"detail": extract_error_detail(exc)},
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    except ValueError as exc:
+        return JSONResponse(
+            {"detail": str(exc)},
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+
 @router.get("/experimental-ai-demo", include_in_schema=False)
 def web_app_experimental_ai_demo_launcher_entry(
     demo_boot: str | None = None,
     fresh: str | None = None,
+    live_beta: str | None = None,
+    scenario_template: str | None = None,
     last_run_status: str | None = None,
     last_run_reason: str | None = None,
     last_run_provider: str | None = None,
@@ -9837,6 +11638,10 @@ def web_app_experimental_ai_demo_launcher_entry(
 ) -> RedirectResponse:
     demo_boot_enabled = _is_demo_boot_enabled(demo_boot)
     fresh_requested = _is_demo_boot_enabled(fresh)
+    live_beta_enabled = demo_boot_enabled and _is_live_playthrough_beta_enabled(live_beta)
+    normalized_scenario_template = _normalize_demo_boot_scenario_template_override(
+        scenario_template
+    )
     last_run_recall = _read_experimental_autopilot_last_run_recall(
         {
             "last_run_status": last_run_status,
@@ -9847,6 +11652,16 @@ def web_app_experimental_ai_demo_launcher_entry(
     )
     sessions = [session.model_dump(mode="json") for session in service.list_sessions()]
     if demo_boot_enabled:
+        if live_beta_enabled:
+            return RedirectResponse(
+                url=_experimental_ai_demo_setup_boot_href_with_recall(
+                    fresh=True,
+                    live_beta=True,
+                    scenario_template=normalized_scenario_template,
+                    recall=last_run_recall,
+                ),
+                status_code=status.HTTP_303_SEE_OTHER,
+            )
         if not fresh_requested:
             recent_demo_session_id = _resolve_recent_demo_boot_session_id(sessions)
             if recent_demo_session_id:
@@ -9860,6 +11675,8 @@ def web_app_experimental_ai_demo_launcher_entry(
         return RedirectResponse(
             url=_experimental_ai_demo_setup_boot_href_with_recall(
                 fresh=fresh_requested,
+                live_beta=live_beta_enabled,
+                scenario_template=normalized_scenario_template,
                 recall=last_run_recall,
             ),
             status_code=status.HTTP_303_SEE_OTHER,
@@ -9922,6 +11739,64 @@ def web_app_keeper_workspace(
     )
 
 
+@router.get(
+    "/sessions/{session_id}/experimental-ai-demo/react-shell",
+    response_class=HTMLResponse,
+)
+def web_app_experimental_ai_demo_session_react_shell(
+    session_id: str,
+    demo_boot: str | None = None,
+) -> HTMLResponse:
+    return _render_experimental_ai_demo_react_shell_page(
+        session_id=session_id,
+        demo_boot=_is_demo_boot_enabled(demo_boot),
+    )
+
+
+@router.get(
+    "/sessions/{session_id}/experimental-ai-demo/react-shell-state",
+    response_class=JSONResponse,
+)
+def web_app_experimental_ai_demo_session_react_shell_state(
+    session_id: str,
+    request: Request,
+    demo_boot: str | None = None,
+    last_run_status: str | None = None,
+    last_run_reason: str | None = None,
+    last_run_provider: str | None = None,
+    last_run_model: str | None = None,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> JSONResponse:
+    session_loop_checkpoint = _read_experimental_autonomous_session_loop_checkpoint(
+        store=_read_experimental_autonomous_session_loop_store(request),
+        session_id=session_id,
+    )
+    last_run_recall = _read_experimental_autopilot_last_run_recall(
+        {
+            "last_run_status": last_run_status,
+            "last_run_reason": last_run_reason,
+            "last_run_provider": last_run_provider,
+            "last_run_model": last_run_model,
+        }
+    )
+    try:
+        state = _build_experimental_ai_demo_react_shell_state(
+            service=service,
+            local_llm_service=local_llm_service,
+            session_id=session_id,
+            last_run_recall=last_run_recall,
+            session_loop_checkpoint=session_loop_checkpoint,
+            demo_boot=_is_demo_boot_enabled(demo_boot),
+        )
+        return JSONResponse(state)
+    except LookupError as exc:
+        return JSONResponse(
+            {"detail": extract_error_detail(exc)},
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+
 @router.get("/sessions/{session_id}/experimental-ai-demo", response_class=HTMLResponse)
 def web_app_experimental_ai_demo(
     session_id: str,
@@ -9957,12 +11832,201 @@ def web_app_experimental_ai_demo(
         session_loop_checkpoint=session_loop_checkpoint,
         demo_boot=demo_boot_enabled,
         notice=(
-            "launcher / demo boot 已就绪：当前页默认用于 observer autoplay demo。"
-            "已自动选中首个 investigator，并保留 bounded one-click 参数；点击一次“一键开始 bounded autopilot run”即可观察过程与结果。"
+            "launcher / demo boot 已就绪：当前页默认用于 supervised observer demo。"
+            "已自动选中首个 investigator，并保留 bounded one-click 参数；点击一次“一键开始 bounded supervised draft run”即可观察过程与结果。"
             if demo_boot_enabled
             else None
         ),
     )
+
+
+@router.post(
+    "/sessions/{session_id}/experimental-ai-demo/react-shell-actions/{action}",
+    response_class=JSONResponse,
+)
+async def web_app_experimental_ai_demo_react_shell_action(
+    session_id: str,
+    action: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> JSONResponse:
+    form = await _read_form_payload(request)
+    session_loop_store = _read_experimental_autonomous_session_loop_store(request)
+    demo_boot_enabled = _is_demo_boot_enabled(form.get("demo_boot"))
+    selected_investigator_id = _normalize_form_text(form.get("investigator_id")) or ""
+    requested_max_turns_raw = form.get("max_turns")
+    requested_max_turns = _parse_one_shot_max_turns(requested_max_turns_raw)
+    checkpoint = _read_experimental_autonomous_session_loop_checkpoint(
+        store=session_loop_store,
+        session_id=session_id,
+    )
+    try:
+        runtime_state = _build_experimental_ai_demo_react_shell_llm_state(
+            local_llm_service
+        )
+        if action == "one-shot":
+            batch_execution = _execute_experimental_ai_demo_one_shot_batch_from_service(
+                service=service,
+                local_llm_service=local_llm_service,
+                session_id=session_id,
+                selected_investigator_id=selected_investigator_id,
+                max_turns=requested_max_turns,
+            )
+            _write_experimental_autonomous_session_loop_checkpoint(
+                store=session_loop_store,
+                session_id=session_id,
+                checkpoint=batch_execution.checkpoint,
+            )
+            recall = _build_experimental_autopilot_last_run_recall_from_run_result(
+                batch_execution.run_result
+            )
+            state = _build_experimental_ai_demo_react_shell_state(
+                service=service,
+                local_llm_service=local_llm_service,
+                session_id=session_id,
+                selected_investigator_id=batch_execution.resolved_investigator_id,
+                one_shot_max_turns=requested_max_turns,
+                last_run_recall=recall,
+                one_shot_run_result=batch_execution.run_result,
+                session_loop_checkpoint=batch_execution.checkpoint,
+                demo_boot=demo_boot_enabled,
+                notice="React renderer shell 已完成一段 bounded supervised draft run。",
+                runtime_state=runtime_state,
+            )
+            return JSONResponse(state)
+        if action == "live-playthrough":
+            if not bool(runtime_state.get("live_playthrough_allowed")):
+                state = _build_experimental_ai_demo_react_shell_state(
+                    service=service,
+                    local_llm_service=local_llm_service,
+                    session_id=session_id,
+                    selected_investigator_id=selected_investigator_id,
+                    one_shot_max_turns=requested_max_turns,
+                    session_loop_checkpoint=checkpoint,
+                    demo_boot=demo_boot_enabled,
+                    notice="已完成 real-Ollama readiness 检查；当前 supervised preview 未启动，保持 fail closed。",
+                    detail={
+                        "detail": _experimental_ai_demo_react_shell_live_beta_gate_detail(
+                            runtime_state
+                        )
+                    },
+                    runtime_state=runtime_state,
+                )
+                return JSONResponse(state)
+            live_execution = _execute_experimental_ai_demo_live_playthrough(
+                service=service,
+                local_llm_service=local_llm_service,
+                session_id=session_id,
+                session_loop_store=session_loop_store,
+                selected_investigator_id=selected_investigator_id,
+                batch_max_turns=requested_max_turns,
+                max_batches=EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_MAX_BATCHES,
+            )
+            ending_status_label = EXPERIMENTAL_ONE_SHOT_ENDING_STATUS_LABELS.get(
+                live_execution.final_run_result.ending_status,
+                live_execution.final_run_result.ending_status,
+            )
+            if live_execution.exhausted_batch_cap:
+                live_notice = (
+                    f"supervised review playthrough preview 已连续运行 {live_execution.batch_count} 段 bounded batch，"
+                    f"当前先停在 beta batch cap；可从第 {live_execution.final_checkpoint.current_turn_index + 1} 轮继续手动推进。"
+                )
+            else:
+                live_notice = (
+                    f"supervised review playthrough preview 已连续运行 {live_execution.batch_count} 段 bounded batch，"
+                    f"并收束为{ending_status_label}。"
+                )
+            if live_execution.continuing_from_checkpoint:
+                live_notice = "已从当前 session loop checkpoint 接续，" + live_notice
+            else:
+                live_notice = "已从 fresh demo 起点启动，" + live_notice
+            state = _build_experimental_ai_demo_react_shell_state(
+                service=service,
+                local_llm_service=local_llm_service,
+                session_id=session_id,
+                selected_investigator_id=live_execution.resolved_investigator_id,
+                one_shot_max_turns=requested_max_turns,
+                last_run_recall=_build_experimental_autopilot_last_run_recall_from_run_result(
+                    live_execution.final_run_result
+                ),
+                one_shot_run_result=live_execution.final_run_result,
+                session_loop_checkpoint=live_execution.final_checkpoint,
+                demo_boot=demo_boot_enabled,
+                notice=live_notice,
+                runtime_state=runtime_state,
+            )
+            return JSONResponse(state)
+        if action == "continue":
+            if not _experimental_autonomous_session_loop_can_continue(checkpoint):
+                return JSONResponse(
+                    {
+                        "detail": (
+                    "当前没有可继续的 bounded supervised session checkpoint；"
+                            "请先完成一段因轮数边界停下的 bounded batch。"
+                        )
+                    },
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+            batch_execution = _execute_experimental_ai_demo_one_shot_batch_from_service(
+                service=service,
+                local_llm_service=local_llm_service,
+                session_id=session_id,
+                selected_investigator_id=checkpoint.selected_investigator_id,
+                max_turns=_parse_one_shot_max_turns(
+                    requested_max_turns_raw or checkpoint.last_batch_max_turns
+                ),
+                narrative_work_note_value=checkpoint.narrative_work_note_value,
+                keeper_turn_note_value=checkpoint.keeper_turn_note_value,
+                visible_turn_note_value=checkpoint.visible_turn_note_value,
+                initial_turn_index=checkpoint.current_turn_index,
+                initial_kp_payload=checkpoint.previous_kp_payload,
+                initial_investigator_payload=checkpoint.previous_investigator_payload,
+                initial_successful_turn_streak=checkpoint.successful_turn_streak,
+                initial_stagnation_streak=checkpoint.stagnation_streak,
+                initial_missing_continuity_streak=checkpoint.missing_continuity_streak,
+                initial_previous_signature=checkpoint.previous_signature,
+                previous_batch_count=checkpoint.continuation_count,
+            )
+            _write_experimental_autonomous_session_loop_checkpoint(
+                store=session_loop_store,
+                session_id=session_id,
+                checkpoint=batch_execution.checkpoint,
+            )
+            recall = _build_experimental_autopilot_last_run_recall_from_run_result(
+                batch_execution.run_result
+            )
+            state = _build_experimental_ai_demo_react_shell_state(
+                service=service,
+                local_llm_service=local_llm_service,
+                session_id=session_id,
+                selected_investigator_id=batch_execution.resolved_investigator_id,
+                one_shot_max_turns=requested_max_turns,
+                last_run_recall=recall,
+                one_shot_run_result=batch_execution.run_result,
+                session_loop_checkpoint=batch_execution.checkpoint,
+                demo_boot=demo_boot_enabled,
+                notice=(
+                    f"已基于当前 session loop checkpoint 继续第 "
+                    f"{checkpoint.continuation_count + 1} 段 bounded batch。"
+                ),
+                runtime_state=runtime_state,
+            )
+            return JSONResponse(state)
+        return JSONResponse(
+            {"detail": "当前不支持的 React shell action。"},
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    except LookupError as exc:
+        return JSONResponse(
+            {"detail": extract_error_detail(exc)},
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+    except ValueError as exc:
+        return JSONResponse(
+            {"detail": str(exc)},
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
 
 
 @router.post("/sessions/{session_id}/experimental-ai-demo/run", response_class=HTMLResponse)
@@ -10314,6 +12378,48 @@ async def web_app_experimental_ai_demo_one_shot_run(
 
 
 @router.post(
+    "/sessions/{session_id}/experimental-ai-demo/live-playthrough",
+    response_class=HTMLResponse,
+)
+async def web_app_experimental_ai_demo_live_playthrough(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    session_loop_store = _read_experimental_autonomous_session_loop_store(request)
+    batch_max_turns_raw = _normalize_form_text(form.get("max_turns"))
+    batch_max_turns = (
+        _parse_one_shot_max_turns(batch_max_turns_raw)
+        if batch_max_turns_raw
+        else EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_DEFAULT_BATCH_TURNS
+    )
+    return _render_experimental_ai_demo_live_playthrough_from_service(
+        service=service,
+        local_llm_service=local_llm_service,
+        session_id=session_id,
+        session_loop_store=session_loop_store,
+        selected_investigator_id=_normalize_form_text(form.get("investigator_id")) or "",
+        batch_max_turns=batch_max_turns,
+        max_batches=_resolve_experimental_live_playthrough_max_batches(
+            EXPERIMENTAL_LIVE_PLAYTHROUGH_BETA_MAX_BATCHES
+        ),
+        last_run_recall=_read_experimental_autopilot_last_run_recall(form),
+        evaluation_state=_normalize_experimental_demo_rubric_state(form),
+        narrative_work_note_value=_normalize_form_text(form.get("seed_narrative_work_note"))
+        or "",
+        keeper_turn_note_value=(
+            _normalize_form_text(form.get("seed_keeper_turn_outcome_note")) or ""
+        ),
+        visible_turn_note_value=(
+            _normalize_form_text(form.get("seed_visible_turn_outcome_note")) or ""
+        ),
+        demo_boot=_is_demo_boot_enabled(form.get("demo_boot")),
+    )
+
+
+@router.post(
     "/sessions/{session_id}/experimental-ai-demo/continue-bounded-session",
     response_class=HTMLResponse,
 )
@@ -10345,7 +12451,7 @@ async def web_app_experimental_ai_demo_continue_bounded_session(
             session_loop_checkpoint=checkpoint,
             demo_boot=demo_boot_enabled,
             detail=(
-                "当前没有可继续的 bounded autonomous session checkpoint；"
+            "当前没有可继续的 bounded supervised session checkpoint；"
                 "请先完成一段因轮数边界停下的 bounded batch。"
             ),
             status_code=status.HTTP_400_BAD_REQUEST,

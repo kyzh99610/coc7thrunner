@@ -12,10 +12,16 @@ from uuid import uuid4
 
 from coc_runner.internal_local_launcher import (
     DEFAULT_EXPERIMENTAL_DEMO_PATH,
+    DEFAULT_EXPERIMENTAL_LIVE_BETA_BOOT_QUERY,
+    DEFAULT_ELECTRON_RUNTIME_SPEC,
     DEFAULT_HOST,
+    MIDNIGHT_ARCHIVE_SCENARIO_TEMPLATE,
     LocalServiceManager,
+    build_electron_live_beta_command,
+    build_electron_runner_command_prefix,
     build_service_command,
     collect_environment_snapshot,
+    local_electron_runner,
     probe_healthz,
     report_fatal_launcher_error,
     resolve_project_root,
@@ -60,6 +66,301 @@ def test_build_service_command_uses_uvicorn_factory_without_reload() -> None:
         "8123",
     ]
     assert "--reload" not in command
+
+
+def test_build_electron_live_beta_command_stays_wrapper_only_and_local() -> None:
+    command, env, entry = build_electron_live_beta_command(
+        project_root=PROJECT_ROOT,
+        service_python=Path(sys.executable),
+        host="127.0.0.1",
+        port=8123,
+        electron_runner="npx-test",
+    )
+
+    assert command == [
+        "npx-test",
+        "--yes",
+        DEFAULT_ELECTRON_RUNTIME_SPEC,
+        str(entry),
+    ]
+    assert entry == (PROJECT_ROOT / "desktop" / "electron").resolve()
+    assert env["COC_RUNNER_ELECTRON_SERVICE_PYTHON"] == str(Path(sys.executable))
+    assert env["COC_RUNNER_ELECTRON_HOST"] == "127.0.0.1"
+    assert env["COC_RUNNER_ELECTRON_PORT"] == "8123"
+    assert env["PYTHONPATH"].split(os.pathsep)[0] == str(PROJECT_ROOT / "src")
+    assert env["TMP"] == str(PROJECT_ROOT / ".tmp")
+    assert env["TEMP"] == str(PROJECT_ROOT / ".tmp")
+
+
+def test_electron_runner_prefers_local_pinned_install_when_available() -> None:
+    run_dir = _make_run_dir()
+    runner_path = local_electron_runner(run_dir)
+    runner_path.parent.mkdir(parents=True)
+    runner_path.write_text("", encoding="utf-8")
+
+    command_prefix = build_electron_runner_command_prefix(project_root=run_dir)
+
+    assert command_prefix == [str(runner_path)]
+
+
+def test_electron_runner_falls_back_to_pinned_npx_without_local_install() -> None:
+    run_dir = _make_run_dir()
+
+    command_prefix = build_electron_runner_command_prefix(project_root=run_dir)
+
+    assert command_prefix == [
+        "npx.cmd" if os.name == "nt" else "npx",
+        "--yes",
+        DEFAULT_ELECTRON_RUNTIME_SPEC,
+    ]
+
+
+def test_build_electron_live_beta_command_can_target_midnight_archive_without_picker() -> None:
+    command, env, _entry = build_electron_live_beta_command(
+        project_root=PROJECT_ROOT,
+        service_python=Path(sys.executable),
+        host="127.0.0.1",
+        port=8123,
+        scenario_template=MIDNIGHT_ARCHIVE_SCENARIO_TEMPLATE,
+        electron_runner="npx-test",
+    )
+
+    assert command == [
+        "npx-test",
+        "--yes",
+        DEFAULT_ELECTRON_RUNTIME_SPEC,
+        str((PROJECT_ROOT / "desktop" / "electron").resolve()),
+        "--scenario-template",
+        MIDNIGHT_ARCHIVE_SCENARIO_TEMPLATE,
+    ]
+    assert env["COC_RUNNER_ELECTRON_PORT"] == "8123"
+
+
+def test_electron_wrapper_supports_protective_abort_recovery_click_through_smoke() -> None:
+    body = (PROJECT_ROOT / "desktop" / "electron" / "main.cjs").read_text(
+        encoding="utf-8"
+    )
+
+    assert "--smoke-protective-abort" in body
+    assert "COC_RUNNER_ELECTRON_SMOKE_PROTECTIVE_ABORT" in body
+    assert "recovery_click_through_profile" in body
+    assert "protective_abort_detected" in body
+    assert "recoveryBlockerLabel" in body
+
+
+def test_electron_wrapper_supports_protective_abort_continuation_branch_click_through_smoke() -> None:
+    body = (PROJECT_ROOT / "desktop" / "electron" / "main.cjs").read_text(
+        encoding="utf-8"
+    )
+
+    assert "--smoke-protective-abort-continuation" in body
+    assert 'options.smokeProtectiveAbortProfile = "continuation"' in body
+    assert "continuation_follow_through_ready" in body
+    assert "protective-abort-continuation" in body
+    assert "recovery_click_through_progress" in body
+    assert 'inspection.recoveryOutcomeLabel === "已进入下一段"' in body
+    assert 'inspection.recoveryFollowThroughLabel === "继续下一段 bounded batch"' in body
+    assert 'inspection.recoveryOutcomeLabel === "已完成当前收尾"' in body
+
+
+def test_electron_wrapper_supports_real_ollama_ready_recovery_click_through_smoke() -> None:
+    body = (PROJECT_ROOT / "desktop" / "electron" / "main.cjs").read_text(
+        encoding="utf-8"
+    )
+
+    assert "--smoke-real-ollama-ready-recovery" in body
+    assert "smokeRealReadyRecovery: false" in body
+    assert 'return "real-ollama-ready"' in body
+    assert 'env.COC_RUNNER_ELECTRON_SMOKE_REAL_READY_RECOVERY = "1"' in body
+    assert "COC_RUNNER_ELECTRON_SMOKE_REAL_READY_SCENARIO_TEMPLATE" in body
+    assert "real_ready_continuation_chain_ready" in body
+    assert "real_ready_continuation_clicked" in body
+    assert "real_ready_continuation_pending_seen" in body
+    assert "real_ready_continuation_result_seen" in body
+    assert "real_ready_multi_hop_completed" in body
+    assert "real_ready_multi_hop_boundary_seen" in body
+    assert "real_ready_explicit_result_seen" in body
+    assert "real_ready_terminal_follow_through_ready" in body
+    assert "real_ready_terminal_follow_through_clicked" in body
+    assert "real_ready_terminal_follow_through_pending_seen" in body
+    assert "real_ready_terminal_follow_through_result_seen" in body
+    assert "real_ready_restarted_run_reentry_ready" in body
+    assert "real_ready_restarted_run_reentry_clicked" in body
+    assert "real_ready_restarted_run_reentry_pending_seen" in body
+    assert "real_ready_restarted_run_reentry_result_seen" in body
+    assert "real_ready_second_cycle_boundary_ready" in body
+    assert "real_ready_second_cycle_boundary_clicked" in body
+    assert "real_ready_second_cycle_boundary_pending_seen" in body
+    assert "real_ready_second_cycle_boundary_result_seen" in body
+    assert "real_ready_third_session_reentry_ready" in body
+    assert "real_ready_third_session_reentry_clicked" in body
+    assert "real_ready_third_session_reentry_pending_seen" in body
+    assert "real_ready_third_session_reentry_result_seen" in body
+    assert "real_ready_third_session_multi_hop_ready" in body
+    assert "real_ready_third_session_multi_hop_clicked" in body
+    assert "real_ready_third_session_multi_hop_pending_seen" in body
+    assert "real_ready_third_session_multi_hop_result_seen" in body
+    assert "real_ready_third_session_multi_hop_boundary_seen" in body
+    assert "runRecoveryLaneClickThroughFlow" in body
+    assert "readyRecoveryFollowThroughPending" in body
+    assert "readyRecoveryFollowThroughConverged" in body
+    assert "recoveryFollowThroughCarryOverPredicate" in body
+    assert "readyRecoveryFollowThroughSettled" in body
+    assert "readyRecoveryFollowThroughBoundary" in body
+    assert "readyRecoveryFollowThroughPendingProgressing" in body
+    assert "classifyReadyRecoveryFollowThroughPendingProbe" in body
+    assert "classifyReadyRecoveryPendingResult" in body
+    assert "readyRecoveryFollowThroughPendingClearance" in body
+    assert "classifyReadyRecoveryFollowThroughPendingClearance" in body
+    assert "readyRecoveryPostClearanceFollowThrough" in body
+    assert "readyRecoveryPostClearanceContinuationBoundary" in body
+    assert "readyRecoveryPostClearanceContinuationPending" in body
+    assert "readyRecoveryPostClearanceContinuationSettled" in body
+    assert "readyRecoveryPostClearanceContinuationPendingProgressing" in body
+    assert "classifyReadyRecoveryPostClearanceContinuationPending" in body
+    assert "buildReadyRecoveryPostClearanceContinuationRehitVerifier" in body
+    assert "buildReadyRecoveryPostClearanceContinuationPendingVerifier" in body
+    assert "immediatePostFollowThroughInspection" in body
+    assert "post_follow_through_settled_seen" in body
+    assert "post_follow_through_settled_result_kind" in body
+    assert "post_follow_through_pending_progress_seen" in body
+    assert "post_follow_through_pending_stalled_seen" in body
+    assert "post_follow_through_pending_probe_result_kind" in body
+    assert "post_follow_through_pending_probe_persistence_kind" in body
+    assert "post_follow_through_pending_clearance_seen" in body
+    assert "post_follow_through_pending_clearance_progress_seen" in body
+    assert "post_follow_through_pending_clearance_stalled_seen" in body
+    assert "post_follow_through_pending_clearance_result_kind" in body
+    assert "post_follow_through_pending_clearance_transition_kind" in body
+    assert "post_clearance_follow_through_ready" in body
+    assert "post_clearance_follow_through_clicked" in body
+    assert "post_clearance_follow_through_pending_seen" in body
+    assert "post_clearance_follow_through_result_seen" in body
+    assert "post_clearance_follow_through_result_kind" in body
+    assert "post_clearance_continuation_ready" in body
+    assert "post_clearance_continuation_clicked" in body
+    assert "post_clearance_continuation_pending_seen" in body
+    assert "post_clearance_continuation_result_seen" in body
+    assert "post_clearance_continuation_result_kind" in body
+    assert "post_clearance_continuation_persistence_kind" in body
+
+    assert "recovery_post_clearance_continuation_rehit_verifier" in body
+    assert "recovery_post_clearance_continuation_pending_verifier" in body
+    assert 'target_branch_kind: "cleared:recovery-lane -> 已进入下一段 -> continue"' in body
+    assert 're_hit_verdict: continuationBoundarySeen ? "hit" : "miss"' in body
+    assert 'pending_state_verdict: pendingStateVerdict' in body
+    assert '"branch-miss"' in body
+    assert '"settled-or-boundary"' in body
+    assert '"pending-unclassified"' in body
+    assert '"pending-observed-no-result"' in body
+    assert '"result-without-persistence"' in body
+    assert '"miss:browser-timeout"' in body
+    assert '"miss:pre-clearance"' in body
+    assert '"miss:continuation-click"' in body
+    assert '"miss:continuation-result"' in body
+    assert 'inspection.primaryActionKey === "continue"' in body
+    assert 'inspection.pendingActionKey === "continue"' in body
+    assert 'inspection.pendingActionKey === ""' in body
+    assert 'inspection.primaryActionLabel.includes("继续下一段 bounded batch")' in body
+    assert 'inspection.recoveryOutcomeLabel === "已进入下一段"' in body
+    assert 'inspection.recoveryFollowThroughLabel === "继续下一段 bounded batch"' in body
+    assert 'inspection.recoveryOutcomeLabel === "已完成当前收尾"' in body
+    assert 'inspection.recoveryFollowThroughLabel.includes("重新 fresh 启动")' in body
+    assert 'inspection.sessionLoopCanContinue && inspection.primaryActionKey === "continue"' in body
+    assert 'return sawPendingProgress ? "pending-progressing" : "pending-stalled"' in body
+    assert 'return `pending:${inspection.pendingActionKey}`' in body
+    assert 'return `cleared:${classifyReadyContinuationResult(inspection)}`' in body
+    assert '"still-pending-progressing"' in body
+    assert '"still-pending-stalled"' in body
+    assert 'details.ready_continuation_hops_completed = hopIndex' in body
+    assert 'details.final_result_kind =' in body
+    assert 'details.terminal_follow_through_label =' in body
+    assert 'details.terminal_follow_through_result_kind =' in body
+    assert 'details.restarted_run_reentry_result_kind =' in body
+    assert 'details.restarted_run_reentry_session_id =' in body
+    assert 'details.second_cycle_boundary_result_kind =' in body
+    assert 'details.second_cycle_boundary_session_id =' in body
+    assert 'details.third_session_reentry_result_kind =' in body
+    assert 'details.third_session_reentry_session_id =' in body
+    assert 'details.third_session_multi_hop_result_kind =' in body
+    assert 'details.final_result_kind === "recovery-lane"' in body
+    assert 'details.third_session_reentry_result_kind === "recovery-lane"' in body
+    assert 'inspection.primaryActionLabel.includes("重新 fresh 启动")' in body
+    assert 'inspection.pendingActionKey === "bootstrap"' in body
+    assert "Electron click-through smoke 未观察到 real-ready restarted-run 第一跳结果。" in body
+    assert "Electron click-through smoke 未观察到 real-ready second-cycle terminal 边界 next-state。" in body
+    assert "Electron click-through smoke 未观察到 real-ready third-session 第一跳结果。" in body
+    assert "Electron click-through smoke 未观察到 real-ready third-session 第二跳结果。" in body
+    assert "Electron click-through smoke 未能判定 recovery follow-through pending 的 persistence 状态。" in body
+    assert "Electron click-through smoke 未能判定 recovery follow-through pending-clearance transition。" in body
+    assert "Electron click-through smoke 未能触发 cleared recovery boundary 的 same-source follow-through。" in body
+    assert "Electron click-through smoke 未观察到 cleared recovery boundary 的 same-source fresh restart handoff。" in body
+    assert "Electron click-through smoke 未观察到 cleared recovery boundary follow-through 的下一稳定态。" in body
+    assert "Electron click-through smoke 未能触发 cleared recovery continuation branch 的 same-source continue。" in body
+    assert "Electron click-through smoke 未观察到 cleared recovery continuation branch 的 continue handoff。" in body
+    assert "Electron click-through smoke 未能判定 cleared recovery continuation branch 的结果。" in body
+    assert 'inspection.runtimeGateStatus === "ready"' in body
+    assert "inspection.sessionId !== followThroughSessionId" in body
+    assert 'env.COC_RUNNER_LOCAL_LLM_BASE_URL = "http://127.0.0.1:11434"' in body
+
+
+def test_electron_wrapper_uses_supervised_review_wording_and_720p_minimum() -> None:
+    electron_body = (PROJECT_ROOT / "desktop" / "electron" / "main.cjs").read_text(
+        encoding="utf-8"
+    )
+    package_body = (PROJECT_ROOT / "desktop" / "electron" / "package.json").read_text(
+        encoding="utf-8"
+    )
+    launcher_body = (
+        PROJECT_ROOT / "src" / "coc_runner" / "internal_local_launcher.py"
+    ).read_text(encoding="utf-8")
+    react_css = (
+        PROJECT_ROOT / "desktop" / "react_renderer" / "react-shell.css"
+    ).read_text(encoding="utf-8")
+
+    assert "CoC Runner - Supervised Review Shell" in electron_body
+    assert "CoC Runner Supervised Review Shell" in package_body
+    assert "CoC Runner Live Autonomous Beta" not in electron_body
+    assert "CoC Runner Live Autonomous Beta" not in package_body
+    assert "minHeight: 700" in electron_body
+    assert "minWidth: 1024" in electron_body
+    assert "min-height: 600px" in react_css
+    assert "Electron supervised review shell" in launcher_body
+    assert "AI 草稿仍需人工审核" in launcher_body
+    assert "打开 Desktop Beta" not in launcher_body
+
+
+def test_electron_wrapper_supports_1280x720_visual_smoke_screenshot() -> None:
+    electron_body = (PROJECT_ROOT / "desktop" / "electron" / "main.cjs").read_text(
+        encoding="utf-8"
+    )
+
+    assert "--smoke-screenshot-file" in electron_body
+    assert "captureSmokeScreenshot" in electron_body
+    assert "windowRef.setContentSize(1280, 720)" in electron_body
+    assert "windowRef.webContents.capturePage()" in electron_body
+    assert (
+        'screenshot.resize({ width: 1280, height: 720, quality: "best" })'
+        in electron_body
+    )
+    assert "screenshot_captured" in electron_body
+    assert "screenshot_width" in electron_body
+    assert "screenshot_height" in electron_body
+    assert "screenshot_size_bytes" in electron_body
+
+
+def test_electron_wrapper_supports_server_rendered_workspace_visual_smoke_route() -> None:
+    electron_body = (PROJECT_ROOT / "desktop" / "electron" / "main.cjs").read_text(
+        encoding="utf-8"
+    )
+
+    assert "--smoke-target-url" in electron_body
+    assert "--smoke-ready-text" in electron_body
+    assert "buildSmokeTargetUrl" in electron_body
+    assert "Electron smoke target URL must be a local HTTP URL." in electron_body
+    assert "target_route_ready" in electron_body
+    assert "target_ready_text" in electron_body
+    assert "Electron smoke 未在超时前加载目标 workspace 页面。" in electron_body
 
 
 def test_collect_environment_snapshot_reports_real_app_entry_and_local_llm_config() -> None:
@@ -267,6 +568,30 @@ def test_local_service_manager_fresh_demo_url_stays_small_launcher_level_bypass(
     assert manager.experimental_demo_fresh_boot_url.startswith(manager.experimental_demo_url)
 
 
+def test_local_service_manager_live_beta_url_stays_fresh_launcher_level_beta_entry() -> None:
+    manager = LocalServiceManager(
+        project_root=PROJECT_ROOT,
+        service_python=Path(sys.executable),
+    )
+
+    assert manager.experimental_live_beta_boot_url.endswith(
+        DEFAULT_EXPERIMENTAL_LIVE_BETA_BOOT_QUERY
+    )
+    assert manager.experimental_live_beta_boot_url.startswith(manager.experimental_demo_url)
+
+
+def test_local_service_manager_midnight_archive_live_beta_url_stays_small_targeting_entry() -> None:
+    manager = LocalServiceManager(
+        project_root=PROJECT_ROOT,
+        service_python=Path(sys.executable),
+    )
+
+    assert manager.experimental_midnight_archive_live_beta_boot_url == (
+        f"{manager.experimental_demo_url}"
+        "?demo_boot=1&fresh=1&live_beta=1&scenario_template=midnight_archive"
+    )
+
+
 def test_local_service_manager_open_experimental_demo_uses_launcher_deep_link() -> None:
     opened_urls: list[str] = []
 
@@ -304,6 +629,50 @@ def test_local_service_manager_open_experimental_demo_fresh_uses_fresh_bypass_de
         assert manager.open_experimental_demo(fresh=True) is True
 
     assert opened_urls == [manager.experimental_demo_fresh_boot_url]
+
+
+def test_local_service_manager_open_experimental_demo_live_beta_uses_launcher_deep_link() -> None:
+    opened_urls: list[str] = []
+
+    def fake_opener(url: str) -> bool:
+        opened_urls.append(url)
+        return True
+
+    manager = LocalServiceManager(
+        project_root=PROJECT_ROOT,
+        service_python=Path(sys.executable),
+        browser_opener=fake_opener,
+    )
+
+    with patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True):
+        assert manager.open_experimental_demo(live_beta=True) is True
+
+    assert opened_urls == [manager.experimental_live_beta_boot_url]
+
+
+def test_local_service_manager_open_experimental_demo_live_beta_can_target_midnight_archive() -> None:
+    opened_urls: list[str] = []
+
+    def fake_opener(url: str) -> bool:
+        opened_urls.append(url)
+        return True
+
+    manager = LocalServiceManager(
+        project_root=PROJECT_ROOT,
+        service_python=Path(sys.executable),
+        browser_opener=fake_opener,
+    )
+
+    with patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True):
+        assert (
+            manager.open_experimental_demo(
+                live_beta=True,
+                scenario_template=MIDNIGHT_ARCHIVE_SCENARIO_TEMPLATE,
+            )
+            is True
+        )
+
+    assert opened_urls == [manager.experimental_midnight_archive_live_beta_boot_url]
 
 
 def test_local_service_manager_open_experimental_demo_requires_running_service() -> None:

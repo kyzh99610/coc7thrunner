@@ -24,16 +24,21 @@ body {
   background: linear-gradient(180deg, #efe7d6 0%, var(--bg) 100%);
   color: var(--ink);
 }
+* {
+  box-sizing: border-box;
+}
 main {
   max-width: 1040px;
   margin: 0 auto;
   padding: 32px 20px 48px;
+  min-width: 0;
 }
 .hero, .panel, .checkpoint-card, .feedback, .attention-card, .activity-item, .checkpoint-summary-item {
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 16px;
   box-shadow: 0 10px 30px rgba(43, 33, 24, 0.06);
+  min-width: 0;
 }
 .hero, .panel, .feedback {
   padding: 20px;
@@ -105,11 +110,18 @@ button:disabled {
   gap: 14px;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 }
+.summary-grid > *,
+.attention-grid > *,
+.recent-list > *,
+.checkpoint-summary-list > * {
+  min-width: 0;
+}
 .summary-card {
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.75);
+  min-width: 0;
 }
 .summary-card h3 {
   margin: 0 0 10px;
@@ -200,6 +212,8 @@ code, .mono {
   background: rgba(43, 33, 24, 0.08);
   padding: 2px 6px;
   border-radius: 6px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 a {
   color: var(--accent);

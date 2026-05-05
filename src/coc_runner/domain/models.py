@@ -7,6 +7,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from coc_runner.compat import StrEnum
+from coc_runner.domain.canonical_state import CanonicalWorldProjection, CanonicalWorldState
 from coc_runner.domain.dice import (
     AttackDefenseMode,
     AttackResolution,
@@ -1499,6 +1500,7 @@ class DraftAction(BaseModel):
 class ReviewDecision(BaseModel):
     decision: ReviewDecisionType
     editor_notes: str | None = None
+    stale_ai_override: dict[str, Any] | None = None
     approved_by: str | None = None
     approved_at: datetime | None = None
 
@@ -1607,6 +1609,7 @@ class SessionState(BaseModel):
     character_states: dict[str, SessionCharacterState] = Field(default_factory=dict)
     combat_context: CombatContext | None = None
     progress_state: ScenarioProgressState = Field(default_factory=ScenarioProgressState)
+    canonical_state: CanonicalWorldState | None = None
     behavior_memory: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
     audit_log: list[AuditLogEntry] = Field(default_factory=list)
     state_version: int = Field(default=1, ge=1)
@@ -1663,6 +1666,7 @@ class InvestigatorView(BaseModel):
     behavior_memory_by_actor: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
     progress_state: ScenarioProgressState | None = None
     keeper_workflow: KeeperWorkflowState | None = None
+    canonical_projection: CanonicalWorldProjection | None = None
     state_version: int
     updated_at: datetime
 
@@ -2010,6 +2014,8 @@ class ReviewDraftRequest(BaseModel):
     final_structured_action: dict[str, Any] | None = None
     final_effects: ActionEffects | None = None
     editor_notes: str | None = None
+    allow_stale_ai_provenance_override: bool = False
+    stale_ai_override_reason: str | None = None
     learn_from_final: bool = True
     language_preference: LanguagePreference | None = None
     regenerated_draft_text: str | None = None

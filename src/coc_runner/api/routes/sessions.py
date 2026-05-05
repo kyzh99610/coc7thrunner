@@ -2,10 +2,29 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import ValidationError
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, ValidationError
 
 from coc_runner.api.dependencies import get_session_service
+from coc_runner.application.ai_table_turn_loop_service import (
+    AiTableTurnLoopMode,
+    AiTableTurnLoopOperation,
+    AiTableTurnLoopRequest,
+    AiTableTurnResumePhase,
+    AiTableTurnResumeRequest,
+    AiTableTurnStopReason,
+    SupervisedAiTableTurnLoopService,
+)
+from coc_runner.application.ai_turn_loop_service import (
+    AiAgentRegistry,
+    AiTableRole,
+    AiTurnLifecycleTrace,
+    AiTurnMode,
+    DisabledAiProviderError,
+    SupervisedAiTurnLoopService,
+    stable_fingerprint,
+)
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
@@ -42,6 +61,350 @@ from coc_runner.error_details import extract_error_detail
 
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
+
+
+class SupervisedAiStepRequest(BaseModel):
+    role: str = Field(min_length=1)
+    mode: str = Field(default=AiTurnMode.DRY_RUN.value, min_length=1)
+    actor_id: str | None = Field(default=None, min_length=1)
+    investigator_id: str | None = Field(default=None, min_length=1)
+    agent: str = Field(default="fake", min_length=1)
+    expected_state_version: int | None = Field(default=None, ge=1)
+
+
+class SupervisedAiStepProposalResponse(BaseModel):
+    kind: str
+    summary: str
+    fingerprint: str
+
+
+class SupervisedAiStepValidationErrorResponse(BaseModel):
+    code: str
+    message: str
+    field: str | None = None
+
+
+class SupervisedAiStepValidationResponse(BaseModel):
+    is_valid: bool
+    errors: list[SupervisedAiStepValidationErrorResponse] = Field(default_factory=list)
+    policy_decision: str
+
+
+class SupervisedAiStepResponse(BaseModel):
+    session_id: str
+    role: str
+    actor_id: str | None = None
+    mode: str
+    agent: str = "fake"
+    state_version_before: int
+    state_version_after: int
+    canonical_state_mutated: bool
+    proposal: SupervisedAiStepProposalResponse
+    draft_id: str | None = None
+    review_item_id: str | None = None
+    context_fingerprint: str
+    expected_state_version: int | None = None
+    current_state_version: int | None = None
+    stale_context: bool = False
+    version_consistency: str | None = None
+    requires_human_approval: bool
+    validation: SupervisedAiStepValidationResponse
+    trace: dict[str, Any]
+    provider_error: dict[str, Any] | None = None
+
+
+class SupervisedAiTableTurnRequest(BaseModel):
+    operation: str = Field(default=AiTableTurnLoopOperation.START.value, min_length=1)
+    mode: str = Field(default=AiTableTurnLoopMode.ENQUEUE_REVIEW_ONLY.value, min_length=1)
+    player_actor_id: str | None = Field(default=None, min_length=1)
+    investigator_id: str | None = Field(default=None, min_length=1)
+    expected_state_version: int | None = Field(default=None, ge=1)
+    keeper_agent: str = Field(default="fake", min_length=1)
+    player_agent: str = Field(default="fake", min_length=1)
+    resume_phase: str | None = Field(default=None, min_length=1)
+    keeper_draft_id: str | None = Field(default=None, min_length=1)
+    completed_review_item_id: str | None = Field(default=None, min_length=1)
+    allow_existing_pending_review: bool = False
+
+
+class SupervisedAiTableTurnResponse(BaseModel):
+    session_id: str
+    operation: str
+    resumed_from: str | None = None
+    resume_validated: str | None = None
+    resume_stop_reason: str | None = None
+    mode: str
+    state_version_before: int
+    state_version_after: int
+    canonical_state_mutated_by_ai: bool
+    authoritative_execution_invoked_by_ai: bool
+    human_approval_required: bool
+    can_continue: bool
+    stop_reason: str
+    pending_review_count: int
+    blocking_draft_ids: list[str] = Field(default_factory=list)
+    safe_message: str
+    phases: list[str] = Field(default_factory=list)
+    keeper_step_trace: dict[str, Any] | None = None
+    player_step_trace: dict[str, Any] | None = None
+    draft_ids: list[str] = Field(default_factory=list)
+    review_item_ids: list[str] = Field(default_factory=list)
+    approved_review_ids: list[str] = Field(default_factory=list)
+    errors: list[dict[str, Any]] = Field(default_factory=list)
+    trace: dict[str, Any]
+
+
+def _normalize_ai_role(value: str) -> AiTableRole:
+    normalized = value.strip().lower()
+    if normalized in {"keeper", "kp"}:
+        return AiTableRole.KEEPER
+    if normalized in {"player", "pl", "investigator"}:
+        return AiTableRole.PLAYER
+    raise ValueError("role must be keeper, kp, player, pl, or investigator")
+
+
+def _normalize_ai_mode(value: str) -> AiTurnMode:
+    normalized = value.strip().lower()
+    if normalized == AiTurnMode.DRY_RUN.value:
+        return AiTurnMode.DRY_RUN
+    if normalized == AiTurnMode.ENQUEUE_REVIEW.value:
+        return AiTurnMode.ENQUEUE_REVIEW
+    raise ValueError("mode must be dry_run or enqueue_review")
+
+
+def _normalize_ai_table_turn_mode(value: str) -> AiTableTurnLoopMode:
+    normalized = value.strip().lower()
+    if normalized == AiTableTurnLoopMode.ENQUEUE_REVIEW_ONLY.value:
+        return AiTableTurnLoopMode.ENQUEUE_REVIEW_ONLY
+    if normalized == AiTableTurnLoopMode.ENQUEUE_AND_APPROVE_FOR_TEST.value:
+        return AiTableTurnLoopMode.ENQUEUE_AND_APPROVE_FOR_TEST
+    raise ValueError(
+        "mode must be enqueue_review_only or enqueue_and_approve_for_test"
+    )
+
+
+def _normalize_ai_table_turn_operation(value: str) -> AiTableTurnLoopOperation:
+    normalized = value.strip().lower()
+    if normalized == AiTableTurnLoopOperation.START.value:
+        return AiTableTurnLoopOperation.START
+    if normalized == AiTableTurnLoopOperation.RESUME.value:
+        return AiTableTurnLoopOperation.RESUME
+    raise ValueError("operation must be start or resume")
+
+
+def _normalize_ai_table_turn_resume_phase(value: str | None) -> AiTableTurnResumePhase:
+    normalized = (
+        value.strip().lower()
+        if value is not None
+        else AiTableTurnResumePhase.PLAYER_AFTER_KEEPER_REVIEW.value
+    )
+    if normalized == AiTableTurnResumePhase.PLAYER_AFTER_KEEPER_REVIEW.value:
+        return AiTableTurnResumePhase.PLAYER_AFTER_KEEPER_REVIEW
+    raise ValueError("resume_phase must be player_after_keeper_review")
+
+
+def _ai_step_error_detail(
+    *,
+    code: str,
+    message: str,
+    scope: str,
+    session_id: str,
+) -> dict[str, str]:
+    return {
+        "code": code,
+        "message": message,
+        "scope": scope,
+        "session_id": session_id,
+    }
+
+
+def _ai_table_turn_error_detail(
+    *,
+    code: str,
+    message: str,
+    scope: str,
+    session_id: str,
+) -> dict[str, str]:
+    return {
+        "code": code,
+        "message": message,
+        "scope": scope,
+        "session_id": session_id,
+    }
+
+
+def _supervised_ai_table_turn_response_payload(result) -> dict[str, Any]:
+    return {
+        "session_id": result.session_id,
+        "operation": result.operation.value,
+        "resumed_from": result.resumed_from,
+        "resume_validated": result.resume_validated,
+        "resume_stop_reason": result.resume_stop_reason,
+        "mode": result.trace.mode.value,
+        "state_version_before": result.state_version_before,
+        "state_version_after": result.state_version_after,
+        "canonical_state_mutated_by_ai": result.canonical_state_mutated_by_ai,
+        "authoritative_execution_invoked_by_ai": (
+            result.authoritative_execution_invoked_by_ai
+        ),
+        "human_approval_required": result.human_approval_required,
+        "can_continue": result.continuation_policy.can_continue,
+        "stop_reason": result.continuation_policy.stop_reason.value,
+        "pending_review_count": result.continuation_policy.pending_review_count,
+        "blocking_draft_ids": list(result.continuation_policy.blocking_draft_ids),
+        "safe_message": result.continuation_policy.safe_message,
+        "phases": list(result.phases),
+        "keeper_step_trace": (
+            result.trace.keeper_step_trace.to_payload()
+            if result.trace.keeper_step_trace is not None
+            else None
+        ),
+        "player_step_trace": (
+            result.trace.player_step_trace.to_payload()
+            if result.trace.player_step_trace is not None
+            else None
+        ),
+        "draft_ids": list(result.draft_ids),
+        "review_item_ids": list(result.review_item_ids),
+        "approved_review_ids": list(result.approved_review_ids),
+        "errors": [dict(error) for error in result.errors],
+        "trace": result.trace.to_payload(),
+    }
+
+
+def _supervised_ai_step_response_payload(
+    *,
+    session_id: str,
+    role: AiTableRole,
+    actor_id: str | None,
+    mode: AiTurnMode,
+    result,
+) -> dict[str, Any]:
+    return {
+        "session_id": session_id,
+        "role": role.value,
+        "actor_id": actor_id,
+        "mode": mode.value,
+        "agent": "fake",
+        "state_version_before": result.state_version_before,
+        "state_version_after": result.state_version_after,
+        "canonical_state_mutated": result.canonical_state_mutated,
+        "proposal": {
+            "kind": result.proposal.proposal_kind,
+            "summary": result.proposal.summary,
+            "fingerprint": result.proposal.fingerprint,
+        },
+        "draft_id": result.draft_action_id,
+        "review_item_id": result.draft_action_id,
+        "context_fingerprint": str(result.context_metadata["context_fingerprint"]),
+        "expected_state_version": result.trace.expected_state_version,
+        "current_state_version": result.trace.current_state_version,
+        "stale_context": result.trace.stale_context,
+        "version_consistency": result.trace.version_consistency,
+        "requires_human_approval": mode == AiTurnMode.ENQUEUE_REVIEW
+        and result.validation.is_valid,
+        "validation": result.validation.to_payload(),
+        "trace": result.trace.to_payload(),
+        "provider_error": (
+            result.provider_error.to_payload()
+            if result.provider_error is not None
+            else None
+        ),
+    }
+
+
+def _disabled_ai_agent_response_payload(
+    *,
+    session_id: str,
+    role: AiTableRole,
+    actor_id: str | None,
+    mode: AiTurnMode,
+    requested_agent: str,
+    state_version: int,
+    provider_error: DisabledAiProviderError,
+) -> dict[str, Any]:
+    error_payload = provider_error.to_payload()
+    fingerprint = stable_fingerprint(
+        {
+            "session_id": session_id,
+            "role": role.value,
+            "actor_id": actor_id,
+            "mode": mode.value,
+            "agent": requested_agent,
+            "error": error_payload,
+        }
+    )
+    trace = AiTurnLifecycleTrace(
+        session_id=session_id,
+        role=role,
+        actor_id=actor_id,
+        mode=mode,
+        agent_source=requested_agent,
+        state_version_before=state_version,
+        context_fingerprint="provider_not_created",
+        proposal_fingerprint=None,
+        validation_is_valid=False,
+        validation_error_codes=[provider_error.code],
+        draft_id=None,
+        review_item_id=None,
+        state_version_after=state_version,
+        canonical_state_mutated=False,
+        requires_human_approval=False,
+        authoritative_execution_invoked=False,
+        result_status="rejected_provider",
+        rejection_reason=provider_error.code,
+    )
+    return {
+        "session_id": session_id,
+        "role": role.value,
+        "actor_id": actor_id,
+        "mode": mode.value,
+        "agent": requested_agent,
+        "state_version_before": state_version,
+        "state_version_after": state_version,
+        "canonical_state_mutated": False,
+        "proposal": {
+            "kind": "agent_provider_unavailable",
+            "summary": "Requested AI agent provider is unavailable.",
+            "fingerprint": fingerprint,
+        },
+        "draft_id": None,
+        "review_item_id": None,
+        "context_fingerprint": "provider_not_created",
+        "expected_state_version": trace.expected_state_version,
+        "current_state_version": trace.current_state_version,
+        "stale_context": trace.stale_context,
+        "version_consistency": trace.version_consistency,
+        "requires_human_approval": False,
+        "validation": {
+            "is_valid": False,
+            "errors": [
+                {
+                    "code": provider_error.code,
+                    "message": provider_error.message,
+                    "field": "agent",
+                }
+            ],
+            "policy_decision": "reject_agent_provider",
+        },
+        "trace": trace.to_payload(),
+        "provider_error": None,
+    }
+
+
+def _ai_step_state_version(
+    *,
+    service: SessionService,
+    session_id: str,
+    role: AiTableRole,
+    actor_id: str | None,
+) -> int:
+    view = service.get_session_view(
+        session_id,
+        viewer_id=actor_id if role == AiTableRole.PLAYER else None,
+        viewer_role=ViewerRole.INVESTIGATOR if role == AiTableRole.PLAYER else ViewerRole.KEEPER,
+    )
+    return view.state_version
 
 
 @router.post("/start", response_model=SessionStartResponse, status_code=status.HTTP_201_CREATED)
@@ -129,6 +492,287 @@ def submit_kp_draft(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=extract_error_detail(exc),
         ) from exc
+
+
+@router.post(
+    "/{session_id}/ai/supervised-step",
+    response_model=SupervisedAiStepResponse,
+    status_code=status.HTTP_200_OK,
+)
+def run_supervised_ai_step(
+    session_id: str,
+    request: SupervisedAiStepRequest,
+    service: SessionService = Depends(get_session_service),
+) -> SupervisedAiStepResponse | JSONResponse:
+    try:
+        role = _normalize_ai_role(request.role)
+        mode = _normalize_ai_mode(request.mode)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_ai_step_error_detail(
+                code="ai_supervised_step_invalid",
+                message=str(exc),
+                scope="ai_supervised_step_request",
+                session_id=session_id,
+            ),
+        ) from exc
+    actor_id = request.actor_id or request.investigator_id
+    if role == AiTableRole.PLAYER and actor_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_ai_step_error_detail(
+                code="ai_supervised_step_actor_required",
+                message="actor_id is required for player AI supervised steps.",
+                scope="ai_supervised_step_request",
+                session_id=session_id,
+            ),
+        )
+    registry = AiAgentRegistry()
+    try:
+        agent = registry.create_agent(
+            requested_agent=request.agent,
+            role=role,
+        )
+    except DisabledAiProviderError as exc:
+        try:
+            state_version = _ai_step_state_version(
+                service=service,
+                session_id=session_id,
+                role=role,
+                actor_id=actor_id,
+            )
+        except LookupError as lookup_exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=extract_error_detail(lookup_exc),
+            ) from lookup_exc
+        except PermissionError as permission_exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=extract_error_detail(permission_exc),
+            ) from permission_exc
+        except ConflictError as conflict_exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=extract_error_detail(conflict_exc),
+            ) from conflict_exc
+        except ValueError as value_exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=extract_error_detail(value_exc),
+            ) from value_exc
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content=_disabled_ai_agent_response_payload(
+                session_id=session_id,
+                role=role,
+                actor_id=actor_id,
+                mode=mode,
+                requested_agent=request.agent,
+                state_version=state_version,
+                provider_error=exc,
+            ),
+        )
+    try:
+        result = SupervisedAiTurnLoopService(service).run_one_step(
+            session_id,
+            role=role,
+            actor_id=actor_id,
+            agent=agent,
+            mode=mode,
+            expected_state_version=request.expected_state_version,
+        )
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+    response_payload = _supervised_ai_step_response_payload(
+        session_id=session_id,
+        role=role,
+        actor_id=actor_id,
+        mode=mode,
+        result=result,
+    )
+    if result.trace.result_status == "rejected_stale_context":
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content=response_payload,
+        )
+    if not result.validation.is_valid:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content=response_payload,
+        )
+    return SupervisedAiStepResponse.model_validate(response_payload)
+
+
+@router.post(
+    "/{session_id}/ai/supervised-table-turn",
+    response_model=SupervisedAiTableTurnResponse,
+    status_code=status.HTTP_200_OK,
+)
+def run_supervised_ai_table_turn(
+    http_request: Request,
+    session_id: str,
+    request: SupervisedAiTableTurnRequest,
+    service: SessionService = Depends(get_session_service),
+) -> SupervisedAiTableTurnResponse | JSONResponse:
+    if not bool(
+        getattr(http_request.app.state, "enable_internal_ai_table_loop_api", False)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_ai_table_turn_error_detail(
+                code="ai_table_turn_api_disabled",
+                message="Internal supervised AI table turn API is disabled.",
+                scope="ai_table_turn_gate",
+                session_id=session_id,
+            ),
+        )
+    try:
+        operation = _normalize_ai_table_turn_operation(request.operation)
+        mode = _normalize_ai_table_turn_mode(request.mode)
+        resume_phase = (
+            _normalize_ai_table_turn_resume_phase(request.resume_phase)
+            if operation == AiTableTurnLoopOperation.RESUME
+            else None
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_ai_table_turn_error_detail(
+                code="ai_table_turn_invalid",
+                message=str(exc),
+                scope="ai_table_turn_request",
+                session_id=session_id,
+            ),
+        ) from exc
+    player_actor_id = request.player_actor_id or request.investigator_id
+    if player_actor_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_ai_table_turn_error_detail(
+                code="ai_table_turn_actor_required",
+                message="player_actor_id is required for supervised table turns.",
+                scope="ai_table_turn_request",
+                session_id=session_id,
+            ),
+        )
+
+    registry = AiAgentRegistry()
+    try:
+        keeper_agent = registry.create_agent(
+            requested_agent=request.keeper_agent,
+            role=AiTableRole.KEEPER,
+        )
+        player_agent = registry.create_agent(
+            requested_agent=request.player_agent,
+            role=AiTableRole.PLAYER,
+        )
+    except DisabledAiProviderError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                **_ai_table_turn_error_detail(
+                    code=exc.code,
+                    message=exc.message,
+                    scope="ai_table_turn_agent",
+                    session_id=session_id,
+                ),
+                "requested_agent": exc.requested_agent,
+                "provider_kind": exc.provider_kind.value,
+            },
+        ) from exc
+
+    try:
+        table_loop_service = SupervisedAiTableTurnLoopService(service)
+        if operation == AiTableTurnLoopOperation.RESUME:
+            result = table_loop_service.resume_table_turn(
+                AiTableTurnResumeRequest(
+                    session_id=session_id,
+                    player_actor_id=player_actor_id,
+                    resume_phase=resume_phase
+                    or AiTableTurnResumePhase.PLAYER_AFTER_KEEPER_REVIEW,
+                    mode=mode,
+                    expected_state_version=request.expected_state_version,
+                    keeper_draft_id=request.keeper_draft_id,
+                    completed_review_item_id=request.completed_review_item_id,
+                    player_agent=player_agent,
+                    allow_existing_pending_review=(
+                        request.allow_existing_pending_review
+                    ),
+                )
+            )
+        else:
+            result = table_loop_service.run_one_table_turn(
+                AiTableTurnLoopRequest(
+                    session_id=session_id,
+                    player_actor_id=player_actor_id,
+                    mode=mode,
+                    expected_state_version=request.expected_state_version,
+                    keeper_agent=keeper_agent,
+                    player_agent=player_agent,
+                    allow_existing_pending_review=(
+                        request.allow_existing_pending_review
+                    ),
+                )
+            )
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+    response_payload = _supervised_ai_table_turn_response_payload(result)
+    if result.trace.result_status == "rejected_stale_context" or result.continuation_policy.stop_reason in {
+        AiTableTurnStopReason.STALE_CONTEXT,
+        AiTableTurnStopReason.PENDING_HUMAN_REVIEW,
+        AiTableTurnStopReason.PENDING_REVIEW_QUEUE_NOT_EMPTY,
+        AiTableTurnStopReason.PRIOR_REVIEW_REJECTED,
+    }:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content=response_payload,
+        )
+    if result.errors:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content=response_payload,
+        )
+    return SupervisedAiTableTurnResponse.model_validate(response_payload)
 
 
 @router.post(

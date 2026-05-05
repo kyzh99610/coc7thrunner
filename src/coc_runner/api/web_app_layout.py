@@ -163,6 +163,7 @@ a {
 .context-card,
 .surface {
   padding: 18px;
+  min-width: 0;
 }
 .context-card p,
 .surface p {
@@ -170,6 +171,7 @@ a {
 }
 .content {
   padding: 28px 30px 48px;
+  min-width: 0;
 }
 .page-head {
   margin-bottom: 20px;
@@ -179,6 +181,7 @@ a {
     linear-gradient(140deg, rgba(255, 253, 248, 0.95) 0%, rgba(248, 240, 228, 0.92) 100%);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
+  min-width: 0;
 }
 .eyebrow {
   margin: 0 0 8px;
@@ -236,6 +239,11 @@ a {
   grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.95fr);
   align-items: start;
 }
+.content-grid > *,
+.surface-grid > *,
+.metric-grid > * {
+  min-width: 0;
+}
 .surface-grid {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 }
@@ -267,6 +275,7 @@ a {
   border-radius: 16px;
   background: var(--surface-muted);
   border: 1px solid rgba(106, 63, 43, 0.08);
+  min-width: 0;
 }
 .metric-label {
   margin: 0;
@@ -294,6 +303,7 @@ a {
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.72);
   border: 1px solid var(--line);
+  min-width: 0;
 }
 .list-head {
   display: flex;
@@ -330,10 +340,12 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
   padding: 5px 10px;
   border-radius: 999px;
   background: rgba(36, 90, 87, 0.1);
   color: var(--accent-2);
+  white-space: normal;
 }
 .status-pill.warn,
 .tag.warn {
@@ -651,6 +663,14 @@ code,
   padding: 2px 6px;
   border-radius: 6px;
   background: rgba(34, 27, 22, 0.08);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.tag,
+.status-pill,
+.activity-meta {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 @media (max-width: 980px) {
   .shell {

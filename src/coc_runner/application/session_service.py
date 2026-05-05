@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
+from html import escape as html_escape
 from random import randint
 from typing import Any
 from uuid import uuid4
@@ -154,6 +155,7 @@ from coc_runner.application.template_card_import import (
     build_character_hook_seed_request_from_template_card,
     parse_coc7th_template_card_source,
 )
+from coc_runner.application.canonical_state_service import CanonicalStateService
 from coc_runner.application.dice_execution import (
     DiceCheckKind,
     DiceExecutionBackend,
@@ -163,6 +165,7 @@ from coc_runner.application.dice_execution import (
     LocalDiceExecutionBackend,
     UnsupportedDiceCheckError,
 )
+from coc_runner.application.session_projection_service import SessionProjectionService
 from coc_runner.error_details import (
     build_character_import_error_detail,
     build_session_action_error_detail,
@@ -201,6 +204,7 @@ from knowledge.terminology import extract_term_matches, normalize_chinese_text
 class SessionService:
     DEFAULT_KEEPER_ID = "keeper-1"
     MAX_REVIEW_VERSION_DRIFT = 2
+    MAX_STALE_AI_OVERRIDE_REASON_LENGTH = 300
     _ATTRIBUTE_CHECK_LABELS = {
         "strength": "力量",
         "constitution": "体质",
@@ -300,12 +304,16 @@ class SessionService:
         *,
         knowledge_repository: KnowledgeRepository | None = None,
         dice_execution_backend: DiceExecutionBackend | None = None,
+        canonical_state_service: CanonicalStateService | None = None,
+        session_projection_service: SessionProjectionService | None = None,
         default_language: LanguagePreference = LanguagePreference.ZH_CN,
         behavior_memory_limit: int = 5,
     ) -> None:
         self.repository = repository
         self.knowledge_repository = knowledge_repository
         self.dice_execution_backend = dice_execution_backend
+        self.canonical_state_service = canonical_state_service or CanonicalStateService()
+        self.session_projection_service = session_projection_service or SessionProjectionService()
         self.default_language = default_language
         self.behavior_memory_limit = behavior_memory_limit
 
@@ -489,9 +497,15 @@ class SessionService:
             language=session_language,
         )
         self._sync_beat_statuses(session)
+        self.canonical_state_service.initialize_for_session(
+            session=session,
+            current_time=current_time,
+        )
         self.repository.create(session, reason="session_started")
-        keeper_view = filter_session_for_viewer(
-            session, viewer_id=None, viewer_role=ViewerRole.KEEPER
+        keeper_view = self._build_session_view(
+            session,
+            viewer_id=None,
+            viewer_role=ViewerRole.KEEPER,
         )
         return SessionStartResponse(
             message=self._message("session_created", session_language),
@@ -552,8 +566,10 @@ class SessionService:
                     **error_context,
                 )
             ) from exc
-        return filter_session_for_viewer(
-            session, viewer_id=viewer_id, viewer_role=viewer_role
+        return self._build_session_view(
+            session,
+            viewer_id=viewer_id,
+            viewer_role=viewer_role,
         )
 
     def export_session(
@@ -579,7 +595,7 @@ class SessionService:
                     session_id=session_id,
                 )
             ) from exc
-        keeper_view = filter_session_for_viewer(
+        keeper_view = self._build_session_view(
             session,
             viewer_id=None,
             viewer_role=ViewerRole.KEEPER,
@@ -643,7 +659,7 @@ class SessionService:
                     viewer_role=ViewerRole.KEEPER.value,
                 )
             ) from exc
-        keeper_view = filter_session_for_viewer(
+        keeper_view = self._build_session_view(
             session,
             viewer_id=None,
             viewer_role=ViewerRole.KEEPER,
@@ -661,6 +677,31 @@ class SessionService:
             "rule_hints": self._collect_keeper_runtime_rule_hints(keeper_view),
             "knowledge_hints": self._collect_keeper_runtime_knowledge_hints(keeper_view),
         }
+
+    def _build_session_view(
+        self,
+        session: SessionState,
+        *,
+        viewer_id: str | None,
+        viewer_role: ViewerRole,
+    ) -> InvestigatorView:
+        self._ensure_session_canonical_state(session)
+        return self.session_projection_service.build_view(
+            session=session,
+            viewer_id=viewer_id,
+            viewer_role=viewer_role,
+        )
+
+    def _ensure_session_canonical_state(
+        self,
+        session: SessionState,
+        *,
+        current_time: datetime | None = None,
+    ) -> None:
+        self.canonical_state_service.synchronize_session_state(
+            session=session,
+            current_time=current_time or session.updated_at,
+        )
 
     def get_keeper_san_aftermath_suggestions(
         self,
@@ -710,6 +751,7 @@ class SessionService:
         runtime_assistance = runtime_assistance or self.get_keeper_runtime_assistance(
             keeper_view=keeper_view
         )
+        canonical_projection = keeper_view.canonical_projection
         participant_by_id = {
             participant.actor_id: participant.display_name
             for participant in session.participants
@@ -790,7 +832,11 @@ class SessionService:
                 scenario_title=session.scenario.title,
                 playtest_group=session.playtest_group,
                 status=session.status,
-                current_scene=keeper_view.current_scene.title,
+                current_scene=(
+                    canonical_projection.active_scene_title
+                    if canonical_projection is not None and canonical_projection.active_scene_title
+                    else keeper_view.current_scene.title
+                ),
                 current_beat=current_beat,
                 current_beat_title=current_beat_title,
             ),
@@ -5247,6 +5293,10 @@ class SessionService:
                     "result": "completed",
                 },
             )
+            self.canonical_state_service.synchronize_session_state(
+                session=session,
+                current_time=current_time,
+            )
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -5366,6 +5416,10 @@ class SessionService:
                     "result": "reopened",
                 },
             )
+            self.canonical_state_service.synchronize_session_state(
+                session=session,
+                current_time=current_time,
+            )
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -5484,6 +5538,10 @@ class SessionService:
                     "clue_title": clue.title,
                     "result": "revealed",
                 },
+            )
+            self.canonical_state_service.synchronize_session_state(
+                session=session,
+                current_time=current_time,
             )
             session.state_version += 1
             session.updated_at = current_time
@@ -5768,6 +5826,10 @@ class SessionService:
                     "result": "current",
                 },
             )
+            self.canonical_state_service.synchronize_session_state(
+                session=session,
+                current_time=current_time,
+            )
             session.state_version += 1
             session.updated_at = current_time
             self._save_session(
@@ -6010,18 +6072,26 @@ class SessionService:
                 ReviewDecisionType.EDIT,
                 ReviewDecisionType.MANUAL_OVERRIDE,
             }:
+                stale_ai_override: dict[str, Any] | None = None
                 self._ensure_draft_reviewable(
                     session,
                     draft_action=draft_action,
                     decision=request.decision,
                     language=effective_language,
                 )
+                if request.decision == ReviewDecisionType.APPROVE:
+                    stale_ai_override = self._ensure_ai_provenance_current_for_approve(
+                        session=session,
+                        draft_action=draft_action,
+                        request=request,
+                    )
                 reviewed_action, authoritative_action = self._finalize_reviewed_action(
                     session=session,
                     draft_action=draft_action,
                     request=request,
                     effective_language=effective_language,
                     current_time=current_time,
+                    stale_ai_override=stale_ai_override,
                 )
                 session.state_version += 1
                 session.updated_at = current_time
@@ -6037,6 +6107,7 @@ class SessionService:
                         "review_status": reviewed_action.review_status.value,
                         "learn_from_final": reviewed_action.learn_from_final,
                         "editor_notes": request.editor_notes,
+                        "stale_ai_override": stale_ai_override,
                     },
                 )
                 self._save_session(
@@ -6248,6 +6319,8 @@ class SessionService:
                 )
             ) from exc
         except ConflictError as exc:
+            if exc.args and isinstance(exc.args[0], dict):
+                raise
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
                 "draft_stale",
                 effective_language,
@@ -6345,7 +6418,7 @@ class SessionService:
                     target_version=request.target_version,
                 )
             ) from exc
-        current_view = filter_session_for_viewer(
+        current_view = self._build_session_view(
             rolled_back_session,
             viewer_id=None,
             viewer_role=ViewerRole.KEEPER,
@@ -6372,6 +6445,7 @@ class SessionService:
         if session is None:
             raise LookupError(self._message("session_not_found", language, session_id=session_id))
         self._sync_beat_statuses(session)
+        self._ensure_session_canonical_state(session)
         return session
 
     def _load_character_import_source(
@@ -6900,6 +6974,145 @@ class SessionService:
             )
 
     @staticmethod
+    def _safe_ai_provenance_state_version(value: Any) -> int | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str) and value.strip().isdigit():
+            return int(value.strip())
+        return None
+
+    def _evaluate_ai_provenance_version_consistency(
+        self,
+        draft_action: DraftAction,
+        *,
+        current_state_version: int,
+    ) -> tuple[str, int | None]:
+        provenance = draft_action.structured_action.get("ai_provenance")
+        if provenance is None:
+            return "missing", None
+        if not isinstance(provenance, dict):
+            return "unknown", None
+        if provenance.get("source") != "supervised_ai":
+            return "unknown", None
+
+        provenance_version = self._safe_ai_provenance_state_version(
+            provenance.get("state_version_after")
+        )
+        if provenance_version is None:
+            return "unknown", None
+        if provenance_version == current_state_version:
+            return "current", provenance_version
+        if provenance_version < current_state_version:
+            return "stale", provenance_version
+        return "future", provenance_version
+
+    def _ensure_ai_provenance_current_for_approve(
+        self,
+        *,
+        session: SessionState,
+        draft_action: DraftAction,
+        request: ReviewDraftRequest,
+    ) -> dict[str, Any] | None:
+        version_consistency, provenance_version = self._evaluate_ai_provenance_version_consistency(
+            draft_action,
+            current_state_version=session.state_version,
+        )
+        if version_consistency in {"missing", "current"}:
+            return None
+
+        if version_consistency == "stale" and request.allow_stale_ai_provenance_override:
+            return self._build_stale_ai_override_metadata(
+                session=session,
+                draft_action=draft_action,
+                reviewer_id=request.reviewer_id,
+                provenance_version=provenance_version,
+                reason=request.stale_ai_override_reason,
+            )
+
+        raise ConflictError(
+            build_session_action_error_detail(
+                code="stale_ai_provenance",
+                message=(
+                    "AI 草稿基于过期或不一致的状态版本，普通 approve 已被阻止；"
+                    "请 reject/regenerate 后重新进入审核。"
+                ),
+                scope="draft_review_ai_provenance",
+                session_id=session.session_id,
+                actor_id=draft_action.actor_id,
+                draft_id=draft_action.draft_id,
+                reviewer_id=request.reviewer_id,
+                current_state_version=session.state_version,
+                provenance_state_version=provenance_version,
+                version_consistency=version_consistency,
+                stale_ai_override_requested=request.allow_stale_ai_provenance_override,
+            )
+        )
+
+    def _build_stale_ai_override_metadata(
+        self,
+        *,
+        session: SessionState,
+        draft_action: DraftAction,
+        reviewer_id: str,
+        provenance_version: int | None,
+        reason: str | None,
+    ) -> dict[str, Any]:
+        normalized_reason = self._normalize_stale_ai_override_reason(reason)
+        if normalized_reason is None:
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="stale_ai_override_reason_required",
+                    message="覆盖过期 AI 草稿必须提供非空 human override reason。",
+                    scope="draft_review_ai_provenance_override",
+                    session_id=session.session_id,
+                    actor_id=draft_action.actor_id,
+                    draft_id=draft_action.draft_id,
+                    reviewer_id=reviewer_id,
+                    current_state_version=session.state_version,
+                    provenance_state_version=provenance_version,
+                    version_consistency="stale",
+                )
+            )
+        if len(normalized_reason) > self.MAX_STALE_AI_OVERRIDE_REASON_LENGTH:
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="stale_ai_override_reason_too_long",
+                    message=(
+                        "覆盖过期 AI 草稿的 human override reason 过长；"
+                        f"最多 {self.MAX_STALE_AI_OVERRIDE_REASON_LENGTH} 个字符。"
+                    ),
+                    scope="draft_review_ai_provenance_override",
+                    session_id=session.session_id,
+                    actor_id=draft_action.actor_id,
+                    draft_id=draft_action.draft_id,
+                    reviewer_id=reviewer_id,
+                    current_state_version=session.state_version,
+                    provenance_state_version=provenance_version,
+                    version_consistency="stale",
+                    max_length=self.MAX_STALE_AI_OVERRIDE_REASON_LENGTH,
+                )
+            )
+        return {
+            "source": "human_review_override",
+            "allowed": True,
+            "reason": html_escape(normalized_reason, quote=True),
+            "provenance_status": "stale",
+            "provenance_state_version_after": provenance_version,
+            "current_state_version_at_approval": session.state_version,
+            "reviewer_id": reviewer_id,
+        }
+
+    @staticmethod
+    def _normalize_stale_ai_override_reason(reason: str | None) -> str | None:
+        if reason is None:
+            return None
+        normalized = re.sub(r"[\x00-\x1f\x7f]+", " ", reason)
+        normalized = re.sub(r"\s+", " ", normalized).strip()
+        return normalized or None
+
+    @staticmethod
     def _has_superseding_draft(session: SessionState, draft_id: str) -> bool:
         return any(
             draft.supersedes_draft_id == draft_id
@@ -7156,6 +7369,7 @@ class SessionService:
         request: ReviewDraftRequest,
         effective_language: LanguagePreference,
         current_time: datetime,
+        stale_ai_override: dict[str, Any] | None = None,
     ) -> tuple[ReviewedAction, AuthoritativeAction]:
         final_text = draft_action.draft_text
         final_structured_action = draft_action.structured_action
@@ -7182,6 +7396,7 @@ class SessionService:
         decision = ReviewDecision(
             decision=request.decision,
             editor_notes=request.editor_notes,
+            stale_ai_override=stale_ai_override,
             approved_by=request.reviewer_id,
             approved_at=current_time,
         )
@@ -7496,6 +7711,11 @@ class SessionService:
             applied_effects=applied_effects,
             current_time=current_time,
             language=language,
+        )
+        self.canonical_state_service.apply_authoritative_action(
+            session=session,
+            authoritative_action=authoritative_action,
+            current_time=current_time,
         )
         execution_records = [
             *[record.summary for record in applied_effects],

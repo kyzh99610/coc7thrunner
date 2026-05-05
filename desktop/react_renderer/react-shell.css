@@ -1,0 +1,498 @@
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background:
+    radial-gradient(circle at top, rgba(216, 197, 160, 0.18), transparent 45%),
+    linear-gradient(180deg, #221914 0%, #120d0a 100%);
+  color: #f4ead8;
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+}
+
+.experimental-react-shell-body {
+  min-height: 100vh;
+}
+
+#experimental-react-shell-root {
+  min-height: 100vh;
+}
+
+.react-shell-app {
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 28px 24px 42px;
+}
+
+.react-shell-loading {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  gap: 18px;
+  color: #f4ead8;
+}
+
+.react-shell-spinner {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 3px solid rgba(244, 234, 216, 0.16);
+  border-top-color: #d8a35d;
+  animation: react-shell-spin 0.9s linear infinite;
+}
+
+@keyframes react-shell-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.react-shell-hero {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(300px, 0.7fr);
+  margin-bottom: 20px;
+  padding: 22px 24px;
+  border: 1px solid rgba(216, 163, 93, 0.24);
+  border-radius: 24px;
+  background:
+    linear-gradient(135deg, rgba(71, 53, 39, 0.92), rgba(28, 22, 18, 0.95)),
+    rgba(24, 18, 14, 0.94);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.3);
+}
+
+.react-shell-kicker,
+.react-shell-eyebrow {
+  margin: 0 0 8px;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #c8a97e;
+}
+
+.react-shell-hero h1,
+.react-shell-panel h2 {
+  margin: 0;
+  font-family: "Fraunces", "Georgia", serif;
+  font-weight: 700;
+}
+
+.react-shell-summary {
+  margin: 10px 0 0;
+  color: rgba(244, 234, 216, 0.82);
+  line-height: 1.6;
+}
+
+.react-shell-hero-meta {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: rgba(255, 244, 224, 0.06);
+  border: 1px solid rgba(216, 163, 93, 0.18);
+}
+
+.react-shell-notice-stack {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.react-shell-notice {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(216, 163, 93, 0.2);
+  background: rgba(255, 244, 224, 0.08);
+  line-height: 1.55;
+}
+
+.react-shell-notice--error {
+  border-color: rgba(203, 87, 78, 0.45);
+  background: rgba(117, 37, 31, 0.35);
+}
+
+.react-shell-notice--warn {
+  border-color: rgba(216, 163, 93, 0.3);
+}
+
+.react-shell-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+}
+
+.react-shell-column {
+  display: grid;
+  gap: 16px;
+}
+
+.react-shell-panel {
+  padding: 18px;
+  border-radius: 20px;
+  background: rgba(26, 21, 17, 0.92);
+  border: 1px solid rgba(216, 163, 93, 0.16);
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.24);
+}
+
+.react-shell-panel-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+  margin-bottom: 14px;
+}
+
+.react-shell-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 244, 224, 0.12);
+  border: 1px solid rgba(216, 163, 93, 0.22);
+  color: #f4ead8;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.react-shell-tag--warn {
+  background: rgba(168, 110, 39, 0.28);
+}
+
+.react-shell-tag--danger {
+  background: rgba(145, 53, 46, 0.34);
+}
+
+.react-shell-tag--success {
+  background: rgba(58, 110, 70, 0.34);
+}
+
+.react-shell-meta-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+  color: rgba(244, 234, 216, 0.9);
+  line-height: 1.5;
+}
+
+.react-shell-empty {
+  margin: 0;
+  color: rgba(244, 234, 216, 0.6);
+}
+
+.react-shell-runtime-role-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.react-shell-runtime-role-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.react-shell-runtime-role-caption {
+  color: #d8c5a0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.react-shell-dashboard-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1.1fr) minmax(320px, 0.9fr);
+  align-items: start;
+}
+
+.react-shell-dashboard-main,
+.react-shell-dashboard-side {
+  display: grid;
+  gap: 14px;
+}
+
+.react-shell-dashboard-next-action,
+.react-shell-dashboard-subsection {
+  padding: 14px;
+  border-radius: 18px;
+  background: rgba(255, 244, 224, 0.05);
+  border: 1px solid rgba(216, 163, 93, 0.14);
+}
+
+.react-shell-dashboard-recovery-lane {
+  background: rgba(168, 90, 34, 0.12);
+  border-color: rgba(216, 163, 93, 0.3);
+}
+
+.react-shell-dashboard-caption {
+  margin: 0 0 10px;
+  color: #d8c5a0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.react-shell-dashboard-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.react-shell-dashboard-next-action h3 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.react-shell-dashboard-detail,
+.react-shell-dashboard-recap-summary,
+.react-shell-dashboard-recap-boundary {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.react-shell-dashboard-recovery-action {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(216, 163, 93, 0.16);
+}
+
+.react-shell-dashboard-recovery-handoff {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px dashed rgba(216, 163, 93, 0.16);
+}
+
+.react-shell-dashboard-recovery-outcome {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(216, 163, 93, 0.16);
+}
+
+.react-shell-dashboard-recovery-follow-through {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px dashed rgba(216, 163, 93, 0.16);
+}
+
+.react-shell-dashboard-recovery-breadcrumb {
+  margin: 0;
+  color: rgba(244, 234, 216, 0.76);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.react-shell-dashboard-detail,
+.react-shell-dashboard-recap-summary {
+  color: rgba(244, 234, 216, 0.88);
+}
+
+.react-shell-dashboard-recap-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.react-shell-dashboard-recap-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255, 244, 224, 0.04);
+  border: 1px dashed rgba(216, 163, 93, 0.18);
+}
+
+.react-shell-dashboard-recap-boundary {
+  color: #d8c5a0;
+  font-size: 13px;
+}
+
+.react-shell-preset-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.react-shell-preset-badge-caption,
+.react-shell-preset-badge-code {
+  color: rgba(244, 234, 216, 0.72);
+  font-size: 14px;
+}
+
+.react-shell-preset-badge-caption {
+  color: #d8c5a0;
+  font-weight: 700;
+}
+
+.react-shell-preset-badge-code {
+  letter-spacing: 0.02em;
+}
+
+.react-shell-form-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 14px;
+}
+
+.react-shell-field {
+  display: grid;
+  gap: 8px;
+}
+
+.react-shell-field span {
+  color: #d8c5a0;
+  font-size: 14px;
+}
+
+.react-shell-field select,
+.react-shell-field input {
+  width: 100%;
+  border: 1px solid rgba(216, 163, 93, 0.22);
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: rgba(255, 244, 224, 0.08);
+  color: #f4ead8;
+}
+
+.react-shell-button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.react-shell-button-row--secondary {
+  margin-top: 12px;
+}
+
+.react-shell-button,
+.react-shell-link-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(216, 163, 93, 0.24);
+  background: rgba(255, 244, 224, 0.1);
+  color: #f4ead8;
+  cursor: pointer;
+  text-decoration: none;
+  font-weight: 700;
+}
+
+.react-shell-button.primary {
+  background: linear-gradient(135deg, #c88a43, #9f5928);
+  border-color: rgba(255, 208, 145, 0.26);
+  color: #fff8ef;
+}
+
+.react-shell-button.secondary {
+  background: rgba(58, 110, 70, 0.34);
+}
+
+.react-shell-button.ghost,
+.react-shell-link-button {
+  background: rgba(255, 244, 224, 0.04);
+}
+
+.react-shell-button:disabled {
+  cursor: default;
+  opacity: 0.58;
+}
+
+.react-shell-strip-cluster {
+  display: grid;
+  gap: 12px;
+}
+
+.react-shell-strip {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(255, 244, 224, 0.05);
+  border: 1px dashed rgba(216, 163, 93, 0.2);
+}
+
+.react-shell-strip-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.react-shell-strip-item,
+.react-shell-strip-boundary {
+  color: rgba(244, 234, 216, 0.76);
+  font-size: 14px;
+}
+
+.react-shell-strip-boundary {
+  color: #d8c5a0;
+}
+
+.react-shell-subcard {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(255, 244, 224, 0.05);
+  border: 1px solid rgba(216, 163, 93, 0.14);
+}
+
+.react-shell-subcard h3 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+
+.react-shell-details {
+  margin-top: 14px;
+  border-top: 1px dashed rgba(216, 163, 93, 0.16);
+  padding-top: 14px;
+}
+
+.react-shell-details summary {
+  cursor: pointer;
+  color: #d8c5a0;
+  font-weight: 700;
+}
+
+.react-shell-snapshot-grid {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.react-shell-iframe {
+  width: 100%;
+  min-height: 600px;
+  border: 1px solid rgba(216, 163, 93, 0.16);
+  border-radius: 18px;
+  background: #fff;
+}
+
+@media (max-width: 1120px) {
+  .react-shell-hero,
+  .react-shell-grid,
+  .react-shell-dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .react-shell-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

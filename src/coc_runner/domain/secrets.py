@@ -38,6 +38,21 @@ def _is_visible_to_viewer(
     return viewer_id in visible_to
 
 
+def is_visible_to_viewer(
+    *,
+    visibility_scope: VisibilityScope,
+    visible_to: list[str],
+    viewer_id: str | None,
+    viewer_role: ViewerRole,
+) -> bool:
+    return _is_visible_to_viewer(
+        visibility_scope=visibility_scope,
+        visible_to=visible_to,
+        viewer_id=viewer_id,
+        viewer_role=viewer_role,
+    )
+
+
 def _is_active_keeper_prompt(status: KeeperPromptStatus) -> bool:
     return status in {KeeperPromptStatus.PENDING, KeeperPromptStatus.ACKNOWLEDGED}
 

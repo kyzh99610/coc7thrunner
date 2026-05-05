@@ -6,7 +6,7 @@ from functools import lru_cache
 import json
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from coc_runner.domain.models import LanguagePreference
 
@@ -14,6 +14,20 @@ OLLAMA_DEFAULT_MODEL = "qwen3:14b"
 OLLAMA_QUALITY_MODEL = "qwen3:30b"
 OLLAMA_FALLBACK_MODEL = "gemma3:12b"
 OLLAMA_BLOCKED_RUNTIME_DEFAULT_PREFIXES = ("qwen3-coder-next",)
+LocalLLMProviderSetting = Literal["openai_compatible", "ollama", "llamacpp"]
+
+
+def normalize_local_llm_provider_setting(value: object) -> LocalLLMProviderSetting:
+    normalized = " ".join(str(value or "").split()).lower().replace("-", "_")
+    if normalized in {"", "openai_compatible", "openaicompatible"}:
+        return "openai_compatible"
+    if normalized == "ollama":
+        return "ollama"
+    if normalized in {"llamacpp", "llama.cpp", "llama_cpp"}:
+        return "llamacpp"
+    raise ValueError(
+        "local_llm_provider must be one of: openai_compatible, ollama, llamacpp"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +68,7 @@ class Settings(BaseModel):
     default_language: LanguagePreference = LanguagePreference.ZH_CN
     behavior_memory_limit: int = Field(default=5, ge=1)
     local_llm_enabled: bool = False
-    local_llm_provider: Literal["openai_compatible", "ollama"] = "openai_compatible"
+    local_llm_provider: LocalLLMProviderSetting = "openai_compatible"
     local_llm_base_url: str | None = None
     local_llm_model: str = Field(default="local-model", min_length=1)
     local_llm_api_key: str | None = None
@@ -63,6 +77,15 @@ class Settings(BaseModel):
     dice_backend_mode: Literal["local", "dice_style_subprocess"] = "local"
     dice_subprocess_timeout_seconds: float = Field(default=3.0, gt=0)
     dice_style_provider_command: tuple[str, ...] = ()
+    enable_internal_ai_table_loop_api: bool = False
+
+    @field_validator("local_llm_provider", mode="before")
+    @classmethod
+    def _normalize_local_llm_provider(
+        cls,
+        value: object,
+    ) -> LocalLLMProviderSetting:
+        return normalize_local_llm_provider_setting(value)
 
     @property
     def ollama_model_selection(self) -> OllamaModelSelection:
