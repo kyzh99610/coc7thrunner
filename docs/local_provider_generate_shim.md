@@ -168,6 +168,105 @@ For an OpenAI-compatible local chat endpoint such as llama.cpp server:
   --allow-upstream-network
 ```
 
+## llama.cpp / OpenAI-Compatible Local Baseline
+
+This baseline is still developer-only and localhost-only. It is for manual
+dry-run smoke testing through the shim, not for gameplay automation or
+production provider enablement. The shim does not access the CoC Runner DB and
+must not enqueue, approve, table-loop, resume, schedule, or retry gameplay
+work. Production `agent=local` remains disabled.
+
+Phase 10J validated Qwen3.6-35B-A3B Q4_K_M through llama.cpp using this server
+command:
+
+```powershell
+& "D:\tools\llama.cpp\current\llama-server.exe" `
+  -m "D:\models\Qwen3.6-35B-A3B-Q4_K_M.gguf" `
+  --host 127.0.0.1 `
+  --port 8080 `
+  -ngl 999 `
+  -c 4096 `
+  --flash-attn on `
+  --reasoning off
+```
+
+`--reasoning off` is important for reasoning-capable models. In Phase 10J, the
+same server command without `--reasoning off` started successfully and
+`/v1/models` returned HTTP 200, but the chat template emitted thinking/reasoning
+wrappers and the manual provider path rejected the output safely as
+`provider_transport_error`. With `--reasoning off`, the shim received clean
+minimal proposal JSON and both Keeper and Player manual dry-runs passed.
+
+Probe the local OpenAI-compatible endpoint before starting the shim:
+
+```powershell
+Invoke-WebRequest http://127.0.0.1:8080/v1/models -UseBasicParsing
+```
+
+Then start the shim in `openai-chat` mode:
+
+```powershell
+$env:PYTHONIOENCODING = "utf-8"
+
+.\.venv\Scripts\python.exe scripts\local_provider_generate_shim.py `
+  --host 127.0.0.1 `
+  --port 11500 `
+  --mode upstream `
+  --upstream-format openai-chat `
+  --upstream-url http://127.0.0.1:8080/v1/chat/completions `
+  --model local-qwen36-35b-q4 `
+  --allow-upstream-network `
+  --upstream-timeout-seconds 90
+```
+
+Keeper dry-run:
+
+```powershell
+$env:PYTHONIOENCODING = "utf-8"
+
+.\.venv\Scripts\python.exe -m coc_runner.cli.local_provider_smoke `
+  --db-url sqlite:///./data/coc_runner.db `
+  --session-id session-34b052db64ea4d31bdc15293f868a8bb `
+  --role keeper `
+  --base-url http://127.0.0.1:11500 `
+  --endpoint-path /generate `
+  --allow-network `
+  --print-status `
+  --timeout-seconds 15
+```
+
+Player dry-run:
+
+```powershell
+$env:PYTHONIOENCODING = "utf-8"
+
+.\.venv\Scripts\python.exe -m coc_runner.cli.local_provider_smoke `
+  --db-url sqlite:///./data/coc_runner.db `
+  --session-id session-34b052db64ea4d31bdc15293f868a8bb `
+  --role player `
+  --actor-id investigator-1 `
+  --base-url http://127.0.0.1:11500 `
+  --endpoint-path /generate `
+  --allow-network `
+  --print-status `
+  --timeout-seconds 15
+```
+
+Observed Phase 10J baseline:
+
+| model | runtime | result | latency | recommendation |
+| ----- | ------- | ------ | ------- | -------------- |
+| `Qwen3.6-35B-A3B-Q4_K_M` | llama.cpp, `--reasoning off` | Keeper `2/2` valid, Player `2/2` valid, no draft/no mutation/no secret leak | about `1.57s` after server load | Strong slow-track baseline and promising warm fast-track candidate. |
+| `qwen3:14b` | Ollama | Keeper/Player valid in prior smoke | about `2.9s` | Keep as the stable fast smoke baseline. |
+| `qwen3.6:latest` | Ollama | manual CLI timed out in the current path | direct warm minimal generation about `37s` | Not recommended for the current manual CLI path. |
+
+Phase 10J hardware/runtime notes:
+
+- llama.cpp offloaded `41/41` layers to GPU.
+- Context size was `4096`.
+- CUDA model buffer was about `20GB`.
+- The GGUF was `Qwen3.6-35B-A3B-Q4_K_M`.
+
 Then point the manual smoke CLI at the shim port:
 
 ```powershell
@@ -184,6 +283,18 @@ $env:PYTHONIOENCODING = "utf-8"
 ## Troubleshooting
 
 - Connection refused or timeout: start the shim, confirm the port, then retry.
+- For Qwen3.6 or other reasoning-capable llama.cpp models, restart
+  `llama-server` with `--reasoning off` if output is wrapped in thinking or
+  reasoning text.
+- If `http://127.0.0.1:8080/v1/models` fails, check the llama-server process,
+  port, and startup logs before running the shim.
+- If llama.cpp runs out of memory, lower `-c` first, then lower `-ngl`.
+- If `provider_transport_error` appears with a reasoning model, check whether
+  the local server is returning reasoning wrappers instead of minimal proposal
+  JSON.
+- If the manual CLI times out, increase `--timeout-seconds` on the manual CLI
+  and `--upstream-timeout-seconds` on the shim. Do not change runtime
+  validation to make a slow local model pass.
 - Windows `UnicodeEncodeError` while printing CLI JSON: set
   `$env:PYTHONIOENCODING = "utf-8"` before running the manual smoke command.
 - `upstream_network_opt_in_required`: add `--allow-upstream-network`.

@@ -16,6 +16,7 @@ from coc_runner.application.ai_turn_validation import AiProposalValidator
 
 ROOT = Path(__file__).resolve().parents[1]
 SHIM_SCRIPT = ROOT / "scripts" / "local_provider_generate_shim.py"
+RUNBOOK = ROOT / "docs" / "local_provider_generate_shim.md"
 
 
 def _load_shim_module():
@@ -262,3 +263,17 @@ def test_upstream_payload_is_compact_bounded_and_does_not_echo_context() -> None
     assert chat_payload["stream"] is False
     assert chat_payload["temperature"] == 0
     assert chat_payload["max_tokens"] <= 256
+
+
+def test_runbook_documents_llamacpp_qwen36_baseline_and_boundaries() -> None:
+    text = RUNBOOK.read_text(encoding="utf-8")
+    lowered = text.lower()
+
+    assert "--reasoning off" in text
+    assert "--upstream-format openai-chat" in text
+    assert "--timeout-seconds 15" in text
+    assert "Qwen3.6-35B-A3B-Q4_K_M" in text
+    assert "PYTHONIOENCODING" in text
+    assert "no enqueue" in lowered
+    assert "table-loop" in lowered
+    assert "production `agent=local` remains disabled" in lowered
