@@ -17,6 +17,7 @@ from coc_runner.application.ai_turn_validation import AiProposalValidator
 ROOT = Path(__file__).resolve().parents[1]
 SHIM_SCRIPT = ROOT / "scripts" / "local_provider_generate_shim.py"
 RUNBOOK = ROOT / "docs" / "local_provider_generate_shim.md"
+VISIBLE_SUMMARY_DESIGN = ROOT / "docs" / "local_provider_visible_summary_design.md"
 
 
 def _load_shim_module():
@@ -277,3 +278,19 @@ def test_runbook_documents_llamacpp_qwen36_baseline_and_boundaries() -> None:
     assert "no enqueue" in lowered
     assert "table-loop" in lowered
     assert "production `agent=local` remains disabled" in lowered
+
+
+def test_visible_summary_design_documents_opt_in_boundaries() -> None:
+    text = VISIBLE_SUMMARY_DESIGN.read_text(encoding="utf-8")
+    lowered = text.lower()
+
+    assert "--visible-summary-file" in text
+    assert "No raw canonical state in prompt" in text
+    assert "No KP-only data to player" in text
+    assert "Production `agent=local` remains disabled" in text
+    assert "No enqueue, approve, table-loop" in text
+    assert "summary fingerprint and length" in lowered
+    assert "keeper_operator_turn_snapshot" in text
+    assert "secret_state_refs" in text
+    assert "private_notes" in text
+    assert "AI_PLAYER_SECRET_MARKER" in text
