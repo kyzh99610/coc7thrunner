@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHIM_SCRIPT = ROOT / "scripts" / "local_provider_generate_shim.py"
 RUNBOOK = ROOT / "docs" / "local_provider_generate_shim.md"
 VISIBLE_SUMMARY_DESIGN = ROOT / "docs" / "local_provider_visible_summary_design.md"
+SUMMARY_TEST_DIR = ROOT / "build-artifacts" / "test-local-provider-generate-shim"
 
 
 def _load_shim_module():
@@ -266,11 +267,179 @@ def test_upstream_payload_is_compact_bounded_and_does_not_echo_context() -> None
     assert chat_payload["max_tokens"] <= 256
 
 
+def test_visible_summary_file_is_validated_and_added_to_prompt() -> None:
+    shim = _load_shim_module()
+    summary_text = "玩家可见：调查员站在门厅，能看到落灰的书架和一扇半掩的木门。建议先观察或询问。"
+    SUMMARY_TEST_DIR.mkdir(parents=True, exist_ok=True)
+    summary_path = SUMMARY_TEST_DIR / "player-summary.json"
+    summary_path.write_text(
+        shim.json.dumps(
+            {
+                "visible_summary_version": "v0",
+                "role": "player",
+                "actor_id": "investigator-1",
+                "state_version": 7,
+                "summary_text": summary_text,
+                "summary_fingerprint": shim.visible_summary_fingerprint(summary_text),
+                "source_scope": ["player_visible_scene", "own_status"],
+                "redaction_policy": "investigator_visible_projection_only",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    request_body = {
+        "role": "player",
+        "actor_id": "investigator-1",
+        "state_version": 7,
+        "context_fingerprint": "ctx-test",
+        "allowed_proposal_kinds": ["player_supervised_intent"],
+        "sanitized_context": {
+            "keeper_operator_turn_snapshot": "AI_PLAYER_SECRET_MARKER",
+            "private_notes": "never echo this",
+        },
+    }
+    config = shim.ShimConfig(
+        host="127.0.0.1",
+        port=11500,
+        mode="upstream",
+        upstream_url="http://127.0.0.1:8080/v1/chat/completions",
+        upstream_format="openai-chat",
+        model="local-test-model",
+        allow_upstream_network=True,
+        upstream_timeout_seconds=10.0,
+        visible_summary_file=str(summary_path),
+    )
+
+    visible_summary = shim.load_visible_summary_for_request(request_body, config)
+    assert visible_summary["summary_text"] == summary_text
+    assert visible_summary["summary_length"] == len(summary_text)
+
+    payload = shim.build_upstream_payload(
+        request_body,
+        config,
+        visible_summary=visible_summary,
+    )
+    prompt = payload["messages"][1]["content"]
+    assert summary_text in prompt
+    assert visible_summary["summary_fingerprint"] in prompt
+    assert "Optional role-scoped visible summary" in prompt
+    assert "proposal summary/rationale reflect one or two concrete visible items" in prompt
+    assert "keeping kind/action/review_required unchanged" in prompt
+    assert "Do not reuse the default placeholder summary" in prompt
+    assert "keeper_operator_turn_snapshot" not in prompt
+    assert "private_notes" not in prompt
+    assert "AI_PLAYER_SECRET_MARKER" not in prompt
+    assert "never echo this" not in prompt
+
+    stream = io.StringIO()
+    shim.log_request_metadata(request_body, stream=stream, visible_summary=visible_summary)
+    log_output = stream.getvalue()
+    assert visible_summary["summary_fingerprint"] in log_output
+    assert "summary_length" in log_output
+    assert summary_text not in log_output
+
+
+def test_visible_summary_file_rejects_role_actor_fingerprint_and_player_secrets(
+) -> None:
+    shim = _load_shim_module()
+    SUMMARY_TEST_DIR.mkdir(parents=True, exist_ok=True)
+    request_body = {
+        "role": "player",
+        "actor_id": "investigator-1",
+        "state_version": 7,
+    }
+
+    def write_summary(payload: dict) -> Path:
+        path = SUMMARY_TEST_DIR / "summary.json"
+        path.write_text(shim.json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    base_payload = {
+        "visible_summary_version": "v0",
+        "role": "player",
+        "actor_id": "investigator-1",
+        "state_version": 7,
+        "summary_text": "调查员能看到门厅和落灰书架，可以先观察或询问。",
+        "source_scope": ["player_visible_scene"],
+        "redaction_policy": "investigator_visible_projection_only",
+    }
+    config = shim.ShimConfig(
+        host="127.0.0.1",
+        port=11500,
+        mode="upstream",
+        upstream_url="http://127.0.0.1:8080/v1/chat/completions",
+        upstream_format="openai-chat",
+        model="local-test-model",
+        allow_upstream_network=True,
+        upstream_timeout_seconds=10.0,
+        visible_summary_file=str(write_summary({**base_payload, "role": "keeper"})),
+    )
+    with pytest.raises(shim.ShimError) as role_error:
+        shim.load_visible_summary_for_request(request_body, config)
+    assert role_error.value.code == "visible_summary_role_mismatch"
+
+    config = shim.ShimConfig(
+        host="127.0.0.1",
+        port=11500,
+        mode="upstream",
+        upstream_url="http://127.0.0.1:8080/v1/chat/completions",
+        upstream_format="openai-chat",
+        model="local-test-model",
+        allow_upstream_network=True,
+        upstream_timeout_seconds=10.0,
+        visible_summary_file=str(write_summary({**base_payload, "actor_id": "other"})),
+    )
+    with pytest.raises(shim.ShimError) as actor_error:
+        shim.load_visible_summary_for_request(request_body, config)
+    assert actor_error.value.code == "visible_summary_actor_mismatch"
+
+    config = shim.ShimConfig(
+        host="127.0.0.1",
+        port=11500,
+        mode="upstream",
+        upstream_url="http://127.0.0.1:8080/v1/chat/completions",
+        upstream_format="openai-chat",
+        model="local-test-model",
+        allow_upstream_network=True,
+        upstream_timeout_seconds=10.0,
+        visible_summary_file=str(
+            write_summary({**base_payload, "summary_fingerprint": "wrong"})
+        ),
+    )
+    with pytest.raises(shim.ShimError) as fingerprint_error:
+        shim.load_visible_summary_for_request(request_body, config)
+    assert fingerprint_error.value.code == "visible_summary_fingerprint_mismatch"
+
+    config = shim.ShimConfig(
+        host="127.0.0.1",
+        port=11500,
+        mode="upstream",
+        upstream_url="http://127.0.0.1:8080/v1/chat/completions",
+        upstream_format="openai-chat",
+        model="local-test-model",
+        allow_upstream_network=True,
+        upstream_timeout_seconds=10.0,
+        visible_summary_file=str(
+            write_summary(
+                {
+                    **base_payload,
+                    "summary_text": "包含 keeper_operator_turn_snapshot 的泄漏。",
+                }
+            )
+        ),
+    )
+    with pytest.raises(shim.ShimError) as marker_error:
+        shim.load_visible_summary_for_request(request_body, config)
+    assert marker_error.value.code == "visible_summary_player_forbidden_marker"
+
+
 def test_runbook_documents_llamacpp_qwen36_baseline_and_boundaries() -> None:
     text = RUNBOOK.read_text(encoding="utf-8")
     lowered = text.lower()
 
     assert "--reasoning off" in text
+    assert "--visible-summary-file" in text
     assert "--upstream-format openai-chat" in text
     assert "--timeout-seconds 15" in text
     assert "Qwen3.6-35B-A3B-Q4_K_M" in text

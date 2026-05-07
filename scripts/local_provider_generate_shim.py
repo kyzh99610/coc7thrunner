@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, TextIO
 from urllib import error as urllib_error
 from urllib import request as urllib_request
@@ -19,7 +21,24 @@ MINIMAL_PROPOSAL_FIELDS = frozenset(
 )
 DEFAULT_MAX_REQUEST_BYTES = 64 * 1024
 DEFAULT_MAX_RESPONSE_BYTES = 4000
+DEFAULT_MAX_VISIBLE_SUMMARY_BYTES = 16 * 1024
+DEFAULT_MAX_VISIBLE_SUMMARY_TEXT_LENGTH = 700
 DEFAULT_UPSTREAM_NUM_PREDICT = 192
+PLAYER_VISIBLE_SUMMARY_FORBIDDEN_MARKERS = (
+    "keeper_operator_turn_snapshot",
+    "source_index",
+    "relation",
+    "typed_relation_group",
+    "coverage",
+    "typed_coverage_group",
+    "owner_coverage",
+    "secret_state_refs",
+    "private_notes",
+    "ai_player_secret_marker",
+    "raw_context",
+    "raw_model_output",
+    "raw_provider_envelope",
+)
 MODEL_OUTPUT_INSTRUCTION = """Return only valid JSON matching this schema:
 {
   "kind": "...",
@@ -52,6 +71,7 @@ class ShimConfig:
     upstream_timeout_seconds: float
     max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES
     max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES
+    visible_summary_file: str | None = None
 
 
 class GenerateShimServer(ThreadingHTTPServer):
@@ -86,11 +106,23 @@ class GenerateShimRequestHandler(BaseHTTPRequestHandler):
             return
         try:
             request_body = self._read_request_json()
-            log_request_metadata(request_body, stream=sys.stderr)
+            visible_summary = load_visible_summary_for_request(
+                request_body,
+                self.server.config,
+            )
+            log_request_metadata(
+                request_body,
+                stream=sys.stderr,
+                visible_summary=visible_summary,
+            )
             if self.server.config.mode == "sample":
                 proposal = build_sample_proposal(request_body)
             else:
-                proposal = fetch_upstream_proposal(request_body, self.server.config)
+                proposal = fetch_upstream_proposal(
+                    request_body,
+                    self.server.config,
+                    visible_summary=visible_summary,
+                )
             self._write_json(200, proposal)
         except ShimError as exc:
             self._write_json(
@@ -162,6 +194,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model")
     parser.add_argument("--allow-upstream-network", action="store_true")
     parser.add_argument("--upstream-timeout-seconds", type=float, default=10.0)
+    parser.add_argument(
+        "--visible-summary-file",
+        help=(
+            "Optional developer-only role-tagged visible-summary JSON file. "
+            "The shim validates role/actor/state and only logs fingerprint/length."
+        ),
+    )
     return parser
 
 
@@ -192,6 +231,8 @@ def validate_config(config: ShimConfig) -> None:
             code="upstream_timeout_invalid",
             message="--upstream-timeout-seconds must be greater than zero.",
         )
+    if config.visible_summary_file:
+        validate_visible_summary_file_path(config.visible_summary_file)
 
 
 def validate_bind_host(host: str) -> None:
@@ -210,6 +251,20 @@ def validate_local_http_url(url: str) -> None:
         raise ShimError(
             code="upstream_url_not_localhost",
             message="Upstream URL must be an explicit localhost HTTP URL.",
+        )
+
+
+def validate_visible_summary_file_path(path: str) -> None:
+    visible_summary_path = Path(path)
+    if not visible_summary_path.exists() or not visible_summary_path.is_file():
+        raise ShimError(
+            code="visible_summary_file_not_found",
+            message="--visible-summary-file must point to an existing JSON file.",
+        )
+    if visible_summary_path.stat().st_size > DEFAULT_MAX_VISIBLE_SUMMARY_BYTES:
+        raise ShimError(
+            code="visible_summary_file_too_large",
+            message="Visible summary file exceeds the shim safety limit.",
         )
 
 
@@ -262,13 +317,22 @@ def build_sample_proposal(request_body: JsonObject) -> JsonObject:
     )
 
 
-def fetch_upstream_proposal(request_body: JsonObject, config: ShimConfig) -> JsonObject:
+def fetch_upstream_proposal(
+    request_body: JsonObject,
+    config: ShimConfig,
+    *,
+    visible_summary: JsonObject | None = None,
+) -> JsonObject:
     if config.upstream_url is None:
         raise ShimError(code="upstream_url_required", message="Upstream URL is required.")
     upstream_request = urllib_request.Request(
         config.upstream_url,
         data=json.dumps(
-            build_upstream_payload(request_body, config),
+            build_upstream_payload(
+                request_body,
+                config,
+                visible_summary=visible_summary,
+            ),
             ensure_ascii=False,
             sort_keys=True,
         ).encode("utf-8"),
@@ -317,13 +381,21 @@ def fetch_upstream_proposal(request_body: JsonObject, config: ShimConfig) -> Jso
     return extract_minimal_proposal(upstream_payload)
 
 
-def build_upstream_payload(request_body: JsonObject, config: ShimConfig) -> JsonObject:
+def build_upstream_payload(
+    request_body: JsonObject,
+    config: ShimConfig,
+    *,
+    visible_summary: JsonObject | None = None,
+) -> JsonObject:
     if config.upstream_format == "raw-envelope":
-        return {
+        payload: JsonObject = {
             "instruction": MODEL_OUTPUT_INSTRUCTION,
             "request": request_body,
         }
-    prompt = build_model_prompt(request_body)
+        if visible_summary is not None:
+            payload["visible_summary"] = visible_summary
+        return payload
+    prompt = build_model_prompt(request_body, visible_summary=visible_summary)
     if config.upstream_format == "ollama-generate":
         return {
             "model": config.model,
@@ -347,7 +419,11 @@ def build_upstream_payload(request_body: JsonObject, config: ShimConfig) -> Json
     }
 
 
-def build_model_prompt(request_body: JsonObject) -> str:
+def build_model_prompt(
+    request_body: JsonObject,
+    *,
+    visible_summary: JsonObject | None = None,
+) -> str:
     role = str(request_body.get("role") or "").strip().lower()
     proposal = build_prompt_proposal_skeleton(role)
     safe_metadata = {
@@ -358,6 +434,35 @@ def build_model_prompt(request_body: JsonObject) -> str:
         "allowed_proposal_kinds": request_body.get("allowed_proposal_kinds"),
         "context_shape": summarize_context_shape(request_body.get("sanitized_context")),
     }
+    summary_section = ""
+    if visible_summary is not None:
+        summary_prompt_payload = {
+            "visible_summary_version": visible_summary["visible_summary_version"],
+            "role": visible_summary["role"],
+            "actor_id": visible_summary["actor_id"],
+            "state_version": visible_summary["state_version"],
+            "summary_text": visible_summary["summary_text"],
+            "summary_fingerprint": visible_summary["summary_fingerprint"],
+            "source_scope": visible_summary["source_scope"],
+            "redaction_policy": visible_summary["redaction_policy"],
+        }
+        summary_section = (
+            "Optional role-scoped visible summary is enabled for this dev-only "
+            "dry-run. Use it only as visible table context; do not infer hidden "
+            "facts or cite hidden sources. When visible summary is present, make "
+            "the proposal summary/rationale reflect one or two concrete visible "
+            "items from it while keeping the action kind and payload shape "
+            "unchanged. Do not reuse the default placeholder summary when a "
+            "visible summary is provided.\n"
+            f"Visible summary: {json.dumps(summary_prompt_payload, ensure_ascii=False, sort_keys=True)}\n"
+        )
+    edit_instruction = (
+        "If visible summary is enabled, change summary/rationale to reflect it "
+        "concretely while keeping kind/action/review_required unchanged. Do not "
+        "reuse the default placeholder summary."
+        if visible_summary is not None
+        else "If no scene facts are provided, change only summary/rationale if needed."
+    )
     return (
         "You are helping with a CoC Runner manual localhost dry-run smoke.\n"
         "Use Chinese-first, human-review-friendly wording.\n"
@@ -369,9 +474,159 @@ def build_model_prompt(request_body: JsonObject) -> str:
         "If no scene facts are provided, be honest and frame the output as a "
         "safe review/checking step rather than claiming scene-specific knowledge.\n"
         f"Request metadata: {json.dumps(safe_metadata, ensure_ascii=False, sort_keys=True)}\n"
-        "Return JSON in exactly this shape, changing only summary/rationale if needed:\n"
+        f"{summary_section}"
+        f"Return JSON in exactly this shape. {edit_instruction}\n"
         f"{json.dumps(proposal, ensure_ascii=False, sort_keys=True)}"
     )
+
+
+def load_visible_summary_for_request(
+    request_body: JsonObject,
+    config: ShimConfig,
+) -> JsonObject | None:
+    if not config.visible_summary_file:
+        return None
+    validate_visible_summary_file_path(config.visible_summary_file)
+    path = Path(config.visible_summary_file)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ShimError(
+            code="visible_summary_invalid_json",
+            message="Visible summary file must contain valid JSON.",
+        ) from exc
+    if not isinstance(payload, dict):
+        raise ShimError(
+            code="visible_summary_invalid_json",
+            message="Visible summary file must contain a JSON object.",
+        )
+    return validate_visible_summary_payload(payload, request_body)
+
+
+def validate_visible_summary_payload(
+    payload: JsonObject,
+    request_body: JsonObject,
+) -> JsonObject:
+    role = _normalized_role(request_body.get("role"))
+    summary_role = _normalized_role(payload.get("role"))
+    if role not in {"keeper", "player"}:
+        raise ShimError(
+            code="visible_summary_request_role_unsupported",
+            message="Visible summary requires request role=keeper or role=player.",
+        )
+    if summary_role != role:
+        raise ShimError(
+            code="visible_summary_role_mismatch",
+            message="Visible summary role must match the request role.",
+        )
+    request_actor_id = _optional_string(request_body.get("actor_id"))
+    summary_actor_id = _optional_string(payload.get("actor_id"))
+    if role == "keeper" and summary_actor_id is not None:
+        raise ShimError(
+            code="visible_summary_keeper_actor_not_allowed",
+            message="Keeper visible summary must not be bound to a player actor.",
+        )
+    if role == "player":
+        if request_actor_id is None or summary_actor_id != request_actor_id:
+            raise ShimError(
+                code="visible_summary_actor_mismatch",
+                message="Player visible summary actor_id must match the request actor_id.",
+            )
+    request_state_version = _optional_int(request_body.get("state_version"))
+    summary_state_version = _optional_int(payload.get("state_version"))
+    if request_state_version is None or summary_state_version != request_state_version:
+        raise ShimError(
+            code="visible_summary_state_version_mismatch",
+            message="Visible summary state_version must match the request state_version.",
+        )
+    summary_text = _required_text(payload.get("summary_text"), field="summary_text")
+    if len(summary_text) > DEFAULT_MAX_VISIBLE_SUMMARY_TEXT_LENGTH:
+        raise ShimError(
+            code="visible_summary_text_too_long",
+            message="Visible summary text exceeds the shim safety limit.",
+        )
+    source_scope = payload.get("source_scope")
+    if not isinstance(source_scope, list) or not source_scope:
+        raise ShimError(
+            code="visible_summary_invalid_source_scope",
+            message="Visible summary source_scope must be a non-empty string list.",
+        )
+    normalized_source_scope = [
+        _required_text(item, field="source_scope")
+        for item in source_scope[:8]
+    ]
+    redaction_policy = _required_text(
+        payload.get("redaction_policy"),
+        field="redaction_policy",
+    )
+    version = _required_text(
+        payload.get("visible_summary_version"),
+        field="visible_summary_version",
+    )
+    fingerprint = visible_summary_fingerprint(summary_text)
+    provided_fingerprint = _optional_string(payload.get("summary_fingerprint"))
+    if provided_fingerprint is not None and provided_fingerprint != fingerprint:
+        raise ShimError(
+            code="visible_summary_fingerprint_mismatch",
+            message="Visible summary fingerprint does not match summary_text.",
+        )
+    if role == "player":
+        _validate_player_visible_summary_text(summary_text)
+    return {
+        "visible_summary_version": version,
+        "role": role,
+        "actor_id": request_actor_id if role == "player" else None,
+        "state_version": request_state_version,
+        "summary_text": summary_text,
+        "summary_fingerprint": fingerprint,
+        "source_scope": normalized_source_scope,
+        "redaction_policy": redaction_policy,
+        "summary_length": len(summary_text),
+    }
+
+
+def visible_summary_fingerprint(summary_text: str) -> str:
+    return hashlib.sha256(summary_text.encode("utf-8")).hexdigest()[:16]
+
+
+def _normalized_role(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def _optional_string(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _optional_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
+def _required_text(value: Any, *, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ShimError(
+            code=f"visible_summary_invalid_{field}",
+            message=f"Visible summary {field} must be a non-empty string.",
+        )
+    return " ".join(value.split())
+
+
+def _validate_player_visible_summary_text(summary_text: str) -> None:
+    lowered = summary_text.lower()
+    for marker in PLAYER_VISIBLE_SUMMARY_FORBIDDEN_MARKERS:
+        if marker in lowered:
+            raise ShimError(
+                code="visible_summary_player_forbidden_marker",
+                message="Player visible summary contains a keeper-only or secret marker.",
+            )
 
 
 def build_prompt_proposal_skeleton(role: str) -> JsonObject:
@@ -525,13 +780,27 @@ def _looks_like_minimal_proposal(payload: JsonObject) -> bool:
     return bool(MINIMAL_PROPOSAL_FIELDS & set(payload))
 
 
-def log_request_metadata(request_body: JsonObject, *, stream: TextIO) -> None:
+def log_request_metadata(
+    request_body: JsonObject,
+    *,
+    stream: TextIO,
+    visible_summary: JsonObject | None = None,
+) -> None:
     metadata = {
         "role": request_body.get("role"),
         "actor_id": request_body.get("actor_id"),
         "context_fingerprint": request_body.get("context_fingerprint"),
         "allowed_proposal_kinds": request_body.get("allowed_proposal_kinds"),
     }
+    if visible_summary is not None:
+        metadata["visible_summary"] = {
+            "role": visible_summary["role"],
+            "actor_id": visible_summary["actor_id"],
+            "state_version": visible_summary["state_version"],
+            "summary_fingerprint": visible_summary["summary_fingerprint"],
+            "summary_length": visible_summary["summary_length"],
+            "source_scope": visible_summary["source_scope"],
+        }
     stream.write(f"local-provider-shim request {json.dumps(metadata, sort_keys=True)}\n")
     stream.flush()
 
@@ -546,6 +815,7 @@ def config_from_args(args: argparse.Namespace) -> ShimConfig:
         model=args.model,
         allow_upstream_network=args.allow_upstream_network,
         upstream_timeout_seconds=args.upstream_timeout_seconds,
+        visible_summary_file=args.visible_summary_file,
     )
 
 

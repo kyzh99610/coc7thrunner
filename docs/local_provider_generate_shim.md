@@ -130,6 +130,30 @@ Because raw scene facts are intentionally withheld, upstream mode should produce
 short Chinese-first review/checking proposals rather than scene-specific
 narration.
 
+Optional visible-summary mode can add a small human-provided, role-tagged
+summary to the shim prompt:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\local_provider_generate_shim.py `
+  --host 127.0.0.1 `
+  --port 11500 `
+  --mode upstream `
+  --upstream-format openai-chat `
+  --upstream-url http://127.0.0.1:8080/v1/chat/completions `
+  --model local-qwen36-35b-q4 `
+  --allow-upstream-network `
+  --upstream-timeout-seconds 90 `
+  --visible-summary-file build-artifacts\local-model-baseline\player-visible-summary.json
+```
+
+The visible-summary file is shim-only and developer-only. It is not generated
+from the CoC Runner DB, does not change runtime context building, and does not
+enable production `agent=local`. The file must be JSON with role, actor, state
+version, summary text, source scope, and redaction policy. The shim validates
+role/actor/state, caps the text, rejects player summaries containing
+keeper-only or secret markers, and logs only summary fingerprint, length, and
+source scope by default.
+
 For a custom local endpoint that already accepts a sanitized request:
 
 ```powershell
