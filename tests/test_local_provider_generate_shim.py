@@ -343,6 +343,59 @@ def test_visible_summary_file_is_validated_and_added_to_prompt() -> None:
     assert summary_text not in log_output
 
 
+def test_inline_visible_summary_is_validated_and_added_to_prompt() -> None:
+    shim = _load_shim_module()
+    summary_text = "玩家可见：调查员在旅店账房，能看到旧账册、欠条和秦老板的柜台动作。"
+    request_body = {
+        "role": "player",
+        "actor_id": "investigator-1",
+        "state_version": 2,
+        "context_fingerprint": "ctx-generated-player",
+        "allowed_proposal_kinds": ["player_supervised_intent"],
+        "sanitized_context": {"raw_context": "never forward"},
+        "visible_summary": {
+            "visible_summary_version": "v0",
+            "role": "player",
+            "actor_id": "investigator-1",
+            "state_version": 2,
+            "context_fingerprint": "ctx-generated-player",
+            "summary_text": summary_text,
+            "summary_fingerprint": shim.visible_summary_fingerprint(summary_text),
+            "source_scope": ["player_visible_context", "recent_visible_timeline"],
+            "redaction_policy": "investigator_visible_context_only",
+        },
+    }
+    config = shim.ShimConfig(
+        host="127.0.0.1",
+        port=11500,
+        mode="upstream",
+        upstream_url="http://127.0.0.1:8080/v1/chat/completions",
+        upstream_format="openai-chat",
+        model="local-test-model",
+        allow_upstream_network=True,
+        upstream_timeout_seconds=10.0,
+    )
+
+    visible_summary = shim.load_visible_summary_for_request(request_body, config)
+
+    assert visible_summary["summary_text"] == summary_text
+    assert visible_summary["context_fingerprint"] == "ctx-generated-player"
+    prompt = shim.build_upstream_payload(
+        request_body,
+        config,
+        visible_summary=visible_summary,
+    )["messages"][1]["content"]
+    assert summary_text in prompt
+    assert "raw_context" not in prompt
+    assert "never forward" not in prompt
+
+    stream = io.StringIO()
+    shim.log_request_metadata(request_body, stream=stream, visible_summary=visible_summary)
+    log_output = stream.getvalue()
+    assert visible_summary["summary_fingerprint"] in log_output
+    assert summary_text not in log_output
+
+
 def test_legacy_keeper_visible_summary_still_works_without_structured_fields() -> None:
     shim = _load_shim_module()
     SUMMARY_TEST_DIR.mkdir(parents=True, exist_ok=True)

@@ -530,6 +530,14 @@ def load_visible_summary_for_request(
     request_body: JsonObject,
     config: ShimConfig,
 ) -> JsonObject | None:
+    inline_payload = request_body.get("visible_summary")
+    if inline_payload is not None:
+        if not isinstance(inline_payload, dict):
+            raise ShimError(
+                code="visible_summary_invalid_json",
+                message="Inline visible summary must be a JSON object.",
+            )
+        return validate_visible_summary_payload(inline_payload, request_body)
     if not config.visible_summary_file:
         return None
     validate_visible_summary_file_path(config.visible_summary_file)
