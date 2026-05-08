@@ -611,11 +611,16 @@ def validate_visible_summary_payload(
         field="visible_summary_version",
     )
     fingerprint = visible_summary_fingerprint(summary_text)
-    provided_fingerprint = _optional_string(payload.get("summary_fingerprint"))
-    if provided_fingerprint is not None and provided_fingerprint != fingerprint:
+    request_context_fingerprint = _optional_string(request_body.get("context_fingerprint"))
+    summary_context_fingerprint = _optional_string(payload.get("context_fingerprint"))
+    if (
+        request_context_fingerprint is not None
+        and summary_context_fingerprint is not None
+        and summary_context_fingerprint != request_context_fingerprint
+    ):
         raise ShimError(
-            code="visible_summary_fingerprint_mismatch",
-            message="Visible summary fingerprint does not match summary_text.",
+            code="visible_summary_context_fingerprint_mismatch",
+            message="Visible summary context_fingerprint must match the request context_fingerprint.",
         )
     if role == "player":
         _validate_player_visible_summary_text(summary_text)
@@ -625,29 +630,93 @@ def validate_visible_summary_payload(
             code="visible_summary_keeper_forbidden_marker",
             message="Keeper visible summary contains a raw or secret marker.",
         )
+    structured_summary: JsonObject = {}
+    if role == "keeper":
+        structured_summary = _validate_keeper_structured_summary(payload)
+    contract_fingerprint = visible_summary_contract_fingerprint(
+        visible_summary_version=version,
+        role=role,
+        actor_id=request_actor_id if role == "player" else None,
+        state_version=request_state_version,
+        context_fingerprint=summary_context_fingerprint or "",
+        summary_text=summary_text,
+        source_scope=normalized_source_scope,
+        redaction_policy=redaction_policy,
+        payload=payload,
+    )
+    provided_fingerprint = _optional_string(payload.get("summary_fingerprint"))
+    if provided_fingerprint is not None and provided_fingerprint not in {
+        fingerprint,
+        contract_fingerprint,
+    }:
+        raise ShimError(
+            code="visible_summary_fingerprint_mismatch",
+            message="Visible summary fingerprint does not match summary_text or contract payload.",
+        )
     validated: JsonObject = {
         "visible_summary_version": version,
         "role": role,
         "actor_id": request_actor_id if role == "player" else None,
         "state_version": request_state_version,
+        "context_fingerprint": summary_context_fingerprint,
         "summary_text": summary_text,
-        "summary_fingerprint": fingerprint,
+        "summary_fingerprint": provided_fingerprint or fingerprint,
         "source_scope": normalized_source_scope,
         "redaction_policy": redaction_policy,
         "summary_length": len(summary_text),
     }
-    if role == "keeper":
-        structured_summary = _validate_keeper_structured_summary(payload)
-        if structured_summary:
-            validated["keeper_structured_summary"] = structured_summary
-            validated["keeper_structured_field_counts"] = _structured_field_counts(
-                structured_summary
-            )
+    if structured_summary:
+        validated["keeper_structured_summary"] = structured_summary
+        validated["keeper_structured_field_counts"] = _structured_field_counts(
+            structured_summary
+        )
     return validated
 
 
 def visible_summary_fingerprint(summary_text: str) -> str:
     return hashlib.sha256(summary_text.encode("utf-8")).hexdigest()[:16]
+
+
+def visible_summary_contract_fingerprint(
+    *,
+    visible_summary_version: str,
+    role: str,
+    actor_id: str | None,
+    state_version: int,
+    context_fingerprint: str,
+    summary_text: str,
+    source_scope: list[str],
+    redaction_policy: str,
+    payload: JsonObject,
+) -> str:
+    fingerprint_payload = {
+        "visible_summary_version": visible_summary_version,
+        "role": role,
+        "actor_id": actor_id,
+        "state_version": state_version,
+        "context_fingerprint": context_fingerprint,
+        "summary_text": summary_text,
+        "source_scope": tuple(sorted(set(source_scope))),
+        "redaction_policy": redaction_policy,
+        "review_focus": tuple(_optional_text_list(payload.get("review_focus"))),
+        "visible_risks": tuple(_optional_text_list(payload.get("visible_risks"))),
+        "pending_decisions": tuple(_optional_text_list(payload.get("pending_decisions"))),
+        "suggested_checks": tuple(_optional_text_list(payload.get("suggested_checks"))),
+        "scene_pressure": _optional_string(payload.get("scene_pressure")),
+        "available_safe_intents": tuple(_optional_text_list(payload.get("available_safe_intents"))),
+        "visible_clues": tuple(_optional_text_list(payload.get("visible_clues"))),
+        "own_status": _optional_string(payload.get("own_status")),
+        "recent_visible_events": tuple(_optional_text_list(payload.get("recent_visible_events"))),
+    }
+    return hashlib.sha256(
+        json.dumps(
+            fingerprint_payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")
+    ).hexdigest()[:16]
 
 
 def _normalized_role(value: Any) -> str:
@@ -669,6 +738,16 @@ def _optional_int(value: Any) -> int | None:
     if isinstance(value, str) and value.strip().isdigit():
         return int(value.strip())
     return None
+
+
+def _optional_text_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [
+        item.strip()
+        for item in value
+        if isinstance(item, str) and item.strip()
+    ]
 
 
 def _required_text(value: Any, *, field: str) -> str:
