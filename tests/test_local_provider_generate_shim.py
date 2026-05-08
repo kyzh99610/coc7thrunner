@@ -340,6 +340,228 @@ def test_visible_summary_file_is_validated_and_added_to_prompt() -> None:
     assert summary_text not in log_output
 
 
+def test_legacy_keeper_visible_summary_still_works_without_structured_fields() -> None:
+    shim = _load_shim_module()
+    SUMMARY_TEST_DIR.mkdir(parents=True, exist_ok=True)
+    summary_text = "旧宅门厅潮湿阴冷，调查员正在入口处观察环境。"
+    summary_path = SUMMARY_TEST_DIR / "keeper-legacy-summary.json"
+    summary_path.write_text(
+        shim.json.dumps(
+            {
+                "visible_summary_version": "v0",
+                "role": "keeper",
+                "actor_id": None,
+                "state_version": 7,
+                "summary_text": summary_text,
+                "source_scope": ["human_authored_visible_scene"],
+                "redaction_policy": "keeper_visible_experiment_only",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    request_body = {
+        "role": "keeper",
+        "actor_id": None,
+        "state_version": 7,
+        "context_fingerprint": "ctx-test",
+        "allowed_proposal_kinds": ["keeper_supervised_turn_hint"],
+        "sanitized_context": {},
+    }
+    config = shim.ShimConfig(
+        host="127.0.0.1",
+        port=11500,
+        mode="upstream",
+        upstream_url="http://127.0.0.1:8080/v1/chat/completions",
+        upstream_format="openai-chat",
+        model="local-test-model",
+        allow_upstream_network=True,
+        upstream_timeout_seconds=10.0,
+        visible_summary_file=str(summary_path),
+    )
+
+    visible_summary = shim.load_visible_summary_for_request(request_body, config)
+    assert visible_summary["summary_text"] == summary_text
+    assert "keeper_structured_summary" not in visible_summary
+
+    prompt = shim.build_upstream_payload(
+        request_body,
+        config,
+        visible_summary=visible_summary,
+    )["messages"][1]["content"]
+    assert "Optional role-scoped visible summary" in prompt
+    assert "Optional Keeper visible-summary review fields" not in prompt
+    assert "keeper_review_fields" not in prompt
+
+
+def test_structured_keeper_visible_summary_is_validated_prompted_and_not_logged() -> None:
+    shim = _load_shim_module()
+    SUMMARY_TEST_DIR.mkdir(parents=True, exist_ok=True)
+    summary_path = SUMMARY_TEST_DIR / "keeper-structured-summary.json"
+    payload = {
+        "visible_summary_version": "v0",
+        "role": "keeper",
+        "actor_id": None,
+        "state_version": 7,
+        "summary_text": "旧宅门厅潮湿阴冷，调查员正在入口处观察环境。",
+        "review_focus": [
+            "确认调查员能否安全观察落灰书架、半掩木门和潮湿足迹",
+            "决定哪些信息可以作为公开线索反馈",
+        ],
+        "visible_risks": [
+            "不要提前揭示足迹来源",
+            "不要把隐藏房间或怪物存在直接说出",
+        ],
+        "pending_decisions": [
+            "是否要求侦查或聆听检定",
+            "成功/失败时分别给出哪些可见信息",
+        ],
+        "suggested_checks": ["侦查", "聆听", "灵感"],
+        "scene_pressure": "门厅安静但有潮湿痕迹，适合制造不安感而不是直接推进遭遇。",
+        "source_scope": ["human_authored_visible_scene", "review_focus"],
+        "redaction_policy": "keeper_visible_experiment_only",
+    }
+    summary_path.write_text(shim.json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    request_body = {
+        "role": "keeper",
+        "actor_id": None,
+        "state_version": 7,
+        "context_fingerprint": "ctx-test",
+        "allowed_proposal_kinds": ["keeper_supervised_turn_hint"],
+        "sanitized_context": {"private_notes": "do not echo"},
+    }
+    config = shim.ShimConfig(
+        host="127.0.0.1",
+        port=11500,
+        mode="upstream",
+        upstream_url="http://127.0.0.1:8080/v1/chat/completions",
+        upstream_format="openai-chat",
+        model="local-test-model",
+        allow_upstream_network=True,
+        upstream_timeout_seconds=10.0,
+        visible_summary_file=str(summary_path),
+    )
+
+    visible_summary = shim.load_visible_summary_for_request(request_body, config)
+    assert visible_summary["keeper_structured_summary"]["review_focus"] == payload["review_focus"]
+    assert visible_summary["keeper_structured_field_counts"] == {
+        "review_focus": 2,
+        "visible_risks": 2,
+        "pending_decisions": 2,
+        "suggested_checks": 3,
+        "scene_pressure": 1,
+    }
+
+    prompt = shim.build_upstream_payload(
+        request_body,
+        config,
+        visible_summary=visible_summary,
+    )["messages"][1]["content"]
+    assert "Optional Keeper visible-summary review fields" in prompt
+    assert "keeper_review_fields" in prompt
+    assert "落灰书架、半掩木门和潮湿足迹" in prompt
+    assert "human KP should inspect" in prompt
+    assert "shape-only skeleton" in prompt
+    assert "fails this smoke" in prompt
+    assert "must mention at least one concrete visible element" in prompt
+    assert "Keep the action kind and payload shape unchanged" in prompt
+    assert "private_notes" not in prompt
+    assert "do not echo" not in prompt
+
+    stream = io.StringIO()
+    shim.log_request_metadata(request_body, stream=stream, visible_summary=visible_summary)
+    log_output = stream.getvalue()
+    assert "keeper_structured_field_counts" in log_output
+    assert "review_focus" in log_output
+    assert "落灰书架" not in log_output
+    assert "门厅安静" not in log_output
+    assert "do not echo" not in log_output
+
+
+def test_structured_keeper_visible_summary_caps_and_forbidden_markers() -> None:
+    shim = _load_shim_module()
+    SUMMARY_TEST_DIR.mkdir(parents=True, exist_ok=True)
+    request_body = {"role": "keeper", "state_version": 7}
+
+    def load(payload: dict) -> None:
+        path = SUMMARY_TEST_DIR / "keeper-structured-invalid.json"
+        path.write_text(shim.json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        config = shim.ShimConfig(
+            host="127.0.0.1",
+            port=11500,
+            mode="upstream",
+            upstream_url="http://127.0.0.1:8080/v1/chat/completions",
+            upstream_format="openai-chat",
+            model="local-test-model",
+            allow_upstream_network=True,
+            upstream_timeout_seconds=10.0,
+            visible_summary_file=str(path),
+        )
+        shim.load_visible_summary_for_request(request_body, config)
+
+    base_payload = {
+        "visible_summary_version": "v0",
+        "role": "keeper",
+        "actor_id": None,
+        "state_version": 7,
+        "summary_text": "旧宅门厅潮湿阴冷，调查员正在入口处观察环境。",
+        "source_scope": ["human_authored_visible_scene"],
+        "redaction_policy": "keeper_visible_experiment_only",
+    }
+
+    with pytest.raises(shim.ShimError) as too_many_error:
+        load({**base_payload, "review_focus": [f"检查项 {index}" for index in range(7)]})
+    assert too_many_error.value.code == "visible_summary_structured_field_too_many_items"
+
+    with pytest.raises(shim.ShimError) as too_long_error:
+        load({**base_payload, "review_focus": ["很长" * 100]})
+    assert too_long_error.value.code == "visible_summary_structured_item_too_long"
+
+    with pytest.raises(shim.ShimError) as marker_error:
+        load({**base_payload, "visible_risks": ["不要泄漏 secret_state_refs"]})
+    assert marker_error.value.code == "visible_summary_keeper_forbidden_marker"
+
+
+def test_player_visible_summary_rejects_keeper_structured_fields() -> None:
+    shim = _load_shim_module()
+    SUMMARY_TEST_DIR.mkdir(parents=True, exist_ok=True)
+    path = SUMMARY_TEST_DIR / "player-with-keeper-fields.json"
+    path.write_text(
+        shim.json.dumps(
+            {
+                "visible_summary_version": "v0",
+                "role": "player",
+                "actor_id": "investigator-1",
+                "state_version": 7,
+                "summary_text": "调查员能看到门厅和落灰书架，可以先观察或询问。",
+                "review_focus": ["这是 Keeper-only 结构化字段"],
+                "source_scope": ["player_visible_scene"],
+                "redaction_policy": "investigator_visible_projection_only",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    config = shim.ShimConfig(
+        host="127.0.0.1",
+        port=11500,
+        mode="upstream",
+        upstream_url="http://127.0.0.1:8080/v1/chat/completions",
+        upstream_format="openai-chat",
+        model="local-test-model",
+        allow_upstream_network=True,
+        upstream_timeout_seconds=10.0,
+        visible_summary_file=str(path),
+    )
+
+    with pytest.raises(shim.ShimError) as field_error:
+        shim.load_visible_summary_for_request(
+            {"role": "player", "actor_id": "investigator-1", "state_version": 7},
+            config,
+        )
+    assert field_error.value.code == "visible_summary_player_keeper_structured_field"
+
+
 def test_visible_summary_file_rejects_role_actor_fingerprint_and_player_secrets(
 ) -> None:
     shim = _load_shim_module()
@@ -444,6 +666,13 @@ def test_runbook_documents_llamacpp_qwen36_baseline_and_boundaries() -> None:
     assert "--timeout-seconds 15" in text
     assert "Qwen3.6-35B-A3B-Q4_K_M" in text
     assert "PYTHONIOENCODING" in text
+    assert "review_focus" in text
+    assert "visible_risks" in text
+    assert "pending_decisions" in text
+    assert "suggested_checks" in text
+    assert "scene_pressure" in text
+    assert "structured field counts" in lowered
+    assert "raw_context" in text
     assert "no enqueue" in lowered
     assert "table-loop" in lowered
     assert "production `agent=local` remains disabled" in lowered

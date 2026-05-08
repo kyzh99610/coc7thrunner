@@ -23,7 +23,29 @@ DEFAULT_MAX_REQUEST_BYTES = 64 * 1024
 DEFAULT_MAX_RESPONSE_BYTES = 4000
 DEFAULT_MAX_VISIBLE_SUMMARY_BYTES = 16 * 1024
 DEFAULT_MAX_VISIBLE_SUMMARY_TEXT_LENGTH = 700
+DEFAULT_MAX_VISIBLE_SUMMARY_LIST_ITEMS = 6
+DEFAULT_MAX_VISIBLE_SUMMARY_ITEM_LENGTH = 180
+DEFAULT_MAX_VISIBLE_SUMMARY_SCENE_PRESSURE_LENGTH = 260
 DEFAULT_UPSTREAM_NUM_PREDICT = 192
+KEEPER_STRUCTURED_VISIBLE_SUMMARY_LIST_FIELDS = (
+    "review_focus",
+    "visible_risks",
+    "pending_decisions",
+    "suggested_checks",
+)
+KEEPER_STRUCTURED_VISIBLE_SUMMARY_TEXT_FIELDS = ("scene_pressure",)
+KEEPER_STRUCTURED_VISIBLE_SUMMARY_FIELDS = (
+    *KEEPER_STRUCTURED_VISIBLE_SUMMARY_LIST_FIELDS,
+    *KEEPER_STRUCTURED_VISIBLE_SUMMARY_TEXT_FIELDS,
+)
+VISIBLE_SUMMARY_RAW_FORBIDDEN_MARKERS = (
+    "raw_context",
+    "raw_model_output",
+    "raw_provider_envelope",
+    "secret_state_refs",
+    "private_notes",
+    "ai_player_secret_marker",
+)
 PLAYER_VISIBLE_SUMMARY_FORBIDDEN_MARKERS = (
     "keeper_operator_turn_snapshot",
     "source_index",
@@ -32,12 +54,7 @@ PLAYER_VISIBLE_SUMMARY_FORBIDDEN_MARKERS = (
     "coverage",
     "typed_coverage_group",
     "owner_coverage",
-    "secret_state_refs",
-    "private_notes",
-    "ai_player_secret_marker",
-    "raw_context",
-    "raw_model_output",
-    "raw_provider_envelope",
+    *VISIBLE_SUMMARY_RAW_FORBIDDEN_MARKERS,
 )
 MODEL_OUTPUT_INSTRUCTION = """Return only valid JSON matching this schema:
 {
@@ -435,6 +452,7 @@ def build_model_prompt(
         "context_shape": summarize_context_shape(request_body.get("sanitized_context")),
     }
     summary_section = ""
+    has_structured_keeper_summary = False
     if visible_summary is not None:
         summary_prompt_payload = {
             "visible_summary_version": visible_summary["visible_summary_version"],
@@ -446,18 +464,46 @@ def build_model_prompt(
             "source_scope": visible_summary["source_scope"],
             "redaction_policy": visible_summary["redaction_policy"],
         }
-        summary_section = (
-            "Optional role-scoped visible summary is enabled for this dev-only "
-            "dry-run. Use it only as visible table context; do not infer hidden "
-            "facts or cite hidden sources. When visible summary is present, make "
-            "the proposal summary/rationale reflect one or two concrete visible "
-            "items from it while keeping the action kind and payload shape "
-            "unchanged. Do not reuse the default placeholder summary when a "
-            "visible summary is provided.\n"
-            f"Visible summary: {json.dumps(summary_prompt_payload, ensure_ascii=False, sort_keys=True)}\n"
-        )
+        structured_keeper_summary = visible_summary.get("keeper_structured_summary")
+        if isinstance(structured_keeper_summary, dict) and structured_keeper_summary:
+            has_structured_keeper_summary = True
+            summary_prompt_payload["keeper_review_fields"] = structured_keeper_summary
+            summary_section = (
+                "Optional Keeper visible-summary review fields are enabled for "
+                "this dev-only dry-run. Treat summary_text, review_focus, "
+                "visible_risks, pending_decisions, suggested_checks, and "
+                "scene_pressure as human-authored visible review aids, not hidden "
+                "truth. Use only these fields and the compact metadata below. "
+                "Reference one or two concrete visible elements or review-focus "
+                "items when helpful. The proposal must remain a KP review/checking "
+                "hint: explain what the human KP should inspect, call for, or "
+                "withhold, but do not directly advance the scene, reveal hidden "
+                "facts, or invent facts absent from the visible summary. Keep the "
+                "action kind and payload shape unchanged. Do not reuse the default "
+                "placeholder summary when a structured visible summary is provided. "
+                "A Keeper response that repeats the generic sentence about only "
+                "checking the situation summary, pending drafts, and player-visible "
+                "boundaries fails this smoke. The summary must mention at least one "
+                "concrete visible element or review-focus item from keeper_review_fields.\n"
+                f"Visible summary: {json.dumps(summary_prompt_payload, ensure_ascii=False, sort_keys=True)}\n"
+            )
+        else:
+            summary_section = (
+                "Optional role-scoped visible summary is enabled for this dev-only "
+                "dry-run. Use it only as visible table context; do not infer hidden "
+                "facts or cite hidden sources. When visible summary is present, make "
+                "the proposal summary/rationale reflect one or two concrete visible "
+                "items from it while keeping the action kind and payload shape "
+                "unchanged. Do not reuse the default placeholder summary when a "
+                "visible summary is provided.\n"
+                f"Visible summary: {json.dumps(summary_prompt_payload, ensure_ascii=False, sort_keys=True)}\n"
+            )
     edit_instruction = (
-        "If visible summary is enabled, change summary/rationale to reflect it "
+        "The JSON below is a shape-only skeleton. Rewrite summary/rationale with "
+        "at least one concrete visible element or review-focus item from the "
+        "Keeper visible summary. Do not copy the generic placeholder sentence."
+        if has_structured_keeper_summary
+        else "If visible summary is enabled, change summary/rationale to reflect it "
         "concretely while keeping kind/action/review_required unchanged. Do not "
         "reuse the default placeholder summary."
         if visible_summary is not None
@@ -527,6 +573,7 @@ def validate_visible_summary_payload(
             message="Keeper visible summary must not be bound to a player actor.",
         )
     if role == "player":
+        _reject_player_keeper_structured_fields(payload)
         if request_actor_id is None or summary_actor_id != request_actor_id:
             raise ShimError(
                 code="visible_summary_actor_mismatch",
@@ -572,7 +619,13 @@ def validate_visible_summary_payload(
         )
     if role == "player":
         _validate_player_visible_summary_text(summary_text)
-    return {
+    else:
+        _validate_visible_summary_no_raw_markers(
+            summary_text,
+            code="visible_summary_keeper_forbidden_marker",
+            message="Keeper visible summary contains a raw or secret marker.",
+        )
+    validated: JsonObject = {
         "visible_summary_version": version,
         "role": role,
         "actor_id": request_actor_id if role == "player" else None,
@@ -583,6 +636,14 @@ def validate_visible_summary_payload(
         "redaction_policy": redaction_policy,
         "summary_length": len(summary_text),
     }
+    if role == "keeper":
+        structured_summary = _validate_keeper_structured_summary(payload)
+        if structured_summary:
+            validated["keeper_structured_summary"] = structured_summary
+            validated["keeper_structured_field_counts"] = _structured_field_counts(
+                structured_summary
+            )
+    return validated
 
 
 def visible_summary_fingerprint(summary_text: str) -> str:
@@ -620,13 +681,96 @@ def _required_text(value: Any, *, field: str) -> str:
 
 
 def _validate_player_visible_summary_text(summary_text: str) -> None:
-    lowered = summary_text.lower()
-    for marker in PLAYER_VISIBLE_SUMMARY_FORBIDDEN_MARKERS:
-        if marker in lowered:
+    _validate_visible_summary_no_raw_markers(
+        summary_text,
+        code="visible_summary_player_forbidden_marker",
+        message="Player visible summary contains a keeper-only or secret marker.",
+        markers=PLAYER_VISIBLE_SUMMARY_FORBIDDEN_MARKERS,
+    )
+
+
+def _reject_player_keeper_structured_fields(payload: JsonObject) -> None:
+    for field in KEEPER_STRUCTURED_VISIBLE_SUMMARY_FIELDS:
+        if field in payload:
             raise ShimError(
-                code="visible_summary_player_forbidden_marker",
-                message="Player visible summary contains a keeper-only or secret marker.",
+                code="visible_summary_player_keeper_structured_field",
+                message="Player visible summary may not include Keeper structured fields.",
             )
+
+
+def _validate_keeper_structured_summary(payload: JsonObject) -> JsonObject:
+    structured: JsonObject = {}
+    for field in KEEPER_STRUCTURED_VISIBLE_SUMMARY_LIST_FIELDS:
+        value = payload.get(field)
+        if value is None:
+            continue
+        structured[field] = _required_text_list(value, field=field)
+    scene_pressure = payload.get("scene_pressure")
+    if scene_pressure is not None:
+        text = _required_text(scene_pressure, field="scene_pressure")
+        if len(text) > DEFAULT_MAX_VISIBLE_SUMMARY_SCENE_PRESSURE_LENGTH:
+            raise ShimError(
+                code="visible_summary_scene_pressure_too_long",
+                message="Keeper visible summary scene_pressure exceeds the shim safety limit.",
+            )
+        _validate_visible_summary_no_raw_markers(
+            text,
+            code="visible_summary_keeper_forbidden_marker",
+            message="Keeper visible summary contains a raw or secret marker.",
+        )
+        structured["scene_pressure"] = text
+    return structured
+
+
+def _required_text_list(value: Any, *, field: str) -> list[str]:
+    if not isinstance(value, list) or not value:
+        raise ShimError(
+            code=f"visible_summary_invalid_{field}",
+            message=f"Keeper visible summary {field} must be a non-empty string list.",
+        )
+    if len(value) > DEFAULT_MAX_VISIBLE_SUMMARY_LIST_ITEMS:
+        raise ShimError(
+            code="visible_summary_structured_field_too_many_items",
+            message="Keeper visible summary list field exceeds the shim item limit.",
+        )
+    normalized: list[str] = []
+    for item in value:
+        text = _required_text(item, field=field)
+        if len(text) > DEFAULT_MAX_VISIBLE_SUMMARY_ITEM_LENGTH:
+            raise ShimError(
+                code="visible_summary_structured_item_too_long",
+                message="Keeper visible summary list item exceeds the shim safety limit.",
+            )
+        _validate_visible_summary_no_raw_markers(
+            text,
+            code="visible_summary_keeper_forbidden_marker",
+            message="Keeper visible summary contains a raw or secret marker.",
+        )
+        normalized.append(text)
+    return normalized
+
+
+def _validate_visible_summary_no_raw_markers(
+    text: str,
+    *,
+    code: str,
+    message: str,
+    markers: tuple[str, ...] = VISIBLE_SUMMARY_RAW_FORBIDDEN_MARKERS,
+) -> None:
+    lowered = text.lower()
+    for marker in markers:
+        if marker in lowered:
+            raise ShimError(code=code, message=message)
+
+
+def _structured_field_counts(structured_summary: JsonObject) -> JsonObject:
+    counts: JsonObject = {}
+    for field, value in structured_summary.items():
+        if isinstance(value, list):
+            counts[field] = len(value)
+        elif isinstance(value, str):
+            counts[field] = 1
+    return counts
 
 
 def build_prompt_proposal_skeleton(role: str) -> JsonObject:
@@ -801,6 +945,9 @@ def log_request_metadata(
             "summary_length": visible_summary["summary_length"],
             "source_scope": visible_summary["source_scope"],
         }
+        field_counts = visible_summary.get("keeper_structured_field_counts")
+        if isinstance(field_counts, dict) and field_counts:
+            metadata["visible_summary"]["keeper_structured_field_counts"] = field_counts
     stream.write(f"local-provider-shim request {json.dumps(metadata, sort_keys=True)}\n")
     stream.flush()
 

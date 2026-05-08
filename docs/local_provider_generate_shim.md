@@ -154,6 +154,46 @@ role/actor/state, caps the text, rejects player summaries containing
 keeper-only or secret markers, and logs only summary fingerprint, length, and
 source scope by default.
 
+Keeper visible-summary files may also include optional human-authored structured
+review fields. These fields are still shim-only and must not be generated from
+raw canonical state or a raw context dump:
+
+```json
+{
+  "visible_summary_version": "v0",
+  "role": "keeper",
+  "actor_id": null,
+  "state_version": 1,
+  "summary_text": "旧宅门厅潮湿阴冷，调查员正在入口处观察环境。",
+  "review_focus": [
+    "确认调查员能否安全观察落灰书架、半掩木门和潮湿足迹",
+    "决定哪些信息可以作为公开线索反馈"
+  ],
+  "visible_risks": [
+    "不要提前揭示足迹来源",
+    "不要把隐藏房间或怪物存在直接说出"
+  ],
+  "pending_decisions": [
+    "是否要求侦查或聆听检定",
+    "成功/失败时分别给出哪些可见信息"
+  ],
+  "suggested_checks": ["侦查", "聆听", "灵感"],
+  "scene_pressure": "门厅安静但有潮湿痕迹，适合制造不安感而不是直接推进遭遇。",
+  "source_scope": ["human_authored_visible_scene", "review_focus"],
+  "redaction_policy": "keeper_visible_experiment_only"
+}
+```
+
+The shim caps structured list sizes and item lengths, rejects raw/secret markers
+such as `raw_context`, `raw_model_output`, `raw_provider_envelope`,
+`secret_state_refs`, `private_notes`, and `AI_PLAYER_SECRET_MARKER`, and logs
+only structured field counts, summary fingerprint, summary length, and source
+scope. Player visible-summary files must not include Keeper structured fields.
+The prompt tells the local model to use these fields only as visible review aids:
+it may reference one or two concrete visible elements, but must not invent hidden
+facts, reveal hidden truth, directly advance the scene, or change the minimal
+proposal JSON schema.
+
 For a custom local endpoint that already accepts a sanitized request:
 
 ```powershell
