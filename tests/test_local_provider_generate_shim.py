@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SHIM_SCRIPT = ROOT / "scripts" / "local_provider_generate_shim.py"
 RUNBOOK = ROOT / "docs" / "local_provider_generate_shim.md"
 VISIBLE_SUMMARY_DESIGN = ROOT / "docs" / "local_provider_visible_summary_design.md"
+VISIBLE_SUMMARY_RUNTIME_READINESS = (
+    ROOT / "docs" / "local_provider_visible_summary_runtime_readiness.md"
+)
 SUMMARY_TEST_DIR = ROOT / "build-artifacts" / "test-local-provider-generate-shim"
 
 
@@ -692,3 +695,21 @@ def test_visible_summary_design_documents_opt_in_boundaries() -> None:
     assert "secret_state_refs" in text
     assert "private_notes" in text
     assert "AI_PLAYER_SECRET_MARKER" in text
+
+
+def test_visible_summary_runtime_readiness_documents_integration_boundaries() -> None:
+    text = VISIBLE_SUMMARY_RUNTIME_READINESS.read_text(encoding="utf-8")
+    lowered = text.lower()
+
+    assert "AiVisibleSummaryBuilder" in text
+    assert "AiVisibleSummary" in text
+    assert "VisibleSummaryPolicy" in text
+    assert "state_version" in text
+    assert "context_fingerprint" in text
+    assert "Production `agent=local` remains disabled" in text
+    assert "Raw canonical state" in text
+    assert "Keeper snapshot to player" in text
+    assert "no enqueue/approve/table-loop" in lowered
+    assert "summary fingerprint and length" in lowered
+    assert "not raw summary text" in lowered
+    assert "tests-first `AiVisibleSummary` contract" in text
