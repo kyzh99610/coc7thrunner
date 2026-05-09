@@ -10,12 +10,23 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from coc_runner.application.ai_provider_contracts import JsonObject
-from coc_runner.application.ai_sandbox_dry_run_collector import (
-    build_sandbox_read_model_from_dry_runs,
+from coc_runner.application.ai_sandbox_live_preview_service import (
+    AiSandboxDryRunPortResult,
+    AiSandboxLivePreviewArtifact,
+    AiSandboxLivePreviewPorts,
+    AiSandboxLivePreviewResult,
+    AiSandboxLivePreviewService,
+    AiSandboxVisibleSummaryPortResult,
 )
 from coc_runner.application.ai_sandbox_run_read_model import (
     AiSandboxRunReadModel,
-    AiSandboxStopReason,
+)
+from coc_runner.application.ai_sandbox_runner_contract import (
+    AiSandboxActorPlan,
+    AiSandboxActorRole,
+    AiSandboxRunRequest,
+    AiSandboxRunnerMode,
+    AiSandboxRunnerStopReason,
 )
 from coc_runner.application.ai_turn_loop_service import (
     LocalAiProviderSettings,
@@ -50,16 +61,6 @@ DEFAULT_ARTIFACT_DIR = "build-artifacts/local-model-baseline/phase13d"
 class _TurnSpec:
     role: str
     actor_id: str | None
-
-
-@dataclass(frozen=True)
-class _TurnArtifact:
-    spec: _TurnSpec
-    summary_path: Path
-    dry_run_path: Path
-    summary_metadata: JsonObject
-    dry_run_result: JsonObject
-    smoke_exit_code: int
 
 
 class _InlineVisibleSummaryHttpClient:
@@ -136,77 +137,64 @@ def run_ai_sandbox_live_preview(
 
     artifact_dir = Path(args.artifact_dir)
     artifact_dir.mkdir(parents=True, exist_ok=True)
-    specs = _turn_specs(args)
-    artifacts: list[_TurnArtifact] = []
-    dry_run_results: list[JsonObject] = []
-    smoke_failed = False
-
-    for turn_index, spec in enumerate(specs, start=1):
-        summary_path = artifact_dir / f"{_turn_slug(spec)}-visible-summary.json"
-        dry_run_path = artifact_dir / f"{turn_index:02d}-{_turn_slug(spec)}-dry-run.json"
-
-        summary_result = _export_visible_summary(
+    request = _run_request_from_args(args)
+    ports = AiSandboxLivePreviewPorts(
+        export_visible_summary=_summary_export_port(
             args=args,
-            spec=spec,
-            summary_path=summary_path,
+            artifact_dir=artifact_dir,
             summary_export_runner=summary_export_runner,
             session_service_factory=session_service_factory,
-        )
-        if summary_result["exit_code"] != 0:
-            _write_json(errors, summary_result["error"])
-            return 1
-
-        summary_payload = _read_json_object(summary_path)
-        smoke_result = _run_smoke_dry_run(
+        ),
+        run_manual_dry_run=_dry_run_port(
             args=args,
-            spec=spec,
-            summary_payload=summary_payload,
+            artifact_dir=artifact_dir,
             smoke_runner=smoke_runner,
             session_service_factory=session_service_factory,
             http_client_factory=http_client_factory,
+        ),
+    )
+    result = AiSandboxLivePreviewService(ports).run_single_round(request)
+    if not result.validation.is_valid:
+        _write_json(
+            errors,
+            _error_payload(
+                code=result.validation.errors[0].code if result.validation.errors else "sandbox_live_preview_validation_failed",
+                message=(
+                    result.validation.errors[0].message
+                    if result.validation.errors
+                    else "Sandbox live preview request failed validation."
+                ),
+                field=result.validation.errors[0].field if result.validation.errors else None,
+            ),
         )
-        dry_run_payload = _attach_visible_summary_metadata(
-            smoke_result["payload"],
-            summary_payload,
-        )
-        _write_text(
-            dry_run_path,
-            json.dumps(dry_run_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        )
+        return 2
 
-        artifacts.append(
-            _TurnArtifact(
-                spec=spec,
-                summary_path=summary_path,
-                dry_run_path=dry_run_path,
-                summary_metadata=summary_result["metadata"],
-                dry_run_result=dry_run_payload,
-                smoke_exit_code=smoke_result["exit_code"],
-            )
+    read_model = result.read_model
+    if read_model is None:
+        _write_json(
+            errors,
+            _error_payload(
+                code="sandbox_live_preview_no_read_model",
+                message="Sandbox live preview did not produce a read model.",
+                field=None,
+            ),
         )
-        dry_run_results.append(dry_run_payload)
-        if smoke_result["exit_code"] != 0:
-            smoke_failed = True
+        return 1
 
-        current_model = _build_read_model(args=args, dry_run_results=dry_run_results)
-        if _should_stop_after_turn(current_model) or smoke_failed:
-            break
-
-    read_model = _build_read_model(args=args, dry_run_results=dry_run_results)
-    output.write(_summary_header(read_model, artifacts=artifacts))
+    output.write(_summary_header(read_model, artifacts=result.artifacts))
     output.write(render_stdout_preview(read_model))
     output.write("\n")
 
     if args.output:
         _write_text(
             Path(args.output),
-            _markdown_with_artifacts(read_model, artifacts=artifacts),
+            _markdown_with_artifacts(read_model, artifacts=result.artifacts),
         )
     if args.json_output:
         _write_text(
             Path(args.json_output),
             json.dumps(
-                _read_model_payload(read_model, artifacts=artifacts),
+                _read_model_payload(read_model, artifacts=result.artifacts),
                 ensure_ascii=False,
                 indent=2,
                 sort_keys=True,
@@ -214,7 +202,7 @@ def run_ai_sandbox_live_preview(
             + "\n",
         )
 
-    return _exit_code_for(read_model, smoke_failed=smoke_failed)
+    return _exit_code_for(result)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -253,16 +241,140 @@ def _validate_args(args: argparse.Namespace) -> JsonObject | None:
     return None
 
 
-def _turn_specs(args: argparse.Namespace) -> list[_TurnSpec]:
-    specs: list[_TurnSpec] = []
+def _run_request_from_args(args: argparse.Namespace) -> AiSandboxRunRequest:
+    actors: list[AiSandboxActorPlan] = []
+    order = 1
     if args.keeper:
-        specs.append(_TurnSpec(role="keeper", actor_id=None))
-    specs.extend(
-        _TurnSpec(role="player", actor_id=str(actor_id).strip())
-        for actor_id in args.player
-        if str(actor_id).strip()
+        actors.append(
+            AiSandboxActorPlan.build(
+                actor_id="keeper",
+                display_name="Keeper",
+                role=AiSandboxActorRole.KEEPER,
+                order=order,
+                model_profile="local_provider",
+            )
+        )
+        order += 1
+    for player in args.player:
+        actor_id = str(player).strip()
+        if not actor_id:
+            continue
+        actors.append(
+            AiSandboxActorPlan.build(
+                actor_id=actor_id,
+                display_name=actor_id,
+                role=AiSandboxActorRole.PLAYER,
+                order=order,
+                model_profile="local_provider",
+            )
+        )
+        order += 1
+    return AiSandboxRunRequest.build(
+        session_id=args.session_id,
+        scenario_title=args.scenario_title,
+        scene_label=args.scene_label,
+        state_version=args.state_version,
+        mode=AiSandboxRunnerMode.SINGLE_ROUND_LIVE_PREVIEW,
+        actors=tuple(actors),
+        max_rounds=1,
+        base_url=args.base_url,
+        model_profile="local_provider",
     )
-    return specs
+
+
+def _summary_export_port(
+    *,
+    args: argparse.Namespace,
+    artifact_dir: Path,
+    summary_export_runner: SummaryExportRunner,
+    session_service_factory: Any | None,
+):
+    def export_visible_summary(
+        *,
+        request: AiSandboxRunRequest,
+        actor: AiSandboxActorPlan,
+        turn_index: int,
+    ) -> AiSandboxVisibleSummaryPortResult:
+        spec = _spec_from_actor(actor)
+        summary_path = artifact_dir / f"{_turn_slug(spec)}-visible-summary.json"
+        summary_result = _export_visible_summary(
+            args=args,
+            spec=spec,
+            summary_path=summary_path,
+            summary_export_runner=summary_export_runner,
+            session_service_factory=session_service_factory,
+        )
+        if summary_result["exit_code"] != 0:
+            metadata = summary_result["metadata"]
+            return AiSandboxVisibleSummaryPortResult(
+                ok=False,
+                summary_payload={},
+                summary_metadata=metadata,
+                summary_path=str(summary_path),
+                error_code=str(metadata.get("code") or "visible_summary_export_failed"),
+                message=str(metadata.get("message") or "Visible summary export failed."),
+            )
+        return AiSandboxVisibleSummaryPortResult(
+            ok=True,
+            summary_payload=_read_json_object(summary_path),
+            summary_metadata=summary_result["metadata"],
+            summary_path=str(summary_path),
+        )
+
+    return export_visible_summary
+
+
+def _dry_run_port(
+    *,
+    args: argparse.Namespace,
+    artifact_dir: Path,
+    smoke_runner: SmokeRunner,
+    session_service_factory: Any | None,
+    http_client_factory: HttpClientFactory | None,
+):
+    def run_manual_dry_run(
+        *,
+        request: AiSandboxRunRequest,
+        actor: AiSandboxActorPlan,
+        turn_index: int,
+        visible_summary: JsonObject,
+    ) -> AiSandboxDryRunPortResult:
+        spec = _spec_from_actor(actor)
+        dry_run_path = artifact_dir / f"{turn_index:02d}-{_turn_slug(spec)}-dry-run.json"
+        smoke_result = _run_smoke_dry_run(
+            args=args,
+            spec=spec,
+            summary_payload=visible_summary,
+            smoke_runner=smoke_runner,
+            session_service_factory=session_service_factory,
+            http_client_factory=http_client_factory,
+        )
+        dry_run_payload = _attach_visible_summary_metadata(
+            smoke_result["payload"],
+            visible_summary,
+        )
+        _write_text(
+            dry_run_path,
+            json.dumps(dry_run_payload, ensure_ascii=False, indent=2, sort_keys=True)
+            + "\n",
+        )
+        error_code = _dry_run_error_code(dry_run_payload)
+        return AiSandboxDryRunPortResult(
+            ok=smoke_result["exit_code"] == 0,
+            dry_run_result=dry_run_payload,
+            dry_run_path=str(dry_run_path),
+            exit_code=smoke_result["exit_code"],
+            error_code=error_code,
+            message=str(dry_run_payload.get("message") or ""),
+        )
+
+    return run_manual_dry_run
+
+
+def _spec_from_actor(actor: AiSandboxActorPlan) -> _TurnSpec:
+    if actor.role == AiSandboxActorRole.KEEPER:
+        return _TurnSpec(role="keeper", actor_id=None)
+    return _TurnSpec(role="player", actor_id=actor.actor_id)
 
 
 def _export_visible_summary(
@@ -358,20 +470,6 @@ def _run_smoke_dry_run(
     return {"exit_code": exit_code, "payload": payload}
 
 
-def _build_read_model(
-    *,
-    args: argparse.Namespace,
-    dry_run_results: Sequence[JsonObject],
-) -> AiSandboxRunReadModel:
-    return build_sandbox_read_model_from_dry_runs(
-        session_id=args.session_id,
-        scenario_title=args.scenario_title,
-        scene_label=args.scene_label,
-        state_version=args.state_version,
-        dry_run_results=dry_run_results,
-    )
-
-
 def _attach_visible_summary_metadata(
     payload: JsonObject,
     summary_payload: JsonObject,
@@ -388,25 +486,23 @@ def _attach_visible_summary_metadata(
     return enriched
 
 
-def _should_stop_after_turn(read_model: AiSandboxRunReadModel) -> bool:
-    return read_model.stop_reason in {
-        AiSandboxStopReason.SAFETY_STOP,
-        AiSandboxStopReason.PROVIDER_ERROR,
-        AiSandboxStopReason.VALIDATION_REJECTED,
-    }
+def _dry_run_error_code(payload: JsonObject) -> str | None:
+    provider_error = payload.get("provider_error")
+    if isinstance(provider_error, dict) and provider_error.get("code"):
+        return str(provider_error["code"])
+    if payload.get("code"):
+        return str(payload["code"])
+    trace = payload.get("trace")
+    if isinstance(trace, dict) and trace.get("result_status"):
+        return str(trace["result_status"])
+    return None
 
 
-def _exit_code_for(
-    read_model: AiSandboxRunReadModel,
-    *,
-    smoke_failed: bool,
-) -> int:
-    if smoke_failed:
-        return 1
-    if read_model.stop_reason in {
-        AiSandboxStopReason.SAFETY_STOP,
-        AiSandboxStopReason.PROVIDER_ERROR,
-        AiSandboxStopReason.VALIDATION_REJECTED,
+def _exit_code_for(result: AiSandboxLivePreviewResult) -> int:
+    if result.stop_reason in {
+        AiSandboxRunnerStopReason.SAFETY_STOP,
+        AiSandboxRunnerStopReason.PROVIDER_ERROR,
+        AiSandboxRunnerStopReason.VALIDATION_REJECTED,
     }:
         return 1
     return 0
@@ -415,7 +511,7 @@ def _exit_code_for(
 def _summary_header(
     read_model: AiSandboxRunReadModel,
     *,
-    artifacts: Sequence[_TurnArtifact],
+    artifacts: Sequence[AiSandboxLivePreviewArtifact],
 ) -> str:
     lines = [
         f"Turns: {len(artifacts)}",
@@ -424,7 +520,7 @@ def _summary_header(
         "Artifacts:",
     ]
     for artifact in artifacts:
-        lines.append(f"- {artifact.spec.role}:{artifact.spec.actor_id or 'keeper'}")
+        lines.append(f"- {artifact.role.value}:{artifact.actor_id}")
         lines.append(f"  summary: {artifact.summary_path}")
         lines.append(f"  dry_run: {artifact.dry_run_path}")
     lines.append("")
@@ -434,12 +530,12 @@ def _summary_header(
 def _markdown_with_artifacts(
     read_model: AiSandboxRunReadModel,
     *,
-    artifacts: Sequence[_TurnArtifact],
+    artifacts: Sequence[AiSandboxLivePreviewArtifact],
 ) -> str:
     markdown = render_markdown_preview(read_model)
     lines = [markdown.rstrip(), "", "## Artifacts", ""]
     for artifact in artifacts:
-        lines.append(f"- `{artifact.spec.role}:{artifact.spec.actor_id or 'keeper'}`")
+        lines.append(f"- `{artifact.role.value}:{artifact.actor_id}`")
         lines.append(f"- Summary JSON: `{artifact.summary_path}`")
         lines.append(f"- Dry-run JSON: `{artifact.dry_run_path}`")
     lines.append("")
@@ -449,7 +545,7 @@ def _markdown_with_artifacts(
 def _read_model_payload(
     read_model: AiSandboxRunReadModel,
     *,
-    artifacts: Sequence[_TurnArtifact],
+    artifacts: Sequence[AiSandboxLivePreviewArtifact],
 ) -> JsonObject:
     return {
         "session_id": read_model.session_id,
@@ -466,11 +562,11 @@ def _read_model_payload(
         ],
         "artifacts": [
             {
-                "role": artifact.spec.role,
-                "actor_id": artifact.spec.actor_id,
+                "role": artifact.role.value,
+                "actor_id": artifact.actor_id,
                 "summary_path": str(artifact.summary_path),
                 "dry_run_path": str(artifact.dry_run_path),
-                "summary_log_metadata": artifact.summary_metadata.get("summary_log_metadata"),
+                "summary_log_metadata": artifact.summary_log_metadata,
                 "smoke_exit_code": artifact.smoke_exit_code,
             }
             for artifact in artifacts
