@@ -23,6 +23,7 @@ _STATE_VERSION_STOP_REASON = "state_version_mismatch"
 _SESSION_MISSING_STOP_REASON = "session_missing"
 _VALID_SQLITE_PREFIX = "sqlite:///"
 _READONLY_SQLITE_SCHEME = "file:"
+_JSON_INVALID_ERROR_CODE = "db_probe_json_invalid"
 _FORBIDDEN_SQL = (
     "INSERT",
     "UPDATE",
@@ -33,6 +34,13 @@ _FORBIDDEN_SQL = (
     "REPLACE",
     "PRAGMA",
 )
+
+
+class AiSandboxLiveDbProbeDataError(ValueError):
+    def __init__(self, *, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
 
 class AiSandboxLiveDbProbeViolationSeverity(StrEnum):
@@ -283,6 +291,14 @@ class AiSandboxLiveDbProbeAdapter:
 
         try:
             snapshot = self.snapshot(target)
+        except AiSandboxLiveDbProbeDataError as exc:
+            return AiSandboxLiveDbProbeResult(
+                ok=False,
+                snapshot=None,
+                validation=validation,
+                error_code=exc.code,
+                message=exc.message,
+            )
         except sqlite3.Error as exc:
             return AiSandboxLiveDbProbeResult(
                 ok=False,
@@ -316,6 +332,11 @@ class AiSandboxLiveDbProbeAdapter:
         state_version = int(row[0])
         session_json = str(row[1])
         payload = _load_session_payload(session_json)
+        metadata = _snapshot_metadata(
+            status="ok",
+            current_version=state_version,
+            payload=payload,
+        )
         if target.expected_state_version is not None and state_version != target.expected_state_version:
             return AiSandboxLiveDbProbeSnapshot(
                 session_id=target.session_id,
@@ -323,8 +344,9 @@ class AiSandboxLiveDbProbeAdapter:
                 draft_count=_count_payload_items(payload, "draft_actions"),
                 reviewed_count=_count_payload_items(payload, "reviewed_actions"),
                 authoritative_count=_count_payload_items(payload, "authoritative_actions"),
-                fingerprint=_fingerprint_session_json(session_json),
+                fingerprint=_fingerprint_session_payload(payload),
                 metadata={
+                    **metadata,
                     "status": "state_version_mismatch",
                     "expected_state_version": str(target.expected_state_version),
                 },
@@ -336,8 +358,8 @@ class AiSandboxLiveDbProbeAdapter:
             draft_count=_count_payload_items(payload, "draft_actions"),
             reviewed_count=_count_payload_items(payload, "reviewed_actions"),
             authoritative_count=_count_payload_items(payload, "authoritative_actions"),
-            fingerprint=_fingerprint_session_json(session_json),
-            metadata={"status": "ok"},
+            fingerprint=_fingerprint_session_payload(payload),
+            metadata=metadata,
         )
 
 
@@ -410,8 +432,16 @@ def _load_session_payload(session_json: str) -> Mapping[str, Any]:
     try:
         payload = json.loads(session_json)
     except json.JSONDecodeError:
-        return {}
-    return payload if isinstance(payload, Mapping) else {}
+        raise AiSandboxLiveDbProbeDataError(
+            code=_JSON_INVALID_ERROR_CODE,
+            message="session_json could not be parsed as JSON.",
+        ) from None
+    if not isinstance(payload, Mapping):
+        raise AiSandboxLiveDbProbeDataError(
+            code=_JSON_INVALID_ERROR_CODE,
+            message="session_json must contain a JSON object.",
+        )
+    return payload
 
 
 def _count_payload_items(payload: Mapping[str, Any], key: str) -> int:
@@ -419,9 +449,30 @@ def _count_payload_items(payload: Mapping[str, Any], key: str) -> int:
     return len(value) if isinstance(value, Sequence) and not isinstance(value, str | bytes) else 0
 
 
-def _fingerprint_session_json(session_json: str) -> str:
-    digest = hashlib.sha256(session_json.encode("utf-8")).hexdigest()
+def _fingerprint_session_payload(payload: Mapping[str, Any]) -> str:
+    normalized = json.dumps(
+        payload,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
     return f"sha256:{digest[:32]}"
+
+
+def _snapshot_metadata(
+    *,
+    status: str,
+    current_version: int,
+    payload: Mapping[str, Any],
+) -> Mapping[str, str]:
+    metadata = {"status": status}
+    json_state_version = payload.get("state_version")
+    if isinstance(json_state_version, int) and not isinstance(json_state_version, bool):
+        metadata["json_state_version"] = str(json_state_version)
+        if json_state_version != current_version:
+            metadata["version_mismatch"] = "true"
+    return metadata
 
 
 def _has_path_traversal(db_url: str) -> bool:
