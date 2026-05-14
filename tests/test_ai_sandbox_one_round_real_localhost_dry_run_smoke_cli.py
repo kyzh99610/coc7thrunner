@@ -54,11 +54,17 @@ def test_stdout_contains_mock_transport_and_real_localhost_boundaries(tmp_path: 
 
     assert code == 0
     assert "mock_transport=true" in stdout
+    assert "real_transport=false" in stdout
+    assert "mocked_http_transport=true" in stdout
+    assert "real_network_call=false" in stdout
     assert "real_localhost_dry_run=true" in stdout
     assert "copied_db=true" in stdout
     assert "not_authoritative=true" in stdout
     assert "canonical_state_mutated=false" in stdout
     assert payload["mock_transport"] is True
+    assert payload["real_transport"] is False
+    assert payload["mocked_http_transport"] is True
+    assert payload["real_network_call"] is False
     assert payload["real_localhost_dry_run"] is True
     assert payload["copied_db"] is True
     assert payload["not_authoritative"] is True
@@ -111,11 +117,50 @@ def test_html_artifact_contains_live_shadow_loop_preview_heading(tmp_path: Path)
     assert "AI Sandbox Live Shadow Loop Preview" in html
 
 
-def test_missing_mock_transport_rejected(tmp_path: Path) -> None:
+def test_real_transport_mode_with_all_acks_uses_mocked_http_transport(tmp_path: Path) -> None:
+    code, stdout, stderr, output_dir = _run(tmp_path, **_real_transport_overrides())
+    payload = json.loads(stdout)
+    artifacts = _artifact_text(output_dir)
+
+    assert code == 0, stderr
+    assert payload["real_transport"] is True
+    assert payload["mock_transport"] is False
+    assert payload["mocked_http_transport"] is True
+    assert payload["real_network_call"] is False
+    assert payload["real_localhost_provider_touched"] is False
+    assert payload["transport_call_count"] == 2
+    assert payload["transport_calls_by_actor"] == {
+        "investigator-1": 1,
+        "keeper": 1,
+    }
+    assert "real_transport=true" in stdout
+    assert "mocked_http_transport=true" in stdout
+    assert "real_network_call=false" in stdout
+    assert "real_transport=true" in artifacts
+    assert "mocked_http_transport=true" in artifacts
+    assert "real_network_call=false" in artifacts
+    assert "raw body never persisted" in artifacts
+
+
+def test_missing_transport_mode_rejected(tmp_path: Path) -> None:
     code, _, stderr, _ = _run(tmp_path, mock_transport=False)
 
     assert code == 2
-    assert "mock_transport_required" in stderr
+    assert "missing_transport_mode" in stderr
+
+
+def test_both_mock_and_real_transport_rejected(tmp_path: Path) -> None:
+    code, _, stderr, _ = _run(
+        tmp_path,
+        real_transport=True,
+        localhost_endpoint_ack=True,
+        shim_model_already_running_ack=True,
+        operator_verified_endpoint_ack=True,
+        raw_body_never_persisted_ack=True,
+    )
+
+    assert code == 2
+    assert "multiple_transport_modes" in stderr
 
 
 def test_missing_copied_db_ack_rejected(tmp_path: Path) -> None:
@@ -141,6 +186,119 @@ def test_missing_no_process_manager_rejected(tmp_path: Path) -> None:
 
 def test_missing_no_retry_rejected(tmp_path: Path) -> None:
     code, _, stderr, _ = _run(tmp_path, no_retry=False)
+
+    assert code == 2
+    assert "no_retry_required" in stderr
+
+
+def test_real_transport_missing_localhost_endpoint_ack_rejected(tmp_path: Path) -> None:
+    code, _, stderr, _ = _run(
+        tmp_path,
+        **_real_transport_overrides(localhost_endpoint_ack=False),
+    )
+
+    assert code == 2
+    assert "localhost_endpoint_ack_required" in stderr
+
+
+def test_real_transport_missing_shim_model_ack_rejected(tmp_path: Path) -> None:
+    code, _, stderr, _ = _run(
+        tmp_path,
+        **_real_transport_overrides(shim_model_already_running_ack=False),
+    )
+
+    assert code == 2
+    assert "shim_model_already_running_ack_required" in stderr
+
+
+def test_real_transport_missing_operator_verified_endpoint_ack_rejected(tmp_path: Path) -> None:
+    code, _, stderr, _ = _run(
+        tmp_path,
+        **_real_transport_overrides(operator_verified_endpoint_ack=False),
+    )
+
+    assert code == 2
+    assert "operator_verified_endpoint_ack_required" in stderr
+
+
+def test_real_transport_missing_raw_body_ack_rejected(tmp_path: Path) -> None:
+    code, _, stderr, _ = _run(
+        tmp_path,
+        **_real_transport_overrides(raw_body_never_persisted_ack=False),
+    )
+
+    assert code == 2
+    assert "raw_body_never_persisted_ack_required" in stderr
+
+
+def test_real_transport_missing_copied_db_ack_rejected(tmp_path: Path) -> None:
+    code, _, stderr, _ = _run(
+        tmp_path,
+        **_real_transport_overrides(copied_db_ack=False),
+    )
+
+    assert code == 2
+    assert "copied_db_ack_required" in stderr
+
+
+def test_real_transport_missing_allow_localhost_provider_rejected(tmp_path: Path) -> None:
+    code, _, stderr, _ = _run(
+        tmp_path,
+        **_real_transport_overrides(allow_localhost_provider=False),
+    )
+
+    assert code == 2
+    assert "allow_localhost_provider_required" in stderr
+
+
+def test_real_transport_non_localhost_base_url_rejected(tmp_path: Path) -> None:
+    code, _, stderr, _ = _run(
+        tmp_path,
+        **_real_transport_overrides(base_url="https://example.com/generate"),
+    )
+
+    assert code == 2
+    assert "non_localhost_base_url" in stderr
+
+
+def test_real_transport_data_coc_runner_db_rejected(tmp_path: Path) -> None:
+    code, _, stderr, _ = _run(
+        tmp_path,
+        **_real_transport_overrides(
+            db_url="sqlite:///D:/dev/coc7thrunner/data/coc_runner.db",
+            create_db=False,
+        ),
+    )
+
+    assert code == 2
+    assert "production_db_path_rejected" in stderr
+
+
+def test_real_transport_timeout_too_high_rejected(tmp_path: Path) -> None:
+    code, _, stderr, _ = _run(
+        tmp_path,
+        **_real_transport_overrides(timeout_seconds="121"),
+    )
+
+    assert code == 2
+    assert "invalid_timeout_seconds" in stderr
+
+
+def test_real_transport_missing_no_process_manager_rejected(tmp_path: Path) -> None:
+    code, _, stderr, _ = _run(
+        tmp_path,
+        **_real_transport_overrides(no_process_manager=False),
+    )
+
+    assert code == 2
+    assert "no_process_manager_required" in stderr
+
+
+def test_real_transport_missing_no_retry_rejected(tmp_path: Path) -> None:
+    code, _, stderr, _ = _run(
+        tmp_path,
+        **_real_transport_overrides(no_retry=False),
+    )
 
     assert code == 2
     assert "no_retry_required" in stderr
@@ -220,13 +378,6 @@ def test_missing_no_review_enqueue_rejected(tmp_path: Path) -> None:
     assert "no_review_enqueue_required" in stderr
 
 
-def test_real_transport_flag_rejected(tmp_path: Path) -> None:
-    code, _, stderr, _ = _run(tmp_path, extra_args=["--real-transport"])
-
-    assert code == 2
-    assert "real_transport_rejected" in stderr
-
-
 def test_retry_flag_rejected(tmp_path: Path) -> None:
     code, _, stderr, _ = _run(tmp_path, extra_args=["--retry", "2"])
 
@@ -280,6 +431,18 @@ def test_cli_uses_mocked_transport_only_and_no_retry(tmp_path: Path) -> None:
     }
 
 
+def test_real_transport_mode_makes_no_real_network_call(tmp_path: Path) -> None:
+    code, stdout, _, _ = _run(tmp_path, **_real_transport_overrides())
+    payload = json.loads(stdout)
+
+    assert code == 0
+    assert payload["real_transport"] is True
+    assert payload["mocked_http_transport"] is True
+    assert payload["real_network_call"] is False
+    assert payload["real_localhost_provider_touched"] is False
+    assert payload["transport_call_count"] == 2
+
+
 def test_cli_has_no_forbidden_state_or_table_imports() -> None:
     source = _source_text()
 
@@ -308,6 +471,19 @@ def test_cli_has_no_real_transport_or_process_imports() -> None:
     assert "popen" not in lowered
     assert "llama" not in lowered
     assert "ollama" not in lowered
+
+
+def _real_transport_overrides(**overrides: object) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "mock_transport": False,
+        "real_transport": True,
+        "localhost_endpoint_ack": True,
+        "shim_model_already_running_ack": True,
+        "operator_verified_endpoint_ack": True,
+        "raw_body_never_persisted_ack": True,
+    }
+    payload.update(overrides)
+    return payload
 
 
 def _run(
@@ -356,6 +532,11 @@ def _args(
         "no_process_manager": True,
         "no_retry": True,
         "mock_transport": True,
+        "real_transport": False,
+        "localhost_endpoint_ack": False,
+        "shim_model_already_running_ack": False,
+        "operator_verified_endpoint_ack": False,
+        "raw_body_never_persisted_ack": False,
         "max_rounds": "1",
         "extra_args": (),
     }
@@ -384,6 +565,11 @@ def _args(
         ("--no-process-manager", "no_process_manager"),
         ("--no-retry", "no_retry"),
         ("--mock-transport", "mock_transport"),
+        ("--real-transport", "real_transport"),
+        ("--localhost-endpoint-ack", "localhost_endpoint_ack"),
+        ("--shim-model-already-running-ack", "shim_model_already_running_ack"),
+        ("--operator-verified-endpoint-ack", "operator_verified_endpoint_ack"),
+        ("--raw-body-never-persisted-ack", "raw_body_never_persisted_ack"),
     ):
         if payload.get(key):
             args.append(flag)

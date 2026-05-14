@@ -51,10 +51,18 @@ from coc_runner.application.ai_sandbox_runner_contract import AiSandboxActorRole
 JsonObject = dict[str, Any]
 
 _BASE_STATE_VERSION = 1
-_SCENARIO_TITLE = "AI Sandbox real localhost dry-run mock transport copied DB smoke"
-_SCENE_LABEL = (
+_MOCK_SCENARIO_TITLE = "AI Sandbox real localhost dry-run mock transport copied DB smoke"
+_REAL_FLAG_SCENARIO_TITLE = (
+    "AI Sandbox real localhost dry-run real transport flag gate copied DB smoke"
+)
+_MOCK_SCENE_LABEL = (
     "real localhost dry-run / mock transport / copied DB / "
     "fake visible summary / one-round"
+)
+_REAL_FLAG_SCENE_LABEL = (
+    "real localhost dry-run / real_transport=true / mocked_http_transport=true / "
+    "real_network_call=false / copied DB / fake visible summary / "
+    "raw body never persisted / one-round"
 )
 _RAW_TRANSPORT_TEXT = "RAW TRANSPORT TEXT private_notes raw_model_output raw_context"
 
@@ -63,9 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Developer-only one-round copied-DB real-localhost-shaped dry-run "
-            "smoke. Phase 16V requires mocked transport and does not call a "
-            "real localhost endpoint, start local processes, enqueue review, "
-            "approve actions, run table automation, or mutate canonical state."
+            "smoke. Phase 16Y supports an explicit real transport flag gate, "
+            "but both transport modes still use injected mocked HTTP transport "
+            "and do not call a real localhost endpoint, start local processes, "
+            "enqueue review, approve actions, run table automation, or mutate "
+            "canonical state."
         )
     )
     parser.add_argument("--db-url")
@@ -86,6 +96,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-process-manager", action="store_true")
     parser.add_argument("--no-retry", action="store_true")
     parser.add_argument("--mock-transport", action="store_true")
+    parser.add_argument("--real-transport", action="store_true")
+    parser.add_argument("--localhost-endpoint-ack", action="store_true")
+    parser.add_argument("--shim-model-already-running-ack", action="store_true")
+    parser.add_argument("--operator-verified-endpoint-ack", action="store_true")
+    parser.add_argument("--raw-body-never-persisted-ack", action="store_true")
     parser.add_argument("--max-rounds", default="1")
     return parser
 
@@ -112,7 +127,8 @@ def run_ai_sandbox_one_round_real_localhost_dry_run_smoke(
         return 2
 
     request = _request_from_args(args)
-    transport = _MockedLocalhostTransport()
+    transport_mode = _transport_mode(args)
+    transport = _MockedLocalhostTransport(transport_mode=transport_mode)
     artifact_adapter = AiSandboxLiveArtifactAdapter()
     result = AiSandboxOneRoundLiveShadowLoopService(
         _adapters(
@@ -134,6 +150,7 @@ def run_ai_sandbox_one_round_real_localhost_dry_run_smoke(
             result=result,
             artifact_result=artifact_result,
             transport=transport,
+            transport_mode=transport_mode,
         ),
     )
     return 0 if result.success and artifact_result.success else 2
@@ -236,7 +253,8 @@ class _FakeVisibleSummaryAdapter:
 
 
 class _MockedLocalhostTransport:
-    def __init__(self) -> None:
+    def __init__(self, *, transport_mode: str) -> None:
+        self.transport_mode = transport_mode
         self.calls: list[tuple[str, str, int]] = []
 
     def post_json(
@@ -256,6 +274,7 @@ class _MockedLocalhostTransport:
                 role=role,
                 context_fingerprint=str(visible_summary.get("context_fingerprint") or ""),
                 summary_fingerprint=str(visible_summary.get("summary_fingerprint") or ""),
+                transport_mode=self.transport_mode,
             ),
             text_body=_RAW_TRANSPORT_TEXT,
             elapsed_ms=12,
@@ -340,6 +359,8 @@ def _adapters(
 
 
 def _request_from_args(args: argparse.Namespace) -> AiSandboxOneRoundLiveShadowLoopRequest:
+    transport_mode = _transport_mode(args)
+    real_transport = transport_mode == "real"
     return AiSandboxOneRoundLiveShadowLoopRequest.build(
         db_url=str(args.db_url),
         session_id=str(args.session_id),
@@ -357,14 +378,20 @@ def _request_from_args(args: argparse.Namespace) -> AiSandboxOneRoundLiveShadowL
         no_table_loop=args.no_table_loop,
         no_review_enqueue=args.no_review_enqueue,
         max_rounds=1,
-        scenario_title=_SCENARIO_TITLE,
-        scene_label=_SCENE_LABEL,
+        scenario_title=(
+            _REAL_FLAG_SCENARIO_TITLE if real_transport else _MOCK_SCENARIO_TITLE
+        ),
+        scene_label=_REAL_FLAG_SCENE_LABEL if real_transport else _MOCK_SCENE_LABEL,
         metadata={
             "copied_db": "true",
             "real_localhost_dry_run": "true",
-            "mock_transport": "true",
+            "mock_transport": str(not real_transport).lower(),
+            "real_transport": str(real_transport).lower(),
+            "mocked_http_transport": "true",
+            "real_network_call": "false",
             "fake_visible_summary": "true",
             "provider_body_persisted": "false",
+            "raw_body_never_persisted": "true",
         },
     )
 
@@ -374,7 +401,9 @@ def _summary_payload(
     result: AiSandboxOneRoundLiveShadowLoopResult,
     artifact_result: AiSandboxLiveArtifactWriteResult,
     transport: _MockedLocalhostTransport,
+    transport_mode: str,
 ) -> JsonObject:
+    real_transport = transport_mode == "real"
     calls_by_actor = {
         actor_id: transport.call_count_for(actor_id)
         for actor_id in sorted({actor_id for _, actor_id, _ in transport.calls})
@@ -383,7 +412,10 @@ def _summary_payload(
         "dev_only=true",
         "copied_db=true",
         "real_localhost_dry_run=true",
-        "mock_transport=true",
+        f"mock_transport={str(not real_transport).lower()}",
+        f"real_transport={str(real_transport).lower()}",
+        "mocked_http_transport=true",
+        "real_network_call=false",
         "fake_visible_summary=true",
         "not_authoritative=true",
         "canonical_state_mutated=false",
@@ -393,6 +425,7 @@ def _summary_payload(
         "no table-loop",
         "no process manager",
         "no retry",
+        "raw body never persisted",
     )
     return {
         "ok": result.success and artifact_result.success,
@@ -400,7 +433,10 @@ def _summary_payload(
         "dev_only": True,
         "copied_db": True,
         "real_localhost_dry_run": True,
-        "mock_transport": True,
+        "mock_transport": not real_transport,
+        "real_transport": real_transport,
+        "mocked_http_transport": True,
+        "real_network_call": False,
         "fake_visible_summary": True,
         "real_localhost_provider_touched": False,
         "production_db_touched": False,
@@ -416,6 +452,7 @@ def _summary_payload(
         "no_table_loop": True,
         "no_process_manager": True,
         "no_retry": True,
+        "raw_body_never_persisted": True,
         "transport_call_count": len(transport.calls),
         "transport_calls_by_actor": calls_by_actor,
         "outputs": artifact_result.bundle.files(),
@@ -473,10 +510,16 @@ def _realish_response(
     role: str,
     context_fingerprint: str,
     summary_fingerprint: str,
+    transport_mode: str,
 ) -> JsonObject:
     is_keeper = role == AiSandboxActorRole.KEEPER.value
     proposal_kind = "keeper_prompt" if is_keeper else "player_intent"
     action_label = "Describe visible room details" if is_keeper else "Inspect visible ledger"
+    mode_phrase = (
+        "real_transport=true with mocked HTTP transport and real_network_call=false"
+        if transport_mode == "real"
+        else "mock transport"
+    )
     return {
         "result_status": "dry_run_valid",
         "actor_id": actor_id,
@@ -484,8 +527,9 @@ def _realish_response(
         "proposal": {
             "kind": proposal_kind,
             "summary": (
-                f"{actor_id} mock transport real localhost dry-run proposal "
-                "for copied DB smoke with fake visible summary; not authoritative; "
+                f"{actor_id} {mode_phrase} real localhost dry-run proposal "
+                "for copied DB smoke with fake visible summary; raw body never persisted; "
+                "not authoritative; "
                 "no DB write; no model call; no auto approve; no table-loop; "
                 "requires human review."
             ),
@@ -515,6 +559,9 @@ def _realish_response(
 
 
 def _validate_args(args: argparse.Namespace) -> JsonObject | None:
+    transport_mode_error = _validate_transport_mode(args)
+    if transport_mode_error is not None:
+        return transport_mode_error
     if not args.db_url:
         return _error("missing_db_url", "--db-url is required.", "db_url")
     if _is_forbidden_production_db_url(str(args.db_url)):
@@ -599,14 +646,57 @@ def _validate_args(args: argparse.Namespace) -> JsonObject | None:
         )
     if not args.no_retry:
         return _error("no_retry_required", "--no-retry is required.", "no_retry")
-    if not args.mock_transport:
-        return _error(
-            "mock_transport_required",
-            "--mock-transport is required in Phase 16V.",
-            "mock_transport",
-        )
+    if args.real_transport:
+        real_ack_error = _validate_real_transport_acknowledgements(args)
+        if real_ack_error is not None:
+            return real_ack_error
     if str(args.max_rounds) != "1":
         return _error("invalid_max_rounds", "This smoke requires max_rounds=1.", "max_rounds")
+    return None
+
+
+def _validate_transport_mode(args: argparse.Namespace) -> JsonObject | None:
+    if args.mock_transport and args.real_transport:
+        return _error(
+            "multiple_transport_modes",
+            "Use exactly one of --mock-transport or --real-transport.",
+            "transport",
+        )
+    if not args.mock_transport and not args.real_transport:
+        return _error(
+            "missing_transport_mode",
+            "Use exactly one of --mock-transport or --real-transport.",
+            "transport",
+        )
+    return None
+
+
+def _validate_real_transport_acknowledgements(args: argparse.Namespace) -> JsonObject | None:
+    required = (
+        (
+            "localhost_endpoint_ack",
+            "localhost_endpoint_ack_required",
+            "--localhost-endpoint-ack is required with --real-transport.",
+        ),
+        (
+            "shim_model_already_running_ack",
+            "shim_model_already_running_ack_required",
+            "--shim-model-already-running-ack is required with --real-transport.",
+        ),
+        (
+            "operator_verified_endpoint_ack",
+            "operator_verified_endpoint_ack_required",
+            "--operator-verified-endpoint-ack is required with --real-transport.",
+        ),
+        (
+            "raw_body_never_persisted_ack",
+            "raw_body_never_persisted_ack_required",
+            "--raw-body-never-persisted-ack is required with --real-transport.",
+        ),
+    )
+    for attr, code, message in required:
+        if not getattr(args, attr):
+            return _error(code, message, attr)
     return None
 
 
@@ -614,7 +704,6 @@ def _validate_unknown_args(unknown_args: Sequence[str]) -> JsonObject | None:
     if not unknown_args:
         return None
     rejected_flags = {
-        "--real-transport": "real_transport_rejected",
         "--real-provider": "real_provider_rejected",
         "--provider": "real_provider_rejected",
         "--localhost-provider": "real_provider_rejected",
@@ -636,6 +725,10 @@ def _validate_unknown_args(unknown_args: Sequence[str]) -> JsonObject | None:
                 "argv",
             )
     return _error("unknown_argument", f"Unknown arguments: {' '.join(unknown_args)}", "argv")
+
+
+def _transport_mode(args: argparse.Namespace) -> str:
+    return "real" if args.real_transport else "mock"
 
 
 def _is_forbidden_production_db_url(db_url: str) -> bool:
