@@ -589,7 +589,7 @@ def _scan_value_for_markers(
                 _error(
                     "safety_marker_rejected",
                     "Dry-run client payload contains raw or secret markers.",
-                    path,
+                    field,
                 ),
             )
         if any(marker in lowered for marker in _DIRECT_OR_AUTONOMOUS_MARKERS):
@@ -597,7 +597,7 @@ def _scan_value_for_markers(
                 _error(
                     "direct_mutation_marker_rejected",
                     "Dry-run client payload contains direct mutation or autonomous markers.",
-                    path,
+                    field,
                 ),
             )
         if any(marker in lowered for marker in _TABLE_LOOP_MARKERS):
@@ -605,7 +605,7 @@ def _scan_value_for_markers(
                 _error(
                     "table_loop_marker_rejected",
                     "Dry-run client payload contains table-loop markers.",
-                    path,
+                    field,
                 ),
             )
     return ()

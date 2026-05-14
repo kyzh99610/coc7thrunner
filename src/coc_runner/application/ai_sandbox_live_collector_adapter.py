@@ -295,6 +295,7 @@ class AiSandboxLiveCollectorPolicy:
             )
 
         if isinstance(request.sanitized_result, Mapping):
+            errors.extend(_essential_response_shape_violations(request.sanitized_result))
             errors.extend(_scan_value_for_markers(request.sanitized_result, field="sanitized_result"))
             errors.extend(_canonical_mutation_violations(request.sanitized_result))
 
@@ -452,6 +453,90 @@ def _canonical_mutation_violations(
     return tuple(errors)
 
 
+def _essential_response_shape_violations(
+    payload: Mapping[str, Any],
+) -> tuple[AiSandboxLiveCollectorViolation, ...]:
+    errors: list[AiSandboxLiveCollectorViolation] = []
+    proposal = _mapping(payload.get("proposal"))
+    validation = _mapping(payload.get("validation"))
+    trace = _mapping(payload.get("trace"))
+
+    if not proposal:
+        errors.append(
+            _error(
+                "missing_proposal",
+                "Sanitized dry-run result must include proposal metadata.",
+                "proposal",
+            )
+        )
+    if not validation:
+        errors.append(
+            _error(
+                "missing_validation",
+                "Sanitized dry-run result must include validation metadata.",
+                "validation",
+            )
+        )
+    elif validation.get("is_valid") is not True:
+        errors.append(
+            _error(
+                "validation_rejected",
+                "Sanitized dry-run validation must be valid before collection.",
+                "validation.is_valid",
+            )
+        )
+    if not trace:
+        errors.append(
+            _error(
+                "missing_trace",
+                "Sanitized dry-run result must include trace metadata.",
+                "trace",
+            )
+        )
+
+    if "canonical_state_mutated" not in payload and "canonical_state_mutated" not in trace:
+        errors.append(
+            _error(
+                "missing_canonical_state_mutated",
+                "Sanitized dry-run result must state canonical_state_mutated=false.",
+                "canonical_state_mutated",
+            )
+        )
+    if (
+        payload.get("state_version_before") is None
+        and trace.get("state_version_before") is None
+        and payload.get("state_version") is None
+    ):
+        errors.append(
+            _error(
+                "missing_state_version_before",
+                "Sanitized dry-run result must include state_version_before.",
+                "state_version_before",
+            )
+        )
+    if (
+        payload.get("state_version_after") is None
+        and trace.get("state_version_after") is None
+        and payload.get("state_version") is None
+    ):
+        errors.append(
+            _error(
+                "missing_state_version_after",
+                "Sanitized dry-run result must include state_version_after.",
+                "state_version_after",
+            )
+        )
+    if not _first_text(trace.get("context_fingerprint"), payload.get("context_fingerprint")):
+        errors.append(
+            _error(
+                "missing_trace_context_fingerprint",
+                "Sanitized dry-run trace must include context_fingerprint.",
+                "trace.context_fingerprint",
+            )
+        )
+    return tuple(errors)
+
+
 def _proposal_fingerprint(
     request: AiSandboxLiveCollectorInput,
     turn: Any,
@@ -550,7 +635,7 @@ def _scan_value_for_markers(
                 _error(
                     "safety_marker_rejected",
                     "Collector input contains raw, secret, or private markers.",
-                    path,
+                    field,
                 ),
             )
         if any(marker in lowered for marker in _DIRECT_OR_AUTONOMOUS_MARKERS):
@@ -558,7 +643,7 @@ def _scan_value_for_markers(
                 _error(
                     "direct_mutation_marker_rejected",
                     "Collector input contains direct mutation, approve, or autonomous markers.",
-                    path,
+                    field,
                 ),
             )
         if any(marker in lowered for marker in _TABLE_LOOP_MARKERS):
@@ -566,7 +651,7 @@ def _scan_value_for_markers(
                 _error(
                     "table_loop_marker_rejected",
                     "Collector input contains table-loop markers.",
-                    path,
+                    field,
                 ),
             )
     return ()
@@ -655,6 +740,14 @@ def _first_int(*values: Any) -> int | None:
         if isinstance(value, int):
             return value
     return None
+
+
+def _first_text(*values: Any) -> str:
+    for value in values:
+        text = _normalize_text(value)
+        if text:
+            return text
+    return ""
 
 
 def _normalize_text(value: Any) -> str:
