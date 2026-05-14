@@ -62,7 +62,7 @@ _MOCK_SCENE_LABEL = (
 _REAL_FLAG_SCENE_LABEL = (
     "real localhost dry-run / real_transport=true / mocked_http_transport=true / "
     "real_network_call=false / copied DB / fake visible summary / "
-    "raw body never persisted / one-round"
+    "no process manager / no retry / raw body never persisted / one-round"
 )
 _RAW_TRANSPORT_TEXT = "RAW TRANSPORT TEXT private_notes raw_model_output raw_context"
 

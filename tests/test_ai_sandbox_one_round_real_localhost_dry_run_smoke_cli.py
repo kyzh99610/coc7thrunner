@@ -139,6 +139,8 @@ def test_real_transport_mode_with_all_acks_uses_mocked_http_transport(tmp_path: 
     assert "real_transport=true" in artifacts
     assert "mocked_http_transport=true" in artifacts
     assert "real_network_call=false" in artifacts
+    assert "no process manager" in artifacts
+    assert "no retry" in artifacts
     assert "raw body never persisted" in artifacts
 
 
