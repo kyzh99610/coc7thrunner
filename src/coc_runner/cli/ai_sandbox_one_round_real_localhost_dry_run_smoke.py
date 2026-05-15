@@ -8,6 +8,9 @@ from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import urlparse
 
+from coc_runner.application.ai_sandbox_actual_http_transport import (
+    AiSandboxActualHttpTransport,
+)
 from coc_runner.application.ai_sandbox_live_artifact_adapter import (
     AiSandboxLiveArtifactAdapter,
     AiSandboxLiveArtifactInput,
@@ -53,15 +56,15 @@ JsonObject = dict[str, Any]
 _BASE_STATE_VERSION = 1
 _MOCK_SCENARIO_TITLE = "AI Sandbox real localhost dry-run mock transport copied DB smoke"
 _REAL_FLAG_SCENARIO_TITLE = (
-    "AI Sandbox real localhost dry-run real transport flag gate copied DB smoke"
+    "AI Sandbox real localhost dry-run actual HTTP transport copied DB smoke"
 )
 _MOCK_SCENE_LABEL = (
     "real localhost dry-run / mock transport / copied DB / "
     "fake visible summary / one-round"
 )
 _REAL_FLAG_SCENE_LABEL = (
-    "real localhost dry-run / real_transport=true / mocked_http_transport=true / "
-    "real_network_call=false / copied DB / fake visible summary / "
+    "real localhost dry-run / real_transport=true / actual HTTP transport / "
+    "actual_http_transport=true / copied DB / fake visible summary / "
     "no process manager / no retry / raw body never persisted / one-round"
 )
 _RAW_TRANSPORT_TEXT = "RAW TRANSPORT TEXT private_notes raw_model_output raw_context"
@@ -71,9 +74,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Developer-only one-round copied-DB real-localhost-shaped dry-run "
-            "smoke. Phase 16Y supports an explicit real transport flag gate, "
-            "but both transport modes still use injected mocked HTTP transport "
-            "and do not call a real localhost endpoint, start local processes, "
+            "smoke. Mock mode uses injected mocked HTTP transport. Real mode "
+            "uses the actual HTTP transport scaffold behind explicit flags, "
+            "without starting local processes, "
             "enqueue review, approve actions, run table automation, or mutate "
             "canonical state."
         )
@@ -101,6 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--shim-model-already-running-ack", action="store_true")
     parser.add_argument("--operator-verified-endpoint-ack", action="store_true")
     parser.add_argument("--raw-body-never-persisted-ack", action="store_true")
+    parser.add_argument("--test-http-server", action="store_true")
     parser.add_argument("--max-rounds", default="1")
     return parser
 
@@ -128,7 +132,7 @@ def run_ai_sandbox_one_round_real_localhost_dry_run_smoke(
 
     request = _request_from_args(args)
     transport_mode = _transport_mode(args)
-    transport = _MockedLocalhostTransport(transport_mode=transport_mode)
+    transport = _build_transport(args, transport_mode=transport_mode)
     artifact_adapter = AiSandboxLiveArtifactAdapter()
     result = AiSandboxOneRoundLiveShadowLoopService(
         _adapters(
@@ -151,6 +155,7 @@ def run_ai_sandbox_one_round_real_localhost_dry_run_smoke(
             artifact_result=artifact_result,
             transport=transport,
             transport_mode=transport_mode,
+            test_http_server=args.test_http_server,
         ),
     )
     return 0 if result.success and artifact_result.success else 2
@@ -255,7 +260,6 @@ class _FakeVisibleSummaryAdapter:
 class _MockedLocalhostTransport:
     def __init__(self, *, transport_mode: str) -> None:
         self.transport_mode = transport_mode
-        self.calls: list[tuple[str, str, int]] = []
 
     def post_json(
         self,
@@ -266,7 +270,6 @@ class _MockedLocalhostTransport:
         actor_id = str(payload.get("actor_id", "unknown"))
         role = str(payload.get("role", "player"))
         visible_summary = _mapping(payload.get("visible_summary"))
-        self.calls.append((url, actor_id, timeout_seconds))
         return AiSandboxLiveDryRunHttpResponse(
             status_code=200,
             json_body=_realish_response(
@@ -279,6 +282,22 @@ class _MockedLocalhostTransport:
             text_body=_RAW_TRANSPORT_TEXT,
             elapsed_ms=12,
         )
+
+
+class _RecordingTransport:
+    def __init__(self, wrapped: Any) -> None:
+        self._wrapped = wrapped
+        self.calls: list[tuple[str, str, int]] = []
+
+    def post_json(
+        self,
+        url: str,
+        payload: Mapping[str, Any],
+        timeout_seconds: int,
+    ) -> AiSandboxLiveDryRunHttpResponse:
+        actor_id = str(payload.get("actor_id", "unknown"))
+        self.calls.append((url, actor_id, timeout_seconds))
+        return self._wrapped.post_json(url, payload, timeout_seconds)
 
     def call_count_for(self, actor_id: str) -> int:
         return sum(1 for _, seen_actor, _ in self.calls if seen_actor == actor_id)
@@ -345,7 +364,7 @@ class _FakeSyntheticMemoryAdapter:
 
 def _adapters(
     *,
-    transport: _MockedLocalhostTransport,
+    transport: _RecordingTransport,
     artifact_adapter: AiSandboxLiveArtifactAdapter,
 ) -> AiSandboxOneRoundLiveShadowLoopAdapters:
     return AiSandboxOneRoundLiveShadowLoopAdapters(
@@ -361,6 +380,11 @@ def _adapters(
 def _request_from_args(args: argparse.Namespace) -> AiSandboxOneRoundLiveShadowLoopRequest:
     transport_mode = _transport_mode(args)
     real_transport = transport_mode == "real"
+    mocked_http_transport = not real_transport
+    actual_http_transport = real_transport
+    scene_label = _REAL_FLAG_SCENE_LABEL if real_transport else _MOCK_SCENE_LABEL
+    if args.test_http_server:
+        scene_label = f"{scene_label} / test HTTP server / test_http_server=true"
     return AiSandboxOneRoundLiveShadowLoopRequest.build(
         db_url=str(args.db_url),
         session_id=str(args.session_id),
@@ -381,14 +405,16 @@ def _request_from_args(args: argparse.Namespace) -> AiSandboxOneRoundLiveShadowL
         scenario_title=(
             _REAL_FLAG_SCENARIO_TITLE if real_transport else _MOCK_SCENARIO_TITLE
         ),
-        scene_label=_REAL_FLAG_SCENE_LABEL if real_transport else _MOCK_SCENE_LABEL,
+        scene_label=scene_label,
         metadata={
             "copied_db": "true",
             "real_localhost_dry_run": "true",
             "mock_transport": str(not real_transport).lower(),
             "real_transport": str(real_transport).lower(),
-            "mocked_http_transport": "true",
-            "real_network_call": "false",
+            "mocked_http_transport": str(mocked_http_transport).lower(),
+            "actual_http_transport": str(actual_http_transport).lower(),
+            "test_http_server": str(args.test_http_server).lower(),
+            "real_network_call": "false" if mocked_http_transport else "not_asserted",
             "fake_visible_summary": "true",
             "provider_body_persisted": "false",
             "raw_body_never_persisted": "true",
@@ -400,10 +426,13 @@ def _summary_payload(
     *,
     result: AiSandboxOneRoundLiveShadowLoopResult,
     artifact_result: AiSandboxLiveArtifactWriteResult,
-    transport: _MockedLocalhostTransport,
+    transport: _RecordingTransport,
     transport_mode: str,
+    test_http_server: bool,
 ) -> JsonObject:
     real_transport = transport_mode == "real"
+    mocked_http_transport = not real_transport
+    actual_http_transport = real_transport
     calls_by_actor = {
         actor_id: transport.call_count_for(actor_id)
         for actor_id in sorted({actor_id for _, actor_id, _ in transport.calls})
@@ -414,8 +443,10 @@ def _summary_payload(
         "real_localhost_dry_run=true",
         f"mock_transport={str(not real_transport).lower()}",
         f"real_transport={str(real_transport).lower()}",
-        "mocked_http_transport=true",
-        "real_network_call=false",
+        f"mocked_http_transport={str(mocked_http_transport).lower()}",
+        f"actual_http_transport={str(actual_http_transport).lower()}",
+        f"test_http_server={str(test_http_server).lower()}",
+        *(("real_network_call=false",) if mocked_http_transport else ()),
         "fake_visible_summary=true",
         "not_authoritative=true",
         "canonical_state_mutated=false",
@@ -435,8 +466,10 @@ def _summary_payload(
         "real_localhost_dry_run": True,
         "mock_transport": not real_transport,
         "real_transport": real_transport,
-        "mocked_http_transport": True,
-        "real_network_call": False,
+        "mocked_http_transport": mocked_http_transport,
+        "actual_http_transport": actual_http_transport,
+        "test_http_server": test_http_server,
+        "real_network_call": False if mocked_http_transport else None,
         "fake_visible_summary": True,
         "real_localhost_provider_touched": False,
         "production_db_touched": False,
@@ -460,6 +493,16 @@ def _summary_payload(
         "warnings": list(artifact_result.warnings),
         "safe_summary": list(safe_lines),
     }
+
+
+def _build_transport(
+    args: argparse.Namespace,
+    *,
+    transport_mode: str,
+) -> _RecordingTransport:
+    if transport_mode == "mock":
+        return _RecordingTransport(_MockedLocalhostTransport(transport_mode=transport_mode))
+    return _RecordingTransport(AiSandboxActualHttpTransport())
 
 
 def _write_precheck_failure_artifact(

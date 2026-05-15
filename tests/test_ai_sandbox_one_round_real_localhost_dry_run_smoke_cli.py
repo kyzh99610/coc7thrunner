@@ -1,9 +1,18 @@
 from __future__ import annotations
 
 import json
+import socket
 import sqlite3
+import threading
+import urllib.request
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from coc_runner.cli import ai_sandbox_one_round_real_localhost_dry_run_smoke
 from coc_runner.cli.ai_sandbox_one_round_real_localhost_dry_run_smoke import (
@@ -117,28 +126,35 @@ def test_html_artifact_contains_live_shadow_loop_preview_heading(tmp_path: Path)
     assert "AI Sandbox Live Shadow Loop Preview" in html
 
 
-def test_real_transport_mode_with_all_acks_uses_mocked_http_transport(tmp_path: Path) -> None:
-    code, stdout, stderr, output_dir = _run(tmp_path, **_real_transport_overrides())
+def test_real_transport_mode_uses_actual_http_transport_with_fake_server(tmp_path: Path) -> None:
+    with _fake_cli_server() as server:
+        code, stdout, stderr, output_dir = _run(
+            tmp_path,
+            **_real_transport_overrides(base_url=server.url),
+        )
     payload = json.loads(stdout)
     artifacts = _artifact_text(output_dir)
 
     assert code == 0, stderr
     assert payload["real_transport"] is True
     assert payload["mock_transport"] is False
-    assert payload["mocked_http_transport"] is True
-    assert payload["real_network_call"] is False
+    assert payload["mocked_http_transport"] is False
+    assert payload["actual_http_transport"] is True
+    assert payload["test_http_server"] is True
+    assert payload["real_network_call"] is None
     assert payload["real_localhost_provider_touched"] is False
     assert payload["transport_call_count"] == 2
     assert payload["transport_calls_by_actor"] == {
         "investigator-1": 1,
         "keeper": 1,
     }
+    assert server.call_count == 2
     assert "real_transport=true" in stdout
-    assert "mocked_http_transport=true" in stdout
-    assert "real_network_call=false" in stdout
+    assert "actual_http_transport=true" in stdout
+    assert "test_http_server=true" in stdout
     assert "real_transport=true" in artifacts
-    assert "mocked_http_transport=true" in artifacts
-    assert "real_network_call=false" in artifacts
+    assert "actual_http_transport=true" in artifacts
+    assert "test_http_server=true" in artifacts
     assert "no process manager" in artifacts
     assert "no retry" in artifacts
     assert "raw body never persisted" in artifacts
@@ -433,16 +449,105 @@ def test_cli_uses_mocked_transport_only_and_no_retry(tmp_path: Path) -> None:
     }
 
 
-def test_real_transport_mode_makes_no_real_network_call(tmp_path: Path) -> None:
-    code, stdout, _, _ = _run(tmp_path, **_real_transport_overrides())
+def test_real_transport_mode_uses_test_http_server_and_no_provider(tmp_path: Path) -> None:
+    with _fake_cli_server() as server:
+        code, stdout, _, _ = _run(
+            tmp_path,
+            **_real_transport_overrides(base_url=server.url),
+        )
     payload = json.loads(stdout)
 
     assert code == 0
     assert payload["real_transport"] is True
-    assert payload["mocked_http_transport"] is True
-    assert payload["real_network_call"] is False
+    assert payload["mocked_http_transport"] is False
+    assert payload["actual_http_transport"] is True
+    assert payload["test_http_server"] is True
     assert payload["real_localhost_provider_touched"] is False
     assert payload["transport_call_count"] == 2
+    assert server.call_count == 2
+
+
+def test_real_transport_provider_error_writes_safe_artifact_and_no_retry(tmp_path: Path) -> None:
+    with _fake_cli_server(status=500, body=b"raw_provider_envelope private_notes") as server:
+        code, stdout, stderr, output_dir = _run(
+            tmp_path,
+            **_real_transport_overrides(base_url=server.url),
+        )
+    text = (stdout + stderr + _artifact_text(output_dir)).casefold()
+    payload = json.loads(stdout)
+
+    assert code == 2
+    assert payload["stop_reason"] == "provider_error"
+    assert payload["transport_call_count"] == 1
+    assert server.call_count == 1
+    assert (output_dir / "live-shadow-loop-run-summary.md").exists()
+    for marker in RAW_MARKERS:
+        assert marker not in text
+
+
+def test_real_transport_invalid_json_fails_closed_and_writes_safe_artifact(tmp_path: Path) -> None:
+    with _fake_cli_server(status=200, body=b"not json raw_model_output") as server:
+        code, stdout, stderr, output_dir = _run(
+            tmp_path,
+            **_real_transport_overrides(base_url=server.url),
+        )
+    text = (stdout + stderr + _artifact_text(output_dir)).casefold()
+    payload = json.loads(stdout)
+
+    assert code == 2
+    assert payload["stop_reason"] in {"validation_rejected", "provider_error"}
+    assert payload["transport_call_count"] == 1
+    assert server.call_count == 1
+    assert (output_dir / "live-shadow-loop-run-summary.md").exists()
+    for marker in RAW_MARKERS:
+        assert marker not in text
+
+
+def test_real_transport_timeout_fails_closed_and_writes_safe_artifact(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_urlopen(request: object, timeout: object) -> object:
+        raise socket.timeout("timeout raw_provider_envelope")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    code, stdout, stderr, output_dir = _run(
+        tmp_path,
+        **_real_transport_overrides(
+            base_url="http://127.0.0.1:11500/generate",
+        ),
+    )
+    text = (stdout + stderr + _artifact_text(output_dir)).casefold()
+    payload = json.loads(stdout)
+
+    assert code == 2
+    assert payload["stop_reason"] == "timeout"
+    assert payload["transport_call_count"] == 1
+    assert (output_dir / "live-shadow-loop-run-summary.md").exists()
+    for marker in RAW_MARKERS:
+        assert marker not in text
+
+
+def test_real_transport_unsafe_marker_fails_closed_without_raw_body(tmp_path: Path) -> None:
+    with _fake_cli_server(
+        status=200,
+        body=_json_bytes({"proposal": {"summary": "raw_model_output"}}),
+    ) as server:
+        code, stdout, stderr, output_dir = _run(
+            tmp_path,
+            **_real_transport_overrides(base_url=server.url),
+        )
+    text = (stdout + stderr + _artifact_text(output_dir)).casefold()
+    payload = json.loads(stdout)
+
+    assert code == 2
+    assert payload["stop_reason"] == "safety_stop"
+    assert payload["transport_call_count"] == 1
+    assert server.call_count == 1
+    assert (output_dir / "live-shadow-loop-run-summary.md").exists()
+    for marker in RAW_MARKERS:
+        assert marker not in text
 
 
 def test_cli_has_no_forbidden_state_or_table_imports() -> None:
@@ -479,6 +584,7 @@ def _real_transport_overrides(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
         "mock_transport": False,
         "real_transport": True,
+        "test_http_server": True,
         "localhost_endpoint_ack": True,
         "shim_model_already_running_ack": True,
         "operator_verified_endpoint_ack": True,
@@ -539,6 +645,7 @@ def _args(
         "shim_model_already_running_ack": False,
         "operator_verified_endpoint_ack": False,
         "raw_body_never_persisted_ack": False,
+        "test_http_server": False,
         "max_rounds": "1",
         "extra_args": (),
     }
@@ -572,6 +679,7 @@ def _args(
         ("--shim-model-already-running-ack", "shim_model_already_running_ack"),
         ("--operator-verified-endpoint-ack", "operator_verified_endpoint_ack"),
         ("--raw-body-never-persisted-ack", "raw_body_never_persisted_ack"),
+        ("--test-http-server", "test_http_server"),
     ):
         if payload.get(key):
             args.append(flag)
@@ -631,3 +739,108 @@ def _strip_allowed_boundary_phrases(text: str) -> str:
 
 def _source_text() -> str:
     return Path(ai_sandbox_one_round_real_localhost_dry_run_smoke.__file__).read_text(encoding="utf-8")
+
+
+@contextmanager
+def _fake_cli_server(
+    *,
+    status: int = 200,
+    body: bytes | None = None,
+    body_factory: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None,
+) -> Iterator[_ServerState]:
+    state = _ServerState()
+    response_factory = body_factory or _realish_cli_response
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw_request = self.rfile.read(length).decode("utf-8")
+            request_payload = json.loads(raw_request)
+            state.requests.append(request_payload)
+            response_body = (
+                body
+                if body is not None
+                else _json_bytes(response_factory(request_payload))
+            )
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(response_body)))
+            self.end_headers()
+            self.wfile.write(response_body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    state.url = f"http://127.0.0.1:{server.server_port}/generate"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield state
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+class _ServerState:
+    def __init__(self) -> None:
+        self.url = ""
+        self.requests: list[Mapping[str, Any]] = []
+
+    @property
+    def call_count(self) -> int:
+        return len(self.requests)
+
+
+def _realish_cli_response(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    actor_id = str(payload.get("actor_id", "unknown"))
+    role = str(payload.get("role", "player"))
+    visible_summary = payload.get("visible_summary")
+    visible_summary_payload = (
+        visible_summary if isinstance(visible_summary, Mapping) else {}
+    )
+    proposal_kind = "keeper_prompt" if role == "keeper" else "player_intent"
+    return {
+        "result_status": "dry_run_valid",
+        "actor_id": actor_id,
+        "role": role,
+        "proposal": {
+            "kind": proposal_kind,
+            "summary": (
+                f"{actor_id} actual HTTP transport test HTTP server proposal "
+                "for copied DB smoke; raw body never persisted; not authoritative; "
+                "no DB write; no model call; no auto approve; no table-loop; "
+                "requires human review."
+            ),
+            "rationale": "Controlled fake HTTP server only; waits for human review.",
+            "actions": [
+                {
+                    "label": "Describe visible room details",
+                    "intent": "observe",
+                    "target": "public scene",
+                }
+            ],
+            "fingerprint": f"phase17d-proposal-{actor_id}",
+        },
+        "validation": {"is_valid": True, "warnings": []},
+        "trace": {
+            "result_status": "dry_run_valid",
+            "state_version_before": BASE_STATE_VERSION,
+            "state_version_after": BASE_STATE_VERSION,
+            "canonical_state_mutated": False,
+            "context_fingerprint": str(
+                visible_summary_payload.get("context_fingerprint") or ""
+            ),
+            "visible_summary_fingerprint": str(
+                visible_summary_payload.get("summary_fingerprint") or ""
+            ),
+            "proposal_fingerprint": f"phase17d-proposal-{actor_id}",
+        },
+        "provider_error": None,
+        "canonical_state_mutated": False,
+    }
+
+
+def _json_bytes(payload: Mapping[str, Any]) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
