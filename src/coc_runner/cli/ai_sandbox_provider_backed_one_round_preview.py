@@ -14,6 +14,10 @@ from coc_runner.application.ai_sandbox_full_auto_run_contract import (
     AiSandboxFullAutoRunRequest,
     AiSandboxFullAutoSafetyPolicy,
 )
+from coc_runner.application.ai_sandbox_actual_http_transport import (
+    AiSandboxActualHttpTransport,
+    is_localhost_url,
+)
 from coc_runner.application.ai_sandbox_generated_party_contract import (
     AiSandboxGeneratedInvestigatorProfileRef,
     AiSandboxGeneratedKpProfileRef,
@@ -39,6 +43,14 @@ from coc_runner.application.ai_sandbox_provider_backed_one_round_service import 
     AiSandboxProviderBackedOneRoundInput,
     AiSandboxProviderBackedOneRoundResult,
     AiSandboxProviderBackedOneRoundService,
+)
+from coc_runner.application.ai_sandbox_provider_turn_http_adapter import (
+    AiSandboxProviderTurnHttpAdapter,
+    AiSandboxProviderTurnHttpAdapterConfig,
+)
+from coc_runner.application.ai_sandbox_live_dry_run_client_adapter import (
+    MAX_DRY_RUN_TIMEOUT_SECONDS,
+    MIN_DRY_RUN_TIMEOUT_SECONDS,
 )
 from coc_runner.application.ai_sandbox_runner_contract import AiSandboxActorRole
 from coc_runner.application.ai_sandbox_synthetic_state_contract import (
@@ -99,6 +111,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--sample", required=True)
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--base-url")
+    parser.add_argument("--timeout-seconds", type=int)
     parser.add_argument(
         "--scripted-stop",
         choices=(
@@ -113,11 +127,16 @@ def build_parser() -> argparse.ArgumentParser:
         default="none",
     )
     parser.add_argument("--mock-provider", action="store_true")
+    parser.add_argument("--real-provider", action="store_true")
+    parser.add_argument("--test-http-server", action="store_true")
     parser.add_argument("--one-round-only", action="store_true")
     parser.add_argument("--sandbox-only-ack", action="store_true")
     parser.add_argument("--non-authoritative-ack", action="store_true")
     parser.add_argument("--provider-backed-shape-ack", action="store_true")
     parser.add_argument("--raw-body-never-persisted-ack", action="store_true")
+    parser.add_argument("--localhost-endpoint-ack", action="store_true")
+    parser.add_argument("--shim-model-already-running-ack", action="store_true")
+    parser.add_argument("--operator-verified-endpoint-ack", action="store_true")
     parser.add_argument("--no-real-provider", action="store_true")
     parser.add_argument("--no-db-write", action="store_true")
     parser.add_argument("--no-process-manager", action="store_true")
@@ -148,17 +167,18 @@ def run_ai_sandbox_provider_backed_one_round_preview(
     scenario = _build_sample_scenario()
     party = _build_sample_party()
     run_plan = _build_run_plan(scenario=scenario, party=party, output_dir=str(output_dir))
-    mocked_port = MockedProviderTurnPort(scripted_stop=args.scripted_stop)
+    provider_mode = "real" if args.real_provider else "mock"
+    provider_turn_port = _provider_turn_port(args)
     result = AiSandboxProviderBackedOneRoundService().run(
         AiSandboxProviderBackedOneRoundInput.build(
             run_plan=run_plan,
             scenario_artifact=scenario,
             party_artifact=party,
-            provider_turn_port=mocked_port,
+            provider_turn_port=provider_turn_port,
             metadata={
                 "cli": "provider_backed_one_round_preview",
                 "provider_backed_shape": "true",
-                "mocked_provider": "true",
+                "provider_mode": provider_mode,
             },
         )
     )
@@ -169,6 +189,8 @@ def run_ai_sandbox_provider_backed_one_round_preview(
         scenario=scenario,
         party=party,
         scripted_stop=args.scripted_stop,
+        provider_mode=provider_mode,
+        test_http_server=args.test_http_server,
     )
     markdown = _markdown_preview(payload)
     summary = _summary_markdown(payload, files)
@@ -198,8 +220,12 @@ def run_ai_sandbox_provider_backed_one_round_preview(
             "ok": True,
             "sample": args.sample,
             "provider_backed_shape": True,
-            "mocked_provider": True,
-            "real_provider_called": False,
+            "mocked_provider": provider_mode == "mock",
+            "real_provider_mode": provider_mode == "real",
+            "actual_http_transport": provider_mode == "real",
+            "test_http_server": bool(args.test_http_server),
+            "real_provider_called": provider_mode == "real"
+            and result.provider_called_count > 0,
             "one_round_only": True,
             "provider_called_count": result.provider_called_count,
             "stop_reason": result.stop_reason.value,
@@ -216,8 +242,19 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _validate_args(args: argparse.Namespace) -> JsonObject | None:
     if args.sample != _SAMPLE_NAME:
         return _error("unknown_sample", f"Unknown sample: {args.sample}", "sample")
+    if args.mock_provider and args.real_provider:
+        return _error(
+            "provider_mode_conflict",
+            "Exactly one of --mock-provider / --real-provider is required.",
+            "provider_mode",
+        )
+    if not args.mock_provider and not args.real_provider:
+        return _error(
+            "provider_mode_required",
+            "Exactly one of --mock-provider / --real-provider is required.",
+            "provider_mode",
+        )
     required_flags = (
-        ("mock_provider", "mock_provider_required", "--mock-provider is required."),
         ("one_round_only", "one_round_only_required", "--one-round-only is required."),
         ("sandbox_only_ack", "sandbox_only_ack_required", "--sandbox-only-ack is required."),
         (
@@ -235,7 +272,6 @@ def _validate_args(args: argparse.Namespace) -> JsonObject | None:
             "raw_body_never_persisted_ack_required",
             "--raw-body-never-persisted-ack is required.",
         ),
-        ("no_real_provider", "no_real_provider_required", "--no-real-provider is required."),
         ("no_db_write", "no_db_write_required", "--no-db-write is required."),
         (
             "no_process_manager",
@@ -254,11 +290,70 @@ def _validate_args(args: argparse.Namespace) -> JsonObject | None:
     for attr, code, message in required_flags:
         if not getattr(args, attr):
             return _error(code, message, attr)
+    if args.mock_provider and not args.no_real_provider:
+        return _error("no_real_provider_required", "--no-real-provider is required.", "no_real_provider")
+    if args.real_provider and args.no_real_provider:
+        return _error(
+            "conflicting_no_real_provider",
+            "--real-provider cannot be combined with --no-real-provider.",
+            "no_real_provider",
+        )
+    if args.real_provider:
+        real_provider_error = _validate_real_provider_args(args)
+        if real_provider_error is not None:
+            return real_provider_error
     if _unsafe_output_dir(str(args.output_dir)):
         return _error("unsafe_output_dir", "output-dir cannot include parent traversal.", "output_dir")
-    text_error = _safety_scan((args.sample, str(args.output_dir)))
+    text_error = _safety_scan((args.sample, str(args.output_dir), str(args.base_url or "")))
     if text_error is not None:
         return _error("unsafe_argument_text", "Unsafe argument text rejected.", "argv")
+    return None
+
+
+def _validate_real_provider_args(args: argparse.Namespace) -> JsonObject | None:
+    required_flags = (
+        (
+            "localhost_endpoint_ack",
+            "localhost_endpoint_ack_required",
+            "--localhost-endpoint-ack is required.",
+        ),
+        (
+            "shim_model_already_running_ack",
+            "shim_model_already_running_ack_required",
+            "--shim-model-already-running-ack is required.",
+        ),
+        (
+            "operator_verified_endpoint_ack",
+            "operator_verified_endpoint_ack_required",
+            "--operator-verified-endpoint-ack is required.",
+        ),
+    )
+    for attr, code, message in required_flags:
+        if not getattr(args, attr):
+            return _error(code, message, attr)
+    if not args.base_url:
+        return _error("base_url_required", "--base-url is required.", "base_url")
+    if not is_localhost_url(str(args.base_url)):
+        return _error(
+            "non_localhost_base_url",
+            "--base-url must be an HTTP(S) localhost URL.",
+            "base_url",
+        )
+    if args.timeout_seconds is None:
+        return _error(
+            "timeout_seconds_required",
+            "--timeout-seconds is required.",
+            "timeout_seconds",
+        )
+    if (
+        args.timeout_seconds < MIN_DRY_RUN_TIMEOUT_SECONDS
+        or args.timeout_seconds > MAX_DRY_RUN_TIMEOUT_SECONDS
+    ):
+        return _error(
+            "invalid_timeout_seconds",
+            "--timeout-seconds must be between 1 and 120.",
+            "timeout_seconds",
+        )
     return None
 
 
@@ -476,7 +571,10 @@ def _artifact_payload(
     scenario: AiSandboxGeneratedScenarioArtifact,
     party: AiSandboxGeneratedPartyArtifact,
     scripted_stop: str,
+    provider_mode: str,
+    test_http_server: bool,
 ) -> JsonObject:
+    real_provider_mode = provider_mode == "real"
     return {
         "ok": True,
         "run_id": result.run_id,
@@ -495,8 +593,13 @@ def _artifact_payload(
         "observer_report_fingerprint": result.observer_report.public_summary_fingerprint,
         "run_history_snapshot_id": result.run_history_snapshot.snapshot_id,
         "provider_backed_shape": True,
-        "mocked_provider": True,
-        "real_provider_called": False,
+        "provider_mode": provider_mode,
+        "mocked_provider": not real_provider_mode,
+        "real_provider_mode": real_provider_mode,
+        "actual_http_transport": real_provider_mode,
+        "test_http_server": bool(test_http_server),
+        "controlled_test_transport": bool(test_http_server),
+        "real_provider_called": real_provider_mode and result.provider_called_count > 0,
         "one_round_only": True,
         "not_authoritative": True,
         "canonical_state_mutated": False,
@@ -510,7 +613,7 @@ def _artifact_payload(
         "raw_provider_body_persisted": False,
         "artifact_only": True,
         "synthetic_sandbox_state": True,
-        "no_real_provider": True,
+        "no_real_provider": not real_provider_mode,
         "no_model_call": True,
         "no_db_write": True,
         "no_process_manager": True,
@@ -525,12 +628,13 @@ def _artifact_payload(
 
 def _markdown_preview(payload: Mapping[str, Any]) -> str:
     actor_order = ", ".join(str(actor_id) for actor_id in payload["actor_call_order"])
+    provider_mode_lines = _provider_mode_lines(payload)
     return "\n".join(
         (
             f"# {_MARKDOWN_TITLE}",
             "",
-            "mocked provider outputs",
             "provider-backed shape",
+            *provider_mode_lines,
             "fake scenario / fake party",
             "1 AI KP + 2 AI PL",
             "one round",
@@ -553,7 +657,7 @@ def _markdown_preview(payload: Mapping[str, Any]) -> str:
             "Boundary: requires human review for handoff.",
             "Boundary: raw provider body never persisted.",
             "Boundary: no DB write.",
-            "Boundary: no real provider.",
+            _provider_call_boundary(payload),
             "Boundary: no model call.",
             "Boundary: no process manager.",
             "Boundary: no retry.",
@@ -565,12 +669,18 @@ def _markdown_preview(payload: Mapping[str, Any]) -> str:
 
 
 def _summary_markdown(payload: Mapping[str, Any], files: Mapping[str, Path]) -> str:
+    provider_mode = (
+        "real-provider flag path via actual HTTP transport"
+        if payload.get("real_provider_mode")
+        else "mocked provider outputs; no real provider"
+    )
     return "\n".join(
         (
             "# Provider-backed one-round run summary",
             "",
             "Command boundary: dev-only provider-backed-shaped one-round sandbox preview.",
-            "Provider: mocked provider outputs; no real provider.",
+            f"Provider: {provider_mode}.",
+            f"Test HTTP server: {str(bool(payload.get('test_http_server'))).lower()}.",
             "DB: no DB write.",
             "Process manager: no process manager.",
             "Retry: no retry.",
@@ -611,6 +721,36 @@ def _artifact_paths(output_dir: Path) -> Mapping[str, Path]:
         "preview": output_dir / "provider-one-round-preview.md",
         "summary": output_dir / "provider-one-round-run-summary.md",
     }
+
+
+def _provider_turn_port(args: argparse.Namespace) -> object:
+    if args.real_provider:
+        return AiSandboxProviderTurnHttpAdapter(
+            AiSandboxProviderTurnHttpAdapterConfig(
+                base_url=str(args.base_url),
+                timeout_seconds=int(args.timeout_seconds),
+            ),
+            transport=AiSandboxActualHttpTransport(),
+        )
+    return MockedProviderTurnPort(scripted_stop=args.scripted_stop)
+
+
+def _provider_mode_lines(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    if payload.get("real_provider_mode"):
+        lines = [
+            "real-provider flag path",
+            "actual HTTP transport",
+        ]
+        if payload.get("test_http_server"):
+            lines.append("fake HTTP server")
+        return tuple(lines)
+    return ("mocked provider outputs", "no real provider")
+
+
+def _provider_call_boundary(payload: Mapping[str, Any]) -> str:
+    if payload.get("real_provider_mode"):
+        return "Boundary: fake HTTP server / actual transport only."
+    return "Boundary: no real provider."
 
 
 def _status_for_scripted_stop(scripted_stop: str, actor_id: str) -> str:
