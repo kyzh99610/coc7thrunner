@@ -152,6 +152,52 @@ def test_html_contains_required_boundary_text(
     assert required_text in _html(output_path)
 
 
+@pytest.mark.parametrize(
+    "required_text",
+    (
+        "real-provider mode",
+        "actual HTTP transport",
+        "test HTTP server",
+        "not real provider success",
+        "raw_provider_body_persisted=false",
+        "production provider called=false",
+    ),
+)
+def test_html_contains_real_mode_fake_server_boundary_text(
+    tmp_path: Path,
+    required_text: str,
+) -> None:
+    payload = _safe_payload(
+        mocked_provider=False,
+        real_provider_mode=True,
+        actual_http_transport=True,
+        test_http_server=True,
+        controlled_test_transport=True,
+        real_provider_called=True,
+        no_real_provider=False,
+    )
+
+    _, output_path, stdout, _ = _run(
+        tmp_path,
+        payload,
+        markdown_text=(
+            "Provider-backed one-round sandbox preview\n"
+            "real-provider mode\n"
+            "actual HTTP transport\n"
+            "test HTTP server\n"
+            "not real provider success"
+        ),
+        summary_text=(
+            "Provider-backed one-round run summary\n"
+            "production_provider_called=false\n"
+            "raw_provider_body_persisted=false"
+        ),
+    )
+
+    assert required_text in _html(output_path)
+    assert json.loads(stdout)["real_provider_called"] is True
+
+
 def test_html_escapes_script_in_dynamic_json(tmp_path: Path) -> None:
     _, output_path, _, _ = _run(
         tmp_path,

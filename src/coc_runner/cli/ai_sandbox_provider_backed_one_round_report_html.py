@@ -182,7 +182,7 @@ def run_ai_sandbox_provider_backed_one_round_report_html(
             "not_authoritative": True,
             "canonical_state_mutated": False,
             "requires_human_review_for_handoff": True,
-            "real_provider_called": False,
+            "real_provider_called": bool(run_artifact.get("real_provider_called")),
         },
     )
     return 0
@@ -204,6 +204,39 @@ def render_provider_backed_one_round_report_html(
         for index, actor_id in enumerate(actor_order)
     )
     stop_reason = _safe_text(run_artifact.get("stop_reason"))
+    real_provider_mode = bool(run_artifact.get("real_provider_mode"))
+    actual_http_transport = bool(run_artifact.get("actual_http_transport"))
+    test_http_server = bool(run_artifact.get("test_http_server"))
+    provider_eyebrow = (
+        "real-provider mode · actual HTTP transport · test HTTP server · not authoritative"
+        if real_provider_mode
+        else "mocked provider outputs · provider-backed shape · not authoritative"
+    )
+    provider_status = (
+        "Provider-backed one-round sandbox preview using fake scenario / fake party, "
+        "1 AI KP + 2 AI PL, one round, actual HTTP transport, and a controlled "
+        "test HTTP server. This is not real provider success; "
+        "canonical_state_mutated=false and requires human review for handoff."
+        if real_provider_mode
+        else (
+            "Provider-backed one-round sandbox preview using fake scenario / fake party, "
+            "1 AI KP + 2 AI PL, one round, and synthetic sandbox state only. "
+            "canonical_state_mutated=false and requires human review for handoff."
+        )
+    )
+    provider_boundary_cards = (
+        (
+            _boundary_card("real-provider mode", "Flag path enabled for controlled test evidence"),
+            _boundary_card("actual HTTP transport", "Transport path targets localhost only"),
+            _boundary_card("test HTTP server", "Controlled fake server, not external provider"),
+            _boundary_card("not real provider success", "This report proves fake-server wiring only"),
+            _boundary_card("production provider called=false", "No production provider endpoint touched"),
+        )
+        if real_provider_mode
+        else (
+            _boundary_card("no real provider", "Mocked provider outputs only"),
+        )
+    )
     markdown_block = (
         '<section class="panel source-block">'
         "<h2>Escaped Markdown Preview</h2>"
@@ -233,15 +266,9 @@ def render_provider_backed_one_round_report_html(
         "<body>",
         '<main class="shell">',
         '<section class="hero">',
-        '<p class="eyebrow">mocked provider outputs · provider-backed shape · not authoritative</p>',
+        f'<p class="eyebrow">{_e(provider_eyebrow)}</p>',
         "<h1>AI Sandbox Provider-Backed One-Round Preview</h1>",
-        (
-            '<p class="status">'
-            "Provider-backed one-round sandbox preview using fake scenario / fake party, "
-            "1 AI KP + 2 AI PL, one round, and synthetic sandbox state only. "
-            "canonical_state_mutated=false and requires human review for handoff."
-            "</p>"
-        ),
+        f'<p class="status">{_e(provider_status)}</p>',
         "</section>",
         '<section class="boundary-grid" aria-label="Safety boundaries">',
         _boundary_card("fake scenario / fake party", "Built-in sample artifacts only"),
@@ -250,8 +277,9 @@ def render_provider_backed_one_round_report_html(
         _boundary_card("canonical_state_mutated=false", "No authoritative mutation"),
         _boundary_card("requires human review", "Review-gated handoff boundary"),
         _boundary_card("raw provider body never persisted", "Only safe fingerprints and metrics"),
+        _boundary_card("raw_provider_body_persisted=false", "Artifact body stores no raw provider data"),
         _boundary_card("no DB write", "No production or copied DB write"),
-        _boundary_card("no real provider", "Mocked provider outputs only"),
+        *provider_boundary_cards,
         _boundary_card("no process manager", "No shim/model startup"),
         _boundary_card("no retry", "No retry loop"),
         _boundary_card("no auto approve", "No approval automation"),
@@ -268,6 +296,11 @@ def render_provider_backed_one_round_report_html(
         _summary_item("stop reason", stop_reason),
         _summary_item("provider-backed shape", run_artifact.get("provider_backed_shape")),
         _summary_item("mocked provider outputs", run_artifact.get("mocked_provider")),
+        _summary_item("real-provider mode", real_provider_mode),
+        _summary_item("actual HTTP transport", actual_http_transport),
+        _summary_item("test HTTP server", test_http_server),
+        _summary_item("raw_provider_body_persisted=false", run_artifact.get("raw_provider_body_persisted")),
+        _summary_item("production provider called=false", False),
         "</div>",
         "</section>",
         '<section class="panel actors">',
@@ -325,6 +358,17 @@ def _read_json_object(path: Path) -> JsonObject:
 
 
 def _generation_report(run_artifact: Mapping[str, Any], output_path: Path) -> str:
+    real_provider_mode = bool(run_artifact.get("real_provider_mode"))
+    provider_call = (
+        "real-provider mode via actual HTTP transport and test HTTP server"
+        if real_provider_mode
+        else "mocked only"
+    )
+    real_provider_call = (
+        "fake HTTP server only; not real provider success"
+        if real_provider_mode
+        else "no"
+    )
     return "\n".join(
         (
             "# Provider-Backed One-Round HTML Report Generation",
@@ -334,8 +378,10 @@ def _generation_report(run_artifact: Mapping[str, Any], output_path: Path) -> st
             f"- stop_reason: `{_safe_text(run_artifact.get('stop_reason'))}`",
             f"- provider_called_count: `{_safe_text(run_artifact.get('provider_called_count'))}`",
             "- safety_scan: passed",
-            "- provider_call: mocked only",
-            "- real_provider_call: no",
+            f"- provider_call: {provider_call}",
+            f"- real_provider_call: {real_provider_call}",
+            "- production_provider_called=false",
+            "- raw_provider_body_persisted=false",
             "- model_call: no",
             "- db_write: no",
             "- process_manager: no",
