@@ -66,7 +66,7 @@ def render_ai_sandbox_internal_shell_html(
 def _render_header(props: AiSandboxInternalShellLandingProps) -> str:
     return f"""
       <section class="hero">
-        <p class="eyebrow">Internal shell route scaffold</p>
+        <p class="eyebrow">Internal shell route scaffold · Internal shell mock-compatible surface</p>
         <h1>{escape(props.header_title)}</h1>
         <div class="badges">{_render_badges(props.header_badges)}</div>
         <p class="summary">{escape(" · ".join(props.boundary_copy))}</p>

@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+import re
+import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from coc_runner.config import Settings
+from coc_runner.main import create_app
+from scripts.visual_smoke_internal_shell_static_mock import (
+    FORBIDDEN_MARKERS,
+    MISLEADING_PHRASES,
+    REQUIRED_TEXT_CHECKS,
+)
+
+
+ROUTE_PATH = "/app/internal/ai-sandbox"
+ROUTE_SOURCE = Path("src/coc_runner/api/routes/ai_sandbox_internal_shell.py")
+
+
+def test_route_disabled_by_default_returns_404(client: TestClient) -> None:
+    response = client.get(ROUTE_PATH)
+
+    assert response.status_code == 404
+
+
+def test_route_enabled_returns_html() -> None:
+    with _client(enable_shell=True) as client:
+        response = client.get(ROUTE_PATH)
+
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        "AI Sandbox",
+        "Sandbox only",
+        "Artifacts only",
+        "Not authoritative",
+        "No canonical mutation",
+        "No DB write",
+        "No provider required",
+        "No review enqueue",
+        "No behavior memory update",
+        "Requires human review",
+        "Available Sandbox Modes",
+        "Artifact Browser",
+        "Run Launcher Placeholder",
+        "Run History / Replay Placeholder",
+        "Observer Report Viewer Placeholder",
+        "Review Handoff Viewer Placeholder",
+        "Diagnostics / Safety Scan Panel",
+        "Disabled until explicit preflight",
+        "not DraftAction",
+        "not ReviewedAction",
+    ),
+)
+def test_enabled_route_html_contains_required_text(text: str) -> None:
+    assert text in _enabled_html()
+
+
+def test_route_source_checks_match_static_mock_required_texts() -> None:
+    html = _enabled_html()
+    missing = [
+        label
+        for label, variants in REQUIRED_TEXT_CHECKS.items()
+        if not any(variant in html for variant in variants)
+    ]
+
+    assert missing == []
+
+
+@pytest.mark.parametrize("marker", FORBIDDEN_MARKERS)
+def test_enabled_route_html_excludes_forbidden_markers(marker: str) -> None:
+    assert marker not in _enabled_html()
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    (
+        *MISLEADING_PHRASES,
+        "canonical state updated",
+    ),
+)
+def test_enabled_route_html_excludes_misleading_wording(phrase: str) -> None:
+    assert phrase not in _enabled_html()
+
+
+def test_route_output_has_no_script_tag() -> None:
+    assert "<script" not in _enabled_html().casefold()
+
+
+def test_route_output_has_no_img_tag() -> None:
+    assert "<img" not in _enabled_html().casefold()
+
+
+def test_route_output_has_no_remote_asset_reference() -> None:
+    html = _enabled_html().casefold()
+
+    assert "http://" not in html
+    assert "https://" not in html
+    assert "src=" not in html
+    assert "href=" not in html
+
+
+def test_route_source_import_scan_has_no_runtime_coupling() -> None:
+    import_lines = "\n".join(
+        line
+        for line in _route_source().splitlines()
+        if line.startswith(("import ", "from "))
+    ).casefold()
+    import_tokens = set(re.split(r"[^a-z0-9_]+", import_lines))
+
+    for forbidden in (
+        "sessionservice",
+        "session_service",
+        "repository",
+        "repositories",
+        "local_llm",
+        "provider",
+        "shim",
+        "model_process",
+        "db",
+        "database",
+        "review",
+        "approve",
+        "authoritative",
+        "table_loop",
+    ):
+        assert forbidden not in import_tokens
+
+
+def test_route_source_has_no_file_read_or_file_discovery() -> None:
+    source = _route_source()
+
+    for marker in (
+        "build-artifacts",
+        "open(",
+        "Path(...).read",
+        "os.listdir",
+        "glob",
+    ):
+        assert marker not in source
+
+
+def test_route_has_no_post_endpoint() -> None:
+    app = create_app(Settings(enable_internal_ai_sandbox_shell=True))
+    matching_routes = [
+        route for route in app.routes if getattr(route, "path", None) == ROUTE_PATH
+    ]
+
+    assert matching_routes
+    assert all("POST" not in getattr(route, "methods", set()) for route in matching_routes)
+
+
+def _enabled_html() -> str:
+    with _client(enable_shell=True) as client:
+        response = client.get(ROUTE_PATH)
+    assert response.status_code == 200
+    return response.text
+
+
+@contextmanager
+def _client(*, enable_shell: bool) -> Iterator[TestClient]:
+    base_dir = Path("test-artifacts")
+    base_dir.mkdir(exist_ok=True)
+    run_dir = base_dir / f"coc_runner_ai_sandbox_route_smoke_{uuid4().hex}"
+    run_dir.mkdir()
+    db_path = run_dir / "coc_runner_test.db"
+    app = create_app(
+        Settings(
+            db_url=f"sqlite:///{db_path.as_posix()}",
+            enable_internal_ai_sandbox_shell=enable_shell,
+        )
+    )
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        shutil.rmtree(run_dir, ignore_errors=True)
+
+
+def _route_source() -> str:
+    return ROUTE_SOURCE.read_text(encoding="utf-8")
