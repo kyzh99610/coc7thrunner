@@ -78,6 +78,7 @@ class Settings(BaseModel):
     dice_subprocess_timeout_seconds: float = Field(default=3.0, gt=0)
     dice_style_provider_command: tuple[str, ...] = ()
     enable_internal_ai_table_loop_api: bool = False
+    enable_internal_ai_sandbox_shell: bool = False
 
     @field_validator("local_llm_provider", mode="before")
     @classmethod
@@ -133,4 +134,10 @@ def get_settings() -> Settings:
             os.getenv("COC_RUNNER_DICE_SUBPROCESS_TIMEOUT_SECONDS", "3.0")
         ),
         dice_style_provider_command=dice_style_provider_command,
+        enable_internal_ai_sandbox_shell=os.getenv(
+            "COC_RUNNER_ENABLE_INTERNAL_AI_SANDBOX_SHELL", ""
+        )
+        .strip()
+        .lower()
+        in {"1", "true", "yes", "on"},
     )

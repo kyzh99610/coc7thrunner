@@ -7,6 +7,9 @@ from fastapi.exceptions import RequestValidationError
 
 from coc_runner.api.exception_handlers import request_validation_exception_handler
 from coc_runner.api.routes.health import router as health_router
+from coc_runner.api.routes.ai_sandbox_internal_shell import (
+    router as ai_sandbox_internal_shell_router,
+)
 from coc_runner.api.routes.knowledge import router as knowledge_router
 from coc_runner.api.routes.playtest import router as playtest_router
 from coc_runner.api.routes.web_app import router as web_app_router
@@ -65,6 +68,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.enable_internal_ai_table_loop_api = (
             runtime_settings.enable_internal_ai_table_loop_api
         )
+        app.state.enable_internal_ai_sandbox_shell = (
+            runtime_settings.enable_internal_ai_sandbox_shell
+        )
         app.state.settings = runtime_settings
         yield
 
@@ -76,6 +82,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health_router)
     app.include_router(sessions_router)
     app.include_router(playtest_router)
+    app.include_router(ai_sandbox_internal_shell_router)
     app.include_router(web_app_router)
     app.include_router(knowledge_router)
     app.include_router(rules_router)
