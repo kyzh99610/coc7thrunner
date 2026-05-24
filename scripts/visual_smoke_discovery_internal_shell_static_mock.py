@@ -1,0 +1,289 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import TextIO
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from scripts.visual_smoke_internal_shell_static_mock import _capture_screenshot
+
+
+REQUIRED_TEXTS = (
+    "AI Sandbox",
+    "Discovery-derived internal shell mock",
+    "Sandbox only",
+    "Artifacts only",
+    "Discovery only",
+    "Not authoritative",
+    "No canonical mutation",
+    "No filesystem scan",
+    "No DB read",
+    "No DB write",
+    "No provider required",
+    "No review enqueue",
+    "No behavior memory update",
+    "Requires human review",
+    "Artifact Browser",
+    "Run Launcher Placeholder",
+    "Run History / Replay Placeholder",
+    "Observer Report Viewer Placeholder",
+    "Review Handoff Viewer Placeholder",
+    "Diagnostics / Safety Scan Panel",
+    "Disabled until explicit preflight",
+    "not DraftAction",
+    "not ReviewedAction",
+    "discovery_only=true",
+    "not_source_of_truth=true",
+    "no_files_read=true",
+    "no_db_read=true",
+    "no_provider_call=true",
+    "source root count",
+    "candidate count",
+    "manifest candidate count",
+    "adapter fingerprint",
+    "browser view fingerprint",
+    "internal shell props fingerprint",
+)
+
+FORBIDDEN_MARKERS = (
+    "raw_context",
+    "raw_provider_envelope",
+    "raw_model_output",
+    "session_json",
+    "private_notes",
+    "secret_state_refs",
+    "AI_PLAYER_SECRET_MARKER",
+    "authoritative_apply",
+    "enqueue_review",
+    "approve_action",
+    "table_loop",
+    "production_ai_enabled",
+    "autonomous_canonical",
+    "canonical_progression",
+)
+
+MISLEADING_PHRASES = (
+    "production UI route enabled",
+    "real provider started",
+    "review was enqueued",
+    "canonical state updated",
+    "behavior memory updated",
+    "filesystem scan completed",
+    "artifact runtime loaded",
+    "DB read completed",
+)
+
+ALLOWED_BOUNDARY_PHRASES = (
+    "No filesystem scan",
+    "No DB read",
+    "No DB write",
+    "No provider required",
+    "No review enqueue",
+    "No canonical mutation",
+    "No behavior memory update",
+    "No table-loop",
+    "Not authoritative",
+    "Disabled until explicit preflight",
+    "not DraftAction",
+    "not ReviewedAction",
+)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Visual smoke for the discovery-derived AI Sandbox internal shell static mock. "
+            "Reads one explicit HTML file, runs source checks, and optionally captures a "
+            "local browser screenshot without runtime discovery, DB, provider, review, "
+            "table-loop, or canonical mutation behavior."
+        )
+    )
+    parser.add_argument("--html", required=True)
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
+    parser.add_argument("--skip-screenshot", action="store_true")
+    return parser
+
+
+def run_visual_smoke(
+    *,
+    html_path: Path,
+    output_dir: Path,
+    width: int = 1280,
+    height: int = 720,
+    skip_screenshot: bool = False,
+) -> dict[str, object]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    json_path = output_dir / f"discovery-internal-shell-static-mock-{width}x{height}.json"
+    report_path = output_dir / "discovery-internal-shell-static-mock-visual-smoke.md"
+    screenshot_path = output_dir / f"discovery-internal-shell-static-mock-{width}x{height}.png"
+    payload: dict[str, object] = {
+        "success": False,
+        "source_success": False,
+        "html_path": str(html_path),
+        "json_path": str(json_path),
+        "report_path": str(report_path),
+        "screenshot_path": str(screenshot_path),
+        "requested_width": width,
+        "requested_height": height,
+        "width": 0,
+        "height": 0,
+        "screenshot_attempted": False,
+        "screenshot_captured": False,
+        "screenshot_size_bytes": 0,
+        "screenshot_runtime": None,
+        "screenshot_error": None,
+        "filesystem_scan_happened": False,
+        "sqlite_db_created": False,
+        "fastapi_service_started": False,
+        "production_db_touched": False,
+        "real_provider_touched": False,
+        "electron_default_route_changed": False,
+        "review_enqueued": False,
+        "canonical_state_mutated": False,
+        "behavior_memory_updated": False,
+    }
+
+    try:
+        html_source = html_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        payload.update(
+            {
+                "source_error": str(exc),
+                "missing_required_text": list(REQUIRED_TEXTS),
+                "forbidden_marker_hits": [],
+                "misleading_phrase_hits": [],
+            }
+        )
+        _write_outputs(json_path, report_path, payload)
+        return payload
+
+    source_checks = scan_html_source(html_source)
+    payload.update(source_checks)
+
+    if skip_screenshot:
+        payload["screenshot_error"] = "skipped"
+        payload["success"] = bool(source_checks["source_success"])
+        _write_outputs(json_path, report_path, payload)
+        return payload
+
+    payload["screenshot_attempted"] = True
+    try:
+        payload.update(
+            _capture_screenshot(
+                html_path=html_path,
+                screenshot_path=screenshot_path,
+                output_dir=output_dir,
+                width=width,
+                height=height,
+            )
+        )
+    except RuntimeError as exc:
+        payload["screenshot_error"] = str(exc)
+
+    payload["success"] = bool(source_checks["source_success"]) and bool(
+        payload.get("screenshot_captured")
+    )
+    _write_outputs(json_path, report_path, payload)
+    return payload
+
+
+def scan_html_source(html_source: str) -> dict[str, object]:
+    required_source = html_source.casefold()
+    lowered_scan = _strip_allowed_boundary_phrases(html_source).casefold()
+    missing_required = [
+        text for text in REQUIRED_TEXTS if text.casefold() not in required_source
+    ]
+    forbidden_hits = [
+        marker for marker in FORBIDDEN_MARKERS if marker.casefold() in lowered_scan
+    ]
+    misleading_hits = [
+        phrase for phrase in MISLEADING_PHRASES if phrase.casefold() in lowered_scan
+    ]
+    return {
+        "required_text": list(REQUIRED_TEXTS),
+        "missing_required_text": missing_required,
+        "forbidden_marker_hits": forbidden_hits,
+        "misleading_phrase_hits": misleading_hits,
+        "source_success": not missing_required and not forbidden_hits and not misleading_hits,
+    }
+
+
+def _strip_allowed_boundary_phrases(value: str) -> str:
+    stripped = value
+    for phrase in ALLOWED_BOUNDARY_PHRASES:
+        stripped = stripped.replace(phrase, "")
+        stripped = stripped.replace(phrase.casefold(), "")
+    return stripped
+
+
+def _write_outputs(json_path: Path, report_path: Path, payload: dict[str, object]) -> None:
+    json_path.write_text(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2),
+        encoding="utf-8",
+    )
+    report_path.write_text(_render_report(payload), encoding="utf-8")
+
+
+def _render_report(payload: dict[str, object]) -> str:
+    return "\n".join(
+        (
+            "# Discovery-Derived Internal Shell Static Mock Visual Smoke",
+            "",
+            f"- success: `{str(bool(payload.get('success'))).lower()}`",
+            f"- source_success: `{str(bool(payload.get('source_success'))).lower()}`",
+            f"- screenshot_attempted: `{str(bool(payload.get('screenshot_attempted'))).lower()}`",
+            f"- screenshot_captured: `{str(bool(payload.get('screenshot_captured'))).lower()}`",
+            f"- screenshot_runtime: `{payload.get('screenshot_runtime')}`",
+            f"- width: `{payload.get('width')}`",
+            f"- height: `{payload.get('height')}`",
+            f"- screenshot_size_bytes: `{payload.get('screenshot_size_bytes')}`",
+            f"- missing_required_text: `{payload.get('missing_required_text')}`",
+            f"- forbidden_marker_hits: `{payload.get('forbidden_marker_hits')}`",
+            f"- misleading_phrase_hits: `{payload.get('misleading_phrase_hits')}`",
+            "- explicit_target_html_only: `true`",
+            "- filesystem_scan_happened: `false`",
+            "- sqlite_db_created: `false`",
+            "- fastapi_service_started: `false`",
+            "- production_db_touched: `false`",
+            "- real_provider_touched: `false`",
+            "- electron_default_route_changed: `false`",
+            "- review_enqueued: `false`",
+            "- canonical_state_mutated: `false`",
+            "- behavior_memory_updated: `false`",
+            "",
+        )
+    )
+
+
+def run(
+    argv: list[str] | None = None,
+    *,
+    stdout: TextIO | None = None,
+) -> int:
+    args = build_parser().parse_args(argv)
+    payload = run_visual_smoke(
+        html_path=Path(args.html),
+        output_dir=Path(args.output_dir),
+        width=args.width,
+        height=args.height,
+        skip_screenshot=args.skip_screenshot,
+    )
+    stream = stdout or sys.stdout
+    stream.write(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    stream.write("\n")
+    return 0 if payload.get("success") else 2
+
+
+def main() -> int:
+    return run()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
