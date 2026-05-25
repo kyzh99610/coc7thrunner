@@ -407,10 +407,10 @@ class AiSandboxArtifactDiscoveryRuntime:
                 return AiSandboxArtifactDiscoveryCandidateKind.VISUAL_SMOKE_JSON
             return AiSandboxArtifactDiscoveryCandidateKind.RUN_JSON
         if suffix == ".md":
-            if _has_visual_smoke_name(name):
-                return AiSandboxArtifactDiscoveryCandidateKind.VISUAL_SMOKE_MD
             if _has_skip_report_name(name):
                 return AiSandboxArtifactDiscoveryCandidateKind.SKIP_REPORT
+            if _has_visual_smoke_name(name):
+                return AiSandboxArtifactDiscoveryCandidateKind.VISUAL_SMOKE_MD
             if "run-summary" in name or name == "summary.md" or name.endswith("-summary.md"):
                 return AiSandboxArtifactDiscoveryCandidateKind.RUN_SUMMARY
             return AiSandboxArtifactDiscoveryCandidateKind.MARKDOWN_PREVIEW
@@ -457,6 +457,8 @@ class AiSandboxArtifactDiscoveryRuntime:
                     relative_path_label,
                 )
             )
+            if not normalized_config.include_skipped:
+                return _CandidateScan(candidate=None, warnings=tuple(warnings))
             candidate_kind = AiSandboxArtifactDiscoveryCandidateKind.UNKNOWN
 
         stat_result = entry_path.stat()
@@ -623,7 +625,13 @@ def _has_visual_smoke_name(name: str) -> bool:
 
 
 def _has_skip_report_name(name: str) -> bool:
-    return "skip-report" in name or "skip_report" in name or "skipped" in name
+    return (
+        "skip-report" in name
+        or "skip_report" in name
+        or "skipped" in name
+        or "-skip." in name
+        or "_skip." in name
+    )
 
 
 def _candidate_id(source_root_id: str, relative_path_label: str) -> str:
