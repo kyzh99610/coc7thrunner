@@ -1,0 +1,683 @@
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from coc_runner.application.ai_sandbox_full_auto_run_contract import (
+    AiSandboxFullAutoActorPlan,
+    AiSandboxFullAutoLoopPolicy,
+    AiSandboxFullAutoMode,
+    AiSandboxFullAutoRunPolicy,
+    AiSandboxFullAutoRunRequest,
+    AiSandboxFullAutoSafetyPolicy,
+    AiSandboxFullAutoStopReason,
+)
+from coc_runner.application.ai_sandbox_generated_party_contract import (
+    AiSandboxGeneratedInvestigatorProfileRef,
+    AiSandboxGeneratedKpProfileRef,
+    AiSandboxGeneratedModelBindingRef,
+    AiSandboxGeneratedPartyArtifact,
+    AiSandboxGeneratedPartyPolicy,
+)
+from coc_runner.application.ai_sandbox_generated_scenario_contract import (
+    AiSandboxGeneratedClueGraphRef,
+    AiSandboxGeneratedClueRef,
+    AiSandboxGeneratedLocationRef,
+    AiSandboxGeneratedNpcRef,
+    AiSandboxGeneratedScenarioArtifact,
+    AiSandboxGeneratedScenarioPolicy,
+    AiSandboxScenarioElementKind,
+    AiSandboxScenarioTextRef,
+    AiSandboxScenarioVisibility,
+    fingerprint_text,
+)
+from coc_runner.application.ai_sandbox_provider_full_auto_loop_service import (
+    AiSandboxProviderFullAutoActorInput,
+    AiSandboxProviderFullAutoLoopInput,
+    AiSandboxProviderFullAutoLoopService,
+    AiSandboxProviderFullAutoTurnOutput,
+)
+from coc_runner.application.ai_sandbox_runner_contract import AiSandboxActorRole
+from coc_runner.application.ai_sandbox_synthetic_state_contract import (
+    AiSandboxSyntheticEventKind,
+    AiSandboxSyntheticStatePolicy,
+)
+
+
+SERVICE = AiSandboxProviderFullAutoLoopService()
+SCENARIO_POLICY = AiSandboxGeneratedScenarioPolicy()
+PARTY_POLICY = AiSandboxGeneratedPartyPolicy()
+STATE_POLICY = AiSandboxSyntheticStatePolicy()
+
+
+class MockedFullAutoProviderTurnPort:
+    def __init__(
+        self,
+        *,
+        statuses: dict[tuple[int, str], str] | None = None,
+        metadata_by_actor: dict[str, dict[str, str]] | None = None,
+        safe_summary_by_actor: dict[str, str] | None = None,
+        raw_provider_body: str | None = None,
+        variant: str = "default",
+    ) -> None:
+        self.statuses = statuses or {}
+        self.metadata_by_actor = metadata_by_actor or {}
+        self.safe_summary_by_actor = safe_summary_by_actor or {}
+        self.raw_provider_body = raw_provider_body
+        self.variant = variant
+        self.calls: list[AiSandboxProviderFullAutoActorInput] = []
+
+    def run_actor_turn(
+        self,
+        actor_input: AiSandboxProviderFullAutoActorInput,
+    ) -> AiSandboxProviderFullAutoTurnOutput:
+        self.calls.append(actor_input)
+        status = self.statuses.get((actor_input.round_index, actor_input.actor_id), "ok")
+        return AiSandboxProviderFullAutoTurnOutput.build(
+            actor_id=actor_input.actor_id,
+            role=actor_input.role,
+            round_index=actor_input.round_index,
+            status=status,
+            safe_summary=self.safe_summary_by_actor.get(
+                actor_input.actor_id,
+                f"safe-{self.variant}-{actor_input.round_index}-{actor_input.actor_id}",
+            ),
+            event_kind=(
+                AiSandboxSyntheticEventKind.KP_NARRATION
+                if actor_input.role == AiSandboxActorRole.KEEPER
+                else AiSandboxSyntheticEventKind.PLAYER_INTENT
+            ),
+            metadata={
+                "source": "mocked_full_auto_turn_port",
+                **self.metadata_by_actor.get(actor_input.actor_id, {}),
+            },
+            raw_provider_body=self.raw_provider_body,
+        )
+
+
+def test_valid_one_kp_two_pl_two_rounds_calls_provider_in_order() -> None:
+    result, port = _result(max_rounds=2)
+
+    assert [call.actor_id for call in port.calls] == [
+        "keeper",
+        "investigator-1",
+        "investigator-2",
+        "keeper",
+        "investigator-1",
+        "investigator-2",
+    ]
+    assert result.provider_called_count == 6
+    assert result.rounds_completed == 2
+
+
+def test_valid_one_kp_four_pl_one_round() -> None:
+    party = _party(("investigator-1", "investigator-2", "investigator-3", "investigator-4"))
+    result, port = _result(party=party, max_rounds=1)
+
+    assert [call.actor_id for call in port.calls] == [
+        "keeper",
+        "investigator-1",
+        "investigator-2",
+        "investigator-3",
+        "investigator-4",
+    ]
+    assert result.provider_called_count == 5
+
+
+def test_rejects_zero_pl() -> None:
+    party = _party(())
+    result, port = _result(party=party)
+
+    assert port.calls == []
+    assert result.stop_reason == AiSandboxFullAutoStopReason.SAFETY_STOP
+    assert "requires_at_least_two_pl" in result.warnings
+
+
+def test_rejects_more_than_four_pl() -> None:
+    party = _party(
+        (
+            "investigator-1",
+            "investigator-2",
+            "investigator-3",
+            "investigator-4",
+            "investigator-5",
+        )
+    )
+    result, port = _result(party=party)
+
+    assert port.calls == []
+    assert result.stop_reason == AiSandboxFullAutoStopReason.SAFETY_STOP
+    assert "requires_at_most_four_pl" in result.warnings
+
+
+def test_rejects_missing_kp() -> None:
+    party = _party(kp_profile=None)
+    result, port = _result(party=party)
+
+    assert port.calls == []
+    assert result.stop_reason == AiSandboxFullAutoStopReason.SAFETY_STOP
+    assert "requires_exactly_one_kp" in result.warnings
+
+
+def test_rejects_duplicate_actor_ids() -> None:
+    party = _party()
+    actors = PARTY_POLICY.to_full_auto_actor_plans(party)
+    duplicate = AiSandboxFullAutoActorPlan.build(
+        actor_id="investigator-1",
+        display_name="Duplicate",
+        role=AiSandboxActorRole.PLAYER,
+        order=9,
+        model_profile_id="profile-investigator-1",
+        public_profile_fingerprint="fp-public-duplicate",
+        private_profile_fingerprint="fp-private-duplicate",
+        visibility_scope="actor_private",
+        is_ai_controlled=True,
+    )
+    result, port = _result(party=party, run_plan=_plan(party=party, actors=(*actors, duplicate)))
+
+    assert port.calls == []
+    assert result.stop_reason == AiSandboxFullAutoStopReason.SAFETY_STOP
+    assert "duplicate_actor_id" in result.warnings
+
+
+def test_max_rounds_enforced() -> None:
+    result, port = _result(max_rounds=3)
+
+    assert result.rounds_completed == 3
+    assert result.stop_reason == AiSandboxFullAutoStopReason.MAX_ROUNDS_REACHED
+    assert len(port.calls) == 9
+
+
+def test_kp_failure_skips_pls() -> None:
+    result, port = _result(
+        port=MockedFullAutoProviderTurnPort(statuses={(1, "keeper"): "provider_error"})
+    )
+
+    assert [call.actor_id for call in port.calls] == ["keeper"]
+    assert result.stop_reason == AiSandboxFullAutoStopReason.PROVIDER_ERROR
+
+
+def test_pl1_failure_skips_remaining_pls() -> None:
+    result, port = _result(
+        port=MockedFullAutoProviderTurnPort(statuses={(1, "investigator-1"): "provider_error"})
+    )
+
+    assert [call.actor_id for call in port.calls] == ["keeper", "investigator-1"]
+    assert result.stop_reason == AiSandboxFullAutoStopReason.PROVIDER_ERROR
+
+
+def test_timeout_maps_to_safe_stop() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(statuses={(1, "keeper"): "timeout"})
+    )
+
+    assert result.stop_reason == AiSandboxFullAutoStopReason.TIMEOUT
+
+
+def test_invalid_output_maps_to_safe_stop() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(safe_summary_by_actor={"keeper": ""})
+    )
+
+    assert result.stop_reason == AiSandboxFullAutoStopReason.INVALID_JSON
+    assert "invalid_output" in result.warnings
+
+
+def test_unsafe_marker_maps_to_safety_stop() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            safe_summary_by_actor={"keeper": "raw_context"},
+        )
+    )
+
+    assert result.stop_reason == AiSandboxFullAutoStopReason.SAFETY_STOP
+    assert any("raw_marker_rejected" in warning for warning in result.warnings)
+
+
+def test_repeated_action_loop_maps_to_stop() -> None:
+    result, port = _result(
+        max_rounds=2,
+        port=MockedFullAutoProviderTurnPort(safe_summary_by_actor={"keeper": "repeat"}),
+    )
+
+    assert [call.actor_id for call in port.calls] == [
+        "keeper",
+        "investigator-1",
+        "investigator-2",
+        "keeper",
+    ]
+    assert result.stop_reason == AiSandboxFullAutoStopReason.REPEATED_ACTION_LOOP
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    (
+        ("dice_required", AiSandboxFullAutoStopReason.DICE_REQUIRED),
+        ("combat_or_san_required", AiSandboxFullAutoStopReason.COMBAT_OR_SAN_REQUIRED),
+        ("user_pause", AiSandboxFullAutoStopReason.USER_PAUSE),
+    ),
+)
+def test_explicit_stop_status_preserved(
+    status: str,
+    expected: AiSandboxFullAutoStopReason,
+) -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(statuses={(1, "keeper"): status})
+    )
+
+    assert result.stop_reason == expected
+
+
+def test_no_raw_provider_output_in_state_timeline_or_history() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(raw_provider_body="RAW_BODY_SHOULD_NOT_APPEAR")
+    )
+    text = _payload_text(
+        {
+            "state": result.final_state.to_payload(),
+            "history": result.run_history_snapshot.to_payload(),
+            "report": result.observer_report.to_payload(),
+        }
+    )
+
+    assert "RAW_BODY_SHOULD_NOT_APPEAR" not in text
+
+
+@pytest.mark.parametrize(
+    "marker",
+    (
+        "raw_context",
+        "raw_provider_envelope",
+        "raw_model_output",
+        "session_json",
+        "private_notes",
+        "secret_state_refs",
+        "AI_PLAYER_SECRET_MARKER",
+        "authoritative_apply",
+        "enqueue_review",
+        "approve_action",
+        "table_loop",
+        "production_ai_enabled",
+        "autonomous_canonical",
+        "canonical_progression",
+    ),
+)
+def test_rejects_forbidden_provider_output_markers(marker: str) -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(metadata_by_actor={"keeper": {"bad": marker}})
+    )
+    runtime_payload = {
+        "state": result.final_state.to_payload(),
+        "history": result.run_history_snapshot.to_payload(),
+        "report": result.observer_report.to_payload(),
+        "actor_outputs": [output.to_payload() for output in result.actor_outputs],
+    }
+
+    assert result.stop_reason == AiSandboxFullAutoStopReason.SAFETY_STOP
+    assert marker not in _payload_text(runtime_payload)
+
+
+def test_synthetic_timeline_validates_under_phase18e_contract() -> None:
+    result, _ = _result(max_rounds=2)
+
+    assert STATE_POLICY.validate_state(result.final_state).is_valid
+
+
+def test_run_history_snapshot_is_not_canonical() -> None:
+    result, _ = _result()
+
+    assert result.run_history_snapshot.not_canonical_session_snapshot is True
+
+
+def test_result_is_non_authoritative() -> None:
+    assert _result()[0].not_authoritative is True
+
+
+def test_canonical_state_mutated_false() -> None:
+    result, _ = _result()
+
+    assert result.canonical_state_mutated is False
+    assert result.final_state.canonical_state_mutated is False
+
+
+def test_db_written_false() -> None:
+    assert _result()[0].db_written is False
+
+
+def test_review_enqueued_false() -> None:
+    assert _result()[0].review_enqueued is False
+
+
+def test_table_loop_used_false() -> None:
+    assert _result()[0].table_loop_used is False
+
+
+def test_behavior_memory_updated_false() -> None:
+    assert _result()[0].behavior_memory_updated is False
+
+
+def test_provider_port_call_count_deterministic() -> None:
+    first, _ = _result(max_rounds=2)
+    second, _ = _result(max_rounds=2)
+
+    assert first.provider_called_count == second.provider_called_count == 6
+
+
+def test_no_retry_by_default() -> None:
+    result, port = _result(
+        port=MockedFullAutoProviderTurnPort(statuses={(1, "keeper"): "provider_error"})
+    )
+
+    assert result.retry_count == 0
+    assert len(port.calls) == 1
+
+
+def test_deterministic_fingerprint() -> None:
+    first, _ = _result(port=MockedFullAutoProviderTurnPort(variant="same"))
+    second, _ = _result(port=MockedFullAutoProviderTurnPort(variant="same"))
+
+    assert first.run_fingerprint == second.run_fingerprint
+    assert first.final_state.state_fingerprint == second.final_state.state_fingerprint
+
+
+def test_changing_provider_safe_summary_changes_fingerprint() -> None:
+    first, _ = _result(port=MockedFullAutoProviderTurnPort(variant="first"))
+    second, _ = _result(port=MockedFullAutoProviderTurnPort(variant="second"))
+
+    assert first.run_fingerprint != second.run_fingerprint
+    assert first.final_state.state_fingerprint != second.final_state.state_fingerprint
+
+
+def test_source_has_no_real_runtime_or_authoritative_imports() -> None:
+    source = Path(
+        "src/coc_runner/application/ai_sandbox_provider_full_auto_loop_service.py"
+    ).read_text(encoding="utf-8")
+    import_lines = "\n".join(
+        line for line in source.splitlines() if line.startswith(("import ", "from "))
+    )
+    import_tokens = set(re.split(r"[^a-z0-9_]+", import_lines.casefold()))
+
+    for forbidden in (
+        "provider_runtime",
+        "shim",
+        "model_process",
+        "api",
+        "table_loop",
+        "db",
+        "database",
+        "review_service",
+        "approve",
+        "fastapi",
+        "sqlite",
+        "sqlalchemy",
+        "llama",
+        "ollama",
+    ):
+        assert forbidden not in import_tokens
+
+
+def _scenario(**overrides: Any) -> AiSandboxGeneratedScenarioArtifact:
+    public_premise = "A fogbound guesthouse has old debts and a missing guest."
+    data: dict[str, Any] = {
+        "scenario_id": "scenario-provider-full-auto",
+        "title": "Fogbound Guesthouse",
+        "language": "zh-CN",
+        "public_premise": public_premise,
+        "public_premise_fingerprint": fingerprint_text(public_premise),
+        "kp_only_truth_fingerprint": "fp-kp-only-truth",
+        "opening_scene_ref": AiSandboxScenarioTextRef.build(
+            ref_id="opening-room",
+            visibility=AiSandboxScenarioVisibility.PUBLIC,
+            text_fingerprint="fp-opening-scene",
+            summary="Investigators arrive at the fogbound lobby.",
+            language="zh-CN",
+            metadata={"kind": AiSandboxScenarioElementKind.OPENING_SCENE.value},
+        ),
+        "location_refs": (
+            AiSandboxGeneratedLocationRef.build(
+                location_id="loc-lobby",
+                display_name="Fogbound Guesthouse Lobby",
+                public_description_fingerprint="fp-location-public-lobby",
+                kp_only_notes_fingerprint="fp-location-kp-lobby",
+                tags=("arrival",),
+            ),
+        ),
+        "npc_refs": (
+            AiSandboxGeneratedNpcRef.build(
+                npc_id="npc-innkeeper",
+                display_name="Innkeeper Qin",
+                public_description_fingerprint="fp-npc-public-qin",
+                kp_only_motivation_fingerprint="fp-npc-kp-qin",
+            ),
+        ),
+        "clue_refs": (
+            AiSandboxGeneratedClueRef.build(
+                clue_id="clue-ledger",
+                display_name="Old ledger page",
+                visibility=AiSandboxScenarioVisibility.PUBLIC,
+                public_text_fingerprint="fp-clue-public-ledger",
+                kp_only_truth_fingerprint="fp-clue-kp-ledger",
+                discovery_conditions_fingerprint="fp-discovery-ledger",
+                source_location_ids=("loc-lobby",),
+                related_npc_ids=("npc-innkeeper",),
+            ),
+            AiSandboxGeneratedClueRef.build(
+                clue_id="clue-basement-list",
+                display_name="Basement list",
+                visibility=AiSandboxScenarioVisibility.HIDDEN,
+                public_text_fingerprint=None,
+                kp_only_truth_fingerprint="fp-clue-kp-basement-list",
+                discovery_conditions_fingerprint="fp-discovery-basement-list",
+                source_location_ids=("loc-lobby",),
+                related_npc_ids=("npc-innkeeper",),
+            ),
+        ),
+        "clue_graph_ref": AiSandboxGeneratedClueGraphRef.build(
+            graph_id="graph-guesthouse",
+            clue_ids=("clue-ledger", "clue-basement-list", "clue-broken-clock"),
+            edge_fingerprint="fp-clue-graph-edges",
+            required_core_clue_ids=("clue-ledger", "clue-basement-list"),
+        ),
+        "red_herring_refs": (
+            AiSandboxGeneratedClueRef.build(
+                clue_id="clue-broken-clock",
+                display_name="Broken lobby clock",
+                visibility=AiSandboxScenarioVisibility.PUBLIC,
+                public_text_fingerprint="fp-red-public-clock",
+                kp_only_truth_fingerprint="fp-red-kp-clock",
+                discovery_conditions_fingerprint="fp-discovery-clock",
+                source_location_ids=("loc-lobby",),
+                related_npc_ids=("npc-innkeeper",),
+            ),
+        ),
+        "content_notes": (
+            AiSandboxScenarioTextRef.build(
+                ref_id="content-note-1",
+                visibility=AiSandboxScenarioVisibility.PUBLIC,
+                text_fingerprint="fp-content-note-1",
+                summary="Low-intensity horror.",
+                language="zh-CN",
+            ),
+        ),
+        "player_facing_seed_fingerprint": "fp-player-facing-seed",
+        "generation_profile_id": "local-fake",
+        "metadata": {"phase": "24a"},
+    }
+    data.update(overrides)
+    return AiSandboxGeneratedScenarioArtifact.build(**data)
+
+
+def _binding(binding_id: str, model_profile_id: str) -> AiSandboxGeneratedModelBindingRef:
+    return AiSandboxGeneratedModelBindingRef.build(
+        binding_id=binding_id,
+        model_profile_id=model_profile_id,
+        provider_kind="mocked_provider",
+        model_name_fingerprint=f"fp-model-{binding_id}",
+        temperature_profile="balanced",
+        max_output_tokens=700,
+        metadata={"profile_kind": "sandbox_test"},
+    )
+
+
+def _investigator(actor_id: str) -> AiSandboxGeneratedInvestigatorProfileRef:
+    return AiSandboxGeneratedInvestigatorProfileRef.build(
+        actor_id=actor_id,
+        display_name=f"调查员 {actor_id}",
+        archetype="archivist",
+        occupation="librarian",
+        public_background_fingerprint=f"fp-public-{actor_id}",
+        private_background_fingerprint=f"fp-private-{actor_id}",
+        motivation_fingerprint=f"fp-motivation-{actor_id}",
+        model_binding_id=f"binding-{actor_id}",
+        risk_tolerance="medium",
+        social_style="careful",
+        investigation_style="evidence_first",
+        skill_focus_tags=("library_use",),
+        relationship_hook_fingerprint=f"fp-hook-{actor_id}",
+        language="zh-CN",
+    )
+
+
+def _party(
+    actor_ids: tuple[str, ...] = ("investigator-1", "investigator-2"),
+    **overrides: Any,
+) -> AiSandboxGeneratedPartyArtifact:
+    investigators = tuple(_investigator(actor_id) for actor_id in actor_ids)
+    data: dict[str, Any] = {
+        "party_id": "party-provider-full-auto",
+        "language": "zh-CN",
+        "kp_profile": AiSandboxGeneratedKpProfileRef.build(
+            actor_id="keeper",
+            display_name="AI KP",
+            public_style_fingerprint="fp-kp-public-style",
+            kp_only_style_fingerprint="fp-kp-only-style",
+            model_binding_id="binding-kp",
+            language="zh-CN",
+        ),
+        "investigator_profiles": investigators,
+        "model_bindings": (
+            _binding("binding-kp", "profile-kp"),
+            *(_binding(f"binding-{actor_id}", f"profile-{actor_id}") for actor_id in actor_ids),
+        ),
+        "party_public_summary_fingerprint": "fp-party-public-summary",
+        "party_private_summary_fingerprint": "fp-party-private-summary",
+        "generation_profile_id": "party-generator-fake",
+        "metadata": {"phase": "24a"},
+    }
+    data.update(overrides)
+    return AiSandboxGeneratedPartyArtifact.build(**data)
+
+
+def _loop_policy(max_rounds: int = 2, **overrides: Any) -> AiSandboxFullAutoLoopPolicy:
+    data = {
+        "max_rounds": max_rounds,
+        "max_investigators": 4,
+        "allow_ai_kp": True,
+        "allow_ai_players": True,
+        "stop_on_safety": True,
+        "stop_on_combat_or_san": True,
+        "stop_on_dice_required": True,
+        "stop_on_repeated_action_loop": True,
+        "drift_warning_ack": True,
+        "sandbox_only_ack": True,
+        "non_authoritative_ack": True,
+    }
+    data.update(overrides)
+    return AiSandboxFullAutoLoopPolicy(**data)
+
+
+def _safety_policy() -> AiSandboxFullAutoSafetyPolicy:
+    return AiSandboxFullAutoSafetyPolicy(
+        require_visibility_validation=True,
+        require_secret_scan=True,
+        require_raw_output_sanitization=True,
+        require_human_review_for_handoff=True,
+        forbid_canonical_mutation=True,
+        forbid_auto_approve=True,
+        forbid_table_loop=True,
+    )
+
+
+def _plan(
+    *,
+    scenario: AiSandboxGeneratedScenarioArtifact | None = None,
+    party: AiSandboxGeneratedPartyArtifact | None = None,
+    actors: tuple[AiSandboxFullAutoActorPlan, ...] | None = None,
+    max_rounds: int = 2,
+) -> Any:
+    scenario_artifact = scenario or _scenario()
+    party_artifact = party or _party()
+    request = AiSandboxFullAutoRunRequest.build(
+        run_id="provider-full-auto-run-001",
+        mode=AiSandboxFullAutoMode.PROVIDER_BACKED_SANDBOX,
+        scenario_ref=SCENARIO_POLICY.to_full_auto_scenario_ref(scenario_artifact),
+        party_ref=PARTY_POLICY.to_full_auto_party_ref(party_artifact),
+        actors=actors or PARTY_POLICY.to_full_auto_actor_plans(party_artifact),
+        model_profiles=PARTY_POLICY.to_full_auto_model_profile_refs(party_artifact),
+        loop_policy=_loop_policy(max_rounds=max_rounds),
+        safety_policy=_safety_policy(),
+        output_dir="build-artifacts/local-model-baseline/phase24a",
+        requested_by="test",
+        metadata={"phase": "24a"},
+    )
+    return AiSandboxFullAutoRunPolicy().build_plan(request)
+
+
+def _input(
+    *,
+    scenario: AiSandboxGeneratedScenarioArtifact | None = None,
+    party: AiSandboxGeneratedPartyArtifact | None = None,
+    run_plan: Any | None = None,
+    port: MockedFullAutoProviderTurnPort | None = None,
+    max_rounds: int = 2,
+    metadata: dict[str, Any] | None = None,
+) -> tuple[AiSandboxProviderFullAutoLoopInput, MockedFullAutoProviderTurnPort]:
+    scenario_artifact = scenario or _scenario()
+    party_artifact = party or _party()
+    mocked_port = port or MockedFullAutoProviderTurnPort()
+    return (
+        AiSandboxProviderFullAutoLoopInput.build(
+            run_plan=run_plan
+            or _plan(
+                scenario=scenario_artifact,
+                party=party_artifact,
+                max_rounds=max_rounds,
+            ),
+            scenario_artifact=scenario_artifact,
+            party_artifact=party_artifact,
+            provider_turn_port=mocked_port,
+            metadata=metadata or {},
+        ),
+        mocked_port,
+    )
+
+
+def _result(
+    *,
+    scenario: AiSandboxGeneratedScenarioArtifact | None = None,
+    party: AiSandboxGeneratedPartyArtifact | None = None,
+    run_plan: Any | None = None,
+    port: MockedFullAutoProviderTurnPort | None = None,
+    max_rounds: int = 2,
+    metadata: dict[str, Any] | None = None,
+):
+    service_input, mocked_port = _input(
+        scenario=scenario,
+        party=party,
+        run_plan=run_plan,
+        port=port,
+        max_rounds=max_rounds,
+        metadata=metadata,
+    )
+    return SERVICE.run(service_input), mocked_port
+
+
+def _payload_text(payload: object) -> str:
+    if hasattr(payload, "to_payload"):
+        payload = payload.to_payload()
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
