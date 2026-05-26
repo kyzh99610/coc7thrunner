@@ -1,0 +1,386 @@
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import shutil
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, TextIO
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+SRC_ROOT = PROJECT_ROOT / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from coc_runner.application.ai_sandbox_actual_http_transport import is_localhost_url
+from coc_runner.cli.ai_sandbox_provider_full_auto_preview import (
+    run_ai_sandbox_provider_full_auto_preview,
+)
+from coc_runner.cli.ai_sandbox_provider_full_auto_report_html import (
+    run_ai_sandbox_provider_full_auto_report_html,
+)
+from scripts.visual_smoke_provider_full_auto_report import run_visual_smoke
+
+
+ACK_FLAGS = {
+    "localhost_provider_ack": "--localhost-provider-ack",
+    "shim_model_already_running_ack": "--shim-model-already-running-ack",
+    "operator_verified_endpoint_ack": "--operator-verified-endpoint-ack",
+    "raw_body_never_persisted_ack": "--raw-body-never-persisted-ack",
+    "no_process_manager": "--no-process-manager",
+    "no_retry": "--no-retry",
+    "no_db_write": "--no-db-write",
+    "no_review_enqueue": "--no-review-enqueue",
+    "no_canonical_mutation": "--no-canonical-mutation",
+    "no_table_loop": "--no-table-loop",
+}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Optional manual full-auto real-provider smoke preflight. It only "
+            "calls an explicit localhost provider after all operator safety "
+            "acknowledgements are present; otherwise it writes a skip report."
+        )
+    )
+    parser.add_argument("--base-url")
+    parser.add_argument("--players", type=int, default=2)
+    parser.add_argument("--max-rounds", type=int, default=1)
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--timeout-seconds", type=int, default=30)
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
+    parser.add_argument("--skip-screenshot", action="store_true")
+    parser.add_argument("--localhost-provider-ack", action="store_true")
+    parser.add_argument("--shim-model-already-running-ack", action="store_true")
+    parser.add_argument("--operator-verified-endpoint-ack", action="store_true")
+    parser.add_argument("--raw-body-never-persisted-ack", action="store_true")
+    parser.add_argument("--no-process-manager", action="store_true")
+    parser.add_argument("--no-retry", action="store_true")
+    parser.add_argument("--no-db-write", action="store_true")
+    parser.add_argument("--no-review-enqueue", action="store_true")
+    parser.add_argument("--no-canonical-mutation", action="store_true")
+    parser.add_argument("--no-table-loop", action="store_true")
+    parser.add_argument("--test-http-server", action="store_true", help=argparse.SUPPRESS)
+    return parser
+
+
+def run_manual_smoke(
+    *,
+    base_url: str | None,
+    output_dir: Path,
+    players: int = 2,
+    max_rounds: int = 1,
+    timeout_seconds: int = 30,
+    width: int = 1280,
+    height: int = 720,
+    skip_screenshot: bool = False,
+    test_http_server: bool = False,
+    acknowledgements: Mapping[str, bool] | None = None,
+) -> dict[str, Any]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    ack = dict(acknowledgements or {})
+    preflight_issue = _preflight_issue(
+        base_url=base_url,
+        output_dir=output_dir,
+        players=players,
+        max_rounds=max_rounds,
+        timeout_seconds=timeout_seconds,
+        acknowledgements=ack,
+    )
+    if preflight_issue is not None:
+        return _write_skip_report(
+            output_dir=output_dir,
+            reason=preflight_issue,
+            base_url=base_url,
+            players=players,
+            max_rounds=max_rounds,
+        )
+
+    cli_output_dir = output_dir / "_cli"
+    final_paths = {
+        "run_json": output_dir / "provider-full-auto-real-provider-manual-smoke-run.json",
+        "preview_md": output_dir / "provider-full-auto-real-provider-manual-smoke-preview.md",
+        "summary_md": output_dir / "provider-full-auto-real-provider-manual-smoke-run-summary.md",
+        "report_html": output_dir / "provider-full-auto-real-provider-manual-smoke-report.html",
+        "smoke_json": output_dir / f"provider-full-auto-real-provider-manual-smoke-report-{width}x{height}.json",
+        "smoke_md": output_dir / "provider-full-auto-real-provider-manual-smoke-visual-smoke.md",
+        "smoke_png": output_dir / f"provider-full-auto-real-provider-manual-smoke-report-{width}x{height}.png",
+    }
+    cli_stdout = io.StringIO()
+    cli_stderr = io.StringIO()
+    cli_args = [
+        "--sample",
+        "fog-hotel-provider-full-auto",
+        "--players",
+        str(players),
+        "--max-rounds",
+        str(max_rounds),
+        "--output-dir",
+        str(cli_output_dir),
+        "--real-provider",
+        "--base-url",
+        str(base_url),
+        "--timeout-seconds",
+        str(timeout_seconds),
+        "--sandbox-only-ack",
+        "--artifact-only-ack",
+        "--non-authoritative-ack",
+        "--no-db-write",
+        "--no-review-enqueue",
+        "--no-canonical-mutation",
+        "--no-table-loop",
+        "--localhost-provider-ack",
+        "--shim-model-already-running-ack",
+        "--operator-verified-endpoint-ack",
+        "--raw-body-never-persisted-ack",
+        "--no-process-manager",
+        "--no-retry",
+    ]
+    if test_http_server:
+        cli_args.append("--test-http-server")
+    cli_code = run_ai_sandbox_provider_full_auto_preview(
+        cli_args,
+        stdout=cli_stdout,
+        stderr=cli_stderr,
+    )
+    if cli_code != 0:
+        return _write_failure_report(
+            output_dir=output_dir,
+            reason="manual_smoke_cli_failed",
+            detail=cli_stderr.getvalue(),
+            paths=final_paths,
+        )
+
+    shutil.copyfile(cli_output_dir / "provider-full-auto-run.json", final_paths["run_json"])
+    shutil.copyfile(cli_output_dir / "provider-full-auto-preview.md", final_paths["preview_md"])
+    shutil.copyfile(cli_output_dir / "provider-full-auto-run-summary.md", final_paths["summary_md"])
+
+    report_stdout = io.StringIO()
+    report_stderr = io.StringIO()
+    report_code = run_ai_sandbox_provider_full_auto_report_html(
+        [
+            "--run-json",
+            str(final_paths["run_json"]),
+            "--preview-md",
+            str(final_paths["preview_md"]),
+            "--summary-md",
+            str(final_paths["summary_md"]),
+            "--output",
+            str(final_paths["report_html"]),
+            "--sandbox-only-ack",
+            "--artifact-only-ack",
+            "--mock-provider-ack",
+            "--non-authoritative-ack",
+            "--no-db-write",
+            "--no-real-provider",
+            "--no-review-enqueue",
+            "--no-canonical-mutation",
+            "--no-table-loop",
+        ],
+        stdout=report_stdout,
+        stderr=report_stderr,
+    )
+    if report_code != 0:
+        return _write_failure_report(
+            output_dir=output_dir,
+            reason="manual_smoke_report_failed",
+            detail=report_stderr.getvalue(),
+            paths=final_paths,
+        )
+
+    smoke_dir = output_dir / "_smoke"
+    smoke_payload = run_visual_smoke(
+        html_path=final_paths["report_html"],
+        output_dir=smoke_dir,
+        width=width,
+        height=height,
+        skip_screenshot=skip_screenshot,
+    )
+    shutil.copyfile(smoke_dir / f"provider-full-auto-report-{width}x{height}.json", final_paths["smoke_json"])
+    shutil.copyfile(smoke_dir / "provider-full-auto-report-visual-smoke.md", final_paths["smoke_md"])
+    if (smoke_dir / f"provider-full-auto-report-{width}x{height}.png").exists():
+        shutil.copyfile(smoke_dir / f"provider-full-auto-report-{width}x{height}.png", final_paths["smoke_png"])
+
+    run_payload = json.loads(final_paths["run_json"].read_text(encoding="utf-8"))
+    return {
+        "ok": bool(smoke_payload.get("success")),
+        "skipped": False,
+        "stop_reason": run_payload.get("stop_reason"),
+        "provider_call_count": run_payload.get("provider_call_count"),
+        "run_json_path": str(final_paths["run_json"]),
+        "preview_md_path": str(final_paths["preview_md"]),
+        "summary_md_path": str(final_paths["summary_md"]),
+        "report_html_path": str(final_paths["report_html"]),
+        "smoke_json_path": str(final_paths["smoke_json"]),
+        "smoke_md_path": str(final_paths["smoke_md"]),
+        "screenshot_path": str(final_paths["smoke_png"]),
+        "screenshot_skipped": smoke_payload.get("screenshot_error") == "skipped",
+        "test_http_server": bool(test_http_server),
+        "real_provider_called": not test_http_server,
+        "raw_provider_body_persisted": run_payload.get("raw_provider_body_persisted"),
+        "process_manager_used": run_payload.get("process_manager_used"),
+        "retry_used": run_payload.get("retry_used"),
+        "db_written": False,
+        "review_enqueued": False,
+        "canonical_state_mutated": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+    }
+
+
+def run(
+    argv: list[str] | None = None,
+    *,
+    stdout: TextIO | None = None,
+) -> int:
+    args = build_parser().parse_args(argv)
+    payload = run_manual_smoke(
+        base_url=args.base_url,
+        output_dir=Path(args.output_dir),
+        players=args.players,
+        max_rounds=args.max_rounds,
+        timeout_seconds=args.timeout_seconds,
+        width=args.width,
+        height=args.height,
+        skip_screenshot=args.skip_screenshot,
+        test_http_server=args.test_http_server,
+        acknowledgements={key: bool(getattr(args, key)) for key in ACK_FLAGS},
+    )
+    stream = stdout or sys.stdout
+    stream.write(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    stream.write("\n")
+    return 0 if payload.get("ok") else 2
+
+
+def main() -> int:
+    return run()
+
+
+def _preflight_issue(
+    *,
+    base_url: str | None,
+    output_dir: Path,
+    players: int,
+    max_rounds: int,
+    timeout_seconds: int,
+    acknowledgements: Mapping[str, bool],
+) -> str | None:
+    output_text = str(output_dir).replace("\\", "/").casefold()
+    if "data/coc_runner.db" in output_text:
+        return "production_db_path_forbidden"
+    if ".." in output_dir.parts:
+        return "output_traversal_forbidden"
+    if not base_url:
+        return "missing_base_url"
+    if not is_localhost_url(str(base_url)):
+        return "non_localhost_base_url"
+    if players < 2 or players > 4:
+        return "players_out_of_range"
+    if max_rounds < 1 or max_rounds > 2:
+        return "max_rounds_out_of_manual_range"
+    if timeout_seconds < 1 or timeout_seconds > 120:
+        return "timeout_out_of_range"
+    for key, flag in ACK_FLAGS.items():
+        if not bool(acknowledgements.get(key)):
+            return f"missing_ack:{flag}"
+    return None
+
+
+def _write_skip_report(
+    *,
+    output_dir: Path,
+    reason: str,
+    base_url: str | None,
+    players: int,
+    max_rounds: int,
+) -> dict[str, Any]:
+    payload = {
+        "ok": True,
+        "skipped": True,
+        "stop_reason": "preflight_not_satisfied",
+        "skip_reason": reason,
+        "base_url_supplied": bool(base_url),
+        "players": players,
+        "max_rounds": max_rounds,
+        "provider_called": False,
+        "real_provider_called": False,
+        "raw_provider_body_persisted": False,
+        "process_manager_used": False,
+        "retry_used": False,
+        "db_written": False,
+        "review_enqueued": False,
+        "canonical_state_mutated": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+    }
+    json_path = output_dir / "provider-full-auto-real-provider-manual-smoke-skip.json"
+    md_path = output_dir / "provider-full-auto-real-provider-manual-smoke-skip.md"
+    json_path.write_text(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2),
+        encoding="utf-8",
+    )
+    md_path.write_text(_skip_report_md(payload), encoding="utf-8")
+    payload["skip_json_path"] = str(json_path)
+    payload["skip_md_path"] = str(md_path)
+    return payload
+
+
+def _write_failure_report(
+    *,
+    output_dir: Path,
+    reason: str,
+    detail: str,
+    paths: Mapping[str, Path],
+) -> dict[str, Any]:
+    payload = {
+        "ok": False,
+        "skipped": False,
+        "reason": reason,
+        "detail": detail,
+        "paths": {key: str(path) for key, path in paths.items()},
+        "raw_provider_body_persisted": False,
+        "db_written": False,
+        "review_enqueued": False,
+        "canonical_state_mutated": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+    }
+    failure_path = output_dir / "provider-full-auto-real-provider-manual-smoke-failure.json"
+    failure_path.write_text(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2),
+        encoding="utf-8",
+    )
+    payload["failure_path"] = str(failure_path)
+    return payload
+
+
+def _skip_report_md(payload: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            "# Provider Full-Auto Real-Provider Manual Smoke Skip",
+            "",
+            "- stop reason: `preflight_not_satisfied`",
+            f"- skip reason: `{payload.get('skip_reason')}`",
+            "- provider_called=false",
+            "- real_provider_called=false",
+            "- raw_provider_body_persisted=false",
+            "- process_manager_used=false",
+            "- retry_used=false",
+            "- db_written=false",
+            "- review_enqueued=false",
+            "- canonical_state_mutated=false",
+            "- table_loop_used=false",
+            "- behavior_memory_updated=false",
+            "",
+        )
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
