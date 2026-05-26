@@ -17,7 +17,6 @@ REQUIRED_TEXTS = (
     "Provider-backed full-auto AI Sandbox",
     "Cyber-cricket preview",
     "Sandbox only",
-    "Mock provider only",
     "Not authoritative",
     "No DB write",
     "No real provider",
@@ -34,6 +33,18 @@ REQUIRED_TEXTS = (
     "run fingerprint",
     "safety boundary cards",
     "non-authoritative guarantees",
+)
+
+MODE_TEXT_GROUPS = (
+    ("Mock provider only",),
+    (
+        "real-provider mode",
+        "actual HTTP transport",
+        "test HTTP server",
+        "fake-server evidence, not real provider success",
+        "real_network_call=false",
+        "raw_provider_body_persisted=false",
+    ),
 )
 
 FORBIDDEN_MARKERS = (
@@ -53,6 +64,7 @@ FORBIDDEN_MARKERS = (
 )
 
 MISLEADING_PHRASES = (
+    "real provider success",
     "real provider started",
     "review was enqueued",
     "canonical state updated",
@@ -75,6 +87,14 @@ ALLOWED_BOUNDARY_PHRASES = (
     "canonical_state_mutated",
     "db_written",
     "real_provider_touched",
+    "real_provider_mode",
+    "actual_http_transport",
+    "test_http_server",
+    "fake_server_evidence_not_real_success",
+    "real_network_call",
+    "raw_provider_body_persisted",
+    "fake-server evidence, not real provider success",
+    "raw_provider_body_persisted=false",
     "behavior_memory_updated",
 )
 
@@ -183,6 +203,7 @@ def scan_html_source(html_source: str) -> dict[str, object]:
     missing_required = [
         text for text in REQUIRED_TEXTS if text.casefold() not in required_source
     ]
+    missing_mode_text = _missing_mode_text(required_source)
     forbidden_hits = [
         marker for marker in FORBIDDEN_MARKERS if marker.casefold() in lowered_scan
     ]
@@ -196,12 +217,15 @@ def scan_html_source(html_source: str) -> dict[str, object]:
     ]
     return {
         "required_text": list(REQUIRED_TEXTS),
+        "mode_text_groups": [list(group) for group in MODE_TEXT_GROUPS],
         "missing_required_text": missing_required,
+        "missing_mode_text": missing_mode_text,
         "forbidden_marker_hits": forbidden_hits,
         "misleading_phrase_hits": misleading_hits,
         "external_asset_hits": external_hits,
         "source_success": (
             not missing_required
+            and not missing_mode_text
             and not forbidden_hits
             and not misleading_hits
             and not external_hits
@@ -225,6 +249,14 @@ def _write_outputs(json_path: Path, report_path: Path, payload: dict[str, object
     report_path.write_text(_render_report(payload), encoding="utf-8")
 
 
+def _missing_mode_text(required_source: str) -> list[str]:
+    for group in MODE_TEXT_GROUPS:
+        missing = [text for text in group if text.casefold() not in required_source]
+        if not missing:
+            return []
+    return [" or ".join(group[0] for group in MODE_TEXT_GROUPS)]
+
+
 def _render_report(payload: dict[str, object]) -> str:
     return "\n".join(
         (
@@ -239,6 +271,7 @@ def _render_report(payload: dict[str, object]) -> str:
             f"- height: `{payload.get('height')}`",
             f"- screenshot_size_bytes: `{payload.get('screenshot_size_bytes')}`",
             f"- missing_required_text: `{payload.get('missing_required_text')}`",
+            f"- missing_mode_text: `{payload.get('missing_mode_text')}`",
             f"- forbidden_marker_hits: `{payload.get('forbidden_marker_hits')}`",
             f"- misleading_phrase_hits: `{payload.get('misleading_phrase_hits')}`",
             f"- external_asset_hits: `{payload.get('external_asset_hits')}`",

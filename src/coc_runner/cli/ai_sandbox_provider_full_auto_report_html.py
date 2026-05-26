@@ -38,6 +38,7 @@ FORBIDDEN_MARKERS = (
 )
 
 MISLEADING_PHRASES = (
+    "real provider success",
     "real provider started",
     "review was enqueued",
     "canonical state updated",
@@ -162,7 +163,17 @@ def run_ai_sandbox_provider_full_auto_report_html(
             "stop_reason": run_payload.get("stop_reason"),
             "provider_call_count": run_payload.get("provider_call_count"),
             "run_fingerprint": run_payload.get("run_fingerprint"),
-            "mock_provider": True,
+            "mock_provider": run_payload.get("mock_provider") is True,
+            "real_provider_mode": run_payload.get("real_provider_mode") is True,
+            "actual_http_transport": run_payload.get("actual_http_transport") is True,
+            "test_http_server": run_payload.get("test_http_server") is True,
+            "fake_server_evidence_not_real_success": (
+                run_payload.get("fake_server_evidence_not_real_success") is True
+            ),
+            "real_network_call": run_payload.get("real_network_call"),
+            "raw_provider_body_persisted": (
+                run_payload.get("raw_provider_body_persisted") is True
+            ),
             "real_provider_touched": False,
             "db_written": False,
             "review_enqueued": False,
@@ -194,11 +205,40 @@ def render_provider_full_auto_report_html(
         "table_loop_used": run_payload.get("table_loop_used") is False,
         "behavior_memory_updated": run_payload.get("behavior_memory_updated") is False,
         "mock_provider": run_payload.get("mock_provider") is True,
+        "real_provider_mode": run_payload.get("real_provider_mode") is True,
+        "actual_http_transport": run_payload.get("actual_http_transport") is True,
+        "test_http_server": run_payload.get("test_http_server") is True,
+        "real_network_call": run_payload.get("real_network_call") is False,
+        "fake_server_evidence_not_real_success": (
+            run_payload.get("fake_server_evidence_not_real_success") is True
+        ),
         "real_provider_touched": run_payload.get("real_provider_touched") is False,
         "raw_provider_body_persisted": (
             run_payload.get("raw_provider_body_persisted") is False
         ),
     }
+    provider_mode_badge = (
+        "real-provider mode"
+        if run_payload.get("real_provider_mode") is True
+        else "Mock provider only"
+    )
+    provider_mode_copy = (
+        "real-provider mode / actual HTTP transport / test HTTP server / "
+        "fake-server evidence, not real provider success / real_network_call=false"
+        if run_payload.get("real_provider_mode") is True
+        else "Mock provider only"
+    )
+    fake_server_badges = (
+        (
+            _badge("actual HTTP transport"),
+            _badge("test HTTP server"),
+            _badge("fake-server evidence, not real provider success"),
+            _badge("real_network_call=false"),
+            _badge("raw_provider_body_persisted=false"),
+        )
+        if run_payload.get("real_provider_mode") is True
+        else ()
+    )
     parts = [
         "<!doctype html>",
         '<html lang="zh-CN">',
@@ -213,13 +253,14 @@ def render_provider_full_auto_report_html(
         "<body>",
         '<main class="report">',
         '<section class="hero">',
-        '<p class="eyebrow">Cyber-cricket preview · Sandbox only · Mock provider only</p>',
+        f'<p class="eyebrow">Cyber-cricket preview · Sandbox only · {_e(provider_mode_badge)}</p>',
         "<h1>Provider-backed full-auto AI Sandbox</h1>",
         "<p class=\"hero-copy\">Cyber-cricket preview for a mocked-provider AI KP "
         "and AI PL roster. Not authoritative; evidence artifacts only.</p>",
         '<div class="badge-row">',
         _badge("Sandbox only"),
-        _badge("Mock provider only"),
+        _badge(provider_mode_badge),
+        *fake_server_badges,
         _badge("Not authoritative"),
         _badge("No DB write"),
         _badge("No real provider"),
@@ -233,7 +274,7 @@ def render_provider_full_auto_report_html(
         "<h2>safety boundary cards</h2>",
         '<div class="cards">',
         _card("Sandbox only", "Artifact-only preview; no production route promotion."),
-        _card("Mock provider only", "Built-in deterministic mocked provider outputs."),
+        _card(provider_mode_badge, provider_mode_copy),
         _card("No DB write", "No persistence or canonical state changes."),
         _card("No real provider", "No localhost provider or model process touched."),
         _card("No review enqueue", "Review handoff remains human-gated evidence."),
@@ -354,8 +395,18 @@ def _strip_allowed_boundary_text(text: str) -> str:
         "No DB write": "db-not-written",
         "db_written": "db-boundary-field",
         "No real provider": "real-provider-not-used",
+        "real_provider_mode": "real-provider-mode-boundary-field",
+        "actual_http_transport": "actual-http-transport-boundary-field",
+        "actual HTTP transport": "actual-http-transport-boundary-copy",
+        "test_http_server": "test-http-server-boundary-field",
+        "test HTTP server": "test-http-server-boundary-copy",
+        "fake_server_evidence_not_real_success": "fake-server-evidence-boundary-field",
+        "fake-server evidence, not real provider success": "fake-server-evidence-not-success",
+        "real_network_call": "network-call-boundary-field",
+        "real_network_call=false": "network-call-false-boundary-copy",
         "real_provider_touched": "real-provider-boundary-field",
         "raw_provider_body_persisted": "raw-provider-body-boundary-field",
+        "raw_provider_body_persisted=false": "raw-provider-body-false-boundary-copy",
         "No behavior memory update": "behavior-memory-not-updated",
         "behavior_memory_updated": "behavior-memory-boundary-field",
         "Not authoritative": "not-authoritative-boundary",
