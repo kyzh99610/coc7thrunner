@@ -99,6 +99,86 @@ def test_every_disabled_action_has_mutation_callback_bound_false() -> None:
     assert not any(action.mutation_callback_bound for action in _props().disabled_actions)
 
 
+def test_m0_demo_card_appears_in_internal_shell_props() -> None:
+    assert _m0_card().card_id == "generated-full-auto-m0-demo"
+
+
+def test_m0_demo_card_title_is_generated_full_auto_m0_demo() -> None:
+    assert _m0_card().title == "Generated Full-Auto M0 Demo"
+
+
+def test_m0_demo_card_status_ready() -> None:
+    assert _m0_card().status == "Ready"
+
+
+def test_m0_demo_card_contains_mock_provider_cyber_cricket_preview() -> None:
+    assert _m0_card().subtitle == "Mock-provider cyber-cricket preview"
+
+
+@pytest.mark.parametrize(
+    "capability",
+    (
+        "generated scenario: yes",
+        "generated party: yes",
+        "AI KP + AI PL multi-round run: yes",
+        "HTML report: yes",
+        "visual smoke: yes",
+        "index/manifest: yes",
+    ),
+)
+def test_m0_demo_card_contains_capabilities(capability: str) -> None:
+    assert capability in _m0_card().capabilities
+
+
+@pytest.mark.parametrize(
+    "path_label",
+    (
+        r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-index.html",
+        r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-manifest.json",
+    ),
+)
+def test_m0_demo_card_contains_path_labels(path_label: str) -> None:
+    assert path_label in _m0_card().path_labels
+
+
+@pytest.mark.parametrize(
+    "command_label",
+    (
+        r"scripts\build_generated_full_auto_m0_demo_bundle.py",
+        r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py",
+    ),
+)
+def test_m0_demo_card_contains_command_labels(command_label: str) -> None:
+    assert command_label in _m0_card().command_labels
+
+
+@pytest.mark.parametrize(
+    "badge",
+    ("Sandbox only", "Mock provider only", "Artifact-only", "Not authoritative"),
+)
+def test_m0_demo_card_contains_mode_badges(badge: str) -> None:
+    assert badge in _m0_card().mode_badges
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    (
+        "No DB write",
+        "No real provider",
+        "No review enqueue",
+        "No canonical mutation",
+        "No table-loop",
+        "Requires human review for handoff",
+    ),
+)
+def test_m0_demo_card_contains_boundary_copy(boundary: str) -> None:
+    assert boundary in _m0_card().boundary_copy
+
+
+def test_m0_demo_card_disabled_actions_have_mutation_callback_bound_false() -> None:
+    assert not any(action.mutation_callback_bound for action in _m0_card().disabled_actions)
+
+
 def test_artifact_rows_preserve_source_modes() -> None:
     view = build_sample_artifact_browser_view_model()
     props = ADAPTER.adapt(view)
@@ -381,6 +461,12 @@ def _props() -> AiSandboxInternalShellLandingProps:
 
 def _safety_labels(props: AiSandboxInternalShellLandingProps) -> set[str]:
     return {card.label for card in props.safety_cards}
+
+
+def _m0_card():
+    cards = _props().m0_demo_cards
+    assert cards
+    return cards[0]
 
 
 def _props_with_changed_action(

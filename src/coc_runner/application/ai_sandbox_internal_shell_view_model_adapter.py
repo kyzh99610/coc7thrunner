@@ -113,6 +113,38 @@ class AiSandboxInternalShellActionProps:
 
 
 @dataclass(frozen=True)
+class AiSandboxInternalShellM0DemoCardProps:
+    card_id: str
+    title: str
+    subtitle: str
+    status: str
+    mode_badges: tuple[str, ...]
+    capabilities: tuple[str, ...]
+    path_labels: tuple[str, ...]
+    command_labels: tuple[str, ...]
+    disabled_actions: tuple[AiSandboxInternalShellActionProps, ...]
+    boundary_copy: tuple[str, ...]
+    metadata: Mapping[str, str] | None = None
+
+    def to_payload(self) -> JsonObject:
+        return {
+            "card_id": self.card_id,
+            "title": self.title,
+            "subtitle": self.subtitle,
+            "status": self.status,
+            "mode_badges": list(self.mode_badges),
+            "capabilities": list(self.capabilities),
+            "path_labels": list(self.path_labels),
+            "command_labels": list(self.command_labels),
+            "disabled_actions": [
+                action.to_payload() for action in self.disabled_actions
+            ],
+            "boundary_copy": list(self.boundary_copy),
+            "metadata": dict(self.metadata or {}),
+        }
+
+
+@dataclass(frozen=True)
 class AiSandboxInternalShellArtifactRowProps:
     row_id: str
     artifact_id: str
@@ -206,6 +238,7 @@ class AiSandboxInternalShellLandingProps:
     artifact_rows: tuple[AiSandboxInternalShellArtifactRowProps, ...]
     section_props: tuple[AiSandboxInternalShellSectionProps, ...]
     disabled_actions: tuple[AiSandboxInternalShellActionProps, ...]
+    m0_demo_cards: tuple[AiSandboxInternalShellM0DemoCardProps, ...]
     diagnostics: AiSandboxInternalShellDiagnosticsProps | None
     boundary_copy: tuple[str, ...]
     props_fingerprint: str
@@ -227,6 +260,7 @@ class AiSandboxInternalShellLandingProps:
             "artifact_rows": [row.to_payload() for row in self.artifact_rows],
             "section_props": [section.to_payload() for section in self.section_props],
             "disabled_actions": [action.to_payload() for action in self.disabled_actions],
+            "m0_demo_cards": [card.to_payload() for card in self.m0_demo_cards],
             "diagnostics": self.diagnostics.to_payload() if self.diagnostics else None,
             "boundary_copy": list(self.boundary_copy),
             "props_fingerprint": self.props_fingerprint,
@@ -289,6 +323,7 @@ class AiSandboxInternalShellViewModelAdapter:
             artifact_rows=artifact_rows,
             section_props=_section_props(len(view_model.items)),
             disabled_actions=_disabled_actions(),
+            m0_demo_cards=_m0_demo_cards(),
             diagnostics=_diagnostics_from_view_model(view_model),
             boundary_copy=(
                 "Sandbox only",
@@ -321,6 +356,7 @@ class AiSandboxInternalShellViewModelAdapter:
         _validate_required_props(props, errors)
         _validate_landing_boundary_flags(props, errors)
         _validate_actions(props.disabled_actions, errors)
+        _validate_m0_demo_cards(props.m0_demo_cards, errors)
         _validate_artifact_rows(props.artifact_rows, errors)
         _validate_marker_fields(_props_marker_fields(props), errors)
         return AiSandboxInternalShellAdapterValidationResult(
@@ -479,6 +515,90 @@ def _section_props(item_count: int) -> tuple[AiSandboxInternalShellSectionProps,
     )
 
 
+def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
+    disabled_actions = (
+        AiSandboxInternalShellActionProps(
+            action_id="m0-open-local-file",
+            label="Open local file",
+            state=AiSandboxInternalShellActionState.FUTURE_GATED,
+            explanation=(
+                "Disabled / future-gated: open the generated index file manually "
+                "from the explicit path label."
+            ),
+            metadata={"surface": "m0_demo_card"},
+            mutation_callback_bound=False,
+        ),
+        AiSandboxInternalShellActionProps(
+            action_id="m0-run-real-provider",
+            label="Run real provider",
+            state=AiSandboxInternalShellActionState.DISABLED,
+            explanation="Disabled: requires explicit localhost endpoint and operator acks.",
+            metadata={"surface": "m0_demo_card"},
+            mutation_callback_bound=False,
+        ),
+        AiSandboxInternalShellActionProps(
+            action_id="m0-enqueue-review",
+            label="Enqueue review",
+            state=AiSandboxInternalShellActionState.DISABLED,
+            explanation="Disabled: the M0 demo is artifact-only evidence.",
+            metadata={"surface": "m0_demo_card"},
+            mutation_callback_bound=False,
+        ),
+        AiSandboxInternalShellActionProps(
+            action_id="m0-apply-canonical-mutation",
+            label="Apply canonical mutation",
+            state=AiSandboxInternalShellActionState.DISABLED,
+            explanation="Disabled: canonical changes require separate human review.",
+            metadata={"surface": "m0_demo_card"},
+            mutation_callback_bound=False,
+        ),
+    )
+    return (
+        AiSandboxInternalShellM0DemoCardProps(
+            card_id="generated-full-auto-m0-demo",
+            title="Generated Full-Auto M0 Demo",
+            subtitle="Mock-provider cyber-cricket preview",
+            status="Ready",
+            mode_badges=(
+                "Sandbox only",
+                "Mock provider only",
+                "Artifact-only",
+                "Not authoritative",
+            ),
+            capabilities=(
+                "generated scenario: yes",
+                "generated party: yes",
+                "AI KP + AI PL multi-round run: yes",
+                "HTML report: yes",
+                "visual smoke: yes",
+                "index/manifest: yes",
+            ),
+            path_labels=(
+                r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-index.html",
+                r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-manifest.json",
+            ),
+            command_labels=(
+                r"scripts\build_generated_full_auto_m0_demo_bundle.py",
+                r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py",
+            ),
+            disabled_actions=disabled_actions,
+            boundary_copy=(
+                "No DB write",
+                "No real provider",
+                "No review enqueue",
+                "No canonical mutation",
+                "No table-loop",
+                "Requires human review for handoff",
+            ),
+            metadata={
+                "source": "static_m0_demo_card",
+                "runtime_artifact_read": "false",
+                "production_route": "false",
+            },
+        ),
+    )
+
+
 def _disabled_actions() -> tuple[AiSandboxInternalShellActionProps, ...]:
     specs = (
         (
@@ -541,6 +661,14 @@ def _disabled_actions() -> tuple[AiSandboxInternalShellActionProps, ...]:
         )
         for action_id, label, state, explanation in specs
     )
+
+
+def _validate_m0_demo_cards(
+    cards: Sequence[AiSandboxInternalShellM0DemoCardProps],
+    errors: list[AiSandboxInternalShellAdapterViolation],
+) -> None:
+    for card in cards:
+        _validate_actions(card.disabled_actions, errors)
 
 
 def _diagnostics_from_view_model(
@@ -781,6 +909,34 @@ def _props_marker_fields(props: AiSandboxInternalShellLandingProps) -> tuple[tup
                 (f"disabled_actions.{action.action_id}.metadata", _metadata_text(action.metadata or {})),
             )
         )
+    for card in props.m0_demo_cards:
+        fields.extend(
+            (
+                (f"m0_demo_cards.{card.card_id}.title", card.title),
+                (f"m0_demo_cards.{card.card_id}.subtitle", card.subtitle),
+                (f"m0_demo_cards.{card.card_id}.status", card.status),
+                (f"m0_demo_cards.{card.card_id}.mode_badges", " ".join(card.mode_badges)),
+                (f"m0_demo_cards.{card.card_id}.capabilities", " ".join(card.capabilities)),
+                (f"m0_demo_cards.{card.card_id}.path_labels", " ".join(card.path_labels)),
+                (f"m0_demo_cards.{card.card_id}.command_labels", " ".join(card.command_labels)),
+                (f"m0_demo_cards.{card.card_id}.boundary_copy", " ".join(card.boundary_copy)),
+                (f"m0_demo_cards.{card.card_id}.metadata", _metadata_text(card.metadata or {})),
+            )
+        )
+        for action in card.disabled_actions:
+            fields.extend(
+                (
+                    (f"m0_demo_cards.{card.card_id}.actions.{action.action_id}.label", action.label),
+                    (
+                        f"m0_demo_cards.{card.card_id}.actions.{action.action_id}.explanation",
+                        action.explanation,
+                    ),
+                    (
+                        f"m0_demo_cards.{card.card_id}.actions.{action.action_id}.metadata",
+                        _metadata_text(action.metadata or {}),
+                    ),
+                )
+            )
     if props.diagnostics:
         fields.extend(
             (

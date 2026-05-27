@@ -222,6 +222,7 @@ def render_internal_shell_static_mock_html(view: AiSandboxArtifactBrowserViewMod
         _li("Visual smoke reports"),
         "</ul>",
         "</section>",
+        _render_m0_demo_card(),
         '<section class="panel">',
         "<h2>Artifact Browser</h2>",
         f"<p>source modes: {_e(source_mode_labels)}</p>",
@@ -258,6 +259,58 @@ def render_internal_shell_static_mock_html(view: AiSandboxArtifactBrowserViewMod
         "</html>",
     ]
     return "\n".join(parts)
+
+
+def _render_m0_demo_card() -> str:
+    return "\n".join(
+        (
+            '<section class="panel m0-demo-card">',
+            "<h2>Generated Full-Auto M0 Demo</h2>",
+            "<p>Mock-provider cyber-cricket preview</p>",
+            '<p class="group-badge">Ready</p>',
+            '<div class="cards">',
+            _card("Sandbox only", "Static demo card; no production route."),
+            _card("Mock provider only", "No real provider call is made."),
+            _card("Artifact-only", "Index and manifest are path labels only."),
+            _card("Not authoritative", "Requires human review for handoff."),
+            "</div>",
+            "<ul>",
+            _li("generated scenario: yes"),
+            _li("generated party: yes"),
+            _li("AI KP + AI PL multi-round run: yes"),
+            _li("HTML report: yes"),
+            _li("visual smoke: yes"),
+            _li("index/manifest: yes"),
+            "</ul>",
+            "<h3>Paths</h3>",
+            "<ul>",
+            _li(r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-index.html"),
+            _li(r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-manifest.json"),
+            "</ul>",
+            "<h3>Commands</h3>",
+            "<ul>",
+            _li(r"scripts\build_generated_full_auto_m0_demo_bundle.py"),
+            _li(r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py"),
+            "</ul>",
+            "<h3>Disabled actions</h3>",
+            "<ul>",
+            _li("Open generated-full-auto-m0-demo-index.html: disabled / future-gated"),
+            _li("Run real provider: disabled / requires explicit endpoint"),
+            _li("Enqueue review: disabled"),
+            _li("Apply canonical mutation: disabled"),
+            "</ul>",
+            "<h3>Boundary</h3>",
+            "<ul>",
+            _li("No DB write"),
+            _li("No real provider"),
+            _li("No review enqueue"),
+            _li("No canonical mutation"),
+            _li("No table-loop"),
+            _li("Requires human review for handoff"),
+            "</ul>",
+            "</section>",
+        )
+    )
 
 
 def _render_group(

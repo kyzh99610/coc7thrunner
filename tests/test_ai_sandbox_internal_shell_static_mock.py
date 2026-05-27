@@ -53,6 +53,11 @@ def test_cli_renders_static_html_mock(tmp_path: Path) -> None:
         "Observer Report Viewer Placeholder",
         "Review Handoff Viewer Placeholder",
         "Diagnostics / Safety Scan Panel",
+        "Generated Full-Auto M0 Demo",
+        "Mock-provider cyber-cricket preview",
+        "Ready",
+        "Artifact-only",
+        "Open generated-full-auto-m0-demo-index.html",
     ),
 )
 def test_html_contains_required_static_mock_text(tmp_path: Path, text: str) -> None:
@@ -75,6 +80,50 @@ def test_html_includes_artifact_kind_names(tmp_path: Path) -> None:
     html = _html(tmp_path)
     for artifact_kind in AiSandboxArtifactBrowserKind:
         assert artifact_kind.value in html
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        "generated scenario: yes",
+        "generated party: yes",
+        "AI KP + AI PL multi-round run: yes",
+        "build-artifacts\\local-model-baseline\\phase26a\\generated-full-auto-m0-demo-index.html",
+        "build-artifacts\\local-model-baseline\\phase26a\\generated-full-auto-m0-demo-manifest.json",
+        "scripts\\build_generated_full_auto_m0_demo_bundle.py",
+        "scripts\\visual_smoke_generated_full_auto_m0_demo_bundle.py",
+        "No DB write",
+        "No real provider",
+        "No review enqueue",
+        "No canonical mutation",
+        "No table-loop",
+        "Requires human review for handoff",
+    ),
+)
+def test_html_includes_m0_demo_card_text(tmp_path: Path, text: str) -> None:
+    _run_cli(tmp_path)
+
+    assert text in _html(tmp_path)
+
+
+def test_static_mock_html_has_no_script_tag(tmp_path: Path) -> None:
+    _run_cli(tmp_path)
+
+    assert "<script" not in _html(tmp_path).casefold()
+
+
+def test_static_mock_html_has_no_external_js(tmp_path: Path) -> None:
+    _run_cli(tmp_path)
+
+    html = _html(tmp_path).casefold()
+    assert 'src="http' not in html
+    assert "src='http" not in html
+
+
+def test_static_mock_html_has_no_remote_image(tmp_path: Path) -> None:
+    _run_cli(tmp_path)
+
+    assert "<img" not in _html(tmp_path).casefold()
 
 
 def test_html_escapes_script_from_fixture_display_name(
@@ -220,6 +269,17 @@ def test_source_has_no_runtime_service_imports() -> None:
         "approve",
     ):
         assert forbidden not in import_tokens
+
+
+def test_source_does_not_read_build_artifacts_at_runtime() -> None:
+    source = Path("src/coc_runner/cli/ai_sandbox_internal_shell_static_mock.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert ".read_text(" not in source
+    assert ".iterdir(" not in source
+    assert ".glob(" not in source
+    assert ".rglob(" not in source
 
 
 def _patch_view_metadata(monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
