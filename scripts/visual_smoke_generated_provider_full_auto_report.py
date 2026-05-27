@@ -19,7 +19,6 @@ REQUIRED_TEXTS = (
     "Generated scenario",
     "Generated party",
     "Sandbox only",
-    "Mock provider only",
     "Not authoritative",
     "No DB write",
     "No real provider",
@@ -45,6 +44,18 @@ REQUIRED_TEXTS = (
     "non-authoritative guarantees",
 )
 
+MODE_TEXT_GROUPS = (
+    ("Mock provider only",),
+    (
+        "real-provider mode",
+        "actual HTTP transport",
+        "test HTTP server",
+        "fake-server evidence, not real provider success",
+        "real_network_call=false",
+        "raw_provider_body_persisted=false",
+    ),
+)
+
 FORBIDDEN_MARKERS = (
     "raw_context",
     "raw_provider_envelope",
@@ -68,6 +79,7 @@ MISLEADING_PHRASES = (
     "behavior memory updated",
     "DB write completed",
     "production route enabled",
+    "real provider success",
     "KP-only truth raw",
     "player-private raw",
 )
@@ -86,7 +98,17 @@ ALLOWED_BOUNDARY_PHRASES = (
     "canonical_state_mutated",
     "db_written",
     "real_provider_touched",
+    "real_provider_mode",
+    "actual_http_transport",
+    "actual HTTP transport",
+    "test_http_server",
+    "test HTTP server",
+    "fake_server_evidence_not_real_success",
+    "fake-server evidence, not real provider success",
+    "real_network_call",
+    "real_network_call=false",
     "raw_provider_body_persisted",
+    "raw_provider_body_persisted=false",
     "behavior_memory_updated",
     "not_authoritative",
     "requires_human_review_for_handoff",
@@ -206,6 +228,7 @@ def scan_html_source(html_source: str) -> dict[str, object]:
     misleading_hits = [
         phrase for phrase in MISLEADING_PHRASES if phrase.casefold() in lowered_scan
     ]
+    missing_mode_text = _missing_mode_text(required_source)
     external_hits = [
         marker
         for marker in ("<script", " src=\"http", " src='http", "<img src=\"http", "<img src='http")
@@ -214,11 +237,13 @@ def scan_html_source(html_source: str) -> dict[str, object]:
     return {
         "required_text": list(REQUIRED_TEXTS),
         "missing_required_text": missing_required,
+        "missing_mode_text": missing_mode_text,
         "forbidden_marker_hits": forbidden_hits,
         "misleading_phrase_hits": misleading_hits,
         "external_asset_hits": external_hits,
         "source_success": (
             not missing_required
+            and not missing_mode_text
             and not forbidden_hits
             and not misleading_hits
             and not external_hits
@@ -232,6 +257,14 @@ def _strip_allowed_boundary_phrases(value: str) -> str:
         stripped = stripped.replace(phrase, "")
         stripped = stripped.replace(phrase.casefold(), "")
     return stripped
+
+
+def _missing_mode_text(required_source: str) -> list[str]:
+    for group in MODE_TEXT_GROUPS:
+        missing = [text for text in group if text.casefold() not in required_source]
+        if not missing:
+            return []
+    return [" or ".join(group[0] for group in MODE_TEXT_GROUPS)]
 
 
 def _write_outputs(json_path: Path, report_path: Path, payload: dict[str, object]) -> None:
@@ -256,6 +289,7 @@ def _render_report(payload: dict[str, object]) -> str:
             f"- height: `{payload.get('height')}`",
             f"- screenshot_size_bytes: `{payload.get('screenshot_size_bytes')}`",
             f"- missing_required_text: `{payload.get('missing_required_text')}`",
+            f"- missing_mode_text: `{payload.get('missing_mode_text')}`",
             f"- forbidden_marker_hits: `{payload.get('forbidden_marker_hits')}`",
             f"- misleading_phrase_hits: `{payload.get('misleading_phrase_hits')}`",
             f"- external_asset_hits: `{payload.get('external_asset_hits')}`",

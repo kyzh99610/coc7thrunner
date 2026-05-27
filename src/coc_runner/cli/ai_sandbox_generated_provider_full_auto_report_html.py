@@ -208,11 +208,44 @@ def render_generated_provider_full_auto_report_html(
         "table_loop_used": run_payload.get("table_loop_used") is False,
         "behavior_memory_updated": run_payload.get("behavior_memory_updated") is False,
         "mock_provider": run_payload.get("mock_provider") is True,
+        "real_provider_mode": run_payload.get("real_provider_mode") is True,
+        "actual_http_transport": run_payload.get("actual_http_transport") is True,
+        "test_http_server": run_payload.get("test_http_server") is True,
+        "real_network_call": run_payload.get("real_network_call") is False,
+        "fake_server_evidence_not_real_success": (
+            run_payload.get("fake_server_evidence_not_real_success") is True
+        ),
         "real_provider_touched": run_payload.get("real_provider_touched") is False,
         "raw_provider_body_persisted": (
             run_payload.get("raw_provider_body_persisted") is False
         ),
     }
+    provider_badges = (
+        (
+            _badge("real-provider mode"),
+            _badge("actual HTTP transport"),
+            _badge("test HTTP server"),
+            _badge("fake-server evidence, not real provider success"),
+            _badge("real_network_call=false"),
+            _badge("raw_provider_body_persisted=false"),
+        )
+        if run_payload.get("real_provider_mode") is True
+        else (_badge("Mock provider only"),)
+    )
+    provider_cards = (
+        (
+            _card(
+                "real-provider mode",
+                "Actual HTTP transport against test HTTP server only.",
+            ),
+            _card(
+                "fake-server evidence, not real provider success",
+                "real_network_call=false and raw_provider_body_persisted=false.",
+            ),
+        )
+        if run_payload.get("real_provider_mode") is True
+        else (_card("Mock provider only", "No localhost provider or model process touched."),)
+    )
     parts = [
         "<!doctype html>",
         '<html lang="zh-CN">',
@@ -235,7 +268,7 @@ def render_generated_provider_full_auto_report_html(
         _badge("Generated scenario"),
         _badge("Generated party"),
         _badge("Sandbox only"),
-        _badge("Mock provider only"),
+        *provider_badges,
         _badge("Not authoritative"),
         _badge("No DB write"),
         _badge("No real provider"),
@@ -251,7 +284,7 @@ def render_generated_provider_full_auto_report_html(
         _card("Sandbox only", "Artifact-only generated preview; no production route."),
         _card("Generated scenario", "Public premise and fingerprints only."),
         _card("Generated party", "Public roster only; no raw player-private profiles."),
-        _card("Mock provider only", "No localhost provider or model process touched."),
+        *provider_cards,
         _card("No DB write", "No persistence or canonical state changes."),
         _card("No real provider", "No real provider calls happened."),
         _card("No review enqueue", "Review handoff remains human-gated evidence."),
@@ -385,7 +418,17 @@ def _strip_allowed_boundary_text(text: str) -> str:
         "db_written": "db-boundary-field",
         "No real provider": "real-provider-not-used",
         "real_provider_touched": "real-provider-boundary-field",
+        "real_provider_mode": "real-provider-mode-boundary-field",
+        "actual_http_transport": "actual-http-transport-boundary-field",
+        "actual HTTP transport": "actual-http-transport-boundary-copy",
+        "test_http_server": "test-http-server-boundary-field",
+        "test HTTP server": "test-http-server-boundary-copy",
+        "fake_server_evidence_not_real_success": "fake-server-evidence-boundary-field",
+        "fake-server evidence, not real provider success": "fake-server-evidence-not-success",
+        "real_network_call": "network-call-boundary-field",
+        "real_network_call=false": "network-call-false-boundary-copy",
         "raw_provider_body_persisted": "raw-provider-body-boundary-field",
+        "raw_provider_body_persisted=false": "raw-provider-body-false-boundary-copy",
         "No behavior memory update": "behavior-memory-not-updated",
         "behavior_memory_updated": "behavior-memory-boundary-field",
         "Not authoritative": "not-authoritative-boundary",
