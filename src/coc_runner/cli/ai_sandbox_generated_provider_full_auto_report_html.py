@@ -1,0 +1,539 @@
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, TextIO
+
+
+REQUIRED_ACK_FLAGS = {
+    "sandbox_only_ack": "--sandbox-only-ack",
+    "artifact_only_ack": "--artifact-only-ack",
+    "generated_scenario_ack": "--generated-scenario-ack",
+    "generated_party_ack": "--generated-party-ack",
+    "mock_provider_ack": "--mock-provider-ack",
+    "non_authoritative_ack": "--non-authoritative-ack",
+    "no_db_write": "--no-db-write",
+    "no_real_provider": "--no-real-provider",
+    "no_review_enqueue": "--no-review-enqueue",
+    "no_canonical_mutation": "--no-canonical-mutation",
+    "no_table_loop": "--no-table-loop",
+}
+
+FORBIDDEN_MARKERS = (
+    "raw_context",
+    "raw_provider_envelope",
+    "raw_model_output",
+    "session_json",
+    "private_notes",
+    "secret_state_refs",
+    "authoritative_apply",
+    "enqueue_review",
+    "approve_action",
+    "table_loop",
+    "production_ai_enabled",
+    "autonomous_canonical",
+    "canonical_progression",
+)
+
+MISLEADING_PHRASES = (
+    "real provider started",
+    "review was enqueued",
+    "canonical state updated",
+    "behavior memory updated",
+    "DB write completed",
+    "production route enabled",
+    "KP-only truth raw",
+    "player-private raw",
+)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Developer-only HTML report renderer for generated-provider full-auto "
+            "AI Sandbox preview artifacts. It reads explicit JSON/Markdown files "
+            "only; it does not call providers, write DB state, enqueue review, or "
+            "mutate canonical state."
+        )
+    )
+    parser.add_argument("--run-json", required=True)
+    parser.add_argument("--preview-md", required=True)
+    parser.add_argument("--summary-md", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--sandbox-only-ack", action="store_true")
+    parser.add_argument("--artifact-only-ack", action="store_true")
+    parser.add_argument("--generated-scenario-ack", action="store_true")
+    parser.add_argument("--generated-party-ack", action="store_true")
+    parser.add_argument("--mock-provider-ack", action="store_true")
+    parser.add_argument("--non-authoritative-ack", action="store_true")
+    parser.add_argument("--no-db-write", action="store_true")
+    parser.add_argument("--no-real-provider", action="store_true")
+    parser.add_argument("--no-review-enqueue", action="store_true")
+    parser.add_argument("--no-canonical-mutation", action="store_true")
+    parser.add_argument("--no-table-loop", action="store_true")
+    return parser
+
+
+def run_ai_sandbox_generated_provider_full_auto_report_html(
+    argv: Sequence[str] | None = None,
+    *,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+) -> int:
+    output = stdout or sys.stdout
+    errors = stderr or sys.stderr
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    missing_ack = _missing_required_ack(args)
+    if missing_ack:
+        _write_error(
+            errors,
+            "generated_provider_full_auto_report_missing_ack",
+            f"Missing required boundary acknowledgement: {missing_ack}",
+            missing_ack,
+        )
+        return 2
+
+    paths = {
+        "run_json": Path(args.run_json),
+        "preview_md": Path(args.preview_md),
+        "summary_md": Path(args.summary_md),
+        "output": Path(args.output),
+    }
+    invalid_path = _validate_paths(paths)
+    if invalid_path is not None:
+        _write_error(
+            errors,
+            "generated_provider_full_auto_report_invalid_path",
+            invalid_path[0],
+            invalid_path[1],
+        )
+        return 2
+
+    try:
+        run_payload = json.loads(paths["run_json"].read_text(encoding="utf-8"))
+        preview_md = paths["preview_md"].read_text(encoding="utf-8")
+        summary_md = paths["summary_md"].read_text(encoding="utf-8")
+    except (OSError, json.JSONDecodeError) as exc:
+        _write_error(
+            errors,
+            "generated_provider_full_auto_report_input_read_failed",
+            str(exc),
+            "input",
+        )
+        return 2
+
+    unsafe_input = _scan_forbidden_text(
+        json.dumps(run_payload, ensure_ascii=False, sort_keys=True),
+        preview_md,
+        summary_md,
+    )
+    if unsafe_input is not None:
+        _write_error(
+            errors,
+            "generated_provider_full_auto_report_input_unsafe",
+            unsafe_input,
+            "input",
+        )
+        return 2
+
+    html_text = render_generated_provider_full_auto_report_html(
+        run_payload=run_payload,
+        preview_markdown=preview_md,
+        summary_markdown=summary_md,
+    )
+    unsafe_html = _scan_forbidden_text(html_text)
+    if unsafe_html is not None:
+        _write_error(
+            errors,
+            "generated_provider_full_auto_report_html_unsafe",
+            unsafe_html,
+            "html",
+        )
+        return 2
+
+    paths["output"].parent.mkdir(parents=True, exist_ok=True)
+    paths["output"].write_text(html_text, encoding="utf-8")
+    _write_json(
+        output,
+        {
+            "ok": True,
+            "output_path": str(paths["output"]),
+            "generation_id": run_payload.get("generation_id"),
+            "run_id": run_payload.get("run_id"),
+            "stop_reason": run_payload.get("stop_reason"),
+            "generation_provider_call_count": run_payload.get(
+                "generation_provider_call_count"
+            ),
+            "run_provider_call_count": run_payload.get("run_provider_call_count"),
+            "total_provider_call_count": run_payload.get("total_provider_call_count"),
+            "run_fingerprint": run_payload.get("run_fingerprint"),
+            "generation_fingerprint": run_payload.get("generation_fingerprint"),
+            "integrated_fingerprint": run_payload.get("integrated_fingerprint"),
+            "mock_provider": run_payload.get("mock_provider") is True,
+            "real_provider_touched": False,
+            "raw_provider_body_persisted": False,
+            "db_written": False,
+            "review_enqueued": False,
+            "canonical_state_mutated": False,
+            "table_loop_used": False,
+        },
+    )
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    return run_ai_sandbox_generated_provider_full_auto_report_html(argv)
+
+
+def render_generated_provider_full_auto_report_html(
+    *,
+    run_payload: Mapping[str, Any],
+    preview_markdown: str,
+    summary_markdown: str,
+) -> str:
+    roster = run_payload.get("party_roster") or ()
+    timeline = run_payload.get("timeline") or ()
+    actor_order = run_payload.get("actor_order") or ()
+    guarantees = {
+        "not_authoritative": run_payload.get("not_authoritative") is True,
+        "canonical_state_mutated": run_payload.get("canonical_state_mutated") is False,
+        "db_written": run_payload.get("db_written") is False,
+        "review_enqueued": run_payload.get("review_enqueued") is False,
+        "table_loop_used": run_payload.get("table_loop_used") is False,
+        "behavior_memory_updated": run_payload.get("behavior_memory_updated") is False,
+        "mock_provider": run_payload.get("mock_provider") is True,
+        "real_provider_touched": run_payload.get("real_provider_touched") is False,
+        "raw_provider_body_persisted": (
+            run_payload.get("raw_provider_body_persisted") is False
+        ),
+    }
+    parts = [
+        "<!doctype html>",
+        '<html lang="zh-CN">',
+        "<head>",
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        "<title>Generated provider-backed full-auto AI Sandbox</title>",
+        "<style>",
+        _css(),
+        "</style>",
+        "</head>",
+        "<body>",
+        '<main class="report">',
+        '<section class="hero">',
+        '<p class="eyebrow">Cyber-cricket preview · Generated scenario · Generated party</p>',
+        "<h1>Generated provider-backed full-auto AI Sandbox</h1>",
+        "<p class=\"hero-copy\">A mock-provider report for generated scenario, "
+        "generated AI KP and AI PL party, and full-auto sandbox progression.</p>",
+        '<div class="badge-row">',
+        _badge("Generated scenario"),
+        _badge("Generated party"),
+        _badge("Sandbox only"),
+        _badge("Mock provider only"),
+        _badge("Not authoritative"),
+        _badge("No DB write"),
+        _badge("No real provider"),
+        _badge("No review enqueue"),
+        _badge("No canonical mutation"),
+        _badge("No table-loop"),
+        _badge("Requires human review for handoff"),
+        "</div>",
+        "</section>",
+        '<section class="panel cards-panel">',
+        "<h2>safety boundary cards</h2>",
+        '<div class="cards">',
+        _card("Sandbox only", "Artifact-only generated preview; no production route."),
+        _card("Generated scenario", "Public premise and fingerprints only."),
+        _card("Generated party", "Public roster only; no raw player-private profiles."),
+        _card("Mock provider only", "No localhost provider or model process touched."),
+        _card("No DB write", "No persistence or canonical state changes."),
+        _card("No real provider", "No real provider calls happened."),
+        _card("No review enqueue", "Review handoff remains human-gated evidence."),
+        _card("No canonical mutation", "Synthetic state is not authoritative."),
+        _card("No table-loop", "No autonomous production table loop."),
+        _card("Requires human review for handoff", "No auto-approve path exists."),
+        "</div>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>generated scenario premise</h2>",
+        f"<p>{_e(run_payload.get('generated_scenario_public_premise'))}</p>",
+        '<dl class="summary-grid">',
+        _row("scenario artifact fingerprint", run_payload.get("scenario_artifact_fingerprint")),
+        _row("party artifact fingerprint", run_payload.get("party_artifact_fingerprint")),
+        _row("KP-only truth fingerprint only", run_payload.get("kp_only_truth_fingerprint")),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>AI KP + AI PL roster</h2>",
+        '<div class="roster">',
+        *(_actor_card(actor) for actor in roster),
+        "</div>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>round-by-round timeline</h2>",
+        '<ol class="timeline">',
+        *(_timeline_row(event) for event in timeline),
+        "</ol>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>observer summary</h2>",
+        '<dl class="summary-grid">',
+        _row("stop reason", run_payload.get("stop_reason")),
+        _row("generation provider call count", run_payload.get("generation_provider_call_count")),
+        _row("run provider call count", run_payload.get("run_provider_call_count")),
+        _row("total provider call count", run_payload.get("total_provider_call_count")),
+        _row("retry count", run_payload.get("retry_count")),
+        _row("timeline count", run_payload.get("timeline_count")),
+        _row("memory count", run_payload.get("memory_count")),
+        _row("consequence count", run_payload.get("consequence_count")),
+        _row("actor order", ", ".join(str(item) for item in actor_order)),
+        _row("run fingerprint", run_payload.get("run_fingerprint")),
+        _row("generation fingerprint", run_payload.get("generation_fingerprint")),
+        _row("integrated fingerprint", run_payload.get("integrated_fingerprint")),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>non-authoritative guarantees</h2>",
+        '<dl class="summary-grid">',
+        *(_row(label, str(value).lower()) for label, value in guarantees.items()),
+        "</dl>",
+        "</section>",
+        '<section class="panel evidence">',
+        "<h2>source Markdown evidence</h2>",
+        "<h3>preview markdown</h3>",
+        f"<pre>{_e(preview_markdown)}</pre>",
+        "<h3>summary markdown</h3>",
+        f"<pre>{_e(summary_markdown)}</pre>",
+        "</section>",
+        "</main>",
+        "</body>",
+        "</html>",
+    ]
+    return "\n".join(parts)
+
+
+def _actor_card(actor: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="actor-card">',
+            f"<h3>{_e(actor.get('display_name'))}</h3>",
+            f"<p>{_e(actor.get('role'))}</p>",
+            f"<code>{_e(actor.get('actor_id'))}</code>",
+            "</article>",
+        )
+    )
+
+
+def _timeline_row(event: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            "<li>",
+            f"<strong>Round {_e(event.get('round_index'))}</strong>",
+            f"<span>{_e(event.get('actor_id'))}</span>",
+            f"<span>{_e(event.get('event_kind'))}</span>",
+            f"<code>{_e(event.get('summary_fingerprint'))}</code>",
+            "</li>",
+        )
+    )
+
+
+def _missing_required_ack(args: argparse.Namespace) -> str | None:
+    for attr, flag in REQUIRED_ACK_FLAGS.items():
+        if not bool(getattr(args, attr)):
+            return flag
+    return None
+
+
+def _validate_paths(paths: Mapping[str, Path]) -> tuple[str, str] | None:
+    for field, path in paths.items():
+        normalized = str(path).replace("\\", "/").casefold()
+        if "data/coc_runner.db" in normalized:
+            return ("Production DB path is forbidden.", field)
+        if ".." in path.parts:
+            return ("Path traversal is forbidden.", field)
+        if field != "output" and (not path.exists() or not path.is_file()):
+            return ("Input artifact file is missing.", field)
+    return None
+
+
+def _scan_forbidden_text(*texts: str) -> str | None:
+    normalized = _strip_allowed_boundary_text("\n".join(texts)).casefold()
+    for marker in FORBIDDEN_MARKERS:
+        if marker.casefold() in normalized:
+            return f"forbidden marker found: {marker}"
+    for phrase in MISLEADING_PHRASES:
+        if phrase.casefold() in normalized:
+            return f"misleading phrase found: {phrase}"
+    return None
+
+
+def _strip_allowed_boundary_text(text: str) -> str:
+    replacements = {
+        "No table-loop": "table-loop-not-run",
+        "table_loop_used": "table-loop-boundary-field",
+        "No review enqueue": "review-not-enqueued",
+        "review_enqueued": "review-boundary-field",
+        "No canonical mutation": "canonical-not-mutated",
+        "canonical_state_mutated": "canonical-boundary-field",
+        "No DB write": "db-not-written",
+        "db_written": "db-boundary-field",
+        "No real provider": "real-provider-not-used",
+        "real_provider_touched": "real-provider-boundary-field",
+        "raw_provider_body_persisted": "raw-provider-body-boundary-field",
+        "No behavior memory update": "behavior-memory-not-updated",
+        "behavior_memory_updated": "behavior-memory-boundary-field",
+        "Not authoritative": "not-authoritative-boundary",
+        "not_authoritative": "not-authoritative-field",
+        "Requires human review for handoff": "human-review-required-for-handoff",
+        "requires_human_review_for_handoff": "human-review-boundary-field",
+        "KP-only truth fingerprint only": "kp-truth-fingerprint-only",
+        "player-private profiles": "player-private-profiles-boundary",
+    }
+    normalized = text
+    for source, replacement in replacements.items():
+        normalized = normalized.replace(source, replacement)
+        normalized = normalized.replace(source.casefold(), replacement.casefold())
+    return normalized
+
+
+def _card(title: str, body: str) -> str:
+    return f"<article><h3>{_e(title)}</h3><p>{_e(body)}</p></article>"
+
+
+def _badge(text: str) -> str:
+    return f'<span class="badge">{_e(text)}</span>'
+
+
+def _row(label: str, value: Any) -> str:
+    return f"<dt>{_e(label)}</dt><dd>{_e(value)}</dd>"
+
+
+def _e(value: Any) -> str:
+    return html.escape(str(value or ""), quote=True)
+
+
+def _write_json(stream: TextIO, payload: Mapping[str, Any]) -> None:
+    stream.write(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    stream.write("\n")
+
+
+def _write_error(stream: TextIO, code: str, message: str, field: str | None = None) -> None:
+    _write_json(stream, {"ok": False, "error": {"code": code, "message": message, "field": field}})
+
+
+def _css() -> str:
+    return """
+:root {
+  color: #201a17;
+  background: #f5ead4;
+  font-family: Georgia, Cambria, serif;
+}
+body {
+  margin: 0;
+  background:
+    radial-gradient(circle at 10% 12%, rgba(177, 86, 49, 0.25), transparent 28rem),
+    radial-gradient(circle at 88% 10%, rgba(39, 103, 94, 0.24), transparent 26rem),
+    linear-gradient(135deg, #fff6de 0%, #e7d0a5 55%, #b78355 100%);
+}
+.report {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 44px 24px 78px;
+}
+.hero, .panel {
+  background: rgba(255, 250, 238, 0.91);
+  border: 1px solid rgba(55, 37, 24, 0.17);
+  border-radius: 30px;
+  box-shadow: 0 22px 60px rgba(56, 39, 27, 0.15);
+}
+.hero {
+  padding: 40px;
+  margin-bottom: 22px;
+}
+.eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: #7a452e;
+  font-size: 0.78rem;
+}
+h1, h2, h3 {
+  margin: 0 0 12px;
+  color: #241c17;
+}
+h1 {
+  font-size: clamp(2.65rem, 6.7vw, 6.5rem);
+  line-height: 0.9;
+}
+.hero-copy {
+  max-width: 780px;
+  font-size: 1.1rem;
+}
+.badge-row, .cards, .roster {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.badge {
+  display: inline-flex;
+  border: 1px solid rgba(105, 62, 40, 0.28);
+  border-radius: 999px;
+  padding: 8px 12px;
+  background: rgba(255, 242, 217, 0.76);
+  color: #643b28;
+  font-weight: 700;
+}
+.panel {
+  padding: 24px;
+  margin: 18px 0;
+}
+.cards article, .actor-card {
+  flex: 1 1 190px;
+  border: 1px solid rgba(58, 38, 23, 0.15);
+  border-radius: 20px;
+  padding: 16px;
+  background: rgba(255, 247, 232, 0.92);
+}
+.timeline {
+  display: grid;
+  gap: 10px;
+  padding-left: 20px;
+}
+.timeline li {
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(245, 229, 202, 0.7);
+}
+.timeline span, .timeline code {
+  margin-left: 12px;
+}
+.summary-grid {
+  display: grid;
+  grid-template-columns: minmax(210px, 320px) 1fr;
+  gap: 8px 18px;
+}
+dt {
+  font-weight: 700;
+  color: #6a4029;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: rgba(38, 30, 24, 0.08);
+  border-radius: 18px;
+  padding: 16px;
+}
+""".strip()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
