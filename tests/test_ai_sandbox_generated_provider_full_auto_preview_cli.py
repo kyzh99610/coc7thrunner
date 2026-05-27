@@ -3,12 +3,24 @@ from __future__ import annotations
 import io
 import json
 import re
+import threading
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from coc_runner.application.ai_sandbox_actual_http_transport import (
+    AiSandboxActualHttpTransport,
+)
 from coc_runner.application.ai_sandbox_full_auto_run_contract import (
     AiSandboxFullAutoStopReason,
+)
+from coc_runner.application.ai_sandbox_live_dry_run_client_adapter import (
+    AiSandboxLiveDryRunHttpResponse,
+    AiSandboxLiveDryRunTransportTimeout,
 )
 from coc_runner.cli.ai_sandbox_generated_provider_full_auto_preview import (
     run_ai_sandbox_generated_provider_full_auto_preview,
@@ -27,6 +39,26 @@ REQUIRED_FLAGS = (
     "--no-review-enqueue",
     "--no-canonical-mutation",
     "--no-table-loop",
+)
+
+REAL_REQUIRED_FLAGS = (
+    "--real-provider",
+    "--sandbox-only-ack",
+    "--artifact-only-ack",
+    "--generated-scenario-ack",
+    "--generated-party-ack",
+    "--non-authoritative-ack",
+    "--no-db-write",
+    "--no-review-enqueue",
+    "--no-canonical-mutation",
+    "--no-table-loop",
+    "--localhost-provider-ack",
+    "--shim-model-already-running-ack",
+    "--operator-verified-endpoint-ack",
+    "--raw-body-never-persisted-ack",
+    "--no-process-manager",
+    "--no-retry",
+    "--test-http-server",
 )
 
 
@@ -88,7 +120,7 @@ def test_rejects_missing_mock_provider(tmp_path: Path) -> None:
     result = _run_preview(tmp_path, omit=("--mock-provider",))
 
     assert result.code == 2
-    assert "--mock-provider" in result.stderr
+    assert "Exactly one provider mode" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -107,7 +139,7 @@ def test_rejects_real_provider_or_base_url_flags(
     result = _run_preview(tmp_path, extra=extra)
 
     assert result.code == 2
-    assert "Real-provider" in result.stderr
+    assert "provider" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -326,6 +358,329 @@ def test_data_coc_runner_db_output_rejected(tmp_path: Path) -> None:
     assert "Production DB path" in result.stderr
 
 
+def test_real_provider_and_mock_provider_are_mutually_exclusive(tmp_path: Path) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(
+            tmp_path,
+            base_url=server.url,
+            extra=("--mock-provider",),
+        )
+
+    assert result.code == 2
+    assert "Exactly one provider mode" in result.stderr
+
+
+def test_neither_provider_mode_is_rejected(tmp_path: Path) -> None:
+    result = _run_preview(tmp_path, omit=("--mock-provider",))
+
+    assert result.code == 2
+    assert "Exactly one provider mode" in result.stderr
+
+
+def test_real_provider_rejects_missing_base_url(tmp_path: Path) -> None:
+    result = _run_real_preview(tmp_path, base_url=None)
+
+    assert result.code == 2
+    assert "--base-url" in result.stderr
+
+
+def test_real_provider_rejects_non_localhost_base_url(tmp_path: Path) -> None:
+    result = _run_real_preview(tmp_path, base_url="https://example.com/generate")
+
+    assert result.code == 2
+    assert "localhost" in result.stderr
+
+
+def test_real_provider_rejects_missing_timeout(tmp_path: Path) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(tmp_path, base_url=server.url, timeout_seconds=None)
+
+    assert result.code == 2
+    assert "--timeout-seconds" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "flag",
+    (
+        "--localhost-provider-ack",
+        "--shim-model-already-running-ack",
+        "--operator-verified-endpoint-ack",
+        "--raw-body-never-persisted-ack",
+        "--no-process-manager",
+        "--no-retry",
+        "--no-db-write",
+        "--no-review-enqueue",
+        "--no-canonical-mutation",
+        "--no-table-loop",
+    ),
+)
+def test_real_provider_rejects_missing_required_flags(
+    tmp_path: Path,
+    flag: str,
+) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(tmp_path, base_url=server.url, omit=(flag,))
+
+    assert result.code == 2
+    assert flag in result.stderr
+
+
+def test_fake_http_server_success_generates_scenario_party_and_two_round_run(
+    tmp_path: Path,
+) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(tmp_path, base_url=server.url, players=2, max_rounds=2)
+
+    assert result.code == 0
+    assert result.run_json["real_provider_mode"] is True
+    assert result.run_json["actual_http_transport"] is True
+    assert result.run_json["test_http_server"] is True
+    assert result.run_json["real_network_call"] is False
+    assert result.run_json["fake_server_evidence_not_real_success"] is True
+    assert result.run_json["scenario_generated"] is True
+    assert result.run_json["party_generated"] is True
+    assert result.run_json["run_completed"] is True
+    assert result.run_json["generation_provider_call_count"] == 2
+    assert result.run_json["run_provider_call_count"] == 6
+    assert result.run_json["total_provider_call_count"] == 8
+    assert server.call_count == 8
+    assert server.request_types == [
+        "scenario",
+        "party",
+        "loop_turn",
+        "loop_turn",
+        "loop_turn",
+        "loop_turn",
+        "loop_turn",
+        "loop_turn",
+    ]
+
+
+def test_fake_http_server_success_supports_four_pl_one_round(tmp_path: Path) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(tmp_path, base_url=server.url, players=4, max_rounds=1)
+
+    assert result.code == 0
+    assert result.run_json["run_provider_call_count"] == 5
+    assert result.run_json["total_provider_call_count"] == 7
+    assert server.call_count == 7
+    assert result.run_json["actor_call_order"] == [
+        "keeper",
+        "investigator-1",
+        "investigator-2",
+        "investigator-3",
+        "investigator-4",
+    ]
+
+
+def test_fake_server_call_count_deterministic(tmp_path: Path) -> None:
+    with _fake_generated_provider_server() as first_server:
+        first = _run_real_preview(tmp_path / "first", base_url=first_server.url)
+    with _fake_generated_provider_server() as second_server:
+        second = _run_real_preview(tmp_path / "second", base_url=second_server.url)
+
+    assert first.run_json["total_provider_call_count"] == second.run_json["total_provider_call_count"] == 8
+    assert first_server.call_count == second_server.call_count == 8
+
+
+def test_real_provider_actor_order_deterministic(tmp_path: Path) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    assert result.run_json["actor_order"] == ["keeper", "investigator-1", "investigator-2"]
+    assert result.run_json["retry_count"] == 0
+
+
+def test_real_provider_fake_server_output_writes_artifacts(tmp_path: Path) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    assert result.code == 0
+    assert result.json_path.exists()
+    assert result.preview_path.exists()
+    assert result.summary_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    (
+        ("real_provider_mode", True),
+        ("actual_http_transport", True),
+        ("test_http_server", True),
+        ("fake_server_evidence_not_real_success", True),
+        ("raw_provider_body_persisted", False),
+        ("db_written", False),
+        ("review_enqueued", False),
+        ("canonical_state_mutated", False),
+        ("table_loop_used", False),
+        ("behavior_memory_updated", False),
+    ),
+)
+def test_real_provider_artifact_boundary_fields(
+    tmp_path: Path,
+    field: str,
+    expected: object,
+) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    assert result.run_json[field] == expected
+
+
+def test_scenario_http_500_stops_before_party_generation(tmp_path: Path) -> None:
+    with _fake_generated_provider_server(http_status_by_request={"scenario": 500}) as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    assert result.run_json["stop_reason"] == AiSandboxFullAutoStopReason.PROVIDER_ERROR.value
+    assert result.run_json["generation_provider_call_count"] == 1
+    assert result.run_json["run_provider_call_count"] == 0
+    assert server.request_types == ["scenario"]
+
+
+def test_party_http_500_stops_before_loop(tmp_path: Path) -> None:
+    with _fake_generated_provider_server(http_status_by_request={"party": 500}) as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    assert result.run_json["stop_reason"] == AiSandboxFullAutoStopReason.PROVIDER_ERROR.value
+    assert result.run_json["generation_provider_call_count"] == 2
+    assert result.run_json["run_provider_call_count"] == 0
+    assert server.request_types == ["scenario", "party"]
+
+
+def test_loop_kp_http_500_stops_before_pls(tmp_path: Path) -> None:
+    with _fake_generated_provider_server(http_status_by_actor={"keeper": 500}) as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    assert result.run_json["stop_reason"] == AiSandboxFullAutoStopReason.PROVIDER_ERROR.value
+    assert result.run_json["actor_call_order"] == ["keeper"]
+    assert server.request_types == ["scenario", "party", "loop_turn"]
+
+
+def test_loop_pl1_failure_skips_later_pls(tmp_path: Path) -> None:
+    with _fake_generated_provider_server(status_by_actor={"investigator-1": "safety_stop"}) as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    assert result.run_json["stop_reason"] == AiSandboxFullAutoStopReason.SAFETY_STOP.value
+    assert result.run_json["actor_call_order"] == ["keeper", "investigator-1"]
+    assert server.call_count == 4
+
+
+def test_timeout_maps_timeout_safe_stop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[object] = []
+
+    def fake_post_json(
+        self: object,
+        url: str,
+        payload: Mapping[str, Any],
+        timeout_seconds: int,
+    ) -> object:
+        calls.append((url, payload, timeout_seconds))
+        if payload.get("request_type") == "scenario":
+            return AiSandboxLiveDryRunHttpResponse(
+                status_code=200,
+                json_body={"status": "ok", "safe_payload": _fake_scenario_payload()},
+                text_body=None,
+                elapsed_ms=0,
+                error_code=None,
+            )
+        if payload.get("request_type") == "party":
+            return AiSandboxLiveDryRunHttpResponse(
+                status_code=200,
+                json_body={"status": "ok", "safe_payload": _fake_party_payload(2)},
+                text_body=None,
+                elapsed_ms=0,
+                error_code=None,
+            )
+        raise AiSandboxLiveDryRunTransportTimeout()
+
+    monkeypatch.setattr(AiSandboxActualHttpTransport, "post_json", fake_post_json)
+    result = _run_real_preview(tmp_path, base_url="http://127.0.0.1:11500/generate")
+
+    assert result.run_json["stop_reason"] == AiSandboxFullAutoStopReason.TIMEOUT.value
+    assert result.run_json["generation_provider_call_count"] == 2
+    assert result.run_json["run_provider_call_count"] == 1
+    assert len(calls) == 3
+
+
+def test_invalid_json_maps_safe_stop(tmp_path: Path) -> None:
+    with _fake_generated_provider_server(invalid_json_by_request={"scenario"}) as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    assert result.run_json["stop_reason"] in {
+        AiSandboxFullAutoStopReason.PROVIDER_ERROR.value,
+        AiSandboxFullAutoStopReason.SCENARIO_GENERATION_FAILED.value,
+    }
+    assert result.run_json["generation_provider_call_count"] == 1
+
+
+def test_unsafe_marker_maps_safety_stop(tmp_path: Path) -> None:
+    with _fake_generated_provider_server(unsafe_json_by_request={"scenario": "raw_context"}) as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    assert result.run_json["stop_reason"] == AiSandboxFullAutoStopReason.SAFETY_STOP.value
+    assert result.run_json["generation_provider_call_count"] == 1
+    assert "raw_context" not in _artifact_text_without_allowed_boundary_fields(result)
+
+
+def test_real_provider_public_artifacts_do_not_expose_kp_only_truth(tmp_path: Path) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    text = _artifact_text_without_allowed_boundary_fields(result)
+    assert "raw_kp_truth" not in text
+    assert "kp-only truth body" not in text
+
+
+def test_real_provider_public_artifacts_do_not_expose_player_private_profiles(tmp_path: Path) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    text = _artifact_text_without_allowed_boundary_fields(result)
+    assert "private_background_fingerprint" not in text
+    assert "party_private_summary_fingerprint" not in text
+
+
+@pytest.mark.parametrize(
+    "marker",
+    (
+        "raw_context",
+        "raw_provider_envelope",
+        "raw_model_output",
+        "session_json",
+        "private_notes",
+        "secret_state_refs",
+        "authoritative_apply",
+        "enqueue_review",
+        "approve_action",
+        "table_loop",
+        "production_ai_enabled",
+        "autonomous_canonical",
+        "canonical_progression",
+    ),
+)
+def test_real_provider_artifacts_exclude_forbidden_markers(
+    tmp_path: Path,
+    marker: str,
+) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    assert marker not in _artifact_text_without_allowed_boundary_fields(result)
+
+
+def test_real_provider_success_wording_is_not_claimed_in_fake_server_tests(tmp_path: Path) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(tmp_path, base_url=server.url)
+
+    text = _artifact_text_without_allowed_boundary_fields(result).casefold()
+    assert "fake-server evidence, not real provider success" in text
+    assert "real provider success: true" not in text
+    assert "real provider started" not in text
+
+
 def test_source_has_no_real_runtime_or_authoritative_imports() -> None:
     source = Path(
         "src/coc_runner/cli/ai_sandbox_generated_provider_full_auto_preview.py"
@@ -336,7 +691,6 @@ def test_source_has_no_real_runtime_or_authoritative_imports() -> None:
     import_tokens = set(re.split(r"[^a-z0-9_]+", import_lines.casefold()))
 
     for forbidden in (
-        "actual_http_transport",
         "local_llm_service",
         "shim",
         "model_process",
@@ -442,6 +796,48 @@ def _run_preview(
     )
 
 
+def _run_real_preview(
+    tmp_path: Path,
+    *,
+    base_url: str | None,
+    players: int = 2,
+    max_rounds: int = 2,
+    timeout_seconds: int | None = 5,
+    omit: tuple[str, ...] = (),
+    extra: tuple[str, ...] = (),
+) -> CliRunResult:
+    actual_output_dir = tmp_path / "generated-real-preview-output"
+    args = [
+        "--sample",
+        "generated-fog-hotel-full-auto",
+        "--players",
+        str(players),
+        "--max-rounds",
+        str(max_rounds),
+        "--output-dir",
+        str(actual_output_dir),
+    ]
+    if base_url is not None:
+        args.extend(("--base-url", base_url))
+    if timeout_seconds is not None:
+        args.extend(("--timeout-seconds", str(timeout_seconds)))
+    args.extend((*REAL_REQUIRED_FLAGS, *extra))
+    filtered_args = [arg for arg in args if arg not in set(omit)]
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    code = run_ai_sandbox_generated_provider_full_auto_preview(
+        filtered_args,
+        stdout=stdout,
+        stderr=stderr,
+    )
+    return CliRunResult(
+        code=code,
+        stdout=stdout.getvalue(),
+        stderr=stderr.getvalue(),
+        output_dir=actual_output_dir,
+    )
+
+
 def _artifact_text_without_allowed_boundary_fields(result: CliRunResult) -> str:
     text = "\n".join(
         (
@@ -466,3 +862,156 @@ def _artifact_text_without_allowed_boundary_fields(result: CliRunResult) -> str:
     for source, replacement in replacements.items():
         sanitized = sanitized.replace(source, replacement)
     return sanitized
+
+
+@contextmanager
+def _fake_generated_provider_server(
+    *,
+    status_by_actor: Mapping[str, str] | None = None,
+    http_status_by_actor: Mapping[str, int] | None = None,
+    http_status_by_request: Mapping[str, int] | None = None,
+    invalid_json_by_request: set[str] | None = None,
+    unsafe_json_by_request: Mapping[str, str] | None = None,
+) -> Iterator[_ProviderServerState]:
+    state = _ProviderServerState()
+    actor_statuses = dict(status_by_actor or {})
+    actor_http_statuses = dict(http_status_by_actor or {})
+    request_http_statuses = dict(http_status_by_request or {})
+    invalid_requests = set(invalid_json_by_request or set())
+    unsafe_requests = dict(unsafe_json_by_request or {})
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            request_body = self.rfile.read(length).decode("utf-8")
+            request_payload = json.loads(request_body)
+            request_type = str(request_payload.get("request_type") or "loop_turn")
+            actor_id = str(request_payload.get("actor_id") or "")
+            round_index = int(request_payload.get("round_index") or 0)
+            state.requests.append(
+                {
+                    "body": request_body,
+                    "request_type": request_type,
+                    "actor_id": actor_id,
+                }
+            )
+            if request_type in request_http_statuses or actor_id in actor_http_statuses:
+                body = b"raw_provider_envelope private_notes"
+                self.send_response(
+                    request_http_statuses.get(
+                        request_type,
+                        actor_http_statuses.get(actor_id, 500),
+                    )
+                )
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if request_type in invalid_requests:
+                body = b"not-json raw_provider_envelope"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if request_type == "scenario":
+                body = _json_bytes(
+                    {
+                        "status": "ok",
+                        "safe_payload": _fake_scenario_payload(
+                            unsafe_requests.get("scenario")
+                        ),
+                    }
+                )
+            elif request_type == "party":
+                players = int(
+                    (request_payload.get("request_context") or {}).get("players") or 2
+                )
+                body = _json_bytes(
+                    {
+                        "status": "ok",
+                        "safe_payload": _fake_party_payload(
+                            players,
+                            unsafe_requests.get("party"),
+                        ),
+                    }
+                )
+            else:
+                body = _json_bytes(
+                    _fake_turn_response(actor_id, round_index, actor_statuses)
+                )
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    state.url = f"http://127.0.0.1:{server.server_port}/generate"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield state
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _fake_scenario_payload(unsafe_marker: str | None = None) -> dict[str, Any]:
+    return {
+        "scenario_id": "scenario-generated-fake-http-full-auto",
+        "title": "Generated Fake HTTP Scenario",
+        "public_premise": unsafe_marker
+        or "A fake HTTP hotel keeps its lighthouse room locked.",
+        "opening_scene": "The generated party arrives under a green storm lantern.",
+        "location_name": "Fake HTTP Hotel Lobby",
+        "npc_name": "Fake HTTP Night Clerk",
+        "public_clue": "Green brass key",
+    }
+
+
+def _fake_party_payload(players: int, unsafe_marker: str | None = None) -> dict[str, Any]:
+    return {
+        "players": players,
+        "roster_prefix": unsafe_marker or "Fake HTTP AI PL",
+    }
+
+
+def _fake_turn_response(
+    actor_id: str,
+    round_index: int,
+    statuses: Mapping[str, str],
+) -> dict[str, Any]:
+    return {
+        "status": statuses.get(actor_id, "ok"),
+        "event_kind": "KP_NARRATION" if actor_id == "keeper" else "PLAYER_INTENT",
+        "safe_summary": f"fake-http-generated-summary-round-{round_index}-{actor_id}",
+        "metadata": {
+            "provider_shape": "generated-fake-http-server",
+            "safe": True,
+        },
+    }
+
+
+def _json_bytes(payload: Mapping[str, Any]) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+
+
+class _ProviderServerState:
+    def __init__(self) -> None:
+        self.url = ""
+        self.requests: list[dict[str, Any]] = []
+
+    @property
+    def call_count(self) -> int:
+        return len(self.requests)
+
+    @property
+    def request_types(self) -> list[str]:
+        return [str(request["request_type"]) for request in self.requests]

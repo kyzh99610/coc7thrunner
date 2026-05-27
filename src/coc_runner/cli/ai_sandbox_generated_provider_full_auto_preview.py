@@ -7,9 +7,19 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
+from coc_runner.application.ai_sandbox_actual_http_transport import (
+    AiSandboxActualHttpTransport,
+    is_localhost_url,
+)
 from coc_runner.application.ai_sandbox_full_auto_run_contract import (
     AiSandboxFullAutoStopReason,
     stable_fingerprint,
+)
+from coc_runner.application.ai_sandbox_live_dry_run_client_adapter import (
+    MAX_DRY_RUN_TIMEOUT_SECONDS,
+    MIN_DRY_RUN_TIMEOUT_SECONDS,
+    AiSandboxLiveDryRunTransportError,
+    AiSandboxLiveDryRunTransportTimeout,
 )
 from coc_runner.application.ai_sandbox_provider_full_auto_loop_service import (
     AiSandboxProviderFullAutoActorInput,
@@ -44,6 +54,15 @@ REQUIRED_ACK_FLAGS = {
     "no_review_enqueue": "--no-review-enqueue",
     "no_canonical_mutation": "--no-canonical-mutation",
     "no_table_loop": "--no-table-loop",
+}
+
+REAL_PROVIDER_ACK_FLAGS = {
+    "localhost_provider_ack": "--localhost-provider-ack",
+    "shim_model_already_running_ack": "--shim-model-already-running-ack",
+    "operator_verified_endpoint_ack": "--operator-verified-endpoint-ack",
+    "raw_body_never_persisted_ack": "--raw-body-never-persisted-ack",
+    "no_process_manager": "--no-process-manager",
+    "no_retry": "--no-retry",
 }
 
 FORBIDDEN_MARKERS = (
@@ -184,6 +203,161 @@ class ScriptedGeneratedLoopTurnPort:
         )
 
 
+class RealProviderShapedGeneratedHttpPort(AiSandboxProviderGenerationPort):
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        timeout_seconds: int,
+        test_http_server: bool,
+        transport: AiSandboxActualHttpTransport | None = None,
+    ) -> None:
+        self._base_url = base_url
+        self._timeout_seconds = timeout_seconds
+        self._test_http_server = test_http_server
+        self._transport = transport or AiSandboxActualHttpTransport()
+        self.calls: list[str] = []
+
+    def generate_scenario(
+        self,
+        request_context: Mapping[str, Any],
+    ) -> AiSandboxProviderGenerationProviderResult:
+        self.calls.append("scenario")
+        return self._post_generation("scenario", request_context)
+
+    def generate_party(
+        self,
+        request_context: Mapping[str, Any],
+    ) -> AiSandboxProviderGenerationProviderResult:
+        self.calls.append("party")
+        return self._post_generation("party", request_context)
+
+    def _post_generation(
+        self,
+        request_type: str,
+        request_context: Mapping[str, Any],
+    ) -> AiSandboxProviderGenerationProviderResult:
+        try:
+            response = self._transport.post_json(
+                self._base_url,
+                {
+                    "request_type": request_type,
+                    "request_context": dict(request_context),
+                    "request_metadata": {
+                        "adapter": "generated_full_auto_real_provider_flag_http_transport",
+                        "provider_body_persisted": False,
+                        "raw_body_never_persisted": True,
+                        "not_authoritative": True,
+                        "test_http_server": self._test_http_server,
+                    },
+                },
+                self._timeout_seconds,
+            )
+        except AiSandboxLiveDryRunTransportTimeout:
+            return _safe_generation_failure("timeout")
+        except AiSandboxLiveDryRunTransportError as exc:
+            return _safe_generation_failure(_safe_provider_status(exc.code))
+        except (OSError, TimeoutError):
+            return _safe_generation_failure("endpoint_unavailable")
+
+        if response.status_code < 200 or response.status_code >= 300:
+            return _safe_generation_failure(
+                _safe_provider_status(response.error_code or "provider_error")
+            )
+        if response.json_body is None:
+            return _safe_generation_failure(
+                _safe_provider_status(response.error_code or "invalid_output")
+            )
+        if _scan_forbidden_text(
+            json.dumps(response.json_body, ensure_ascii=False, sort_keys=True)
+        ):
+            return _safe_generation_failure("safety_stop")
+
+        status = _safe_provider_status(response.json_body.get("status") or "ok")
+        if status != "ok":
+            return _safe_generation_failure(status)
+        safe_payload = response.json_body.get("safe_payload")
+        if not isinstance(safe_payload, Mapping):
+            return _safe_generation_failure("invalid_output")
+        return AiSandboxProviderGenerationProviderResult.build(
+            status="ok",
+            safe_payload=safe_payload,
+            raw_provider_body=None,
+        )
+
+
+class RealProviderShapedGeneratedLoopHttpTurnPort:
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        timeout_seconds: int,
+        test_http_server: bool,
+        transport: AiSandboxActualHttpTransport | None = None,
+    ) -> None:
+        self._base_url = base_url
+        self._timeout_seconds = timeout_seconds
+        self._test_http_server = test_http_server
+        self._transport = transport or AiSandboxActualHttpTransport()
+        self.calls: list[AiSandboxProviderFullAutoActorInput] = []
+
+    def run_actor_turn(
+        self,
+        actor_input: AiSandboxProviderFullAutoActorInput,
+    ) -> AiSandboxProviderFullAutoTurnOutput:
+        self.calls.append(actor_input)
+        try:
+            response = self._transport.post_json(
+                self._base_url,
+                _http_turn_payload(actor_input, test_http_server=self._test_http_server),
+                self._timeout_seconds,
+            )
+        except AiSandboxLiveDryRunTransportTimeout:
+            return _safe_http_turn_failure(actor_input, "timeout")
+        except AiSandboxLiveDryRunTransportError as exc:
+            return _safe_http_turn_failure(actor_input, _safe_provider_status(exc.code))
+        except (OSError, TimeoutError):
+            return _safe_http_turn_failure(actor_input, "endpoint_unavailable")
+
+        if response.status_code < 200 or response.status_code >= 300:
+            return _safe_http_turn_failure(
+                actor_input,
+                _safe_provider_status(response.error_code or "provider_error"),
+            )
+        if response.json_body is None:
+            return _safe_http_turn_failure(
+                actor_input,
+                _safe_provider_status(response.error_code or "invalid_output"),
+            )
+        if _scan_forbidden_text(
+            json.dumps(response.json_body, ensure_ascii=False, sort_keys=True)
+        ):
+            return _safe_http_turn_failure(actor_input, "safety_stop")
+
+        status = _safe_provider_status(response.json_body.get("status") or "ok")
+        summary = str(response.json_body.get("safe_summary") or "").strip()
+        if status == "ok" and not summary:
+            return _safe_http_turn_failure(actor_input, "invalid_output")
+        if status != "ok":
+            return _safe_http_turn_failure(actor_input, status)
+
+        return AiSandboxProviderFullAutoTurnOutput.build(
+            actor_id=actor_input.actor_id,
+            role=actor_input.role,
+            round_index=actor_input.round_index,
+            status="ok",
+            safe_summary=summary,
+            event_kind=_event_kind(response.json_body.get("event_kind"), actor_input.role),
+            metadata={
+                "source": "generated_full_auto_real_provider_flag_http_turn_port",
+                "actual_http_transport": "true",
+                "test_http_server": str(self._test_http_server).lower(),
+                "provider_body_persisted": "false",
+            },
+            raw_provider_body=None,
+        )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
@@ -199,6 +373,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mock-provider", action="store_true")
     parser.add_argument("--real-provider", action="store_true")
     parser.add_argument("--base-url")
+    parser.add_argument("--timeout-seconds", type=int)
+    parser.add_argument("--localhost-provider-ack", action="store_true")
+    parser.add_argument("--shim-model-already-running-ack", action="store_true")
+    parser.add_argument("--operator-verified-endpoint-ack", action="store_true")
+    parser.add_argument("--raw-body-never-persisted-ack", action="store_true")
+    parser.add_argument("--no-process-manager", action="store_true")
+    parser.add_argument("--no-retry", action="store_true")
+    parser.add_argument("--test-http-server", action="store_true")
     parser.add_argument("--real-provider-base-url")
     parser.add_argument("--provider-base-url")
     parser.add_argument("--script-scenario-stop", choices=("provider_error", "invalid_output", "safety_stop"))
@@ -259,7 +441,11 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
             max_rounds=args.max_rounds,
             sample_id=args.sample,
             output_dir="build-artifacts/local-model-baseline/phase25b",
-            metadata={"phase": "25b", "mock_provider": "true"},
+            metadata={
+                "phase": "25d" if args.real_provider else "25b",
+                "provider_mode": _provider_mode(args),
+                "test_http_server": str(bool(args.test_http_server)).lower(),
+            },
         ),
         generation_port,
     )
@@ -273,9 +459,11 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
                 party_artifact=generation_result.party_artifact,
                 provider_turn_port=_loop_turn_port(args),
                 metadata={
-                    "phase": "25b",
+                    "phase": "25d" if args.real_provider else "25b",
                     "generated_scenario": "true",
                     "generated_party": "true",
+                    "provider_mode": _provider_mode(args),
+                    "test_http_server": str(bool(args.test_http_server)).lower(),
                 },
             )
         )
@@ -321,7 +509,12 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
             "run_provider_call_count": payload["run_provider_call_count"],
             "total_provider_call_count": payload["total_provider_call_count"],
             "integrated_fingerprint": payload["integrated_fingerprint"],
-            "mock_provider": True,
+            "mock_provider": bool(args.mock_provider),
+            "real_provider_mode": bool(args.real_provider),
+            "actual_http_transport": bool(args.real_provider),
+            "test_http_server": bool(args.test_http_server),
+            "real_network_call": False if args.test_http_server else None,
+            "fake_server_evidence_not_real_success": bool(args.real_provider and args.test_http_server),
             "real_provider_touched": False,
             "db_written": False,
             "review_enqueued": False,
@@ -403,7 +596,19 @@ def build_integrated_artifacts(
         "table_loop_used": False,
         "behavior_memory_updated": False,
         "requires_human_review_for_handoff": True,
-        "mock_provider": True,
+        "provider_mode": _provider_mode(args),
+        "mock_provider": bool(args.mock_provider),
+        "real_provider_mode": bool(args.real_provider),
+        "actual_http_transport": bool(args.real_provider),
+        "test_http_server": bool(args.test_http_server),
+        "real_network_call": False if args.test_http_server else None,
+        "fake_server_evidence_not_real_success": bool(args.real_provider and args.test_http_server),
+        "scenario_generated": scenario is not None,
+        "party_generated": party is not None,
+        "run_completed": (
+            loop_result is not None
+            and loop_result.stop_reason == AiSandboxFullAutoStopReason.MAX_ROUNDS_REACHED
+        ),
         "real_provider_touched": False,
         "raw_provider_body_persisted": False,
         "generation_valid": generation_result.validation.is_valid,
@@ -430,6 +635,21 @@ def build_integrated_artifacts(
 
 
 def render_preview_markdown(payload: Mapping[str, Any]) -> str:
+    provider_copy = (
+        "real-provider mode. actual HTTP transport. test HTTP server. "
+        "fake-server evidence, not real provider success. real_network_call=false."
+        if payload.get("real_provider_mode")
+        else "Mock provider only."
+    )
+    provider_card = (
+        "- real-provider mode\n"
+        "- actual HTTP transport\n"
+        "- test HTTP server\n"
+        "- fake-server evidence, not real provider success\n"
+        "- real_network_call=false"
+        if payload.get("real_provider_mode")
+        else "- Mock provider only"
+    )
     roster = "\n".join(
         f"- {actor['role']}: {actor['display_name']} (`{actor['actor_id']}`)"
         for actor in payload["party_roster"]
@@ -443,7 +663,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
         (
             "# Generated provider-backed full-auto AI Sandbox preview",
             "",
-            "Sandbox only. Generated scenario. Generated party. Mock provider only.",
+            f"Sandbox only. Generated scenario. Generated party. {provider_copy}",
             "",
             "## Generated scenario premise",
             str(payload["generated_scenario_public_premise"] or "Unavailable after safe stop."),
@@ -470,7 +690,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             "- Sandbox only",
             "- Generated scenario",
             "- Generated party",
-            "- Mock provider only",
+            provider_card,
             "- Not authoritative",
             "- No DB write",
             "- No real provider",
@@ -499,6 +719,11 @@ def render_summary_markdown(payload: Mapping[str, Any]) -> str:
             f"- retry count: `{payload['retry_count']}`",
             f"- actor order: `{', '.join(payload['actor_order'])}`",
             f"- mock provider: `{str(bool(payload['mock_provider'])).lower()}`",
+            f"- provider mode: `{payload['provider_mode']}`",
+            f"- real provider mode: `{str(bool(payload['real_provider_mode'])).lower()}`",
+            f"- actual HTTP transport: `{str(bool(payload['actual_http_transport'])).lower()}`",
+            f"- test HTTP server: `{str(bool(payload['test_http_server'])).lower()}`",
+            f"- fake server evidence, not real success: `{str(bool(payload['fake_server_evidence_not_real_success'])).lower()}`",
             "- real provider touched: `false`",
             "- raw provider body persisted: `false`",
             "- DB written: `false`",
@@ -511,10 +736,12 @@ def render_summary_markdown(payload: Mapping[str, Any]) -> str:
 
 
 def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
-    if not args.mock_provider:
-        return ("--mock-provider is required for this preview.", "--mock-provider")
-    if args.real_provider or args.base_url or args.real_provider_base_url or args.provider_base_url:
-        return ("Real-provider/base-url flags are forbidden in this preview.", "provider")
+    if args.mock_provider and args.real_provider:
+        return ("Exactly one provider mode is required.", "provider")
+    if not args.mock_provider and not args.real_provider:
+        return ("Exactly one provider mode is required.", "provider")
+    if args.real_provider_base_url or args.provider_base_url:
+        return ("Legacy provider base-url flags are forbidden; use --base-url.", "provider")
     if args.players < 2 or args.players > 4:
         return ("--players must be between 2 and 4.", "--players")
     if args.max_rounds < 1 or args.max_rounds > 10:
@@ -527,13 +754,45 @@ def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
     output_error = _validate_output_dir(Path(args.output_dir))
     if output_error is not None:
         return (output_error, "--output-dir")
+    provider_error = _validate_provider_mode_args(args)
+    if provider_error is not None:
+        return provider_error
     return None
 
 
 def _missing_required_ack(args: argparse.Namespace) -> str | None:
     for attr, flag in REQUIRED_ACK_FLAGS.items():
+        if attr == "no_real_provider" and args.real_provider:
+            continue
         if not bool(getattr(args, attr)):
             return flag
+    if args.mock_provider and not args.no_real_provider:
+        return "--no-real-provider"
+    if args.real_provider:
+        for attr, flag in REAL_PROVIDER_ACK_FLAGS.items():
+            if not bool(getattr(args, attr)):
+                return flag
+    return None
+
+
+def _validate_provider_mode_args(args: argparse.Namespace) -> tuple[str, str] | None:
+    if args.mock_provider:
+        if args.base_url:
+            return ("--base-url is only accepted with --real-provider.", "--base-url")
+        return None
+    if args.no_real_provider:
+        return ("--real-provider cannot be combined with --no-real-provider.", "--no-real-provider")
+    if not args.base_url:
+        return ("--base-url is required for --real-provider.", "--base-url")
+    if not is_localhost_url(str(args.base_url)):
+        return ("--base-url must be a localhost HTTP(S) URL.", "--base-url")
+    if args.timeout_seconds is None:
+        return ("--timeout-seconds is required for --real-provider.", "--timeout-seconds")
+    if (
+        args.timeout_seconds < MIN_DRY_RUN_TIMEOUT_SECONDS
+        or args.timeout_seconds > MAX_DRY_RUN_TIMEOUT_SECONDS
+    ):
+        return ("--timeout-seconds must be between 1 and 120.", "--timeout-seconds")
     return None
 
 
@@ -546,7 +805,13 @@ def _validate_output_dir(path: Path) -> str | None:
     return None
 
 
-def _generation_port(args: argparse.Namespace) -> ScriptedGeneratedProviderPort:
+def _generation_port(args: argparse.Namespace) -> AiSandboxProviderGenerationPort:
+    if args.real_provider:
+        return RealProviderShapedGeneratedHttpPort(
+            base_url=str(args.base_url),
+            timeout_seconds=int(args.timeout_seconds),
+            test_http_server=bool(args.test_http_server),
+        )
     scenario_status = _scripted_generation_status(args.script_scenario_stop)
     party_status = _scripted_generation_status(args.script_party_stop)
     unsafe_marker = str(args.script_unsafe_marker) if args.script_unsafe_marker else None
@@ -575,12 +840,125 @@ def _scripted_generation_status(value: str | None) -> str:
     return str(value)
 
 
-def _loop_turn_port(args: argparse.Namespace) -> ScriptedGeneratedLoopTurnPort:
+def _loop_turn_port(args: argparse.Namespace) -> object:
+    if args.real_provider:
+        return RealProviderShapedGeneratedLoopHttpTurnPort(
+            base_url=str(args.base_url),
+            timeout_seconds=int(args.timeout_seconds),
+            test_http_server=bool(args.test_http_server),
+        )
     scripted_status = None if args.script_loop_stop == "repeated_action_loop" else args.script_loop_stop
     unsafe_marker = (
         str(args.script_unsafe_marker)
         if args.script_unsafe_marker and args.script_loop_stop == "safety_stop"
         else None
+    )
+    if args.script_loop_stop == "repeated_action_loop":
+        return ScriptedGeneratedLoopTurnPort(
+            scripted_actor_id=args.script_loop_stop_actor,
+            scripted_round_index=args.script_loop_stop_round,
+        )
+    return ScriptedGeneratedLoopTurnPort(
+        scripted_status=scripted_status,
+        scripted_actor_id=args.script_loop_stop_actor,
+        scripted_round_index=args.script_loop_stop_round,
+        unsafe_marker=unsafe_marker,
+    )
+
+
+def _provider_mode(args: argparse.Namespace) -> str:
+    if args.real_provider and args.test_http_server:
+        return "real_provider_flag_fake_server"
+    if args.real_provider:
+        return "real_provider_flag"
+    return "mock_provider"
+
+
+def _safe_generation_failure(status: str) -> AiSandboxProviderGenerationProviderResult:
+    return AiSandboxProviderGenerationProviderResult.build(
+        status=_safe_provider_status(status),
+        safe_payload={},
+        raw_provider_body=None,
+    )
+
+
+def _http_turn_payload(
+    actor_input: AiSandboxProviderFullAutoActorInput,
+    *,
+    test_http_server: bool,
+) -> JsonObject:
+    payload = actor_input.to_payload()
+    payload["request_type"] = "loop_turn"
+    payload["request_metadata"] = {
+        "adapter": "generated_full_auto_real_provider_flag_http_transport",
+        "provider_body_persisted": False,
+        "raw_body_never_persisted": True,
+        "not_authoritative": True,
+        "test_http_server": bool(test_http_server),
+    }
+    return payload
+
+
+def _safe_http_turn_failure(
+    actor_input: AiSandboxProviderFullAutoActorInput,
+    status: str,
+) -> AiSandboxProviderFullAutoTurnOutput:
+    safe_status = _safe_provider_status(status)
+    return AiSandboxProviderFullAutoTurnOutput.build(
+        actor_id=actor_input.actor_id,
+        role=actor_input.role,
+        round_index=actor_input.round_index,
+        status=safe_status,
+        safe_summary=f"safe-http-{safe_status}-{actor_input.actor_id}",
+        event_kind=(
+            AiSandboxSyntheticEventKind.KP_NARRATION
+            if actor_input.role == AiSandboxActorRole.KEEPER
+            else AiSandboxSyntheticEventKind.PLAYER_INTENT
+        ),
+        metadata={
+            "source": "generated_full_auto_http_safe_failure",
+            "provider_body_persisted": "false",
+        },
+    )
+
+
+def _safe_provider_status(value: Any) -> str:
+    text = str(value or "").strip().casefold()
+    allowed = {
+        "ok",
+        "provider_error",
+        "endpoint_unavailable",
+        "timeout",
+        "invalid_json",
+        "invalid_output",
+        "collector_mismatch",
+        "safety_stop",
+        "secret_boundary_violation",
+        "visibility_violation",
+        "repeated_action_loop",
+        "combat_or_san_required",
+        "dice_required",
+        "user_pause",
+    }
+    if text == "response_too_large":
+        return "provider_error"
+    return text if text in allowed else "safety_stop"
+
+
+def _event_kind(value: Any, role: AiSandboxActorRole) -> AiSandboxSyntheticEventKind:
+    text = str(value or "").strip()
+    if text:
+        by_name = AiSandboxSyntheticEventKind.__members__.get(text.upper())
+        if by_name is not None:
+            return by_name
+        try:
+            return AiSandboxSyntheticEventKind(text.casefold())
+        except ValueError:
+            pass
+    return (
+        AiSandboxSyntheticEventKind.KP_NARRATION
+        if role == AiSandboxActorRole.KEEPER
+        else AiSandboxSyntheticEventKind.PLAYER_INTENT
     )
     return ScriptedGeneratedLoopTurnPort(
         scripted_status=scripted_status,
