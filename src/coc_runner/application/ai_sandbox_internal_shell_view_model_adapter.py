@@ -566,12 +566,12 @@ def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
                 "Not authoritative",
             ),
             capabilities=(
-                "generated scenario: yes",
-                "generated party: yes",
+                "Generated scenario: yes",
+                "Generated party: yes",
                 "AI KP + AI PL multi-round run: yes",
                 "HTML report: yes",
-                "visual smoke: yes",
-                "index/manifest: yes",
+                "Visual smoke: yes",
+                "Index / manifest: yes",
             ),
             path_labels=(
                 r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-index.html",

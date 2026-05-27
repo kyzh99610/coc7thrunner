@@ -63,6 +63,41 @@ def test_helper_checks_artifact_browser_text(tmp_path: Path) -> None:
     assert payload["source_success"] is True
 
 
+def test_helper_checks_m0_demo_card_texts(tmp_path: Path) -> None:
+    payload = _run_safe_smoke(tmp_path)
+
+    for label in (
+        "Generated Full-Auto M0 Demo",
+        "Mock-provider cyber-cricket preview",
+        "Ready",
+        "Generated scenario",
+        "Generated party",
+        "AI KP + AI PL multi-round run",
+        "HTML report",
+        "Visual smoke",
+        "Index / manifest",
+        "M0 demo index path",
+        "M0 demo manifest path",
+        "M0 demo rebuild command",
+        "M0 demo visual smoke command",
+    ):
+        assert label in payload["required_text"]
+    assert payload["missing_required_text"] == []
+
+
+def test_helper_checks_m0_demo_disabled_action_texts(tmp_path: Path) -> None:
+    payload = _run_safe_smoke(tmp_path)
+
+    for label in (
+        "Open local file",
+        "Run real provider",
+        "Enqueue review",
+        "Apply canonical mutation",
+    ):
+        assert label in payload["required_text"]
+    assert payload["source_success"] is True
+
+
 def test_helper_checks_placeholder_sections(tmp_path: Path) -> None:
     payload = _run_safe_smoke(tmp_path)
 
@@ -141,6 +176,20 @@ def test_helper_rejects_autonomous_canonical(tmp_path: Path) -> None:
 
 def test_helper_rejects_canonical_progression(tmp_path: Path) -> None:
     assert _rejected_forbidden(tmp_path, "canonical_progression")
+
+
+def test_helper_rejects_script_tag(tmp_path: Path) -> None:
+    payload = _run_with_extra_text(tmp_path, "<script>alert(1)</script>")
+
+    assert payload["source_success"] is False
+    assert payload["script_tag_hits"] == ["<script"]
+
+
+def test_helper_rejects_remote_asset_reference(tmp_path: Path) -> None:
+    payload = _run_with_extra_text(tmp_path, '<link href="https://example.invalid/app.js">')
+
+    assert payload["source_success"] is False
+    assert payload["external_asset_hits"]
 
 
 def test_helper_rejects_misleading_production_ui_route_wording(tmp_path: Path) -> None:

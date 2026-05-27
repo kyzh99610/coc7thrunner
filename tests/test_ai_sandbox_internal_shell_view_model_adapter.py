@@ -118,12 +118,12 @@ def test_m0_demo_card_contains_mock_provider_cyber_cricket_preview() -> None:
 @pytest.mark.parametrize(
     "capability",
     (
-        "generated scenario: yes",
-        "generated party: yes",
+        "Generated scenario: yes",
+        "Generated party: yes",
         "AI KP + AI PL multi-round run: yes",
         "HTML report: yes",
-        "visual smoke: yes",
-        "index/manifest: yes",
+        "Visual smoke: yes",
+        "Index / manifest: yes",
     ),
 )
 def test_m0_demo_card_contains_capabilities(capability: str) -> None:

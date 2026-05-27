@@ -52,6 +52,7 @@ def render_ai_sandbox_internal_shell_html(
             _render_header(props),
             _render_safety_cards(props),
             _render_modes(props),
+            _render_m0_demo_cards(props),
             _render_artifact_rows(props),
             _render_sections(props),
             _render_disabled_actions(props),
@@ -109,6 +110,37 @@ def _render_modes(props: AiSandboxInternalShellLandingProps) -> str:
       <section class="panel">
         <h2>Available Sandbox Modes</h2>
         <div class="cards">{modes}</div>
+      </section>
+    """
+
+
+def _render_m0_demo_cards(props: AiSandboxInternalShellLandingProps) -> str:
+    cards = "".join(
+        f"""
+        <article class="card">
+          <h3>{escape(card.title)}</h3>
+          <p>{escape(card.subtitle)}</p>
+          <span>{escape(card.status)}</span>
+          <h4>Mode badges</h4>
+          <p>{escape(' · '.join(card.mode_badges))}</p>
+          <h4>Capabilities</h4>
+          <ul>{_render_list(card.capabilities)}</ul>
+          <h4>Path labels</h4>
+          <ul>{_render_list(card.path_labels)}</ul>
+          <h4>Command labels</h4>
+          <ul>{_render_list(card.command_labels)}</ul>
+          <h4>Disabled actions</h4>
+          <ul>{_render_action_list(card.disabled_actions)}</ul>
+          <h4>Boundary</h4>
+          <p>{escape(' · '.join(card.boundary_copy))}</p>
+        </article>
+        """
+        for card in props.m0_demo_cards
+    )
+    return f"""
+      <section class="panel">
+        <h2>M0 Demo Entry</h2>
+        <div class="cards">{cards}</div>
       </section>
     """
 
@@ -210,6 +242,23 @@ def _render_diagnostics(props: AiSandboxInternalShellLandingProps) -> str:
 
 def _render_badges(values: tuple[str, ...]) -> str:
     return "".join(f"<span>{escape(value)}</span>" for value in values)
+
+
+def _render_list(values: tuple[str, ...]) -> str:
+    return "".join(f"<li>{escape(value)}</li>" for value in values)
+
+
+def _render_action_list(values: tuple[object, ...]) -> str:
+    return "".join(
+        f"""
+        <li>
+          <strong>{escape(getattr(action, 'label'))}</strong>
+          <span>{escape(getattr(action, 'state').value)}</span>
+          <p>{escape(getattr(action, 'explanation'))}</p>
+        </li>
+        """
+        for action in values
+    )
 
 
 def _display_token(value: str) -> str:

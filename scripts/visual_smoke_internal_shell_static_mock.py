@@ -54,6 +54,33 @@ REQUIRED_TEXT_CHECKS: dict[str, tuple[str, ...]] = {
     ),
     "not DraftAction": ("not DraftAction",),
     "not ReviewedAction": ("not ReviewedAction",),
+    "Generated Full-Auto M0 Demo": ("Generated Full-Auto M0 Demo",),
+    "Mock-provider cyber-cricket preview": ("Mock-provider cyber-cricket preview",),
+    "Ready": ("Ready",),
+    "Generated scenario": ("Generated scenario",),
+    "Generated party": ("Generated party",),
+    "AI KP + AI PL multi-round run": ("AI KP + AI PL multi-round run",),
+    "HTML report": ("HTML report",),
+    "Visual smoke": ("Visual smoke",),
+    "Index / manifest": ("Index / manifest",),
+    "M0 demo index path": (
+        r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-index.html",
+    ),
+    "M0 demo manifest path": (
+        r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-manifest.json",
+    ),
+    "M0 demo rebuild command": (r"scripts\build_generated_full_auto_m0_demo_bundle.py",),
+    "M0 demo visual smoke command": (
+        r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py",
+    ),
+    "Mock provider only": ("Mock provider only",),
+    "Artifact-only": ("Artifact-only",),
+    "No real provider": ("No real provider",),
+    "Requires human review for handoff": ("Requires human review for handoff",),
+    "Open local file": ("Open local file", "Open generated-full-auto-m0-demo-index.html"),
+    "Run real provider": ("Run real provider",),
+    "Enqueue review": ("Enqueue review",),
+    "Apply canonical mutation": ("Apply canonical mutation",),
 }
 
 FORBIDDEN_MARKERS = (
@@ -81,11 +108,14 @@ MISLEADING_PHRASES = (
     "behavior memory updated",
     "production UI route enabled",
     "real provider started",
+    "DB write completed",
+    "production route enabled",
 )
 
 ALLOWED_BOUNDARY_PHRASES = (
     "Not authoritative",
     "No canonical mutation",
+    "No real provider",
     "No review enqueue",
     "No table-loop",
     "No behavior memory update",
@@ -206,6 +236,19 @@ def scan_html_source(html_source: str) -> dict[str, object]:
         for label, variants in REQUIRED_TEXT_CHECKS.items()
         if not any(variant.casefold() in required_source for variant in variants)
     ]
+    script_tag_hits = ["<script"] if "<script" in required_source else []
+    external_asset_hits = [
+        marker
+        for marker in (
+            'src="http',
+            "src='http",
+            'href="http',
+            "href='http",
+            "https://",
+        )
+        if marker in required_source
+    ]
+    remote_image_hits = ["<img"] if "<img" in required_source else []
     forbidden_hits = [
         marker for marker in FORBIDDEN_MARKERS if marker.casefold() in lowered_scan
     ]
@@ -219,11 +262,17 @@ def scan_html_source(html_source: str) -> dict[str, object]:
     return {
         "source_success": not missing_required
         and not forbidden_hits
-        and not misleading_hits,
+        and not misleading_hits
+        and not script_tag_hits
+        and not external_asset_hits
+        and not remote_image_hits,
         "required_text": list(REQUIRED_TEXT_CHECKS),
         "missing_required_text": missing_required,
         "forbidden_marker_hits": forbidden_hits,
         "misleading_phrase_hits": misleading_hits,
+        "script_tag_hits": script_tag_hits,
+        "external_asset_hits": external_asset_hits,
+        "remote_image_hits": remote_image_hits,
         "layout_notes": layout_notes,
     }
 
@@ -420,6 +469,9 @@ def _write_report(path: Path, payload: dict[str, object]) -> None:
                 f"- missing_required_text: `{payload.get('missing_required_text')}`",
                 f"- forbidden_marker_hits: `{payload.get('forbidden_marker_hits')}`",
                 f"- misleading_phrase_hits: `{payload.get('misleading_phrase_hits')}`",
+                f"- script_tag_hits: `{payload.get('script_tag_hits')}`",
+                f"- external_asset_hits: `{payload.get('external_asset_hits')}`",
+                f"- remote_image_hits: `{payload.get('remote_image_hits')}`",
                 "- production_db_touched: `false`",
                 "- real_provider_touched: `false`",
                 "- ui_route_changed: `false`",

@@ -57,6 +57,7 @@ def test_cli_renders_static_html_mock(tmp_path: Path) -> None:
         "Mock-provider cyber-cricket preview",
         "Ready",
         "Artifact-only",
+        "Open local file",
         "Open generated-full-auto-m0-demo-index.html",
     ),
 )
@@ -85,9 +86,12 @@ def test_html_includes_artifact_kind_names(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "text",
     (
-        "generated scenario: yes",
-        "generated party: yes",
+        "Generated scenario: yes",
+        "Generated party: yes",
         "AI KP + AI PL multi-round run: yes",
+        "HTML report: yes",
+        "Visual smoke: yes",
+        "Index / manifest: yes",
         "build-artifacts\\local-model-baseline\\phase26a\\generated-full-auto-m0-demo-index.html",
         "build-artifacts\\local-model-baseline\\phase26a\\generated-full-auto-m0-demo-manifest.json",
         "scripts\\build_generated_full_auto_m0_demo_bundle.py",
