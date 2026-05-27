@@ -129,6 +129,8 @@ def _render_m0_demo_cards(props: AiSandboxInternalShellLandingProps) -> str:
           <ul>{_render_list(card.path_labels)}</ul>
           <h4>Command labels</h4>
           <ul>{_render_list(card.command_labels)}</ul>
+          <h4>Command-copy actions</h4>
+          <ul>{_render_command_copy_actions(card.command_copy_actions)}</ul>
           <h4>Disabled actions</h4>
           <ul>{_render_action_list(card.disabled_actions)}</ul>
           <h4>Boundary</h4>
@@ -255,6 +257,33 @@ def _render_action_list(values: tuple[object, ...]) -> str:
           <strong>{escape(getattr(action, 'label'))}</strong>
           <span>{escape(getattr(action, 'state').value)}</span>
           <p>{escape(getattr(action, 'explanation'))}</p>
+        </li>
+        """
+        for action in values
+    )
+
+
+def _render_command_copy_actions(values: tuple[object, ...]) -> str:
+    flags = "; ".join(
+        (
+            "copy_only=true",
+            "exec_bound=false",
+            "mutation_callback_bound=false",
+            "Requires operator action",
+            "No process manager",
+            "No auto-start model",
+            "No DB write",
+            "No review enqueue",
+            "No canonical mutation",
+        )
+    )
+    return "".join(
+        f"""
+        <li>
+          <strong>{escape(getattr(action, 'label'))}</strong>
+          <p>{escape(getattr(action, 'description'))}</p>
+          <span>{escape(flags)}</span>
+          <code>{escape(getattr(action, 'command_text'))}</code>
         </li>
         """
         for action in values

@@ -153,6 +153,27 @@ def test_m0_demo_card_contains_command_labels(command_label: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "label",
+    (
+        "Copy rebuild command",
+        "Copy visual smoke command",
+        "Open generated index path",
+        "Copy real-provider manual smoke template",
+    ),
+)
+def test_m0_demo_card_contains_command_copy_actions(label: str) -> None:
+    assert label in {action.label for action in _m0_card().command_copy_actions}
+
+
+def test_m0_demo_card_command_copy_actions_are_copy_only() -> None:
+    for action in _m0_card().command_copy_actions:
+        assert action.copy_only is True
+        assert action.exec_bound is False
+        assert action.mutation_callback_bound is False
+        assert action.requires_operator_action is True
+
+
+@pytest.mark.parametrize(
     "badge",
     ("Sandbox only", "Mock provider only", "Artifact-only", "Not authoritative"),
 )

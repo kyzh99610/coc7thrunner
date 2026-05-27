@@ -80,6 +80,17 @@ def test_helper_checks_m0_demo_card_texts(tmp_path: Path) -> None:
         "M0 demo manifest path",
         "M0 demo rebuild command",
         "M0 demo visual smoke command",
+        "Command-copy actions",
+        "Copy rebuild command",
+        "Copy visual smoke command",
+        "Open generated index path",
+        "Copy real-provider manual smoke template",
+        "copy_only=true",
+        "exec_bound=false",
+        "mutation_callback_bound=false",
+        "Requires operator action",
+        "No process manager",
+        "No auto-start model",
     ):
         assert label in payload["required_text"]
     assert payload["missing_required_text"] == []

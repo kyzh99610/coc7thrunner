@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+import re
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from coc_runner.application.ai_sandbox_m0_demo_command_manifest import (
+    AiSandboxM0DemoCommandManifest,
+    AiSandboxM0DemoCommandManifestPolicy,
+    AiSandboxM0DemoCommandManifestViolationCode,
+    build_generated_full_auto_m0_demo_command_manifest,
+)
+
+
+POLICY = AiSandboxM0DemoCommandManifestPolicy()
+
+
+def test_command_manifest_builds() -> None:
+    manifest = _manifest()
+
+    assert manifest.manifest_id == "generated-full-auto-m0-demo-command-manifest"
+    assert POLICY.validate_manifest(manifest).is_valid
+
+
+def test_manifest_has_four_command_entries() -> None:
+    assert len(_manifest().entries) == 4
+
+
+@pytest.mark.parametrize(
+    "command_id",
+    (
+        "rebuild_m0_demo_bundle",
+        "run_m0_demo_visual_smoke",
+        "open_m0_demo_index",
+        "run_real_provider_manual_smoke_template",
+    ),
+)
+def test_required_command_entry_exists(command_id: str) -> None:
+    assert command_id in _entries_by_id()
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    (
+        ("copy_only", True),
+        ("exec_bound", False),
+        ("mutation_callback_bound", False),
+        ("requires_operator_action", True),
+        ("sandbox_only", True),
+        ("not_authoritative", True),
+        ("db_written", False),
+        ("review_enqueued", False),
+        ("canonical_state_mutated", False),
+        ("table_loop_used", False),
+        ("behavior_memory_updated", False),
+    ),
+)
+def test_every_entry_has_required_boundary_flag(field: str, expected: object) -> None:
+    assert all(getattr(entry, field) is expected for entry in _manifest().entries)
+
+
+def test_rebuild_command_references_bundle_builder() -> None:
+    entry = _entries_by_id()["rebuild_m0_demo_bundle"]
+
+    assert "build_generated_full_auto_m0_demo_bundle.py" in entry.command_text
+
+
+def test_visual_smoke_command_references_bundle_smoke_helper() -> None:
+    entry = _entries_by_id()["run_m0_demo_visual_smoke"]
+
+    assert "visual_smoke_generated_full_auto_m0_demo_bundle.py" in entry.command_text
+
+
+def test_open_index_command_references_generated_index() -> None:
+    entry = _entries_by_id()["open_m0_demo_index"]
+
+    assert "generated-full-auto-m0-demo-index.html" in entry.command_text
+
+
+def test_real_provider_template_references_manual_smoke_helper() -> None:
+    entry = _entries_by_id()["run_real_provider_manual_smoke_template"]
+
+    assert "run_generated_provider_full_auto_real_provider_manual_smoke.py" in entry.command_text
+
+
+def test_real_provider_template_contains_localhost_placeholder() -> None:
+    entry = _entries_by_id()["run_real_provider_manual_smoke_template"]
+
+    assert "http://127.0.0.1:<PORT>/<ENDPOINT>" in entry.command_text
+
+
+def test_command_manifest_rejects_non_localhost_real_provider_url() -> None:
+    with pytest.raises(ValueError, match="non_localhost_url_rejected"):
+        build_generated_full_auto_m0_demo_command_manifest(
+            real_provider_base_url="https://example.com/v1/chat/completions"
+        )
+
+
+def test_command_manifest_rejects_production_db_path() -> None:
+    with pytest.raises(ValueError, match="production_db_path_rejected"):
+        build_generated_full_auto_m0_demo_command_manifest(
+            output_dir_label=r"data\coc_runner.db"
+        )
+
+
+@pytest.mark.parametrize(
+    "marker",
+    (
+        "raw_context",
+        "raw_provider_envelope",
+        "raw_model_output",
+        "authoritative_apply",
+        "approve_action",
+        "production_ai_enabled",
+        "autonomous_canonical",
+        "canonical_progression",
+    ),
+)
+def test_command_manifest_rejects_forbidden_marker(marker: str) -> None:
+    manifest = _manifest_with_changed_entry(command_text=f"safe command {marker}")
+    validation = POLICY.validate_manifest(manifest)
+
+    assert not validation.is_valid
+    assert _has_code(
+        validation.violations,
+        AiSandboxM0DemoCommandManifestViolationCode.FORBIDDEN_MARKER_REJECTED,
+    )
+
+
+def test_manifest_fingerprint_is_deterministic() -> None:
+    assert _manifest().manifest_fingerprint == _manifest().manifest_fingerprint
+
+
+def test_source_has_no_process_execution_apis() -> None:
+    source = _source_text()
+
+    for marker in ("import subprocess", "Popen(", "os.system", "Start-Process", ".run("):
+        assert marker not in source
+
+
+def test_source_has_no_runtime_service_imports() -> None:
+    import_lines = "\n".join(
+        line for line in _source_text().splitlines() if line.startswith(("import ", "from "))
+    ).casefold()
+    import_tokens = set(re.split(r"[^a-z0-9_]+", import_lines))
+
+    for forbidden in ("provider", "shim", "model", "api", "db", "review", "approve"):
+        assert forbidden not in import_tokens
+
+
+def _manifest() -> AiSandboxM0DemoCommandManifest:
+    return build_generated_full_auto_m0_demo_command_manifest()
+
+
+def _entries_by_id():
+    return {entry.command_id: entry for entry in _manifest().entries}
+
+
+def _manifest_with_changed_entry(**changes: object) -> AiSandboxM0DemoCommandManifest:
+    manifest = _manifest()
+    changed = replace(manifest.entries[0], **changes)
+    return replace(manifest, entries=(changed, *manifest.entries[1:]))
+
+
+def _has_code(violations, code: AiSandboxM0DemoCommandManifestViolationCode) -> bool:
+    return any(violation.code == code for violation in violations)
+
+
+def _source_text() -> str:
+    return Path(
+        "src/coc_runner/application/ai_sandbox_m0_demo_command_manifest.py"
+    ).read_text(encoding="utf-8")

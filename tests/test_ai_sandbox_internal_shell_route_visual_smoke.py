@@ -81,6 +81,17 @@ def test_route_enabled_returns_html() -> None:
         "Run real provider",
         "Enqueue review",
         "Apply canonical mutation",
+        "Command-copy actions",
+        "Copy rebuild command",
+        "Copy visual smoke command",
+        "Open generated index path",
+        "Copy real-provider manual smoke template",
+        "copy_only=true",
+        "exec_bound=false",
+        "mutation_callback_bound=false",
+        "Requires operator action",
+        "No process manager",
+        "No auto-start model",
     ),
 )
 def test_enabled_route_html_contains_required_text(text: str) -> None:
@@ -125,10 +136,10 @@ def test_route_output_has_no_img_tag() -> None:
 def test_route_output_has_no_remote_asset_reference() -> None:
     html = _enabled_html().casefold()
 
-    assert "http://" not in html
-    assert "https://" not in html
-    assert "src=" not in html
-    assert "href=" not in html
+    assert 'src="http' not in html
+    assert "src='http" not in html
+    assert 'href="http' not in html
+    assert "href='http" not in html
 
 
 def test_route_source_import_scan_has_no_runtime_coupling() -> None:

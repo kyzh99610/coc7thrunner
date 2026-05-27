@@ -81,6 +81,19 @@ REQUIRED_TEXT_CHECKS: dict[str, tuple[str, ...]] = {
     "Run real provider": ("Run real provider",),
     "Enqueue review": ("Enqueue review",),
     "Apply canonical mutation": ("Apply canonical mutation",),
+    "Command-copy actions": ("Command-copy actions",),
+    "Copy rebuild command": ("Copy rebuild command",),
+    "Copy visual smoke command": ("Copy visual smoke command",),
+    "Open generated index path": ("Open generated index path",),
+    "Copy real-provider manual smoke template": (
+        "Copy real-provider manual smoke template",
+    ),
+    "copy_only=true": ("copy_only=true",),
+    "exec_bound=false": ("exec_bound=false",),
+    "mutation_callback_bound=false": ("mutation_callback_bound=false",),
+    "Requires operator action": ("Requires operator action",),
+    "No process manager": ("No process manager",),
+    "No auto-start model": ("No auto-start model",),
 }
 
 FORBIDDEN_MARKERS = (

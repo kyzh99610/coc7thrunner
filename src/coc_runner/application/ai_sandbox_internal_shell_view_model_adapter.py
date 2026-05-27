@@ -12,6 +12,13 @@ from coc_runner.application.ai_sandbox_artifact_browser_contract import (
     AiSandboxArtifactBrowserSourceMode,
     AiSandboxArtifactBrowserViewModel,
 )
+from coc_runner.application.ai_sandbox_m0_demo_command_manifest import (
+    AiSandboxM0DemoCommandEntry,
+    AiSandboxM0DemoCommandManifest,
+    AiSandboxM0DemoCommandManifestPolicy,
+    MANIFEST_ID,
+    build_generated_full_auto_m0_demo_command_manifest,
+)
 
 
 JsonObject = dict[str, Any]
@@ -122,6 +129,7 @@ class AiSandboxInternalShellM0DemoCardProps:
     capabilities: tuple[str, ...]
     path_labels: tuple[str, ...]
     command_labels: tuple[str, ...]
+    command_copy_actions: tuple[AiSandboxM0DemoCommandEntry, ...]
     disabled_actions: tuple[AiSandboxInternalShellActionProps, ...]
     boundary_copy: tuple[str, ...]
     metadata: Mapping[str, str] | None = None
@@ -136,6 +144,9 @@ class AiSandboxInternalShellM0DemoCardProps:
             "capabilities": list(self.capabilities),
             "path_labels": list(self.path_labels),
             "command_labels": list(self.command_labels),
+            "command_copy_actions": [
+                action.to_payload() for action in self.command_copy_actions
+            ],
             "disabled_actions": [
                 action.to_payload() for action in self.disabled_actions
             ],
@@ -516,6 +527,7 @@ def _section_props(item_count: int) -> tuple[AiSandboxInternalShellSectionProps,
 
 
 def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
+    command_manifest = build_generated_full_auto_m0_demo_command_manifest()
     disabled_actions = (
         AiSandboxInternalShellActionProps(
             action_id="m0-open-local-file",
@@ -581,6 +593,7 @@ def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
                 r"scripts\build_generated_full_auto_m0_demo_bundle.py",
                 r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py",
             ),
+            command_copy_actions=command_manifest.entries,
             disabled_actions=disabled_actions,
             boundary_copy=(
                 "No DB write",
@@ -594,6 +607,8 @@ def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
                 "source": "static_m0_demo_card",
                 "runtime_artifact_read": "false",
                 "production_route": "false",
+                "command_manifest_id": command_manifest.manifest_id,
+                "command_manifest_fingerprint": command_manifest.manifest_fingerprint,
             },
         ),
     )
@@ -669,6 +684,20 @@ def _validate_m0_demo_cards(
 ) -> None:
     for card in cards:
         _validate_actions(card.disabled_actions, errors)
+        manifest = AiSandboxM0DemoCommandManifest(
+            manifest_id=MANIFEST_ID,
+            entries=card.command_copy_actions,
+            manifest_fingerprint="",
+        )
+        validation = AiSandboxM0DemoCommandManifestPolicy().validate_manifest(manifest)
+        for violation in validation.violations:
+            errors.append(
+                _error(
+                    AiSandboxInternalShellAdapterViolationCode.ACTION_MARKER_REJECTED,
+                    f"M0 demo command-copy manifest is invalid: {violation.message}",
+                    f"m0_demo_cards.{card.card_id}.{violation.field}",
+                )
+            )
 
 
 def _diagnostics_from_view_model(
@@ -919,6 +948,20 @@ def _props_marker_fields(props: AiSandboxInternalShellLandingProps) -> tuple[tup
                 (f"m0_demo_cards.{card.card_id}.capabilities", " ".join(card.capabilities)),
                 (f"m0_demo_cards.{card.card_id}.path_labels", " ".join(card.path_labels)),
                 (f"m0_demo_cards.{card.card_id}.command_labels", " ".join(card.command_labels)),
+                (
+                    f"m0_demo_cards.{card.card_id}.command_copy_actions",
+                    " ".join(
+                        " ".join(
+                            (
+                                action.command_id,
+                                action.label,
+                                action.command_text,
+                                action.description,
+                            )
+                        )
+                        for action in card.command_copy_actions
+                    ),
+                ),
                 (f"m0_demo_cards.{card.card_id}.boundary_copy", " ".join(card.boundary_copy)),
                 (f"m0_demo_cards.{card.card_id}.metadata", _metadata_text(card.metadata or {})),
             )

@@ -17,6 +17,10 @@ from coc_runner.application.ai_sandbox_artifact_browser_contract import (
 from coc_runner.application.ai_sandbox_artifact_browser_fixtures import (
     build_sample_artifact_browser_view_model,
 )
+from coc_runner.application.ai_sandbox_m0_demo_command_manifest import (
+    AiSandboxM0DemoCommandEntry,
+    build_generated_full_auto_m0_demo_command_manifest,
+)
 
 
 JsonObject = dict[str, Any]
@@ -262,6 +266,7 @@ def render_internal_shell_static_mock_html(view: AiSandboxArtifactBrowserViewMod
 
 
 def _render_m0_demo_card() -> str:
+    command_manifest = build_generated_full_auto_m0_demo_command_manifest()
     return "\n".join(
         (
             '<section class="panel m0-demo-card">',
@@ -292,6 +297,10 @@ def _render_m0_demo_card() -> str:
             _li(r"scripts\build_generated_full_auto_m0_demo_bundle.py"),
             _li(r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py"),
             "</ul>",
+            "<h3>Command-copy actions</h3>",
+            "<ul>",
+            *(_command_copy_li(entry) for entry in command_manifest.entries),
+            "</ul>",
             "<h3>Disabled actions</h3>",
             "<ul>",
             _li("Open local file: Open generated-full-auto-m0-demo-index.html disabled / future-gated"),
@@ -310,6 +319,26 @@ def _render_m0_demo_card() -> str:
             "</ul>",
             "</section>",
         )
+    )
+
+
+def _command_copy_li(entry: AiSandboxM0DemoCommandEntry) -> str:
+    flags = "; ".join(
+        (
+            "copy_only=true",
+            "exec_bound=false",
+            "mutation_callback_bound=false",
+            "Requires operator action",
+            "No process manager",
+            "No auto-start model",
+            "No DB write",
+            "No review enqueue",
+            "No canonical mutation",
+        )
+    )
+    return (
+        f"<li><strong>{_e(entry.label)}</strong>: {_e(entry.description)} "
+        f"<span>{_e(flags)}</span> <code>{_e(entry.command_text)}</code></li>"
     )
 
 
