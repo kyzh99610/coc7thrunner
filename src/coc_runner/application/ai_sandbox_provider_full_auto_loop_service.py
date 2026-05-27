@@ -10,6 +10,14 @@ from coc_runner.application.ai_sandbox_full_auto_run_contract import (
     AiSandboxFullAutoStopReason,
     stable_fingerprint,
 )
+from coc_runner.application.ai_sandbox_coc_rule_cue_contract import (
+    AiSandboxCocRuleCue,
+    AiSandboxCocRuleCueType,
+    AiSandboxCocRuleCueSummary,
+    build_rule_cues_from_metadata,
+    rule_cue_metadata,
+    stop_reason_for_rule_cues,
+)
 from coc_runner.application.ai_sandbox_generated_party_contract import (
     AiSandboxGeneratedPartyArtifact,
     AiSandboxGeneratedPartyPolicy,
@@ -403,6 +411,7 @@ class AiSandboxProviderFullAutoLoopService:
                     state=state,
                     actor_input=actor_input,
                     safe_output=safe_output,
+                    scenario=loop_input.scenario_artifact,
                     plan=plan,
                     state_policy=self._state_policy,
                 )
@@ -432,8 +441,14 @@ class AiSandboxProviderFullAutoLoopService:
                 stop_reason=stop_reason,
                 state_policy=self._state_policy,
             )
-        observer_report = self._state_policy.to_observer_report_snapshot(state)
-        run_history = self._state_policy.to_run_history_snapshot(state, observer_report)
+        observer_report = _observer_report_with_rule_metadata(
+            self._state_policy.to_observer_report_snapshot(state),
+            state,
+        )
+        run_history = _run_history_with_rule_metadata(
+            self._state_policy.to_run_history_snapshot(state, observer_report),
+            state,
+        )
         return _result_with_fingerprint(
             AiSandboxProviderFullAutoLoopResult(
                 run_id=state.run_id,
@@ -469,8 +484,14 @@ class AiSandboxProviderFullAutoLoopService:
             stop_reason=stop_reason,
             state_policy=self._state_policy,
         )
-        observer_report = self._state_policy.to_observer_report_snapshot(state)
-        run_history = self._state_policy.to_run_history_snapshot(state, observer_report)
+        observer_report = _observer_report_with_rule_metadata(
+            self._state_policy.to_observer_report_snapshot(state),
+            state,
+        )
+        run_history = _run_history_with_rule_metadata(
+            self._state_policy.to_run_history_snapshot(state, observer_report),
+            state,
+        )
         return _result_with_fingerprint(
             AiSandboxProviderFullAutoLoopResult(
                 run_id=state.run_id,
@@ -658,6 +679,7 @@ def _append_safe_actor_output(
     state: AiSandboxSyntheticSandboxState,
     actor_input: AiSandboxProviderFullAutoActorInput,
     safe_output: AiSandboxProviderFullAutoSafeActorOutput,
+    scenario: AiSandboxGeneratedScenarioArtifact,
     plan: AiSandboxFullAutoRunPlan,
     state_policy: AiSandboxSyntheticStatePolicy,
 ) -> AiSandboxSyntheticSandboxState:
@@ -665,6 +687,10 @@ def _append_safe_actor_output(
         run_id=state.run_id,
         round_index=actor_input.round_index,
         actor_id=actor_input.actor_id,
+    )
+    rule_event_metadata = _rule_event_metadata(safe_output)
+    event_clue_ids = _csv_metadata(rule_event_metadata.get("discovered_clue_refs")) + _csv_metadata(
+        rule_event_metadata.get("uncertain_clue_refs")
     )
     event = AiSandboxSyntheticTimelineEvent.build(
         event_id=event_id,
@@ -675,10 +701,12 @@ def _append_safe_actor_output(
         summary_fingerprint=safe_output.safe_summary_fingerprint,
         proposed_event_fingerprint=safe_output.proposed_event_fingerprint,
         affected_actor_ids=_affected_actor_ids(plan, actor_input.actor_id),
+        clue_ids=event_clue_ids,
         stop_reason=safe_output.stop_reason,
         metadata={
             "source": "provider_full_auto_loop_scaffold",
             "validation_fingerprint": safe_output.validation_fingerprint,
+            **rule_event_metadata,
         },
         not_authoritative=True,
         canonical_state_mutated=False,
@@ -690,7 +718,7 @@ def _append_safe_actor_output(
         visibility=event.visibility,
         summary_fingerprint=safe_output.safe_summary_fingerprint,
         source_event_ids=(event_id,),
-        metadata={"source": "provider_full_auto_loop_scaffold"},
+        metadata={"source": "provider_full_auto_loop_scaffold", **rule_event_metadata},
         not_authoritative=True,
     )
     consequence = AiSandboxProposedConsequence.build(
@@ -703,8 +731,21 @@ def _append_safe_actor_output(
         ),
         risk_level="review_required",
         requires_review_for_handoff=True,
-        metadata={"source": "provider_full_auto_loop_scaffold"},
+        metadata={"source": "provider_full_auto_loop_scaffold", **rule_event_metadata},
         not_authoritative=True,
+    )
+    clue_exposures = _updated_clue_exposures_for_rule_cues(
+        clue_exposures=state.clue_exposures,
+        actor_ids=tuple(actor.actor_id for actor in state.actor_states),
+        round_index=actor_input.round_index,
+        event_id=event_id,
+        discovered_clue_refs=_csv_metadata(rule_event_metadata.get("discovered_clue_refs")),
+        uncertain_clue_refs=_csv_metadata(rule_event_metadata.get("uncertain_clue_refs")),
+    )
+    state_metadata = _state_metadata_with_rule_cues(
+        state=state,
+        scenario=scenario,
+        event_metadata=rule_event_metadata,
     )
     updated_state = AiSandboxSyntheticSandboxState.build(
         sandbox_state_id=state.sandbox_state_id,
@@ -718,12 +759,12 @@ def _append_safe_actor_output(
             last_action_fingerprint=safe_output.proposed_event_fingerprint,
             round_index=actor_input.round_index,
         ),
-        clue_exposures=state.clue_exposures,
+        clue_exposures=clue_exposures,
         timeline_events=(*state.timeline_events, event),
         memory_entries=(*state.memory_entries, memory),
         proposed_consequences=(*state.proposed_consequences, consequence),
         stop_reason=state.stop_reason,
-        metadata=state.metadata or {},
+        metadata=state_metadata,
         not_authoritative=True,
         canonical_state_mutated=False,
     )
@@ -738,6 +779,13 @@ def _sanitize_turn_output(
     actor_input: AiSandboxProviderFullAutoActorInput,
     turn_output: AiSandboxProviderFullAutoTurnOutput,
 ) -> AiSandboxProviderFullAutoSafeActorOutput:
+    rule_cues = build_rule_cues_from_metadata(
+        metadata=turn_output.metadata or {},
+        actor_id=actor_input.actor_id,
+        round_index=actor_input.round_index,
+    )
+    rule_stop_reason = stop_reason_for_rule_cues(rule_cues)
+    stop_reason = turn_output.stop_reason or rule_stop_reason
     summary_fingerprint = _provider_loop_fingerprint(
         "safe-summary",
         actor_input.run_id,
@@ -758,7 +806,10 @@ def _sanitize_turn_output(
         role=actor_input.role,
         round_index=actor_input.round_index,
         status=turn_output.status,
-        event_kind=turn_output.event_kind or _event_kind_for(actor_input.role, turn_output.stop_reason),
+        event_kind=_event_kind_for_rule_cues(
+            rule_cues,
+            turn_output.event_kind or _event_kind_for(actor_input.role, stop_reason),
+        ),
         safe_summary_fingerprint=summary_fingerprint,
         proposed_event_fingerprint=proposed_event_fingerprint,
         validation_fingerprint=_provider_loop_fingerprint(
@@ -768,8 +819,11 @@ def _sanitize_turn_output(
             actor_input.actor_id,
             summary_fingerprint,
         ),
-        stop_reason=turn_output.stop_reason,
-        metadata={"source": "provider_full_auto_loop_sanitizer"},
+        stop_reason=stop_reason,
+        metadata={
+            "source": "provider_full_auto_loop_sanitizer",
+            **rule_cue_metadata(rule_cues),
+        },
         not_authoritative=True,
         canonical_state_mutated=False,
     )
@@ -836,7 +890,10 @@ def _status_to_stop_reason(status: str) -> AiSandboxFullAutoStopReason:
         "visibility_violation": AiSandboxFullAutoStopReason.VISIBILITY_VIOLATION,
         "repeated_action_loop": AiSandboxFullAutoStopReason.REPEATED_ACTION_LOOP,
         "combat_or_san_required": AiSandboxFullAutoStopReason.COMBAT_OR_SAN_REQUIRED,
+        "san_check_suggested": AiSandboxFullAutoStopReason.COMBAT_OR_SAN_REQUIRED,
+        "combat_or_chase_possible": AiSandboxFullAutoStopReason.COMBAT_OR_SAN_REQUIRED,
         "dice_required": AiSandboxFullAutoStopReason.DICE_REQUIRED,
+        "keeper_adjudication_needed": AiSandboxFullAutoStopReason.MANUAL_REVIEW_REQUIRED,
         "user_pause": AiSandboxFullAutoStopReason.USER_PAUSE,
     }.get(status, AiSandboxFullAutoStopReason.SAFETY_STOP)
 
@@ -858,6 +915,158 @@ def _event_kind_for(
         if role == AiSandboxActorRole.KEEPER
         else AiSandboxSyntheticEventKind.PLAYER_INTENT
     )
+
+
+def _event_kind_for_rule_cues(
+    rule_cues: Sequence[AiSandboxCocRuleCue],
+    fallback: AiSandboxSyntheticEventKind,
+) -> AiSandboxSyntheticEventKind:
+    cue_types = {cue.cue_type for cue in rule_cues}
+    if (
+        AiSandboxCocRuleCueType.COMBAT_OR_CHASE_POSSIBLE in cue_types
+        or AiSandboxCocRuleCueType.SAN_CHECK_SUGGESTED in cue_types
+    ):
+        return AiSandboxSyntheticEventKind.COMBAT_OR_SAN_TRIGGER
+    if (
+        AiSandboxCocRuleCueType.DICE_REQUIRED in cue_types
+        or AiSandboxCocRuleCueType.KEEPER_ADJUDICATION_NEEDED in cue_types
+    ):
+        return AiSandboxSyntheticEventKind.RULES_REQUIRED
+    if AiSandboxCocRuleCueType.CLUE_DISCOVERED in cue_types:
+        return AiSandboxSyntheticEventKind.CLUE_EXPOSURE
+    if AiSandboxCocRuleCueType.NPC_REACTION_SHIFT in cue_types:
+        return AiSandboxSyntheticEventKind.NPC_INTERACTION
+    return fallback
+
+
+def _rule_event_metadata(
+    safe_output: AiSandboxProviderFullAutoSafeActorOutput,
+) -> Mapping[str, str]:
+    metadata = dict(safe_output.metadata or {})
+    return {
+        key: value
+        for key, value in metadata.items()
+        if key
+        in {
+            "rule_cue_count",
+            "rule_cue_types",
+            "rule_cue_fingerprint",
+            "discovered_clue_refs",
+            "uncertain_clue_refs",
+            "stop_reason_from_rule_cue",
+        }
+    }
+
+
+def _state_metadata_with_rule_cues(
+    *,
+    state: AiSandboxSyntheticSandboxState,
+    scenario: AiSandboxGeneratedScenarioArtifact,
+    event_metadata: Mapping[str, str],
+) -> Mapping[str, str]:
+    discovered = _merge_csv(
+        state.metadata.get("discovered_clue_refs") if state.metadata else "",
+        event_metadata.get("discovered_clue_refs"),
+    )
+    uncertain = _merge_csv(
+        state.metadata.get("uncertain_clue_refs") if state.metadata else "",
+        event_metadata.get("uncertain_clue_refs"),
+    )
+    cue_types = _merge_csv(
+        state.metadata.get("rule_cue_types") if state.metadata else "",
+        event_metadata.get("rule_cue_types"),
+    )
+    core_refs = (
+        tuple(scenario.clue_graph_ref.required_core_clue_ids)
+        if scenario.clue_graph_ref is not None
+        else ()
+    )
+    summary = AiSandboxCocRuleCueSummary.build(
+        cues=(),
+        discovered_clue_refs=discovered,
+        uncertain_clue_refs=uncertain,
+        core_clue_refs=core_refs,
+    )
+    prior_count = int((state.metadata or {}).get("rule_cue_count", "0") or 0)
+    event_count = int(event_metadata.get("rule_cue_count", "0") or 0)
+    metadata = {
+        **dict(state.metadata or {}),
+        "rule_cue_count": str(prior_count + event_count),
+        "rule_cue_types": ",".join(cue_types),
+        "discovered_clue_refs": ",".join(discovered),
+        "uncertain_clue_refs": ",".join(uncertain),
+        "remaining_core_clue_count": str(
+            summary.clue_progression.remaining_core_clue_count
+        ),
+        "clue_progression_fingerprint": stable_fingerprint(
+            summary.clue_progression.to_payload()
+        ),
+    }
+    if event_metadata.get("rule_cue_fingerprint"):
+        metadata["latest_rule_cue_fingerprint"] = event_metadata["rule_cue_fingerprint"]
+    if event_metadata.get("stop_reason_from_rule_cue"):
+        metadata["stop_reason_from_rule_cue"] = event_metadata["stop_reason_from_rule_cue"]
+    return metadata
+
+
+def _updated_clue_exposures_for_rule_cues(
+    *,
+    clue_exposures: tuple[AiSandboxSyntheticClueExposure, ...],
+    actor_ids: tuple[str, ...],
+    round_index: int,
+    event_id: str,
+    discovered_clue_refs: tuple[str, ...],
+    uncertain_clue_refs: tuple[str, ...],
+) -> tuple[AiSandboxSyntheticClueExposure, ...]:
+    discovered = set(discovered_clue_refs)
+    uncertain = set(uncertain_clue_refs)
+    if not discovered and not uncertain:
+        return clue_exposures
+    updated: list[AiSandboxSyntheticClueExposure] = []
+    for exposure in clue_exposures:
+        metadata = dict(exposure.metadata or {})
+        if exposure.clue_id in discovered:
+            metadata.update(
+                {
+                    "rule_cue": "clue_discovered",
+                    "source": "provider_full_auto_loop_rule_cue",
+                }
+            )
+            updated.append(
+                AiSandboxSyntheticClueExposure.build(
+                    clue_id=exposure.clue_id,
+                    exposure_state=AiSandboxSyntheticClueExposureState.SHARED_DISCOVERY,
+                    visibility=AiSandboxSyntheticVisibility.SHARED_DISCOVERY,
+                    visible_to_actor_ids=actor_ids,
+                    exposed_round_index=round_index,
+                    exposure_event_id=event_id,
+                    public_text_fingerprint=exposure.public_text_fingerprint,
+                    kp_only_truth_fingerprint=exposure.kp_only_truth_fingerprint,
+                    metadata=metadata,
+                )
+            )
+            continue
+        if exposure.clue_id in uncertain:
+            metadata.update(
+                {
+                    "rule_cue": "clue_missed_or_uncertain",
+                    "source": "provider_full_auto_loop_rule_cue",
+                }
+            )
+        updated.append(
+            AiSandboxSyntheticClueExposure.build(
+                clue_id=exposure.clue_id,
+                exposure_state=exposure.exposure_state,
+                visibility=exposure.visibility,
+                visible_to_actor_ids=exposure.visible_to_actor_ids,
+                exposed_round_index=exposure.exposed_round_index,
+                exposure_event_id=exposure.exposure_event_id,
+                public_text_fingerprint=exposure.public_text_fingerprint,
+                kp_only_truth_fingerprint=exposure.kp_only_truth_fingerprint,
+                metadata=metadata,
+            )
+        )
+    return tuple(updated)
 
 
 def _initial_clue_exposures(
@@ -1045,6 +1254,73 @@ def _result_with_fingerprint(
         warnings=result.warnings,
         run_fingerprint=stable_fingerprint(payload),
     )
+
+
+def _observer_report_with_rule_metadata(
+    report: AiSandboxObserverReportSnapshot,
+    state: AiSandboxSyntheticSandboxState,
+) -> AiSandboxObserverReportSnapshot:
+    return AiSandboxObserverReportSnapshot(
+        report_id=report.report_id,
+        run_id=report.run_id,
+        state_fingerprint=report.state_fingerprint,
+        round_index=report.round_index,
+        public_summary_fingerprint=report.public_summary_fingerprint,
+        timeline_event_ids=report.timeline_event_ids,
+        stop_reason=report.stop_reason,
+        metadata={**dict(report.metadata or {}), **_state_rule_metadata(state)},
+        not_authoritative=True,
+    )
+
+
+def _run_history_with_rule_metadata(
+    history: AiSandboxRunHistorySnapshot,
+    state: AiSandboxSyntheticSandboxState,
+) -> AiSandboxRunHistorySnapshot:
+    return AiSandboxRunHistorySnapshot(
+        snapshot_id=history.snapshot_id,
+        run_id=history.run_id,
+        state_fingerprint=history.state_fingerprint,
+        report_id=history.report_id,
+        checkpoint_reason=history.checkpoint_reason,
+        created_at_label=history.created_at_label,
+        metadata={**dict(history.metadata or {}), **_state_rule_metadata(state)},
+        not_canonical_session_snapshot=True,
+    )
+
+
+def _state_rule_metadata(state: AiSandboxSyntheticSandboxState) -> Mapping[str, str]:
+    metadata = dict(state.metadata or {})
+    return {
+        "rule_cue_count": metadata.get("rule_cue_count", "0"),
+        "rule_cue_types": metadata.get("rule_cue_types", ""),
+        "discovered_clue_refs": metadata.get("discovered_clue_refs", ""),
+        "uncertain_clue_refs": metadata.get("uncertain_clue_refs", ""),
+        "remaining_core_clue_count": metadata.get("remaining_core_clue_count", ""),
+        "clue_progression_fingerprint": metadata.get("clue_progression_fingerprint", ""),
+        "stop_reason_from_rule_cue": metadata.get("stop_reason_from_rule_cue", ""),
+        "rule_cues_not_authoritative": "true",
+        "rule_cues_artifact_only": "true",
+    }
+
+
+def _csv_metadata(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        parts = value.split(",")
+    elif isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
+        parts = [str(item) for item in value]
+    else:
+        parts = [str(value)]
+    return tuple(dict.fromkeys(part.strip() for part in parts if part and part.strip()))
+
+
+def _merge_csv(*values: Any) -> tuple[str, ...]:
+    merged: list[str] = []
+    for value in values:
+        merged.extend(_csv_metadata(value))
+    return tuple(dict.fromkeys(merged))
 
 
 def _scan_payload_for_warnings(payload: Mapping[str, Any], *, prefix: str) -> tuple[str, ...]:

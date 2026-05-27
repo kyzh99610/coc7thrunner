@@ -214,6 +214,15 @@ def test_json_contains_party_quality_summary(tmp_path: Path) -> None:
     assert all(len(entry["investigation_skills"]) >= 2 for entry in investigators)
 
 
+def test_json_contains_rule_cue_summary(tmp_path: Path) -> None:
+    summary = _run_preview(tmp_path).run_json["rule_cue_summary"]
+
+    assert summary["cue_count"] >= 2
+    assert "clue_discovered" in summary["cue_types"]
+    assert summary["clue_progression"]["discovered_clue_refs"] == ["clue-brass-key"]
+    assert summary["clue_progression"]["uncertain_clue_refs"] == ["clue-locked-register"]
+
+
 @pytest.mark.parametrize(
     ("field", "expected"),
     (
@@ -244,6 +253,10 @@ def test_json_boundary_fields(tmp_path: Path, field: str, expected: object) -> N
         "NPC count",
         "clue count",
         "occult photojournalist",
+        "Rule cue summary",
+        "Clue progression",
+        "clue_discovered",
+        "remaining core clue count",
         "No real provider",
         "No canonical mutation",
         "Mock provider only",

@@ -273,6 +273,193 @@ def test_explicit_stop_status_preserved(
     assert result.stop_reason == expected
 
 
+def test_records_informational_clue_discovered_cue_without_stopping() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={
+                "keeper": {
+                    "rule_cue": "clue_discovered",
+                    "discovered_clue_refs": "clue-ledger",
+                }
+            }
+        )
+    )
+
+    assert result.stop_reason == AiSandboxFullAutoStopReason.MAX_ROUNDS_REACHED
+    assert result.final_state.metadata["discovered_clue_refs"] == "clue-ledger"
+    assert "clue_discovered" in result.final_state.metadata["rule_cue_types"]
+
+
+def test_records_npc_reaction_shift_cue_without_stopping() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={
+                "keeper": {
+                    "rule_cue": "npc_reaction_shift",
+                    "npc_ref": "npc-innkeeper",
+                }
+            }
+        )
+    )
+
+    assert result.stop_reason == AiSandboxFullAutoStopReason.MAX_ROUNDS_REACHED
+    assert "npc_reaction_shift" in result.final_state.metadata["rule_cue_types"]
+
+
+def test_dice_required_rule_cue_stops_safely() -> None:
+    result, port = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={"keeper": {"rule_cue": "dice_required"}}
+        )
+    )
+
+    assert [call.actor_id for call in port.calls] == ["keeper"]
+    assert result.stop_reason == AiSandboxFullAutoStopReason.DICE_REQUIRED
+    assert result.not_authoritative is True
+    assert result.canonical_state_mutated is False
+
+
+def test_san_check_rule_cue_maps_to_combat_or_san_required() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={"keeper": {"rule_cue": "san_check_suggested"}}
+        )
+    )
+
+    assert result.stop_reason == AiSandboxFullAutoStopReason.COMBAT_OR_SAN_REQUIRED
+
+
+def test_combat_or_chase_rule_cue_maps_to_combat_or_san_required() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={"keeper": {"rule_cue": "combat_or_chase_possible"}}
+        )
+    )
+
+    assert result.stop_reason == AiSandboxFullAutoStopReason.COMBAT_OR_SAN_REQUIRED
+
+
+def test_keeper_adjudication_rule_cue_stops_safely() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={"keeper": {"rule_cue": "keeper_adjudication_needed"}}
+        )
+    )
+
+    assert result.stop_reason == AiSandboxFullAutoStopReason.MANUAL_REVIEW_REQUIRED
+
+
+def test_clue_progression_tracks_uncertain_clue_refs() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={
+                "investigator-1": {
+                    "rule_cue": "clue_missed_or_uncertain",
+                    "uncertain_clue_refs": "clue-basement-list",
+                }
+            }
+        )
+    )
+
+    assert result.final_state.metadata["uncertain_clue_refs"] == "clue-basement-list"
+
+
+def test_clue_progression_never_exposes_raw_kp_truth() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={
+                "keeper": {
+                    "rule_cue": "clue_discovered",
+                    "discovered_clue_refs": "clue-basement-list",
+                }
+            }
+        )
+    )
+    text = _payload_text(
+        {
+            "metadata": result.final_state.metadata,
+            "observer": result.observer_report.metadata,
+            "history": result.run_history_snapshot.metadata,
+        }
+    )
+
+    assert "raw" not in text.casefold()
+    assert "fp-clue-kp-basement-list" not in text
+
+
+def test_remaining_core_clue_count_is_metadata_only() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={
+                "keeper": {
+                    "rule_cue": "clue_discovered",
+                    "discovered_clue_refs": "clue-ledger",
+                }
+            }
+        )
+    )
+
+    assert result.final_state.metadata["remaining_core_clue_count"] == "1"
+
+
+def test_rule_cues_appear_in_timeline_observer_and_history() -> None:
+    result, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={
+                "keeper": {
+                    "rule_cues": "clue_discovered,npc_reaction_shift",
+                    "discovered_clue_refs": "clue-ledger",
+                    "npc_ref": "npc-innkeeper",
+                }
+            }
+        )
+    )
+
+    assert "clue_discovered" in result.final_state.timeline_events[0].metadata["rule_cue_types"]
+    assert "clue_discovered" in result.observer_report.metadata["rule_cue_types"]
+    assert "clue_discovered" in result.run_history_snapshot.metadata["rule_cue_types"]
+
+
+def test_rule_cue_fingerprint_changes_when_safe_cue_changes() -> None:
+    first, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={"keeper": {"rule_cue": "clue_discovered"}}
+        )
+    )
+    second, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={"keeper": {"rule_cue": "npc_reaction_shift"}}
+        )
+    )
+
+    assert first.run_fingerprint != second.run_fingerprint
+
+
+def test_rule_cue_fingerprint_changes_when_discovered_clue_refs_change() -> None:
+    first, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={
+                "keeper": {
+                    "rule_cue": "clue_discovered",
+                    "discovered_clue_refs": "clue-ledger",
+                }
+            }
+        )
+    )
+    second, _ = _result(
+        port=MockedFullAutoProviderTurnPort(
+            metadata_by_actor={
+                "keeper": {
+                    "rule_cue": "clue_discovered",
+                    "discovered_clue_refs": "clue-basement-list",
+                }
+            }
+        )
+    )
+
+    assert first.run_fingerprint != second.run_fingerprint
+
+
 def test_no_raw_provider_output_in_state_timeline_or_history() -> None:
     result, _ = _result(
         port=MockedFullAutoProviderTurnPort(raw_provider_body="RAW_BODY_SHOULD_NOT_APPEAR")

@@ -202,6 +202,8 @@ def render_generated_provider_full_auto_report_html(
     actor_order = run_payload.get("actor_order") or ()
     scenario_quality = run_payload.get("scenario_quality_summary") or {}
     party_quality = run_payload.get("party_quality_summary") or {}
+    rule_cue_summary = run_payload.get("rule_cue_summary") or {}
+    clue_progression = rule_cue_summary.get("clue_progression") or {}
     investigator_quality = party_quality.get("investigator_public_summaries") or ()
     guarantees = {
         "not_authoritative": run_payload.get("not_authoritative") is True,
@@ -322,6 +324,27 @@ def render_generated_provider_full_auto_report_html(
         '<div class="roster">',
         *(_actor_card(actor) for actor in roster),
         "</div>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>CoC rule cue summary</h2>",
+        '<div class="cards">',
+        _card("Dice/SAN/combat cue cards", "Artifact-only cues; no dice result or canonical rule mutation."),
+        _card("Non-authoritative warning", "Rule cues require keeper review before handoff."),
+        "</div>",
+        '<dl class="summary-grid">',
+        _row("rule cue count", rule_cue_summary.get("cue_count")),
+        _row("rule cue types", ", ".join(str(item) for item in rule_cue_summary.get("cue_types", ()))),
+        _row("cue stop reason", rule_cue_summary.get("stop_reason")),
+        _row("rule cue fingerprint", rule_cue_summary.get("rule_cue_fingerprint")),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>Clue progression</h2>",
+        '<dl class="summary-grid">',
+        _row("discovered clue refs", ", ".join(str(item) for item in clue_progression.get("discovered_clue_refs", ()))),
+        _row("uncertain clue refs", ", ".join(str(item) for item in clue_progression.get("uncertain_clue_refs", ()))),
+        _row("remaining core clue count", clue_progression.get("remaining_core_clue_count")),
+        "</dl>",
         "</section>",
         '<section class="panel">',
         "<h2>party quality summary</h2>",

@@ -202,7 +202,10 @@ class ScriptedGeneratedLoopTurnPort:
                 if actor_input.role == AiSandboxActorRole.KEEPER
                 else AiSandboxSyntheticEventKind.PLAYER_INTENT
             ),
-            metadata={"source": "scripted_generated_provider_full_auto_preview"},
+            metadata={
+                "source": "scripted_generated_provider_full_auto_preview",
+                **_scripted_rule_cue_metadata(actor_input),
+            },
             raw_provider_body="generated-loop-raw-body-not-persisted",
         )
 
@@ -593,6 +596,7 @@ def build_integrated_artifacts(
         "consequence_count": (
             len(loop_result.final_state.proposed_consequences) if loop_result else 0
         ),
+        "rule_cue_summary": _rule_cue_summary(loop_result),
         "run_fingerprint": run_fingerprint,
         "generation_fingerprint": generation_result.generation_fingerprint,
         "not_authoritative": True,
@@ -662,6 +666,8 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     ) or "- No generated party was available."
     scenario_quality = payload.get("scenario_quality_summary") or {}
     party_quality = payload.get("party_quality_summary") or {}
+    rule_cue_summary = payload.get("rule_cue_summary") or {}
+    clue_progression = rule_cue_summary.get("clue_progression") or {}
     investigator_summaries = party_quality.get("investigator_public_summaries") or ()
     investigator_quality = "\n".join(
         (
@@ -705,6 +711,16 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             "",
             "## Round-by-round timeline",
             timeline,
+            "",
+            "## Rule cue summary",
+            f"- cue count: `{rule_cue_summary.get('cue_count', 0)}`",
+            f"- cue types: `{', '.join(str(item) for item in rule_cue_summary.get('cue_types', ()))}`",
+            f"- stop reason from cues: `{rule_cue_summary.get('stop_reason') or ''}`",
+            "",
+            "## Clue progression",
+            f"- discovered clue refs: `{', '.join(str(item) for item in clue_progression.get('discovered_clue_refs', ()))}`",
+            f"- uncertain clue refs: `{', '.join(str(item) for item in clue_progression.get('uncertain_clue_refs', ()))}`",
+            f"- remaining core clue count: `{clue_progression.get('remaining_core_clue_count', '')}`",
             "",
             "## Observer summary",
             f"- stop reason: `{payload['stop_reason']}`",
@@ -954,6 +970,23 @@ def _safe_http_turn_failure(
     )
 
 
+def _scripted_rule_cue_metadata(
+    actor_input: AiSandboxProviderFullAutoActorInput,
+) -> Mapping[str, str]:
+    if actor_input.round_index == 1 and actor_input.role == AiSandboxActorRole.KEEPER:
+        return {
+            "rule_cues": "clue_discovered,npc_reaction_shift",
+            "discovered_clue_refs": "clue-brass-key",
+            "npc_ref": "npc-night-clerk",
+        }
+    if actor_input.round_index == 1 and actor_input.actor_id == "investigator-1":
+        return {
+            "rule_cue": "clue_missed_or_uncertain",
+            "uncertain_clue_refs": "clue-locked-register",
+        }
+    return {}
+
+
 def _safe_provider_status(value: Any) -> str:
     text = str(value or "").strip().casefold()
     allowed = {
@@ -1133,6 +1166,13 @@ def _timeline_rows(loop_result: AiSandboxProviderFullAutoLoopResult | None) -> l
             "actor_id": event.actor_id,
             "event_kind": event.event_kind.value,
             "summary_fingerprint": event.summary_fingerprint,
+            "rule_cue_types": _csv_metadata((event.metadata or {}).get("rule_cue_types")),
+            "discovered_clue_refs": _csv_metadata(
+                (event.metadata or {}).get("discovered_clue_refs")
+            ),
+            "uncertain_clue_refs": _csv_metadata(
+                (event.metadata or {}).get("uncertain_clue_refs")
+            ),
         }
         for event in loop_result.final_state.timeline_events
     ]
@@ -1148,6 +1188,43 @@ def _observer_summary(
         "report_id": loop_result.observer_report.report_id,
         "stop_reason": stop_reason,
         "not_authoritative": loop_result.observer_report.not_authoritative,
+    }
+
+
+def _rule_cue_summary(
+    loop_result: AiSandboxProviderFullAutoLoopResult | None,
+) -> JsonObject:
+    if loop_result is None:
+        return {
+            "cue_count": 0,
+            "cue_types": [],
+            "stop_reason": None,
+            "rule_cue_fingerprint": "",
+            "clue_progression": {
+                "discovered_clue_refs": [],
+                "uncertain_clue_refs": [],
+                "remaining_core_clue_count": "",
+            },
+            "not_authoritative": True,
+            "canonical_state_mutated": False,
+            "db_written": False,
+            "review_enqueued": False,
+        }
+    metadata = dict(loop_result.final_state.metadata or {})
+    return {
+        "cue_count": int(metadata.get("rule_cue_count", "0") or 0),
+        "cue_types": list(_csv_metadata(metadata.get("rule_cue_types"))),
+        "stop_reason": metadata.get("stop_reason_from_rule_cue") or None,
+        "rule_cue_fingerprint": metadata.get("latest_rule_cue_fingerprint", ""),
+        "clue_progression": {
+            "discovered_clue_refs": list(_csv_metadata(metadata.get("discovered_clue_refs"))),
+            "uncertain_clue_refs": list(_csv_metadata(metadata.get("uncertain_clue_refs"))),
+            "remaining_core_clue_count": metadata.get("remaining_core_clue_count", ""),
+        },
+        "not_authoritative": True,
+        "canonical_state_mutated": False,
+        "db_written": False,
+        "review_enqueued": False,
     }
 
 
@@ -1174,6 +1251,18 @@ def _payload_string_values(payload: Any) -> tuple[str, ...]:
     if isinstance(payload, Sequence) and not isinstance(payload, (bytes, bytearray)):
         return tuple(value for item in payload for value in _payload_string_values(item))
     return ()
+
+
+def _csv_metadata(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        parts = value.split(",")
+    elif isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
+        parts = [str(item) for item in value]
+    else:
+        parts = [str(value)]
+    return tuple(dict.fromkeys(part.strip() for part in parts if part and part.strip()))
 
 
 def _scan_forbidden_text(*texts: str) -> str | None:
