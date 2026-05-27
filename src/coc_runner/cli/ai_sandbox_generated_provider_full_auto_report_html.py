@@ -200,6 +200,9 @@ def render_generated_provider_full_auto_report_html(
     roster = run_payload.get("party_roster") or ()
     timeline = run_payload.get("timeline") or ()
     actor_order = run_payload.get("actor_order") or ()
+    scenario_quality = run_payload.get("scenario_quality_summary") or {}
+    party_quality = run_payload.get("party_quality_summary") or {}
+    investigator_quality = party_quality.get("investigator_public_summaries") or ()
     guarantees = {
         "not_authoritative": run_payload.get("not_authoritative") is True,
         "canonical_state_mutated": run_payload.get("canonical_state_mutated") is False,
@@ -303,9 +306,32 @@ def render_generated_provider_full_auto_report_html(
         "</dl>",
         "</section>",
         '<section class="panel">',
+        "<h2>scenario quality summary</h2>",
+        '<dl class="summary-grid">',
+        _row("opening scene", scenario_quality.get("opening_scene_summary")),
+        _row("location count", scenario_quality.get("location_count")),
+        _row("NPC count", scenario_quality.get("npc_count")),
+        _row("clue count", scenario_quality.get("clue_count")),
+        _row("core clue count", scenario_quality.get("core_clue_count")),
+        _row("red herring count", scenario_quality.get("red_herring_count")),
+        _row("clue graph path", scenario_quality.get("clue_graph_path")),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
         "<h2>AI KP + AI PL roster</h2>",
         '<div class="roster">',
         *(_actor_card(actor) for actor in roster),
+        "</div>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>party quality summary</h2>",
+        '<dl class="summary-grid">',
+        _row("KP style", party_quality.get("kp_style")),
+        _row("KP pacing", party_quality.get("kp_pacing")),
+        _row("KP safety boundary", party_quality.get("kp_safety_boundary")),
+        "</dl>",
+        '<div class="roster">',
+        *(_investigator_quality_card(actor) for actor in investigator_quality),
         "</div>",
         "</section>",
         '<section class="panel">',
@@ -357,7 +383,24 @@ def _actor_card(actor: Mapping[str, Any]) -> str:
             '<article class="actor-card">',
             f"<h3>{_e(actor.get('display_name'))}</h3>",
             f"<p>{_e(actor.get('role'))}</p>",
+            f"<p>{_e(actor.get('archetype'))} {_e(actor.get('occupation'))}</p>",
             f"<code>{_e(actor.get('actor_id'))}</code>",
+            "</article>",
+        )
+    )
+
+
+def _investigator_quality_card(actor: Mapping[str, Any]) -> str:
+    skills = ", ".join(str(skill) for skill in actor.get("investigation_skills", ()))
+    return "\n".join(
+        (
+            '<article class="actor-card quality-card">',
+            f"<h3>{_e(actor.get('display_name'))}</h3>",
+            f"<p>{_e(actor.get('archetype'))} · {_e(actor.get('occupation'))}</p>",
+            f"<p>motivation: {_e(actor.get('motivation'))}</p>",
+            f"<p>flaw/fear: {_e(actor.get('flaw_or_fear'))}</p>",
+            f"<p>scenario hook: {_e(actor.get('personal_hook'))}</p>",
+            f"<p>investigation skills: {_e(skills)}</p>",
             "</article>",
         )
     )

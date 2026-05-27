@@ -192,6 +192,28 @@ def test_json_contains_actor_order(tmp_path: Path) -> None:
     ]
 
 
+def test_json_contains_scenario_quality_summary(tmp_path: Path) -> None:
+    summary = _run_preview(tmp_path).run_json["scenario_quality_summary"]
+
+    assert summary["opening_scene_summary"]
+    assert summary["location_count"] >= 3
+    assert summary["npc_count"] >= 3
+    assert summary["clue_count"] >= 5
+    assert summary["core_clue_count"] >= 2
+    assert summary["red_herring_count"] >= 1
+
+
+def test_json_contains_party_quality_summary(tmp_path: Path) -> None:
+    summary = _run_preview(tmp_path, players=4).run_json["party_quality_summary"]
+    investigators = summary["investigator_public_summaries"]
+
+    assert summary["kp_style"] == "slow-burn investigative dread"
+    assert summary["kp_pacing"] == "clue-forward escalation"
+    assert len(investigators) == 4
+    assert len({entry["archetype"] for entry in investigators}) == 4
+    assert all(len(entry["investigation_skills"]) >= 2 for entry in investigators)
+
+
 @pytest.mark.parametrize(
     ("field", "expected"),
     (
@@ -215,6 +237,13 @@ def test_json_boundary_fields(tmp_path: Path, field: str, expected: object) -> N
         "Generated scenario",
         "AI KP + AI PL roster",
         "Round-by-round timeline",
+        "Scenario quality summary",
+        "Party quality summary",
+        "opening scene",
+        "location count",
+        "NPC count",
+        "clue count",
+        "occult photojournalist",
         "No real provider",
         "No canonical mutation",
         "Mock provider only",

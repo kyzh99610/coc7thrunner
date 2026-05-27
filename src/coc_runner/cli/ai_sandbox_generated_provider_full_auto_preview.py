@@ -119,7 +119,10 @@ class ScriptedGeneratedProviderPort(AiSandboxProviderGenerationPort):
         self.calls.append("scenario")
         premise = (
             self.scenario_unsafe_marker
-            or "A fog-hotel corridor keeps changing room numbers after midnight."
+            or (
+                "At the fog-choked Hotel Eon, room numbers change after midnight "
+                "and wet footprints lead from the lobby ledger to the roof tank."
+            )
         )
         return AiSandboxProviderGenerationProviderResult.build(
             status=self.scenario_status,
@@ -129,7 +132,8 @@ class ScriptedGeneratedProviderPort(AiSandboxProviderGenerationPort):
                 "title": "Generated Fog Hotel Full-Auto Scenario",
                 "public_premise": premise,
                 "opening_scene": (
-                    "The generated investigators meet under the buzzing hotel sign."
+                    "At 11:47 p.m., the lobby bell rings from a sealed service stair "
+                    "and the night clerk asks the investigators to find Room 313's guest."
                 ),
                 "location_name": "Generated Fog Hotel Lobby",
                 "npc_name": "Generated Night Clerk",
@@ -566,8 +570,10 @@ def build_integrated_artifacts(
         "generated_scenario_public_premise_fingerprint": scenario_payload[
             "public_premise_fingerprint"
         ],
+        "scenario_quality_summary": scenario_payload["quality_summary"],
         "kp_only_truth_fingerprint": scenario_payload["kp_only_truth_fingerprint"],
         "party_roster": party_payload["roster"],
+        "party_quality_summary": party_payload["quality_summary"],
         "player_private_preview_actor_ids": party_payload["player_private_preview_actor_ids"],
         "run_id": loop_result.run_id if loop_result is not None else _run_id(generation_result),
         "players": args.players,
@@ -654,6 +660,17 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
         f"- {actor['role']}: {actor['display_name']} (`{actor['actor_id']}`)"
         for actor in payload["party_roster"]
     ) or "- No generated party was available."
+    scenario_quality = payload.get("scenario_quality_summary") or {}
+    party_quality = payload.get("party_quality_summary") or {}
+    investigator_summaries = party_quality.get("investigator_public_summaries") or ()
+    investigator_quality = "\n".join(
+        (
+            f"- {entry.get('display_name')}: {entry.get('archetype')} / "
+            f"{entry.get('occupation')} · motivation: {entry.get('motivation')} · "
+            f"skills: {', '.join(str(skill) for skill in entry.get('investigation_skills', ()))}"
+        )
+        for entry in investigator_summaries
+    ) or "- No public investigator quality summaries were available."
     timeline = "\n".join(
         f"- Round {event['round_index']} · {event['actor_id']} · {event['event_kind']} · "
         f"{event['summary_fingerprint']}"
@@ -668,8 +685,23 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             "## Generated scenario premise",
             str(payload["generated_scenario_public_premise"] or "Unavailable after safe stop."),
             "",
+            "## Scenario quality summary",
+            f"- opening scene: {scenario_quality.get('opening_scene_summary', '')}",
+            f"- location count: `{scenario_quality.get('location_count', 0)}`",
+            f"- NPC count: `{scenario_quality.get('npc_count', 0)}`",
+            f"- clue count: `{scenario_quality.get('clue_count', 0)}`",
+            f"- core clue count: `{scenario_quality.get('core_clue_count', 0)}`",
+            f"- red herring count: `{scenario_quality.get('red_herring_count', 0)}`",
+            f"- clue graph path: `{scenario_quality.get('clue_graph_path', '')}`",
+            "",
             "## AI KP + AI PL roster",
             roster,
+            "",
+            "## Party quality summary",
+            f"- KP style: {party_quality.get('kp_style', '')}",
+            f"- KP pacing: {party_quality.get('kp_pacing', '')}",
+            f"- KP safety boundary: {party_quality.get('kp_safety_boundary', '')}",
+            investigator_quality,
             "",
             "## Round-by-round timeline",
             timeline,
@@ -986,13 +1018,39 @@ def _scenario_payload(scenario: Any) -> JsonObject:
             "public_premise": "",
             "public_premise_fingerprint": "",
             "kp_only_truth_fingerprint": "",
+            "quality_summary": {
+                "opening_scene_summary": "",
+                "location_count": 0,
+                "npc_count": 0,
+                "clue_count": 0,
+                "core_clue_count": 0,
+                "red_herring_count": 0,
+                "clue_graph_path": "",
+            },
         }
+    clue_graph_metadata = dict(scenario.clue_graph_ref.metadata or {}) if scenario.clue_graph_ref else {}
     return {
         "scenario_id": scenario.scenario_id,
         "scenario_artifact_fingerprint": stable_fingerprint(scenario.to_payload()),
         "public_premise": scenario.public_premise,
         "public_premise_fingerprint": scenario.public_premise_fingerprint,
         "kp_only_truth_fingerprint": scenario.kp_only_truth_fingerprint,
+        "quality_summary": {
+            "opening_scene_summary": (
+                scenario.opening_scene_ref.summary if scenario.opening_scene_ref else ""
+            ),
+            "location_count": len(scenario.location_refs),
+            "npc_count": len(scenario.npc_refs),
+            "clue_count": len(scenario.clue_refs) + len(scenario.red_herring_refs),
+            "core_clue_count": (
+                len(scenario.clue_graph_ref.required_core_clue_ids)
+                if scenario.clue_graph_ref
+                else 0
+            ),
+            "red_herring_count": len(scenario.red_herring_refs),
+            "clue_graph_path": clue_graph_metadata.get("path", ""),
+            "final_reveal_ref": clue_graph_metadata.get("final_reveal_ref", ""),
+        },
     }
 
 
@@ -1002,15 +1060,40 @@ def _party_payload(party: Any) -> JsonObject:
             "party_id": None,
             "party_artifact_fingerprint": "",
             "roster": [],
+            "quality_summary": {
+                "kp_style": "",
+                "kp_pacing": "",
+                "kp_safety_boundary": "",
+                "investigator_public_summaries": [],
+            },
             "player_private_preview_actor_ids": [],
         }
     roster = []
     if party.kp_profile is not None:
+        kp_metadata = dict(party.kp_profile.metadata or {})
         roster.append(
             {
                 "actor_id": party.kp_profile.actor_id,
                 "role": "keeper",
                 "display_name": party.kp_profile.display_name,
+                "keeper_style": kp_metadata.get("keeper_style", ""),
+                "pacing": kp_metadata.get("pacing", ""),
+            }
+        )
+    investigator_public_summaries = []
+    for profile in party.investigator_profiles:
+        metadata = dict(profile.metadata or {})
+        investigator_public_summaries.append(
+            {
+                "actor_id": profile.actor_id,
+                "display_name": profile.display_name,
+                "archetype": profile.archetype,
+                "occupation": profile.occupation,
+                "motivation": metadata.get("motivation", ""),
+                "flaw_or_fear": metadata.get("flaw_or_fear", ""),
+                "personal_hook": metadata.get("personal_hook", ""),
+                "public_summary": metadata.get("public_summary", ""),
+                "investigation_skills": list(profile.skill_focus_tags),
             }
         )
     roster.extend(
@@ -1018,13 +1101,22 @@ def _party_payload(party: Any) -> JsonObject:
             "actor_id": profile.actor_id,
             "role": "player",
             "display_name": profile.display_name,
+            "archetype": profile.archetype,
+            "occupation": profile.occupation,
         }
         for profile in party.investigator_profiles
     )
+    kp_metadata = dict(party.kp_profile.metadata or {}) if party.kp_profile else {}
     return {
         "party_id": party.party_id,
         "party_artifact_fingerprint": stable_fingerprint(party.to_payload()),
         "roster": roster,
+        "quality_summary": {
+            "kp_style": kp_metadata.get("keeper_style", ""),
+            "kp_pacing": kp_metadata.get("pacing", ""),
+            "kp_safety_boundary": kp_metadata.get("safety_boundary", ""),
+            "investigator_public_summaries": investigator_public_summaries,
+        },
         "player_private_preview_actor_ids": [
             profile.actor_id for profile in party.investigator_profiles
         ],

@@ -426,27 +426,84 @@ def _build_scenario_artifact(
         return None
     public_premise = _text(
         payload.get("public_premise")
-        or "A fogbound hotel keeps a locked guest register behind the night desk."
+        or (
+            "At the fog-choked Hotel Eon, room numbers change after midnight "
+            "and wet footprints lead from the lobby ledger to the roof tank."
+        )
     )
     if not public_premise:
         return None
     title = _text(payload.get("title") or "Fog Hotel Sandbox Scenario")
     scenario_id = _text(payload.get("scenario_id") or "scenario-provider-generation-001")
-    location = AiSandboxGeneratedLocationRef.build(
-        location_id="loc-fog-hotel-lobby",
-        display_name=_text(payload.get("location_name") or "Fog Hotel Lobby"),
-        public_description_fingerprint=_fp("location-public", public_premise),
-        kp_only_notes_fingerprint=_fp("location-kp", scenario_id),
-        tags=("arrival", "hotel"),
-        metadata={"kind": AiSandboxScenarioElementKind.LOCATION.value},
+    location_refs = (
+        AiSandboxGeneratedLocationRef.build(
+            location_id="loc-fog-hotel-lobby",
+            display_name=_text(payload.get("location_name") or "Hotel Eon rain-lit lobby"),
+            public_description_fingerprint=_fp("location-public", public_premise, "lobby"),
+            kp_only_notes_fingerprint=_fp("location-kp", scenario_id, "lobby"),
+            tags=("arrival", "hotel", "ledger"),
+            metadata={
+                "kind": AiSandboxScenarioElementKind.LOCATION.value,
+                "public_role": "opening investigation hub",
+            },
+        ),
+        AiSandboxGeneratedLocationRef.build(
+            location_id="loc-service-stair",
+            display_name="Service stair with wet footprints",
+            public_description_fingerprint=_fp("location-public", public_premise, "stair"),
+            kp_only_notes_fingerprint=_fp("location-kp", scenario_id, "stair"),
+            tags=("transition", "footprints", "locked_door"),
+            metadata={
+                "kind": AiSandboxScenarioElementKind.LOCATION.value,
+                "public_role": "middle clue branch",
+            },
+        ),
+        AiSandboxGeneratedLocationRef.build(
+            location_id="loc-roof-water-tank",
+            display_name="Roof water tank above Room 313",
+            public_description_fingerprint=_fp("location-public", public_premise, "roof"),
+            kp_only_notes_fingerprint=_fp("location-kp", scenario_id, "roof"),
+            tags=("final_reveal", "roof", "water_tank"),
+            metadata={
+                "kind": AiSandboxScenarioElementKind.LOCATION.value,
+                "public_role": "final reveal approach",
+            },
+        ),
     )
-    npc = AiSandboxGeneratedNpcRef.build(
-        npc_id="npc-night-clerk",
-        display_name=_text(payload.get("npc_name") or "Night Clerk Lin"),
-        public_description_fingerprint=_fp("npc-public", public_premise),
-        kp_only_motivation_fingerprint=_fp("npc-kp", scenario_id),
-        relationship_tags=("host", "nervous"),
-        metadata={"kind": AiSandboxScenarioElementKind.NPC.value},
+    npc_refs = (
+        AiSandboxGeneratedNpcRef.build(
+            npc_id="npc-night-clerk",
+            display_name=_text(payload.get("npc_name") or "Night Clerk Lin"),
+            public_description_fingerprint=_fp("npc-public", public_premise, "clerk"),
+            kp_only_motivation_fingerprint=_fp("npc-kp", scenario_id, "clerk"),
+            relationship_tags=("host", "nervous", "ledger"),
+            metadata={
+                "kind": AiSandboxScenarioElementKind.NPC.value,
+                "public_role": "withholding witness",
+            },
+        ),
+        AiSandboxGeneratedNpcRef.build(
+            npc_id="npc-elevator-operator",
+            display_name="Silent elevator operator",
+            public_description_fingerprint=_fp("npc-public", public_premise, "operator"),
+            kp_only_motivation_fingerprint=_fp("npc-kp", scenario_id, "operator"),
+            relationship_tags=("witness", "mechanical", "elevator"),
+            metadata={
+                "kind": AiSandboxScenarioElementKind.NPC.value,
+                "public_role": "route witness",
+            },
+        ),
+        AiSandboxGeneratedNpcRef.build(
+            npc_id="npc-room-313-guest",
+            display_name="Missing guest of Room 313",
+            public_description_fingerprint=_fp("npc-public", public_premise, "guest"),
+            kp_only_motivation_fingerprint=_fp("npc-kp", scenario_id, "guest"),
+            relationship_tags=("missing_person", "room_313", "case_goal"),
+            metadata={
+                "kind": AiSandboxScenarioElementKind.NPC.value,
+                "public_role": "case objective",
+            },
+        ),
     )
     public_clue = AiSandboxGeneratedClueRef.build(
         clue_id="clue-brass-key",
@@ -455,9 +512,13 @@ def _build_scenario_artifact(
         public_text_fingerprint=_fp("clue-public", public_premise),
         kp_only_truth_fingerprint=_fp("clue-kp", scenario_id),
         discovery_conditions_fingerprint=_fp("clue-discovery", public_premise),
-        source_location_ids=(location.location_id,),
-        related_npc_ids=(npc.npc_id,),
-        metadata={"kind": AiSandboxScenarioElementKind.CLUE.value},
+        source_location_ids=("loc-fog-hotel-lobby",),
+        related_npc_ids=("npc-night-clerk",),
+        metadata={
+            "kind": AiSandboxScenarioElementKind.CLUE.value,
+            "clue_role": "opening to service stair",
+            "is_core": "true",
+        },
     )
     hidden_clue = AiSandboxGeneratedClueRef.build(
         clue_id="clue-locked-register",
@@ -466,9 +527,43 @@ def _build_scenario_artifact(
         public_text_fingerprint=None,
         kp_only_truth_fingerprint=_fp("hidden-clue-kp", scenario_id),
         discovery_conditions_fingerprint=_fp("hidden-clue-discovery", public_premise),
-        source_location_ids=(location.location_id,),
-        related_npc_ids=(npc.npc_id,),
-        metadata={"kind": AiSandboxScenarioElementKind.CLUE.value},
+        source_location_ids=("loc-fog-hotel-lobby",),
+        related_npc_ids=("npc-night-clerk", "npc-room-313-guest"),
+        metadata={
+            "kind": AiSandboxScenarioElementKind.CLUE.value,
+            "clue_role": "ledger to room 313",
+            "is_core": "true",
+        },
+    )
+    stair_clue = AiSandboxGeneratedClueRef.build(
+        clue_id="clue-elevator-bell-pattern",
+        display_name="Elevator bell pattern",
+        visibility=AiSandboxScenarioVisibility.SHARED_DISCOVERY,
+        public_text_fingerprint=_fp("bell-clue-public", public_premise),
+        kp_only_truth_fingerprint=_fp("bell-clue-kp", scenario_id),
+        discovery_conditions_fingerprint=_fp("bell-clue-discovery", public_premise),
+        source_location_ids=("loc-service-stair",),
+        related_npc_ids=("npc-elevator-operator",),
+        metadata={
+            "kind": AiSandboxScenarioElementKind.CLUE.value,
+            "clue_role": "second branch to roof access",
+            "is_core": "false",
+        },
+    )
+    reveal_clue = AiSandboxGeneratedClueRef.build(
+        clue_id="clue-water-tank-sigil",
+        display_name="Chalk sigil on the water tank",
+        visibility=AiSandboxScenarioVisibility.HIDDEN,
+        public_text_fingerprint=None,
+        kp_only_truth_fingerprint=_fp("tank-clue-kp", scenario_id),
+        discovery_conditions_fingerprint=_fp("tank-clue-discovery", public_premise),
+        source_location_ids=("loc-roof-water-tank",),
+        related_npc_ids=("npc-room-313-guest",),
+        metadata={
+            "kind": AiSandboxScenarioElementKind.CLUE.value,
+            "clue_role": "final reveal",
+            "is_core": "true",
+        },
     )
     red_herring = AiSandboxGeneratedClueRef.build(
         clue_id="clue-damp-matchbook",
@@ -477,22 +572,52 @@ def _build_scenario_artifact(
         public_text_fingerprint=_fp("red-public", public_premise),
         kp_only_truth_fingerprint=_fp("red-kp", scenario_id),
         discovery_conditions_fingerprint=_fp("red-discovery", public_premise),
-        source_location_ids=(location.location_id,),
-        related_npc_ids=(npc.npc_id,),
-        metadata={"kind": AiSandboxScenarioElementKind.RED_HERRING.value},
+        source_location_ids=("loc-service-stair",),
+        related_npc_ids=("npc-elevator-operator",),
+        metadata={
+            "kind": AiSandboxScenarioElementKind.RED_HERRING.value,
+            "clue_role": "atmospheric false lead",
+            "is_core": "false",
+        },
     )
     clue_graph = None
     if payload.get("omit_clue_graph") is not True:
-        required_core = ["clue-brass-key", "clue-locked-register"]
+        required_core = [
+            "clue-brass-key",
+            "clue-locked-register",
+            "clue-water-tank-sigil",
+        ]
         if payload.get("red_herring_core") is True:
             required_core.append("clue-damp-matchbook")
         clue_graph = AiSandboxGeneratedClueGraphRef.build(
             graph_id="graph-fog-hotel",
-            clue_ids=("clue-brass-key", "clue-locked-register", "clue-damp-matchbook"),
+            clue_ids=(
+                "clue-brass-key",
+                "clue-locked-register",
+                "clue-elevator-bell-pattern",
+                "clue-water-tank-sigil",
+                "clue-damp-matchbook",
+            ),
             edge_fingerprint=_fp("graph", public_premise),
             required_core_clue_ids=tuple(required_core),
-            metadata={"kind": "clue_graph"},
+            metadata={
+                "kind": "clue_graph",
+                "opening_scene_ref": "opening-fog-hotel-lobby",
+                "path": (
+                    "opening-fog-hotel-lobby->loc-fog-hotel-lobby->"
+                    "loc-service-stair->loc-roof-water-tank->final-reveal-room-313"
+                ),
+                "connected_location_count": "3",
+                "final_reveal_ref": "final-reveal-room-313",
+            },
         )
+    opening_summary = _text(
+        payload.get("opening_scene")
+        or (
+            "At 11:47 p.m., the lobby bell rings from the sealed service stair "
+            "while the clerk asks the investigators to find the Room 313 guest."
+        )
+    )
     return AiSandboxGeneratedScenarioArtifact.build(
         scenario_id=scenario_id,
         title=title,
@@ -504,16 +629,16 @@ def _build_scenario_artifact(
             ref_id="opening-fog-hotel-lobby",
             visibility=AiSandboxScenarioVisibility.PUBLIC,
             text_fingerprint=_fp("opening", public_premise),
-            summary=_text(
-                payload.get("opening_scene")
-                or "The investigators arrive at a fogbound hotel lobby before midnight."
-            ),
+            summary=opening_summary,
             language=request.language,
-            metadata={"kind": AiSandboxScenarioElementKind.OPENING_SCENE.value},
+            metadata={
+                "kind": AiSandboxScenarioElementKind.OPENING_SCENE.value,
+                "actionable_hook": "find the Room 313 guest",
+            },
         ),
-        location_refs=(location,),
-        npc_refs=(npc,),
-        clue_refs=(public_clue, hidden_clue),
+        location_refs=location_refs,
+        npc_refs=npc_refs,
+        clue_refs=(public_clue, hidden_clue, stair_clue, reveal_clue),
         clue_graph_ref=clue_graph,
         red_herring_refs=(red_herring,),
         content_notes=(
@@ -528,7 +653,16 @@ def _build_scenario_artifact(
         ),
         player_facing_seed_fingerprint=_fp("player-seed", public_premise),
         generation_profile_id="provider-generation-scenario-mock",
-        metadata={"phase": "25a", "storage": "fingerprint_only"},
+        metadata={
+            "phase": "27c",
+            "storage": "fingerprint_only",
+            "quality_profile": "fog_hotel_investigation",
+            "location_count": "3",
+            "npc_count": "3",
+            "clue_count": "5",
+            "core_clue_count": "3",
+            "red_herring_count": "1",
+        },
     )
 
 
@@ -545,26 +679,85 @@ def _build_party_artifact(
         return None
     prefix = _text(payload.get("roster_prefix") or "AI PL")
     duplicate = payload.get("duplicate_actor_ids") is True
+    profile_templates: tuple[Mapping[str, Any], ...] = (
+        {
+            "archetype": "occult photojournalist",
+            "occupation": "newspaper photographer",
+            "risk_tolerance": "bold",
+            "social_style": "probing",
+            "investigation_style": "visual_evidence",
+            "skill_focus_tags": ("spot_hidden", "photography"),
+            "motivation": "Recover the last plate photograph of the Room 313 guest.",
+            "flaw_or_fear": "Freezes when a flashbulb catches standing water.",
+            "personal_hook": "Was hired to document Hotel Eon before the rooms shifted.",
+            "public_summary": "Photographs evidence first and asks uncomfortable questions.",
+        },
+        {
+            "archetype": "skeptical hotel physician",
+            "occupation": "night doctor",
+            "risk_tolerance": "careful",
+            "social_style": "clinical",
+            "investigation_style": "witness_and_injury",
+            "skill_focus_tags": ("psychology", "first_aid"),
+            "motivation": "Prove the hotel panic has a human cause before dawn.",
+            "flaw_or_fear": "Dismisses omens until they become physical evidence.",
+            "personal_hook": "Signed the missing Room 313 guest into the Hotel Eon clinic ledger.",
+            "public_summary": "Reads people and injuries, but resists supernatural explanations.",
+        },
+        {
+            "archetype": "union elevator mechanic",
+            "occupation": "maintenance foreman",
+            "risk_tolerance": "steady",
+            "social_style": "plainspoken",
+            "investigation_style": "systems_and_sounds",
+            "skill_focus_tags": ("mechanical_repair", "listen"),
+            "motivation": "Keep workers from being blamed for the shifting elevator bells.",
+            "flaw_or_fear": "Won't abandon a trapped person, even when the route is unsafe.",
+            "personal_hook": "Recognizes the service stair bell sequence as impossible.",
+            "public_summary": "Follows mechanical inconsistencies and protects the crew.",
+        },
+        {
+            "archetype": "jazz singer informant",
+            "occupation": "hotel lounge performer",
+            "risk_tolerance": "social",
+            "social_style": "charming",
+            "investigation_style": "rumor_and_records",
+            "skill_focus_tags": ("charm", "library_use"),
+            "motivation": "Find out why the missing guest requested the same song nightly.",
+            "flaw_or_fear": "Hates silence after midnight and fills it too quickly.",
+            "personal_hook": "Heard the Room 313 guest whisper the roof tank number in a song.",
+            "public_summary": "Turns rumors into leads and knows who lies in the lounge.",
+        },
+    )
     investigators: list[AiSandboxGeneratedInvestigatorProfileRef] = []
     for index in range(1, players + 1):
         actor_id = "investigator-1" if duplicate and index == 2 else f"investigator-{index}"
+        template = profile_templates[index - 1]
         investigators.append(
             AiSandboxGeneratedInvestigatorProfileRef.build(
                 actor_id=actor_id,
                 display_name=f"{prefix} {index}",
-                archetype="archivist",
-                occupation="researcher",
+                archetype=str(template["archetype"]),
+                occupation=str(template["occupation"]),
                 public_background_fingerprint=_fp("public-profile", actor_id, prefix),
                 private_background_fingerprint=_fp("private-profile", actor_id, prefix),
                 motivation_fingerprint=_fp("motivation", actor_id, prefix),
                 model_binding_id=f"binding-{actor_id}",
-                risk_tolerance="medium",
-                social_style="careful",
-                investigation_style="evidence_first",
-                skill_focus_tags=("library_use", "spot_hidden"),
+                risk_tolerance=str(template["risk_tolerance"]),
+                social_style=str(template["social_style"]),
+                investigation_style=str(template["investigation_style"]),
+                skill_focus_tags=tuple(str(tag) for tag in template["skill_focus_tags"]),
                 relationship_hook_fingerprint=_fp("hook", actor_id, prefix),
                 language=request.language,
-                metadata={"scope": "investigator_profile_ref"},
+                metadata={
+                    "scope": "investigator_profile_ref",
+                    "motivation": str(template["motivation"]),
+                    "flaw_or_fear": str(template["flaw_or_fear"]),
+                    "personal_hook": str(template["personal_hook"]),
+                    "public_summary": str(template["public_summary"]),
+                    "scenario_tie": "Hotel Eon Room 313",
+                    "quality_profile": "distinct_m0_investigator",
+                },
             )
         )
     bindings = [
@@ -601,14 +794,24 @@ def _build_party_artifact(
             kp_only_style_fingerprint=_fp("kp-private-style", prefix),
             model_binding_id="binding-kp",
             language=request.language,
-            metadata={"scope": "kp_profile_ref"},
+            metadata={
+                "scope": "kp_profile_ref",
+                "keeper_style": "slow-burn investigative dread",
+                "pacing": "clue-forward escalation",
+                "safety_boundary": "sandbox evidence only",
+            },
         ),
         investigator_profiles=tuple(investigators),
         model_bindings=tuple(bindings),
         party_public_summary_fingerprint=_fp("party-public", prefix, str(players)),
         party_private_summary_fingerprint=_fp("party-private", prefix, str(players)),
         generation_profile_id="provider-generation-party-mock",
-        metadata={"phase": "25a", "storage": "fingerprint_only"},
+        metadata={
+            "phase": "27c",
+            "storage": "fingerprint_only",
+            "quality_profile": "distinct_investigator_roster",
+            "investigator_count": str(players),
+        },
     )
 
 
