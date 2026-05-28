@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from coc_runner.application.ai_sandbox_local_provider_preset import (
+    SUPPORTED_LOCAL_PROVIDER_PRESETS,
+    build_local_provider_request,
+    extract_local_provider_json,
+    extract_local_provider_text,
+    local_provider_request_shape,
+    local_provider_response_shape,
+    validate_local_provider_preset,
+)
+
+
+def test_preset_allowlist_includes_openai_compatible_chat() -> None:
+    assert "openai-compatible-chat" in SUPPORTED_LOCAL_PROVIDER_PRESETS
+
+
+def test_preset_allowlist_includes_ollama_generate() -> None:
+    assert "ollama-generate" in SUPPORTED_LOCAL_PROVIDER_PRESETS
+
+
+def test_preset_allowlist_includes_llama_cpp_completion() -> None:
+    assert "llama-cpp-completion" in SUPPORTED_LOCAL_PROVIDER_PRESETS
+
+
+def test_unsupported_preset_rejected() -> None:
+    with pytest.raises(ValueError, match="unsupported_preset"):
+        validate_local_provider_preset("haunted-provider")
+
+
+def test_openai_compatible_chat_builds_expected_request_shape() -> None:
+    request = _request("openai-compatible-chat")
+
+    assert request["model"] == "local-ai-sandbox"
+    assert request["stream"] is False
+    assert isinstance(request["messages"], tuple)
+    assert request["messages"][0]["role"] == "system"
+    assert request["messages"][1]["role"] == "user"
+    assert "scenario" in request["messages"][1]["content"]
+    assert local_provider_request_shape("openai-compatible-chat") == (
+        "openai-compatible-chat.messages"
+    )
+
+
+def test_ollama_generate_builds_expected_request_shape() -> None:
+    request = _request("ollama-generate")
+
+    assert request["model"] == "local-ai-sandbox"
+    assert request["prompt"]
+    assert request["stream"] is False
+    assert local_provider_request_shape("ollama-generate") == "ollama-generate.prompt"
+
+
+def test_llama_cpp_completion_builds_expected_request_shape() -> None:
+    request = _request("llama-cpp-completion")
+
+    assert request["prompt"]
+    assert request["n_predict"] == 700
+    assert request["stream"] is False
+    assert local_provider_request_shape("llama-cpp-completion") == (
+        "llama-cpp-completion.prompt"
+    )
+
+
+def test_openai_compatible_chat_extracts_message_content() -> None:
+    result = extract_local_provider_text(
+        preset="openai-compatible-chat",
+        response_json={"choices": [{"message": {"content": "{\"status\":\"ok\"}"}}]},
+    )
+
+    assert result.ok is True
+    assert result.text == "{\"status\":\"ok\"}"
+    assert local_provider_response_shape("openai-compatible-chat") == (
+        "openai-compatible-chat.choices[0].message.content"
+    )
+
+
+def test_ollama_generate_extracts_response() -> None:
+    result = extract_local_provider_text(
+        preset="ollama-generate",
+        response_json={"response": "{\"status\":\"ok\"}"},
+    )
+
+    assert result.ok is True
+    assert result.text == "{\"status\":\"ok\"}"
+    assert local_provider_response_shape("ollama-generate") == "ollama-generate.response"
+
+
+def test_llama_cpp_completion_extracts_content() -> None:
+    result = extract_local_provider_text(
+        preset="llama-cpp-completion",
+        response_json={"content": "{\"status\":\"ok\"}"},
+    )
+
+    assert result.ok is True
+    assert result.text == "{\"status\":\"ok\"}"
+    assert local_provider_response_shape("llama-cpp-completion") == (
+        "llama-cpp-completion.content"
+    )
+
+
+def test_missing_openai_choices_fails_closed() -> None:
+    result = extract_local_provider_text(
+        preset="openai-compatible-chat",
+        response_json={"choices": []},
+    )
+
+    assert result.ok is False
+    assert result.error_code == "missing_response_field"
+
+
+def test_missing_ollama_response_fails_closed() -> None:
+    result = extract_local_provider_text(
+        preset="ollama-generate",
+        response_json={"done": True},
+    )
+
+    assert result.ok is False
+    assert result.error_code == "missing_response_field"
+
+
+def test_missing_llama_cpp_content_fails_closed() -> None:
+    result = extract_local_provider_text(
+        preset="llama-cpp-completion",
+        response_json={"timings": {}},
+    )
+
+    assert result.ok is False
+    assert result.error_code == "missing_response_field"
+
+
+def test_invalid_json_fails_closed() -> None:
+    result = extract_local_provider_json(
+        preset="ollama-generate",
+        response_json={"response": "not-json"},
+    )
+
+    assert result.ok is False
+    assert result.error_code == "invalid_json"
+
+
+def test_unsafe_marker_fails_closed() -> None:
+    result = extract_local_provider_json(
+        preset="llama-cpp-completion",
+        response_json={"content": json.dumps({"safe_payload": "raw_context"})},
+    )
+
+    assert result.ok is False
+    assert result.error_code == "safety_stop"
+
+
+def _request(preset: str) -> dict[str, object]:
+    return build_local_provider_request(
+        preset=preset,
+        request_type="scenario",
+        request_payload={
+            "request_type": "scenario",
+            "request_context": {"players": 2},
+        },
+    )

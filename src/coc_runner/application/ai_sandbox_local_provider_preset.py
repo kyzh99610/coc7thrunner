@@ -1,0 +1,261 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+
+JsonObject = dict[str, Any]
+
+SUPPORTED_LOCAL_PROVIDER_PRESETS = (
+    "openai-compatible-chat",
+    "ollama-generate",
+    "llama-cpp-completion",
+)
+
+_DEFAULT_MODEL = "local-ai-sandbox"
+_DEFAULT_N_PREDICT = 700
+
+_FORBIDDEN_MARKERS = (
+    "raw_context",
+    "raw_provider_envelope",
+    "raw_model_output",
+    "session_json",
+    "private_notes",
+    "secret_state_refs",
+    "authoritative_apply",
+    "enqueue_review",
+    "approve_action",
+    "table_loop",
+    "production_ai_enabled",
+    "autonomous_canonical",
+    "canonical_progression",
+)
+
+
+class AiSandboxLocalProviderPresetErrorCode(StrEnum):
+    UNSUPPORTED_PRESET = "unsupported_preset"
+    MISSING_RESPONSE_FIELD = "missing_response_field"
+    INVALID_JSON = "invalid_json"
+    UNSAFE_MARKER = "safety_stop"
+    INVALID_OUTPUT = "invalid_output"
+
+
+@dataclass(frozen=True)
+class AiSandboxLocalProviderPresetTextResult:
+    ok: bool
+    text: str = ""
+    error_code: str = ""
+
+
+@dataclass(frozen=True)
+class AiSandboxLocalProviderPresetJsonResult:
+    ok: bool
+    payload: Mapping[str, Any] | None = None
+    error_code: str = ""
+
+
+def validate_local_provider_preset(preset: str | None) -> str | None:
+    normalized = str(preset or "").strip()
+    if not normalized:
+        return None
+    if normalized not in SUPPORTED_LOCAL_PROVIDER_PRESETS:
+        raise ValueError("unsupported_preset")
+    return normalized
+
+
+def local_provider_request_shape(preset: str | None) -> str:
+    normalized = validate_local_provider_preset(preset)
+    if normalized is None:
+        return "project-safe-json"
+    if normalized == "openai-compatible-chat":
+        return "openai-compatible-chat.messages"
+    if normalized == "ollama-generate":
+        return "ollama-generate.prompt"
+    return "llama-cpp-completion.prompt"
+
+
+def local_provider_response_shape(preset: str | None) -> str:
+    normalized = validate_local_provider_preset(preset)
+    if normalized is None:
+        return "project-safe-json.safe_payload"
+    if normalized == "openai-compatible-chat":
+        return "openai-compatible-chat.choices[0].message.content"
+    if normalized == "ollama-generate":
+        return "ollama-generate.response"
+    return "llama-cpp-completion.content"
+
+
+def build_local_provider_request(
+    *,
+    preset: str,
+    request_type: str,
+    request_payload: Mapping[str, Any],
+    model: str = _DEFAULT_MODEL,
+    n_predict: int = _DEFAULT_N_PREDICT,
+) -> JsonObject:
+    normalized = validate_local_provider_preset(preset)
+    if normalized is None:
+        raise ValueError("unsupported_preset")
+    prompt = _prompt_for_request(
+        request_type=request_type,
+        request_payload=request_payload,
+    )
+    if normalized == "openai-compatible-chat":
+        return {
+            "model": model,
+            "messages": (
+                {
+                    "role": "system",
+                    "content": (
+                        "You are an AI Sandbox local provider adapter. Return sanitized "
+                        "JSON only. Do not include private notes or authoritative actions."
+                    ),
+                },
+                {"role": "user", "content": prompt},
+            ),
+            "stream": False,
+        }
+    if normalized == "ollama-generate":
+        return {
+            "model": model,
+            "prompt": prompt,
+            "stream": False,
+        }
+    return {
+        "prompt": prompt,
+        "n_predict": int(n_predict),
+        "stream": False,
+    }
+
+
+def extract_local_provider_text(
+    *,
+    preset: str,
+    response_json: Mapping[str, Any],
+) -> AiSandboxLocalProviderPresetTextResult:
+    normalized = validate_local_provider_preset(preset)
+    if normalized is None:
+        return AiSandboxLocalProviderPresetTextResult(
+            ok=False,
+            error_code=AiSandboxLocalProviderPresetErrorCode.UNSUPPORTED_PRESET.value,
+        )
+    if normalized == "openai-compatible-chat":
+        text = _openai_message_content(response_json)
+    elif normalized == "ollama-generate":
+        text = response_json.get("response")
+    else:
+        text = response_json.get("content")
+    if not isinstance(text, str) or not text.strip():
+        return AiSandboxLocalProviderPresetTextResult(
+            ok=False,
+            error_code=AiSandboxLocalProviderPresetErrorCode.MISSING_RESPONSE_FIELD.value,
+        )
+    if _contains_forbidden_marker(text):
+        return AiSandboxLocalProviderPresetTextResult(
+            ok=False,
+            error_code=AiSandboxLocalProviderPresetErrorCode.UNSAFE_MARKER.value,
+        )
+    return AiSandboxLocalProviderPresetTextResult(ok=True, text=text.strip())
+
+
+def extract_local_provider_json(
+    *,
+    preset: str,
+    response_json: Mapping[str, Any],
+) -> AiSandboxLocalProviderPresetJsonResult:
+    text_result = extract_local_provider_text(
+        preset=preset,
+        response_json=response_json,
+    )
+    if not text_result.ok:
+        return AiSandboxLocalProviderPresetJsonResult(
+            ok=False,
+            error_code=text_result.error_code,
+        )
+    try:
+        parsed = json.loads(text_result.text)
+    except json.JSONDecodeError:
+        return AiSandboxLocalProviderPresetJsonResult(
+            ok=False,
+            error_code=AiSandboxLocalProviderPresetErrorCode.INVALID_JSON.value,
+        )
+    if not isinstance(parsed, Mapping):
+        return AiSandboxLocalProviderPresetJsonResult(
+            ok=False,
+            error_code=AiSandboxLocalProviderPresetErrorCode.INVALID_OUTPUT.value,
+        )
+    if _contains_forbidden_marker(parsed):
+        return AiSandboxLocalProviderPresetJsonResult(
+            ok=False,
+            error_code=AiSandboxLocalProviderPresetErrorCode.UNSAFE_MARKER.value,
+        )
+    return AiSandboxLocalProviderPresetJsonResult(ok=True, payload=dict(parsed))
+
+
+def _prompt_for_request(
+    *,
+    request_type: str,
+    request_payload: Mapping[str, Any],
+) -> str:
+    return json.dumps(
+        {
+            "request_type": str(request_type),
+            "request_payload": dict(request_payload),
+            "response_contract": _response_contract_for_request(request_type),
+            "artifact_only": True,
+            "not_authoritative": True,
+            "raw_provider_body_persisted": False,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+
+
+def _response_contract_for_request(request_type: str) -> Mapping[str, Any]:
+    if request_type in {"scenario", "party"}:
+        return {
+            "status": "ok|provider_error|invalid_output|safety_stop",
+            "safe_payload": "object",
+        }
+    return {
+        "status": "ok|provider_error|invalid_output|safety_stop",
+        "safe_summary": "public safe summary string",
+        "event_kind": "KP_NARRATION|PLAYER_INTENT",
+        "metadata": "object",
+    }
+
+
+def _openai_message_content(response_json: Mapping[str, Any]) -> str | None:
+    choices = response_json.get("choices")
+    if not isinstance(choices, Sequence) or isinstance(choices, (str, bytes, bytearray)):
+        return None
+    if not choices or not isinstance(choices[0], Mapping):
+        return None
+    message = choices[0].get("message")
+    if not isinstance(message, Mapping):
+        return None
+    content = message.get("content")
+    return content if isinstance(content, str) else None
+
+
+def _contains_forbidden_marker(value: Any) -> bool:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
+    lowered = _strip_allowed_boundary_text(text).casefold()
+    return any(marker.casefold() in lowered for marker in _FORBIDDEN_MARKERS)
+
+
+def _strip_allowed_boundary_text(text: str) -> str:
+    replacements = {
+        "raw_provider_body_persisted": "provider-body-persisted-boundary",
+        "not_authoritative": "not-authoritative-boundary",
+        "table_loop_used": "table-loop-boundary",
+        "review_enqueued": "review-enqueued-boundary",
+        "canonical_state_mutated": "canonical-state-boundary",
+    }
+    sanitized = text
+    for source, replacement in replacements.items():
+        sanitized = sanitized.replace(source, replacement)
+    return sanitized

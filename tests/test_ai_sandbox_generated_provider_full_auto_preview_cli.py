@@ -569,6 +569,60 @@ def test_real_provider_artifact_boundary_fields(
     assert result.run_json[field] == expected
 
 
+@pytest.mark.parametrize(
+    ("preset", "request_shape", "response_shape"),
+    (
+        (
+            "openai-compatible-chat",
+            "openai-compatible-chat.messages",
+            "openai-compatible-chat.choices[0].message.content",
+        ),
+        ("ollama-generate", "ollama-generate.prompt", "ollama-generate.response"),
+        (
+            "llama-cpp-completion",
+            "llama-cpp-completion.prompt",
+            "llama-cpp-completion.content",
+        ),
+    ),
+)
+def test_fake_http_server_supports_local_provider_presets(
+    tmp_path: Path,
+    preset: str,
+    request_shape: str,
+    response_shape: str,
+) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(
+            tmp_path,
+            base_url=server.url,
+            extra=("--provider-preset", preset),
+        )
+
+    assert result.code == 0
+    assert result.run_json["provider_preset"] == preset
+    assert result.run_json["provider_request_shape"] == request_shape
+    assert result.run_json["provider_response_shape"] == response_shape
+    assert result.run_json["fake_server_evidence_not_real_success"] is True
+    assert result.run_json["raw_provider_body_persisted"] is False
+    assert result.run_json["run_completed"] is True
+    assert server.call_count == 8
+    assert {request["provider_preset"] for request in server.requests} == {preset}
+
+
+def test_unsupported_provider_preset_is_rejected(tmp_path: Path) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(
+            tmp_path,
+            base_url=server.url,
+            extra=("--provider-preset", "haunted-provider"),
+        )
+
+    assert result.code == 2
+    assert "--provider-preset" in result.stderr
+    assert "haunted-provider" not in result.stderr
+    assert server.call_count == 0
+
+
 def test_scenario_http_500_stops_before_party_generation(tmp_path: Path) -> None:
     with _fake_generated_provider_server(http_status_by_request={"scenario": 500}) as server:
         result = _run_real_preview(tmp_path, base_url=server.url)
@@ -927,14 +981,17 @@ def _fake_generated_provider_server(
             length = int(self.headers.get("Content-Length", "0"))
             request_body = self.rfile.read(length).decode("utf-8")
             request_payload = json.loads(request_body)
-            request_type = str(request_payload.get("request_type") or "loop_turn")
-            actor_id = str(request_payload.get("actor_id") or "")
-            round_index = int(request_payload.get("round_index") or 0)
+            provider_preset = _provider_preset_from_request(request_payload)
+            contract_payload = _contract_payload_from_request(request_payload)
+            request_type = str(contract_payload.get("request_type") or "loop_turn")
+            actor_id = str(contract_payload.get("actor_id") or "")
+            round_index = int(contract_payload.get("round_index") or 0)
             state.requests.append(
                 {
                     "body": request_body,
                     "request_type": request_type,
                     "actor_id": actor_id,
+                    "provider_preset": provider_preset or "project-safe-json",
                 }
             )
             if request_type in request_http_statuses or actor_id in actor_http_statuses:
@@ -959,19 +1016,19 @@ def _fake_generated_provider_server(
                 self.wfile.write(body)
                 return
             if request_type == "scenario":
-                body = _json_bytes(
+                body = _provider_response_bytes(
+                    provider_preset,
                     {
                         "status": "ok",
-                        "safe_payload": _fake_scenario_payload(
-                            unsafe_requests.get("scenario")
-                        ),
-                    }
+                        "safe_payload": _fake_scenario_payload(unsafe_requests.get("scenario")),
+                    },
                 )
             elif request_type == "party":
                 players = int(
-                    (request_payload.get("request_context") or {}).get("players") or 2
+                    (contract_payload.get("request_context") or {}).get("players") or 2
                 )
-                body = _json_bytes(
+                body = _provider_response_bytes(
+                    provider_preset,
                     {
                         "status": "ok",
                         "safe_payload": _fake_party_payload(
@@ -981,7 +1038,8 @@ def _fake_generated_provider_server(
                     }
                 )
             else:
-                body = _json_bytes(
+                body = _provider_response_bytes(
+                    provider_preset,
                     _fake_turn_response(actor_id, round_index, actor_statuses)
                 )
             self.send_response(200)
@@ -1043,6 +1101,45 @@ def _fake_turn_response(
 
 def _json_bytes(payload: Mapping[str, Any]) -> bytes:
     return json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+
+
+def _provider_response_bytes(
+    provider_preset: str | None,
+    safe_payload: Mapping[str, Any],
+) -> bytes:
+    content = json.dumps(safe_payload, ensure_ascii=False, sort_keys=True)
+    if provider_preset == "openai-compatible-chat":
+        return _json_bytes({"choices": [{"message": {"content": content}}]})
+    if provider_preset == "ollama-generate":
+        return _json_bytes({"response": content})
+    if provider_preset == "llama-cpp-completion":
+        return _json_bytes({"content": content})
+    return _json_bytes(safe_payload)
+
+
+def _provider_preset_from_request(payload: Mapping[str, Any]) -> str | None:
+    if "messages" in payload:
+        return "openai-compatible-chat"
+    if "prompt" in payload and "n_predict" in payload:
+        return "llama-cpp-completion"
+    if "prompt" in payload:
+        return "ollama-generate"
+    return None
+
+
+def _contract_payload_from_request(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    prompt = ""
+    if "messages" in payload and isinstance(payload["messages"], list | tuple):
+        messages = payload["messages"]
+        if messages and isinstance(messages[-1], Mapping):
+            prompt = str(messages[-1].get("content") or "")
+    elif "prompt" in payload:
+        prompt = str(payload.get("prompt") or "")
+    if not prompt:
+        return payload
+    parsed = json.loads(prompt)
+    inner = parsed.get("request_payload")
+    return inner if isinstance(inner, Mapping) else parsed
 
 
 class _ProviderServerState:

@@ -21,6 +21,14 @@ from coc_runner.application.ai_sandbox_live_dry_run_client_adapter import (
     AiSandboxLiveDryRunTransportError,
     AiSandboxLiveDryRunTransportTimeout,
 )
+from coc_runner.application.ai_sandbox_local_provider_preset import (
+    SUPPORTED_LOCAL_PROVIDER_PRESETS,
+    build_local_provider_request,
+    extract_local_provider_json,
+    local_provider_request_shape,
+    local_provider_response_shape,
+    validate_local_provider_preset,
+)
 from coc_runner.application.ai_sandbox_provider_full_auto_loop_service import (
     AiSandboxProviderFullAutoActorInput,
     AiSandboxProviderFullAutoLoopInput,
@@ -212,11 +220,13 @@ class RealProviderShapedGeneratedHttpPort(AiSandboxProviderGenerationPort):
         base_url: str,
         timeout_seconds: int,
         test_http_server: bool,
+        provider_preset: str | None = None,
         transport: AiSandboxActualHttpTransport | None = None,
     ) -> None:
         self._base_url = base_url
         self._timeout_seconds = timeout_seconds
         self._test_http_server = test_http_server
+        self._provider_preset = validate_local_provider_preset(provider_preset)
         self._transport = transport or AiSandboxActualHttpTransport()
         self.calls: list[str] = []
 
@@ -239,20 +249,34 @@ class RealProviderShapedGeneratedHttpPort(AiSandboxProviderGenerationPort):
         request_type: str,
         request_context: Mapping[str, Any],
     ) -> AiSandboxProviderGenerationProviderResult:
+        provider_payload = {
+            "request_type": request_type,
+            "request_context": dict(request_context),
+            "request_metadata": {
+                "adapter": "generated_full_auto_real_provider_flag_http_transport",
+                "provider_body_persisted": False,
+                "raw_body_never_persisted": True,
+                "not_authoritative": True,
+                "test_http_server": self._test_http_server,
+                "provider_preset": self._provider_preset or "project-safe-json",
+                "provider_request_shape": local_provider_request_shape(
+                    self._provider_preset
+                ),
+                "provider_response_shape": local_provider_response_shape(
+                    self._provider_preset
+                ),
+            },
+        }
+        if self._provider_preset is not None:
+            provider_payload = build_local_provider_request(
+                preset=self._provider_preset,
+                request_type=request_type,
+                request_payload=provider_payload,
+            )
         try:
             response = self._transport.post_json(
                 self._base_url,
-                {
-                    "request_type": request_type,
-                    "request_context": dict(request_context),
-                    "request_metadata": {
-                        "adapter": "generated_full_auto_real_provider_flag_http_transport",
-                        "provider_body_persisted": False,
-                        "raw_body_never_persisted": True,
-                        "not_authoritative": True,
-                        "test_http_server": self._test_http_server,
-                    },
-                },
+                provider_payload,
                 self._timeout_seconds,
             )
         except AiSandboxLiveDryRunTransportTimeout:
@@ -275,10 +299,23 @@ class RealProviderShapedGeneratedHttpPort(AiSandboxProviderGenerationPort):
         ):
             return _safe_generation_failure("safety_stop")
 
-        status = _safe_provider_status(response.json_body.get("status") or "ok")
+        if self._provider_preset is not None:
+            extracted = extract_local_provider_json(
+                preset=self._provider_preset,
+                response_json=response.json_body,
+            )
+            if not extracted.ok or extracted.payload is None:
+                return _safe_generation_failure(
+                    _safe_provider_status(extracted.error_code or "invalid_output")
+                )
+            response_payload = extracted.payload
+        else:
+            response_payload = response.json_body
+
+        status = _safe_provider_status(response_payload.get("status") or "ok")
         if status != "ok":
             return _safe_generation_failure(status)
-        safe_payload = response.json_body.get("safe_payload")
+        safe_payload = response_payload.get("safe_payload")
         if not isinstance(safe_payload, Mapping):
             return _safe_generation_failure("invalid_output")
         return AiSandboxProviderGenerationProviderResult.build(
@@ -295,11 +332,13 @@ class RealProviderShapedGeneratedLoopHttpTurnPort:
         base_url: str,
         timeout_seconds: int,
         test_http_server: bool,
+        provider_preset: str | None = None,
         transport: AiSandboxActualHttpTransport | None = None,
     ) -> None:
         self._base_url = base_url
         self._timeout_seconds = timeout_seconds
         self._test_http_server = test_http_server
+        self._provider_preset = validate_local_provider_preset(provider_preset)
         self._transport = transport or AiSandboxActualHttpTransport()
         self.calls: list[AiSandboxProviderFullAutoActorInput] = []
 
@@ -308,10 +347,21 @@ class RealProviderShapedGeneratedLoopHttpTurnPort:
         actor_input: AiSandboxProviderFullAutoActorInput,
     ) -> AiSandboxProviderFullAutoTurnOutput:
         self.calls.append(actor_input)
+        provider_payload = _http_turn_payload(
+            actor_input,
+            test_http_server=self._test_http_server,
+            provider_preset=self._provider_preset,
+        )
+        if self._provider_preset is not None:
+            provider_payload = build_local_provider_request(
+                preset=self._provider_preset,
+                request_type="loop_turn",
+                request_payload=provider_payload,
+            )
         try:
             response = self._transport.post_json(
                 self._base_url,
-                _http_turn_payload(actor_input, test_http_server=self._test_http_server),
+                provider_payload,
                 self._timeout_seconds,
             )
         except AiSandboxLiveDryRunTransportTimeout:
@@ -336,8 +386,22 @@ class RealProviderShapedGeneratedLoopHttpTurnPort:
         ):
             return _safe_http_turn_failure(actor_input, "safety_stop")
 
-        status = _safe_provider_status(response.json_body.get("status") or "ok")
-        summary = str(response.json_body.get("safe_summary") or "").strip()
+        if self._provider_preset is not None:
+            extracted = extract_local_provider_json(
+                preset=self._provider_preset,
+                response_json=response.json_body,
+            )
+            if not extracted.ok or extracted.payload is None:
+                return _safe_http_turn_failure(
+                    actor_input,
+                    _safe_provider_status(extracted.error_code or "invalid_output"),
+                )
+            response_payload = extracted.payload
+        else:
+            response_payload = response.json_body
+
+        status = _safe_provider_status(response_payload.get("status") or "ok")
+        summary = str(response_payload.get("safe_summary") or "").strip()
         if status == "ok" and not summary:
             return _safe_http_turn_failure(actor_input, "invalid_output")
         if status != "ok":
@@ -349,12 +413,19 @@ class RealProviderShapedGeneratedLoopHttpTurnPort:
             round_index=actor_input.round_index,
             status="ok",
             safe_summary=summary,
-            event_kind=_event_kind(response.json_body.get("event_kind"), actor_input.role),
+            event_kind=_event_kind(response_payload.get("event_kind"), actor_input.role),
             metadata={
                 "source": "generated_full_auto_real_provider_flag_http_turn_port",
                 "actual_http_transport": "true",
                 "test_http_server": str(self._test_http_server).lower(),
                 "provider_body_persisted": "false",
+                "provider_preset": self._provider_preset or "project-safe-json",
+                "provider_request_shape": local_provider_request_shape(
+                    self._provider_preset
+                ),
+                "provider_response_shape": local_provider_response_shape(
+                    self._provider_preset
+                ),
             },
             raw_provider_body=None,
         )
@@ -376,6 +447,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--mock-provider", action="store_true")
     parser.add_argument("--real-provider", action="store_true")
+    parser.add_argument("--provider-preset")
     parser.add_argument("--base-url")
     parser.add_argument("--timeout-seconds", type=int)
     parser.add_argument("--localhost-provider-ack", action="store_true")
@@ -508,6 +580,7 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
             "variant": payload["variant"],
             "seed": payload["seed"],
             "variant_fingerprint": payload["variant_fingerprint"],
+            "provider_preset": payload["provider_preset"],
             "json_path": str(json_path),
             "preview_path": str(preview_path),
             "summary_path": str(summary_path),
@@ -572,6 +645,9 @@ def build_integrated_artifacts(
         "seed": args.seed,
         "variant_fingerprint": generated_variant_fingerprint(args.variant, args.seed),
         "variant_behavior_summary": variant_behavior_summary,
+        "provider_preset": args.provider_preset or "project-safe-json",
+        "provider_request_shape": local_provider_request_shape(args.provider_preset),
+        "provider_response_shape": local_provider_response_shape(args.provider_preset),
         "scenario_artifact_ref": scenario_payload["scenario_id"],
         "scenario_artifact_fingerprint": scenario_payload["scenario_artifact_fingerprint"],
         "party_artifact_ref": party_payload["party_id"],
@@ -704,6 +780,9 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- variant: `{payload.get('variant')}`",
             f"- seed: `{payload.get('seed')}`",
             f"- variant fingerprint: `{payload.get('variant_fingerprint')}`",
+            f"- provider preset: `{payload.get('provider_preset')}`",
+            f"- provider request shape: `{payload.get('provider_request_shape')}`",
+            f"- provider response shape: `{payload.get('provider_response_shape')}`",
             "",
             "## Variant behavior summary",
             f"- behavior label: {variant_behavior.get('behavior_label', '')}",
@@ -827,6 +906,9 @@ def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
     variant_error = _validate_variant_seed(args)
     if variant_error is not None:
         return variant_error
+    provider_preset_error = _validate_provider_preset(args)
+    if provider_preset_error is not None:
+        return provider_preset_error
     if args.script_loop_stop_round < 1:
         return ("--script-loop-stop-round must be at least 1.", "--script-loop-stop-round")
     missing_ack = _missing_required_ack(args)
@@ -846,6 +928,20 @@ def _validate_variant_seed(args: argparse.Namespace) -> tuple[str, str] | None:
         return ("--variant must be one of the supported generated presets.", "--variant")
     if not is_safe_generated_seed(str(args.seed)):
         return ("--seed must be a safe short token.", "--seed")
+    return None
+
+
+def _validate_provider_preset(args: argparse.Namespace) -> tuple[str, str] | None:
+    if not args.provider_preset:
+        return None
+    try:
+        validate_local_provider_preset(str(args.provider_preset))
+    except ValueError:
+        supported = ", ".join(SUPPORTED_LOCAL_PROVIDER_PRESETS)
+        return (
+            f"--provider-preset must be one of: {supported}.",
+            "--provider-preset",
+        )
     return None
 
 
@@ -900,6 +996,7 @@ def _generation_port(args: argparse.Namespace) -> AiSandboxProviderGenerationPor
             base_url=str(args.base_url),
             timeout_seconds=int(args.timeout_seconds),
             test_http_server=bool(args.test_http_server),
+            provider_preset=args.provider_preset,
         )
     scenario_status = _scripted_generation_status(args.script_scenario_stop)
     party_status = _scripted_generation_status(args.script_party_stop)
@@ -937,6 +1034,7 @@ def _loop_turn_port(args: argparse.Namespace) -> object:
             base_url=str(args.base_url),
             timeout_seconds=int(args.timeout_seconds),
             test_http_server=bool(args.test_http_server),
+            provider_preset=args.provider_preset,
         )
     scripted_status = None if args.script_loop_stop == "repeated_action_loop" else args.script_loop_stop
     unsafe_marker = (
@@ -979,6 +1077,7 @@ def _http_turn_payload(
     actor_input: AiSandboxProviderFullAutoActorInput,
     *,
     test_http_server: bool,
+    provider_preset: str | None = None,
 ) -> JsonObject:
     payload = actor_input.to_payload()
     payload["request_type"] = "loop_turn"
@@ -988,6 +1087,9 @@ def _http_turn_payload(
         "raw_body_never_persisted": True,
         "not_authoritative": True,
         "test_http_server": bool(test_http_server),
+        "provider_preset": provider_preset or "project-safe-json",
+        "provider_request_shape": local_provider_request_shape(provider_preset),
+        "provider_response_shape": local_provider_response_shape(provider_preset),
     }
     return payload
 
@@ -1070,6 +1172,8 @@ def _safe_provider_status(value: Any) -> str:
         "invalid_output",
         "collector_mismatch",
         "safety_stop",
+        "missing_response_field",
+        "unsupported_preset",
         "secret_boundary_violation",
         "visibility_violation",
         "repeated_action_loop",
@@ -1077,6 +1181,8 @@ def _safe_provider_status(value: Any) -> str:
         "dice_required",
         "user_pause",
     }
+    if text in {"missing_response_field", "unsupported_preset"}:
+        return "invalid_output"
     if text == "response_too_large":
         return "provider_error"
     return text if text in allowed else "safety_stop"
