@@ -34,6 +34,11 @@ from coc_runner.application.ai_sandbox_provider_generation_service import (
     AiSandboxProviderGenerationRequest,
     AiSandboxProviderGenerationResult,
     AiSandboxProviderGenerationService,
+    DEFAULT_GENERATED_SEED,
+    DEFAULT_GENERATED_VARIANT,
+    SUPPORTED_GENERATED_VARIANTS,
+    generated_variant_fingerprint,
+    is_safe_generated_seed,
 )
 from coc_runner.application.ai_sandbox_runner_contract import AiSandboxActorRole
 from coc_runner.application.ai_sandbox_synthetic_state_contract import (
@@ -98,12 +103,16 @@ class ScriptedGeneratedProviderPort(AiSandboxProviderGenerationPort):
         players: int,
         scenario_status: str = "ok",
         party_status: str = "ok",
+        variant: str = DEFAULT_GENERATED_VARIANT,
+        seed: str = DEFAULT_GENERATED_SEED,
         scenario_invalid_output: bool = False,
         party_invalid_output: bool = False,
         scenario_unsafe_marker: str | None = None,
         party_unsafe_marker: str | None = None,
     ) -> None:
         self.players = players
+        self.variant = variant
+        self.seed = seed
         self.scenario_status = scenario_status
         self.party_status = party_status
         self.scenario_invalid_output = scenario_invalid_output
@@ -117,28 +126,12 @@ class ScriptedGeneratedProviderPort(AiSandboxProviderGenerationPort):
         request_context: Mapping[str, Any],
     ) -> AiSandboxProviderGenerationProviderResult:
         self.calls.append("scenario")
-        premise = (
-            self.scenario_unsafe_marker
-            or (
-                "At the fog-choked Hotel Eon, room numbers change after midnight "
-                "and wet footprints lead from the lobby ledger to the roof tank."
-            )
-        )
+        safe_payload: JsonObject = {"invalid_output": self.scenario_invalid_output}
+        if self.scenario_unsafe_marker:
+            safe_payload["public_premise"] = self.scenario_unsafe_marker
         return AiSandboxProviderGenerationProviderResult.build(
             status=self.scenario_status,
-            safe_payload={
-                "invalid_output": self.scenario_invalid_output,
-                "scenario_id": "scenario-generated-fog-hotel-full-auto",
-                "title": "Generated Fog Hotel Full-Auto Scenario",
-                "public_premise": premise,
-                "opening_scene": (
-                    "At 11:47 p.m., the lobby bell rings from a sealed service stair "
-                    "and the night clerk asks the investigators to find Room 313's guest."
-                ),
-                "location_name": "Generated Fog Hotel Lobby",
-                "npc_name": "Generated Night Clerk",
-                "public_clue": "Numbered brass key",
-            },
+            safe_payload=safe_payload,
             raw_provider_body="generated-scenario-raw-body-not-persisted",
         )
 
@@ -152,7 +145,7 @@ class ScriptedGeneratedProviderPort(AiSandboxProviderGenerationPort):
             safe_payload={
                 "invalid_output": self.party_invalid_output,
                 "players": self.players,
-                "roster_prefix": self.party_unsafe_marker or "Generated AI PL",
+                **({"roster_prefix": self.party_unsafe_marker} if self.party_unsafe_marker else {}),
             },
             raw_provider_body="generated-party-raw-body-not-persisted",
         )
@@ -374,6 +367,8 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
     )
     parser.add_argument("--sample", required=True, choices=("generated-fog-hotel-full-auto",))
+    parser.add_argument("--variant", default=DEFAULT_GENERATED_VARIANT)
+    parser.add_argument("--seed", default=DEFAULT_GENERATED_SEED)
     parser.add_argument("--players", required=True, type=int)
     parser.add_argument("--max-rounds", required=True, type=int)
     parser.add_argument("--output-dir", required=True)
@@ -447,6 +442,8 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
             players=args.players,
             max_rounds=args.max_rounds,
             sample_id=args.sample,
+            variant=args.variant,
+            seed=args.seed,
             output_dir="build-artifacts/local-model-baseline/phase25b",
             metadata={
                 "phase": "25d" if args.real_provider else "25b",
@@ -506,6 +503,9 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
         {
             "ok": True,
             "sample": args.sample,
+            "variant": payload["variant"],
+            "seed": payload["seed"],
+            "variant_fingerprint": payload["variant_fingerprint"],
             "json_path": str(json_path),
             "preview_path": str(preview_path),
             "summary_path": str(summary_path),
@@ -565,6 +565,9 @@ def build_integrated_artifacts(
     payload: JsonObject = {
         "generation_id": generation_result.request_id,
         "sample_id": args.sample,
+        "variant": args.variant,
+        "seed": args.seed,
+        "variant_fingerprint": generated_variant_fingerprint(args.variant, args.seed),
         "scenario_artifact_ref": scenario_payload["scenario_id"],
         "scenario_artifact_fingerprint": scenario_payload["scenario_artifact_fingerprint"],
         "party_artifact_ref": party_payload["party_id"],
@@ -634,6 +637,9 @@ def build_integrated_artifacts(
             "run_fingerprint": payload["run_fingerprint"],
             "scenario": payload["scenario_artifact_fingerprint"],
             "party": payload["party_artifact_fingerprint"],
+            "variant": payload["variant"],
+            "seed": payload["seed"],
+            "variant_fingerprint": payload["variant_fingerprint"],
             "stop_reason": payload["stop_reason"],
         }
     )
@@ -687,6 +693,11 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             "# Generated provider-backed full-auto AI Sandbox preview",
             "",
             f"Sandbox only. Generated scenario. Generated party. {provider_copy}",
+            "",
+            "## Variant preset",
+            f"- variant: `{payload.get('variant')}`",
+            f"- seed: `{payload.get('seed')}`",
+            f"- variant fingerprint: `{payload.get('variant_fingerprint')}`",
             "",
             "## Generated scenario premise",
             str(payload["generated_scenario_public_premise"] or "Unavailable after safe stop."),
@@ -758,6 +769,8 @@ def render_summary_markdown(payload: Mapping[str, Any]) -> str:
             "",
             f"- generation id: `{payload['generation_id']}`",
             f"- run id: `{payload['run_id']}`",
+            f"- variant: `{payload.get('variant')}`",
+            f"- seed: `{payload.get('seed')}`",
             f"- players: `{payload['players']}`",
             f"- max rounds: `{payload['max_rounds']}`",
             f"- stop reason: `{payload['stop_reason']}`",
@@ -794,6 +807,9 @@ def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
         return ("--players must be between 2 and 4.", "--players")
     if args.max_rounds < 1 or args.max_rounds > 10:
         return ("--max-rounds must be between 1 and 10.", "--max-rounds")
+    variant_error = _validate_variant_seed(args)
+    if variant_error is not None:
+        return variant_error
     if args.script_loop_stop_round < 1:
         return ("--script-loop-stop-round must be at least 1.", "--script-loop-stop-round")
     missing_ack = _missing_required_ack(args)
@@ -805,6 +821,14 @@ def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
     provider_error = _validate_provider_mode_args(args)
     if provider_error is not None:
         return provider_error
+    return None
+
+
+def _validate_variant_seed(args: argparse.Namespace) -> tuple[str, str] | None:
+    if str(args.variant) not in SUPPORTED_GENERATED_VARIANTS:
+        return ("--variant must be one of the supported generated presets.", "--variant")
+    if not is_safe_generated_seed(str(args.seed)):
+        return ("--seed must be a safe short token.", "--seed")
     return None
 
 
@@ -865,6 +889,8 @@ def _generation_port(args: argparse.Namespace) -> AiSandboxProviderGenerationPor
     unsafe_marker = str(args.script_unsafe_marker) if args.script_unsafe_marker else None
     return ScriptedGeneratedProviderPort(
         players=args.players,
+        variant=str(args.variant),
+        seed=str(args.seed),
         scenario_status=scenario_status,
         party_status=party_status,
         scenario_invalid_output=args.script_scenario_stop == "invalid_output",

@@ -60,6 +60,16 @@ FORBIDDEN_MARKERS = (
     "canonical_progression",
 )
 
+DEFAULT_GENERATED_VARIANT = "fog-hotel"
+DEFAULT_GENERATED_SEED = "default"
+SUPPORTED_GENERATED_VARIANTS = ("fog-hotel", "locked-museum", "midnight-train")
+_SAFE_SEED_CHARACTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyz"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    "0123456789"
+    "._-"
+)
+
 
 @dataclass(frozen=True)
 class AiSandboxProviderGenerationRequest:
@@ -68,6 +78,8 @@ class AiSandboxProviderGenerationRequest:
     max_rounds: int = 2
     language: str = "zh-CN"
     sample_id: str = "fog-hotel-provider-generation"
+    variant: str = DEFAULT_GENERATED_VARIANT
+    seed: str = DEFAULT_GENERATED_SEED
     output_dir: str = "build-artifacts/local-model-baseline/phase25a"
     sandbox_only_ack: bool = True
     artifact_only_ack: bool = True
@@ -88,6 +100,8 @@ class AiSandboxProviderGenerationRequest:
         max_rounds: int = 2,
         language: str = "zh-CN",
         sample_id: str = "fog-hotel-provider-generation",
+        variant: str = DEFAULT_GENERATED_VARIANT,
+        seed: str = DEFAULT_GENERATED_SEED,
         output_dir: str = "build-artifacts/local-model-baseline/phase25a",
         metadata: Mapping[str, Any] | None = None,
         **acks: Any,
@@ -98,6 +112,8 @@ class AiSandboxProviderGenerationRequest:
             max_rounds=int(max_rounds),
             language=_text(language) or "zh-CN",
             sample_id=_text(sample_id) or "fog-hotel-provider-generation",
+            variant=_normalize_variant(variant),
+            seed=_normalize_seed(seed),
             output_dir=_text(output_dir) or "build-artifacts/local-model-baseline/phase25a",
             metadata=_metadata(metadata or {}),
             **acks,
@@ -110,6 +126,9 @@ class AiSandboxProviderGenerationRequest:
             "max_rounds": self.max_rounds,
             "language": self.language,
             "sample_id": self.sample_id,
+            "variant": self.variant,
+            "seed": self.seed,
+            "variant_fingerprint": generated_variant_fingerprint(self.variant, self.seed),
             "output_dir": self.output_dir,
             "sandbox_only_ack": self.sandbox_only_ack,
             "artifact_only_ack": self.artifact_only_ack,
@@ -278,6 +297,12 @@ class AiSandboxProviderGenerationService:
                 "sample_id": request.sample_id,
                 "language": request.language,
                 "players": request.players,
+                "variant": request.variant,
+                "seed": request.seed,
+                "variant_fingerprint": generated_variant_fingerprint(
+                    request.variant,
+                    request.seed,
+                ),
             }
         )
         scenario_status = _provider_failure_status(scenario_output)
@@ -319,6 +344,12 @@ class AiSandboxProviderGenerationService:
                 "sample_id": request.sample_id,
                 "language": request.language,
                 "players": request.players,
+                "variant": request.variant,
+                "seed": request.seed,
+                "variant_fingerprint": generated_variant_fingerprint(
+                    request.variant,
+                    request.seed,
+                ),
                 "scenario_id": scenario_artifact.scenario_id,
             }
         )
@@ -403,7 +434,15 @@ class AiSandboxProviderGenerationService:
             validation=AiSandboxProviderGenerationValidationResult(
                 is_valid=True,
                 violations=(),
-                sanitized_metadata=dict(request.metadata or {}),
+                sanitized_metadata={
+                    **dict(request.metadata or {}),
+                    "variant": request.variant,
+                    "seed": request.seed,
+                    "variant_fingerprint": generated_variant_fingerprint(
+                        request.variant,
+                        request.seed,
+                    ),
+                },
             ),
             stop_reason=None,
             provider_called_count=2,
@@ -424,21 +463,22 @@ def _build_scenario_artifact(
         return None
     if _contains_forbidden_marker(payload):
         return None
+    variant = _scenario_variant(request.variant, request.seed)
     public_premise = _text(
         payload.get("public_premise")
-        or (
-            "At the fog-choked Hotel Eon, room numbers change after midnight "
-            "and wet footprints lead from the lobby ledger to the roof tank."
-        )
+        or variant["public_premise"]
     )
     if not public_premise:
         return None
-    title = _text(payload.get("title") or "Fog Hotel Sandbox Scenario")
-    scenario_id = _text(payload.get("scenario_id") or "scenario-provider-generation-001")
+    title = _text(payload.get("title") or variant["title"])
+    scenario_id = _text(payload.get("scenario_id") or variant["scenario_id"])
+    location_names = tuple(variant["location_names"])
+    npc_names = tuple(variant["npc_names"])
+    clue_names = tuple(variant["clue_names"])
     location_refs = (
         AiSandboxGeneratedLocationRef.build(
             location_id="loc-fog-hotel-lobby",
-            display_name=_text(payload.get("location_name") or "Hotel Eon rain-lit lobby"),
+            display_name=_text(payload.get("location_name") or location_names[0]),
             public_description_fingerprint=_fp("location-public", public_premise, "lobby"),
             kp_only_notes_fingerprint=_fp("location-kp", scenario_id, "lobby"),
             tags=("arrival", "hotel", "ledger"),
@@ -449,7 +489,7 @@ def _build_scenario_artifact(
         ),
         AiSandboxGeneratedLocationRef.build(
             location_id="loc-service-stair",
-            display_name="Service stair with wet footprints",
+            display_name=location_names[1],
             public_description_fingerprint=_fp("location-public", public_premise, "stair"),
             kp_only_notes_fingerprint=_fp("location-kp", scenario_id, "stair"),
             tags=("transition", "footprints", "locked_door"),
@@ -460,7 +500,7 @@ def _build_scenario_artifact(
         ),
         AiSandboxGeneratedLocationRef.build(
             location_id="loc-roof-water-tank",
-            display_name="Roof water tank above Room 313",
+            display_name=location_names[2],
             public_description_fingerprint=_fp("location-public", public_premise, "roof"),
             kp_only_notes_fingerprint=_fp("location-kp", scenario_id, "roof"),
             tags=("final_reveal", "roof", "water_tank"),
@@ -473,7 +513,7 @@ def _build_scenario_artifact(
     npc_refs = (
         AiSandboxGeneratedNpcRef.build(
             npc_id="npc-night-clerk",
-            display_name=_text(payload.get("npc_name") or "Night Clerk Lin"),
+            display_name=_text(payload.get("npc_name") or npc_names[0]),
             public_description_fingerprint=_fp("npc-public", public_premise, "clerk"),
             kp_only_motivation_fingerprint=_fp("npc-kp", scenario_id, "clerk"),
             relationship_tags=("host", "nervous", "ledger"),
@@ -484,7 +524,7 @@ def _build_scenario_artifact(
         ),
         AiSandboxGeneratedNpcRef.build(
             npc_id="npc-elevator-operator",
-            display_name="Silent elevator operator",
+            display_name=npc_names[1],
             public_description_fingerprint=_fp("npc-public", public_premise, "operator"),
             kp_only_motivation_fingerprint=_fp("npc-kp", scenario_id, "operator"),
             relationship_tags=("witness", "mechanical", "elevator"),
@@ -495,7 +535,7 @@ def _build_scenario_artifact(
         ),
         AiSandboxGeneratedNpcRef.build(
             npc_id="npc-room-313-guest",
-            display_name="Missing guest of Room 313",
+            display_name=npc_names[2],
             public_description_fingerprint=_fp("npc-public", public_premise, "guest"),
             kp_only_motivation_fingerprint=_fp("npc-kp", scenario_id, "guest"),
             relationship_tags=("missing_person", "room_313", "case_goal"),
@@ -507,7 +547,7 @@ def _build_scenario_artifact(
     )
     public_clue = AiSandboxGeneratedClueRef.build(
         clue_id="clue-brass-key",
-        display_name=_text(payload.get("public_clue") or "Brass room key"),
+        display_name=_text(payload.get("public_clue") or clue_names[0]),
         visibility=AiSandboxScenarioVisibility.PUBLIC,
         public_text_fingerprint=_fp("clue-public", public_premise),
         kp_only_truth_fingerprint=_fp("clue-kp", scenario_id),
@@ -522,7 +562,7 @@ def _build_scenario_artifact(
     )
     hidden_clue = AiSandboxGeneratedClueRef.build(
         clue_id="clue-locked-register",
-        display_name="Locked guest register",
+        display_name=clue_names[1],
         visibility=AiSandboxScenarioVisibility.HIDDEN,
         public_text_fingerprint=None,
         kp_only_truth_fingerprint=_fp("hidden-clue-kp", scenario_id),
@@ -537,7 +577,7 @@ def _build_scenario_artifact(
     )
     stair_clue = AiSandboxGeneratedClueRef.build(
         clue_id="clue-elevator-bell-pattern",
-        display_name="Elevator bell pattern",
+        display_name=clue_names[2],
         visibility=AiSandboxScenarioVisibility.SHARED_DISCOVERY,
         public_text_fingerprint=_fp("bell-clue-public", public_premise),
         kp_only_truth_fingerprint=_fp("bell-clue-kp", scenario_id),
@@ -552,7 +592,7 @@ def _build_scenario_artifact(
     )
     reveal_clue = AiSandboxGeneratedClueRef.build(
         clue_id="clue-water-tank-sigil",
-        display_name="Chalk sigil on the water tank",
+        display_name=clue_names[3],
         visibility=AiSandboxScenarioVisibility.HIDDEN,
         public_text_fingerprint=None,
         kp_only_truth_fingerprint=_fp("tank-clue-kp", scenario_id),
@@ -567,7 +607,7 @@ def _build_scenario_artifact(
     )
     red_herring = AiSandboxGeneratedClueRef.build(
         clue_id="clue-damp-matchbook",
-        display_name="Damp matchbook",
+        display_name=clue_names[4],
         visibility=AiSandboxScenarioVisibility.PUBLIC,
         public_text_fingerprint=_fp("red-public", public_premise),
         kp_only_truth_fingerprint=_fp("red-kp", scenario_id),
@@ -613,10 +653,7 @@ def _build_scenario_artifact(
         )
     opening_summary = _text(
         payload.get("opening_scene")
-        or (
-            "At 11:47 p.m., the lobby bell rings from the sealed service stair "
-            "while the clerk asks the investigators to find the Room 313 guest."
-        )
+        or variant["opening_scene"]
     )
     return AiSandboxGeneratedScenarioArtifact.build(
         scenario_id=scenario_id,
@@ -656,7 +693,13 @@ def _build_scenario_artifact(
         metadata={
             "phase": "27c",
             "storage": "fingerprint_only",
-            "quality_profile": "fog_hotel_investigation",
+            "quality_profile": str(variant["quality_profile"]),
+            "variant": request.variant,
+            "seed": request.seed,
+            "variant_fingerprint": generated_variant_fingerprint(
+                request.variant,
+                request.seed,
+            ),
             "location_count": "3",
             "npc_count": "3",
             "clue_count": "5",
@@ -677,58 +720,10 @@ def _build_party_artifact(
     players = int(payload.get("players") or request.players)
     if players < 2 or players > 4:
         return None
-    prefix = _text(payload.get("roster_prefix") or "AI PL")
+    variant = _party_variant(request.variant, request.seed)
+    prefix = _text(payload.get("roster_prefix") or variant["prefix"])
     duplicate = payload.get("duplicate_actor_ids") is True
-    profile_templates: tuple[Mapping[str, Any], ...] = (
-        {
-            "archetype": "occult photojournalist",
-            "occupation": "newspaper photographer",
-            "risk_tolerance": "bold",
-            "social_style": "probing",
-            "investigation_style": "visual_evidence",
-            "skill_focus_tags": ("spot_hidden", "photography"),
-            "motivation": "Recover the last plate photograph of the Room 313 guest.",
-            "flaw_or_fear": "Freezes when a flashbulb catches standing water.",
-            "personal_hook": "Was hired to document Hotel Eon before the rooms shifted.",
-            "public_summary": "Photographs evidence first and asks uncomfortable questions.",
-        },
-        {
-            "archetype": "skeptical hotel physician",
-            "occupation": "night doctor",
-            "risk_tolerance": "careful",
-            "social_style": "clinical",
-            "investigation_style": "witness_and_injury",
-            "skill_focus_tags": ("psychology", "first_aid"),
-            "motivation": "Prove the hotel panic has a human cause before dawn.",
-            "flaw_or_fear": "Dismisses omens until they become physical evidence.",
-            "personal_hook": "Signed the missing Room 313 guest into the Hotel Eon clinic ledger.",
-            "public_summary": "Reads people and injuries, but resists supernatural explanations.",
-        },
-        {
-            "archetype": "union elevator mechanic",
-            "occupation": "maintenance foreman",
-            "risk_tolerance": "steady",
-            "social_style": "plainspoken",
-            "investigation_style": "systems_and_sounds",
-            "skill_focus_tags": ("mechanical_repair", "listen"),
-            "motivation": "Keep workers from being blamed for the shifting elevator bells.",
-            "flaw_or_fear": "Won't abandon a trapped person, even when the route is unsafe.",
-            "personal_hook": "Recognizes the service stair bell sequence as impossible.",
-            "public_summary": "Follows mechanical inconsistencies and protects the crew.",
-        },
-        {
-            "archetype": "jazz singer informant",
-            "occupation": "hotel lounge performer",
-            "risk_tolerance": "social",
-            "social_style": "charming",
-            "investigation_style": "rumor_and_records",
-            "skill_focus_tags": ("charm", "library_use"),
-            "motivation": "Find out why the missing guest requested the same song nightly.",
-            "flaw_or_fear": "Hates silence after midnight and fills it too quickly.",
-            "personal_hook": "Heard the Room 313 guest whisper the roof tank number in a song.",
-            "public_summary": "Turns rumors into leads and knows who lies in the lounge.",
-        },
-    )
+    profile_templates: tuple[Mapping[str, Any], ...] = tuple(variant["profile_templates"])
     investigators: list[AiSandboxGeneratedInvestigatorProfileRef] = []
     for index in range(1, players + 1):
         actor_id = "investigator-1" if duplicate and index == 2 else f"investigator-{index}"
@@ -755,8 +750,14 @@ def _build_party_artifact(
                     "flaw_or_fear": str(template["flaw_or_fear"]),
                     "personal_hook": str(template["personal_hook"]),
                     "public_summary": str(template["public_summary"]),
-                    "scenario_tie": "Hotel Eon Room 313",
+                    "scenario_tie": str(variant["scenario_tie"]),
                     "quality_profile": "distinct_m0_investigator",
+                    "variant": request.variant,
+                    "seed": request.seed,
+                    "variant_fingerprint": generated_variant_fingerprint(
+                        request.variant,
+                        request.seed,
+                    ),
                 },
             )
         )
@@ -785,7 +786,7 @@ def _build_party_artifact(
             for profile in investigators
         )
     return AiSandboxGeneratedPartyArtifact.build(
-        party_id=f"party-provider-generation-{players}pl",
+        party_id=f"{variant['party_id_prefix']}-{players}pl",
         language=request.language,
         kp_profile=AiSandboxGeneratedKpProfileRef.build(
             actor_id="keeper",
@@ -796,9 +797,15 @@ def _build_party_artifact(
             language=request.language,
             metadata={
                 "scope": "kp_profile_ref",
-                "keeper_style": "slow-burn investigative dread",
-                "pacing": "clue-forward escalation",
+                "keeper_style": str(variant["keeper_style"]),
+                "pacing": str(variant["kp_pacing"]),
                 "safety_boundary": "sandbox evidence only",
+                "variant": request.variant,
+                "seed": request.seed,
+                "variant_fingerprint": generated_variant_fingerprint(
+                    request.variant,
+                    request.seed,
+                ),
             },
         ),
         investigator_profiles=tuple(investigators),
@@ -810,6 +817,12 @@ def _build_party_artifact(
             "phase": "27c",
             "storage": "fingerprint_only",
             "quality_profile": "distinct_investigator_roster",
+            "variant": request.variant,
+            "seed": request.seed,
+            "variant_fingerprint": generated_variant_fingerprint(
+                request.variant,
+                request.seed,
+            ),
             "investigator_count": str(players),
         },
     )
@@ -858,6 +871,313 @@ def _build_run_request(
     )
 
 
+def _scenario_variant(variant: str, seed: str) -> Mapping[str, Any]:
+    suffix = _seed_suffix(seed)
+    if variant == "locked-museum":
+        return {
+            "title": f"Locked Museum Sandbox Scenario{suffix}",
+            "scenario_id": _variant_id("scenario-provider-generation-locked-museum", seed),
+            "public_premise": (
+                "Inside the sealed Calder Museum, a moonlit fossil gallery ticks "
+                f"like a clock while curator badges vanish from locked cases{suffix}."
+            ),
+            "opening_scene": (
+                "At 12:03 a.m., the fossil hall clock strikes thirteen and the "
+                "night guard asks the investigators to find the missing curator badge."
+            ),
+            "location_names": (
+                f"Calder Museum moonlit atrium{suffix}",
+                f"Fossil gallery with ticking display cases{suffix}",
+                f"Restoration vault below the sealed exhibit{suffix}",
+            ),
+            "npc_names": (
+                f"Night Guard Wen{suffix}",
+                f"Assistant Curator Vale{suffix}",
+                f"Missing donor in the restoration ledger{suffix}",
+            ),
+            "clue_names": (
+                f"Numbered curator badge{suffix}",
+                f"Locked acquisition ledger{suffix}",
+                f"Fossil clock chime sequence{suffix}",
+                f"Chalk spiral under the restoration vault{suffix}",
+                f"Torn gala invitation{suffix}",
+            ),
+            "quality_profile": "locked_museum_investigation",
+        }
+    if variant == "midnight-train":
+        return {
+            "title": f"Midnight Train Sandbox Scenario{suffix}",
+            "scenario_id": _variant_id("scenario-provider-generation-midnight-train", seed),
+            "public_premise": (
+                "On the midnight Aster Line, the dining car windows show the "
+                f"wrong coastline and a conductor's punch marks impossible stations{suffix}."
+            ),
+            "opening_scene": (
+                "At 12:17 a.m., the brake lantern swings by itself while the "
+                "conductor asks the investigators to find a passenger who boarded twice."
+            ),
+            "location_names": (
+                f"Aster Line rain-streaked dining car{suffix}",
+                f"Baggage car with salt-damp trunks{suffix}",
+                f"Observation platform under a black signal lamp{suffix}",
+            ),
+            "npc_names": (
+                f"Conductor Marlowe{suffix}",
+                f"Sleeping porter Imani{suffix}",
+                f"Passenger listed twice on the manifest{suffix}",
+            ),
+            "clue_names": (
+                f"Twice-punched ticket{suffix}",
+                f"Locked passenger manifest{suffix}",
+                f"Signal bell pattern{suffix}",
+                f"Chalk mark on the black lantern{suffix}",
+                f"Salt-stained timetable{suffix}",
+            ),
+            "quality_profile": "midnight_train_investigation",
+        }
+    return {
+        "title": f"Fog Hotel Sandbox Scenario{suffix}",
+        "scenario_id": _variant_id("scenario-provider-generation-001", seed),
+        "public_premise": (
+            "At the fog-choked Hotel Eon, room numbers change after midnight "
+            f"and wet footprints lead from the lobby ledger to the roof tank{suffix}."
+        ),
+        "opening_scene": (
+            "At 11:47 p.m., the lobby bell rings from the sealed service stair "
+            "while the clerk asks the investigators to find the Room 313 guest."
+        ),
+        "location_names": (
+            f"Hotel Eon rain-lit lobby{suffix}",
+            f"Service stair with wet footprints{suffix}",
+            f"Roof water tank above Room 313{suffix}",
+        ),
+        "npc_names": (
+            f"Night Clerk Lin{suffix}",
+            f"Silent elevator operator{suffix}",
+            f"Missing guest of Room 313{suffix}",
+        ),
+        "clue_names": (
+            f"Brass room key{suffix}",
+            f"Locked guest register{suffix}",
+            f"Elevator bell pattern{suffix}",
+            f"Chalk sigil on the water tank{suffix}",
+            f"Damp matchbook{suffix}",
+        ),
+        "quality_profile": "fog_hotel_investigation",
+    }
+
+
+def _party_variant(variant: str, seed: str) -> Mapping[str, Any]:
+    suffix = _seed_suffix(seed)
+    if variant == "locked-museum":
+        return {
+            "prefix": f"Museum AI PL{suffix}",
+            "party_id_prefix": _variant_id("party-provider-generation-locked-museum", seed),
+            "scenario_tie": f"Calder Museum sealed gallery{suffix}",
+            "keeper_style": "locked-room antiquarian dread",
+            "kp_pacing": "evidence-board escalation",
+            "profile_templates": (
+                _profile_template(
+                    "museum provenance researcher",
+                    "archival curator",
+                    "bold",
+                    "precise",
+                    "records_and_objects",
+                    ("library_use", "appraise"),
+                    f"Recover the missing curator badge before the exhibit opens{suffix}.",
+                    "Trusts catalog numbers more than witnesses.",
+                    f"Authenticated a Calder Museum fossil that now ticks after midnight{suffix}.",
+                    "Reads provenance chains and object damage like testimony.",
+                ),
+                _profile_template(
+                    "skeptical insurance inspector",
+                    "claims investigator",
+                    "careful",
+                    "dry",
+                    "fraud_and_access",
+                    ("accounting", "spot_hidden"),
+                    f"Prove whether the vanished badge is fraud or ritual evidence{suffix}.",
+                    "Assumes every supernatural sign hides a mundane accomplice.",
+                    f"Audited the locked cases the night before the gallery sealed itself{suffix}.",
+                    "Checks locks, money trails, and contradictory alibis.",
+                ),
+                _profile_template(
+                    "night watch radio hobbyist",
+                    "museum guard",
+                    "steady",
+                    "plainspoken",
+                    "routes_and_sounds",
+                    ("listen", "electrical_repair"),
+                    f"Keep the museum staff from being blamed for the impossible chimes{suffix}.",
+                    "Will not leave a colleague behind in a sealed wing.",
+                    f"Heard a thirteen-count chime from a display case with no clock{suffix}.",
+                    "Knows patrol routes and when a sound is out of place.",
+                ),
+                _profile_template(
+                    "society columnist with a debt",
+                    "newspaper society writer",
+                    "social",
+                    "charming",
+                    "rumor_and_guest_lists",
+                    ("charm", "psychology"),
+                    f"Find the donor whose gala invitation is torn in the vault{suffix}.",
+                    "Covers fear with gossip when silence would work better.",
+                    f"Recognized the missing donor's handwriting on the torn invitation{suffix}.",
+                    "Turns party gossip into actionable leads.",
+                ),
+            ),
+        }
+    if variant == "midnight-train":
+        return {
+            "prefix": f"Train AI PL{suffix}",
+            "party_id_prefix": _variant_id("party-provider-generation-midnight-train", seed),
+            "scenario_tie": f"Aster Line midnight train{suffix}",
+            "keeper_style": "claustrophobic travel dread",
+            "kp_pacing": "station-by-station clue pressure",
+            "profile_templates": (
+                _profile_template(
+                    "railway accident photographer",
+                    "press photographer",
+                    "bold",
+                    "probing",
+                    "visual_evidence",
+                    ("photography", "spot_hidden"),
+                    f"Capture proof of the passenger who boarded twice{suffix}.",
+                    "Steps too close to danger for the perfect plate.",
+                    f"Was assigned to document the Aster Line after a vanished signal crew{suffix}.",
+                    "Photographs tickets, reflections, and impossible scenery.",
+                ),
+                _profile_template(
+                    "company doctor with doubts",
+                    "rail physician",
+                    "careful",
+                    "clinical",
+                    "injury_and_witness",
+                    ("first_aid", "psychology"),
+                    f"Keep panic contained while proving what sickened the dining car{suffix}.",
+                    "Downplays dread until symptoms become undeniable.",
+                    f"Treated a passenger whose pulse matched the signal bell{suffix}.",
+                    "Reads passengers and injuries under pressure.",
+                ),
+                _profile_template(
+                    "signal tower mechanic",
+                    "railway electrician",
+                    "steady",
+                    "plainspoken",
+                    "systems_and_signals",
+                    ("electrical_repair", "mechanical_repair"),
+                    f"Explain why the black signal lamp answers no known switch{suffix}.",
+                    "Cannot ignore a dangerous machine even when ordered away.",
+                    f"Installed the signal box that now names impossible stations{suffix}.",
+                    "Follows wires, brakes, and lamp codes.",
+                ),
+                _profile_template(
+                    "dining car singer informant",
+                    "traveling performer",
+                    "social",
+                    "charming",
+                    "rumor_and_tickets",
+                    ("charm", "listen"),
+                    f"Learn why the missing passenger requested the same song twice{suffix}.",
+                    "Fills every silence before hearing what it hides.",
+                    f"Saw the same ticket punched in two different hands{suffix}.",
+                    "Turns passenger rumors and songs into leads.",
+                ),
+            ),
+        }
+    return {
+        "prefix": f"AI PL{suffix}",
+        "party_id_prefix": _variant_id("party-provider-generation", seed),
+        "scenario_tie": f"Hotel Eon Room 313{suffix}",
+        "keeper_style": "slow-burn investigative dread",
+        "kp_pacing": "clue-forward escalation",
+        "profile_templates": (
+            _profile_template(
+                "occult photojournalist",
+                "newspaper photographer",
+                "bold",
+                "probing",
+                "visual_evidence",
+                ("spot_hidden", "photography"),
+                f"Recover the last plate photograph of the Room 313 guest{suffix}.",
+                "Freezes when a flashbulb catches standing water.",
+                f"Was hired to document Hotel Eon before the rooms shifted{suffix}.",
+                "Photographs evidence first and asks uncomfortable questions.",
+            ),
+            _profile_template(
+                "skeptical hotel physician",
+                "night doctor",
+                "careful",
+                "clinical",
+                "witness_and_injury",
+                ("psychology", "first_aid"),
+                f"Prove the hotel panic has a human cause before dawn{suffix}.",
+                "Dismisses omens until they become physical evidence.",
+                f"Signed the missing Room 313 guest into the Hotel Eon clinic ledger{suffix}.",
+                "Reads people and injuries, but resists supernatural explanations.",
+            ),
+            _profile_template(
+                "union elevator mechanic",
+                "maintenance foreman",
+                "steady",
+                "plainspoken",
+                "systems_and_sounds",
+                ("mechanical_repair", "listen"),
+                f"Keep workers from being blamed for the shifting elevator bells{suffix}.",
+                "Won't abandon a trapped person, even when the route is unsafe.",
+                f"Recognizes the service stair bell sequence as impossible{suffix}.",
+                "Follows mechanical inconsistencies and protects the crew.",
+            ),
+            _profile_template(
+                "jazz singer informant",
+                "hotel lounge performer",
+                "social",
+                "charming",
+                "rumor_and_records",
+                ("charm", "library_use"),
+                f"Find out why the missing guest requested the same song nightly{suffix}.",
+                "Hates silence after midnight and fills it too quickly.",
+                f"Heard the Room 313 guest whisper the roof tank number in a song{suffix}.",
+                "Turns rumors into leads and knows who lies in the lounge.",
+            ),
+        ),
+    }
+
+
+def _profile_template(
+    archetype: str,
+    occupation: str,
+    risk_tolerance: str,
+    social_style: str,
+    investigation_style: str,
+    skill_focus_tags: tuple[str, str],
+    motivation: str,
+    flaw_or_fear: str,
+    personal_hook: str,
+    public_summary: str,
+) -> Mapping[str, Any]:
+    return {
+        "archetype": archetype,
+        "occupation": occupation,
+        "risk_tolerance": risk_tolerance,
+        "social_style": social_style,
+        "investigation_style": investigation_style,
+        "skill_focus_tags": skill_focus_tags,
+        "motivation": motivation,
+        "flaw_or_fear": flaw_or_fear,
+        "personal_hook": personal_hook,
+        "public_summary": public_summary,
+    }
+
+
+def _seed_suffix(seed: str) -> str:
+    return "" if seed == DEFAULT_GENERATED_SEED else f" [{seed}]"
+
+
+def _variant_id(base: str, seed: str) -> str:
+    return base if seed == DEFAULT_GENERATED_SEED else f"{base}-{seed}"
+
+
 def _provider_failure_status(
     output: AiSandboxProviderGenerationProviderResult,
 ) -> str | None:
@@ -892,6 +1212,16 @@ def _validate_request(
         errors.append(_violation("invalid_player_count", "players must be 2..4.", "players"))
     if request.max_rounds < 1:
         errors.append(_violation("invalid_max_rounds", "max_rounds must be positive.", "max_rounds"))
+    if request.variant not in SUPPORTED_GENERATED_VARIANTS:
+        errors.append(
+            _violation(
+                "unsupported_variant",
+                "variant must be one of the supported generated presets.",
+                "variant",
+            )
+        )
+    if not is_safe_generated_seed(request.seed):
+        errors.append(_violation("unsafe_seed", "seed must be a safe short token.", "seed"))
     required_acks = {
         "sandbox_only_ack": request.sandbox_only_ack,
         "artifact_only_ack": request.artifact_only_ack,
@@ -1010,6 +1340,39 @@ def _strip_allowed_boundary_text(text: str) -> str:
 
 def _fp(*parts: str) -> str:
     return stable_fingerprint({"parts": list(parts)})
+
+
+def generated_variant_fingerprint(variant: str, seed: str) -> str:
+    return stable_fingerprint(
+        {
+            "variant": _normalize_variant(variant),
+            "seed": _normalize_seed(seed),
+            "supported_variants": list(SUPPORTED_GENERATED_VARIANTS),
+        }
+    )
+
+
+def is_safe_generated_seed(seed: str) -> bool:
+    normalized = _normalize_seed(seed)
+    if normalized != seed:
+        return False
+    if len(normalized) > 64:
+        return False
+    if not normalized:
+        return False
+    if normalized[0] in ".-_":
+        return False
+    if any(character not in _SAFE_SEED_CHARACTERS for character in normalized):
+        return False
+    return not _contains_forbidden_marker(normalized)
+
+
+def _normalize_variant(value: Any) -> str:
+    return (_text(value) or DEFAULT_GENERATED_VARIANT).casefold()
+
+
+def _normalize_seed(value: Any) -> str:
+    return _text(value) or DEFAULT_GENERATED_SEED
 
 
 def _text(value: Any) -> str:

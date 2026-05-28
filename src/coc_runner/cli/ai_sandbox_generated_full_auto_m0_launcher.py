@@ -8,6 +8,12 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from scripts.build_generated_full_auto_m0_demo_bundle import run as run_m0_bundle_builder
+from coc_runner.application.ai_sandbox_provider_generation_service import (
+    DEFAULT_GENERATED_SEED,
+    DEFAULT_GENERATED_VARIANT,
+    SUPPORTED_GENERATED_VARIANTS,
+    is_safe_generated_seed,
+)
 
 
 JsonObject = dict[str, Any]
@@ -55,6 +61,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--players", required=True, type=int)
     parser.add_argument("--max-rounds", required=True, type=int)
+    parser.add_argument("--variant", default=DEFAULT_GENERATED_VARIANT)
+    parser.add_argument("--seed", default=DEFAULT_GENERATED_SEED)
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--mock-provider", action="store_true")
@@ -121,6 +129,8 @@ def run_ai_sandbox_generated_full_auto_m0_launcher(
             output_dir=output_dir,
             players=args.players,
             max_rounds=args.max_rounds,
+            variant=str(args.variant),
+            seed=str(args.seed),
             bundle_payload=bundle_payload,
         )
     except (OSError, json.JSONDecodeError, KeyError) as exc:
@@ -151,6 +161,9 @@ def run_ai_sandbox_generated_full_auto_m0_launcher(
         {
             "ok": True,
             "launcher_id": status["launcher_id"],
+            "variant": status["variant"],
+            "seed": status["seed"],
+            "variant_fingerprint": status["variant_fingerprint"],
             "status_json_path": str(status_paths["json"]),
             "status_markdown_path": str(status_paths["markdown"]),
             "manifest_path": status["manifest_path"],
@@ -181,6 +194,10 @@ def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
         return ("--players must be between 2 and 4.", "--players")
     if args.max_rounds < 1 or args.max_rounds > 10:
         return ("--max-rounds must be between 1 and 10.", "--max-rounds")
+    if str(args.variant) not in SUPPORTED_GENERATED_VARIANTS:
+        return ("--variant must be one of the supported generated presets.", "--variant")
+    if not is_safe_generated_seed(str(args.seed)):
+        return ("--seed must be a safe short token.", "--seed")
     missing_ack = _missing_required_ack(args)
     if missing_ack is not None:
         return (f"Missing required boundary acknowledgement: {missing_ack}", missing_ack)
@@ -214,6 +231,10 @@ def _bundle_builder_args(args: argparse.Namespace) -> list[str]:
         str(args.players),
         "--max-rounds",
         str(args.max_rounds),
+        "--variant",
+        str(args.variant),
+        "--seed",
+        str(args.seed),
         "--width",
         str(args.width),
         "--height",
@@ -240,6 +261,8 @@ def _build_status_payload(
     output_dir: Path,
     players: int,
     max_rounds: int,
+    variant: str,
+    seed: str,
     bundle_payload: Mapping[str, Any],
 ) -> JsonObject:
     manifest_path = Path(str(bundle_payload["manifest_path"]))
@@ -271,6 +294,9 @@ def _build_status_payload(
         "output_dir": str(output_dir),
         "players": players,
         "max_rounds": max_rounds,
+        "variant": manifest.get("variant") or variant,
+        "seed": manifest.get("seed") or seed,
+        "variant_fingerprint": manifest.get("variant_fingerprint"),
         "mock_provider": True,
         "generated_scenario": manifest.get("generated_scenario") is True,
         "generated_party": manifest.get("generated_party") is True,
@@ -381,6 +407,9 @@ def _render_status_markdown(status: Mapping[str, Any]) -> str:
             "## Status",
             f"- players: `{status['players']}`",
             f"- max rounds: `{status['max_rounds']}`",
+            f"- variant: `{status['variant']}`",
+            f"- seed: `{status['seed']}`",
+            f"- variant fingerprint: `{status['variant_fingerprint']}`",
             f"- generated scenario: `{str(bool(status['generated_scenario'])).lower()}`",
             f"- generated party: `{str(bool(status['generated_party'])).lower()}`",
             f"- run completed: `{str(bool(status['run_completed'])).lower()}`",

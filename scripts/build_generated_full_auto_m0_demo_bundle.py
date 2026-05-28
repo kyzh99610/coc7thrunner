@@ -19,6 +19,13 @@ if str(PROJECT_ROOT) not in sys.path:
 from coc_runner.cli.ai_sandbox_generated_provider_full_auto_preview import (
     run_ai_sandbox_generated_provider_full_auto_preview,
 )
+from coc_runner.application.ai_sandbox_provider_generation_service import (
+    DEFAULT_GENERATED_SEED,
+    DEFAULT_GENERATED_VARIANT,
+    SUPPORTED_GENERATED_VARIANTS,
+    generated_variant_fingerprint,
+    is_safe_generated_seed,
+)
 from coc_runner.cli.ai_sandbox_generated_full_auto_replay_viewer import (
     run_ai_sandbox_generated_full_auto_replay_viewer,
 )
@@ -85,6 +92,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--players", type=int, required=True)
     parser.add_argument("--max-rounds", type=int, required=True)
+    parser.add_argument("--variant", default=DEFAULT_GENERATED_VARIANT)
+    parser.add_argument("--seed", default=DEFAULT_GENERATED_SEED)
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--mock-provider", action="store_true")
@@ -142,6 +151,10 @@ def run(
             str(args.players),
             "--max-rounds",
             str(args.max_rounds),
+            "--variant",
+            str(args.variant),
+            "--seed",
+            str(args.seed),
             "--output-dir",
             str(output_dir),
             "--mock-provider",
@@ -273,6 +286,9 @@ def run(
         {
             "ok": True,
             "demo_id": manifest["demo_id"],
+            "variant": manifest["variant"],
+            "seed": manifest["seed"],
+            "variant_fingerprint": manifest["variant_fingerprint"],
             "manifest_path": str(paths["manifest"]),
             "index_html_path": str(paths["index_html"]),
             "index_md_path": str(paths["index_md"]),
@@ -311,6 +327,10 @@ def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
         return ("--players must be between 2 and 4.", "--players")
     if args.max_rounds < 1 or args.max_rounds > 10:
         return ("--max-rounds must be between 1 and 10.", "--max-rounds")
+    if str(args.variant) not in SUPPORTED_GENERATED_VARIANTS:
+        return ("--variant must be one of the supported generated presets.", "--variant")
+    if not is_safe_generated_seed(str(args.seed)):
+        return ("--seed must be a safe short token.", "--seed")
     missing_ack = _missing_required_ack(args)
     if missing_ack is not None:
         return (f"Missing required boundary acknowledgement: {missing_ack}", missing_ack)
@@ -427,6 +447,8 @@ def render_index_html(*, run_payload: dict[str, Any], paths: dict[str, Path]) ->
             '<dl class="grid">',
             _row("players", run_payload.get("players")),
             _row("max rounds", run_payload.get("max_rounds")),
+            _row("variant", run_payload.get("variant")),
+            _row("seed", run_payload.get("seed")),
             _row("stop reason", run_payload.get("stop_reason")),
             _row("generation provider call count", run_payload.get("generation_provider_call_count")),
             _row("run provider call count", run_payload.get("run_provider_call_count")),
@@ -490,6 +512,8 @@ def render_index_markdown(*, run_payload: dict[str, Any], paths: dict[str, Path]
             f"- run fingerprint: `{run_payload.get('run_fingerprint')}`",
             f"- generation fingerprint: `{run_payload.get('generation_fingerprint')}`",
             f"- integrated fingerprint: `{run_payload.get('integrated_fingerprint')}`",
+            f"- variant: `{run_payload.get('variant')}`",
+            f"- seed: `{run_payload.get('seed')}`",
             "",
         )
     )
@@ -528,6 +552,13 @@ def build_manifest(
     return {
         "demo_id": "generated-full-auto-m0-demo",
         "sample_id": run_payload.get("sample_id"),
+        "variant": run_payload.get("variant") or DEFAULT_GENERATED_VARIANT,
+        "seed": run_payload.get("seed") or DEFAULT_GENERATED_SEED,
+        "variant_fingerprint": run_payload.get("variant_fingerprint")
+        or generated_variant_fingerprint(
+            str(run_payload.get("variant") or DEFAULT_GENERATED_VARIANT),
+            str(run_payload.get("seed") or DEFAULT_GENERATED_SEED),
+        ),
         "players": run_payload.get("players"),
         "max_rounds": run_payload.get("max_rounds"),
         "generated_scenario": run_payload.get("scenario_generated") is True,
