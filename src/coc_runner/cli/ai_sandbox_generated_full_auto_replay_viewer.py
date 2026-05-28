@@ -1,0 +1,597 @@
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any, TextIO
+
+
+REQUIRED_ACK_FLAGS = {
+    "sandbox_only_ack": "--sandbox-only-ack",
+    "artifact_only_ack": "--artifact-only-ack",
+    "non_authoritative_ack": "--non-authoritative-ack",
+    "no_db_write": "--no-db-write",
+    "no_real_provider": "--no-real-provider",
+    "no_review_enqueue": "--no-review-enqueue",
+    "no_canonical_mutation": "--no-canonical-mutation",
+    "no_table_loop": "--no-table-loop",
+}
+
+FORBIDDEN_MARKERS = (
+    "raw_context",
+    "raw_provider_envelope",
+    "raw_model_output",
+    "session_json",
+    "private_notes",
+    "secret_state_refs",
+    "authoritative_apply",
+    "enqueue_review",
+    "approve_action",
+    "table_loop",
+    "production_ai_enabled",
+    "autonomous_canonical",
+    "canonical_progression",
+)
+
+MISLEADING_PHRASES = (
+    "real provider started",
+    "review was enqueued",
+    "canonical state updated",
+    "behavior memory updated",
+    "DB write completed",
+    "production route enabled",
+    "KP-only truth raw",
+    "player-private raw",
+)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Developer-only replay/observer viewer for generated full-auto AI "
+            "Sandbox artifacts. It reads explicit run JSON and Markdown files "
+            "only; it never calls providers, routes, DB services, review, or "
+            "canonical mutation paths."
+        )
+    )
+    parser.add_argument("--run-json", required=True)
+    parser.add_argument("--preview-md", required=True)
+    parser.add_argument("--summary-md", required=True)
+    parser.add_argument("--output-html", required=True)
+    parser.add_argument("--output-md", required=True)
+    parser.add_argument("--sandbox-only-ack", action="store_true")
+    parser.add_argument("--artifact-only-ack", action="store_true")
+    parser.add_argument("--non-authoritative-ack", action="store_true")
+    parser.add_argument("--no-db-write", action="store_true")
+    parser.add_argument("--no-real-provider", action="store_true")
+    parser.add_argument("--no-review-enqueue", action="store_true")
+    parser.add_argument("--no-canonical-mutation", action="store_true")
+    parser.add_argument("--no-table-loop", action="store_true")
+    return parser
+
+
+def run_ai_sandbox_generated_full_auto_replay_viewer(
+    argv: Sequence[str] | None = None,
+    *,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+) -> int:
+    output = stdout or sys.stdout
+    errors = stderr or sys.stderr
+    args = build_parser().parse_args(list(argv) if argv is not None else None)
+
+    missing_ack = _missing_required_ack(args)
+    if missing_ack:
+        _write_error(
+            errors,
+            "generated_full_auto_replay_viewer_missing_ack",
+            f"Missing required boundary acknowledgement: {missing_ack}",
+            missing_ack,
+        )
+        return 2
+
+    paths = {
+        "run_json": Path(args.run_json),
+        "preview_md": Path(args.preview_md),
+        "summary_md": Path(args.summary_md),
+        "output_html": Path(args.output_html),
+        "output_md": Path(args.output_md),
+    }
+    invalid_path = _validate_paths(paths)
+    if invalid_path is not None:
+        _write_error(
+            errors,
+            "generated_full_auto_replay_viewer_invalid_path",
+            invalid_path[0],
+            invalid_path[1],
+        )
+        return 2
+
+    try:
+        run_payload = json.loads(paths["run_json"].read_text(encoding="utf-8"))
+        preview_markdown = paths["preview_md"].read_text(encoding="utf-8")
+        summary_markdown = paths["summary_md"].read_text(encoding="utf-8")
+    except (OSError, json.JSONDecodeError) as exc:
+        _write_error(
+            errors,
+            "generated_full_auto_replay_viewer_input_read_failed",
+            str(exc),
+            "input",
+        )
+        return 2
+
+    unsafe_input = _scan_forbidden_text(
+        json.dumps(run_payload, ensure_ascii=False, sort_keys=True),
+        preview_markdown,
+        summary_markdown,
+    )
+    if unsafe_input is not None:
+        _write_error(
+            errors,
+            "generated_full_auto_replay_viewer_input_unsafe",
+            unsafe_input,
+            "input",
+        )
+        return 2
+
+    html_text = render_replay_viewer_html(
+        run_payload=run_payload,
+        preview_markdown=preview_markdown,
+        summary_markdown=summary_markdown,
+    )
+    markdown_text = render_replay_viewer_markdown(
+        run_payload=run_payload,
+        preview_markdown=preview_markdown,
+        summary_markdown=summary_markdown,
+    )
+    unsafe_output = _scan_forbidden_text(html_text, markdown_text)
+    if unsafe_output is not None:
+        _write_error(
+            errors,
+            "generated_full_auto_replay_viewer_output_unsafe",
+            unsafe_output,
+            "output",
+        )
+        return 2
+
+    paths["output_html"].parent.mkdir(parents=True, exist_ok=True)
+    paths["output_md"].parent.mkdir(parents=True, exist_ok=True)
+    paths["output_html"].write_text(html_text, encoding="utf-8")
+    paths["output_md"].write_text(markdown_text, encoding="utf-8")
+    _write_json(
+        output,
+        {
+            "ok": True,
+            "html_path": str(paths["output_html"]),
+            "markdown_path": str(paths["output_md"]),
+            "run_id": run_payload.get("run_id"),
+            "stop_reason": run_payload.get("stop_reason"),
+            "run_fingerprint": run_payload.get("run_fingerprint"),
+            "timeline_count": len(run_payload.get("timeline") or ()),
+            "rule_cue_count": (run_payload.get("rule_cue_summary") or {}).get(
+                "cue_count", 0
+            ),
+            "real_provider_touched": False,
+            "raw_provider_body_persisted": False,
+            "db_written": False,
+            "review_enqueued": False,
+            "canonical_state_mutated": False,
+            "table_loop_used": False,
+        },
+    )
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    return run_ai_sandbox_generated_full_auto_replay_viewer(argv)
+
+
+def render_replay_viewer_html(
+    *,
+    run_payload: Mapping[str, Any],
+    preview_markdown: str,
+    summary_markdown: str,
+) -> str:
+    roster = run_payload.get("party_roster") or ()
+    timeline = run_payload.get("timeline") or ()
+    observer_summary = run_payload.get("observer_summary") or {}
+    rule_cue_summary = run_payload.get("rule_cue_summary") or {}
+    clue_progression = rule_cue_summary.get("clue_progression") or {}
+    parts = [
+        "<!doctype html>",
+        '<html lang="zh-CN">',
+        "<head>",
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        "<title>Generated Full-Auto Replay Viewer</title>",
+        "<style>",
+        _css(),
+        "</style>",
+        "</head>",
+        "<body>",
+        '<main class="viewer">',
+        '<section class="hero">',
+        '<p class="eyebrow">Cyber-cricket observer view</p>',
+        "<h1>Generated Full-Auto Replay Viewer</h1>",
+        "<p>Standalone observer view for a generated full-auto AI Sandbox run.</p>",
+        '<div class="badge-row">',
+        _badge("Sandbox only"),
+        _badge("Artifact-only"),
+        _badge("Not authoritative"),
+        _badge("No DB write"),
+        _badge("No real provider"),
+        _badge("No review enqueue"),
+        _badge("No canonical mutation"),
+        _badge("No table-loop"),
+        _badge("Requires human review for handoff"),
+        "</div>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>AI KP + AI PL roster</h2>",
+        '<div class="roster">',
+        *(_actor_card(actor) for actor in roster),
+        "</div>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>Round-by-round timeline</h2>",
+        '<ol class="timeline">',
+        *(_timeline_row(event) for event in timeline),
+        "</ol>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>Observer summary</h2>",
+        '<dl class="summary-grid">',
+        _row("Stop reason", run_payload.get("stop_reason")),
+        _row("observer report id", observer_summary.get("report_id")),
+        _row("timeline count", run_payload.get("timeline_count")),
+        _row("memory count", run_payload.get("memory_count")),
+        _row("consequence count", run_payload.get("consequence_count")),
+        _row("Run fingerprint", run_payload.get("run_fingerprint")),
+        _row("generation fingerprint", run_payload.get("generation_fingerprint")),
+        _row("integrated fingerprint", run_payload.get("integrated_fingerprint")),
+        "</dl>",
+        "</section>",
+        '<section class="panel rule-cues">',
+        "<h2>CoC rule cue summary</h2>",
+        '<div class="cards">',
+        _card("Dice/SAN/combat cue cards", "Artifact-only cues for keeper review."),
+        _card("Non-authoritative warning", "No dice result or canonical rule mutation."),
+        "</div>",
+        '<dl class="summary-grid">',
+        _row("cue count", rule_cue_summary.get("cue_count")),
+        _row("cue types", ", ".join(str(item) for item in rule_cue_summary.get("cue_types", ()))),
+        _row("cue stop reason", rule_cue_summary.get("stop_reason")),
+        _row("rule cue fingerprint", rule_cue_summary.get("rule_cue_fingerprint")),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>Clue progression</h2>",
+        '<dl class="summary-grid">',
+        _row("discovered clue refs", ", ".join(str(item) for item in clue_progression.get("discovered_clue_refs", ()))),
+        _row("uncertain clue refs", ", ".join(str(item) for item in clue_progression.get("uncertain_clue_refs", ()))),
+        _row("remaining core clue count", clue_progression.get("remaining_core_clue_count")),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>Safety boundary</h2>",
+        '<dl class="summary-grid">',
+        _row("sandbox only", "true"),
+        _row("artifact-only", "true"),
+        _row("not authoritative", "true"),
+        _row("DB written", "false"),
+        _row("real provider touched", "false"),
+        _row("review enqueued", "false"),
+        _row("canonical state mutated", "false"),
+        _row("table-loop used", "false"),
+        _row("raw provider body persisted", "false"),
+        "</dl>",
+        "</section>",
+        '<section class="panel evidence">',
+        "<h2>Source artifact excerpts</h2>",
+        "<h3>preview markdown</h3>",
+        f"<pre>{_e(preview_markdown)}</pre>",
+        "<h3>summary markdown</h3>",
+        f"<pre>{_e(summary_markdown)}</pre>",
+        "</section>",
+        "</main>",
+        "</body>",
+        "</html>",
+    ]
+    return "\n".join(parts)
+
+
+def render_replay_viewer_markdown(
+    *,
+    run_payload: Mapping[str, Any],
+    preview_markdown: str,
+    summary_markdown: str,
+) -> str:
+    roster = "\n".join(
+        f"- {actor.get('role')}: {actor.get('display_name')} (`{actor.get('actor_id')}`)"
+        for actor in run_payload.get("party_roster") or ()
+    ) or "- No roster persisted."
+    timeline = "\n".join(
+        (
+            f"- Round {event.get('round_index')} · {event.get('actor_id')} · "
+            f"{event.get('event_kind')} · {event.get('summary_fingerprint')}"
+        )
+        for event in run_payload.get("timeline") or ()
+    ) or "- No timeline events persisted."
+    rule_cue_summary = run_payload.get("rule_cue_summary") or {}
+    clue_progression = rule_cue_summary.get("clue_progression") or {}
+    return "\n".join(
+        (
+            "# Generated Full-Auto Replay Viewer",
+            "",
+            "Cyber-cricket observer view.",
+            "",
+            "Sandbox only. Artifact-only. Not authoritative. No DB write. "
+            "No real provider. No review enqueue. No canonical mutation. "
+            "No table-loop. Requires human review for handoff.",
+            "",
+            "## AI KP + AI PL roster",
+            roster,
+            "",
+            "## Round-by-round timeline",
+            timeline,
+            "",
+            "## Observer summary",
+            f"- Stop reason: `{run_payload.get('stop_reason')}`",
+            f"- Run fingerprint: `{run_payload.get('run_fingerprint')}`",
+            f"- timeline count: `{run_payload.get('timeline_count')}`",
+            f"- memory count: `{run_payload.get('memory_count')}`",
+            f"- consequence count: `{run_payload.get('consequence_count')}`",
+            "",
+            "## CoC rule cue summary",
+            f"- cue count: `{rule_cue_summary.get('cue_count', 0)}`",
+            f"- cue types: `{', '.join(str(item) for item in rule_cue_summary.get('cue_types', ()))}`",
+            f"- cue stop reason: `{rule_cue_summary.get('stop_reason') or ''}`",
+            "",
+            "## Clue progression",
+            f"- discovered clue refs: `{', '.join(str(item) for item in clue_progression.get('discovered_clue_refs', ()))}`",
+            f"- uncertain clue refs: `{', '.join(str(item) for item in clue_progression.get('uncertain_clue_refs', ()))}`",
+            f"- remaining core clue count: `{clue_progression.get('remaining_core_clue_count', '')}`",
+            "",
+            "## Source artifact excerpts",
+            "",
+            "### Preview Markdown",
+            preview_markdown,
+            "",
+            "### Summary Markdown",
+            summary_markdown,
+            "",
+        )
+    )
+
+
+def _missing_required_ack(args: argparse.Namespace) -> str | None:
+    for attr, flag in REQUIRED_ACK_FLAGS.items():
+        if not bool(getattr(args, attr)):
+            return flag
+    return None
+
+
+def _validate_paths(paths: Mapping[str, Path]) -> tuple[str, str] | None:
+    for field, path in paths.items():
+        normalized = str(path).replace("\\", "/").casefold()
+        if "data/coc_runner.db" in normalized:
+            return ("Production DB path is forbidden.", field)
+        if ".." in path.parts:
+            return ("Path traversal is forbidden.", field)
+        if field.startswith("output_"):
+            continue
+        if not path.exists() or not path.is_file():
+            return ("Input artifact file is missing.", field)
+    return None
+
+
+def _scan_forbidden_text(*texts: str) -> str | None:
+    normalized = _strip_allowed_boundary_text("\n".join(texts)).casefold()
+    for marker in FORBIDDEN_MARKERS:
+        if marker.casefold() in normalized:
+            return f"forbidden marker found: {marker}"
+    for phrase in MISLEADING_PHRASES:
+        if phrase.casefold() in normalized:
+            return f"misleading phrase found: {phrase}"
+    return None
+
+
+def _strip_allowed_boundary_text(text: str) -> str:
+    replacements = {
+        "No table-loop": "table-loop-not-run",
+        "table_loop_used": "table-loop-boundary-field",
+        "table-loop used": "table-loop-boundary-copy",
+        "No review enqueue": "review-not-enqueued",
+        "review_enqueued": "review-boundary-field",
+        "review enqueued": "review-boundary-copy",
+        "No canonical mutation": "canonical-not-mutated",
+        "canonical_state_mutated": "canonical-boundary-field",
+        "canonical state mutated": "canonical-boundary-copy",
+        "No DB write": "db-not-written",
+        "db_written": "db-boundary-field",
+        "DB written": "db-boundary-copy",
+        "No real provider": "real-provider-not-used",
+        "real_provider_touched": "real-provider-boundary-field",
+        "real provider touched": "real-provider-boundary-copy",
+        "raw_provider_body_persisted": "raw-provider-body-boundary-field",
+        "raw provider body persisted": "raw-provider-body-boundary-copy",
+        "No behavior memory update": "behavior-memory-not-updated",
+        "behavior_memory_updated": "behavior-memory-boundary-field",
+        "Not authoritative": "not-authoritative-boundary",
+        "not_authoritative": "not-authoritative-field",
+        "Requires human review for handoff": "human-review-required-for-handoff",
+        "requires_human_review_for_handoff": "human-review-boundary-field",
+        "KP-only truth fingerprint only": "kp-truth-fingerprint-only",
+        "player-private profiles": "player-private-profiles-boundary",
+    }
+    normalized = text
+    for source, replacement in replacements.items():
+        normalized = normalized.replace(source, replacement)
+        normalized = normalized.replace(source.casefold(), replacement.casefold())
+    return normalized
+
+
+def _actor_card(actor: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="actor-card">',
+            f"<h3>{_e(actor.get('display_name'))}</h3>",
+            f"<p>{_e(actor.get('role'))}</p>",
+            f"<p>{_e(actor.get('archetype'))} {_e(actor.get('occupation'))}</p>",
+            f"<code>{_e(actor.get('actor_id'))}</code>",
+            "</article>",
+        )
+    )
+
+
+def _timeline_row(event: Mapping[str, Any]) -> str:
+    cue_types = ", ".join(str(item) for item in event.get("rule_cue_types", ()))
+    return "\n".join(
+        (
+            "<li>",
+            f"<strong>Round {_e(event.get('round_index'))}</strong>",
+            f"<span>{_e(event.get('actor_id'))}</span>",
+            f"<span>{_e(event.get('event_kind'))}</span>",
+            f"<code>{_e(event.get('summary_fingerprint'))}</code>",
+            f"<em>{_e(cue_types)}</em>",
+            "</li>",
+        )
+    )
+
+
+def _card(title: str, body: str) -> str:
+    return f"<article><h3>{_e(title)}</h3><p>{_e(body)}</p></article>"
+
+
+def _badge(text: str) -> str:
+    return f'<span class="badge">{_e(text)}</span>'
+
+
+def _row(label: str, value: Any) -> str:
+    return f"<dt>{_e(label)}</dt><dd>{_e(value)}</dd>"
+
+
+def _e(value: Any) -> str:
+    return html.escape(str(value or ""), quote=True)
+
+
+def _write_json(stream: TextIO, payload: Mapping[str, Any]) -> None:
+    stream.write(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    stream.write("\n")
+
+
+def _write_error(stream: TextIO, code: str, message: str, field: str | None = None) -> None:
+    _write_json(
+        stream,
+        {"ok": False, "error": {"code": code, "message": message, "field": field}},
+    )
+
+
+def _css() -> str:
+    return """
+:root {
+  color: #1f1a16;
+  background: #f4ead6;
+  font-family: Georgia, Cambria, serif;
+}
+body {
+  margin: 0;
+  background:
+    radial-gradient(circle at 12% 14%, rgba(139, 61, 48, 0.26), transparent 25rem),
+    radial-gradient(circle at 82% 8%, rgba(34, 101, 96, 0.24), transparent 26rem),
+    linear-gradient(135deg, #fff8e8 0%, #dec99f 56%, #8f6646 100%);
+}
+.viewer {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 44px 24px 76px;
+}
+.hero, .panel {
+  background: rgba(255, 251, 240, 0.92);
+  border: 1px solid rgba(57, 38, 25, 0.17);
+  border-radius: 28px;
+  box-shadow: 0 22px 58px rgba(53, 38, 26, 0.16);
+}
+.hero {
+  padding: 40px;
+  margin-bottom: 22px;
+}
+.eyebrow {
+  color: #7b3f31;
+  font-size: 0.78rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+h1 {
+  font-size: clamp(2.4rem, 6vw, 5.8rem);
+  line-height: 0.92;
+  margin: 0 0 12px;
+}
+h2, h3 {
+  margin: 0 0 12px;
+}
+.panel {
+  padding: 24px;
+  margin: 18px 0;
+}
+.badge-row, .cards, .roster {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.badge {
+  border: 1px solid rgba(101, 61, 39, 0.3);
+  border-radius: 999px;
+  padding: 8px 12px;
+  background: rgba(255, 242, 218, 0.8);
+  color: #643928;
+  font-weight: 700;
+}
+.cards article, .actor-card {
+  flex: 1 1 190px;
+  border: 1px solid rgba(57, 38, 25, 0.14);
+  border-radius: 20px;
+  padding: 16px;
+  background: rgba(255, 247, 232, 0.94);
+}
+.timeline {
+  display: grid;
+  gap: 10px;
+  padding-left: 20px;
+}
+.timeline li {
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(242, 225, 197, 0.72);
+}
+.timeline span, .timeline code, .timeline em {
+  margin-left: 12px;
+}
+.summary-grid {
+  display: grid;
+  grid-template-columns: minmax(210px, 320px) 1fr;
+  gap: 8px 18px;
+}
+dt {
+  color: #70442e;
+  font-weight: 700;
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: rgba(38, 30, 24, 0.08);
+  border-radius: 18px;
+  padding: 16px;
+}
+""".strip()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

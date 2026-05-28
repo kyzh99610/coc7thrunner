@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import io
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from coc_runner.cli.ai_sandbox_generated_full_auto_replay_viewer import (
+    run_ai_sandbox_generated_full_auto_replay_viewer,
+)
+from coc_runner.cli.ai_sandbox_generated_provider_full_auto_preview import (
+    run_ai_sandbox_generated_provider_full_auto_preview,
+)
+
+
+PREVIEW_FLAGS = (
+    "--mock-provider",
+    "--sandbox-only-ack",
+    "--artifact-only-ack",
+    "--generated-scenario-ack",
+    "--generated-party-ack",
+    "--non-authoritative-ack",
+    "--no-db-write",
+    "--no-real-provider",
+    "--no-review-enqueue",
+    "--no-canonical-mutation",
+    "--no-table-loop",
+)
+
+VIEWER_FLAGS = (
+    "--sandbox-only-ack",
+    "--artifact-only-ack",
+    "--non-authoritative-ack",
+    "--no-db-write",
+    "--no-real-provider",
+    "--no-review-enqueue",
+    "--no-canonical-mutation",
+    "--no-table-loop",
+)
+
+
+def test_renderer_creates_html_and_markdown(tmp_path: Path) -> None:
+    result = _render_viewer(tmp_path)
+
+    assert result.code == 0
+    assert result.html_path.exists()
+    assert result.markdown_path.exists()
+    assert result.html.startswith("<!doctype html>")
+
+
+@pytest.mark.parametrize(
+    "required_text",
+    (
+        "Generated Full-Auto Replay Viewer",
+        "Cyber-cricket observer view",
+        "AI KP + AI PL roster",
+        "Round-by-round timeline",
+        "Observer summary",
+        "CoC rule cue summary",
+        "Clue progression",
+        "Stop reason",
+        "Run fingerprint",
+        "Sandbox only",
+        "Artifact-only",
+        "Not authoritative",
+        "No DB write",
+        "No real provider",
+        "No review enqueue",
+        "No canonical mutation",
+        "No table-loop",
+        "Requires human review for handoff",
+    ),
+)
+def test_html_contains_required_text(tmp_path: Path, required_text: str) -> None:
+    assert required_text in _render_viewer(tmp_path).html
+
+
+@pytest.mark.parametrize(
+    "required_text",
+    (
+        "Round-by-round timeline",
+        "CoC rule cue summary",
+        "Clue progression",
+    ),
+)
+def test_markdown_contains_observer_sections(
+    tmp_path: Path,
+    required_text: str,
+) -> None:
+    assert required_text in _render_viewer(tmp_path).markdown
+
+
+def test_html_escapes_dynamic_text(tmp_path: Path) -> None:
+    artifacts = _generate_preview(tmp_path)
+    payload = json.loads(artifacts.json_path.read_text(encoding="utf-8"))
+    payload["party_roster"][0]["display_name"] = "<script>alert(1)</script>"
+    artifacts.json_path.write_text(json.dumps(payload), encoding="utf-8")
+    result = _render_viewer(tmp_path, artifacts=artifacts)
+
+    assert result.code == 0
+    assert "<script>alert(1)</script>" not in result.html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in result.html
+
+
+def test_html_has_no_external_js_or_remote_images(tmp_path: Path) -> None:
+    html = _render_viewer(tmp_path).html.casefold()
+
+    assert "<script" not in html
+    assert 'src="http' not in html
+    assert "<img" not in html
+
+
+def test_public_viewer_does_not_expose_raw_private_truth(tmp_path: Path) -> None:
+    text = _render_viewer(tmp_path).combined_text
+
+    assert "KP-only truth raw" not in text
+    assert "player-private raw" not in text
+    assert "raw_kp_truth" not in text
+    assert "private_background_fingerprint" not in text
+
+
+@pytest.mark.parametrize("flag", VIEWER_FLAGS)
+def test_rejects_missing_required_ack(tmp_path: Path, flag: str) -> None:
+    result = _render_viewer(tmp_path, omit=(flag,))
+
+    assert result.code == 2
+    assert flag in result.stderr
+
+
+def test_rejects_output_traversal(tmp_path: Path) -> None:
+    result = _render_viewer(tmp_path, output_html=Path("..") / "unsafe.html")
+
+    assert result.code == 2
+    assert "traversal" in result.stderr
+
+
+def test_rejects_data_coc_runner_db_output(tmp_path: Path) -> None:
+    result = _render_viewer(
+        tmp_path,
+        output_html=tmp_path / "data" / "coc_runner.db",
+    )
+
+    assert result.code == 2
+    assert "Production DB path" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "marker",
+    (
+        "raw_context",
+        "raw_provider_envelope",
+        "raw_model_output",
+        "enqueue_review",
+        "table_loop",
+        "canonical_progression",
+    ),
+)
+def test_rejects_forbidden_marker_in_input(tmp_path: Path, marker: str) -> None:
+    artifacts = _generate_preview(tmp_path)
+    payload = json.loads(artifacts.json_path.read_text(encoding="utf-8"))
+    payload["warnings"] = [marker]
+    artifacts.json_path.write_text(json.dumps(payload), encoding="utf-8")
+    result = _render_viewer(tmp_path, artifacts=artifacts)
+
+    assert result.code == 2
+    assert marker in result.stderr
+
+
+def test_source_has_no_process_manager_or_authoritative_imports() -> None:
+    source = Path(
+        "src/coc_runner/cli/ai_sandbox_generated_full_auto_replay_viewer.py"
+    ).read_text(encoding="utf-8")
+    assert "subprocess" not in source
+    assert "Popen" not in source
+    assert ".run(" not in source
+
+    import_lines = "\n".join(
+        line for line in source.splitlines() if line.startswith(("import ", "from "))
+    )
+    import_tokens = set(re.split(r"[^a-z0-9_]+", import_lines.casefold()))
+    for forbidden in (
+        "provider_runtime",
+        "shim",
+        "model_process",
+        "api",
+        "table_loop",
+        "db",
+        "database",
+        "review_service",
+        "approve",
+        "fastapi",
+        "sqlite",
+        "sqlalchemy",
+        "llama",
+        "ollama",
+    ):
+        assert forbidden not in import_tokens
+
+
+class PreviewArtifacts:
+    def __init__(self, *, json_path: Path, preview_path: Path, summary_path: Path) -> None:
+        self.json_path = json_path
+        self.preview_path = preview_path
+        self.summary_path = summary_path
+
+
+class ViewerResult:
+    def __init__(
+        self,
+        *,
+        code: int,
+        stdout: str,
+        stderr: str,
+        html_path: Path,
+        markdown_path: Path,
+    ) -> None:
+        self.code = code
+        self.stdout = stdout
+        self.stderr = stderr
+        self.html_path = html_path
+        self.markdown_path = markdown_path
+        self.html = html_path.read_text(encoding="utf-8") if html_path.exists() else ""
+        self.markdown = (
+            markdown_path.read_text(encoding="utf-8") if markdown_path.exists() else ""
+        )
+        self.combined_text = f"{self.html}\n{self.markdown}"
+
+
+def _generate_preview(tmp_path: Path) -> PreviewArtifacts:
+    output_dir = tmp_path / "phase27g-source"
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    code = run_ai_sandbox_generated_provider_full_auto_preview(
+        [
+            "--sample",
+            "generated-fog-hotel-full-auto",
+            "--players",
+            "3",
+            "--max-rounds",
+            "2",
+            "--output-dir",
+            str(output_dir),
+            *PREVIEW_FLAGS,
+        ],
+        stdout=stdout,
+        stderr=stderr,
+    )
+    assert code == 0, stderr.getvalue()
+    payload = json.loads(stdout.getvalue())
+    return PreviewArtifacts(
+        json_path=Path(payload["json_path"]),
+        preview_path=Path(payload["preview_path"]),
+        summary_path=Path(payload["summary_path"]),
+    )
+
+
+def _render_viewer(
+    tmp_path: Path,
+    *,
+    artifacts: PreviewArtifacts | None = None,
+    omit: tuple[str, ...] = (),
+    output_html: Path | None = None,
+) -> ViewerResult:
+    source = artifacts or _generate_preview(tmp_path)
+    html_path = output_html or tmp_path / "phase27g" / "generated-full-auto-replay-viewer.html"
+    markdown_path = tmp_path / "phase27g" / "generated-full-auto-replay-viewer.md"
+    args = [
+        "--run-json",
+        str(source.json_path),
+        "--preview-md",
+        str(source.preview_path),
+        "--summary-md",
+        str(source.summary_path),
+        "--output-html",
+        str(html_path),
+        "--output-md",
+        str(markdown_path),
+        *VIEWER_FLAGS,
+    ]
+    filtered_args = [arg for arg in args if arg not in set(omit)]
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    code = run_ai_sandbox_generated_full_auto_replay_viewer(
+        filtered_args,
+        stdout=stdout,
+        stderr=stderr,
+    )
+    return ViewerResult(
+        code=code,
+        stdout=stdout.getvalue(),
+        stderr=stderr.getvalue(),
+        html_path=html_path,
+        markdown_path=markdown_path,
+    )
