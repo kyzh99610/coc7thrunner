@@ -135,6 +135,12 @@ def test_m0_demo_card_contains_mock_provider_cyber_cricket_preview() -> None:
         "Cyber-cricket variant gallery",
         "Scenario premise comparison",
         "Replay viewer links",
+        "Real-provider manual smoke templates",
+        "OpenAI-compatible",
+        "Ollama generate",
+        "llama.cpp completion",
+        "Requires operator-verified endpoint",
+        "Raw provider body never persisted",
     ),
 )
 def test_m0_demo_card_contains_capabilities(capability: str) -> None:
@@ -165,6 +171,11 @@ def test_m0_demo_card_contains_path_labels(path_label: str) -> None:
         r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py",
         r"scripts\build_generated_full_auto_variant_gallery.py",
         r"scripts\visual_smoke_generated_full_auto_variant_gallery.py",
+        r"scripts\run_generated_provider_full_auto_real_provider_manual_smoke.py",
+        r"http://127.0.0.1:<PORT>/<ENDPOINT>",
+        r"Copy OpenAI-compatible manual smoke command",
+        r"Copy Ollama generate manual smoke command",
+        r"Copy llama.cpp completion manual smoke command",
     ),
 )
 def test_m0_demo_card_contains_command_labels(command_label: str) -> None:
@@ -182,6 +193,9 @@ def test_m0_demo_card_contains_command_labels(command_label: str) -> None:
         "Copy variant gallery visual smoke command",
         "Open variant gallery path",
         "Copy real-provider manual smoke template",
+        "Copy OpenAI-compatible manual smoke command",
+        "Copy Ollama generate manual smoke command",
+        "Copy llama.cpp completion manual smoke command",
     ),
 )
 def test_m0_demo_card_contains_command_copy_actions(label: str) -> None:

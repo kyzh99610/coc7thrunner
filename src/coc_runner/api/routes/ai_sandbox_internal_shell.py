@@ -272,6 +272,8 @@ def _render_command_copy_actions(values: tuple[object, ...]) -> str:
             "Requires operator action",
             "No process manager",
             "No auto-start model",
+            "No retry",
+            "Raw provider body never persisted",
             "No DB write",
             "No review enqueue",
             "No canonical mutation",

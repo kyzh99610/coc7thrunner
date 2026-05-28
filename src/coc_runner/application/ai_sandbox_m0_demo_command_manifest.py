@@ -227,6 +227,45 @@ def build_generated_full_auto_m0_demo_command_manifest(
             "Template only; requires explicit localhost endpoint and acknowledgements.",
             {"command_kind": "real_provider_manual_smoke_template"},
         ),
+        _entry(
+            "copy_openai_compatible_manual_smoke_template",
+            "Copy OpenAI-compatible manual smoke command",
+            _provider_preset_manual_smoke_command(
+                real_provider_base_url,
+                provider_preset="openai-compatible-chat",
+            ),
+            "OpenAI-compatible endpoint template; copy-only and requires operator verification.",
+            {
+                "command_kind": "provider_preset_manual_smoke_template",
+                "provider_preset": "openai-compatible-chat",
+            },
+        ),
+        _entry(
+            "copy_ollama_generate_manual_smoke_template",
+            "Copy Ollama generate manual smoke command",
+            _provider_preset_manual_smoke_command(
+                real_provider_base_url,
+                provider_preset="ollama-generate",
+            ),
+            "Ollama /api/generate style endpoint template; copy-only and requires operator verification.",
+            {
+                "command_kind": "provider_preset_manual_smoke_template",
+                "provider_preset": "ollama-generate",
+            },
+        ),
+        _entry(
+            "copy_llama_cpp_completion_manual_smoke_template",
+            "Copy llama.cpp completion manual smoke command",
+            _provider_preset_manual_smoke_command(
+                real_provider_base_url,
+                provider_preset="llama-cpp-completion",
+            ),
+            "llama.cpp /completion style endpoint template; copy-only and requires operator verification.",
+            {
+                "command_kind": "provider_preset_manual_smoke_template",
+                "provider_preset": "llama-cpp-completion",
+            },
+        ),
     )
     manifest = AiSandboxM0DemoCommandManifest(
         manifest_id=MANIFEST_ID,
@@ -340,13 +379,27 @@ def _variant_gallery_visual_smoke_command(output_dir_label: str) -> str:
 
 
 def _real_provider_manual_smoke_command(real_provider_base_url: str) -> str:
+    return _provider_preset_manual_smoke_command(
+        real_provider_base_url,
+        provider_preset="openai-compatible-chat",
+        output_phase="phase25g",
+    )
+
+
+def _provider_preset_manual_smoke_command(
+    real_provider_base_url: str,
+    *,
+    provider_preset: str,
+    output_phase: str = "phase29d",
+) -> str:
     return "\n".join(
         (
             r".\.venv\Scripts\python.exe scripts\run_generated_provider_full_auto_real_provider_manual_smoke.py `",
             f"  --base-url {real_provider_base_url} `",
+            f"  --provider-preset {provider_preset} `",
             "  --players 2 `",
             "  --max-rounds 1 `",
-            r"  --output-dir build-artifacts\local-model-baseline\phase25g `",
+            rf"  --output-dir build-artifacts\local-model-baseline\{output_phase} `",
             "  --localhost-provider-ack `",
             "  --shim-model-already-running-ack `",
             "  --operator-verified-endpoint-ack `",
@@ -526,6 +579,9 @@ _EXPECTED_COMMAND_IDS = (
     "run_variant_gallery_visual_smoke",
     "open_variant_gallery_path",
     "run_real_provider_manual_smoke_template",
+    "copy_openai_compatible_manual_smoke_template",
+    "copy_ollama_generate_manual_smoke_template",
+    "copy_llama_cpp_completion_manual_smoke_template",
 )
 
 _FORBIDDEN_MARKERS = (

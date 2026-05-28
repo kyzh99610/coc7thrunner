@@ -24,8 +24,8 @@ def test_command_manifest_builds() -> None:
     assert POLICY.validate_manifest(manifest).is_valid
 
 
-def test_manifest_has_eight_command_entries() -> None:
-    assert len(_manifest().entries) == 8
+def test_manifest_has_eleven_command_entries() -> None:
+    assert len(_manifest().entries) == 11
 
 
 @pytest.mark.parametrize(
@@ -39,6 +39,9 @@ def test_manifest_has_eight_command_entries() -> None:
         "run_variant_gallery_visual_smoke",
         "open_variant_gallery_path",
         "run_real_provider_manual_smoke_template",
+        "copy_openai_compatible_manual_smoke_template",
+        "copy_ollama_generate_manual_smoke_template",
+        "copy_llama_cpp_completion_manual_smoke_template",
     ),
 )
 def test_required_command_entry_exists(command_id: str) -> None:
@@ -163,6 +166,85 @@ def test_real_provider_template_contains_localhost_placeholder() -> None:
     entry = _entries_by_id()["run_real_provider_manual_smoke_template"]
 
     assert "http://127.0.0.1:<PORT>/<ENDPOINT>" in entry.command_text
+
+
+@pytest.mark.parametrize(
+    ("command_id", "preset"),
+    (
+        ("copy_openai_compatible_manual_smoke_template", "openai-compatible-chat"),
+        ("copy_ollama_generate_manual_smoke_template", "ollama-generate"),
+        ("copy_llama_cpp_completion_manual_smoke_template", "llama-cpp-completion"),
+    ),
+)
+def test_manual_smoke_templates_reference_provider_preset(
+    command_id: str,
+    preset: str,
+) -> None:
+    entry = _entries_by_id()[command_id]
+
+    assert f"--provider-preset {preset}" in entry.command_text
+
+
+@pytest.mark.parametrize(
+    "command_id",
+    (
+        "copy_openai_compatible_manual_smoke_template",
+        "copy_ollama_generate_manual_smoke_template",
+        "copy_llama_cpp_completion_manual_smoke_template",
+    ),
+)
+def test_manual_smoke_templates_reference_helper_and_localhost_placeholder(
+    command_id: str,
+) -> None:
+    entry = _entries_by_id()[command_id]
+
+    assert "run_generated_provider_full_auto_real_provider_manual_smoke.py" in entry.command_text
+    assert "http://127.0.0.1:<PORT>/<ENDPOINT>" in entry.command_text
+    assert "--players 2" in entry.command_text
+    assert "--max-rounds 1" in entry.command_text
+
+
+@pytest.mark.parametrize(
+    "flag",
+    (
+        "--localhost-provider-ack",
+        "--shim-model-already-running-ack",
+        "--operator-verified-endpoint-ack",
+        "--raw-body-never-persisted-ack",
+        "--no-process-manager",
+        "--no-retry",
+        "--no-db-write",
+        "--no-review-enqueue",
+        "--no-canonical-mutation",
+        "--no-table-loop",
+    ),
+)
+def test_manual_smoke_templates_contain_required_ack_flags(flag: str) -> None:
+    for command_id in (
+        "copy_openai_compatible_manual_smoke_template",
+        "copy_ollama_generate_manual_smoke_template",
+        "copy_llama_cpp_completion_manual_smoke_template",
+    ):
+        assert flag in _entries_by_id()[command_id].command_text
+
+
+def test_manual_smoke_templates_are_copy_only_and_disabled() -> None:
+    for command_id in (
+        "copy_openai_compatible_manual_smoke_template",
+        "copy_ollama_generate_manual_smoke_template",
+        "copy_llama_cpp_completion_manual_smoke_template",
+    ):
+        entry = _entries_by_id()[command_id]
+
+        assert entry.copy_only is True
+        assert entry.exec_bound is False
+        assert entry.mutation_callback_bound is False
+        assert entry.requires_operator_action is True
+        assert entry.db_written is False
+        assert entry.review_enqueued is False
+        assert entry.canonical_state_mutated is False
+        assert entry.table_loop_used is False
+        assert entry.behavior_memory_updated is False
 
 
 def test_command_manifest_rejects_non_localhost_real_provider_url() -> None:
