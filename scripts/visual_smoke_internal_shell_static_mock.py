@@ -69,7 +69,9 @@ REQUIRED_TEXT_CHECKS: dict[str, tuple[str, ...]] = {
     "M0 demo manifest path": (
         r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-manifest.json",
     ),
-    "M0 demo rebuild command": (r"scripts\build_generated_full_auto_m0_demo_bundle.py",),
+    "M0 demo launcher command": (
+        r"coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher",
+    ),
     "M0 demo visual smoke command": (
         r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py",
     ),
@@ -82,7 +84,7 @@ REQUIRED_TEXT_CHECKS: dict[str, tuple[str, ...]] = {
     "Enqueue review": ("Enqueue review",),
     "Apply canonical mutation": ("Apply canonical mutation",),
     "Command-copy actions": ("Command-copy actions",),
-    "Copy rebuild command": ("Copy rebuild command",),
+    "Copy M0 launcher command": ("Copy M0 launcher command",),
     "Copy visual smoke command": ("Copy visual smoke command",),
     "Open generated index path": ("Open generated index path",),
     "Copy real-provider manual smoke template": (

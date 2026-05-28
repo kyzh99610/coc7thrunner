@@ -294,7 +294,7 @@ def _render_m0_demo_card() -> str:
             "</ul>",
             "<h3>Commands</h3>",
             "<ul>",
-            _li(r"scripts\build_generated_full_auto_m0_demo_bundle.py"),
+            _li(r"coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher"),
             _li(r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py"),
             "</ul>",
             "<h3>Command-copy actions</h3>",

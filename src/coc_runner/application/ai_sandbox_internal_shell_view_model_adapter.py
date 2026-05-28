@@ -590,7 +590,7 @@ def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
                 r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-manifest.json",
             ),
             command_labels=(
-                r"scripts\build_generated_full_auto_m0_demo_bundle.py",
+                r"coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher",
                 r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py",
             ),
             command_copy_actions=command_manifest.entries,

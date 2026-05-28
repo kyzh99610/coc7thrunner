@@ -31,7 +31,7 @@ def test_manifest_has_four_command_entries() -> None:
 @pytest.mark.parametrize(
     "command_id",
     (
-        "rebuild_m0_demo_bundle",
+        "launch_m0_demo_bundle",
         "run_m0_demo_visual_smoke",
         "open_m0_demo_index",
         "run_real_provider_manual_smoke_template",
@@ -61,10 +61,29 @@ def test_every_entry_has_required_boundary_flag(field: str, expected: object) ->
     assert all(getattr(entry, field) is expected for entry in _manifest().entries)
 
 
-def test_rebuild_command_references_bundle_builder() -> None:
-    entry = _entries_by_id()["rebuild_m0_demo_bundle"]
+def test_launch_command_references_m0_launcher_module() -> None:
+    entry = _entries_by_id()["launch_m0_demo_bundle"]
 
-    assert "build_generated_full_auto_m0_demo_bundle.py" in entry.command_text
+    assert "coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher" in entry.command_text
+
+
+@pytest.mark.parametrize(
+    "flag",
+    (
+        "--mock-provider",
+        "--generated-scenario-ack",
+        "--generated-party-ack",
+        "--no-real-provider",
+        "--no-db-write",
+        "--no-review-enqueue",
+        "--no-canonical-mutation",
+        "--no-table-loop",
+    ),
+)
+def test_launch_command_contains_required_boundary_flags(flag: str) -> None:
+    entry = _entries_by_id()["launch_m0_demo_bundle"]
+
+    assert flag in entry.command_text
 
 
 def test_visual_smoke_command_references_bundle_smoke_helper() -> None:

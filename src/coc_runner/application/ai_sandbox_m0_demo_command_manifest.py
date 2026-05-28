@@ -170,11 +170,11 @@ def build_generated_full_auto_m0_demo_command_manifest(
 ) -> AiSandboxM0DemoCommandManifest:
     entries = (
         _entry(
-            "rebuild_m0_demo_bundle",
-            "Copy rebuild command",
-            _rebuild_command(output_dir_label),
-            "Rebuilds the mock-provider M0 demo bundle when pasted by the operator.",
-            {"command_kind": "bundle_rebuild"},
+            "launch_m0_demo_bundle",
+            "Copy M0 launcher command",
+            _launcher_command(output_dir_label),
+            "Runs the dev-only mock-provider M0 launcher when pasted by the operator.",
+            {"command_kind": "m0_launcher"},
         ),
         _entry(
             "run_m0_demo_visual_smoke",
@@ -231,10 +231,10 @@ def _entry(
     )
 
 
-def _rebuild_command(output_dir_label: str) -> str:
+def _launcher_command(output_dir_label: str) -> str:
     return "\n".join(
         (
-            r".\.venv\Scripts\python.exe scripts\build_generated_full_auto_m0_demo_bundle.py `",
+            r".\.venv\Scripts\python.exe -m coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher `",
             rf"  --output-dir {output_dir_label} `",
             "  --players 3 `",
             "  --max-rounds 3 `",
@@ -448,7 +448,7 @@ def _violation(
 
 
 _EXPECTED_COMMAND_IDS = (
-    "rebuild_m0_demo_bundle",
+    "launch_m0_demo_bundle",
     "run_m0_demo_visual_smoke",
     "open_m0_demo_index",
     "run_real_provider_manual_smoke_template",

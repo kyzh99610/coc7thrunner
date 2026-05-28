@@ -144,7 +144,7 @@ def test_m0_demo_card_contains_path_labels(path_label: str) -> None:
 @pytest.mark.parametrize(
     "command_label",
     (
-        r"scripts\build_generated_full_auto_m0_demo_bundle.py",
+        r"coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher",
         r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py",
     ),
 )
@@ -155,7 +155,7 @@ def test_m0_demo_card_contains_command_labels(command_label: str) -> None:
 @pytest.mark.parametrize(
     "label",
     (
-        "Copy rebuild command",
+        "Copy M0 launcher command",
         "Copy visual smoke command",
         "Open generated index path",
         "Copy real-provider manual smoke template",
