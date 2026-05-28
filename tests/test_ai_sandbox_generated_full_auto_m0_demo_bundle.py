@@ -84,6 +84,7 @@ def test_index_markdown_exists(tmp_path: Path) -> None:
     (
         ("generated_scenario", True),
         ("generated_party", True),
+        ("run_completed", True),
         ("mock_provider", True),
         ("real_provider_touched", False),
         ("raw_provider_body_persisted", False),

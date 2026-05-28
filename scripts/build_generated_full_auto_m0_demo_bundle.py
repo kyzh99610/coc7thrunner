@@ -532,6 +532,7 @@ def build_manifest(
         "max_rounds": run_payload.get("max_rounds"),
         "generated_scenario": run_payload.get("scenario_generated") is True,
         "generated_party": run_payload.get("party_generated") is True,
+        "run_completed": run_payload.get("run_completed") is True,
         "mock_provider": run_payload.get("mock_provider") is True,
         "real_provider_touched": False,
         "raw_provider_body_persisted": False,
