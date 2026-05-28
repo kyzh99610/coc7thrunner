@@ -104,10 +104,39 @@ class AiSandboxM0DemoCommandEntry:
 
 
 @dataclass(frozen=True)
+class AiSandboxM0DemoRealProviderReadiness:
+    readiness_status: str
+    missing_requirements: tuple[str, ...]
+    available_provider_presets: tuple[str, ...]
+    suggested_players: int
+    suggested_max_rounds: int
+    no_go: tuple[str, ...]
+    ready_to_run: bool = False
+    provider_called: bool = False
+    exec_bound: bool = False
+    mutation_callback_bound: bool = False
+
+    def to_payload(self) -> JsonObject:
+        return {
+            "readiness_status": self.readiness_status,
+            "missing_requirements": list(self.missing_requirements),
+            "available_provider_presets": list(self.available_provider_presets),
+            "suggested_players": self.suggested_players,
+            "suggested_max_rounds": self.suggested_max_rounds,
+            "no_go": list(self.no_go),
+            "ready_to_run": self.ready_to_run,
+            "provider_called": self.provider_called,
+            "exec_bound": self.exec_bound,
+            "mutation_callback_bound": self.mutation_callback_bound,
+        }
+
+
+@dataclass(frozen=True)
 class AiSandboxM0DemoCommandManifest:
     manifest_id: str
     entries: tuple[AiSandboxM0DemoCommandEntry, ...]
     manifest_fingerprint: str
+    real_provider_readiness: AiSandboxM0DemoRealProviderReadiness
     metadata: Mapping[str, str] | None = None
 
     def to_payload(self) -> JsonObject:
@@ -115,6 +144,7 @@ class AiSandboxM0DemoCommandManifest:
             "manifest_id": self.manifest_id,
             "entries": [entry.to_payload() for entry in self.entries],
             "manifest_fingerprint": self.manifest_fingerprint,
+            "real_provider_readiness": self.real_provider_readiness.to_payload(),
             "metadata": dict(self.metadata or {}),
         }
 
@@ -271,6 +301,7 @@ def build_generated_full_auto_m0_demo_command_manifest(
         manifest_id=MANIFEST_ID,
         entries=entries,
         manifest_fingerprint="",
+        real_provider_readiness=build_real_provider_manual_smoke_readiness(),
         metadata={
             "surface": "generated_full_auto_m0_demo_command_copy",
             "copy_only": "true",
@@ -282,6 +313,38 @@ def build_generated_full_auto_m0_demo_command_manifest(
         first = validation.violations[0]
         raise ValueError(f"{first.code.value}: {first.message}")
     return replace(manifest, manifest_fingerprint=_fingerprint(manifest))
+
+
+def build_real_provider_manual_smoke_readiness() -> AiSandboxM0DemoRealProviderReadiness:
+    return AiSandboxM0DemoRealProviderReadiness(
+        readiness_status="not_ready_missing_endpoint",
+        missing_requirements=(
+            "operator-provided localhost endpoint",
+            "provider preset selected",
+            "shim/model already running",
+            "operator-verified endpoint",
+            "raw provider body never persisted",
+            "no process manager",
+            "no retry",
+            "no DB write",
+            "no review enqueue",
+            "no canonical mutation",
+            "no table-loop",
+        ),
+        available_provider_presets=(
+            "openai-compatible-chat",
+            "ollama-generate",
+            "llama-cpp-completion",
+        ),
+        suggested_players=2,
+        suggested_max_rounds=1,
+        no_go=(
+            "Do not guess endpoint",
+            "Do not auto-start model",
+            "Do not use non-localhost provider",
+            "Do not persist raw provider body",
+        ),
+    )
 
 
 def _entry(

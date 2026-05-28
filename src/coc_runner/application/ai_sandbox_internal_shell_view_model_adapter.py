@@ -18,6 +18,7 @@ from coc_runner.application.ai_sandbox_m0_demo_command_manifest import (
     AiSandboxM0DemoCommandManifestPolicy,
     MANIFEST_ID,
     build_generated_full_auto_m0_demo_command_manifest,
+    build_real_provider_manual_smoke_readiness,
 )
 
 
@@ -130,6 +131,7 @@ class AiSandboxInternalShellM0DemoCardProps:
     path_labels: tuple[str, ...]
     command_labels: tuple[str, ...]
     command_copy_actions: tuple[AiSandboxM0DemoCommandEntry, ...]
+    real_provider_readiness: Mapping[str, Any]
     disabled_actions: tuple[AiSandboxInternalShellActionProps, ...]
     boundary_copy: tuple[str, ...]
     metadata: Mapping[str, str] | None = None
@@ -147,6 +149,7 @@ class AiSandboxInternalShellM0DemoCardProps:
             "command_copy_actions": [
                 action.to_payload() for action in self.command_copy_actions
             ],
+            "real_provider_readiness": dict(self.real_provider_readiness),
             "disabled_actions": [
                 action.to_payload() for action in self.disabled_actions
             ],
@@ -528,6 +531,7 @@ def _section_props(item_count: int) -> tuple[AiSandboxInternalShellSectionProps,
 
 def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
     command_manifest = build_generated_full_auto_m0_demo_command_manifest()
+    readiness = command_manifest.real_provider_readiness
     disabled_actions = (
         AiSandboxInternalShellActionProps(
             action_id="m0-open-local-file",
@@ -596,11 +600,18 @@ def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
                 "Scenario premise comparison",
                 "Replay viewer links",
                 "Real-provider manual smoke templates",
+                "Real-provider readiness",
+                readiness.readiness_status,
                 "OpenAI-compatible",
                 "Ollama generate",
                 "llama.cpp completion",
                 "Requires operator-verified endpoint",
                 "Raw provider body never persisted",
+                *readiness.missing_requirements,
+                *readiness.available_provider_presets,
+                f"players={readiness.suggested_players}",
+                f"max_rounds={readiness.suggested_max_rounds}",
+                *readiness.no_go,
             ),
             path_labels=(
                 r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-index.html",
@@ -624,6 +635,7 @@ def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
                 r"Copy llama.cpp completion manual smoke command",
             ),
             command_copy_actions=command_manifest.entries,
+            real_provider_readiness=command_manifest.real_provider_readiness.to_payload(),
             disabled_actions=disabled_actions,
             boundary_copy=(
                 "No DB write",
@@ -718,6 +730,7 @@ def _validate_m0_demo_cards(
             manifest_id=MANIFEST_ID,
             entries=card.command_copy_actions,
             manifest_fingerprint="",
+            real_provider_readiness=build_real_provider_manual_smoke_readiness(),
         )
         validation = AiSandboxM0DemoCommandManifestPolicy().validate_manifest(manifest)
         for violation in validation.violations:
@@ -978,6 +991,10 @@ def _props_marker_fields(props: AiSandboxInternalShellLandingProps) -> tuple[tup
                 (f"m0_demo_cards.{card.card_id}.capabilities", " ".join(card.capabilities)),
                 (f"m0_demo_cards.{card.card_id}.path_labels", " ".join(card.path_labels)),
                 (f"m0_demo_cards.{card.card_id}.command_labels", " ".join(card.command_labels)),
+                (
+                    f"m0_demo_cards.{card.card_id}.real_provider_readiness",
+                    _metadata_text(card.real_provider_readiness),
+                ),
                 (
                     f"m0_demo_cards.{card.card_id}.command_copy_actions",
                     " ".join(

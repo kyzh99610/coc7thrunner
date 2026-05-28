@@ -136,11 +136,33 @@ def test_m0_demo_card_contains_mock_provider_cyber_cricket_preview() -> None:
         "Scenario premise comparison",
         "Replay viewer links",
         "Real-provider manual smoke templates",
+        "Real-provider readiness",
+        "not_ready_missing_endpoint",
         "OpenAI-compatible",
         "Ollama generate",
         "llama.cpp completion",
         "Requires operator-verified endpoint",
         "Raw provider body never persisted",
+        "operator-provided localhost endpoint",
+        "provider preset selected",
+        "shim/model already running",
+        "operator-verified endpoint",
+        "raw provider body never persisted",
+        "no process manager",
+        "no retry",
+        "no DB write",
+        "no review enqueue",
+        "no canonical mutation",
+        "no table-loop",
+        "openai-compatible-chat",
+        "ollama-generate",
+        "llama-cpp-completion",
+        "players=2",
+        "max_rounds=1",
+        "Do not guess endpoint",
+        "Do not auto-start model",
+        "Do not use non-localhost provider",
+        "Do not persist raw provider body",
     ),
 )
 def test_m0_demo_card_contains_capabilities(capability: str) -> None:
@@ -208,6 +230,24 @@ def test_m0_demo_card_command_copy_actions_are_copy_only() -> None:
         assert action.exec_bound is False
         assert action.mutation_callback_bound is False
         assert action.requires_operator_action is True
+
+
+def test_m0_demo_card_contains_real_provider_readiness_payload() -> None:
+    readiness = _m0_card().real_provider_readiness
+
+    assert readiness["readiness_status"] == "not_ready_missing_endpoint"
+    assert readiness["ready_to_run"] is False
+    assert readiness["provider_called"] is False
+    assert readiness["exec_bound"] is False
+    assert readiness["mutation_callback_bound"] is False
+    assert "operator-provided localhost endpoint" in readiness["missing_requirements"]
+    assert "openai-compatible-chat" in readiness["available_provider_presets"]
+    assert "ollama-generate" in readiness["available_provider_presets"]
+    assert "llama-cpp-completion" in readiness["available_provider_presets"]
+    assert readiness["suggested_players"] == 2
+    assert readiness["suggested_max_rounds"] == 1
+    assert "Do not guess endpoint" in readiness["no_go"]
+    assert "Do not auto-start model" in readiness["no_go"]
 
 
 @pytest.mark.parametrize(

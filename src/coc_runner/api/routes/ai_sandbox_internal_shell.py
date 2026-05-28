@@ -129,6 +129,8 @@ def _render_m0_demo_cards(props: AiSandboxInternalShellLandingProps) -> str:
           <ul>{_render_list(card.path_labels)}</ul>
           <h4>Command labels</h4>
           <ul>{_render_list(card.command_labels)}</ul>
+          <h4>Real-provider readiness</h4>
+          {_render_real_provider_readiness(card.real_provider_readiness)}
           <h4>Command-copy actions</h4>
           <ul>{_render_command_copy_actions(card.command_copy_actions)}</ul>
           <h4>Disabled actions</h4>
@@ -261,6 +263,28 @@ def _render_action_list(values: tuple[object, ...]) -> str:
         """
         for action in values
     )
+
+
+def _render_real_provider_readiness(readiness: object) -> str:
+    if not isinstance(readiness, dict):
+        return "<ul></ul>"
+    missing = tuple(str(item) for item in readiness.get("missing_requirements", ()))
+    presets = tuple(str(item) for item in readiness.get("available_provider_presets", ()))
+    no_go = tuple(str(item) for item in readiness.get("no_go", ()))
+    values = (
+        f"status: {readiness.get('readiness_status', '')}",
+        f"ready_to_run={str(readiness.get('ready_to_run', False)).lower()}",
+        f"provider_called={str(readiness.get('provider_called', False)).lower()}",
+        f"exec_bound={str(readiness.get('exec_bound', False)).lower()}",
+        "mutation_callback_bound="
+        f"{str(readiness.get('mutation_callback_bound', False)).lower()}",
+        *missing,
+        *presets,
+        f"players={readiness.get('suggested_players', '')}",
+        f"max_rounds={readiness.get('suggested_max_rounds', '')}",
+        *no_go,
+    )
+    return f"<ul>{_render_list(values)}</ul>"
 
 
 def _render_command_copy_actions(values: tuple[object, ...]) -> str:

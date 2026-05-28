@@ -298,6 +298,8 @@ def _render_m0_demo_card() -> str:
             _li("Scenario premise comparison"),
             _li("Replay viewer links"),
             _li("Real-provider manual smoke templates"),
+            _li("Real-provider readiness"),
+            _li(command_manifest.real_provider_readiness.readiness_status),
             _li("OpenAI-compatible"),
             _li("Ollama generate"),
             _li("llama.cpp completion"),
@@ -333,6 +335,8 @@ def _render_m0_demo_card() -> str:
             _li("Copy Ollama generate manual smoke command"),
             _li("Copy llama.cpp completion manual smoke command"),
             "</ul>",
+            "<h3>Real-provider readiness</h3>",
+            _render_real_provider_readiness(command_manifest.real_provider_readiness.to_payload()),
             "<h3>Command-copy actions</h3>",
             "<ul>",
             *(_command_copy_li(entry) for entry in command_manifest.entries),
@@ -354,6 +358,31 @@ def _render_m0_demo_card() -> str:
             _li("Requires human review for handoff"),
             "</ul>",
             "</section>",
+        )
+    )
+
+
+def _render_real_provider_readiness(readiness: Mapping[str, Any]) -> str:
+    missing = tuple(str(item) for item in readiness.get("missing_requirements", ()))
+    presets = tuple(str(item) for item in readiness.get("available_provider_presets", ()))
+    no_go = tuple(str(item) for item in readiness.get("no_go", ()))
+    return "\n".join(
+        (
+            "<ul>",
+            _li(f"status: {readiness.get('readiness_status', '')}"),
+            _li(f"ready_to_run={str(readiness.get('ready_to_run', False)).lower()}"),
+            _li(f"provider_called={str(readiness.get('provider_called', False)).lower()}"),
+            _li(f"exec_bound={str(readiness.get('exec_bound', False)).lower()}"),
+            _li(
+                "mutation_callback_bound="
+                f"{str(readiness.get('mutation_callback_bound', False)).lower()}"
+            ),
+            *(_li(item) for item in missing),
+            *(_li(item) for item in presets),
+            _li(f"players={readiness.get('suggested_players', '')}"),
+            _li(f"max_rounds={readiness.get('suggested_max_rounds', '')}"),
+            *(_li(item) for item in no_go),
+            "</ul>",
         )
     )
 

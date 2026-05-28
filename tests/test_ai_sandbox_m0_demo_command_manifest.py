@@ -247,6 +247,68 @@ def test_manual_smoke_templates_are_copy_only_and_disabled() -> None:
         assert entry.behavior_memory_updated is False
 
 
+def test_command_manifest_exposes_real_provider_readiness_metadata() -> None:
+    readiness = _manifest().real_provider_readiness
+
+    assert readiness.readiness_status == "not_ready_missing_endpoint"
+    assert readiness.ready_to_run is False
+    assert readiness.provider_called is False
+    assert readiness.exec_bound is False
+    assert readiness.mutation_callback_bound is False
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    (
+        "operator-provided localhost endpoint",
+        "provider preset selected",
+        "shim/model already running",
+        "operator-verified endpoint",
+        "raw provider body never persisted",
+        "no process manager",
+        "no retry",
+        "no DB write",
+        "no review enqueue",
+        "no canonical mutation",
+        "no table-loop",
+    ),
+)
+def test_real_provider_readiness_includes_required_preflight(requirement: str) -> None:
+    assert requirement in _manifest().real_provider_readiness.missing_requirements
+
+
+@pytest.mark.parametrize(
+    "preset",
+    (
+        "openai-compatible-chat",
+        "ollama-generate",
+        "llama-cpp-completion",
+    ),
+)
+def test_real_provider_readiness_includes_available_presets(preset: str) -> None:
+    assert preset in _manifest().real_provider_readiness.available_provider_presets
+
+
+def test_real_provider_readiness_includes_first_run_limits() -> None:
+    readiness = _manifest().real_provider_readiness
+
+    assert readiness.suggested_players == 2
+    assert readiness.suggested_max_rounds == 1
+
+
+@pytest.mark.parametrize(
+    "no_go",
+    (
+        "Do not guess endpoint",
+        "Do not auto-start model",
+        "Do not use non-localhost provider",
+        "Do not persist raw provider body",
+    ),
+)
+def test_real_provider_readiness_includes_no_go(no_go: str) -> None:
+    assert no_go in _manifest().real_provider_readiness.no_go
+
+
 def test_command_manifest_rejects_non_localhost_real_provider_url() -> None:
     with pytest.raises(ValueError, match="non_localhost_url_rejected"):
         build_generated_full_auto_m0_demo_command_manifest(
