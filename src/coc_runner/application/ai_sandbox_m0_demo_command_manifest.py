@@ -14,6 +14,7 @@ JsonObject = dict[str, Any]
 MANIFEST_ID = "generated-full-auto-m0-demo-command-manifest"
 DEFAULT_OUTPUT_DIR_LABEL = r"build-artifacts\local-model-baseline\phase26a"
 DEFAULT_SMOKE_OUTPUT_DIR_LABEL = r"build-artifacts\local-model-baseline\phase26b"
+DEFAULT_VARIANT_GALLERY_OUTPUT_DIR_LABEL = r"build-artifacts\local-model-baseline\phase28b"
 DEFAULT_REAL_PROVIDER_BASE_URL = "http://127.0.0.1:<PORT>/<ENDPOINT>"
 
 
@@ -166,6 +167,7 @@ def build_generated_full_auto_m0_demo_command_manifest(
     *,
     output_dir_label: str = DEFAULT_OUTPUT_DIR_LABEL,
     smoke_output_dir_label: str = DEFAULT_SMOKE_OUTPUT_DIR_LABEL,
+    variant_gallery_output_dir_label: str = DEFAULT_VARIANT_GALLERY_OUTPUT_DIR_LABEL,
     real_provider_base_url: str = DEFAULT_REAL_PROVIDER_BASE_URL,
 ) -> AiSandboxM0DemoCommandManifest:
     entries = (
@@ -196,6 +198,27 @@ def build_generated_full_auto_m0_demo_command_manifest(
             rf"{output_dir_label}\generated-full-auto-replay-viewer.html",
             "Replay viewer path label only; opening is a future-gated operator action.",
             {"command_kind": "open_replay_viewer_path"},
+        ),
+        _entry(
+            "build_variant_gallery",
+            "Copy variant gallery build command",
+            _variant_gallery_build_command(variant_gallery_output_dir_label),
+            "Builds the dev-only seeded variant gallery when pasted by the operator.",
+            {"command_kind": "variant_gallery_build"},
+        ),
+        _entry(
+            "run_variant_gallery_visual_smoke",
+            "Copy variant gallery visual smoke command",
+            _variant_gallery_visual_smoke_command(variant_gallery_output_dir_label),
+            "Runs source visual smoke against explicit variant gallery files.",
+            {"command_kind": "variant_gallery_visual_smoke"},
+        ),
+        _entry(
+            "open_variant_gallery_path",
+            "Open variant gallery path",
+            rf"{variant_gallery_output_dir_label}\generated-full-auto-variant-gallery-index.html",
+            "Variant gallery index path label only; opening is a future-gated operator action.",
+            {"command_kind": "open_variant_gallery_path"},
         ),
         _entry(
             "run_real_provider_manual_smoke_template",
@@ -269,6 +292,46 @@ def _visual_smoke_command(output_dir_label: str, smoke_output_dir_label: str) ->
             rf"  --manifest-json {output_dir_label}\generated-full-auto-m0-demo-manifest.json `",
             rf"  --report-html {output_dir_label}\generated-provider-full-auto-report.html `",
             rf"  --output-dir {smoke_output_dir_label} `",
+            "  --width 1280 `",
+            "  --height 720 `",
+            "  --skip-screenshot",
+        )
+    )
+
+
+def _variant_gallery_build_command(output_dir_label: str) -> str:
+    return "\n".join(
+        (
+            r".\.venv\Scripts\python.exe scripts\build_generated_full_auto_variant_gallery.py `",
+            rf"  --output-dir {output_dir_label} `",
+            "  --variant fog-hotel:seed-fog-1 `",
+            "  --variant locked-museum:vault-5 `",
+            "  --variant midnight-train:rail-13 `",
+            "  --players 3 `",
+            "  --max-rounds 2 `",
+            "  --mock-provider `",
+            "  --sandbox-only-ack `",
+            "  --artifact-only-ack `",
+            "  --generated-scenario-ack `",
+            "  --generated-party-ack `",
+            "  --non-authoritative-ack `",
+            "  --no-db-write `",
+            "  --no-real-provider `",
+            "  --no-review-enqueue `",
+            "  --no-canonical-mutation `",
+            "  --no-table-loop `",
+            "  --skip-screenshot",
+        )
+    )
+
+
+def _variant_gallery_visual_smoke_command(output_dir_label: str) -> str:
+    return "\n".join(
+        (
+            r".\.venv\Scripts\python.exe scripts\visual_smoke_generated_full_auto_variant_gallery.py `",
+            rf"  --index-html {output_dir_label}\generated-full-auto-variant-gallery-index.html `",
+            rf"  --manifest-json {output_dir_label}\generated-full-auto-variant-gallery-manifest.json `",
+            rf"  --output-dir {output_dir_label} `",
             "  --width 1280 `",
             "  --height 720 `",
             "  --skip-screenshot",
@@ -459,6 +522,9 @@ _EXPECTED_COMMAND_IDS = (
     "run_m0_demo_visual_smoke",
     "open_m0_demo_index",
     "open_replay_viewer_path",
+    "build_variant_gallery",
+    "run_variant_gallery_visual_smoke",
+    "open_variant_gallery_path",
     "run_real_provider_manual_smoke_template",
 )
 

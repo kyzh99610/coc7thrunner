@@ -289,6 +289,14 @@ def _render_m0_demo_card() -> str:
             _li("Replay / Observer Viewer: yes"),
             _li("CoC rule cue summary: yes"),
             _li("Clue progression: yes"),
+            _li("Variant Gallery: yes"),
+            _li("Seeded variant gallery: yes"),
+            _li("fog-hotel"),
+            _li("locked-museum"),
+            _li("midnight-train"),
+            _li("Cyber-cricket variant gallery"),
+            _li("Scenario premise comparison"),
+            _li("Replay viewer links"),
             "</ul>",
             "<h3>Paths</h3>",
             "<ul>",
@@ -297,11 +305,22 @@ def _render_m0_demo_card() -> str:
             _li(r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer.html"),
             _li(r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer.md"),
             _li(r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer-smoke.json"),
+            _li(
+                r"Variant gallery index: build-artifacts\local-model-baseline\phase28b\generated-full-auto-variant-gallery-index.html"
+            ),
+            _li(
+                r"Variant gallery manifest: build-artifacts\local-model-baseline\phase28b\generated-full-auto-variant-gallery-manifest.json"
+            ),
+            _li(
+                r"Variant gallery visual smoke: build-artifacts\local-model-baseline\phase28b\generated-full-auto-variant-gallery-smoke.json"
+            ),
             "</ul>",
             "<h3>Commands</h3>",
             "<ul>",
             _li(r"coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher"),
             _li(r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py"),
+            _li(r"scripts\build_generated_full_auto_variant_gallery.py"),
+            _li(r"scripts\visual_smoke_generated_full_auto_variant_gallery.py"),
             "</ul>",
             "<h3>Command-copy actions</h3>",
             "<ul>",

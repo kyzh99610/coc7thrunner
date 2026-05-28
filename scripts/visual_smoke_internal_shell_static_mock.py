@@ -66,6 +66,14 @@ REQUIRED_TEXT_CHECKS: dict[str, tuple[str, ...]] = {
     "Replay / Observer Viewer": ("Replay / Observer Viewer",),
     "CoC rule cue summary": ("CoC rule cue summary",),
     "Clue progression": ("Clue progression",),
+    "Variant Gallery": ("Variant Gallery",),
+    "Seeded variant gallery": ("Seeded variant gallery",),
+    "fog-hotel": ("fog-hotel",),
+    "locked-museum": ("locked-museum",),
+    "midnight-train": ("midnight-train",),
+    "Cyber-cricket variant gallery": ("Cyber-cricket variant gallery",),
+    "Scenario premise comparison": ("Scenario premise comparison",),
+    "Replay viewer links": ("Replay viewer links",),
     "M0 demo index path": (
         r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-index.html",
     ),
@@ -81,11 +89,26 @@ REQUIRED_TEXT_CHECKS: dict[str, tuple[str, ...]] = {
     "M0 demo replay viewer smoke path": (
         r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer-smoke.json",
     ),
+    "Variant gallery index path": (
+        r"build-artifacts\local-model-baseline\phase28b\generated-full-auto-variant-gallery-index.html",
+    ),
+    "Variant gallery manifest path": (
+        r"build-artifacts\local-model-baseline\phase28b\generated-full-auto-variant-gallery-manifest.json",
+    ),
+    "Variant gallery smoke path": (
+        r"build-artifacts\local-model-baseline\phase28b\generated-full-auto-variant-gallery-smoke.json",
+    ),
     "M0 demo launcher command": (
         r"coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher",
     ),
     "M0 demo visual smoke command": (
         r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py",
+    ),
+    "Variant gallery build command": (
+        r"scripts\build_generated_full_auto_variant_gallery.py",
+    ),
+    "Variant gallery visual smoke command": (
+        r"scripts\visual_smoke_generated_full_auto_variant_gallery.py",
     ),
     "Mock provider only": ("Mock provider only",),
     "Artifact-only": ("Artifact-only",),
@@ -100,6 +123,11 @@ REQUIRED_TEXT_CHECKS: dict[str, tuple[str, ...]] = {
     "Copy visual smoke command": ("Copy visual smoke command",),
     "Open generated index path": ("Open generated index path",),
     "Open replay viewer path": ("Open replay viewer path",),
+    "Copy variant gallery build command": ("Copy variant gallery build command",),
+    "Copy variant gallery visual smoke command": (
+        "Copy variant gallery visual smoke command",
+    ),
+    "Open variant gallery path": ("Open variant gallery path",),
     "Copy real-provider manual smoke template": (
         "Copy real-provider manual smoke template",
     ),

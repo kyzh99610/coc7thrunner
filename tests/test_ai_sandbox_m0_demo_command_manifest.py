@@ -24,8 +24,8 @@ def test_command_manifest_builds() -> None:
     assert POLICY.validate_manifest(manifest).is_valid
 
 
-def test_manifest_has_five_command_entries() -> None:
-    assert len(_manifest().entries) == 5
+def test_manifest_has_eight_command_entries() -> None:
+    assert len(_manifest().entries) == 8
 
 
 @pytest.mark.parametrize(
@@ -35,6 +35,9 @@ def test_manifest_has_five_command_entries() -> None:
         "run_m0_demo_visual_smoke",
         "open_m0_demo_index",
         "open_replay_viewer_path",
+        "build_variant_gallery",
+        "run_variant_gallery_visual_smoke",
+        "open_variant_gallery_path",
         "run_real_provider_manual_smoke_template",
     ),
 )
@@ -112,6 +115,42 @@ def test_open_replay_viewer_command_is_copy_only_and_disabled() -> None:
     assert entry.exec_bound is False
     assert entry.mutation_callback_bound is False
     assert entry.requires_operator_action is True
+
+
+def test_gallery_build_command_references_gallery_builder() -> None:
+    entry = _entries_by_id()["build_variant_gallery"]
+
+    assert "build_generated_full_auto_variant_gallery.py" in entry.command_text
+
+
+def test_gallery_smoke_command_references_gallery_visual_smoke() -> None:
+    entry = _entries_by_id()["run_variant_gallery_visual_smoke"]
+
+    assert "visual_smoke_generated_full_auto_variant_gallery.py" in entry.command_text
+
+
+def test_gallery_path_command_references_gallery_index() -> None:
+    entry = _entries_by_id()["open_variant_gallery_path"]
+
+    assert "generated-full-auto-variant-gallery-index.html" in entry.command_text
+
+
+def test_gallery_commands_are_copy_only_and_disabled() -> None:
+    for command_id in (
+        "build_variant_gallery",
+        "run_variant_gallery_visual_smoke",
+        "open_variant_gallery_path",
+    ):
+        entry = _entries_by_id()[command_id]
+
+        assert entry.copy_only is True
+        assert entry.exec_bound is False
+        assert entry.mutation_callback_bound is False
+        assert entry.requires_operator_action is True
+        assert entry.db_written is False
+        assert entry.review_enqueued is False
+        assert entry.canonical_state_mutated is False
+        assert entry.table_loop_used is False
 
 
 def test_real_provider_template_references_manual_smoke_helper() -> None:

@@ -127,6 +127,14 @@ def test_m0_demo_card_contains_mock_provider_cyber_cricket_preview() -> None:
         "Replay / Observer Viewer: yes",
         "CoC rule cue summary: yes",
         "Clue progression: yes",
+        "Variant Gallery: yes",
+        "Seeded variant gallery: yes",
+        "fog-hotel",
+        "locked-museum",
+        "midnight-train",
+        "Cyber-cricket variant gallery",
+        "Scenario premise comparison",
+        "Replay viewer links",
     ),
 )
 def test_m0_demo_card_contains_capabilities(capability: str) -> None:
@@ -141,6 +149,9 @@ def test_m0_demo_card_contains_capabilities(capability: str) -> None:
         r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer.html",
         r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer.md",
         r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer-smoke.json",
+        r"Variant gallery index: build-artifacts\local-model-baseline\phase28b\generated-full-auto-variant-gallery-index.html",
+        r"Variant gallery manifest: build-artifacts\local-model-baseline\phase28b\generated-full-auto-variant-gallery-manifest.json",
+        r"Variant gallery visual smoke: build-artifacts\local-model-baseline\phase28b\generated-full-auto-variant-gallery-smoke.json",
     ),
 )
 def test_m0_demo_card_contains_path_labels(path_label: str) -> None:
@@ -152,6 +163,8 @@ def test_m0_demo_card_contains_path_labels(path_label: str) -> None:
     (
         r"coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher",
         r"scripts\visual_smoke_generated_full_auto_m0_demo_bundle.py",
+        r"scripts\build_generated_full_auto_variant_gallery.py",
+        r"scripts\visual_smoke_generated_full_auto_variant_gallery.py",
     ),
 )
 def test_m0_demo_card_contains_command_labels(command_label: str) -> None:
@@ -165,6 +178,9 @@ def test_m0_demo_card_contains_command_labels(command_label: str) -> None:
         "Copy visual smoke command",
         "Open generated index path",
         "Open replay viewer path",
+        "Copy variant gallery build command",
+        "Copy variant gallery visual smoke command",
+        "Open variant gallery path",
         "Copy real-provider manual smoke template",
     ),
 )
