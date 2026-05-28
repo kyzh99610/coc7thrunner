@@ -33,6 +33,10 @@ EXPECTED_ARTIFACTS = (
     "generated-provider-full-auto-report.html",
     "generated-provider-full-auto-report-1280x720.json",
     "generated-provider-full-auto-report-visual-smoke.md",
+    "generated-full-auto-replay-viewer.html",
+    "generated-full-auto-replay-viewer.md",
+    "generated-full-auto-replay-viewer-smoke.json",
+    "generated-full-auto-replay-viewer-smoke.md",
     "generated-full-auto-m0-demo-index.html",
     "generated-full-auto-m0-demo-index.md",
     "generated-full-auto-m0-demo-manifest.json",
@@ -88,6 +92,10 @@ def test_index_markdown_exists(tmp_path: Path) -> None:
         ("canonical_state_mutated", False),
         ("table_loop_used", False),
         ("behavior_memory_updated", False),
+        ("replay_viewer_generated", True),
+        ("replay_viewer_visual_smoke_success", True),
+        ("rule_cues_present", True),
+        ("clue_progression_present", True),
     ),
 )
 def test_manifest_marks_boundary_fields(
@@ -130,6 +138,24 @@ def test_manifest_artifact_entries_have_fingerprints(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    "kind",
+    (
+        "REPLAY_VIEWER_HTML",
+        "REPLAY_VIEWER_MD",
+        "REPLAY_VIEWER_VISUAL_SMOKE_JSON",
+        "REPLAY_VIEWER_VISUAL_SMOKE_MD",
+    ),
+)
+def test_manifest_includes_replay_viewer_artifact_entries(
+    tmp_path: Path,
+    kind: str,
+) -> None:
+    entries = _build_bundle(tmp_path).manifest["artifact_entries"]
+
+    assert any(entry["kind"] == kind for entry in entries)
+
+
+@pytest.mark.parametrize(
     "required_text",
     (
         "Generated Full-Auto AI Sandbox M0 Demo",
@@ -144,6 +170,13 @@ def test_manifest_artifact_entries_have_fingerprints(tmp_path: Path) -> None:
         "Preview Markdown",
         "Run summary",
         "Visual smoke report",
+        "Replay / Observer Viewer",
+        "Open replay viewer",
+        "Replay viewer HTML",
+        "Replay viewer Markdown",
+        "Replay viewer visual smoke",
+        "CoC rule cue summary",
+        "Clue progression",
         "Manifest",
         "Sandbox only",
         "Mock provider only",
@@ -176,6 +209,22 @@ def test_index_html_has_no_remote_image_reference(tmp_path: Path) -> None:
 
     assert "<img" not in html
     assert 'src="http' not in html
+
+
+@pytest.mark.parametrize(
+    "required_text",
+    (
+        "Replay / Observer Viewer",
+        "Open replay viewer",
+        "CoC rule cue summary",
+        "Clue progression",
+    ),
+)
+def test_index_markdown_contains_replay_viewer_section(
+    tmp_path: Path,
+    required_text: str,
+) -> None:
+    assert required_text in _build_bundle(tmp_path).index_md
 
 
 @pytest.mark.parametrize(

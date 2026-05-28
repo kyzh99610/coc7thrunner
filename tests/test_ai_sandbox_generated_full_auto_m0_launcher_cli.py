@@ -35,6 +35,10 @@ EXPECTED_BUNDLE_ARTIFACTS = (
     "generated-full-auto-m0-demo-manifest.json",
     "generated-provider-full-auto-report-1280x720.json",
     "generated-provider-full-auto-report-visual-smoke.md",
+    "generated-full-auto-replay-viewer.html",
+    "generated-full-auto-replay-viewer.md",
+    "generated-full-auto-replay-viewer-smoke.json",
+    "generated-full-auto-replay-viewer-smoke.md",
 )
 
 
@@ -108,6 +112,10 @@ def test_launcher_builds_expected_bundle_artifacts(
         ("generated_party", True),
         ("run_completed", True),
         ("visual_smoke_success", True),
+        ("replay_viewer_generated", True),
+        ("replay_viewer_visual_smoke_success", True),
+        ("rule_cues_present", True),
+        ("clue_progression_present", True),
         ("real_provider_touched", False),
         ("raw_provider_body_persisted", False),
         ("db_written", False),
@@ -130,7 +138,23 @@ def test_status_contains_artifact_paths_and_count(tmp_path: Path) -> None:
 
     assert status["artifact_count"] == len(status["artifact_paths"])
     assert any(path.endswith("generated-full-auto-m0-demo-index.html") for path in status["artifact_paths"])
+    assert any(path.endswith("generated-full-auto-replay-viewer.html") for path in status["artifact_paths"])
     assert any(path.endswith("generated-full-auto-m0-launcher-status.json") for path in status["artifact_paths"])
+
+
+def test_status_contains_replay_viewer_paths_and_fingerprints(tmp_path: Path) -> None:
+    status = _run_launcher(tmp_path).status
+
+    assert any(
+        path.endswith("generated-full-auto-replay-viewer.html")
+        for path in status["replay_viewer_artifact_paths"]
+    )
+    assert set(status["replay_viewer_artifact_fingerprints"]) >= {
+        "REPLAY_VIEWER_HTML",
+        "REPLAY_VIEWER_MD",
+        "REPLAY_VIEWER_VISUAL_SMOKE_JSON",
+        "REPLAY_VIEWER_VISUAL_SMOKE_MD",
+    }
 
 
 @pytest.mark.parametrize(
@@ -154,6 +178,9 @@ def test_status_contains_fingerprints(tmp_path: Path, field: str) -> None:
         "AI KP + AI PL multi-round run",
         "HTML report",
         "Visual smoke",
+        "Replay / Observer Viewer",
+        "CoC rule cue summary",
+        "Clue progression",
         "Index path",
         "Manifest path",
         "Safety boundary",

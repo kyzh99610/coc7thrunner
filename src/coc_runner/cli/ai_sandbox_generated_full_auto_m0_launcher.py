@@ -247,6 +247,25 @@ def _build_status_payload(
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     run_payload = json.loads(run_json_path.read_text(encoding="utf-8"))
     artifact_paths = _artifact_paths(output_dir, manifest)
+    replay_paths = _artifact_paths_by_kind(
+        output_dir,
+        manifest,
+        {
+            "REPLAY_VIEWER_HTML",
+            "REPLAY_VIEWER_MD",
+            "REPLAY_VIEWER_VISUAL_SMOKE_JSON",
+            "REPLAY_VIEWER_VISUAL_SMOKE_MD",
+        },
+    )
+    replay_fingerprints = _artifact_fingerprints_by_kind(
+        manifest,
+        {
+            "REPLAY_VIEWER_HTML",
+            "REPLAY_VIEWER_MD",
+            "REPLAY_VIEWER_VISUAL_SMOKE_JSON",
+            "REPLAY_VIEWER_VISUAL_SMOKE_MD",
+        },
+    )
     return {
         "launcher_id": "generated-full-auto-m0-launcher",
         "output_dir": str(output_dir),
@@ -257,6 +276,14 @@ def _build_status_payload(
         "generated_party": manifest.get("generated_party") is True,
         "run_completed": run_payload.get("run_completed") is True,
         "visual_smoke_success": manifest.get("visual_smoke_success") is True,
+        "replay_viewer_generated": manifest.get("replay_viewer_generated") is True,
+        "replay_viewer_visual_smoke_success": (
+            manifest.get("replay_viewer_visual_smoke_success") is True
+        ),
+        "replay_viewer_artifact_paths": replay_paths,
+        "replay_viewer_artifact_fingerprints": replay_fingerprints,
+        "rule_cues_present": manifest.get("rule_cues_present") is True,
+        "clue_progression_present": manifest.get("clue_progression_present") is True,
         "screenshot_skipped": manifest.get("screenshot_skipped") is True,
         "screenshot_captured": manifest.get("screenshot_captured") is True,
         "artifact_paths": artifact_paths,
@@ -290,6 +317,29 @@ def _artifact_paths(output_dir: Path, manifest: Mapping[str, Any]) -> list[str]:
     return [*paths, str(status_paths["json"]), str(status_paths["markdown"])]
 
 
+def _artifact_paths_by_kind(
+    output_dir: Path,
+    manifest: Mapping[str, Any],
+    kinds: set[str],
+) -> list[str]:
+    return [
+        str(output_dir / str(entry["path_label"]))
+        for entry in manifest.get("artifact_entries", ())
+        if entry.get("kind") in kinds
+    ]
+
+
+def _artifact_fingerprints_by_kind(
+    manifest: Mapping[str, Any],
+    kinds: set[str],
+) -> dict[str, str]:
+    return {
+        str(entry["kind"]): str(entry["fingerprint"])
+        for entry in manifest.get("artifact_entries", ())
+        if entry.get("kind") in kinds
+    }
+
+
 def _status_paths(output_dir: Path) -> Mapping[str, Path]:
     return {
         "json": output_dir / "generated-full-auto-m0-launcher-status.json",
@@ -310,6 +360,9 @@ def _render_status_markdown(status: Mapping[str, Any]) -> str:
             "- AI KP + AI PL multi-round run",
             "- HTML report",
             "- Visual smoke",
+            "- Replay / Observer Viewer",
+            "- CoC rule cue summary",
+            "- Clue progression",
             f"- Index path: `{status['index_html_path']}`",
             f"- Manifest path: `{status['manifest_path']}`",
             "",
@@ -332,6 +385,10 @@ def _render_status_markdown(status: Mapping[str, Any]) -> str:
             f"- generated party: `{str(bool(status['generated_party'])).lower()}`",
             f"- run completed: `{str(bool(status['run_completed'])).lower()}`",
             f"- visual smoke success: `{str(bool(status['visual_smoke_success'])).lower()}`",
+            f"- replay viewer generated: `{str(bool(status['replay_viewer_generated'])).lower()}`",
+            f"- replay viewer visual smoke success: `{str(bool(status['replay_viewer_visual_smoke_success'])).lower()}`",
+            f"- rule cues present: `{str(bool(status['rule_cues_present'])).lower()}`",
+            f"- clue progression present: `{str(bool(status['clue_progression_present'])).lower()}`",
             f"- screenshot skipped: `{str(bool(status['screenshot_skipped'])).lower()}`",
             f"- screenshot captured: `{str(bool(status['screenshot_captured'])).lower()}`",
             f"- artifact count: `{status['artifact_count']}`",

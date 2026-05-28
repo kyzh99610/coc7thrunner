@@ -35,6 +35,7 @@ class BundleArtifacts:
         self.index_html = Path(str(payload["index_html_path"]))
         self.manifest_json = Path(str(payload["manifest_path"]))
         self.report_html = Path(str(payload["report_html_path"]))
+        self.replay_html = Path(str(payload["replay_viewer_html_path"]))
 
 
 def test_visual_smoke_passes_safe_m0_bundle_with_skip_screenshot(tmp_path: Path) -> None:
@@ -122,24 +123,24 @@ def test_visual_smoke_rejects_forbidden_markers(
     assert payload["forbidden_marker_hits"] or payload["misleading_phrase_hits"]
 
 
-def test_index_and_report_have_no_script_tags(tmp_path: Path) -> None:
+def test_index_report_and_viewer_have_no_script_tags(tmp_path: Path) -> None:
     artifacts = _build_bundle(tmp_path)
-    text = _index_and_report_text(artifacts).casefold()
+    text = _index_report_and_viewer_text(artifacts).casefold()
 
     assert "<script" not in text
 
 
-def test_index_and_report_have_no_external_js(tmp_path: Path) -> None:
+def test_index_report_and_viewer_have_no_external_js(tmp_path: Path) -> None:
     artifacts = _build_bundle(tmp_path)
-    text = _index_and_report_text(artifacts).casefold()
+    text = _index_report_and_viewer_text(artifacts).casefold()
 
     assert 'src="http' not in text
     assert "src='http" not in text
 
 
-def test_index_and_report_have_no_remote_images(tmp_path: Path) -> None:
+def test_index_report_and_viewer_have_no_remote_images(tmp_path: Path) -> None:
     artifacts = _build_bundle(tmp_path)
-    text = _index_and_report_text(artifacts).casefold()
+    text = _index_report_and_viewer_text(artifacts).casefold()
 
     assert "<img" not in text
     assert 'src="http' not in text
@@ -176,10 +177,11 @@ def _run_smoke(tmp_path: Path, artifacts: BundleArtifacts) -> dict[str, object]:
     )
 
 
-def _index_and_report_text(artifacts: BundleArtifacts) -> str:
+def _index_report_and_viewer_text(artifacts: BundleArtifacts) -> str:
     return "\n".join(
         (
             artifacts.index_html.read_text(encoding="utf-8"),
             artifacts.report_html.read_text(encoding="utf-8"),
+            artifacts.replay_html.read_text(encoding="utf-8"),
         )
     )

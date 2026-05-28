@@ -21,6 +21,10 @@ REQUIRED_TEXTS = (
     "AI KP + AI PL",
     "Round-by-round timeline",
     "Observer summary",
+    "Replay / Observer Viewer",
+    "Open replay viewer",
+    "CoC rule cue summary",
+    "Clue progression",
     "Sandbox only",
     "Mock provider only",
     "Not authoritative",
@@ -44,6 +48,10 @@ MANIFEST_EXPECTED = {
     "table_loop_used": False,
     "behavior_memory_updated": False,
     "visual_smoke_success": True,
+    "replay_viewer_generated": True,
+    "replay_viewer_visual_smoke_success": True,
+    "rule_cues_present": True,
+    "clue_progression_present": True,
 }
 
 FORBIDDEN_MARKERS = (

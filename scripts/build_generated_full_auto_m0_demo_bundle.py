@@ -19,10 +19,18 @@ if str(PROJECT_ROOT) not in sys.path:
 from coc_runner.cli.ai_sandbox_generated_provider_full_auto_preview import (
     run_ai_sandbox_generated_provider_full_auto_preview,
 )
+from coc_runner.cli.ai_sandbox_generated_full_auto_replay_viewer import (
+    run_ai_sandbox_generated_full_auto_replay_viewer,
+)
 from coc_runner.cli.ai_sandbox_generated_provider_full_auto_report_html import (
     run_ai_sandbox_generated_provider_full_auto_report_html,
 )
-from scripts.visual_smoke_generated_provider_full_auto_report import run_visual_smoke
+from scripts.visual_smoke_generated_full_auto_replay_viewer import (
+    run_visual_smoke as run_replay_viewer_visual_smoke,
+)
+from scripts.visual_smoke_generated_provider_full_auto_report import (
+    run_visual_smoke as run_report_visual_smoke,
+)
 
 
 REQUIRED_ACK_FLAGS = {
@@ -186,8 +194,46 @@ def run(
         _write_json(out, _failure_payload("report_failed", report_stderr.getvalue()))
         return 2
 
-    smoke_payload = run_visual_smoke(
+    smoke_payload = run_report_visual_smoke(
         html_path=paths["report_html"],
+        output_dir=output_dir,
+        width=int(args.width),
+        height=int(args.height),
+        skip_screenshot=bool(args.skip_screenshot),
+    )
+
+    replay_stdout = io.StringIO()
+    replay_stderr = io.StringIO()
+    replay_code = run_ai_sandbox_generated_full_auto_replay_viewer(
+        [
+            "--run-json",
+            str(paths["run_json"]),
+            "--preview-md",
+            str(paths["preview_md"]),
+            "--summary-md",
+            str(paths["summary_md"]),
+            "--output-html",
+            str(paths["replay_html"]),
+            "--output-md",
+            str(paths["replay_md"]),
+            "--sandbox-only-ack",
+            "--artifact-only-ack",
+            "--non-authoritative-ack",
+            "--no-db-write",
+            "--no-real-provider",
+            "--no-review-enqueue",
+            "--no-canonical-mutation",
+            "--no-table-loop",
+        ],
+        stdout=replay_stdout,
+        stderr=replay_stderr,
+    )
+    if replay_code != 0:
+        _write_json(out, _failure_payload("replay_viewer_failed", replay_stderr.getvalue()))
+        return 2
+
+    replay_smoke_payload = run_replay_viewer_visual_smoke(
+        html_path=paths["replay_html"],
         output_dir=output_dir,
         width=int(args.width),
         height=int(args.height),
@@ -209,6 +255,7 @@ def run(
         paths=paths,
         run_payload=run_payload,
         smoke_payload=smoke_payload,
+        replay_smoke_payload=replay_smoke_payload,
         screenshot_skipped=bool(args.skip_screenshot),
     )
     paths["manifest"].write_text(
@@ -231,7 +278,13 @@ def run(
             "index_md_path": str(paths["index_md"]),
             "run_json_path": str(paths["run_json"]),
             "report_html_path": str(paths["report_html"]),
+            "replay_viewer_html_path": str(paths["replay_html"]),
+            "replay_viewer_markdown_path": str(paths["replay_md"]),
             "visual_smoke_success": manifest["visual_smoke_success"],
+            "replay_viewer_generated": manifest["replay_viewer_generated"],
+            "replay_viewer_visual_smoke_success": manifest[
+                "replay_viewer_visual_smoke_success"
+            ],
             "screenshot_skipped": manifest["screenshot_skipped"],
             "screenshot_captured": manifest["screenshot_captured"],
             "real_provider_touched": False,
@@ -292,6 +345,11 @@ def _bundle_paths(output_dir: Path, width: int, height: int) -> dict[str, Path]:
         "smoke_json": output_dir / f"generated-provider-full-auto-report-{width}x{height}.json",
         "smoke_md": output_dir / "generated-provider-full-auto-report-visual-smoke.md",
         "smoke_png": output_dir / f"generated-provider-full-auto-report-{width}x{height}.png",
+        "replay_html": output_dir / "generated-full-auto-replay-viewer.html",
+        "replay_md": output_dir / "generated-full-auto-replay-viewer.md",
+        "replay_smoke_json": output_dir / "generated-full-auto-replay-viewer-smoke.json",
+        "replay_smoke_md": output_dir / "generated-full-auto-replay-viewer-smoke.md",
+        "replay_smoke_png": output_dir / f"generated-full-auto-replay-viewer-{width}x{height}.png",
         "index_html": output_dir / "generated-full-auto-m0-demo-index.html",
         "index_md": output_dir / "generated-full-auto-m0-demo-index.md",
         "manifest": output_dir / "generated-full-auto-m0-demo-manifest.json",
@@ -305,6 +363,10 @@ def render_index_html(*, run_payload: dict[str, Any], paths: dict[str, Path]) ->
         ("Preview Markdown", paths["preview_md"].name),
         ("Run summary", paths["summary_md"].name),
         ("Visual smoke report", paths["smoke_md"].name),
+        ("Open replay viewer", paths["replay_html"].name),
+        ("Replay viewer HTML", paths["replay_html"].name),
+        ("Replay viewer Markdown", paths["replay_md"].name),
+        ("Replay viewer visual smoke", paths["replay_smoke_md"].name),
         ("Manifest", paths["manifest"].name),
     )
     link_items = "\n".join(
@@ -350,6 +412,17 @@ def render_index_html(*, run_payload: dict[str, Any], paths: dict[str, Path]) ->
             f"<ul>{link_items}</ul>",
             "</section>",
             '<section class="panel">',
+            "<h2>Replay / Observer Viewer</h2>",
+            "<p>Open replay viewer for the Cyber-cricket observer view.</p>",
+            "<ul>",
+            f'<li><a href="{_e(paths["replay_html"].name)}">Open replay viewer</a></li>',
+            f"<li>Replay viewer HTML: <code>{_e(paths['replay_html'].name)}</code></li>",
+            f"<li>Replay viewer Markdown: <code>{_e(paths['replay_md'].name)}</code></li>",
+            f"<li>Replay viewer visual smoke: <code>{_e(paths['replay_smoke_md'].name)}</code></li>",
+            "</ul>",
+            "<p>CoC rule cue summary · Clue progression · Round-by-round timeline · Observer summary</p>",
+            "</section>",
+            '<section class="panel">',
             "<h2>Run summary</h2>",
             '<dl class="grid">',
             _row("players", run_payload.get("players")),
@@ -383,7 +456,22 @@ def render_index_markdown(*, run_payload: dict[str, Any], paths: dict[str, Path]
             f"- Preview Markdown: `{paths['preview_md'].name}`",
             f"- Run summary: `{paths['summary_md'].name}`",
             f"- Visual smoke report: `{paths['smoke_md'].name}`",
+            f"- Open replay viewer: `{paths['replay_html'].name}`",
+            f"- Replay viewer HTML: `{paths['replay_html'].name}`",
+            f"- Replay viewer Markdown: `{paths['replay_md'].name}`",
+            f"- Replay viewer visual smoke: `{paths['replay_smoke_md'].name}`",
             f"- Manifest: `{paths['manifest'].name}`",
+            "",
+            "## Replay / Observer Viewer",
+            "",
+            "- Open replay viewer",
+            "- Replay viewer HTML",
+            "- Replay viewer Markdown",
+            "- Replay viewer visual smoke",
+            "- CoC rule cue summary",
+            "- Clue progression",
+            "- Round-by-round timeline",
+            "- Observer summary",
             "",
             "## Safety",
             "- Sandbox only",
@@ -413,6 +501,7 @@ def build_manifest(
     paths: dict[str, Path],
     run_payload: dict[str, Any],
     smoke_payload: dict[str, object],
+    replay_smoke_payload: dict[str, object],
     screenshot_skipped: bool,
 ) -> dict[str, Any]:
     artifact_kinds = {
@@ -423,6 +512,11 @@ def build_manifest(
         "smoke_json": "VISUAL_SMOKE_JSON",
         "smoke_md": "VISUAL_SMOKE_MD",
         "smoke_png": "VISUAL_SMOKE_PNG",
+        "replay_html": "REPLAY_VIEWER_HTML",
+        "replay_md": "REPLAY_VIEWER_MD",
+        "replay_smoke_json": "REPLAY_VIEWER_VISUAL_SMOKE_JSON",
+        "replay_smoke_md": "REPLAY_VIEWER_VISUAL_SMOKE_MD",
+        "replay_smoke_png": "REPLAY_VIEWER_VISUAL_SMOKE_PNG",
         "index_html": "DEMO_INDEX_HTML",
         "index_md": "DEMO_INDEX_MD",
     }
@@ -446,6 +540,11 @@ def build_manifest(
         "canonical_state_mutated": False,
         "table_loop_used": False,
         "behavior_memory_updated": False,
+        "replay_viewer_generated": paths["replay_html"].exists()
+        and paths["replay_md"].exists(),
+        "replay_viewer_visual_smoke_success": bool(replay_smoke_payload.get("success")),
+        "rule_cues_present": _rule_cues_present(run_payload),
+        "clue_progression_present": _clue_progression_present(run_payload),
         "artifact_entries": artifact_entries,
         "run_fingerprint": run_payload.get("run_fingerprint"),
         "generation_fingerprint": run_payload.get("generation_fingerprint"),
@@ -480,6 +579,10 @@ def _scan_generated_text_artifacts(paths: dict[str, Path]) -> str | None:
         "report_html",
         "smoke_json",
         "smoke_md",
+        "replay_html",
+        "replay_md",
+        "replay_smoke_json",
+        "replay_smoke_md",
         "index_html",
         "index_md",
         "manifest",
@@ -501,6 +604,20 @@ def _scan_forbidden_text(text: str) -> str | None:
     if "<script" in normalized or 'src="http' in normalized or "src='http" in normalized:
         return "external script or remote asset found"
     return None
+
+
+def _rule_cues_present(run_payload: dict[str, Any]) -> bool:
+    summary = run_payload.get("rule_cue_summary") or {}
+    return int(summary.get("cue_count") or 0) > 0 or bool(summary.get("cue_types"))
+
+
+def _clue_progression_present(run_payload: dict[str, Any]) -> bool:
+    progression = (run_payload.get("rule_cue_summary") or {}).get("clue_progression") or {}
+    return bool(
+        progression.get("discovered_clue_refs")
+        or progression.get("uncertain_clue_refs")
+        or str(progression.get("remaining_core_clue_count") or "")
+    )
 
 
 def _strip_allowed_boundary_text(text: str) -> str:
