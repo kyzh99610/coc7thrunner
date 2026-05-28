@@ -24,8 +24,8 @@ def test_command_manifest_builds() -> None:
     assert POLICY.validate_manifest(manifest).is_valid
 
 
-def test_manifest_has_four_command_entries() -> None:
-    assert len(_manifest().entries) == 4
+def test_manifest_has_five_command_entries() -> None:
+    assert len(_manifest().entries) == 5
 
 
 @pytest.mark.parametrize(
@@ -34,6 +34,7 @@ def test_manifest_has_four_command_entries() -> None:
         "launch_m0_demo_bundle",
         "run_m0_demo_visual_smoke",
         "open_m0_demo_index",
+        "open_replay_viewer_path",
         "run_real_provider_manual_smoke_template",
     ),
 )
@@ -96,6 +97,21 @@ def test_open_index_command_references_generated_index() -> None:
     entry = _entries_by_id()["open_m0_demo_index"]
 
     assert "generated-full-auto-m0-demo-index.html" in entry.command_text
+
+
+def test_open_replay_viewer_command_references_generated_viewer() -> None:
+    entry = _entries_by_id()["open_replay_viewer_path"]
+
+    assert "generated-full-auto-replay-viewer.html" in entry.command_text
+
+
+def test_open_replay_viewer_command_is_copy_only_and_disabled() -> None:
+    entry = _entries_by_id()["open_replay_viewer_path"]
+
+    assert entry.copy_only is True
+    assert entry.exec_bound is False
+    assert entry.mutation_callback_bound is False
+    assert entry.requires_operator_action is True
 
 
 def test_real_provider_template_references_manual_smoke_helper() -> None:

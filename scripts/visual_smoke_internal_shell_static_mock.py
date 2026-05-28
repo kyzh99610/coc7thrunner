@@ -63,11 +63,23 @@ REQUIRED_TEXT_CHECKS: dict[str, tuple[str, ...]] = {
     "HTML report": ("HTML report",),
     "Visual smoke": ("Visual smoke",),
     "Index / manifest": ("Index / manifest",),
+    "Replay / Observer Viewer": ("Replay / Observer Viewer",),
+    "CoC rule cue summary": ("CoC rule cue summary",),
+    "Clue progression": ("Clue progression",),
     "M0 demo index path": (
         r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-index.html",
     ),
     "M0 demo manifest path": (
         r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-manifest.json",
+    ),
+    "M0 demo replay viewer HTML path": (
+        r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer.html",
+    ),
+    "M0 demo replay viewer Markdown path": (
+        r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer.md",
+    ),
+    "M0 demo replay viewer smoke path": (
+        r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer-smoke.json",
     ),
     "M0 demo launcher command": (
         r"coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher",
@@ -87,6 +99,7 @@ REQUIRED_TEXT_CHECKS: dict[str, tuple[str, ...]] = {
     "Copy M0 launcher command": ("Copy M0 launcher command",),
     "Copy visual smoke command": ("Copy visual smoke command",),
     "Open generated index path": ("Open generated index path",),
+    "Open replay viewer path": ("Open replay viewer path",),
     "Copy real-provider manual smoke template": (
         "Copy real-provider manual smoke template",
     ),

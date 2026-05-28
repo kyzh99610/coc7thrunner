@@ -124,6 +124,9 @@ def test_m0_demo_card_contains_mock_provider_cyber_cricket_preview() -> None:
         "HTML report: yes",
         "Visual smoke: yes",
         "Index / manifest: yes",
+        "Replay / Observer Viewer: yes",
+        "CoC rule cue summary: yes",
+        "Clue progression: yes",
     ),
 )
 def test_m0_demo_card_contains_capabilities(capability: str) -> None:
@@ -135,6 +138,9 @@ def test_m0_demo_card_contains_capabilities(capability: str) -> None:
     (
         r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-index.html",
         r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-manifest.json",
+        r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer.html",
+        r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer.md",
+        r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer-smoke.json",
     ),
 )
 def test_m0_demo_card_contains_path_labels(path_label: str) -> None:
@@ -158,6 +164,7 @@ def test_m0_demo_card_contains_command_labels(command_label: str) -> None:
         "Copy M0 launcher command",
         "Copy visual smoke command",
         "Open generated index path",
+        "Open replay viewer path",
         "Copy real-provider manual smoke template",
     ),
 )

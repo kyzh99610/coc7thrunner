@@ -191,6 +191,13 @@ def build_generated_full_auto_m0_demo_command_manifest(
             {"command_kind": "open_index_path"},
         ),
         _entry(
+            "open_replay_viewer_path",
+            "Open replay viewer path",
+            rf"{output_dir_label}\generated-full-auto-replay-viewer.html",
+            "Replay viewer path label only; opening is a future-gated operator action.",
+            {"command_kind": "open_replay_viewer_path"},
+        ),
+        _entry(
             "run_real_provider_manual_smoke_template",
             "Copy real-provider manual smoke template",
             _real_provider_manual_smoke_command(real_provider_base_url),
@@ -451,6 +458,7 @@ _EXPECTED_COMMAND_IDS = (
     "launch_m0_demo_bundle",
     "run_m0_demo_visual_smoke",
     "open_m0_demo_index",
+    "open_replay_viewer_path",
     "run_real_provider_manual_smoke_template",
 )
 

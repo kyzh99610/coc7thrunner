@@ -584,10 +584,16 @@ def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
                 "HTML report: yes",
                 "Visual smoke: yes",
                 "Index / manifest: yes",
+                "Replay / Observer Viewer: yes",
+                "CoC rule cue summary: yes",
+                "Clue progression: yes",
             ),
             path_labels=(
                 r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-index.html",
                 r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-manifest.json",
+                r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer.html",
+                r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer.md",
+                r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-replay-viewer-smoke.json",
             ),
             command_labels=(
                 r"coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher",
