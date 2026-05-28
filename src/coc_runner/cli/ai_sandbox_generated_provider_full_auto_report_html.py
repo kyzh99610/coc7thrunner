@@ -202,6 +202,7 @@ def render_generated_provider_full_auto_report_html(
     actor_order = run_payload.get("actor_order") or ()
     scenario_quality = run_payload.get("scenario_quality_summary") or {}
     party_quality = run_payload.get("party_quality_summary") or {}
+    variant_behavior = run_payload.get("variant_behavior_summary") or {}
     rule_cue_summary = run_payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
     investigator_quality = party_quality.get("investigator_public_summaries") or ()
@@ -308,6 +309,20 @@ def render_generated_provider_full_auto_report_html(
         _row("scenario artifact fingerprint", run_payload.get("scenario_artifact_fingerprint")),
         _row("party artifact fingerprint", run_payload.get("party_artifact_fingerprint")),
         _row("KP-only truth fingerprint only", run_payload.get("kp_only_truth_fingerprint")),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>Variant behavior summary</h2>",
+        '<dl class="summary-grid">',
+        _row("behavior label", variant_behavior.get("behavior_label")),
+        _row("summary", variant_behavior.get("summary")),
+        _row("KP pacing", variant_behavior.get("kp_pacing_label")),
+        _row("pressure type", variant_behavior.get("pressure_type")),
+        _row("scenario focus", ", ".join(str(item) for item in variant_behavior.get("scenario_focus_labels", ()))),
+        _row("party archetypes", ", ".join(str(item) for item in variant_behavior.get("party_archetype_labels", ()))),
+        _row("rule cue profile", ", ".join(str(item) for item in variant_behavior.get("rule_cue_profile", ()))),
+        _row("clue progression labels", ", ".join(str(item) for item in variant_behavior.get("clue_progression_labels", ()))),
+        _row("variant behavior fingerprint", variant_behavior.get("variant_behavior_fingerprint")),
         "</dl>",
         "</section>",
         '<section class="panel">',

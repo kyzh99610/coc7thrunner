@@ -27,6 +27,7 @@ REQUIRED_TEXTS = (
     "AI KP + AI PL roster",
     "Round-by-round timeline",
     "Observer summary",
+    "Variant behavior summary",
     "CoC rule cue summary",
     "Clue progression",
     "Stop reason",

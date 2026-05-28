@@ -335,12 +335,21 @@ def _variant_entry(
         (variant_dir / "generated-full-auto-m0-demo-manifest.json").read_text(encoding="utf-8")
     )
     roster = run_payload.get("party_roster") or []
+    behavior_summary = run_payload.get("variant_behavior_summary") or {}
     return {
         "variant": variant,
         "seed": seed,
         "variant_fingerprint": run_payload.get("variant_fingerprint")
         or generated_variant_fingerprint(variant, seed),
         "scenario_premise_label": run_payload.get("generated_scenario_public_premise"),
+        "variant_behavior_label": behavior_summary.get("behavior_label"),
+        "kp_pacing_label": behavior_summary.get("kp_pacing_label"),
+        "rule_cue_profile_label": ", ".join(
+            str(item) for item in behavior_summary.get("rule_cue_profile", ())
+        ),
+        "clue_progression_label": ", ".join(
+            str(item) for item in behavior_summary.get("clue_progression_labels", ())
+        ),
         "party_roster_label": _roster_label(roster),
         "actor_count": len(roster),
         "run_fingerprint": run_payload.get("run_fingerprint"),
@@ -483,6 +492,10 @@ def render_gallery_index_markdown(manifest: Mapping[str, Any]) -> str:
                 f"- Seed: `{entry.get('seed')}`",
                 f"- Variant fingerprint: `{entry.get('variant_fingerprint')}`",
                 f"- Scenario premise: {entry.get('scenario_premise_label')}",
+                f"- Variant behavior summary: {entry.get('variant_behavior_label')}",
+                f"- KP pacing: {entry.get('kp_pacing_label')}",
+                f"- Rule cue profile: {entry.get('rule_cue_profile_label')}",
+                f"- Clue progression labels: {entry.get('clue_progression_label')}",
                 f"- AI KP + AI PL roster: {entry.get('party_roster_label')}",
                 f"- Open report: `{entry.get('report_path_label')}`",
                 f"- Open replay viewer: `{entry.get('replay_viewer_path_label')}`",
@@ -504,6 +517,10 @@ def _variant_card(entry: Mapping[str, Any]) -> str:
             _row("Seed", entry.get("seed")),
             _row("Variant fingerprint", entry.get("variant_fingerprint")),
             _row("Scenario premise", entry.get("scenario_premise_label")),
+            _row("Variant behavior summary", entry.get("variant_behavior_label")),
+            _row("KP pacing", entry.get("kp_pacing_label")),
+            _row("Rule cue profile", entry.get("rule_cue_profile_label")),
+            _row("Clue progression labels", entry.get("clue_progression_label")),
             _row("AI KP + AI PL roster", entry.get("party_roster_label")),
             _row("run fingerprint", entry.get("run_fingerprint")),
             _row("generation fingerprint", entry.get("generation_fingerprint")),

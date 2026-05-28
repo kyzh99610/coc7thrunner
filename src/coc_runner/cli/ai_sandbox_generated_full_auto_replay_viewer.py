@@ -198,6 +198,7 @@ def render_replay_viewer_html(
     roster = run_payload.get("party_roster") or ()
     timeline = run_payload.get("timeline") or ()
     observer_summary = run_payload.get("observer_summary") or {}
+    variant_behavior = run_payload.get("variant_behavior_summary") or {}
     rule_cue_summary = run_payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
     parts = [
@@ -255,6 +256,20 @@ def render_replay_viewer_html(
         _row("Run fingerprint", run_payload.get("run_fingerprint")),
         _row("generation fingerprint", run_payload.get("generation_fingerprint")),
         _row("integrated fingerprint", run_payload.get("integrated_fingerprint")),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>Variant behavior summary</h2>",
+        '<dl class="summary-grid">',
+        _row("behavior label", variant_behavior.get("behavior_label")),
+        _row("summary", variant_behavior.get("summary")),
+        _row("KP pacing", variant_behavior.get("kp_pacing_label")),
+        _row("pressure type", variant_behavior.get("pressure_type")),
+        _row("scenario focus", ", ".join(str(item) for item in variant_behavior.get("scenario_focus_labels", ()))),
+        _row("party archetypes", ", ".join(str(item) for item in variant_behavior.get("party_archetype_labels", ()))),
+        _row("rule cue profile", ", ".join(str(item) for item in variant_behavior.get("rule_cue_profile", ()))),
+        _row("clue progression labels", ", ".join(str(item) for item in variant_behavior.get("clue_progression_labels", ()))),
+        _row("variant behavior fingerprint", variant_behavior.get("variant_behavior_fingerprint")),
         "</dl>",
         "</section>",
         '<section class="panel rule-cues">',
@@ -325,6 +340,7 @@ def render_replay_viewer_markdown(
     ) or "- No timeline events persisted."
     rule_cue_summary = run_payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
+    variant_behavior = run_payload.get("variant_behavior_summary") or {}
     return "\n".join(
         (
             "# Generated Full-Auto Replay Viewer",
@@ -349,6 +365,16 @@ def render_replay_viewer_markdown(
             f"- timeline count: `{run_payload.get('timeline_count')}`",
             f"- memory count: `{run_payload.get('memory_count')}`",
             f"- consequence count: `{run_payload.get('consequence_count')}`",
+            "",
+            "## Variant behavior summary",
+            f"- behavior label: {variant_behavior.get('behavior_label', '')}",
+            f"- summary: {variant_behavior.get('summary', '')}",
+            f"- KP pacing: {variant_behavior.get('kp_pacing_label', '')}",
+            f"- pressure type: {variant_behavior.get('pressure_type', '')}",
+            f"- scenario focus: `{', '.join(str(item) for item in variant_behavior.get('scenario_focus_labels', ()))}`",
+            f"- party archetypes: `{', '.join(str(item) for item in variant_behavior.get('party_archetype_labels', ()))}`",
+            f"- rule cue profile: `{', '.join(str(item) for item in variant_behavior.get('rule_cue_profile', ()))}`",
+            f"- clue progression labels: `{', '.join(str(item) for item in variant_behavior.get('clue_progression_labels', ()))}`",
             "",
             "## CoC rule cue summary",
             f"- cue count: `{rule_cue_summary.get('cue_count', 0)}`",

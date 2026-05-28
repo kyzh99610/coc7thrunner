@@ -70,6 +70,91 @@ _SAFE_SEED_CHARACTERS = frozenset(
     "._-"
 )
 
+_VARIANT_BEHAVIOR_PROFILES: Mapping[str, Mapping[str, Any]] = {
+    "fog-hotel": {
+        "behavior_label": "slow-burn closed-space witness mystery",
+        "summary": (
+            "Hotel, fog, missing guest, witness contradiction, dreamlike disappearance, "
+            "and SAN-oriented pressure."
+        ),
+        "scenario_focus_labels": (
+            "hotel",
+            "fog",
+            "missing guest",
+            "witness contradiction",
+            "dream evidence",
+        ),
+        "party_archetype_labels": (
+            "social/interpersonal witness handler",
+            "occult/psychology/medicine-adjacent investigator",
+        ),
+        "kp_pacing_label": "slow-burn claustrophobic witness pressure",
+        "rule_cue_profile": ("san_check_suggested", "keeper_adjudication_needed"),
+        "clue_progression_labels": (
+            "testimony",
+            "guest ledger",
+            "Room 313 evidence",
+            "unnatural hotel evidence",
+        ),
+        "pressure_type": "SAN pressure and unreliable testimony",
+    },
+    "locked-museum": {
+        "behavior_label": "methodical evidence-chain puzzle investigation",
+        "summary": (
+            "Museum, locked exhibit, artifact provenance, archive record, security log, "
+            "and hidden mechanism evidence."
+        ),
+        "scenario_focus_labels": (
+            "museum",
+            "locked exhibit",
+            "artifact",
+            "archive",
+            "security",
+        ),
+        "party_archetype_labels": (
+            "academic/history/appraise investigator",
+            "security/mechanical/photography-style investigator",
+        ),
+        "kp_pacing_label": "puzzle-forward evidence-chain methodical pressure",
+        "rule_cue_profile": ("clue_discovered", "clue_missed_or_uncertain"),
+        "clue_progression_labels": (
+            "exhibit label",
+            "archive record",
+            "security log",
+            "hidden mechanism",
+        ),
+        "pressure_type": "evidence-chain pressure and puzzle ambiguity",
+    },
+    "midnight-train": {
+        "behavior_label": "urgent mobile time-pressure investigation",
+        "summary": (
+            "Train, moving carriages, midnight deadline, passenger rumor, conductor "
+            "pressure, and chase or risky-movement danger."
+        ),
+        "scenario_focus_labels": (
+            "train",
+            "carriage",
+            "midnight deadline",
+            "passenger rumor",
+            "timetable",
+        ),
+        "party_archetype_labels": (
+            "mobility/athletics/mechanical investigator",
+            "social/deception/interrogation investigator",
+        ),
+        "kp_pacing_label": "urgent mobile time-pressure escalation",
+        "rule_cue_profile": ("combat_or_chase_possible", "dice_required"),
+        "clue_progression_labels": (
+            "ticket",
+            "carriage",
+            "conductor",
+            "timetable",
+            "passenger rumor",
+        ),
+        "pressure_type": "time pressure and chase danger",
+    },
+}
+
 
 @dataclass(frozen=True)
 class AiSandboxProviderGenerationRequest:
@@ -464,6 +549,7 @@ def _build_scenario_artifact(
     if _contains_forbidden_marker(payload):
         return None
     variant = _scenario_variant(request.variant, request.seed)
+    behavior_summary = generated_variant_behavior_summary(request.variant, request.seed)
     public_premise = _text(
         payload.get("public_premise")
         or variant["public_premise"]
@@ -700,6 +786,20 @@ def _build_scenario_artifact(
                 request.variant,
                 request.seed,
             ),
+            "variant_behavior_label": str(behavior_summary["behavior_label"]),
+            "variant_behavior_summary": str(behavior_summary["summary"]),
+            "variant_behavior_fingerprint": str(
+                behavior_summary["variant_behavior_fingerprint"]
+            ),
+            "scenario_focus_labels": _join_pipe(
+                behavior_summary["scenario_focus_labels"]
+            ),
+            "kp_pacing_label": str(behavior_summary["kp_pacing_label"]),
+            "rule_cue_profile": _join_csv(behavior_summary["rule_cue_profile"]),
+            "clue_progression_labels": _join_pipe(
+                behavior_summary["clue_progression_labels"]
+            ),
+            "pressure_type": str(behavior_summary["pressure_type"]),
             "location_count": "3",
             "npc_count": "3",
             "clue_count": "5",
@@ -721,6 +821,7 @@ def _build_party_artifact(
     if players < 2 or players > 4:
         return None
     variant = _party_variant(request.variant, request.seed)
+    behavior_summary = generated_variant_behavior_summary(request.variant, request.seed)
     prefix = _text(payload.get("roster_prefix") or variant["prefix"])
     duplicate = payload.get("duplicate_actor_ids") is True
     profile_templates: tuple[Mapping[str, Any], ...] = tuple(variant["profile_templates"])
@@ -752,6 +853,7 @@ def _build_party_artifact(
                     "public_summary": str(template["public_summary"]),
                     "scenario_tie": str(variant["scenario_tie"]),
                     "quality_profile": "distinct_m0_investigator",
+                    "variant_behavior_label": str(behavior_summary["behavior_label"]),
                     "variant": request.variant,
                     "seed": request.seed,
                     "variant_fingerprint": generated_variant_fingerprint(
@@ -799,6 +901,8 @@ def _build_party_artifact(
                 "scope": "kp_profile_ref",
                 "keeper_style": str(variant["keeper_style"]),
                 "pacing": str(variant["kp_pacing"]),
+                "kp_pacing_label": str(behavior_summary["kp_pacing_label"]),
+                "variant_behavior_label": str(behavior_summary["behavior_label"]),
                 "safety_boundary": "sandbox evidence only",
                 "variant": request.variant,
                 "seed": request.seed,
@@ -822,6 +926,18 @@ def _build_party_artifact(
             "variant_fingerprint": generated_variant_fingerprint(
                 request.variant,
                 request.seed,
+            ),
+            "variant_behavior_label": str(behavior_summary["behavior_label"]),
+            "variant_behavior_summary": str(behavior_summary["summary"]),
+            "variant_behavior_fingerprint": str(
+                behavior_summary["variant_behavior_fingerprint"]
+            ),
+            "party_archetype_profile": _join_pipe(
+                behavior_summary["party_archetype_labels"]
+            ),
+            "rule_cue_profile": _join_csv(behavior_summary["rule_cue_profile"]),
+            "clue_progression_labels": _join_pipe(
+                behavior_summary["clue_progression_labels"]
             ),
             "investigator_count": str(players),
         },
@@ -896,10 +1012,10 @@ def _scenario_variant(variant: str, seed: str) -> Mapping[str, Any]:
                 f"Missing donor in the restoration ledger{suffix}",
             ),
             "clue_names": (
-                f"Numbered curator badge{suffix}",
-                f"Locked acquisition ledger{suffix}",
-                f"Fossil clock chime sequence{suffix}",
-                f"Chalk spiral under the restoration vault{suffix}",
+                f"Locked exhibit label{suffix}",
+                f"Archive acquisition record{suffix}",
+                f"Security log chime sequence{suffix}",
+                f"Hidden mechanism under the restoration vault{suffix}",
                 f"Torn gala invitation{suffix}",
             ),
             "quality_profile": "locked_museum_investigation",
@@ -928,9 +1044,9 @@ def _scenario_variant(variant: str, seed: str) -> Mapping[str, Any]:
             ),
             "clue_names": (
                 f"Twice-punched ticket{suffix}",
-                f"Locked passenger manifest{suffix}",
-                f"Signal bell pattern{suffix}",
-                f"Chalk mark on the black lantern{suffix}",
+                f"Passenger rumor in the dining carriage{suffix}",
+                f"Conductor's impossible timetable{suffix}",
+                f"Brake mark on the observation carriage{suffix}",
                 f"Salt-stained timetable{suffix}",
             ),
             "quality_profile": "midnight_train_investigation",
@@ -957,10 +1073,10 @@ def _scenario_variant(variant: str, seed: str) -> Mapping[str, Any]:
             f"Missing guest of Room 313{suffix}",
         ),
         "clue_names": (
-            f"Brass room key{suffix}",
-            f"Locked guest register{suffix}",
-            f"Elevator bell pattern{suffix}",
-            f"Chalk sigil on the water tank{suffix}",
+            f"Room 313 wet brass key{suffix}",
+            f"Contradictory guest ledger{suffix}",
+            f"Elevator witness bell pattern{suffix}",
+            f"Dream-stained room evidence on the water tank{suffix}",
             f"Damp matchbook{suffix}",
         ),
         "quality_profile": "fog_hotel_investigation",
@@ -990,18 +1106,6 @@ def _party_variant(variant: str, seed: str) -> Mapping[str, Any]:
                     "Reads provenance chains and object damage like testimony.",
                 ),
                 _profile_template(
-                    "skeptical insurance inspector",
-                    "claims investigator",
-                    "careful",
-                    "dry",
-                    "fraud_and_access",
-                    ("accounting", "spot_hidden"),
-                    f"Prove whether the vanished badge is fraud or ritual evidence{suffix}.",
-                    "Assumes every supernatural sign hides a mundane accomplice.",
-                    f"Audited the locked cases the night before the gallery sealed itself{suffix}.",
-                    "Checks locks, money trails, and contradictory alibis.",
-                ),
-                _profile_template(
                     "night watch radio hobbyist",
                     "museum guard",
                     "steady",
@@ -1012,6 +1116,18 @@ def _party_variant(variant: str, seed: str) -> Mapping[str, Any]:
                     "Will not leave a colleague behind in a sealed wing.",
                     f"Heard a thirteen-count chime from a display case with no clock{suffix}.",
                     "Knows patrol routes and when a sound is out of place.",
+                ),
+                _profile_template(
+                    "skeptical insurance inspector",
+                    "claims investigator",
+                    "careful",
+                    "dry",
+                    "fraud_and_access",
+                    ("accounting", "spot_hidden"),
+                    f"Prove whether the vanished badge is fraud or ritual evidence{suffix}.",
+                    "Assumes every supernatural sign hides a mundane accomplice.",
+                    f"Audited the locked cases the night before the gallery sealed itself{suffix}.",
+                    "Checks locks, money trails, and contradictory alibis.",
                 ),
                 _profile_template(
                     "society columnist with a debt",
@@ -1036,30 +1152,6 @@ def _party_variant(variant: str, seed: str) -> Mapping[str, Any]:
             "kp_pacing": "station-by-station clue pressure",
             "profile_templates": (
                 _profile_template(
-                    "railway accident photographer",
-                    "press photographer",
-                    "bold",
-                    "probing",
-                    "visual_evidence",
-                    ("photography", "spot_hidden"),
-                    f"Capture proof of the passenger who boarded twice{suffix}.",
-                    "Steps too close to danger for the perfect plate.",
-                    f"Was assigned to document the Aster Line after a vanished signal crew{suffix}.",
-                    "Photographs tickets, reflections, and impossible scenery.",
-                ),
-                _profile_template(
-                    "company doctor with doubts",
-                    "rail physician",
-                    "careful",
-                    "clinical",
-                    "injury_and_witness",
-                    ("first_aid", "psychology"),
-                    f"Keep panic contained while proving what sickened the dining car{suffix}.",
-                    "Downplays dread until symptoms become undeniable.",
-                    f"Treated a passenger whose pulse matched the signal bell{suffix}.",
-                    "Reads passengers and injuries under pressure.",
-                ),
-                _profile_template(
                     "signal tower mechanic",
                     "railway electrician",
                     "steady",
@@ -1083,6 +1175,30 @@ def _party_variant(variant: str, seed: str) -> Mapping[str, Any]:
                     f"Saw the same ticket punched in two different hands{suffix}.",
                     "Turns passenger rumors and songs into leads.",
                 ),
+                _profile_template(
+                    "railway accident photographer",
+                    "press photographer",
+                    "bold",
+                    "probing",
+                    "visual_evidence",
+                    ("photography", "spot_hidden"),
+                    f"Capture proof of the passenger who boarded twice{suffix}.",
+                    "Steps too close to danger for the perfect plate.",
+                    f"Was assigned to document the Aster Line after a vanished signal crew{suffix}.",
+                    "Photographs tickets, reflections, and impossible scenery.",
+                ),
+                _profile_template(
+                    "company doctor with doubts",
+                    "rail physician",
+                    "careful",
+                    "clinical",
+                    "injury_and_witness",
+                    ("first_aid", "psychology"),
+                    f"Keep panic contained while proving what sickened the dining car{suffix}.",
+                    "Downplays dread until symptoms become undeniable.",
+                    f"Treated a passenger whose pulse matched the signal bell{suffix}.",
+                    "Reads passengers and injuries under pressure.",
+                ),
             ),
         }
     return {
@@ -1104,44 +1220,44 @@ def _party_variant(variant: str, seed: str) -> Mapping[str, Any]:
                 f"Was hired to document Hotel Eon before the rooms shifted{suffix}.",
                 "Photographs evidence first and asks uncomfortable questions.",
             ),
-            _profile_template(
-                "skeptical hotel physician",
-                "night doctor",
-                "careful",
-                "clinical",
-                "witness_and_injury",
-                ("psychology", "first_aid"),
-                f"Prove the hotel panic has a human cause before dawn{suffix}.",
-                "Dismisses omens until they become physical evidence.",
-                f"Signed the missing Room 313 guest into the Hotel Eon clinic ledger{suffix}.",
-                "Reads people and injuries, but resists supernatural explanations.",
-            ),
-            _profile_template(
-                "union elevator mechanic",
-                "maintenance foreman",
-                "steady",
-                "plainspoken",
-                "systems_and_sounds",
-                ("mechanical_repair", "listen"),
-                f"Keep workers from being blamed for the shifting elevator bells{suffix}.",
-                "Won't abandon a trapped person, even when the route is unsafe.",
-                f"Recognizes the service stair bell sequence as impossible{suffix}.",
-                "Follows mechanical inconsistencies and protects the crew.",
-            ),
-            _profile_template(
-                "jazz singer informant",
-                "hotel lounge performer",
-                "social",
-                "charming",
-                "rumor_and_records",
+                _profile_template(
+                    "jazz singer informant",
+                    "hotel lounge performer",
+                    "social",
+                    "charming",
+                    "rumor_and_records",
                 ("charm", "library_use"),
                 f"Find out why the missing guest requested the same song nightly{suffix}.",
                 "Hates silence after midnight and fills it too quickly.",
-                f"Heard the Room 313 guest whisper the roof tank number in a song{suffix}.",
-                "Turns rumors into leads and knows who lies in the lounge.",
+                    f"Heard the Room 313 guest whisper the roof tank number in a song{suffix}.",
+                    "Turns rumors into leads and knows who lies in the lounge.",
+                ),
+                _profile_template(
+                    "skeptical hotel physician",
+                    "night doctor",
+                    "careful",
+                    "clinical",
+                    "witness_and_injury",
+                    ("psychology", "first_aid"),
+                    f"Prove the hotel panic has a human cause before dawn{suffix}.",
+                    "Dismisses omens until they become physical evidence.",
+                    f"Signed the missing Room 313 guest into the Hotel Eon clinic ledger{suffix}.",
+                    "Reads people and injuries, but resists supernatural explanations.",
+                ),
+                _profile_template(
+                    "union elevator mechanic",
+                    "maintenance foreman",
+                    "steady",
+                    "plainspoken",
+                    "systems_and_sounds",
+                    ("mechanical_repair", "listen"),
+                    f"Keep workers from being blamed for the shifting elevator bells{suffix}.",
+                    "Won't abandon a trapped person, even when the route is unsafe.",
+                    f"Recognizes the service stair bell sequence as impossible{suffix}.",
+                    "Follows mechanical inconsistencies and protects the crew.",
+                ),
             ),
-        ),
-    }
+        }
 
 
 def _profile_template(
@@ -1342,6 +1458,32 @@ def _fp(*parts: str) -> str:
     return stable_fingerprint({"parts": list(parts)})
 
 
+def generated_variant_behavior_summary(
+    variant: str,
+    seed: str = DEFAULT_GENERATED_SEED,
+) -> JsonObject:
+    normalized_variant = _normalize_variant(variant)
+    normalized_seed = _normalize_seed(seed)
+    profile = _VARIANT_BEHAVIOR_PROFILES.get(
+        normalized_variant,
+        _VARIANT_BEHAVIOR_PROFILES[DEFAULT_GENERATED_VARIANT],
+    )
+    payload: JsonObject = {
+        "variant": normalized_variant,
+        "seed": normalized_seed,
+        "behavior_label": str(profile["behavior_label"]),
+        "summary": str(profile["summary"]),
+        "scenario_focus_labels": list(profile["scenario_focus_labels"]),
+        "party_archetype_labels": list(profile["party_archetype_labels"]),
+        "kp_pacing_label": str(profile["kp_pacing_label"]),
+        "rule_cue_profile": list(profile["rule_cue_profile"]),
+        "clue_progression_labels": list(profile["clue_progression_labels"]),
+        "pressure_type": str(profile["pressure_type"]),
+    }
+    payload["variant_behavior_fingerprint"] = stable_fingerprint(payload)
+    return payload
+
+
 def generated_variant_fingerprint(variant: str, seed: str) -> str:
     return stable_fingerprint(
         {
@@ -1373,6 +1515,22 @@ def _normalize_variant(value: Any) -> str:
 
 def _normalize_seed(value: Any) -> str:
     return _text(value) or DEFAULT_GENERATED_SEED
+
+
+def _join_csv(values: Any) -> str:
+    if isinstance(values, str):
+        return values
+    if isinstance(values, Sequence):
+        return ",".join(str(value) for value in values)
+    return ""
+
+
+def _join_pipe(values: Any) -> str:
+    if isinstance(values, str):
+        return values
+    if isinstance(values, Sequence):
+        return " | ".join(str(value) for value in values)
+    return ""
 
 
 def _text(value: Any) -> str:

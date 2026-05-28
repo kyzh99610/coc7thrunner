@@ -27,6 +27,7 @@ REQUIRED_TEXTS = (
     "No table-loop",
     "Requires human review for handoff",
     "generated scenario premise",
+    "Variant behavior summary",
     "scenario artifact fingerprint",
     "party artifact fingerprint",
     "AI KP + AI PL roster",

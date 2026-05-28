@@ -155,11 +155,13 @@ class ScriptedGeneratedLoopTurnPort:
     def __init__(
         self,
         *,
+        variant: str = DEFAULT_GENERATED_VARIANT,
         scripted_status: str | None = None,
         scripted_actor_id: str = "keeper",
         scripted_round_index: int = 1,
         unsafe_marker: str | None = None,
     ) -> None:
+        self.variant = variant
         self.scripted_status = scripted_status
         self.scripted_actor_id = scripted_actor_id
         self.scripted_round_index = scripted_round_index
@@ -197,7 +199,7 @@ class ScriptedGeneratedLoopTurnPort:
             ),
             metadata={
                 "source": "scripted_generated_provider_full_auto_preview",
-                **_scripted_rule_cue_metadata(actor_input),
+                **_scripted_rule_cue_metadata(actor_input, variant=self.variant),
             },
             raw_provider_body="generated-loop-raw-body-not-persisted",
         )
@@ -546,6 +548,7 @@ def build_integrated_artifacts(
     run_plan = generation_result.run_plan
     scenario_payload = _scenario_payload(scenario)
     party_payload = _party_payload(party)
+    variant_behavior_summary = _variant_behavior_payload(scenario, party)
     timeline_rows = _timeline_rows(loop_result)
     actor_order = (
         [actor.actor_id for actor in run_plan.actors_in_order]
@@ -568,6 +571,7 @@ def build_integrated_artifacts(
         "variant": args.variant,
         "seed": args.seed,
         "variant_fingerprint": generated_variant_fingerprint(args.variant, args.seed),
+        "variant_behavior_summary": variant_behavior_summary,
         "scenario_artifact_ref": scenario_payload["scenario_id"],
         "scenario_artifact_fingerprint": scenario_payload["scenario_artifact_fingerprint"],
         "party_artifact_ref": party_payload["party_id"],
@@ -640,6 +644,7 @@ def build_integrated_artifacts(
             "variant": payload["variant"],
             "seed": payload["seed"],
             "variant_fingerprint": payload["variant_fingerprint"],
+            "variant_behavior_summary": payload["variant_behavior_summary"],
             "stop_reason": payload["stop_reason"],
         }
     )
@@ -672,6 +677,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     ) or "- No generated party was available."
     scenario_quality = payload.get("scenario_quality_summary") or {}
     party_quality = payload.get("party_quality_summary") or {}
+    variant_behavior = payload.get("variant_behavior_summary") or {}
     rule_cue_summary = payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
     investigator_summaries = party_quality.get("investigator_public_summaries") or ()
@@ -698,6 +704,17 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- variant: `{payload.get('variant')}`",
             f"- seed: `{payload.get('seed')}`",
             f"- variant fingerprint: `{payload.get('variant_fingerprint')}`",
+            "",
+            "## Variant behavior summary",
+            f"- behavior label: {variant_behavior.get('behavior_label', '')}",
+            f"- summary: {variant_behavior.get('summary', '')}",
+            f"- KP pacing: {variant_behavior.get('kp_pacing_label', '')}",
+            f"- pressure type: {variant_behavior.get('pressure_type', '')}",
+            f"- scenario focus: `{', '.join(str(item) for item in variant_behavior.get('scenario_focus_labels', ()))}`",
+            f"- party archetypes: `{', '.join(str(item) for item in variant_behavior.get('party_archetype_labels', ()))}`",
+            f"- rule cue profile: `{', '.join(str(item) for item in variant_behavior.get('rule_cue_profile', ()))}`",
+            f"- clue progression labels: `{', '.join(str(item) for item in variant_behavior.get('clue_progression_labels', ()))}`",
+            f"- variant behavior fingerprint: `{variant_behavior.get('variant_behavior_fingerprint', '')}`",
             "",
             "## Generated scenario premise",
             str(payload["generated_scenario_public_premise"] or "Unavailable after safe stop."),
@@ -929,10 +946,12 @@ def _loop_turn_port(args: argparse.Namespace) -> object:
     )
     if args.script_loop_stop == "repeated_action_loop":
         return ScriptedGeneratedLoopTurnPort(
+            variant=str(args.variant),
             scripted_actor_id=args.script_loop_stop_actor,
             scripted_round_index=args.script_loop_stop_round,
         )
     return ScriptedGeneratedLoopTurnPort(
+        variant=str(args.variant),
         scripted_status=scripted_status,
         scripted_actor_id=args.script_loop_stop_actor,
         scripted_round_index=args.script_loop_stop_round,
@@ -998,7 +1017,34 @@ def _safe_http_turn_failure(
 
 def _scripted_rule_cue_metadata(
     actor_input: AiSandboxProviderFullAutoActorInput,
+    *,
+    variant: str,
 ) -> Mapping[str, str]:
+    normalized_variant = str(variant or DEFAULT_GENERATED_VARIANT).strip().casefold()
+    if normalized_variant == "locked-museum":
+        if actor_input.round_index == 1 and actor_input.role == AiSandboxActorRole.KEEPER:
+            return {
+                "rule_cues": "clue_discovered,clue_missed_or_uncertain",
+                "discovered_clue_refs": "clue-brass-key",
+                "uncertain_clue_refs": "clue-locked-register",
+            }
+        if actor_input.round_index == 1 and actor_input.actor_id == "investigator-1":
+            return {
+                "rule_cue": "npc_reaction_shift",
+                "npc_ref": "npc-night-clerk",
+            }
+    if normalized_variant == "midnight-train":
+        if actor_input.round_index == 1 and actor_input.role == AiSandboxActorRole.KEEPER:
+            return {
+                "rule_cues": "npc_reaction_shift,clue_missed_or_uncertain",
+                "uncertain_clue_refs": "clue-locked-register",
+                "npc_ref": "npc-night-clerk",
+            }
+        if actor_input.round_index == 1 and actor_input.actor_id == "investigator-1":
+            return {
+                "rule_cue": "clue_discovered",
+                "discovered_clue_refs": "clue-brass-key",
+            }
     if actor_input.round_index == 1 and actor_input.role == AiSandboxActorRole.KEEPER:
         return {
             "rule_cues": "clue_discovered,npc_reaction_shift",
@@ -1182,6 +1228,41 @@ def _party_payload(party: Any) -> JsonObject:
     }
 
 
+def _variant_behavior_payload(scenario: Any, party: Any) -> JsonObject:
+    scenario_metadata = dict(getattr(scenario, "metadata", {}) or {})
+    party_metadata = dict(getattr(party, "metadata", {}) or {})
+    return {
+        "variant": scenario_metadata.get("variant", party_metadata.get("variant", "")),
+        "seed": scenario_metadata.get("seed", party_metadata.get("seed", "")),
+        "behavior_label": scenario_metadata.get("variant_behavior_label", ""),
+        "summary": scenario_metadata.get("variant_behavior_summary", ""),
+        "scenario_focus_labels": list(
+            _pipe_metadata(scenario_metadata.get("scenario_focus_labels"))
+        ),
+        "party_archetype_labels": list(
+            _pipe_metadata(party_metadata.get("party_archetype_profile"))
+        ),
+        "kp_pacing_label": scenario_metadata.get("kp_pacing_label", ""),
+        "rule_cue_profile": list(
+            _csv_metadata(
+                party_metadata.get("rule_cue_profile")
+                or scenario_metadata.get("rule_cue_profile")
+            )
+        ),
+        "clue_progression_labels": list(
+            _pipe_metadata(
+                party_metadata.get("clue_progression_labels")
+                or scenario_metadata.get("clue_progression_labels")
+            )
+        ),
+        "pressure_type": scenario_metadata.get("pressure_type", ""),
+        "variant_behavior_fingerprint": scenario_metadata.get(
+            "variant_behavior_fingerprint",
+            party_metadata.get("variant_behavior_fingerprint", ""),
+        ),
+    }
+
+
 def _timeline_rows(loop_result: AiSandboxProviderFullAutoLoopResult | None) -> list[JsonObject]:
     if loop_result is None:
         return []
@@ -1284,6 +1365,18 @@ def _csv_metadata(value: Any) -> tuple[str, ...]:
         return ()
     if isinstance(value, str):
         parts = value.split(",")
+    elif isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
+        parts = [str(item) for item in value]
+    else:
+        parts = [str(value)]
+    return tuple(dict.fromkeys(part.strip() for part in parts if part and part.strip()))
+
+
+def _pipe_metadata(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        parts = value.split("|")
     elif isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
         parts = [str(item) for item in value]
     else:
