@@ -129,7 +129,7 @@ def _render_m0_demo_cards(props: AiSandboxInternalShellLandingProps) -> str:
           <ul>{_render_list(card.path_labels)}</ul>
           <h4>Command labels</h4>
           <ul>{_render_list(card.command_labels)}</ul>
-          <h4>Real-provider readiness</h4>
+          <h4>真实 provider 就绪状态 / Real-provider readiness</h4>
           {_render_real_provider_readiness(card.real_provider_readiness)}
           <h4>Command-copy actions</h4>
           <ul>{_render_command_copy_actions(card.command_copy_actions)}</ul>
