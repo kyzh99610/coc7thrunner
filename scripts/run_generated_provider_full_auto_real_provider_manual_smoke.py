@@ -17,6 +17,11 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from coc_runner.application.ai_sandbox_actual_http_transport import is_localhost_url
+from coc_runner.application.ai_sandbox_local_provider_preset import (
+    local_provider_request_shape,
+    local_provider_response_shape,
+    validate_local_provider_preset,
+)
 from coc_runner.cli.ai_sandbox_generated_provider_full_auto_preview import (
     run_ai_sandbox_generated_provider_full_auto_preview,
 )
@@ -39,6 +44,8 @@ ACK_FLAGS = {
     "no_table_loop": "--no-table-loop",
 }
 
+DEFAULT_PROVIDER_PRESET = "openai-compatible-chat"
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -54,6 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--players", type=int, default=2)
     parser.add_argument("--max-rounds", type=int, default=1)
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--provider-preset", default=DEFAULT_PROVIDER_PRESET)
     parser.add_argument("--timeout-seconds", type=int, default=30)
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
@@ -83,15 +91,18 @@ def run_manual_smoke(
     height: int = 720,
     skip_screenshot: bool = False,
     test_http_server: bool = False,
+    provider_preset: str | None = DEFAULT_PROVIDER_PRESET,
     acknowledgements: Mapping[str, bool] | None = None,
 ) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
+    preset_fields = _provider_preset_fields(provider_preset)
     preflight_issue = _preflight_issue(
         base_url=base_url,
         output_dir=output_dir,
         players=players,
         max_rounds=max_rounds,
         timeout_seconds=timeout_seconds,
+        provider_preset=provider_preset,
         acknowledgements=dict(acknowledgements or {}),
     )
     if preflight_issue is not None:
@@ -101,6 +112,7 @@ def run_manual_smoke(
             base_url=base_url,
             players=players,
             max_rounds=max_rounds,
+            preset_fields=preset_fields,
         )
 
     cli_output_dir = output_dir / "_cli"
@@ -127,6 +139,8 @@ def run_manual_smoke(
         "--output-dir",
         str(cli_output_dir),
         "--real-provider",
+        "--provider-preset",
+        str(preset_fields["provider_preset"]),
         "--base-url",
         str(base_url),
         "--timeout-seconds",
@@ -160,6 +174,7 @@ def run_manual_smoke(
             reason="manual_smoke_cli_failed",
             detail=cli_stderr.getvalue(),
             paths=final_paths,
+            preset_fields=preset_fields,
         )
 
     shutil.copyfile(
@@ -210,6 +225,7 @@ def run_manual_smoke(
             reason="manual_smoke_report_failed",
             detail=report_stderr.getvalue(),
             paths=final_paths,
+            preset_fields=preset_fields,
         )
 
     smoke_payload = run_visual_smoke(
@@ -234,6 +250,7 @@ def run_manual_smoke(
     run_payload = json.loads(final_paths["run_json"].read_text(encoding="utf-8"))
     return {
         "ok": bool(smoke_payload.get("success")),
+        **preset_fields,
         "skipped": False,
         "stop_reason": run_payload.get("stop_reason"),
         "generation_provider_call_count": run_payload.get("generation_provider_call_count"),
@@ -280,6 +297,7 @@ def run(
         height=args.height,
         skip_screenshot=args.skip_screenshot,
         test_http_server=args.test_http_server,
+        provider_preset=args.provider_preset,
         acknowledgements={key: bool(getattr(args, key)) for key in ACK_FLAGS},
     )
     stream = stdout or sys.stdout
@@ -299,6 +317,7 @@ def _preflight_issue(
     players: int,
     max_rounds: int,
     timeout_seconds: int,
+    provider_preset: str | None,
     acknowledgements: Mapping[str, bool],
 ) -> str | None:
     output_text = str(output_dir).replace("\\", "/").casefold()
@@ -306,6 +325,10 @@ def _preflight_issue(
         return "production_db_path_forbidden"
     if ".." in output_dir.parts:
         return "output_traversal_forbidden"
+    try:
+        validate_local_provider_preset(provider_preset or DEFAULT_PROVIDER_PRESET)
+    except ValueError:
+        return "unsupported_provider_preset"
     if not base_url:
         return "missing_base_url"
     if not is_localhost_url(str(base_url)):
@@ -329,9 +352,11 @@ def _write_skip_report(
     base_url: str | None,
     players: int,
     max_rounds: int,
+    preset_fields: Mapping[str, str],
 ) -> dict[str, Any]:
     payload = {
         "ok": True,
+        **preset_fields,
         "skipped": True,
         "stop_reason": "preflight_not_satisfied",
         "skip_reason": reason,
@@ -370,9 +395,11 @@ def _write_failure_report(
     reason: str,
     detail: str,
     paths: Mapping[str, Path],
+    preset_fields: Mapping[str, str],
 ) -> dict[str, Any]:
     payload = {
         "ok": False,
+        **preset_fields,
         "skipped": False,
         "reason": reason,
         "detail": detail,
@@ -418,6 +445,9 @@ def _skip_report_md(payload: Mapping[str, Any]) -> str:
             "",
             "- stop reason: `preflight_not_satisfied`",
             f"- skip reason: `{payload.get('skip_reason')}`",
+            f"- provider preset: `{payload.get('provider_preset')}`",
+            f"- provider request shape: `{payload.get('provider_request_shape')}`",
+            f"- provider response shape: `{payload.get('provider_response_shape')}`",
             "- provider_called=false",
             "- scenario_generated=false",
             "- party_generated=false",
@@ -434,6 +464,23 @@ def _skip_report_md(payload: Mapping[str, Any]) -> str:
             "",
         )
     )
+
+
+def _provider_preset_fields(provider_preset: str | None) -> dict[str, str]:
+    preset = str(provider_preset or DEFAULT_PROVIDER_PRESET).strip()
+    try:
+        normalized = validate_local_provider_preset(preset) or DEFAULT_PROVIDER_PRESET
+    except ValueError:
+        return {
+            "provider_preset": preset,
+            "provider_request_shape": "unsupported",
+            "provider_response_shape": "unsupported",
+        }
+    return {
+        "provider_preset": normalized,
+        "provider_request_shape": local_provider_request_shape(normalized),
+        "provider_response_shape": local_provider_response_shape(normalized),
+    }
 
 
 if __name__ == "__main__":

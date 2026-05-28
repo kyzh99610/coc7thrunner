@@ -8,17 +8,30 @@ from typing import Any
 
 import pytest
 
-from scripts.run_generated_provider_full_auto_real_mode_fake_server_smoke import (
-    _fake_generated_provider_server,
+from coc_runner.application.ai_sandbox_local_provider_preset import (
+    local_provider_request_shape,
+    local_provider_response_shape,
+)
+from scripts.run_generated_provider_full_auto_provider_preset_fake_server_matrix import (
+    MISSING_RESPONSE_FIELD_MODE,
+    NORMAL_MODE,
+    UNSAFE_RESPONSE_MODE,
+    _fake_preset_provider_server,
 )
 from scripts.run_generated_provider_full_auto_real_provider_manual_smoke import (
     ACK_FLAGS,
+    DEFAULT_PROVIDER_PRESET,
     run,
     run_manual_smoke,
 )
 
 
 ACKS = {key: True for key in ACK_FLAGS}
+PRESETS = (
+    "openai-compatible-chat",
+    "ollama-generate",
+    "llama-cpp-completion",
+)
 
 
 class GeneratedManualSmokeResult:
@@ -57,6 +70,36 @@ def test_missing_base_url_skips_without_provider_call(tmp_path: Path) -> None:
     assert payload["provider_called"] is False
 
 
+@pytest.mark.parametrize("preset", PRESETS)
+def test_manual_smoke_helper_accepts_provider_preset(
+    tmp_path: Path,
+    preset: str,
+) -> None:
+    payload = _run_skip(tmp_path, base_url=None, provider_preset=preset)
+
+    assert payload["skipped"] is True
+    assert payload["skip_reason"] == "missing_base_url"
+    assert payload["provider_preset"] == preset
+    assert payload["provider_request_shape"] == local_provider_request_shape(preset)
+    assert payload["provider_response_shape"] == local_provider_response_shape(preset)
+
+
+def test_unsupported_provider_preset_rejected_before_provider_call(
+    tmp_path: Path,
+) -> None:
+    payload = _run_skip(
+        tmp_path,
+        base_url="http://127.0.0.1:65530/generate",
+        provider_preset="haunted-provider",
+    )
+
+    assert payload["skipped"] is True
+    assert payload["skip_reason"] == "unsupported_provider_preset"
+    assert payload["provider_preset"] == "haunted-provider"
+    assert payload["provider_request_shape"] == "unsupported"
+    assert payload["provider_called"] is False
+
+
 @pytest.mark.parametrize(
     ("ack_key", "expected_flag"),
     (
@@ -80,18 +123,28 @@ def test_missing_required_ack_skips(
     acknowledgements = dict(ACKS)
     acknowledgements[ack_key] = False
 
-    payload = _run_skip(tmp_path, acknowledgements=acknowledgements)
+    payload = _run_skip(
+        tmp_path,
+        acknowledgements=acknowledgements,
+        provider_preset="ollama-generate",
+    )
 
     assert payload["skipped"] is True
     assert payload["skip_reason"] == f"missing_ack:{expected_flag}"
     assert payload["provider_called"] is False
+    assert payload["provider_preset"] == "ollama-generate"
 
 
 def test_non_localhost_url_rejected(tmp_path: Path) -> None:
-    payload = _run_skip(tmp_path, base_url="https://example.com/generate")
+    payload = _run_skip(
+        tmp_path,
+        base_url="https://example.com/generate",
+        provider_preset="llama-cpp-completion",
+    )
 
     assert payload["skipped"] is True
     assert payload["skip_reason"] == "non_localhost_base_url"
+    assert payload["provider_preset"] == "llama-cpp-completion"
 
 
 @pytest.mark.parametrize("players", (1, 5))
@@ -113,10 +166,11 @@ def test_skip_report_written(tmp_path: Path) -> None:
     payload = _run_skip(tmp_path, base_url=None)
 
     assert Path(payload["skip_json_path"]).exists()
-    assert Path(payload["skip_md_path"]).exists()
-    assert "preflight_not_satisfied" in Path(payload["skip_md_path"]).read_text(
-        encoding="utf-8"
-    )
+    skip_md = Path(payload["skip_md_path"]).read_text(encoding="utf-8")
+    assert "preflight_not_satisfied" in skip_md
+    assert f"provider preset: `{DEFAULT_PROVIDER_PRESET}`" in skip_md
+    assert "provider request shape:" in skip_md
+    assert "provider response shape:" in skip_md
 
 
 @pytest.mark.parametrize(
@@ -153,6 +207,41 @@ def test_fake_server_manual_test_mode_simulates_satisfied_preflight(
     assert result.payload["test_http_server"] is True
     assert result.payload["provider_called"] is True
     assert result.payload["real_provider_called"] is False
+
+
+@pytest.mark.parametrize("preset", PRESETS)
+def test_satisfied_fake_server_preflight_works_with_provider_preset(
+    tmp_path: Path,
+    preset: str,
+) -> None:
+    result = _run_fake_server_manual_smoke(tmp_path, provider_preset=preset)
+
+    assert result.payload["ok"] is True
+    assert result.payload["provider_preset"] == preset
+    assert result.run_json["provider_preset"] == preset
+    assert result.run_json["provider_request_shape"] == local_provider_request_shape(preset)
+    assert result.run_json["provider_response_shape"] == local_provider_response_shape(preset)
+    assert result.run_json["raw_provider_body_persisted"] is False
+    assert result.run_json["fake_server_evidence_not_real_success"] is True
+    assert result.payload["real_provider_called"] is False
+
+
+def test_provider_preset_is_passed_to_generated_full_auto_cli(tmp_path: Path) -> None:
+    preset = "llama-cpp-completion"
+    with _fake_preset_provider_server(provider_preset=preset, mode=NORMAL_MODE) as server:
+        payload = run_manual_smoke(
+            base_url=server.url,
+            output_dir=tmp_path / "phase29c-pass-through",
+            players=2,
+            max_rounds=1,
+            skip_screenshot=True,
+            test_http_server=True,
+            provider_preset=preset,
+            acknowledgements=ACKS,
+        )
+
+    assert payload["ok"] is True
+    assert set(server.request_shapes) == {local_provider_request_shape(preset)}
 
 
 def test_satisfied_fake_server_preflight_writes_run_json(tmp_path: Path) -> None:
@@ -201,6 +290,55 @@ def test_satisfied_fake_server_preflight_preserves_runtime_boundaries(
     result = _run_fake_server_manual_smoke(tmp_path)
 
     assert result.run_json[field] == expected
+
+
+@pytest.mark.parametrize(
+    "field",
+    ("provider_preset", "provider_request_shape", "provider_response_shape"),
+)
+def test_satisfied_fake_server_preflight_records_provider_preset_fields(
+    tmp_path: Path,
+    field: str,
+) -> None:
+    result = _run_fake_server_manual_smoke(
+        tmp_path,
+        provider_preset="ollama-generate",
+    )
+
+    assert result.payload[field] == result.run_json[field]
+
+
+@pytest.mark.parametrize("preset", PRESETS)
+def test_missing_provider_response_field_fails_closed(
+    tmp_path: Path,
+    preset: str,
+) -> None:
+    result = _run_fake_server_manual_smoke(
+        tmp_path,
+        provider_preset=preset,
+        fake_server_mode=MISSING_RESPONSE_FIELD_MODE,
+    )
+
+    assert result.run_json["stop_reason"] == "scenario_generation_failed"
+    assert result.run_json["scenario_generated"] is False
+    assert result.run_json["run_completed"] is False
+    assert result.run_json["raw_provider_body_persisted"] is False
+
+
+@pytest.mark.parametrize("preset", PRESETS)
+def test_unsafe_provider_response_fails_closed(
+    tmp_path: Path,
+    preset: str,
+) -> None:
+    result = _run_fake_server_manual_smoke(
+        tmp_path,
+        provider_preset=preset,
+        fake_server_mode=UNSAFE_RESPONSE_MODE,
+    )
+
+    assert result.run_json["stop_reason"] == "safety_stop"
+    assert result.run_json["scenario_generated"] is False
+    assert result.run_json["raw_provider_body_persisted"] is False
 
 
 def test_generated_satisfied_fake_server_path_has_expected_counts(
@@ -314,6 +452,7 @@ def _run_skip(
     base_url: str | None = "http://127.0.0.1:65530/generate",
     players: int = 2,
     max_rounds: int = 1,
+    provider_preset: str | None = DEFAULT_PROVIDER_PRESET,
     acknowledgements: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     return run_manual_smoke(
@@ -322,19 +461,29 @@ def _run_skip(
         players=players,
         max_rounds=max_rounds,
         skip_screenshot=True,
+        provider_preset=provider_preset,
         acknowledgements=acknowledgements if acknowledgements is not None else ACKS,
     )
 
 
-def _run_fake_server_manual_smoke(tmp_path: Path) -> GeneratedManualSmokeResult:
-    with _fake_generated_provider_server(mode="normal") as server:
+def _run_fake_server_manual_smoke(
+    tmp_path: Path,
+    *,
+    provider_preset: str = DEFAULT_PROVIDER_PRESET,
+    fake_server_mode: str = NORMAL_MODE,
+) -> GeneratedManualSmokeResult:
+    with _fake_preset_provider_server(
+        provider_preset=provider_preset,
+        mode=fake_server_mode,
+    ) as server:
         payload = run_manual_smoke(
             base_url=server.url,
-            output_dir=tmp_path / "phase25f-manual-test",
+            output_dir=tmp_path / f"phase29c-manual-test-{provider_preset}-{fake_server_mode}",
             players=2,
             max_rounds=1,
             skip_screenshot=True,
             test_http_server=True,
+            provider_preset=provider_preset,
             acknowledgements=ACKS,
         )
     assert payload["ok"] is True, payload
