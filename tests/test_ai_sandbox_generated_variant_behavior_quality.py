@@ -169,8 +169,12 @@ def test_report_and_replay_viewer_include_variant_behavior_summary(tmp_path: Pat
     assert _run_replay(preview_dir, replay_html, replay_md)["code"] == 0
 
     assert "Variant behavior summary" in report_html.read_text(encoding="utf-8")
+    assert "Rule cue profile" in report_html.read_text(encoding="utf-8")
+    assert "Clue progression labels" in report_html.read_text(encoding="utf-8")
     assert "combat_or_chase_possible" in report_html.read_text(encoding="utf-8")
     assert "Variant behavior summary" in replay_html.read_text(encoding="utf-8")
+    assert "Rule cue profile" in replay_html.read_text(encoding="utf-8")
+    assert "Clue progression labels" in replay_md.read_text(encoding="utf-8")
     assert "passenger rumor" in replay_md.read_text(encoding="utf-8")
 
 
