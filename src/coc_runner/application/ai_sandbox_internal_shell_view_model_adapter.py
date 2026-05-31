@@ -12,6 +12,7 @@ from coc_runner.application.ai_sandbox_artifact_browser_contract import (
     AiSandboxArtifactBrowserSourceMode,
     AiSandboxArtifactBrowserViewModel,
 )
+from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
 from coc_runner.application.ai_sandbox_m0_demo_command_manifest import (
     AiSandboxM0DemoCommandEntry,
     AiSandboxM0DemoCommandManifest,
@@ -359,6 +360,7 @@ class AiSandboxInternalShellViewModelAdapter:
                 "source_view_id": view_model.view_id,
                 "source": "phase21g_component_view_model_adapter",
                 "storage": "fingerprint_only",
+                **display_locale_payload(),
             },
         )
         return replace(props, props_fingerprint=self.compute_props_fingerprint(props))
@@ -533,6 +535,7 @@ def _section_props(item_count: int) -> tuple[AiSandboxInternalShellSectionProps,
 def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
     command_manifest = build_generated_full_auto_m0_demo_command_manifest()
     readiness = command_manifest.real_provider_readiness
+    locale_metadata = display_locale_payload()
     disabled_actions = (
         AiSandboxInternalShellActionProps(
             action_id="m0-open-local-file",
@@ -630,6 +633,9 @@ def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
                 "这是一个本地开发用预览，不会写入正式跑团状态。",
                 "所有结果都是 artifact-only，需要人工审阅后才能用于正式交接。",
                 "真实 provider smoke 只有在 operator 明确提供 localhost endpoint 和全部 ack 后才允许执行。",
+                f"display_locale={locale_metadata['display_locale']}",
+                f"language_preference={locale_metadata['language_preference']}",
+                f"localized_copy_profile={locale_metadata['localized_copy_profile']}",
                 "mock_provider",
                 "not_authoritative",
                 "canonical_state_mutated=false",
@@ -677,6 +683,7 @@ def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
                 "source": "static_m0_demo_card",
                 "runtime_artifact_read": "false",
                 "production_route": "false",
+                **locale_metadata,
                 "command_manifest_id": command_manifest.manifest_id,
                 "command_manifest_fingerprint": command_manifest.manifest_fingerprint,
             },

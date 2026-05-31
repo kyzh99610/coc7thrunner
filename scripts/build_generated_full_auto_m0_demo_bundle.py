@@ -26,6 +26,7 @@ from coc_runner.application.ai_sandbox_provider_generation_service import (
     generated_variant_fingerprint,
     is_safe_generated_seed,
 )
+from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
 from coc_runner.cli.ai_sandbox_generated_full_auto_replay_viewer import (
     run_ai_sandbox_generated_full_auto_replay_viewer,
 )
@@ -286,6 +287,9 @@ def run(
         {
             "ok": True,
             "demo_id": manifest["demo_id"],
+            "display_locale": manifest["display_locale"],
+            "language_preference": manifest["language_preference"],
+            "localized_copy_profile": manifest["localized_copy_profile"],
             "variant": manifest["variant"],
             "seed": manifest["seed"],
             "variant_fingerprint": manifest["variant_fingerprint"],
@@ -392,6 +396,7 @@ def render_index_html(*, run_payload: dict[str, Any], paths: dict[str, Path]) ->
     link_items = "\n".join(
         f'<li><a href="{_e(href)}">{_e(label)}</a></li>' for label, href in links
     )
+    locale_metadata = _locale_metadata(run_payload)
     return "\n".join(
         (
             "<!doctype html>",
@@ -444,7 +449,11 @@ def render_index_html(*, run_payload: dict[str, Any], paths: dict[str, Path]) ->
             _badge("No table-loop"),
             _badge("Requires human review for handoff"),
             "</div>",
-            "<p>mock_provider · not_authoritative · canonical_state_mutated=false · provider_preset · variant_fingerprint</p>",
+            "<p>display_locale="
+            f"{_e(locale_metadata['display_locale'])} · language_preference="
+            f"{_e(locale_metadata['language_preference'])} · localized_copy_profile="
+            f"{_e(locale_metadata['localized_copy_profile'])} · mock_provider · not_authoritative · "
+            "canonical_state_mutated=false · provider_preset · variant_fingerprint</p>",
             "</section>",
             '<section class="panel">',
             "<h2>Demo artifacts</h2>",
@@ -468,6 +477,9 @@ def render_index_html(*, run_payload: dict[str, Any], paths: dict[str, Path]) ->
             _row("max rounds", run_payload.get("max_rounds")),
             _row("variant", run_payload.get("variant")),
             _row("seed", run_payload.get("seed")),
+            _row("display_locale", locale_metadata["display_locale"]),
+            _row("language_preference", locale_metadata["language_preference"]),
+            _row("localized_copy_profile", locale_metadata["localized_copy_profile"]),
             _row("stop reason", run_payload.get("stop_reason")),
             _row("generation provider call count", run_payload.get("generation_provider_call_count")),
             _row("run provider call count", run_payload.get("run_provider_call_count")),
@@ -494,6 +506,9 @@ def render_index_markdown(*, run_payload: dict[str, Any], paths: dict[str, Path]
             "这是一个本地开发用预览，不会写入正式跑团状态。所有结果都是 artifact-only，需要人工审阅后才能用于正式交接。",
             "",
             "Technical flags: `mock_provider`, `not_authoritative`, `canonical_state_mutated=false`, `provider_preset`, `variant_fingerprint`.",
+            f"`display_locale={_locale_metadata(run_payload)['display_locale']}`. "
+            f"`language_preference={_locale_metadata(run_payload)['language_preference']}`. "
+            f"`localized_copy_profile={_locale_metadata(run_payload)['localized_copy_profile']}`.",
             "",
             "## Artifacts",
             f"- Open HTML report: `{paths['report_html'].name}`",
@@ -583,6 +598,7 @@ def build_manifest(
     ]
     return {
         "demo_id": "generated-full-auto-m0-demo",
+        **display_locale_payload(),
         "sample_id": run_payload.get("sample_id"),
         "variant": run_payload.get("variant") or DEFAULT_GENERATED_VARIANT,
         "seed": run_payload.get("seed") or DEFAULT_GENERATED_SEED,
@@ -625,6 +641,19 @@ def _artifact_entry(output_dir: Path, path: Path, kind: str) -> dict[str, Any]:
         "kind": kind,
         "size_bytes": path.stat().st_size,
         "fingerprint": _file_fingerprint(path),
+    }
+
+
+def _locale_metadata(payload: Mapping[str, Any]) -> Mapping[str, str]:
+    defaults = display_locale_payload()
+    return {
+        "display_locale": str(payload.get("display_locale") or defaults["display_locale"]),
+        "language_preference": str(
+            payload.get("language_preference") or defaults["language_preference"]
+        ),
+        "localized_copy_profile": str(
+            payload.get("localized_copy_profile") or defaults["localized_copy_profile"]
+        ),
     }
 
 

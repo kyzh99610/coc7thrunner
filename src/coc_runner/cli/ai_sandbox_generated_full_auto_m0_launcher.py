@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from scripts.build_generated_full_auto_m0_demo_bundle import run as run_m0_bundle_builder
+from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
 from coc_runner.application.ai_sandbox_provider_generation_service import (
     DEFAULT_GENERATED_SEED,
     DEFAULT_GENERATED_VARIANT,
@@ -161,6 +162,9 @@ def run_ai_sandbox_generated_full_auto_m0_launcher(
         {
             "ok": True,
             "launcher_id": status["launcher_id"],
+            "display_locale": status["display_locale"],
+            "language_preference": status["language_preference"],
+            "localized_copy_profile": status["localized_copy_profile"],
             "variant": status["variant"],
             "seed": status["seed"],
             "variant_fingerprint": status["variant_fingerprint"],
@@ -291,6 +295,7 @@ def _build_status_payload(
     )
     return {
         "launcher_id": "generated-full-auto-m0-launcher",
+        **display_locale_payload(),
         "output_dir": str(output_dir),
         "players": players,
         "max_rounds": max_rounds,
@@ -405,6 +410,9 @@ def _render_status_markdown(status: Mapping[str, Any]) -> str:
             "- Requires human review for handoff",
             "",
             "## Status",
+            f"- display_locale={status['display_locale']}",
+            f"- language_preference={status['language_preference']}",
+            f"- localized_copy_profile={status['localized_copy_profile']}",
             f"- players: `{status['players']}`",
             f"- max rounds: `{status['max_rounds']}`",
             f"- variant: `{status['variant']}`",

@@ -8,6 +8,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
+from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
+
 
 REQUIRED_ACK_FLAGS = {
     "sandbox_only_ack": "--sandbox-only-ack",
@@ -167,6 +169,11 @@ def run_ai_sandbox_generated_full_auto_replay_viewer(
             "ok": True,
             "html_path": str(paths["output_html"]),
             "markdown_path": str(paths["output_md"]),
+            "display_locale": _locale_metadata(run_payload)["display_locale"],
+            "language_preference": _locale_metadata(run_payload)["language_preference"],
+            "localized_copy_profile": _locale_metadata(run_payload)[
+                "localized_copy_profile"
+            ],
             "run_id": run_payload.get("run_id"),
             "stop_reason": run_payload.get("stop_reason"),
             "run_fingerprint": run_payload.get("run_fingerprint"),
@@ -201,6 +208,7 @@ def render_replay_viewer_html(
     variant_behavior = run_payload.get("variant_behavior_summary") or {}
     rule_cue_summary = run_payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
+    locale_metadata = _locale_metadata(run_payload)
     parts = [
         "<!doctype html>",
         '<html lang="zh-CN">',
@@ -240,7 +248,10 @@ def render_replay_viewer_html(
         _badge("No table-loop"),
         _badge("Requires human review for handoff"),
         "</div>",
-        "<p class=\"technical-flags\">mock_provider · not_authoritative · "
+        "<p class=\"technical-flags\">display_locale="
+        f"{_e(locale_metadata['display_locale'])} · language_preference="
+        f"{_e(locale_metadata['language_preference'])} · localized_copy_profile="
+        f"{_e(locale_metadata['localized_copy_profile'])} · mock_provider · not_authoritative · "
         "canonical_state_mutated=false · provider_preset · variant_fingerprint</p>",
         "</section>",
         '<section class="panel">',
@@ -260,6 +271,9 @@ def render_replay_viewer_html(
         '<dl class="summary-grid">',
         _row("variant", run_payload.get("variant")),
         _row("seed", run_payload.get("seed")),
+        _row("display_locale", locale_metadata["display_locale"]),
+        _row("language_preference", locale_metadata["language_preference"]),
+        _row("localized_copy_profile", locale_metadata["localized_copy_profile"]),
         _row("variant fingerprint", run_payload.get("variant_fingerprint")),
         _row("Stop reason", run_payload.get("stop_reason")),
         _row("observer report id", observer_summary.get("report_id")),
@@ -354,6 +368,7 @@ def render_replay_viewer_markdown(
     rule_cue_summary = run_payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
     variant_behavior = run_payload.get("variant_behavior_summary") or {}
+    locale_metadata = _locale_metadata(run_payload)
     return "\n".join(
         (
             "# 回放 / 观察者视图 · Generated Full-Auto Replay Viewer",
@@ -366,6 +381,9 @@ def render_replay_viewer_markdown(
             "",
             "Technical flags: `mock_provider`, `not_authoritative`, "
             "`canonical_state_mutated=false`, `provider_preset`, `variant_fingerprint`.",
+            f"`display_locale={locale_metadata['display_locale']}`. "
+            f"`language_preference={locale_metadata['language_preference']}`. "
+            f"`localized_copy_profile={locale_metadata['localized_copy_profile']}`.",
             "",
             "这是一个本地开发用预览，不会写入正式跑团状态。"
             "所有结果都是 artifact-only，需要人工审阅后才能用于正式交接。",
@@ -510,6 +528,19 @@ def _timeline_row(event: Mapping[str, Any]) -> str:
             "</li>",
         )
     )
+
+
+def _locale_metadata(payload: Mapping[str, Any]) -> Mapping[str, str]:
+    defaults = display_locale_payload()
+    return {
+        "display_locale": str(payload.get("display_locale") or defaults["display_locale"]),
+        "language_preference": str(
+            payload.get("language_preference") or defaults["language_preference"]
+        ),
+        "localized_copy_profile": str(
+            payload.get("localized_copy_profile") or defaults["localized_copy_profile"]
+        ),
+    }
 
 
 def _card(title: str, body: str) -> str:

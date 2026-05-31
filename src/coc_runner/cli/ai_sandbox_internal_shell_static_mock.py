@@ -17,6 +17,7 @@ from coc_runner.application.ai_sandbox_artifact_browser_contract import (
 from coc_runner.application.ai_sandbox_artifact_browser_fixtures import (
     build_sample_artifact_browser_view_model,
 )
+from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
 from coc_runner.application.ai_sandbox_m0_demo_command_manifest import (
     AiSandboxM0DemoCommandEntry,
     build_generated_full_auto_m0_demo_command_manifest,
@@ -272,6 +273,7 @@ def render_internal_shell_static_mock_html(view: AiSandboxArtifactBrowserViewMod
 
 def _render_m0_demo_card() -> str:
     command_manifest = build_generated_full_auto_m0_demo_command_manifest()
+    locale_metadata = display_locale_payload()
     return "\n".join(
         (
             '<section class="panel m0-demo-card">',
@@ -333,6 +335,9 @@ def _render_m0_demo_card() -> str:
             _li("不调用 table-loop"),
             _li("交接前需要人工审阅"),
             _li("真实 provider smoke 只有在 operator 明确提供 localhost endpoint 和全部 ack 后才允许执行。"),
+            _li(f"display_locale={locale_metadata['display_locale']}"),
+            _li(f"language_preference={locale_metadata['language_preference']}"),
+            _li(f"localized_copy_profile={locale_metadata['localized_copy_profile']}"),
             _li("mock_provider"),
             _li("not_authoritative"),
             _li("canonical_state_mutated=false"),

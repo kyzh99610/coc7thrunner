@@ -21,6 +21,7 @@ from coc_runner.application.ai_sandbox_provider_generation_service import (
     generated_variant_fingerprint,
     is_safe_generated_seed,
 )
+from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
 from coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher import (
     run_ai_sandbox_generated_full_auto_m0_launcher,
 )
@@ -185,6 +186,9 @@ def run(
         {
             "ok": True,
             "gallery_id": manifest["gallery_id"],
+            "display_locale": manifest["display_locale"],
+            "language_preference": manifest["language_preference"],
+            "localized_copy_profile": manifest["localized_copy_profile"],
             "index_html_path": str(paths["index_html"]),
             "index_md_path": str(paths["index_md"]),
             "manifest_path": str(paths["manifest"]),
@@ -394,6 +398,7 @@ def _variant_entry(
 def build_gallery_manifest(entries: list[JsonObject]) -> JsonObject:
     return {
         "gallery_id": "generated-full-auto-variant-gallery",
+        **display_locale_payload(),
         "variants": entries,
         "variant_count": len(entries),
         "mock_provider": True,
@@ -414,6 +419,7 @@ def build_gallery_manifest(entries: list[JsonObject]) -> JsonObject:
 
 def render_gallery_index_html(manifest: Mapping[str, Any]) -> str:
     cards = "\n".join(_variant_card(entry) for entry in manifest.get("variants") or [])
+    locale_metadata = _locale_metadata(manifest)
     return "\n".join(
         (
             "<!doctype html>",
@@ -460,7 +466,11 @@ def render_gallery_index_html(manifest: Mapping[str, Any]) -> str:
             _badge("No table-loop"),
             _badge("Requires human review for handoff"),
             "</div>",
-            "<p>mock_provider · not_authoritative · canonical_state_mutated=false · provider_preset · variant_fingerprint</p>",
+            "<p>display_locale="
+            f"{_e(locale_metadata['display_locale'])} · language_preference="
+            f"{_e(locale_metadata['language_preference'])} · localized_copy_profile="
+            f"{_e(locale_metadata['localized_copy_profile'])} · mock_provider · not_authoritative · "
+            "canonical_state_mutated=false · provider_preset · variant_fingerprint</p>",
             "</section>",
             '<section class="panel">',
             "<h2>Variant runs</h2>",
@@ -479,6 +489,9 @@ def render_gallery_index_html(manifest: Mapping[str, Any]) -> str:
             _row("canonical state mutated", "false"),
             _row("table-loop used", "false"),
             _row("behavior memory updated", "false"),
+            _row("display_locale", locale_metadata["display_locale"]),
+            _row("language_preference", locale_metadata["language_preference"]),
+            _row("localized_copy_profile", locale_metadata["localized_copy_profile"]),
             _row("gallery fingerprint", manifest.get("gallery_fingerprint")),
             "</dl>",
             "</section>",
@@ -490,6 +503,7 @@ def render_gallery_index_html(manifest: Mapping[str, Any]) -> str:
 
 
 def render_gallery_index_markdown(manifest: Mapping[str, Any]) -> str:
+    locale_metadata = _locale_metadata(manifest)
     lines = [
         "# 变体画廊 · Generated Full-Auto Variant Gallery",
         "",
@@ -499,6 +513,9 @@ def render_gallery_index_markdown(manifest: Mapping[str, Any]) -> str:
         "所有结果都是 artifact-only，需要人工审阅后才能用于正式交接。",
         "",
         "Technical flags: `mock_provider`, `not_authoritative`, `canonical_state_mutated=false`, `provider_preset`, `variant_fingerprint`.",
+        f"`display_locale={locale_metadata['display_locale']}`. "
+        f"`language_preference={locale_metadata['language_preference']}`. "
+        f"`localized_copy_profile={locale_metadata['localized_copy_profile']}`.",
         "",
         "Sandbox only. Mock provider only. Artifact-only. Not authoritative. "
         "No DB write. No real provider. No review enqueue. No canonical mutation. "
@@ -558,6 +575,19 @@ def _variant_card(entry: Mapping[str, Any]) -> str:
             "</article>",
         )
     )
+
+
+def _locale_metadata(payload: Mapping[str, Any]) -> Mapping[str, str]:
+    defaults = display_locale_payload()
+    return {
+        "display_locale": str(payload.get("display_locale") or defaults["display_locale"]),
+        "language_preference": str(
+            payload.get("language_preference") or defaults["language_preference"]
+        ),
+        "localized_copy_profile": str(
+            payload.get("localized_copy_profile") or defaults["localized_copy_profile"]
+        ),
+    }
 
 
 def _roster_label(roster: list[Any]) -> str:

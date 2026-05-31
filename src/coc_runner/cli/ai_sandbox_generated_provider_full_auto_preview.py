@@ -11,6 +11,7 @@ from coc_runner.application.ai_sandbox_actual_http_transport import (
     AiSandboxActualHttpTransport,
     is_localhost_url,
 )
+from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
 from coc_runner.application.ai_sandbox_full_auto_run_contract import (
     AiSandboxFullAutoStopReason,
     stable_fingerprint,
@@ -580,6 +581,9 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
             "variant": payload["variant"],
             "seed": payload["seed"],
             "variant_fingerprint": payload["variant_fingerprint"],
+            "display_locale": payload["display_locale"],
+            "language_preference": payload["language_preference"],
+            "localized_copy_profile": payload["localized_copy_profile"],
             "provider_preset": payload["provider_preset"],
             "json_path": str(json_path),
             "preview_path": str(preview_path),
@@ -640,6 +644,7 @@ def build_integrated_artifacts(
     run_fingerprint = loop_result.run_fingerprint if loop_result is not None else ""
     payload: JsonObject = {
         "generation_id": generation_result.request_id,
+        **display_locale_payload(),
         "sample_id": args.sample,
         "variant": args.variant,
         "seed": args.seed,
@@ -720,6 +725,9 @@ def build_integrated_artifacts(
             "variant": payload["variant"],
             "seed": payload["seed"],
             "variant_fingerprint": payload["variant_fingerprint"],
+            "display_locale": payload["display_locale"],
+            "language_preference": payload["language_preference"],
+            "localized_copy_profile": payload["localized_copy_profile"],
             "variant_behavior_summary": payload["variant_behavior_summary"],
             "stop_reason": payload["stop_reason"],
         }
@@ -775,6 +783,10 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             "# Generated provider-backed full-auto AI Sandbox preview",
             "",
             f"Sandbox only. Generated scenario. Generated party. {provider_copy}",
+            "",
+            f"- display_locale={payload.get('display_locale')}",
+            f"- language_preference={payload.get('language_preference')}",
+            f"- localized_copy_profile={payload.get('localized_copy_profile')}",
             "",
             "## Variant preset",
             f"- variant: `{payload.get('variant')}`",

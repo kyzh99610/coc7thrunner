@@ -8,6 +8,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
+from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
+
 
 REQUIRED_ACK_FLAGS = {
     "sandbox_only_ack": "--sandbox-only-ack",
@@ -164,6 +166,11 @@ def run_ai_sandbox_generated_provider_full_auto_report_html(
         {
             "ok": True,
             "output_path": str(paths["output"]),
+            "display_locale": _locale_metadata(run_payload)["display_locale"],
+            "language_preference": _locale_metadata(run_payload)["language_preference"],
+            "localized_copy_profile": _locale_metadata(run_payload)[
+                "localized_copy_profile"
+            ],
             "generation_id": run_payload.get("generation_id"),
             "run_id": run_payload.get("run_id"),
             "stop_reason": run_payload.get("stop_reason"),
@@ -206,6 +213,7 @@ def render_generated_provider_full_auto_report_html(
     rule_cue_summary = run_payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
     investigator_quality = party_quality.get("investigator_public_summaries") or ()
+    locale_metadata = _locale_metadata(run_payload)
     guarantees = {
         "not_authoritative": run_payload.get("not_authoritative") is True,
         "canonical_state_mutated": run_payload.get("canonical_state_mutated") is False,
@@ -301,7 +309,10 @@ def render_generated_provider_full_auto_report_html(
         _badge("No table-loop"),
         _badge("Requires human review for handoff"),
         "</div>",
-        "<p class=\"technical-flags\">mock_provider · not_authoritative · "
+        "<p class=\"technical-flags\">display_locale="
+        f"{_e(locale_metadata['display_locale'])} · language_preference="
+        f"{_e(locale_metadata['language_preference'])} · localized_copy_profile="
+        f"{_e(locale_metadata['localized_copy_profile'])} · mock_provider · not_authoritative · "
         "canonical_state_mutated=false · provider_preset · variant_fingerprint</p>",
         "</section>",
         '<section class="panel cards-panel">',
@@ -325,6 +336,9 @@ def render_generated_provider_full_auto_report_html(
         '<dl class="summary-grid">',
         _row("variant", run_payload.get("variant")),
         _row("seed", run_payload.get("seed")),
+        _row("display_locale", locale_metadata["display_locale"]),
+        _row("language_preference", locale_metadata["language_preference"]),
+        _row("localized_copy_profile", locale_metadata["localized_copy_profile"]),
         _row("variant fingerprint", run_payload.get("variant_fingerprint")),
         _row("scenario artifact fingerprint", run_payload.get("scenario_artifact_fingerprint")),
         _row("party artifact fingerprint", run_payload.get("party_artifact_fingerprint")),
@@ -478,6 +492,19 @@ def _timeline_row(event: Mapping[str, Any]) -> str:
             "</li>",
         )
     )
+
+
+def _locale_metadata(payload: Mapping[str, Any]) -> Mapping[str, str]:
+    defaults = display_locale_payload()
+    return {
+        "display_locale": str(payload.get("display_locale") or defaults["display_locale"]),
+        "language_preference": str(
+            payload.get("language_preference") or defaults["language_preference"]
+        ),
+        "localized_copy_profile": str(
+            payload.get("localized_copy_profile") or defaults["localized_copy_profile"]
+        ),
+    }
 
 
 def _missing_required_ack(args: argparse.Namespace) -> str | None:
