@@ -136,6 +136,8 @@ def test_m0_demo_card_contains_mock_provider_cyber_cricket_preview() -> None:
         "Scenario premise comparison",
         "Replay viewer links",
         "Real-provider manual smoke templates",
+        "Locale-aware command templates",
+        "--display-locale zh-CN",
         "Real-provider readiness",
         "not_ready_missing_endpoint",
         "OpenAI-compatible",
@@ -163,6 +165,8 @@ def test_m0_demo_card_contains_mock_provider_cyber_cricket_preview() -> None:
         "Do not auto-start model",
         "Do not use non-localhost provider",
         "Do not persist raw provider body",
+        "display_locale=zh-CN",
+        "language_preference=zh-CN-first",
     ),
 )
 def test_m0_demo_card_contains_capabilities(capability: str) -> None:
@@ -194,6 +198,7 @@ def test_m0_demo_card_contains_path_labels(path_label: str) -> None:
         r"scripts\build_generated_full_auto_variant_gallery.py",
         r"scripts\visual_smoke_generated_full_auto_variant_gallery.py",
         r"scripts\run_generated_provider_full_auto_real_provider_manual_smoke.py",
+        r"--display-locale zh-CN",
         r"http://127.0.0.1:<PORT>/<ENDPOINT>",
         r"Copy OpenAI-compatible manual smoke command",
         r"Copy Ollama generate manual smoke command",

@@ -8,6 +8,8 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any
 
+from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
+
 
 JsonObject = dict[str, Any]
 
@@ -254,8 +256,14 @@ def build_generated_full_auto_m0_demo_command_manifest(
             "run_real_provider_manual_smoke_template",
             "Copy real-provider manual smoke template",
             _real_provider_manual_smoke_command(real_provider_base_url),
-            "Template only; requires explicit localhost endpoint and acknowledgements.",
-            {"command_kind": "real_provider_manual_smoke_template"},
+            (
+                "Template only; requires explicit localhost endpoint and acknowledgements. "
+                "display_locale inherited from generated artifact path when supported."
+            ),
+            {
+                "command_kind": "real_provider_manual_smoke_template",
+                "display_locale_note": "display_locale inherited from generated artifact path when supported",
+            },
         ),
         _entry(
             "copy_openai_compatible_manual_smoke_template",
@@ -264,10 +272,14 @@ def build_generated_full_auto_m0_demo_command_manifest(
                 real_provider_base_url,
                 provider_preset="openai-compatible-chat",
             ),
-            "OpenAI-compatible endpoint template; copy-only and requires operator verification.",
+            (
+                "OpenAI-compatible endpoint template; copy-only and requires operator verification. "
+                "display_locale inherited from generated artifact path when supported."
+            ),
             {
                 "command_kind": "provider_preset_manual_smoke_template",
                 "provider_preset": "openai-compatible-chat",
+                "display_locale_note": "display_locale inherited from generated artifact path when supported",
             },
         ),
         _entry(
@@ -277,10 +289,14 @@ def build_generated_full_auto_m0_demo_command_manifest(
                 real_provider_base_url,
                 provider_preset="ollama-generate",
             ),
-            "Ollama /api/generate style endpoint template; copy-only and requires operator verification.",
+            (
+                "Ollama /api/generate style endpoint template; copy-only and requires operator verification. "
+                "display_locale inherited from generated artifact path when supported."
+            ),
             {
                 "command_kind": "provider_preset_manual_smoke_template",
                 "provider_preset": "ollama-generate",
+                "display_locale_note": "display_locale inherited from generated artifact path when supported",
             },
         ),
         _entry(
@@ -290,10 +306,14 @@ def build_generated_full_auto_m0_demo_command_manifest(
                 real_provider_base_url,
                 provider_preset="llama-cpp-completion",
             ),
-            "llama.cpp /completion style endpoint template; copy-only and requires operator verification.",
+            (
+                "llama.cpp /completion style endpoint template; copy-only and requires operator verification. "
+                "display_locale inherited from generated artifact path when supported."
+            ),
             {
                 "command_kind": "provider_preset_manual_smoke_template",
                 "provider_preset": "llama-cpp-completion",
+                "display_locale_note": "display_locale inherited from generated artifact path when supported",
             },
         ),
     )
@@ -306,6 +326,7 @@ def build_generated_full_auto_m0_demo_command_manifest(
             "surface": "generated_full_auto_m0_demo_command_copy",
             "copy_only": "true",
             "exec_bound": "false",
+            **display_locale_payload(),
         },
     )
     validation = AiSandboxM0DemoCommandManifestPolicy().validate_manifest(manifest)
@@ -368,6 +389,7 @@ def _launcher_command(output_dir_label: str) -> str:
         (
             r".\.venv\Scripts\python.exe -m coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher `",
             rf"  --output-dir {output_dir_label} `",
+            "  --display-locale zh-CN `",
             "  --players 3 `",
             "  --max-rounds 3 `",
             "  --mock-provider `",
@@ -406,6 +428,7 @@ def _variant_gallery_build_command(output_dir_label: str) -> str:
         (
             r".\.venv\Scripts\python.exe scripts\build_generated_full_auto_variant_gallery.py `",
             rf"  --output-dir {output_dir_label} `",
+            "  --display-locale zh-CN `",
             "  --variant fog-hotel:seed-fog-1 `",
             "  --variant locked-museum:vault-5 `",
             "  --variant midnight-train:rail-13 `",

@@ -74,6 +74,12 @@ def test_launch_command_references_m0_launcher_module() -> None:
     assert "coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher" in entry.command_text
 
 
+def test_launch_command_contains_explicit_display_locale() -> None:
+    entry = _entries_by_id()["launch_m0_demo_bundle"]
+
+    assert "--display-locale zh-CN" in entry.command_text
+
+
 @pytest.mark.parametrize(
     "flag",
     (
@@ -124,6 +130,12 @@ def test_gallery_build_command_references_gallery_builder() -> None:
     entry = _entries_by_id()["build_variant_gallery"]
 
     assert "build_generated_full_auto_variant_gallery.py" in entry.command_text
+
+
+def test_gallery_build_command_contains_explicit_display_locale() -> None:
+    entry = _entries_by_id()["build_variant_gallery"]
+
+    assert "--display-locale zh-CN" in entry.command_text
 
 
 def test_gallery_smoke_command_references_gallery_visual_smoke() -> None:
@@ -245,6 +257,33 @@ def test_manual_smoke_templates_are_copy_only_and_disabled() -> None:
         assert entry.canonical_state_mutated is False
         assert entry.table_loop_used is False
         assert entry.behavior_memory_updated is False
+
+
+def test_manual_smoke_templates_explain_locale_inheritance_note() -> None:
+    for command_id in (
+        "run_real_provider_manual_smoke_template",
+        "copy_openai_compatible_manual_smoke_template",
+        "copy_ollama_generate_manual_smoke_template",
+        "copy_llama_cpp_completion_manual_smoke_template",
+    ):
+        entry = _entries_by_id()[command_id]
+
+        assert "display_locale inherited from generated artifact path when supported" in (
+            entry.description
+        )
+        assert entry.metadata
+        assert (
+            entry.metadata["display_locale_note"]
+            == "display_locale inherited from generated artifact path when supported"
+        )
+
+
+def test_command_manifest_exposes_locale_metadata() -> None:
+    metadata = _manifest().metadata or {}
+
+    assert metadata["display_locale"] == "zh-CN"
+    assert metadata["language_preference"] == "zh-CN-first"
+    assert metadata["localized_copy_profile"] == "zh-CN-dev-preview"
 
 
 def test_command_manifest_exposes_real_provider_readiness_metadata() -> None:
