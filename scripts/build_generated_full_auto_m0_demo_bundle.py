@@ -26,7 +26,12 @@ from coc_runner.application.ai_sandbox_provider_generation_service import (
     generated_variant_fingerprint,
     is_safe_generated_seed,
 )
-from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
+from coc_runner.application.ai_sandbox_display_locale import (
+    DEFAULT_DISPLAY_LOCALE,
+    SUPPORTED_DISPLAY_LOCALES,
+    display_locale_payload,
+    validate_display_locale,
+)
 from coc_runner.cli.ai_sandbox_generated_full_auto_replay_viewer import (
     run_ai_sandbox_generated_full_auto_replay_viewer,
 )
@@ -91,6 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
     )
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--display-locale", default=DEFAULT_DISPLAY_LOCALE)
     parser.add_argument("--players", type=int, required=True)
     parser.add_argument("--max-rounds", type=int, required=True)
     parser.add_argument("--variant", default=DEFAULT_GENERATED_VARIANT)
@@ -148,6 +154,8 @@ def run(
         [
             "--sample",
             "generated-fog-hotel-full-auto",
+            "--display-locale",
+            str(args.display_locale),
             "--players",
             str(args.players),
             "--max-rounds",
@@ -335,12 +343,27 @@ def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
         return ("--variant must be one of the supported generated presets.", "--variant")
     if not is_safe_generated_seed(str(args.seed)):
         return ("--seed must be a safe short token.", "--seed")
+    display_locale_error = _validate_display_locale_arg(args)
+    if display_locale_error is not None:
+        return display_locale_error
     missing_ack = _missing_required_ack(args)
     if missing_ack is not None:
         return (f"Missing required boundary acknowledgement: {missing_ack}", missing_ack)
     output_error = _validate_output_dir(Path(args.output_dir))
     if output_error is not None:
         return (output_error, "--output-dir")
+    return None
+
+
+def _validate_display_locale_arg(args: argparse.Namespace) -> tuple[str, str] | None:
+    try:
+        validate_display_locale(str(args.display_locale))
+    except ValueError:
+        supported = ", ".join(SUPPORTED_DISPLAY_LOCALES)
+        return (
+            f"--display-locale must be one of: {supported}.",
+            "--display-locale",
+        )
     return None
 
 
@@ -598,7 +621,7 @@ def build_manifest(
     ]
     return {
         "demo_id": "generated-full-auto-m0-demo",
-        **display_locale_payload(),
+        **_locale_metadata(run_payload),
         "sample_id": run_payload.get("sample_id"),
         "variant": run_payload.get("variant") or DEFAULT_GENERATED_VARIANT,
         "seed": run_payload.get("seed") or DEFAULT_GENERATED_SEED,

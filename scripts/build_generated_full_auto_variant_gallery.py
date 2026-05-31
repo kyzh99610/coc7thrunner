@@ -21,7 +21,12 @@ from coc_runner.application.ai_sandbox_provider_generation_service import (
     generated_variant_fingerprint,
     is_safe_generated_seed,
 )
-from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
+from coc_runner.application.ai_sandbox_display_locale import (
+    DEFAULT_DISPLAY_LOCALE,
+    SUPPORTED_DISPLAY_LOCALES,
+    display_locale_payload,
+    validate_display_locale,
+)
 from coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher import (
     run_ai_sandbox_generated_full_auto_m0_launcher,
 )
@@ -84,6 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
     )
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--display-locale", default=DEFAULT_DISPLAY_LOCALE)
     parser.add_argument("--variant", action="append", required=True)
     parser.add_argument("--players", type=int, required=True)
     parser.add_argument("--max-rounds", type=int, required=True)
@@ -150,7 +156,7 @@ def run(
             )
         )
 
-    manifest = build_gallery_manifest(entries)
+    manifest = build_gallery_manifest(entries, display_locale=str(args.display_locale))
     index_html = render_gallery_index_html(manifest)
     index_md = render_gallery_index_markdown(manifest)
     paths["index_html"].write_text(index_html, encoding="utf-8")
@@ -224,6 +230,9 @@ def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
         return ("--players must be between 2 and 4.", "--players")
     if args.max_rounds < 1 or args.max_rounds > 10:
         return ("--max-rounds must be between 1 and 10.", "--max-rounds")
+    display_locale_error = _validate_display_locale_arg(args)
+    if display_locale_error is not None:
+        return display_locale_error
     missing_ack = _missing_required_ack(args)
     if missing_ack is not None:
         return (f"Missing required boundary acknowledgement: {missing_ack}", missing_ack)
@@ -234,6 +243,18 @@ def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
         parsed = _parse_variant_spec(spec)
         if parsed.get("error"):
             return (str(parsed["error"]), "--variant")
+    return None
+
+
+def _validate_display_locale_arg(args: argparse.Namespace) -> tuple[str, str] | None:
+    try:
+        validate_display_locale(str(args.display_locale))
+    except ValueError:
+        supported = ", ".join(SUPPORTED_DISPLAY_LOCALES)
+        return (
+            f"--display-locale must be one of: {supported}.",
+            "--display-locale",
+        )
     return None
 
 
@@ -290,6 +311,8 @@ def _run_variant_bundle(
         [
             "--output-dir",
             str(variant_dir),
+            "--display-locale",
+            str(args.display_locale),
             "--players",
             str(args.players),
             "--max-rounds",
@@ -395,10 +418,14 @@ def _variant_entry(
     }
 
 
-def build_gallery_manifest(entries: list[JsonObject]) -> JsonObject:
+def build_gallery_manifest(
+    entries: list[JsonObject],
+    *,
+    display_locale: str = DEFAULT_DISPLAY_LOCALE,
+) -> JsonObject:
     return {
         "gallery_id": "generated-full-auto-variant-gallery",
-        **display_locale_payload(),
+        **display_locale_payload(display_locale),
         "variants": entries,
         "variant_count": len(entries),
         "mock_provider": True,

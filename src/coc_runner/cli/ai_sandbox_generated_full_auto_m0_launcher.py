@@ -8,7 +8,12 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from scripts.build_generated_full_auto_m0_demo_bundle import run as run_m0_bundle_builder
-from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
+from coc_runner.application.ai_sandbox_display_locale import (
+    DEFAULT_DISPLAY_LOCALE,
+    SUPPORTED_DISPLAY_LOCALES,
+    display_locale_payload,
+    validate_display_locale,
+)
 from coc_runner.application.ai_sandbox_provider_generation_service import (
     DEFAULT_GENERATED_SEED,
     DEFAULT_GENERATED_VARIANT,
@@ -60,6 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
     )
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--display-locale", default=DEFAULT_DISPLAY_LOCALE)
     parser.add_argument("--players", required=True, type=int)
     parser.add_argument("--max-rounds", required=True, type=int)
     parser.add_argument("--variant", default=DEFAULT_GENERATED_VARIANT)
@@ -202,12 +208,27 @@ def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
         return ("--variant must be one of the supported generated presets.", "--variant")
     if not is_safe_generated_seed(str(args.seed)):
         return ("--seed must be a safe short token.", "--seed")
+    display_locale_error = _validate_display_locale_arg(args)
+    if display_locale_error is not None:
+        return display_locale_error
     missing_ack = _missing_required_ack(args)
     if missing_ack is not None:
         return (f"Missing required boundary acknowledgement: {missing_ack}", missing_ack)
     output_error = _validate_output_dir(Path(args.output_dir))
     if output_error is not None:
         return (output_error, "--output-dir")
+    return None
+
+
+def _validate_display_locale_arg(args: argparse.Namespace) -> tuple[str, str] | None:
+    try:
+        validate_display_locale(str(args.display_locale))
+    except ValueError:
+        supported = ", ".join(SUPPORTED_DISPLAY_LOCALES)
+        return (
+            f"--display-locale must be one of: {supported}.",
+            "--display-locale",
+        )
     return None
 
 
@@ -231,6 +252,8 @@ def _bundle_builder_args(args: argparse.Namespace) -> list[str]:
     builder_args = [
         "--output-dir",
         str(args.output_dir),
+        "--display-locale",
+        str(args.display_locale),
         "--players",
         str(args.players),
         "--max-rounds",
@@ -274,6 +297,9 @@ def _build_status_payload(
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     run_payload = json.loads(run_json_path.read_text(encoding="utf-8"))
     artifact_paths = _artifact_paths(output_dir, manifest)
+    locale_payload = display_locale_payload(
+        str(manifest.get("display_locale") or DEFAULT_DISPLAY_LOCALE)
+    )
     replay_paths = _artifact_paths_by_kind(
         output_dir,
         manifest,
@@ -295,7 +321,7 @@ def _build_status_payload(
     )
     return {
         "launcher_id": "generated-full-auto-m0-launcher",
-        **display_locale_payload(),
+        **locale_payload,
         "output_dir": str(output_dir),
         "players": players,
         "max_rounds": max_rounds,

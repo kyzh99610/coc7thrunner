@@ -11,7 +11,12 @@ from coc_runner.application.ai_sandbox_actual_http_transport import (
     AiSandboxActualHttpTransport,
     is_localhost_url,
 )
-from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
+from coc_runner.application.ai_sandbox_display_locale import (
+    DEFAULT_DISPLAY_LOCALE,
+    SUPPORTED_DISPLAY_LOCALES,
+    display_locale_payload,
+    validate_display_locale,
+)
 from coc_runner.application.ai_sandbox_full_auto_run_contract import (
     AiSandboxFullAutoStopReason,
     stable_fingerprint,
@@ -441,6 +446,7 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
     )
     parser.add_argument("--sample", required=True, choices=("generated-fog-hotel-full-auto",))
+    parser.add_argument("--display-locale", default=DEFAULT_DISPLAY_LOCALE)
     parser.add_argument("--variant", default=DEFAULT_GENERATED_VARIANT)
     parser.add_argument("--seed", default=DEFAULT_GENERATED_SEED)
     parser.add_argument("--players", required=True, type=int)
@@ -644,7 +650,7 @@ def build_integrated_artifacts(
     run_fingerprint = loop_result.run_fingerprint if loop_result is not None else ""
     payload: JsonObject = {
         "generation_id": generation_result.request_id,
-        **display_locale_payload(),
+        **display_locale_payload(str(args.display_locale)),
         "sample_id": args.sample,
         "variant": args.variant,
         "seed": args.seed,
@@ -921,6 +927,9 @@ def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
     provider_preset_error = _validate_provider_preset(args)
     if provider_preset_error is not None:
         return provider_preset_error
+    display_locale_error = _validate_display_locale_arg(args)
+    if display_locale_error is not None:
+        return display_locale_error
     if args.script_loop_stop_round < 1:
         return ("--script-loop-stop-round must be at least 1.", "--script-loop-stop-round")
     missing_ack = _missing_required_ack(args)
@@ -953,6 +962,18 @@ def _validate_provider_preset(args: argparse.Namespace) -> tuple[str, str] | Non
         return (
             f"--provider-preset must be one of: {supported}.",
             "--provider-preset",
+        )
+    return None
+
+
+def _validate_display_locale_arg(args: argparse.Namespace) -> tuple[str, str] | None:
+    try:
+        validate_display_locale(str(args.display_locale))
+    except ValueError:
+        supported = ", ".join(SUPPORTED_DISPLAY_LOCALES)
+        return (
+            f"--display-locale must be one of: {supported}.",
+            "--display-locale",
         )
     return None
 
