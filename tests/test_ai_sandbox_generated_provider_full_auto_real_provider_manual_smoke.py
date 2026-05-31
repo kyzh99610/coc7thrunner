@@ -70,6 +70,40 @@ def test_missing_base_url_skips_without_provider_call(tmp_path: Path) -> None:
     assert payload["provider_called"] is False
 
 
+def test_manual_smoke_helper_accepts_display_locale_zh_cn(tmp_path: Path) -> None:
+    payload = _run_skip(tmp_path, base_url=None, display_locale="zh-CN")
+
+    assert payload["skipped"] is True
+    assert payload["display_locale"] == "zh-CN"
+    assert payload["language_preference"] == "zh-CN-first"
+    assert payload["localized_copy_profile"] == "zh-CN-dev-preview"
+
+
+def test_manual_smoke_helper_defaults_display_locale_to_zh_cn(tmp_path: Path) -> None:
+    payload = _run_skip(tmp_path, base_url=None)
+
+    assert payload["display_locale"] == "zh-CN"
+    assert payload["language_preference"] == "zh-CN-first"
+    assert payload["localized_copy_profile"] == "zh-CN-dev-preview"
+
+
+@pytest.mark.parametrize("display_locale", ("en-US", "ja-JP", "", "../zh-CN"))
+def test_manual_smoke_helper_rejects_unsupported_display_locale(
+    tmp_path: Path,
+    display_locale: str,
+) -> None:
+    payload = _run_skip(
+        tmp_path,
+        base_url="http://127.0.0.1:65530/generate",
+        display_locale=display_locale,
+    )
+
+    assert payload["ok"] is False
+    assert payload["skip_reason"] == "unsupported_display_locale"
+    assert payload["provider_called"] is False
+    assert not (tmp_path / "phase25f-skip").exists()
+
+
 @pytest.mark.parametrize("preset", PRESETS)
 def test_manual_smoke_helper_accepts_provider_preset(
     tmp_path: Path,
@@ -133,6 +167,9 @@ def test_missing_required_ack_skips(
     assert payload["skip_reason"] == f"missing_ack:{expected_flag}"
     assert payload["provider_called"] is False
     assert payload["provider_preset"] == "ollama-generate"
+    assert payload["display_locale"] == "zh-CN"
+    assert payload["language_preference"] == "zh-CN-first"
+    assert payload["localized_copy_profile"] == "zh-CN-dev-preview"
 
 
 def test_non_localhost_url_rejected(tmp_path: Path) -> None:
@@ -145,6 +182,7 @@ def test_non_localhost_url_rejected(tmp_path: Path) -> None:
     assert payload["skipped"] is True
     assert payload["skip_reason"] == "non_localhost_base_url"
     assert payload["provider_preset"] == "llama-cpp-completion"
+    assert payload["display_locale"] == "zh-CN"
 
 
 @pytest.mark.parametrize("players", (1, 5))
@@ -171,6 +209,9 @@ def test_skip_report_written(tmp_path: Path) -> None:
     assert f"provider preset: `{DEFAULT_PROVIDER_PRESET}`" in skip_md
     assert "provider request shape:" in skip_md
     assert "provider response shape:" in skip_md
+    assert "display_locale=zh-CN" in skip_md
+    assert "language_preference=zh-CN-first" in skip_md
+    assert "localized_copy_profile=zh-CN-dev-preview" in skip_md
 
 
 @pytest.mark.parametrize(
@@ -224,6 +265,8 @@ def test_satisfied_fake_server_preflight_works_with_provider_preset(
     assert result.run_json["raw_provider_body_persisted"] is False
     assert result.run_json["fake_server_evidence_not_real_success"] is True
     assert result.payload["real_provider_called"] is False
+    assert result.payload["display_locale"] == "zh-CN"
+    assert result.run_json["display_locale"] == "zh-CN"
 
 
 def test_provider_preset_is_passed_to_generated_full_auto_cli(tmp_path: Path) -> None:
@@ -242,6 +285,17 @@ def test_provider_preset_is_passed_to_generated_full_auto_cli(tmp_path: Path) ->
 
     assert payload["ok"] is True
     assert set(server.request_shapes) == {local_provider_request_shape(preset)}
+
+
+def test_display_locale_is_passed_to_generated_full_auto_cli(tmp_path: Path) -> None:
+    result = _run_fake_server_manual_smoke(tmp_path, display_locale="zh-CN")
+
+    assert result.payload["display_locale"] == "zh-CN"
+    assert result.payload["language_preference"] == "zh-CN-first"
+    assert result.payload["localized_copy_profile"] == "zh-CN-dev-preview"
+    assert result.run_json["display_locale"] == "zh-CN"
+    assert result.run_json["language_preference"] == "zh-CN-first"
+    assert result.run_json["localized_copy_profile"] == "zh-CN-dev-preview"
 
 
 def test_satisfied_fake_server_preflight_writes_run_json(tmp_path: Path) -> None:
@@ -292,6 +346,14 @@ def test_satisfied_fake_server_preflight_preserves_runtime_boundaries(
     assert result.run_json[field] == expected
 
 
+def test_satisfied_fake_server_preflight_preserves_retry_count_zero(
+    tmp_path: Path,
+) -> None:
+    result = _run_fake_server_manual_smoke(tmp_path)
+
+    assert result.run_json["retry_count"] == 0
+
+
 @pytest.mark.parametrize(
     "field",
     ("provider_preset", "provider_request_shape", "provider_response_shape"),
@@ -304,6 +366,19 @@ def test_satisfied_fake_server_preflight_records_provider_preset_fields(
         tmp_path,
         provider_preset="ollama-generate",
     )
+
+    assert result.payload[field] == result.run_json[field]
+
+
+@pytest.mark.parametrize(
+    "field",
+    ("display_locale", "language_preference", "localized_copy_profile"),
+)
+def test_satisfied_fake_server_preflight_records_locale_fields(
+    tmp_path: Path,
+    field: str,
+) -> None:
+    result = _run_fake_server_manual_smoke(tmp_path)
 
     assert result.payload[field] == result.run_json[field]
 
@@ -382,6 +457,25 @@ def test_manual_smoke_cli_skip_exits_successfully(tmp_path: Path) -> None:
     payload = json.loads(stdout.getvalue())
     assert code == 0
     assert payload["skipped"] is True
+    assert payload["display_locale"] == "zh-CN"
+
+
+def test_manual_smoke_cli_rejects_unsupported_display_locale(tmp_path: Path) -> None:
+    stdout = io.StringIO()
+    code = run(
+        [
+            "--output-dir",
+            str(tmp_path / "phase35a-invalid-locale"),
+            "--display-locale",
+            "en-US",
+        ],
+        stdout=stdout,
+    )
+
+    payload = json.loads(stdout.getvalue())
+    assert code == 2
+    assert payload["skip_reason"] == "unsupported_display_locale"
+    assert payload["provider_called"] is False
 
 
 @pytest.mark.parametrize(
@@ -453,6 +547,7 @@ def _run_skip(
     players: int = 2,
     max_rounds: int = 1,
     provider_preset: str | None = DEFAULT_PROVIDER_PRESET,
+    display_locale: str = "zh-CN",
     acknowledgements: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     return run_manual_smoke(
@@ -462,6 +557,7 @@ def _run_skip(
         max_rounds=max_rounds,
         skip_screenshot=True,
         provider_preset=provider_preset,
+        display_locale=display_locale,
         acknowledgements=acknowledgements if acknowledgements is not None else ACKS,
     )
 
@@ -471,6 +567,7 @@ def _run_fake_server_manual_smoke(
     *,
     provider_preset: str = DEFAULT_PROVIDER_PRESET,
     fake_server_mode: str = NORMAL_MODE,
+    display_locale: str = "zh-CN",
 ) -> GeneratedManualSmokeResult:
     with _fake_preset_provider_server(
         provider_preset=provider_preset,
@@ -484,6 +581,7 @@ def _run_fake_server_manual_smoke(
             skip_screenshot=True,
             test_http_server=True,
             provider_preset=provider_preset,
+            display_locale=display_locale,
             acknowledgements=ACKS,
         )
     assert payload["ok"] is True, payload

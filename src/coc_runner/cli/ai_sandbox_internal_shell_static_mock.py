@@ -340,7 +340,6 @@ def _render_m0_demo_card() -> str:
             _li(f"display_locale={locale_metadata['display_locale']}"),
             _li(f"language_preference={locale_metadata['language_preference']}"),
             _li(f"localized_copy_profile={locale_metadata['localized_copy_profile']}"),
-            _li("display_locale inherited from generated artifact path when supported"),
             _li("mock_provider"),
             _li("not_authoritative"),
             _li("canonical_state_mutated=false"),

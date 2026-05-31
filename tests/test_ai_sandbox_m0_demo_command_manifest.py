@@ -240,6 +240,22 @@ def test_manual_smoke_templates_contain_required_ack_flags(flag: str) -> None:
         assert flag in _entries_by_id()[command_id].command_text
 
 
+@pytest.mark.parametrize(
+    "command_id",
+    (
+        "copy_openai_compatible_manual_smoke_template",
+        "copy_ollama_generate_manual_smoke_template",
+        "copy_llama_cpp_completion_manual_smoke_template",
+    ),
+)
+def test_manual_smoke_templates_contain_explicit_display_locale(
+    command_id: str,
+) -> None:
+    entry = _entries_by_id()[command_id]
+
+    assert "--display-locale zh-CN" in entry.command_text
+
+
 def test_manual_smoke_templates_are_copy_only_and_disabled() -> None:
     for command_id in (
         "copy_openai_compatible_manual_smoke_template",
@@ -259,7 +275,7 @@ def test_manual_smoke_templates_are_copy_only_and_disabled() -> None:
         assert entry.behavior_memory_updated is False
 
 
-def test_manual_smoke_templates_explain_locale_inheritance_note() -> None:
+def test_manual_smoke_templates_no_longer_claim_locale_is_inherited_only() -> None:
     for command_id in (
         "run_real_provider_manual_smoke_template",
         "copy_openai_compatible_manual_smoke_template",
@@ -268,14 +284,13 @@ def test_manual_smoke_templates_explain_locale_inheritance_note() -> None:
     ):
         entry = _entries_by_id()[command_id]
 
-        assert "display_locale inherited from generated artifact path when supported" in (
+        assert "display_locale inherited from generated artifact path when supported" not in (
             entry.description
         )
-        assert entry.metadata
-        assert (
-            entry.metadata["display_locale_note"]
-            == "display_locale inherited from generated artifact path when supported"
+        assert "display_locale inherited from generated artifact path when supported" not in (
+            entry.command_text
         )
+        assert "display_locale_note" not in dict(entry.metadata or {})
 
 
 def test_command_manifest_exposes_locale_metadata() -> None:

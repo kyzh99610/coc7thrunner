@@ -638,7 +638,6 @@ def _m0_demo_cards() -> tuple[AiSandboxInternalShellM0DemoCardProps, ...]:
                 f"display_locale={locale_metadata['display_locale']}",
                 f"language_preference={locale_metadata['language_preference']}",
                 f"localized_copy_profile={locale_metadata['localized_copy_profile']}",
-                "display_locale inherited from generated artifact path when supported",
                 "mock_provider",
                 "not_authoritative",
                 "canonical_state_mutated=false",

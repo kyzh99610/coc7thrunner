@@ -17,6 +17,12 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from coc_runner.application.ai_sandbox_actual_http_transport import is_localhost_url
+from coc_runner.application.ai_sandbox_display_locale import (
+    DEFAULT_DISPLAY_LOCALE,
+    SUPPORTED_DISPLAY_LOCALES,
+    display_locale_payload,
+    validate_display_locale,
+)
 from coc_runner.application.ai_sandbox_local_provider_preset import (
     local_provider_request_shape,
     local_provider_response_shape,
@@ -62,6 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-rounds", type=int, default=1)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--provider-preset", default=DEFAULT_PROVIDER_PRESET)
+    parser.add_argument("--display-locale", default=DEFAULT_DISPLAY_LOCALE)
     parser.add_argument("--timeout-seconds", type=int, default=30)
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
@@ -92,8 +99,31 @@ def run_manual_smoke(
     skip_screenshot: bool = False,
     test_http_server: bool = False,
     provider_preset: str | None = DEFAULT_PROVIDER_PRESET,
+    display_locale: str = DEFAULT_DISPLAY_LOCALE,
     acknowledgements: Mapping[str, bool] | None = None,
 ) -> dict[str, Any]:
+    try:
+        locale_fields = display_locale_payload(display_locale)
+    except ValueError:
+        return {
+            "ok": False,
+            "skipped": True,
+            "skip_reason": "unsupported_display_locale",
+            "display_locale": str(display_locale or ""),
+            "language_preference": "unsupported",
+            "localized_copy_profile": "unsupported",
+            "supported_display_locales": list(SUPPORTED_DISPLAY_LOCALES),
+            "provider_called": False,
+            "real_provider_called": False,
+            "raw_provider_body_persisted": False,
+            "process_manager_used": False,
+            "retry_used": False,
+            "db_written": False,
+            "review_enqueued": False,
+            "canonical_state_mutated": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+        }
     output_dir.mkdir(parents=True, exist_ok=True)
     preset_fields = _provider_preset_fields(provider_preset)
     preflight_issue = _preflight_issue(
@@ -103,6 +133,7 @@ def run_manual_smoke(
         max_rounds=max_rounds,
         timeout_seconds=timeout_seconds,
         provider_preset=provider_preset,
+        display_locale=display_locale,
         acknowledgements=dict(acknowledgements or {}),
     )
     if preflight_issue is not None:
@@ -113,6 +144,7 @@ def run_manual_smoke(
             players=players,
             max_rounds=max_rounds,
             preset_fields=preset_fields,
+            locale_fields=locale_fields,
         )
 
     cli_output_dir = output_dir / "_cli"
@@ -138,6 +170,8 @@ def run_manual_smoke(
         str(max_rounds),
         "--output-dir",
         str(cli_output_dir),
+        "--display-locale",
+        str(locale_fields["display_locale"]),
         "--real-provider",
         "--provider-preset",
         str(preset_fields["provider_preset"]),
@@ -175,6 +209,7 @@ def run_manual_smoke(
             detail=cli_stderr.getvalue(),
             paths=final_paths,
             preset_fields=preset_fields,
+            locale_fields=locale_fields,
         )
 
     shutil.copyfile(
@@ -226,6 +261,7 @@ def run_manual_smoke(
             detail=report_stderr.getvalue(),
             paths=final_paths,
             preset_fields=preset_fields,
+            locale_fields=locale_fields,
         )
 
     smoke_payload = run_visual_smoke(
@@ -251,6 +287,7 @@ def run_manual_smoke(
     return {
         "ok": bool(smoke_payload.get("success")),
         **preset_fields,
+        **locale_fields,
         "skipped": False,
         "stop_reason": run_payload.get("stop_reason"),
         "generation_provider_call_count": run_payload.get("generation_provider_call_count"),
@@ -298,6 +335,7 @@ def run(
         skip_screenshot=args.skip_screenshot,
         test_http_server=args.test_http_server,
         provider_preset=args.provider_preset,
+        display_locale=args.display_locale,
         acknowledgements={key: bool(getattr(args, key)) for key in ACK_FLAGS},
     )
     stream = stdout or sys.stdout
@@ -318,6 +356,7 @@ def _preflight_issue(
     max_rounds: int,
     timeout_seconds: int,
     provider_preset: str | None,
+    display_locale: str,
     acknowledgements: Mapping[str, bool],
 ) -> str | None:
     output_text = str(output_dir).replace("\\", "/").casefold()
@@ -329,6 +368,10 @@ def _preflight_issue(
         validate_local_provider_preset(provider_preset or DEFAULT_PROVIDER_PRESET)
     except ValueError:
         return "unsupported_provider_preset"
+    try:
+        validate_display_locale(display_locale)
+    except ValueError:
+        return "unsupported_display_locale"
     if not base_url:
         return "missing_base_url"
     if not is_localhost_url(str(base_url)):
@@ -353,10 +396,12 @@ def _write_skip_report(
     players: int,
     max_rounds: int,
     preset_fields: Mapping[str, str],
+    locale_fields: Mapping[str, str],
 ) -> dict[str, Any]:
     payload = {
         "ok": True,
         **preset_fields,
+        **locale_fields,
         "skipped": True,
         "stop_reason": "preflight_not_satisfied",
         "skip_reason": reason,
@@ -396,10 +441,12 @@ def _write_failure_report(
     detail: str,
     paths: Mapping[str, Path],
     preset_fields: Mapping[str, str],
+    locale_fields: Mapping[str, str],
 ) -> dict[str, Any]:
     payload = {
         "ok": False,
         **preset_fields,
+        **locale_fields,
         "skipped": False,
         "reason": reason,
         "detail": detail,
@@ -448,6 +495,9 @@ def _skip_report_md(payload: Mapping[str, Any]) -> str:
             f"- provider preset: `{payload.get('provider_preset')}`",
             f"- provider request shape: `{payload.get('provider_request_shape')}`",
             f"- provider response shape: `{payload.get('provider_response_shape')}`",
+            f"- display_locale={payload.get('display_locale')}",
+            f"- language_preference={payload.get('language_preference')}",
+            f"- localized_copy_profile={payload.get('localized_copy_profile')}",
             "- provider_called=false",
             "- scenario_generated=false",
             "- party_generated=false",

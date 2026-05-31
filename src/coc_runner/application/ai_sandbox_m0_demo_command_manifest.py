@@ -256,14 +256,8 @@ def build_generated_full_auto_m0_demo_command_manifest(
             "run_real_provider_manual_smoke_template",
             "Copy real-provider manual smoke template",
             _real_provider_manual_smoke_command(real_provider_base_url),
-            (
-                "Template only; requires explicit localhost endpoint and acknowledgements. "
-                "display_locale inherited from generated artifact path when supported."
-            ),
-            {
-                "command_kind": "real_provider_manual_smoke_template",
-                "display_locale_note": "display_locale inherited from generated artifact path when supported",
-            },
+            "Template only; requires explicit localhost endpoint and acknowledgements.",
+            {"command_kind": "real_provider_manual_smoke_template"},
         ),
         _entry(
             "copy_openai_compatible_manual_smoke_template",
@@ -272,14 +266,10 @@ def build_generated_full_auto_m0_demo_command_manifest(
                 real_provider_base_url,
                 provider_preset="openai-compatible-chat",
             ),
-            (
-                "OpenAI-compatible endpoint template; copy-only and requires operator verification. "
-                "display_locale inherited from generated artifact path when supported."
-            ),
+            "OpenAI-compatible endpoint template; copy-only and requires operator verification.",
             {
                 "command_kind": "provider_preset_manual_smoke_template",
                 "provider_preset": "openai-compatible-chat",
-                "display_locale_note": "display_locale inherited from generated artifact path when supported",
             },
         ),
         _entry(
@@ -289,14 +279,10 @@ def build_generated_full_auto_m0_demo_command_manifest(
                 real_provider_base_url,
                 provider_preset="ollama-generate",
             ),
-            (
-                "Ollama /api/generate style endpoint template; copy-only and requires operator verification. "
-                "display_locale inherited from generated artifact path when supported."
-            ),
+            "Ollama /api/generate style endpoint template; copy-only and requires operator verification.",
             {
                 "command_kind": "provider_preset_manual_smoke_template",
                 "provider_preset": "ollama-generate",
-                "display_locale_note": "display_locale inherited from generated artifact path when supported",
             },
         ),
         _entry(
@@ -306,14 +292,10 @@ def build_generated_full_auto_m0_demo_command_manifest(
                 real_provider_base_url,
                 provider_preset="llama-cpp-completion",
             ),
-            (
-                "llama.cpp /completion style endpoint template; copy-only and requires operator verification. "
-                "display_locale inherited from generated artifact path when supported."
-            ),
+            "llama.cpp /completion style endpoint template; copy-only and requires operator verification.",
             {
                 "command_kind": "provider_preset_manual_smoke_template",
                 "provider_preset": "llama-cpp-completion",
-                "display_locale_note": "display_locale inherited from generated artifact path when supported",
             },
         ),
     )
@@ -483,6 +465,7 @@ def _provider_preset_manual_smoke_command(
             r".\.venv\Scripts\python.exe scripts\run_generated_provider_full_auto_real_provider_manual_smoke.py `",
             f"  --base-url {real_provider_base_url} `",
             f"  --provider-preset {provider_preset} `",
+            "  --display-locale zh-CN `",
             "  --players 2 `",
             "  --max-rounds 1 `",
             rf"  --output-dir build-artifacts\local-model-baseline\{output_phase} `",
