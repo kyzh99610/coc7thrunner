@@ -11,6 +11,7 @@ from coc_runner.application.ai_sandbox_cyber_cricket_telemetry import (
 JsonObject = dict[str, Any]
 
 SUPPORTED_CYBER_CRICKET_TELEMETRY_DIAGNOSTICS = (
+    "demo-ready",
     "needs-more-clues",
     "stopped-for-adjudication",
     "needs-more-player-action",
@@ -23,6 +24,45 @@ def build_cyber_cricket_telemetry_diagnostic_run(
     """Return a public-safe synthetic run payload for telemetry diagnostics."""
 
     normalized = str(diagnostic_id or "").strip()
+    if normalized == "demo-ready":
+        payload = _base_payload(
+            diagnostic_id=normalized,
+            stop_reason="max_rounds_reached",
+            timeline=(
+                {
+                    "event_id": "diagnostic-round-1-keeper",
+                    "round_index": 1,
+                    "actor_id": "keeper",
+                    "event_kind": "kp_narration",
+                    "summary_fingerprint": "diagnostic-kp-demo-ready-summary",
+                    "rule_cue_types": ["clue_discovered", "npc_reaction_shift"],
+                    "discovered_clue_refs": ["clue-public-ledger"],
+                    "uncertain_clue_refs": [],
+                },
+                {
+                    "event_id": "diagnostic-round-1-investigator-1",
+                    "round_index": 1,
+                    "actor_id": "investigator-1",
+                    "event_kind": "player_intent",
+                    "summary_fingerprint": "diagnostic-player-demo-ready-summary",
+                    "rule_cue_types": [],
+                    "discovered_clue_refs": [],
+                    "uncertain_clue_refs": [],
+                },
+            ),
+            rule_cue_summary={
+                "cue_count": 2,
+                "cue_types": ["clue_discovered", "npc_reaction_shift"],
+                "stop_reason": None,
+                "rule_cue_fingerprint": "diagnostic-rule-cue-demo-ready",
+                "clue_progression": {
+                    "discovered_clue_refs": ["clue-public-ledger"],
+                    "uncertain_clue_refs": [],
+                    "remaining_core_clue_count": "0",
+                },
+            },
+        )
+        return _with_telemetry(payload)
     if normalized == "needs-more-clues":
         payload = _base_payload(
             diagnostic_id=normalized,

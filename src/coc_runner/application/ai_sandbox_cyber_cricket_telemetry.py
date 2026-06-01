@@ -88,6 +88,7 @@ def build_cyber_cricket_telemetry(
         has_replayable_timeline=has_replayable_timeline,
         observer_summary_present=observer_summary_present,
         stopped_for_rule_adjudication=stopped_for_rule_adjudication,
+        player_turn_count=player_turn_count,
     )
     label = _run_quality_label(
         score=score,
@@ -144,6 +145,7 @@ def _viewer_readiness_score(
     has_replayable_timeline: bool,
     observer_summary_present: bool,
     stopped_for_rule_adjudication: bool,
+    player_turn_count: int,
 ) -> int:
     score = 0
     for flag in (
@@ -159,6 +161,8 @@ def _viewer_readiness_score(
         score += 10
     if stopped_for_rule_adjudication:
         score = min(score, 75)
+    if player_turn_count < 1:
+        score = min(score, 70)
     return max(0, min(100, score))
 
 

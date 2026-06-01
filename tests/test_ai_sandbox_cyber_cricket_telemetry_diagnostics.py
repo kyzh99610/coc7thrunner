@@ -13,7 +13,7 @@ from coc_runner.application.ai_sandbox_cyber_cricket_telemetry import (
 
 
 def test_needs_more_clues_diagnostic_label_and_score() -> None:
-    happy = build_cyber_cricket_telemetry_diagnostic_run("needs-more-player-action")
+    happy = build_cyber_cricket_telemetry_diagnostic_run("demo-ready")
     diagnostic = build_cyber_cricket_telemetry_diagnostic_run("needs-more-clues")
     telemetry = diagnostic["cyber_cricket_telemetry"]
 
@@ -37,12 +37,14 @@ def test_stopped_for_adjudication_diagnostic_label_and_score() -> None:
 
 
 def test_needs_more_player_action_diagnostic_label() -> None:
+    happy = build_cyber_cricket_telemetry_diagnostic_run("demo-ready")
     diagnostic = build_cyber_cricket_telemetry_diagnostic_run("needs-more-player-action")
     telemetry = diagnostic["cyber_cricket_telemetry"]
 
     assert telemetry["run_quality_label"] == "needs-more-player-action"
     assert telemetry["run_quality_label_zh"] == "需要更多玩家行动"
     assert telemetry["player_turn_count"] == 0
+    assert telemetry["viewer_readiness_score"] < happy["cyber_cricket_telemetry"]["viewer_readiness_score"]
 
 
 def test_label_priority_favors_adjudication_over_missing_clues() -> None:
