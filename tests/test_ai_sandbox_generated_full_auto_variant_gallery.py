@@ -147,6 +147,12 @@ def test_variant_gallery_manifest_includes_per_variant_telemetry(
         telemetry = entry["cyber_cricket_telemetry"]
         assert telemetry["viewer_readiness_score"] == 100
         assert telemetry["run_quality_label"] == "demo-ready"
+        assert telemetry["run_quality_label_zh"] == "可展示 Demo"
+        assert "Replayable timeline" in telemetry["viewer_readiness_explanation"]
+        assert "clue progression" in telemetry["viewer_readiness_explanation"]
+        assert entry["run_quality_label_zh"] == "可展示 Demo"
+        assert entry["quality_label_reason"]
+        assert entry["recommended_operator_attention"]
         assert entry["viewer_readiness_score"] == 100
         assert entry["run_quality_label"] == "demo-ready"
 
@@ -192,6 +198,13 @@ def test_gallery_manifest_boundary_fields(
         "Cyber-cricket telemetry",
         "viewer_readiness_score",
         "run_quality_label",
+        "run_quality_label_zh",
+        "viewer_readiness_explanation",
+        "quality_label_reason",
+        "recommended_operator_attention",
+        "可看性说明",
+        "质量标签原因",
+        "建议关注点",
         "Sandbox only",
         "Mock provider only",
         "Artifact-only",

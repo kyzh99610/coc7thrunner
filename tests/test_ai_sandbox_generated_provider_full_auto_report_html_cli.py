@@ -88,6 +88,12 @@ def test_renderer_creates_standalone_html(tmp_path: Path) -> None:
         "塞博斗蛐蛐可看性指标",
         "viewer_readiness_score",
         "run_quality_label",
+        "viewer_readiness_explanation",
+        "quality_label_reason",
+        "recommended_operator_attention",
+        "可看性说明",
+        "质量标签原因",
+        "建议关注点",
         "Clue progression",
         "clue_discovered",
         "remaining core clue count",
@@ -127,6 +133,10 @@ def test_html_report_renders_needs_more_clues_diagnostic(tmp_path: Path) -> None
     assert "needs-more-clues" in result.html
     assert "需要更多线索" in result.html
     assert "viewer_readiness_score" in result.html
+    assert "viewer_readiness_explanation" in result.html
+    assert "quality_label_reason" in result.html
+    assert "weak or missing" in result.html
+    assert "建议关注点" in result.html
 
 
 def test_html_report_renders_stopped_for_adjudication_diagnostic(tmp_path: Path) -> None:
@@ -139,6 +149,8 @@ def test_html_report_renders_stopped_for_adjudication_diagnostic(tmp_path: Path)
     assert "stopped-for-adjudication" in result.html
     assert "需要 Keeper 裁定" in result.html
     assert "viewer_readiness_score" in result.html
+    assert "Keeper adjudication" in result.html
+    assert "质量标签原因" in result.html
 
 
 def test_html_escapes_script_tags(tmp_path: Path) -> None:

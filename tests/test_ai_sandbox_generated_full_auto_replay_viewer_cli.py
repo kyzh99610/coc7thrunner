@@ -66,6 +66,12 @@ def test_renderer_creates_html_and_markdown(tmp_path: Path) -> None:
         "塞博斗蛐蛐可看性指标",
         "viewer_readiness_score",
         "run_quality_label",
+        "viewer_readiness_explanation",
+        "quality_label_reason",
+        "recommended_operator_attention",
+        "可看性说明",
+        "质量标签原因",
+        "建议关注点",
         "Clue progression",
         "Stop reason",
         "Run fingerprint",
@@ -90,6 +96,8 @@ def test_html_contains_required_text(tmp_path: Path, required_text: str) -> None
         "Round-by-round timeline",
         "CoC rule cue summary",
         "Cyber-cricket telemetry",
+        "viewer_readiness_explanation",
+        "quality_label_reason",
         "Clue progression",
     ),
 )
@@ -130,6 +138,10 @@ def test_replay_viewer_renders_needs_more_clues_diagnostic(tmp_path: Path) -> No
     assert "needs-more-clues" in result.combined_text
     assert "需要更多线索" in result.combined_text
     assert "viewer_readiness_score" in result.combined_text
+    assert "viewer_readiness_explanation" in result.combined_text
+    assert "quality_label_reason" in result.combined_text
+    assert "weak or missing" in result.combined_text
+    assert "建议关注点" in result.combined_text
 
 
 def test_replay_viewer_renders_stopped_for_adjudication_diagnostic(tmp_path: Path) -> None:
@@ -142,6 +154,8 @@ def test_replay_viewer_renders_stopped_for_adjudication_diagnostic(tmp_path: Pat
     assert "stopped-for-adjudication" in result.combined_text
     assert "需要 Keeper 裁定" in result.combined_text
     assert "viewer_readiness_score" in result.combined_text
+    assert "Keeper adjudication" in result.combined_text
+    assert "质量标签原因" in result.combined_text
 
 
 def test_public_viewer_does_not_expose_raw_private_truth(tmp_path: Path) -> None:

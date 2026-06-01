@@ -96,6 +96,7 @@ def build_cyber_cricket_telemetry(
         player_turn_count=player_turn_count,
         stopped_for_rule_adjudication=stopped_for_rule_adjudication,
     )
+    explanation = _telemetry_explanation(label)
 
     return {
         "round_count": round_count,
@@ -127,6 +128,9 @@ def build_cyber_cricket_telemetry(
         "viewer_readiness_score": score,
         "run_quality_label": label,
         "run_quality_label_zh": RUN_QUALITY_LABEL_ZH[label],
+        "viewer_readiness_explanation": explanation["viewer_readiness_explanation"],
+        "quality_label_reason": explanation["quality_label_reason"],
+        "recommended_operator_attention": explanation["recommended_operator_attention"],
         "not_authoritative": True,
         "canonical_state_mutated": False,
         "db_written": False,
@@ -182,6 +186,61 @@ def _run_quality_label(
     if score >= 75:
         return "demo-ready"
     return "needs-more-player-action"
+
+
+def _telemetry_explanation(label: str) -> Mapping[str, str]:
+    explanations: Mapping[str, Mapping[str, str]] = {
+        "demo-ready": {
+            "viewer_readiness_explanation": (
+                "Replayable timeline present (时间线可回放); clue progression present "
+                "(线索推进充足); observer summary present; rule cue summary present."
+            ),
+            "quality_label_reason": (
+                "The run has enough public-safe timeline, clue progression, observer "
+                "summary, and rule cue summary evidence to be demo-ready."
+            ),
+            "recommended_operator_attention": (
+                "Human operator should still review the artifacts before handoff."
+            ),
+        },
+        "needs-more-clues": {
+            "viewer_readiness_explanation": (
+                "The timeline has activity, but clue progression is weak or missing "
+                "(需要补充线索)."
+            ),
+            "quality_label_reason": (
+                "Weak/missing clue progression keeps the replay from being fully demo-ready."
+            ),
+            "recommended_operator_attention": (
+                "Operator should add or inspect more public clues before handoff."
+            ),
+        },
+        "stopped-for-adjudication": {
+            "viewer_readiness_explanation": (
+                "Keeper adjudication is required before handoff "
+                "(需要 Keeper 裁定后再交接)."
+            ),
+            "quality_label_reason": (
+                "The run stopped on a rule cue that should be adjudicated by the Keeper."
+            ),
+            "recommended_operator_attention": (
+                "Resolve Keeper adjudication manually before handoff."
+            ),
+        },
+        "needs-more-player-action": {
+            "viewer_readiness_explanation": (
+                "Player action is too weak or there are too few PL turns "
+                "(需要更多玩家行动)."
+            ),
+            "quality_label_reason": (
+                "Too few player-facing actions limits the replay's observer value."
+            ),
+            "recommended_operator_attention": (
+                "Ask for more player action or run more PL turns before handoff."
+            ),
+        },
+    }
+    return explanations.get(label, explanations["needs-more-player-action"])
 
 
 def _round_count(timeline: Sequence[Mapping[str, Any]]) -> int:

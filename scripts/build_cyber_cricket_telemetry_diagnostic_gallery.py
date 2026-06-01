@@ -33,10 +33,18 @@ CASE_IDS = (
 )
 
 CASE_EXPLANATIONS = {
-    "demo-ready": "正常样例：线索推进、玩家行动、规则提示和观察者摘要都足够清楚。",
-    "needs-more-clues": "诊断样例：逐轮推进存在，但线索推进太弱，需要更多公开线索。",
-    "stopped-for-adjudication": "诊断样例：跑到需要 Keeper 裁定的位置，不能继续自动推进。",
-    "needs-more-player-action": "诊断样例：KP 有推进，但玩家行动不足，观赏性偏弱。",
+    "demo-ready": (
+        "正常样例：时间线可回放，线索推进充足，规则提示和观察者摘要都足够清楚。"
+    ),
+    "needs-more-clues": (
+        "诊断样例：逐轮推进存在，但线索推进太弱，需要补充线索。"
+    ),
+    "stopped-for-adjudication": (
+        "诊断样例：跑到需要 Keeper 裁定的位置，需要 Keeper 裁定后再交接。"
+    ),
+    "needs-more-player-action": (
+        "诊断样例：KP 有推进，但玩家行动不足，需要更多玩家行动。"
+    ),
 }
 
 FORBIDDEN_MARKERS = (
@@ -265,6 +273,9 @@ def render_gallery_markdown(payload: Mapping[str, Any]) -> str:
                 f"- run_quality_label: `{case.get('run_quality_label')}`",
                 f"- run_quality_label_zh: `{case.get('run_quality_label_zh')}`",
                 f"- viewer_readiness_score: `{case.get('viewer_readiness_score')}`",
+                f"- 可看性说明 / viewer_readiness_explanation: {case.get('viewer_readiness_explanation')}",
+                f"- 质量标签原因 / quality_label_reason: {case.get('quality_label_reason')}",
+                f"- 建议关注点 / recommended_operator_attention: {case.get('recommended_operator_attention')}",
                 f"- round_count: `{telemetry.get('round_count')}`",
                 f"- actor_turn_count: `{telemetry.get('actor_turn_count')}`",
                 f"- kp_turn_count: `{telemetry.get('kp_turn_count')}`",
@@ -288,6 +299,9 @@ def _case_payload(case_id: str) -> JsonObject:
         "run_quality_label": telemetry["run_quality_label"],
         "run_quality_label_zh": telemetry["run_quality_label_zh"],
         "viewer_readiness_score": telemetry["viewer_readiness_score"],
+        "viewer_readiness_explanation": telemetry["viewer_readiness_explanation"],
+        "quality_label_reason": telemetry["quality_label_reason"],
+        "recommended_operator_attention": telemetry["recommended_operator_attention"],
         "round_count": telemetry["round_count"],
         "actor_turn_count": telemetry["actor_turn_count"],
         "kp_turn_count": telemetry["kp_turn_count"],
@@ -321,6 +335,9 @@ def _case_card(case: Mapping[str, Any]) -> str:
             _row("run_quality_label", case.get("run_quality_label")),
             _row("run_quality_label_zh", case.get("run_quality_label_zh")),
             _row("viewer_readiness_score", case.get("viewer_readiness_score")),
+            _row("可看性说明 / viewer_readiness_explanation", case.get("viewer_readiness_explanation")),
+            _row("质量标签原因 / quality_label_reason", case.get("quality_label_reason")),
+            _row("建议关注点 / recommended_operator_attention", case.get("recommended_operator_attention")),
             _row("round_count", telemetry.get("round_count")),
             _row("actor_turn_count", telemetry.get("actor_turn_count")),
             _row("kp_turn_count", telemetry.get("kp_turn_count")),

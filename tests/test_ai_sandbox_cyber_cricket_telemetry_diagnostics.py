@@ -23,6 +23,9 @@ def test_needs_more_clues_diagnostic_label_and_score() -> None:
     assert telemetry["viewer_readiness_score"] < happy["cyber_cricket_telemetry"]["viewer_readiness_score"]
     assert telemetry["clue_discovered_count"] == 0
     assert telemetry["clue_progression_present"] is False
+    assert "weak or missing" in telemetry["viewer_readiness_explanation"]
+    assert "Weak/missing clue progression" in telemetry["quality_label_reason"]
+    assert telemetry["recommended_operator_attention"]
 
 
 def test_stopped_for_adjudication_diagnostic_label_and_score() -> None:
@@ -34,6 +37,8 @@ def test_stopped_for_adjudication_diagnostic_label_and_score() -> None:
     assert telemetry["viewer_readiness_score"] < 100
     assert telemetry["stopped_for_rule_adjudication"] is True
     assert telemetry["canonical_state_mutated"] is False
+    assert "Keeper adjudication" in telemetry["viewer_readiness_explanation"]
+    assert "adjudicated by the Keeper" in telemetry["quality_label_reason"]
 
 
 def test_needs_more_player_action_diagnostic_label() -> None:
@@ -45,6 +50,20 @@ def test_needs_more_player_action_diagnostic_label() -> None:
     assert telemetry["run_quality_label_zh"] == "需要更多玩家行动"
     assert telemetry["player_turn_count"] == 0
     assert telemetry["viewer_readiness_score"] < happy["cyber_cricket_telemetry"]["viewer_readiness_score"]
+    assert "Player action" in telemetry["viewer_readiness_explanation"]
+    assert "Too few player-facing actions" in telemetry["quality_label_reason"]
+
+
+def test_demo_ready_diagnostic_explains_all_viewer_readiness_signals() -> None:
+    telemetry = build_cyber_cricket_telemetry_diagnostic_run("demo-ready")[
+        "cyber_cricket_telemetry"
+    ]
+
+    assert "Replayable timeline" in telemetry["viewer_readiness_explanation"]
+    assert "clue progression" in telemetry["viewer_readiness_explanation"]
+    assert "observer summary" in telemetry["viewer_readiness_explanation"]
+    assert "rule cue summary" in telemetry["viewer_readiness_explanation"]
+    assert telemetry["recommended_operator_attention"]
 
 
 def test_label_priority_favors_adjudication_over_missing_clues() -> None:

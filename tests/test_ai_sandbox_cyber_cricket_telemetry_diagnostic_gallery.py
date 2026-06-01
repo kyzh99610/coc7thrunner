@@ -92,6 +92,15 @@ def test_each_case_includes_zh_label(gallery: GalleryResult) -> None:
         "塞博斗蛐蛐可看性诊断",
         "viewer_readiness_score",
         "run_quality_label",
+        "viewer_readiness_explanation",
+        "quality_label_reason",
+        "recommended_operator_attention",
+        "可看性说明",
+        "质量标签原因",
+        "建议关注点",
+        "时间线可回放",
+        "线索推进充足",
+        "需要补充线索",
         "demo-ready",
         "needs-more-clues",
         "stopped-for-adjudication",
@@ -128,6 +137,28 @@ def test_gallery_markdown_contains_all_labels(
     required_text: str,
 ) -> None:
     assert required_text in gallery.markdown
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    (
+        ("demo-ready", "Replayable timeline"),
+        ("needs-more-clues", "weak or missing"),
+        ("stopped-for-adjudication", "Keeper adjudication"),
+        ("needs-more-player-action", "Player action"),
+    ),
+)
+def test_diagnostic_gallery_contains_explanations(
+    gallery: GalleryResult,
+    label: str,
+    expected: str,
+) -> None:
+    case = next(case for case in gallery.gallery_json["cases"] if case["run_quality_label"] == label)
+
+    assert expected in case["viewer_readiness_explanation"]
+    assert case["quality_label_reason"]
+    assert case["recommended_operator_attention"]
+    assert expected in gallery.html or expected in gallery.markdown
 
 
 @pytest.mark.parametrize(

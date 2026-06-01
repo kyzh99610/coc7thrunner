@@ -26,6 +26,12 @@ def test_telemetry_builder_creates_public_safe_summary_from_generated_run() -> N
     assert telemetry["viewer_readiness_score"] == 100
     assert telemetry["run_quality_label"] == "demo-ready"
     assert telemetry["run_quality_label_zh"] == "可展示 Demo"
+    assert "Replayable timeline" in telemetry["viewer_readiness_explanation"]
+    assert "clue progression" in telemetry["viewer_readiness_explanation"]
+    assert "observer summary" in telemetry["viewer_readiness_explanation"]
+    assert "rule cue summary" in telemetry["viewer_readiness_explanation"]
+    assert telemetry["quality_label_reason"]
+    assert telemetry["recommended_operator_attention"]
     assert telemetry["not_authoritative"] is True
     assert telemetry["canonical_state_mutated"] is False
     assert telemetry["db_written"] is False
@@ -78,6 +84,26 @@ def test_needs_more_clues_when_no_clue_progression() -> None:
     telemetry = build_cyber_cricket_telemetry(payload)
 
     assert telemetry["run_quality_label"] == "needs-more-clues"
+    assert "weak or missing" in telemetry["viewer_readiness_explanation"]
+    assert "Weak/missing clue progression" in telemetry["quality_label_reason"]
+
+
+def test_needs_more_player_action_explanation_mentions_player_action() -> None:
+    payload = _run_payload()
+    payload["timeline"] = [
+        {
+            "round_index": 1,
+            "actor_id": "keeper",
+            "event_kind": "kp_narration",
+            "rule_cue_types": ["clue_discovered"],
+        }
+    ]
+
+    telemetry = build_cyber_cricket_telemetry(payload)
+
+    assert telemetry["run_quality_label"] == "needs-more-player-action"
+    assert "Player action" in telemetry["viewer_readiness_explanation"]
+    assert "Too few player-facing actions" in telemetry["quality_label_reason"]
 
 
 def test_telemetry_does_not_include_raw_or_private_markers() -> None:
