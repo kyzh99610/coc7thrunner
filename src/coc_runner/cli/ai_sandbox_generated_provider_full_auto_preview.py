@@ -11,6 +11,9 @@ from coc_runner.application.ai_sandbox_actual_http_transport import (
     AiSandboxActualHttpTransport,
     is_localhost_url,
 )
+from coc_runner.application.ai_sandbox_cyber_cricket_telemetry import (
+    build_cyber_cricket_telemetry,
+)
 from coc_runner.application.ai_sandbox_display_locale import (
     DEFAULT_DISPLAY_LOCALE,
     SUPPORTED_DISPLAY_LOCALES,
@@ -722,6 +725,7 @@ def build_integrated_artifacts(
         "generation_validation": generation_result.validation.to_payload(),
         "warnings": list(loop_result.warnings) if loop_result else [],
     }
+    payload["cyber_cricket_telemetry"] = build_cyber_cricket_telemetry(payload)
     payload["integrated_fingerprint"] = stable_fingerprint(
         {
             "generation_fingerprint": payload["generation_fingerprint"],
@@ -735,6 +739,7 @@ def build_integrated_artifacts(
             "language_preference": payload["language_preference"],
             "localized_copy_profile": payload["localized_copy_profile"],
             "variant_behavior_summary": payload["variant_behavior_summary"],
+            "cyber_cricket_telemetry": payload["cyber_cricket_telemetry"],
             "stop_reason": payload["stop_reason"],
         }
     )
@@ -770,6 +775,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     variant_behavior = payload.get("variant_behavior_summary") or {}
     rule_cue_summary = payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
+    telemetry = payload.get("cyber_cricket_telemetry") or {}
     investigator_summaries = party_quality.get("investigator_public_summaries") or ()
     investigator_quality = "\n".join(
         (
@@ -842,6 +848,20 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- cue types: `{', '.join(str(item) for item in rule_cue_summary.get('cue_types', ()))}`",
             f"- stop reason from cues: `{rule_cue_summary.get('stop_reason') or ''}`",
             "",
+            "## 塞博斗蛐蛐可看性指标 / Cyber-cricket telemetry",
+            f"- viewer_readiness_score: `{telemetry.get('viewer_readiness_score', 0)}`",
+            f"- run_quality_label: `{telemetry.get('run_quality_label', '')}`",
+            f"- 逐轮推进 / round count: `{telemetry.get('round_count', 0)}`",
+            f"- actor turn count: `{telemetry.get('actor_turn_count', 0)}`",
+            f"- KP turn count: `{telemetry.get('kp_turn_count', 0)}`",
+            f"- player turn count: `{telemetry.get('player_turn_count', 0)}`",
+            f"- provider call count: `{telemetry.get('provider_call_count', 0)}`",
+            f"- 规则提示 / rule cue count: `{telemetry.get('rule_cue_count', 0)}`",
+            f"- 线索推进 / clue discovered count: `{telemetry.get('clue_discovered_count', 0)}`",
+            f"- uncertain clue count: `{telemetry.get('uncertain_clue_count', 0)}`",
+            f"- npc reaction shift count: `{telemetry.get('npc_reaction_shift_count', 0)}`",
+            f"- 观察者可读性 / observer summary present: `{str(bool(telemetry.get('observer_summary_present'))).lower()}`",
+            "",
             "## Clue progression",
             f"- discovered clue refs: `{', '.join(str(item) for item in clue_progression.get('discovered_clue_refs', ()))}`",
             f"- uncertain clue refs: `{', '.join(str(item) for item in clue_progression.get('uncertain_clue_refs', ()))}`",
@@ -892,6 +912,8 @@ def render_summary_markdown(payload: Mapping[str, Any]) -> str:
             f"- run provider calls: `{payload['run_provider_call_count']}`",
             f"- total provider calls: `{payload['total_provider_call_count']}`",
             f"- retry count: `{payload['retry_count']}`",
+            f"- viewer readiness score: `{(payload.get('cyber_cricket_telemetry') or {}).get('viewer_readiness_score', 0)}`",
+            f"- run quality label: `{(payload.get('cyber_cricket_telemetry') or {}).get('run_quality_label', '')}`",
             f"- actor order: `{', '.join(payload['actor_order'])}`",
             f"- mock provider: `{str(bool(payload['mock_provider'])).lower()}`",
             f"- provider mode: `{payload['provider_mode']}`",

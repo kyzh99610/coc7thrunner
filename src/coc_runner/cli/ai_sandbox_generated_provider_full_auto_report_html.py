@@ -8,6 +8,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
+from coc_runner.application.ai_sandbox_cyber_cricket_telemetry import (
+    build_cyber_cricket_telemetry,
+)
 from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
 
 
@@ -212,6 +215,9 @@ def render_generated_provider_full_auto_report_html(
     variant_behavior = run_payload.get("variant_behavior_summary") or {}
     rule_cue_summary = run_payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
+    telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
+        run_payload
+    )
     investigator_quality = party_quality.get("investigator_public_summaries") or ()
     locale_metadata = _locale_metadata(run_payload)
     guarantees = {
@@ -388,6 +394,23 @@ def render_generated_provider_full_auto_report_html(
         _row("rule cue types", ", ".join(str(item) for item in rule_cue_summary.get("cue_types", ()))),
         _row("cue stop reason", rule_cue_summary.get("stop_reason")),
         _row("rule cue fingerprint", rule_cue_summary.get("rule_cue_fingerprint")),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>塞博斗蛐蛐可看性指标 / Cyber-cricket telemetry</h2>",
+        '<dl class="summary-grid">',
+        _row("viewer_readiness_score", telemetry.get("viewer_readiness_score")),
+        _row("run_quality_label", telemetry.get("run_quality_label")),
+        _row("逐轮推进 / round count", telemetry.get("round_count")),
+        _row("actor turn count", telemetry.get("actor_turn_count")),
+        _row("KP turn count", telemetry.get("kp_turn_count")),
+        _row("player turn count", telemetry.get("player_turn_count")),
+        _row("provider call count", telemetry.get("provider_call_count")),
+        _row("规则提示 / rule cue count", telemetry.get("rule_cue_count")),
+        _row("线索推进 / clue discovered count", telemetry.get("clue_discovered_count")),
+        _row("uncertain clue count", telemetry.get("uncertain_clue_count")),
+        _row("npc reaction shift count", telemetry.get("npc_reaction_shift_count")),
+        _row("观察者可读性 / observer summary present", telemetry.get("observer_summary_present")),
         "</dl>",
         "</section>",
         '<section class="panel">',

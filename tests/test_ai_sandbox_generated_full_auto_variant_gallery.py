@@ -140,6 +140,17 @@ def test_every_variant_has_successful_bundle_fields(
     assert all(entry[field] is True for entry in gallery.manifest["variants"])
 
 
+def test_variant_gallery_manifest_includes_per_variant_telemetry(
+    gallery: GalleryResult,
+) -> None:
+    for entry in gallery.manifest["variants"]:
+        telemetry = entry["cyber_cricket_telemetry"]
+        assert telemetry["viewer_readiness_score"] == 100
+        assert telemetry["run_quality_label"] == "demo-ready"
+        assert entry["viewer_readiness_score"] == 100
+        assert entry["run_quality_label"] == "demo-ready"
+
+
 @pytest.mark.parametrize(
     ("field", "expected"),
     (
@@ -178,6 +189,9 @@ def test_gallery_manifest_boundary_fields(
         "Open bundle index",
         "CoC rule cue summary",
         "Clue progression",
+        "Cyber-cricket telemetry",
+        "viewer_readiness_score",
+        "run_quality_label",
         "Sandbox only",
         "Mock provider only",
         "Artifact-only",

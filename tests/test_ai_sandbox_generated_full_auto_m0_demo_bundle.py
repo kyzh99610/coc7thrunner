@@ -124,6 +124,15 @@ def test_manifest_includes_visual_smoke_success(tmp_path: Path) -> None:
     assert _build_bundle(tmp_path).manifest["visual_smoke_success"] is True
 
 
+def test_manifest_includes_cyber_cricket_telemetry_summary(tmp_path: Path) -> None:
+    telemetry = _build_bundle(tmp_path).manifest["cyber_cricket_telemetry"]
+
+    assert telemetry["viewer_readiness_score"] == 100
+    assert telemetry["run_quality_label"] == "demo-ready"
+    assert telemetry["clue_progression_present"] is True
+    assert telemetry["replay_viewer_generated"] is True
+
+
 def test_manifest_artifact_entries_have_size_bytes(tmp_path: Path) -> None:
     entries = _build_bundle(tmp_path).manifest["artifact_entries"]
 
@@ -178,6 +187,10 @@ def test_manifest_includes_replay_viewer_artifact_entries(
         "Replay viewer visual smoke",
         "CoC rule cue summary",
         "Clue progression",
+        "Cyber-cricket telemetry",
+        "塞博斗蛐蛐可看性指标",
+        "viewer_readiness_score",
+        "run_quality_label",
         "Manifest",
         "Sandbox only",
         "Mock provider only",
@@ -219,6 +232,8 @@ def test_index_html_has_no_remote_image_reference(tmp_path: Path) -> None:
         "Open replay viewer",
         "CoC rule cue summary",
         "Clue progression",
+        "Cyber-cricket telemetry",
+        "viewer_readiness_score",
     ),
 )
 def test_index_markdown_contains_replay_viewer_section(

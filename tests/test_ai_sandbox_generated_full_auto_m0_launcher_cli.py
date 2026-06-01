@@ -157,6 +157,13 @@ def test_status_contains_replay_viewer_paths_and_fingerprints(tmp_path: Path) ->
     }
 
 
+def test_status_contains_cyber_cricket_telemetry(tmp_path: Path) -> None:
+    telemetry = _run_launcher(tmp_path).status["cyber_cricket_telemetry"]
+
+    assert telemetry["viewer_readiness_score"] == 100
+    assert telemetry["run_quality_label"] == "demo-ready"
+
+
 @pytest.mark.parametrize(
     "field",
     ("run_fingerprint", "generation_fingerprint", "integrated_fingerprint"),
@@ -181,6 +188,9 @@ def test_status_contains_fingerprints(tmp_path: Path, field: str) -> None:
         "Replay / Observer Viewer",
         "CoC rule cue summary",
         "Clue progression",
+        "viewer_readiness_score",
+        "run_quality_label",
+        "塞博斗蛐蛐可看性指标",
         "Index path",
         "Manifest path",
         "Safety boundary",

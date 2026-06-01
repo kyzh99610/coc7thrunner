@@ -223,6 +223,22 @@ def test_json_contains_rule_cue_summary(tmp_path: Path) -> None:
     assert summary["clue_progression"]["uncertain_clue_refs"] == ["clue-locked-register"]
 
 
+def test_json_contains_cyber_cricket_telemetry(tmp_path: Path) -> None:
+    telemetry = _run_preview(tmp_path).run_json["cyber_cricket_telemetry"]
+
+    assert telemetry["round_count"] == 2
+    assert telemetry["actor_turn_count"] == 6
+    assert telemetry["kp_turn_count"] == 2
+    assert telemetry["player_turn_count"] == 4
+    assert telemetry["provider_call_count"] == 8
+    assert telemetry["rule_cue_count"] >= 2
+    assert telemetry["clue_discovered_count"] == 1
+    assert telemetry["uncertain_clue_count"] == 1
+    assert telemetry["observer_summary_present"] is True
+    assert telemetry["viewer_readiness_score"] == 100
+    assert telemetry["run_quality_label"] == "demo-ready"
+
+
 @pytest.mark.parametrize(
     ("field", "expected"),
     (
@@ -254,6 +270,10 @@ def test_json_boundary_fields(tmp_path: Path, field: str, expected: object) -> N
         "clue count",
         "occult photojournalist",
         "Rule cue summary",
+        "Cyber-cricket telemetry",
+        "塞博斗蛐蛐可看性指标",
+        "viewer_readiness_score",
+        "run_quality_label",
         "Clue progression",
         "clue_discovered",
         "remaining core clue count",

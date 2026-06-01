@@ -19,6 +19,9 @@ if str(PROJECT_ROOT) not in sys.path:
 from coc_runner.cli.ai_sandbox_generated_provider_full_auto_preview import (
     run_ai_sandbox_generated_provider_full_auto_preview,
 )
+from coc_runner.application.ai_sandbox_cyber_cricket_telemetry import (
+    build_cyber_cricket_telemetry,
+)
 from coc_runner.application.ai_sandbox_provider_generation_service import (
     DEFAULT_GENERATED_SEED,
     DEFAULT_GENERATED_VARIANT,
@@ -420,6 +423,10 @@ def render_index_html(*, run_payload: dict[str, Any], paths: dict[str, Path]) ->
         f'<li><a href="{_e(href)}">{_e(label)}</a></li>' for label, href in links
     )
     locale_metadata = _locale_metadata(run_payload)
+    telemetry = build_cyber_cricket_telemetry(
+        run_payload,
+        replay_viewer_generated=paths["replay_html"].exists(),
+    )
     return "\n".join(
         (
             "<!doctype html>",
@@ -512,6 +519,17 @@ def render_index_html(*, run_payload: dict[str, Any], paths: dict[str, Path]) ->
             _row("integrated fingerprint", run_payload.get("integrated_fingerprint")),
             "</dl>",
             "</section>",
+            '<section class="panel">',
+            "<h2>塞博斗蛐蛐可看性指标 · Cyber-cricket telemetry</h2>",
+            '<dl class="grid">',
+            _row("viewer_readiness_score", telemetry.get("viewer_readiness_score")),
+            _row("run_quality_label", telemetry.get("run_quality_label")),
+            _row("逐轮推进", telemetry.get("round_count")),
+            _row("规则提示", telemetry.get("rule_cue_count")),
+            _row("线索推进", telemetry.get("clue_discovered_count")),
+            _row("观察者可读性", telemetry.get("observer_summary_present")),
+            "</dl>",
+            "</section>",
             "</main>",
             "</body>",
             "</html>",
@@ -520,6 +538,10 @@ def render_index_html(*, run_payload: dict[str, Any], paths: dict[str, Path]) ->
 
 
 def render_index_markdown(*, run_payload: dict[str, Any], paths: dict[str, Path]) -> str:
+    telemetry = build_cyber_cricket_telemetry(
+        run_payload,
+        replay_viewer_generated=paths["replay_html"].exists(),
+    )
     return "\n".join(
         (
             "# 全自动 M0 塞博斗蛐蛐 Demo · Generated Full-Auto AI Sandbox M0 Demo",
@@ -555,6 +577,14 @@ def render_index_markdown(*, run_payload: dict[str, Any], paths: dict[str, Path]
             "- Clue progression",
             "- Round-by-round timeline",
             "- Observer summary",
+            "",
+            "## 塞博斗蛐蛐可看性指标 · Cyber-cricket telemetry",
+            f"- viewer_readiness_score: `{telemetry.get('viewer_readiness_score')}`",
+            f"- run_quality_label: `{telemetry.get('run_quality_label')}`",
+            f"- 逐轮推进: `{telemetry.get('round_count')}`",
+            f"- 规则提示: `{telemetry.get('rule_cue_count')}`",
+            f"- 线索推进: `{telemetry.get('clue_discovered_count')}`",
+            f"- 观察者可读性: `{str(bool(telemetry.get('observer_summary_present'))).lower()}`",
             "",
             "## Safety",
             "- 沙盒限定",
@@ -648,6 +678,11 @@ def build_manifest(
         "replay_viewer_visual_smoke_success": bool(replay_smoke_payload.get("success")),
         "rule_cues_present": _rule_cues_present(run_payload),
         "clue_progression_present": _clue_progression_present(run_payload),
+        "cyber_cricket_telemetry": build_cyber_cricket_telemetry(
+            run_payload,
+            replay_viewer_generated=paths["replay_html"].exists()
+            and paths["replay_md"].exists(),
+        ),
         "artifact_entries": artifact_entries,
         "run_fingerprint": run_payload.get("run_fingerprint"),
         "generation_fingerprint": run_payload.get("generation_fingerprint"),

@@ -21,6 +21,9 @@ from coc_runner.application.ai_sandbox_provider_generation_service import (
     generated_variant_fingerprint,
     is_safe_generated_seed,
 )
+from coc_runner.application.ai_sandbox_cyber_cricket_telemetry import (
+    build_cyber_cricket_telemetry,
+)
 from coc_runner.application.ai_sandbox_display_locale import (
     DEFAULT_DISPLAY_LOCALE,
     SUPPORTED_DISPLAY_LOCALES,
@@ -363,6 +366,10 @@ def _variant_entry(
     )
     roster = run_payload.get("party_roster") or []
     behavior_summary = run_payload.get("variant_behavior_summary") or {}
+    telemetry = manifest.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
+        run_payload,
+        replay_viewer_generated=True,
+    )
     return {
         "variant": variant,
         "seed": seed,
@@ -400,6 +407,9 @@ def _variant_entry(
         ),
         "rule_cues_present": manifest.get("rule_cues_present") is True,
         "clue_progression_present": manifest.get("clue_progression_present") is True,
+        "cyber_cricket_telemetry": telemetry,
+        "viewer_readiness_score": telemetry.get("viewer_readiness_score"),
+        "run_quality_label": telemetry.get("run_quality_label"),
         "status_path_label": _relative_label(
             gallery_dir,
             variant_dir / "generated-full-auto-m0-launcher-status.json",
@@ -519,6 +529,10 @@ def render_gallery_index_html(manifest: Mapping[str, Any]) -> str:
             _row("display_locale", locale_metadata["display_locale"]),
             _row("language_preference", locale_metadata["language_preference"]),
             _row("localized_copy_profile", locale_metadata["localized_copy_profile"]),
+            _row(
+                "塞博斗蛐蛐可看性指标 / Cyber-cricket telemetry",
+                "per-variant summary",
+            ),
             _row("gallery fingerprint", manifest.get("gallery_fingerprint")),
             "</dl>",
             "</section>",
@@ -562,6 +576,8 @@ def render_gallery_index_markdown(manifest: Mapping[str, Any]) -> str:
                 f"- KP pacing: {entry.get('kp_pacing_label')}",
                 f"- Rule cue profile: {entry.get('rule_cue_profile_label')}",
                 f"- Clue progression labels: {entry.get('clue_progression_label')}",
+                f"- viewer_readiness_score: `{entry.get('viewer_readiness_score')}`",
+                f"- run_quality_label: `{entry.get('run_quality_label')}`",
                 f"- AI KP + AI PL roster: {entry.get('party_roster_label')}",
                 f"- Open report: `{entry.get('report_path_label')}`",
                 f"- Open replay viewer: `{entry.get('replay_viewer_path_label')}`",
@@ -587,6 +603,9 @@ def _variant_card(entry: Mapping[str, Any]) -> str:
             _row("KP pacing", entry.get("kp_pacing_label")),
             _row("Rule cue profile", entry.get("rule_cue_profile_label")),
             _row("Clue progression labels", entry.get("clue_progression_label")),
+            _row("viewer_readiness_score", entry.get("viewer_readiness_score")),
+            _row("run_quality_label", entry.get("run_quality_label")),
+            _row("塞博斗蛐蛐可看性指标 / Cyber-cricket telemetry", "present"),
             _row("AI KP + AI PL roster", entry.get("party_roster_label")),
             _row("run fingerprint", entry.get("run_fingerprint")),
             _row("generation fingerprint", entry.get("generation_fingerprint")),

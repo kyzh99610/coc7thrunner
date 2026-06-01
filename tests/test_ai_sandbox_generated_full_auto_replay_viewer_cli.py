@@ -59,6 +59,10 @@ def test_renderer_creates_html_and_markdown(tmp_path: Path) -> None:
         "Round-by-round timeline",
         "Observer summary",
         "CoC rule cue summary",
+        "Cyber-cricket telemetry",
+        "塞博斗蛐蛐可看性指标",
+        "viewer_readiness_score",
+        "run_quality_label",
         "Clue progression",
         "Stop reason",
         "Run fingerprint",
@@ -82,6 +86,7 @@ def test_html_contains_required_text(tmp_path: Path, required_text: str) -> None
     (
         "Round-by-round timeline",
         "CoC rule cue summary",
+        "Cyber-cricket telemetry",
         "Clue progression",
     ),
 )
