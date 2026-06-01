@@ -25,6 +25,7 @@ def test_telemetry_builder_creates_public_safe_summary_from_generated_run() -> N
     assert telemetry["observer_summary_present"] is True
     assert telemetry["viewer_readiness_score"] == 100
     assert telemetry["run_quality_label"] == "demo-ready"
+    assert telemetry["run_quality_label_zh"] == "可展示 Demo"
     assert telemetry["not_authoritative"] is True
     assert telemetry["canonical_state_mutated"] is False
     assert telemetry["db_written"] is False

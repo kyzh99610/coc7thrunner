@@ -13,6 +13,9 @@ from coc_runner.cli.ai_sandbox_generated_full_auto_replay_viewer import (
 from coc_runner.cli.ai_sandbox_generated_provider_full_auto_preview import (
     run_ai_sandbox_generated_provider_full_auto_preview,
 )
+from coc_runner.application.ai_sandbox_cyber_cricket_telemetry_diagnostics import (
+    build_cyber_cricket_telemetry_diagnostic_run,
+)
 
 
 PREVIEW_FLAGS = (
@@ -115,6 +118,30 @@ def test_html_has_no_external_js_or_remote_images(tmp_path: Path) -> None:
     assert "<script" not in html
     assert 'src="http' not in html
     assert "<img" not in html
+
+
+def test_replay_viewer_renders_needs_more_clues_diagnostic(tmp_path: Path) -> None:
+    result = _render_viewer(
+        tmp_path,
+        artifacts=_diagnostic_artifacts(tmp_path, "needs-more-clues"),
+    )
+
+    assert result.code == 0
+    assert "needs-more-clues" in result.combined_text
+    assert "需要更多线索" in result.combined_text
+    assert "viewer_readiness_score" in result.combined_text
+
+
+def test_replay_viewer_renders_stopped_for_adjudication_diagnostic(tmp_path: Path) -> None:
+    result = _render_viewer(
+        tmp_path,
+        artifacts=_diagnostic_artifacts(tmp_path, "stopped-for-adjudication"),
+    )
+
+    assert result.code == 0
+    assert "stopped-for-adjudication" in result.combined_text
+    assert "需要 Keeper 裁定" in result.combined_text
+    assert "viewer_readiness_score" in result.combined_text
 
 
 def test_public_viewer_does_not_expose_raw_private_truth(tmp_path: Path) -> None:
@@ -258,6 +285,33 @@ def _generate_preview(tmp_path: Path) -> PreviewArtifacts:
         json_path=Path(payload["json_path"]),
         preview_path=Path(payload["preview_path"]),
         summary_path=Path(payload["summary_path"]),
+    )
+
+
+def _diagnostic_artifacts(tmp_path: Path, diagnostic_id: str) -> PreviewArtifacts:
+    output_dir = tmp_path / f"diagnostic-{diagnostic_id}"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    json_path = output_dir / "generated-provider-full-auto-run.json"
+    preview_path = output_dir / "generated-provider-full-auto-preview.md"
+    summary_path = output_dir / "generated-provider-full-auto-run-summary.md"
+    payload = build_cyber_cricket_telemetry_diagnostic_run(diagnostic_id)
+    json_path.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    preview_path.write_text(
+        "\n".join(
+            (
+                "# Diagnostic preview",
+                "Cyber-cricket telemetry",
+                f"run_quality_label={payload['cyber_cricket_telemetry']['run_quality_label']}",
+                f"viewer_readiness_score={payload['cyber_cricket_telemetry']['viewer_readiness_score']}",
+            )
+        ),
+        encoding="utf-8",
+    )
+    summary_path.write_text("# Diagnostic summary\n", encoding="utf-8")
+    return PreviewArtifacts(
+        json_path=json_path,
+        preview_path=preview_path,
+        summary_path=summary_path,
     )
 
 

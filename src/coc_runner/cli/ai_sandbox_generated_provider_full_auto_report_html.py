@@ -401,6 +401,7 @@ def render_generated_provider_full_auto_report_html(
         '<dl class="summary-grid">',
         _row("viewer_readiness_score", telemetry.get("viewer_readiness_score")),
         _row("run_quality_label", telemetry.get("run_quality_label")),
+        _row("diagnostic label zh-CN", telemetry.get("run_quality_label_zh")),
         _row("逐轮推进 / round count", telemetry.get("round_count")),
         _row("actor turn count", telemetry.get("actor_turn_count")),
         _row("KP turn count", telemetry.get("kp_turn_count")),

@@ -13,6 +13,13 @@ RUN_QUALITY_LABELS = (
     "stopped-for-adjudication",
 )
 
+RUN_QUALITY_LABEL_ZH = {
+    "demo-ready": "可展示 Demo",
+    "needs-more-clues": "需要更多线索",
+    "needs-more-player-action": "需要更多玩家行动",
+    "stopped-for-adjudication": "需要 Keeper 裁定",
+}
+
 _DICE_STOP_REASONS = {"dice_required"}
 _SAN_OR_COMBAT_STOP_REASONS = {"combat_or_san_required"}
 _RULE_ADJUDICATION_STOP_REASONS = {
@@ -118,6 +125,7 @@ def build_cyber_cricket_telemetry(
         "has_replayable_timeline": has_replayable_timeline,
         "viewer_readiness_score": score,
         "run_quality_label": label,
+        "run_quality_label_zh": RUN_QUALITY_LABEL_ZH[label],
         "not_authoritative": True,
         "canonical_state_mutated": False,
         "db_written": False,

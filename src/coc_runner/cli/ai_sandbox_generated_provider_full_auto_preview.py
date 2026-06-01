@@ -851,6 +851,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             "## 塞博斗蛐蛐可看性指标 / Cyber-cricket telemetry",
             f"- viewer_readiness_score: `{telemetry.get('viewer_readiness_score', 0)}`",
             f"- run_quality_label: `{telemetry.get('run_quality_label', '')}`",
+            f"- diagnostic label zh-CN: `{telemetry.get('run_quality_label_zh', '')}`",
             f"- 逐轮推进 / round count: `{telemetry.get('round_count', 0)}`",
             f"- actor turn count: `{telemetry.get('actor_turn_count', 0)}`",
             f"- KP turn count: `{telemetry.get('kp_turn_count', 0)}`",
