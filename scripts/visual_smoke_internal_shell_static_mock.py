@@ -74,6 +74,20 @@ REQUIRED_TEXT_CHECKS: dict[str, tuple[str, ...]] = {
     "Cyber-cricket variant gallery": ("Cyber-cricket variant gallery",),
     "Scenario premise comparison": ("Scenario premise comparison",),
     "Replay viewer links": ("Replay viewer links",),
+    "Telemetry diagnostic gallery": ("Telemetry diagnostic gallery",),
+    "塞博斗蛐蛐可看性诊断": ("塞博斗蛐蛐可看性诊断",),
+    "Cyber-cricket telemetry diagnostic gallery": (
+        "Cyber-cricket telemetry diagnostic gallery",
+    ),
+    "viewer_readiness_score": ("viewer_readiness_score",),
+    "run_quality_label": ("run_quality_label",),
+    "demo-ready": ("demo-ready",),
+    "needs-more-clues": ("needs-more-clues",),
+    "stopped-for-adjudication": ("stopped-for-adjudication",),
+    "needs-more-player-action": ("needs-more-player-action",),
+    "需要更多线索": ("需要更多线索",),
+    "需要 Keeper 裁定": ("需要 Keeper 裁定",),
+    "需要更多玩家行动": ("需要更多玩家行动",),
     "M0 demo index path": (
         r"build-artifacts\local-model-baseline\phase26a\generated-full-auto-m0-demo-index.html",
     ),
@@ -97,6 +111,15 @@ REQUIRED_TEXT_CHECKS: dict[str, tuple[str, ...]] = {
     ),
     "Variant gallery smoke path": (
         r"build-artifacts\local-model-baseline\phase28b\generated-full-auto-variant-gallery-smoke.json",
+    ),
+    "Telemetry diagnostic gallery path": (
+        r"build-artifacts\local-model-baseline\phase36d\cyber-cricket-telemetry-diagnostic-gallery.html",
+    ),
+    "Telemetry diagnostic gallery JSON path": (
+        r"build-artifacts\local-model-baseline\phase36d\cyber-cricket-telemetry-diagnostic-gallery.json",
+    ),
+    "Telemetry diagnostic gallery smoke path": (
+        r"build-artifacts\local-model-baseline\phase36d\cyber-cricket-telemetry-diagnostic-gallery-smoke.json",
     ),
     "M0 demo launcher command": (
         r"coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher",
@@ -128,6 +151,7 @@ REQUIRED_TEXT_CHECKS: dict[str, tuple[str, ...]] = {
         "Copy variant gallery visual smoke command",
     ),
     "Open variant gallery path": ("Open variant gallery path",),
+    "Open telemetry diagnostic gallery path": ("Open telemetry diagnostic gallery path",),
     "Copy real-provider manual smoke template": (
         "Copy real-provider manual smoke template",
     ),

@@ -17,6 +17,9 @@ MANIFEST_ID = "generated-full-auto-m0-demo-command-manifest"
 DEFAULT_OUTPUT_DIR_LABEL = r"build-artifacts\local-model-baseline\phase26a"
 DEFAULT_SMOKE_OUTPUT_DIR_LABEL = r"build-artifacts\local-model-baseline\phase26b"
 DEFAULT_VARIANT_GALLERY_OUTPUT_DIR_LABEL = r"build-artifacts\local-model-baseline\phase28b"
+DEFAULT_TELEMETRY_DIAGNOSTIC_GALLERY_OUTPUT_DIR_LABEL = (
+    r"build-artifacts\local-model-baseline\phase36d"
+)
 DEFAULT_REAL_PROVIDER_BASE_URL = "http://127.0.0.1:<PORT>/<ENDPOINT>"
 
 
@@ -200,6 +203,9 @@ def build_generated_full_auto_m0_demo_command_manifest(
     output_dir_label: str = DEFAULT_OUTPUT_DIR_LABEL,
     smoke_output_dir_label: str = DEFAULT_SMOKE_OUTPUT_DIR_LABEL,
     variant_gallery_output_dir_label: str = DEFAULT_VARIANT_GALLERY_OUTPUT_DIR_LABEL,
+    telemetry_diagnostic_gallery_output_dir_label: str = (
+        DEFAULT_TELEMETRY_DIAGNOSTIC_GALLERY_OUTPUT_DIR_LABEL
+    ),
     real_provider_base_url: str = DEFAULT_REAL_PROVIDER_BASE_URL,
 ) -> AiSandboxM0DemoCommandManifest:
     entries = (
@@ -251,6 +257,16 @@ def build_generated_full_auto_m0_demo_command_manifest(
             rf"{variant_gallery_output_dir_label}\generated-full-auto-variant-gallery-index.html",
             "Variant gallery index path label only; opening is a future-gated operator action.",
             {"command_kind": "open_variant_gallery_path"},
+        ),
+        _entry(
+            "open_telemetry_diagnostic_gallery_path",
+            "Open telemetry diagnostic gallery path",
+            (
+                rf"{telemetry_diagnostic_gallery_output_dir_label}"
+                r"\cyber-cricket-telemetry-diagnostic-gallery.html"
+            ),
+            "Telemetry diagnostic gallery path label only; opening is a future-gated operator action.",
+            {"command_kind": "open_telemetry_diagnostic_gallery_path"},
         ),
         _entry(
             "run_real_provider_manual_smoke_template",
@@ -647,6 +663,7 @@ _EXPECTED_COMMAND_IDS = (
     "build_variant_gallery",
     "run_variant_gallery_visual_smoke",
     "open_variant_gallery_path",
+    "open_telemetry_diagnostic_gallery_path",
     "run_real_provider_manual_smoke_template",
     "copy_openai_compatible_manual_smoke_template",
     "copy_ollama_generate_manual_smoke_template",

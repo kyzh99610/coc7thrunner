@@ -315,6 +315,18 @@ def _render_m0_demo_card() -> str:
             _li("Cyber-cricket variant gallery"),
             _li("Scenario premise comparison"),
             _li("Replay viewer links"),
+            _li("Telemetry diagnostic gallery"),
+            _li("塞博斗蛐蛐可看性诊断"),
+            _li("Cyber-cricket telemetry diagnostic gallery"),
+            _li("viewer_readiness_score"),
+            _li("run_quality_label"),
+            _li("demo-ready"),
+            _li("needs-more-clues"),
+            _li("stopped-for-adjudication"),
+            _li("needs-more-player-action"),
+            _li("需要更多线索"),
+            _li("需要 Keeper 裁定"),
+            _li("需要更多玩家行动"),
             _li("Real-provider manual smoke templates"),
             _li("手动 smoke 命令模板"),
             _li("Locale-aware command templates"),
@@ -362,6 +374,15 @@ def _render_m0_demo_card() -> str:
             _li(
                 r"Variant gallery visual smoke: build-artifacts\local-model-baseline\phase28b\generated-full-auto-variant-gallery-smoke.json"
             ),
+            _li(
+                r"Telemetry diagnostic gallery: build-artifacts\local-model-baseline\phase36d\cyber-cricket-telemetry-diagnostic-gallery.html"
+            ),
+            _li(
+                r"Telemetry diagnostic gallery JSON: build-artifacts\local-model-baseline\phase36d\cyber-cricket-telemetry-diagnostic-gallery.json"
+            ),
+            _li(
+                r"Telemetry diagnostic gallery smoke: build-artifacts\local-model-baseline\phase36d\cyber-cricket-telemetry-diagnostic-gallery-smoke.json"
+            ),
             "</ul>",
             "<h3>Commands</h3>",
             "<ul>",
@@ -372,6 +393,7 @@ def _render_m0_demo_card() -> str:
             _li(r"scripts\run_generated_provider_full_auto_real_provider_manual_smoke.py"),
             _li(r"--display-locale zh-CN"),
             _li(r"http://127.0.0.1:<PORT>/<ENDPOINT>"),
+            _li("Open telemetry diagnostic gallery path"),
             _li("Copy OpenAI-compatible manual smoke command"),
             _li("Copy Ollama generate manual smoke command"),
             _li("Copy llama.cpp completion manual smoke command"),
@@ -442,6 +464,7 @@ def _command_copy_li(entry: AiSandboxM0DemoCommandEntry) -> str:
             "No DB write",
             "No review enqueue",
             "No canonical mutation",
+            "No table-loop",
         )
     )
     return (

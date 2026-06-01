@@ -24,8 +24,8 @@ def test_command_manifest_builds() -> None:
     assert POLICY.validate_manifest(manifest).is_valid
 
 
-def test_manifest_has_eleven_command_entries() -> None:
-    assert len(_manifest().entries) == 11
+def test_manifest_has_twelve_command_entries() -> None:
+    assert len(_manifest().entries) == 12
 
 
 @pytest.mark.parametrize(
@@ -38,6 +38,7 @@ def test_manifest_has_eleven_command_entries() -> None:
         "build_variant_gallery",
         "run_variant_gallery_visual_smoke",
         "open_variant_gallery_path",
+        "open_telemetry_diagnostic_gallery_path",
         "run_real_provider_manual_smoke_template",
         "copy_openai_compatible_manual_smoke_template",
         "copy_ollama_generate_manual_smoke_template",
@@ -166,6 +167,26 @@ def test_gallery_commands_are_copy_only_and_disabled() -> None:
         assert entry.review_enqueued is False
         assert entry.canonical_state_mutated is False
         assert entry.table_loop_used is False
+
+
+def test_telemetry_diagnostic_gallery_path_command_references_gallery() -> None:
+    entry = _entries_by_id()["open_telemetry_diagnostic_gallery_path"]
+
+    assert "cyber-cricket-telemetry-diagnostic-gallery.html" in entry.command_text
+
+
+def test_telemetry_diagnostic_gallery_path_command_is_copy_only_and_disabled() -> None:
+    entry = _entries_by_id()["open_telemetry_diagnostic_gallery_path"]
+
+    assert entry.copy_only is True
+    assert entry.exec_bound is False
+    assert entry.mutation_callback_bound is False
+    assert entry.requires_operator_action is True
+    assert entry.db_written is False
+    assert entry.review_enqueued is False
+    assert entry.canonical_state_mutated is False
+    assert entry.table_loop_used is False
+    assert entry.behavior_memory_updated is False
 
 
 def test_real_provider_template_references_manual_smoke_helper() -> None:

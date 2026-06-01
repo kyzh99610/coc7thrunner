@@ -301,6 +301,7 @@ def _render_command_copy_actions(values: tuple[object, ...]) -> str:
             "No DB write",
             "No review enqueue",
             "No canonical mutation",
+            "No table-loop",
         )
     )
     return "".join(
