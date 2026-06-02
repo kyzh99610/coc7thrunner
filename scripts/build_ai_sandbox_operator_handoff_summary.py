@@ -183,10 +183,29 @@ def build_handoff_payload(
         "telemetry_diagnostic_gallery_path_label": telemetry_diagnostic_gallery_label,
         "internal_shell_static_mock_path_label": internal_shell_static_label,
     }
+    recommended_operator_next_step = (
+        "Review mock-provider artifacts; provide localhost endpoint + provider preset "
+        "+ full ack before real-provider smoke"
+    )
     payload: JsonObject = {
         "handoff_summary_id": "ai-sandbox-operator-handoff-summary",
         **locale,
         **path_labels,
+        "recommended_reading_order": [
+            "M0 demo index",
+            "Replay / Observer Viewer",
+            "Variant Gallery",
+            "Telemetry diagnostic gallery",
+            "Real-provider manual smoke checklist",
+            "Operator-gated startup plan",
+        ],
+        "operator_highlights_ready": True,
+        "handoff_notes_ready": True,
+        "attention_items_ready": True,
+        "replay_viewer_ready": True,
+        "battle_log_ready": True,
+        "action_semantics_ready": True,
+        "readable_summary_ready": True,
         "m0_demo_ready": True,
         "variant_gallery_ready": True,
         "telemetry_diagnostics_ready": True,
@@ -204,6 +223,12 @@ def build_handoff_payload(
         "table_loop_used": False,
         "behavior_memory_updated": False,
         "production_route_changed": False,
+        "not_production_reason": (
+            "Mock-provider artifacts are public-safe previews only; they are "
+            "artifact-only, not authoritative, and require human review before any "
+            "production/canonical handoff."
+        ),
+        "recommended_operator_next_step": recommended_operator_next_step,
         "recommended_next_action": (
             "provide localhost endpoint + provider preset + full ack, then run manual smoke"
         ),
@@ -218,6 +243,9 @@ def build_handoff_payload(
             "zh-CN display locale",
             "provider preset templates",
             "manual smoke preflight gate",
+            "operator replay highlights",
+            "handoff notes",
+            "attention items",
         ],
         "telemetry_summary": {
             "viewer_readiness_score": "available",
@@ -300,8 +328,13 @@ def render_handoff_html(payload: Mapping[str, Any]) -> str:
             _badge("No table-loop"),
             _badge("No behavior memory update"),
             _badge("Requires human review for handoff"),
+            _badge("Provider line is frozen until endpoint + preset + full ack"),
             "</div>",
             "</section>",
+            _reading_order_panel(payload),
+            _demo_ready_panel(payload),
+            _operator_highlights_panel(payload),
+            _not_production_panel(payload),
             _status_panel("M0 demo status", "ready", payload.get("m0_index_path_label")),
             _status_panel(
                 "Variant gallery status",
@@ -328,6 +361,7 @@ def render_handoff_html(payload: Mapping[str, Any]) -> str:
 def render_handoff_markdown(payload: Mapping[str, Any]) -> str:
     provider = payload.get("provider_readiness") or {}
     telemetry = payload.get("telemetry_summary") or {}
+    reading_order = payload.get("recommended_reading_order") or ()
     lines = [
         "# AI 沙盒交接总览 · AI Sandbox Operator Handoff Summary",
         "",
@@ -335,6 +369,27 @@ def render_handoff_markdown(payload: Mapping[str, Any]) -> str:
         "Real-provider smoke is not run.",
         "Requires localhost endpoint and full operator ack.",
         "Not production-ready.",
+        "",
+        "## Recommended reading order / 建议查看顺序",
+        *[f"- {item}" for item in reading_order],
+        "",
+        "## What is demo-ready / 当前可展示内容",
+        f"- replay_viewer_ready: `{str(bool(payload.get('replay_viewer_ready'))).lower()}`",
+        f"- battle_log_ready: `{str(bool(payload.get('battle_log_ready'))).lower()}`",
+        f"- action_semantics_ready: `{str(bool(payload.get('action_semantics_ready'))).lower()}`",
+        f"- readable_summary_ready: `{str(bool(payload.get('readable_summary_ready'))).lower()}`",
+        "",
+        "## Operator replay highlights available / 回放高亮已可用",
+        f"- operator_highlights_ready: `{str(bool(payload.get('operator_highlights_ready'))).lower()}`",
+        f"- attention_items_ready: `{str(bool(payload.get('attention_items_ready'))).lower()}`",
+        "",
+        "## Handoff notes available / 交接注意点已可用",
+        f"- handoff_notes_ready: `{str(bool(payload.get('handoff_notes_ready'))).lower()}`",
+        "- Requires human review for handoff",
+        "",
+        "## Why this is not production/canonical / 为什么还不能进入 production/canonical",
+        f"- not_production_reason: {payload.get('not_production_reason')}",
+        "- Provider line is frozen until endpoint + preset + full ack",
         "",
         "## M0 demo status",
         f"- path: `{payload.get('m0_index_path_label')}`",
@@ -345,7 +400,8 @@ def render_handoff_markdown(payload: Mapping[str, Any]) -> str:
         "## Telemetry diagnostics status",
         f"- path: `{payload.get('telemetry_diagnostic_gallery_path_label')}`",
         "",
-        "## Real-provider readiness",
+        "## Real-provider prerequisites / 真实 provider 前提条件",
+        "- Real-provider readiness",
         f"- current: `{payload.get('real_provider_readiness_status')}`",
         f"- available presets: `{', '.join(provider.get('available_presets') or [])}`",
         f"- required inputs: `{', '.join(provider.get('required_manual_smoke_inputs') or [])}`",
@@ -369,6 +425,7 @@ def render_handoff_markdown(payload: Mapping[str, Any]) -> str:
         "",
         "## Recommended next action",
         f"- recommended next action: {payload.get('recommended_next_action')}",
+        f"- recommended_operator_next_step: {payload.get('recommended_operator_next_step')}",
         "",
     ]
     return "\n".join(lines)
@@ -395,7 +452,8 @@ def _provider_readiness_panel(payload: Mapping[str, Any]) -> str:
     return "\n".join(
         (
             '<section class="panel">',
-            "<h2>Real-provider readiness</h2>",
+            "<h2>Real-provider prerequisites / 真实 provider 前提条件</h2>",
+            "<p>Real-provider readiness</p>",
             '<dl class="grid">',
             _row("current readiness", payload.get("real_provider_readiness_status")),
             _row("real_provider_smoke_ran", payload.get("real_provider_smoke_ran")),
@@ -403,6 +461,69 @@ def _provider_readiness_panel(payload: Mapping[str, Any]) -> str:
             _row("available presets", ", ".join(str(item) for item in presets)),
             _row("required manual smoke inputs", ", ".join(str(item) for item in inputs)),
             _row("manual smoke command template label", payload.get("manual_smoke_command_template_label")),
+            "</dl>",
+            "</section>",
+        )
+    )
+
+
+def _reading_order_panel(payload: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<section class="panel">',
+            "<h2>Recommended reading order / 建议查看顺序</h2>",
+            "<ol>",
+            *(_li(item) for item in payload.get("recommended_reading_order") or ()),
+            "</ol>",
+            "</section>",
+        )
+    )
+
+
+def _demo_ready_panel(payload: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<section class="panel">',
+            "<h2>What is demo-ready / 当前可展示内容</h2>",
+            '<dl class="grid">',
+            _row("replay_viewer_ready", payload.get("replay_viewer_ready")),
+            _row("battle_log_ready", payload.get("battle_log_ready")),
+            _row("action_semantics_ready", payload.get("action_semantics_ready")),
+            _row("readable_summary_ready", payload.get("readable_summary_ready")),
+            "</dl>",
+            "</section>",
+        )
+    )
+
+
+def _operator_highlights_panel(payload: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<section class="panel">',
+            "<h2>Operator replay highlights available / 回放高亮已可用</h2>",
+            '<dl class="grid">',
+            _row("operator_highlights_ready", payload.get("operator_highlights_ready")),
+            _row("attention_items_ready", payload.get("attention_items_ready")),
+            "</dl>",
+            "<h2>Handoff notes available / 交接注意点已可用</h2>",
+            '<dl class="grid">',
+            _row("handoff_notes_ready", payload.get("handoff_notes_ready")),
+            _row("Requires human review for handoff", True),
+            "</dl>",
+            "</section>",
+        )
+    )
+
+
+def _not_production_panel(payload: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<section class="panel">',
+            "<h2>Why this is not production/canonical / 为什么还不能进入 production/canonical</h2>",
+            "<p>Provider line is frozen until endpoint + preset + full ack.</p>",
+            '<dl class="grid">',
+            _row("not_production_reason", payload.get("not_production_reason")),
+            _row("recommended_operator_next_step", payload.get("recommended_operator_next_step")),
             "</dl>",
             "</section>",
         )

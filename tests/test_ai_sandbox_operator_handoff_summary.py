@@ -60,6 +60,13 @@ def test_handoff_helper_creates_json_html_and_markdown(handoff: HandoffResult) -
         ("display_locale", "zh-CN"),
         ("language_preference", "zh-CN-first"),
         ("localized_copy_profile", "zh-CN-dev-preview"),
+        ("operator_highlights_ready", True),
+        ("handoff_notes_ready", True),
+        ("attention_items_ready", True),
+        ("replay_viewer_ready", True),
+        ("battle_log_ready", True),
+        ("action_semantics_ready", True),
+        ("readable_summary_ready", True),
         ("m0_demo_ready", True),
         ("variant_gallery_ready", True),
         ("telemetry_diagnostics_ready", True),
@@ -94,6 +101,19 @@ def test_json_includes_required_summary_fields(
         "Variant gallery status",
         "Telemetry diagnostics status",
         "Real-provider readiness",
+        "Recommended reading order",
+        "建议查看顺序",
+        "What is demo-ready",
+        "当前可展示内容",
+        "Operator replay highlights available",
+        "回放高亮已可用",
+        "Handoff notes available",
+        "交接注意点已可用",
+        "Why this is not production/canonical",
+        "为什么还不能进入 production/canonical",
+        "Real-provider prerequisites",
+        "真实 provider 前提条件",
+        "Provider line is frozen until endpoint + preset + full ack",
         "Display locale",
         "Safety boundary",
         "Mock-provider cyber-cricket demo is ready",
@@ -108,9 +128,12 @@ def test_json_includes_required_summary_fields(
         "No canonical mutation",
         "No table-loop",
         "No behavior memory update",
+        "M0 demo index",
         "Replay / Observer Viewer",
         "Variant Gallery",
         "Telemetry diagnostic gallery",
+        "Real-provider manual smoke checklist",
+        "Operator-gated startup plan",
         "viewer_readiness_score",
         "run_quality_label",
         "not_ready_missing_endpoint",
@@ -130,8 +153,43 @@ def test_markdown_contains_handoff_title_and_recommended_next_action(
     handoff: HandoffResult,
 ) -> None:
     assert "AI 沙盒交接总览" in handoff.markdown
+    assert "建议查看顺序" in handoff.markdown
+    assert "回放高亮已可用" in handoff.markdown
+    assert "交接注意点已可用" in handoff.markdown
+    assert "为什么还不能进入 production/canonical" in handoff.markdown
+    assert "真实 provider 前提条件" in handoff.markdown
     assert "recommended next action" in handoff.markdown
     assert "provide localhost endpoint + provider preset + full ack" in handoff.markdown
+    assert "recommended_operator_next_step" in handoff.markdown
+
+
+@pytest.mark.parametrize(
+    "item",
+    (
+        "M0 demo index",
+        "Replay / Observer Viewer",
+        "Variant Gallery",
+        "Telemetry diagnostic gallery",
+        "Real-provider manual smoke checklist",
+        "Operator-gated startup plan",
+    ),
+)
+def test_recommended_reading_order_includes_operator_entry_points(
+    handoff: HandoffResult,
+    item: str,
+) -> None:
+    assert item in handoff.summary_json["recommended_reading_order"]
+
+
+def test_json_includes_not_production_reason_and_operator_next_step(
+    handoff: HandoffResult,
+) -> None:
+    assert "not_production_reason" in handoff.summary_json
+    assert "production/canonical" in handoff.summary_json["not_production_reason"]
+    assert (
+        handoff.summary_json["recommended_operator_next_step"]
+        == "Review mock-provider artifacts; provide localhost endpoint + provider preset + full ack before real-provider smoke"
+    )
 
 
 def test_provider_readiness_lists_presets_and_required_inputs(

@@ -16,6 +16,19 @@ REQUIRED_TEXTS = (
     "Real-provider readiness",
     "Display locale",
     "Safety boundary",
+    "Recommended reading order",
+    "建议查看顺序",
+    "What is demo-ready",
+    "当前可展示内容",
+    "Operator replay highlights available",
+    "回放高亮已可用",
+    "Handoff notes available",
+    "交接注意点已可用",
+    "Why this is not production/canonical",
+    "为什么还不能进入 production/canonical",
+    "Real-provider prerequisites",
+    "真实 provider 前提条件",
+    "Provider line is frozen until endpoint + preset + full ack",
     "Mock-provider cyber-cricket demo is ready",
     "Real-provider smoke is not run",
     "Requires localhost endpoint and full operator ack",
@@ -29,9 +42,12 @@ REQUIRED_TEXTS = (
     "No table-loop",
     "No behavior memory update",
     "Requires human review for handoff",
+    "M0 demo index",
     "Replay / Observer Viewer",
     "Variant Gallery",
     "Telemetry diagnostic gallery",
+    "Real-provider manual smoke checklist",
+    "Operator-gated startup plan",
     "viewer_readiness_score",
     "run_quality_label",
     "not_ready_missing_endpoint",
@@ -215,6 +231,13 @@ def _summary_violations(payload: dict[str, Any]) -> list[str]:
         "display_locale": "zh-CN",
         "language_preference": "zh-CN-first",
         "localized_copy_profile": "zh-CN-dev-preview",
+        "operator_highlights_ready": True,
+        "handoff_notes_ready": True,
+        "attention_items_ready": True,
+        "replay_viewer_ready": True,
+        "battle_log_ready": True,
+        "action_semantics_ready": True,
+        "readable_summary_ready": True,
         "m0_demo_ready": True,
         "variant_gallery_ready": True,
         "telemetry_diagnostics_ready": True,
@@ -231,9 +254,27 @@ def _summary_violations(payload: dict[str, Any]) -> list[str]:
         "behavior_memory_updated": False,
         "production_route_changed": False,
     }
-    return [
+    violations = [
         key for key, expected in required.items() if payload.get(key) != expected
     ]
+    reading_order = payload.get("recommended_reading_order")
+    if not isinstance(reading_order, list):
+        violations.append("recommended_reading_order")
+    else:
+        for item in (
+            "M0 demo index",
+            "Replay / Observer Viewer",
+            "Variant Gallery",
+            "Telemetry diagnostic gallery",
+            "Real-provider manual smoke checklist",
+            "Operator-gated startup plan",
+        ):
+            if item not in reading_order:
+                violations.append(f"recommended_reading_order:{item}")
+    for key in ("not_production_reason", "recommended_operator_next_step"):
+        if not isinstance(payload.get(key), str) or not str(payload.get(key)).strip():
+            violations.append(key)
+    return violations
 
 
 def _strip_allowed_boundary_text(value: str) -> str:
