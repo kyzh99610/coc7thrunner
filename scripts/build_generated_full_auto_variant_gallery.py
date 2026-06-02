@@ -33,6 +33,9 @@ from coc_runner.application.ai_sandbox_display_locale import (
 from coc_runner.cli.ai_sandbox_generated_full_auto_m0_launcher import (
     run_ai_sandbox_generated_full_auto_m0_launcher,
 )
+from coc_runner.application.ai_sandbox_turn_action_semantics import (
+    top_distribution_labels,
+)
 from scripts.visual_smoke_generated_full_auto_variant_gallery import (
     run_visual_smoke as run_gallery_visual_smoke,
 )
@@ -366,9 +369,16 @@ def _variant_entry(
     )
     roster = run_payload.get("party_roster") or []
     behavior_summary = run_payload.get("variant_behavior_summary") or {}
+    action_semantics = run_payload.get("action_semantics_summary") or {}
     telemetry = manifest.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload,
         replay_viewer_generated=True,
+    )
+    top_action_intents = top_distribution_labels(
+        _mapping_value(action_semantics.get("action_intent_distribution"))
+    )
+    top_scene_progression_tags = top_distribution_labels(
+        _mapping_value(action_semantics.get("scene_progression_distribution"))
     )
     return {
         "variant": variant,
@@ -407,6 +417,15 @@ def _variant_entry(
         ),
         "rule_cues_present": manifest.get("rule_cues_present") is True,
         "clue_progression_present": manifest.get("clue_progression_present") is True,
+        "has_action_semantics": action_semantics.get("has_action_semantics") is True,
+        "top_action_intents": list(top_action_intents),
+        "top_scene_progression_tags": list(top_scene_progression_tags),
+        "player_action_diversity_count": _int_value(
+            action_semantics.get("player_action_diversity_count")
+        ),
+        "scene_progression_count": _int_value(
+            action_semantics.get("scene_progression_count")
+        ),
         "cyber_cricket_telemetry": telemetry,
         "viewer_readiness_score": telemetry.get("viewer_readiness_score"),
         "run_quality_label": telemetry.get("run_quality_label"),
@@ -580,6 +599,11 @@ def render_gallery_index_markdown(manifest: Mapping[str, Any]) -> str:
                 f"- KP pacing: {entry.get('kp_pacing_label')}",
                 f"- Rule cue profile: {entry.get('rule_cue_profile_label')}",
                 f"- Clue progression labels: {entry.get('clue_progression_label')}",
+                f"- Action semantics: {entry.get('has_action_semantics')}",
+                f"- AI PL action intents: {_list_label(entry.get('top_action_intents'))}",
+                f"- Scene progression tags: {_list_label(entry.get('top_scene_progression_tags'))}",
+                f"- player_action_diversity_count: `{entry.get('player_action_diversity_count')}`",
+                f"- scene_progression_count: `{entry.get('scene_progression_count')}`",
                 f"- viewer_readiness_score: `{entry.get('viewer_readiness_score')}`",
                 f"- run_quality_label: `{entry.get('run_quality_label')}`",
                 f"- run_quality_label_zh: `{entry.get('run_quality_label_zh')}`",
@@ -611,6 +635,14 @@ def _variant_card(entry: Mapping[str, Any]) -> str:
             _row("KP pacing", entry.get("kp_pacing_label")),
             _row("Rule cue profile", entry.get("rule_cue_profile_label")),
             _row("Clue progression labels", entry.get("clue_progression_label")),
+            _row("行动语义 / Action semantics", _bool_label(entry.get("has_action_semantics"))),
+            _row("AI PL action intents", _list_label(entry.get("top_action_intents"))),
+            _row(
+                "Scene progression tags",
+                _list_label(entry.get("top_scene_progression_tags")),
+            ),
+            _row("player_action_diversity_count", entry.get("player_action_diversity_count")),
+            _row("scene_progression_count", entry.get("scene_progression_count")),
             _row("viewer_readiness_score", entry.get("viewer_readiness_score")),
             _row("run_quality_label", entry.get("run_quality_label")),
             _row("run_quality_label_zh", entry.get("run_quality_label_zh")),
@@ -655,6 +687,27 @@ def _roster_label(roster: list[Any]) -> str:
         if isinstance(actor, dict) and actor.get("display_name")
     ]
     return ", ".join(names)
+
+
+def _mapping_value(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _int_value(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _list_label(value: Any) -> str:
+    if not isinstance(value, list | tuple):
+        return ""
+    return ", ".join(str(item) for item in value if item)
+
+
+def _bool_label(value: Any) -> str:
+    return "true" if value is True else "false"
 
 
 def _relative_label(root: Path, path: Path) -> str:

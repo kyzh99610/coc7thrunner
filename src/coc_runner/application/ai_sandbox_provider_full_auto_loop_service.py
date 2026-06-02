@@ -42,6 +42,12 @@ from coc_runner.application.ai_sandbox_synthetic_state_contract import (
     AiSandboxSyntheticTimelineEvent,
     AiSandboxSyntheticVisibility,
 )
+from coc_runner.application.ai_sandbox_turn_action_semantics import (
+    ACTION_SEMANTIC_METADATA_KEYS,
+    build_turn_action_semantics,
+    summarize_action_semantics,
+    turn_action_semantics_metadata,
+)
 
 
 JsonObject = dict[str, Any]
@@ -288,6 +294,9 @@ class AiSandboxProviderFullAutoLoopResult:
         object.__setattr__(self, "retry_count", 0)
 
     def to_payload(self) -> JsonObject:
+        action_semantics_summary = summarize_action_semantics(
+            self.final_state.timeline_events
+        )
         return {
             "run_id": self.run_id,
             "final_state": self.final_state.to_payload(),
@@ -309,6 +318,23 @@ class AiSandboxProviderFullAutoLoopResult:
             "behavior_memory_updated": self.behavior_memory_updated,
             "requires_human_review_for_handoff": self.requires_human_review_for_handoff,
             "retry_count": self.retry_count,
+            "action_semantics_summary": action_semantics_summary,
+            "action_intent_distribution": action_semantics_summary[
+                "action_intent_distribution"
+            ],
+            "keeper_response_distribution": action_semantics_summary[
+                "keeper_response_distribution"
+            ],
+            "scene_progression_distribution": action_semantics_summary[
+                "scene_progression_distribution"
+            ],
+            "player_action_diversity_count": action_semantics_summary[
+                "player_action_diversity_count"
+            ],
+            "scene_progression_count": action_semantics_summary[
+                "scene_progression_count"
+            ],
+            "has_action_semantics": action_semantics_summary["has_action_semantics"],
         }
 
 
@@ -362,6 +388,7 @@ class AiSandboxProviderFullAutoLoopService:
                     scenario=loop_input.scenario_artifact,
                     party=loop_input.party_artifact,
                     state=state,
+                    loop_metadata=loop_input.metadata or {},
                     actor_id=actor.actor_id,
                     role=actor.role,
                     actor_order=actor.order,
@@ -619,12 +646,27 @@ def _actor_input_for(
     scenario: AiSandboxGeneratedScenarioArtifact,
     party: AiSandboxGeneratedPartyArtifact,
     state: AiSandboxSyntheticSandboxState,
+    loop_metadata: Mapping[str, str],
     actor_id: str,
     role: AiSandboxActorRole,
     actor_order: int,
     round_index: int,
 ) -> AiSandboxProviderFullAutoActorInput:
     private_context_fingerprint = _private_context_for(party, actor_id, role)
+    scenario_metadata = dict(getattr(scenario, "metadata", {}) or {})
+    party_metadata = dict(getattr(party, "metadata", {}) or {})
+    variant = (
+        loop_metadata.get("variant")
+        or scenario_metadata.get("variant")
+        or party_metadata.get("variant")
+        or "fog-hotel"
+    )
+    seed = (
+        loop_metadata.get("seed")
+        or scenario_metadata.get("seed")
+        or party_metadata.get("seed")
+        or ""
+    )
     metadata: dict[str, str] = {
         "source": "provider_full_auto_loop_scaffold",
         "context_mode": "fingerprints_only",
@@ -632,6 +674,8 @@ def _actor_input_for(
         "party_public_summary_fingerprint": party.party_public_summary_fingerprint,
         "context_included": "false",
         "provider_body_persisted": "false",
+        "variant": str(variant),
+        "seed": str(seed),
     }
     if role == AiSandboxActorRole.KEEPER:
         metadata["visibility_scope"] = "kp_only_fingerprints"
@@ -801,6 +845,15 @@ def _sanitize_turn_output(
         turn_output.safe_summary,
         turn_output.status,
     )
+    turn_metadata = dict(turn_output.metadata or {})
+    actor_metadata = dict(actor_input.metadata or {})
+    semantics = build_turn_action_semantics(
+        actor_id=actor_input.actor_id,
+        actor_role=actor_input.role.value,
+        actor_order=actor_input.actor_order,
+        round_index=actor_input.round_index,
+        variant=turn_metadata.get("variant") or actor_metadata.get("variant") or "fog-hotel",
+    )
     return AiSandboxProviderFullAutoSafeActorOutput(
         actor_id=actor_input.actor_id,
         role=actor_input.role,
@@ -822,6 +875,7 @@ def _sanitize_turn_output(
         stop_reason=stop_reason,
         metadata={
             "source": "provider_full_auto_loop_sanitizer",
+            **turn_action_semantics_metadata(semantics),
             **rule_cue_metadata(rule_cues),
         },
         not_authoritative=True,
@@ -947,7 +1001,8 @@ def _rule_event_metadata(
         key: value
         for key, value in metadata.items()
         if key
-        in {
+        in ACTION_SEMANTIC_METADATA_KEYS
+        | {
             "rule_cue_count",
             "rule_cue_types",
             "rule_cue_fingerprint",
@@ -1291,6 +1346,7 @@ def _run_history_with_rule_metadata(
 
 def _state_rule_metadata(state: AiSandboxSyntheticSandboxState) -> Mapping[str, str]:
     metadata = dict(state.metadata or {})
+    action_semantics_summary = summarize_action_semantics(state.timeline_events)
     return {
         "rule_cue_count": metadata.get("rule_cue_count", "0"),
         "rule_cue_types": metadata.get("rule_cue_types", ""),
@@ -1301,6 +1357,18 @@ def _state_rule_metadata(state: AiSandboxSyntheticSandboxState) -> Mapping[str, 
         "stop_reason_from_rule_cue": metadata.get("stop_reason_from_rule_cue", ""),
         "rule_cues_not_authoritative": "true",
         "rule_cues_artifact_only": "true",
+        "has_action_semantics": str(
+            bool(action_semantics_summary["has_action_semantics"])
+        ).lower(),
+        "player_action_diversity_count": str(
+            action_semantics_summary["player_action_diversity_count"]
+        ),
+        "scene_progression_count": str(
+            action_semantics_summary["scene_progression_count"]
+        ),
+        "action_semantics_fingerprint": str(
+            action_semantics_summary["action_semantics_fingerprint"]
+        ),
     }
 
 

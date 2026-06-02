@@ -211,6 +211,7 @@ def render_replay_viewer_html(
     variant_behavior = run_payload.get("variant_behavior_summary") or {}
     rule_cue_summary = run_payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
+    action_semantics = run_payload.get("action_semantics_summary") or {}
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload,
         replay_viewer_generated=True,
@@ -320,6 +321,17 @@ def render_replay_viewer_html(
         "</dl>",
         "</section>",
         '<section class="panel">',
+        "<h2>行动语义 / Action semantics</h2>",
+        '<dl class="summary-grid">',
+        _row("has_action_semantics", str(bool(action_semantics.get("has_action_semantics"))).lower()),
+        _row("AI PL action intents", _distribution_label(action_semantics.get("action_intent_distribution"))),
+        _row("AI KP response types", _distribution_label(action_semantics.get("keeper_response_distribution"))),
+        _row("Scene progression tags", _distribution_label(action_semantics.get("scene_progression_distribution"))),
+        _row("player_action_diversity_count", action_semantics.get("player_action_diversity_count")),
+        _row("scene_progression_count", action_semantics.get("scene_progression_count")),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
         "<h2>塞博斗蛐蛐可看性指标 / Cyber-cricket telemetry</h2>",
         '<dl class="summary-grid">',
         _row("viewer_readiness_score", telemetry.get("viewer_readiness_score")),
@@ -332,6 +344,9 @@ def render_replay_viewer_html(
         _row("actor turn count", telemetry.get("actor_turn_count")),
         _row("KP turn count", telemetry.get("kp_turn_count")),
         _row("player turn count", telemetry.get("player_turn_count")),
+        _row("player_action_diversity_count", telemetry.get("player_action_diversity_count")),
+        _row("scene_progression_count", telemetry.get("scene_progression_count")),
+        _row("has_action_semantics", telemetry.get("has_action_semantics")),
         _row("provider call count", telemetry.get("provider_call_count")),
         _row("规则提示 / rule cue count", telemetry.get("rule_cue_count")),
         _row("线索推进 / clue discovered count", telemetry.get("clue_discovered_count")),
@@ -389,13 +404,17 @@ def render_replay_viewer_markdown(
     timeline = "\n".join(
         (
             f"- Round {event.get('round_index')} · {event.get('actor_id')} · "
-            f"{event.get('event_kind')} · {event.get('summary_fingerprint')}"
+            f"{event.get('event_kind')} · {_timeline_semantic_label(event)} · "
+            f"{event.get('scene_progression_tag')} ({event.get('scene_progression_tag_zh')}) · "
+            f"{event.get('public_action_summary') or event.get('public_response_summary')} · "
+            f"{event.get('summary_fingerprint')}"
         )
         for event in run_payload.get("timeline") or ()
     ) or "- No timeline events persisted."
     rule_cue_summary = run_payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
     variant_behavior = run_payload.get("variant_behavior_summary") or {}
+    action_semantics = run_payload.get("action_semantics_summary") or {}
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload,
         replay_viewer_generated=True,
@@ -450,6 +469,14 @@ def render_replay_viewer_markdown(
             f"- cue types: `{', '.join(str(item) for item in rule_cue_summary.get('cue_types', ()))}`",
             f"- cue stop reason: `{rule_cue_summary.get('stop_reason') or ''}`",
             "",
+            "## 行动语义 / Action semantics",
+            f"- has_action_semantics: `{str(bool(action_semantics.get('has_action_semantics'))).lower()}`",
+            f"- AI PL action intents: `{_distribution_label(action_semantics.get('action_intent_distribution'))}`",
+            f"- AI KP response types: `{_distribution_label(action_semantics.get('keeper_response_distribution'))}`",
+            f"- Scene progression tags: `{_distribution_label(action_semantics.get('scene_progression_distribution'))}`",
+            f"- player_action_diversity_count: `{action_semantics.get('player_action_diversity_count', 0)}`",
+            f"- scene_progression_count: `{action_semantics.get('scene_progression_count', 0)}`",
+            "",
             "## 塞博斗蛐蛐可看性指标 / Cyber-cricket telemetry",
             f"- viewer_readiness_score: `{telemetry.get('viewer_readiness_score', 0)}`",
             f"- run_quality_label: `{telemetry.get('run_quality_label', '')}`",
@@ -461,6 +488,9 @@ def render_replay_viewer_markdown(
             f"- actor turn count: `{telemetry.get('actor_turn_count', 0)}`",
             f"- KP turn count: `{telemetry.get('kp_turn_count', 0)}`",
             f"- player turn count: `{telemetry.get('player_turn_count', 0)}`",
+            f"- player_action_diversity_count: `{telemetry.get('player_action_diversity_count', 0)}`",
+            f"- scene_progression_count: `{telemetry.get('scene_progression_count', 0)}`",
+            f"- has_action_semantics: `{str(bool(telemetry.get('has_action_semantics'))).lower()}`",
             f"- provider call count: `{telemetry.get('provider_call_count', 0)}`",
             f"- 规则提示 / rule cue count: `{telemetry.get('rule_cue_count', 0)}`",
             f"- 线索推进 / clue discovered count: `{telemetry.get('clue_discovered_count', 0)}`",
@@ -567,17 +597,38 @@ def _actor_card(actor: Mapping[str, Any]) -> str:
 
 def _timeline_row(event: Mapping[str, Any]) -> str:
     cue_types = ", ".join(str(item) for item in event.get("rule_cue_types", ()))
+    semantic_label = _timeline_semantic_label(event)
     return "\n".join(
         (
             "<li>",
             f"<strong>Round {_e(event.get('round_index'))}</strong>",
             f"<span>{_e(event.get('actor_id'))}</span>",
             f"<span>{_e(event.get('event_kind'))}</span>",
+            f"<span>{_e(semantic_label)}</span>",
+            f"<em>{_e(event.get('scene_progression_tag'))} / {_e(event.get('scene_progression_tag_zh'))}</em>",
+            f"<p>{_e(event.get('public_action_summary') or event.get('public_response_summary'))}</p>",
             f"<code>{_e(event.get('summary_fingerprint'))}</code>",
             f"<em>{_e(cue_types)}</em>",
             "</li>",
         )
     )
+
+
+def _timeline_semantic_label(event: Mapping[str, Any]) -> str:
+    if event.get("action_intent"):
+        return f"{event.get('action_intent')} ({event.get('action_intent_zh')})"
+    if event.get("keeper_response_type"):
+        return (
+            f"{event.get('keeper_response_type')} "
+            f"({event.get('keeper_response_type_zh')})"
+        )
+    return "unclassified"
+
+
+def _distribution_label(value: Any) -> str:
+    if not isinstance(value, Mapping):
+        return ""
+    return ", ".join(f"{key}={count}" for key, count in sorted(value.items()))
 
 
 def _locale_metadata(payload: Mapping[str, Any]) -> Mapping[str, str]:

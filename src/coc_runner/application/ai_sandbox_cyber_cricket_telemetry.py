@@ -41,6 +41,7 @@ def build_cyber_cricket_telemetry(
     scenario_quality = _mapping_value(run_payload.get("scenario_quality_summary"))
     party_quality = _mapping_value(run_payload.get("party_quality_summary"))
     observer_summary = _mapping_value(run_payload.get("observer_summary"))
+    action_semantics = _mapping_value(run_payload.get("action_semantics_summary"))
     stop_reason = str(run_payload.get("stop_reason") or "")
 
     round_count = _round_count(timeline)
@@ -64,6 +65,39 @@ def build_cyber_cricket_telemetry(
     has_party_motivation = _has_party_motivation(party_quality)
     has_rule_cues = _int_value(rule_cue_summary.get("cue_count")) > 0 or bool(rule_cue_types)
     has_clue_progression = clue_discovered_count > 0 or uncertain_clue_count > 0
+    has_action_semantics = bool(
+        action_semantics.get("has_action_semantics")
+        or run_payload.get("has_action_semantics")
+        or any(_turn_has_action_semantics(event) for event in timeline)
+    )
+    player_action_diversity_count = _int_value(
+        action_semantics.get(
+            "player_action_diversity_count",
+            run_payload.get("player_action_diversity_count", 0),
+        )
+    )
+    if player_action_diversity_count == 0:
+        player_action_diversity_count = len(
+            {
+                str(event.get("action_intent"))
+                for event in timeline
+                if event.get("action_intent")
+            }
+        )
+    scene_progression_count = _int_value(
+        action_semantics.get(
+            "scene_progression_count",
+            run_payload.get("scene_progression_count", 0),
+        )
+    )
+    if scene_progression_count == 0:
+        scene_progression_count = len(
+            {
+                str(event.get("scene_progression_tag"))
+                for event in timeline
+                if event.get("scene_progression_tag")
+            }
+        )
     has_replayable_timeline = round_count > 0 and actor_turn_count > 0
     observer_summary_present = bool(observer_summary.get("report_id"))
     replay_generated = (
@@ -113,6 +147,9 @@ def build_cyber_cricket_telemetry(
         "clue_discovered_count": clue_discovered_count,
         "uncertain_clue_count": uncertain_clue_count,
         "npc_reaction_shift_count": npc_reaction_shift_count,
+        "has_action_semantics": has_action_semantics,
+        "player_action_diversity_count": player_action_diversity_count,
+        "scene_progression_count": scene_progression_count,
         "stop_reason": stop_reason,
         "stopped_for_rule_adjudication": stopped_for_rule_adjudication,
         "stopped_for_dice": stopped_for_dice,
@@ -273,6 +310,14 @@ def _timeline_rule_cue_count(
         1
         for event in timeline
         if cue_type in _sequence_value(event.get("rule_cue_types"))
+    )
+
+
+def _turn_has_action_semantics(event: Mapping[str, Any]) -> bool:
+    return bool(
+        event.get("action_intent")
+        or event.get("keeper_response_type")
+        or event.get("scene_progression_tag")
     )
 
 

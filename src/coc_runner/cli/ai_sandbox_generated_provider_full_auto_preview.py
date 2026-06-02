@@ -61,6 +61,9 @@ from coc_runner.application.ai_sandbox_runner_contract import AiSandboxActorRole
 from coc_runner.application.ai_sandbox_synthetic_state_contract import (
     AiSandboxSyntheticEventKind,
 )
+from coc_runner.application.ai_sandbox_turn_action_semantics import (
+    summarize_action_semantics,
+)
 
 
 JsonObject = dict[str, Any]
@@ -552,6 +555,8 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
                     "generated_party": "true",
                     "provider_mode": _provider_mode(args),
                     "test_http_server": str(bool(args.test_http_server)).lower(),
+                    "variant": str(args.variant),
+                    "seed": str(args.seed),
                 },
             )
         )
@@ -636,6 +641,7 @@ def build_integrated_artifacts(
     party_payload = _party_payload(party)
     variant_behavior_summary = _variant_behavior_payload(scenario, party)
     timeline_rows = _timeline_rows(loop_result)
+    action_semantics_summary = summarize_action_semantics(timeline_rows)
     actor_order = (
         [actor.actor_id for actor in run_plan.actors_in_order]
         if run_plan is not None
@@ -694,6 +700,23 @@ def build_integrated_artifacts(
             len(loop_result.final_state.proposed_consequences) if loop_result else 0
         ),
         "rule_cue_summary": _rule_cue_summary(loop_result),
+        "action_semantics_summary": action_semantics_summary,
+        "action_intent_distribution": action_semantics_summary[
+            "action_intent_distribution"
+        ],
+        "keeper_response_distribution": action_semantics_summary[
+            "keeper_response_distribution"
+        ],
+        "scene_progression_distribution": action_semantics_summary[
+            "scene_progression_distribution"
+        ],
+        "player_action_diversity_count": action_semantics_summary[
+            "player_action_diversity_count"
+        ],
+        "scene_progression_count": action_semantics_summary[
+            "scene_progression_count"
+        ],
+        "has_action_semantics": action_semantics_summary["has_action_semantics"],
         "run_fingerprint": run_fingerprint,
         "generation_fingerprint": generation_result.generation_fingerprint,
         "not_authoritative": True,
@@ -739,6 +762,7 @@ def build_integrated_artifacts(
             "language_preference": payload["language_preference"],
             "localized_copy_profile": payload["localized_copy_profile"],
             "variant_behavior_summary": payload["variant_behavior_summary"],
+            "action_semantics_summary": payload["action_semantics_summary"],
             "cyber_cricket_telemetry": payload["cyber_cricket_telemetry"],
             "stop_reason": payload["stop_reason"],
         }
@@ -775,6 +799,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     variant_behavior = payload.get("variant_behavior_summary") or {}
     rule_cue_summary = payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
+    action_semantics = payload.get("action_semantics_summary") or {}
     telemetry = payload.get("cyber_cricket_telemetry") or {}
     investigator_summaries = party_quality.get("investigator_public_summaries") or ()
     investigator_quality = "\n".join(
@@ -787,7 +812,8 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     ) or "- No public investigator quality summaries were available."
     timeline = "\n".join(
         f"- Round {event['round_index']} · {event['actor_id']} · {event['event_kind']} · "
-        f"{event['summary_fingerprint']}"
+        f"{_timeline_semantic_label(event)} · {event['scene_progression_tag']} "
+        f"({event['scene_progression_tag_zh']}) · {event['summary_fingerprint']}"
         for event in payload["timeline"]
     ) or "- No timeline events were persisted because generation or loop stopped safely."
     return "\n".join(
@@ -843,6 +869,14 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             "## Round-by-round timeline",
             timeline,
             "",
+            "## Action semantics / 行动语义",
+            f"- has_action_semantics: `{str(bool(action_semantics.get('has_action_semantics'))).lower()}`",
+            f"- AI PL action intents: `{_distribution_label(action_semantics.get('action_intent_distribution'))}`",
+            f"- AI KP response types: `{_distribution_label(action_semantics.get('keeper_response_distribution'))}`",
+            f"- Scene progression tags: `{_distribution_label(action_semantics.get('scene_progression_distribution'))}`",
+            f"- player_action_diversity_count: `{action_semantics.get('player_action_diversity_count', 0)}`",
+            f"- scene_progression_count: `{action_semantics.get('scene_progression_count', 0)}`",
+            "",
             "## Rule cue summary",
             f"- cue count: `{rule_cue_summary.get('cue_count', 0)}`",
             f"- cue types: `{', '.join(str(item) for item in rule_cue_summary.get('cue_types', ()))}`",
@@ -856,6 +890,9 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- actor turn count: `{telemetry.get('actor_turn_count', 0)}`",
             f"- KP turn count: `{telemetry.get('kp_turn_count', 0)}`",
             f"- player turn count: `{telemetry.get('player_turn_count', 0)}`",
+            f"- player_action_diversity_count: `{telemetry.get('player_action_diversity_count', 0)}`",
+            f"- scene_progression_count: `{telemetry.get('scene_progression_count', 0)}`",
+            f"- has_action_semantics: `{str(bool(telemetry.get('has_action_semantics'))).lower()}`",
             f"- provider call count: `{telemetry.get('provider_call_count', 0)}`",
             f"- 规则提示 / rule cue count: `{telemetry.get('rule_cue_count', 0)}`",
             f"- 线索推进 / clue discovered count: `{telemetry.get('clue_discovered_count', 0)}`",
@@ -876,6 +913,8 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- timeline count: `{payload['timeline_count']}`",
             f"- memory count: `{payload['memory_count']}`",
             f"- consequence count: `{payload['consequence_count']}`",
+            f"- player action diversity count: `{payload.get('player_action_diversity_count', 0)}`",
+            f"- scene progression count: `{payload.get('scene_progression_count', 0)}`",
             f"- generation fingerprint: `{payload['generation_fingerprint']}`",
             f"- run fingerprint: `{payload['run_fingerprint']}`",
             f"- integrated fingerprint: `{payload['integrated_fingerprint']}`",
@@ -1435,6 +1474,34 @@ def _timeline_rows(loop_result: AiSandboxProviderFullAutoLoopResult | None) -> l
             "actor_id": event.actor_id,
             "event_kind": event.event_kind.value,
             "summary_fingerprint": event.summary_fingerprint,
+            "actor_role": (event.metadata or {}).get("actor_role", ""),
+            "action_intent": (event.metadata or {}).get("action_intent", ""),
+            "action_intent_zh": (event.metadata or {}).get("action_intent_zh", ""),
+            "public_action_summary": (event.metadata or {}).get(
+                "public_action_summary",
+                "",
+            ),
+            "keeper_response_type": (event.metadata or {}).get(
+                "keeper_response_type",
+                "",
+            ),
+            "keeper_response_type_zh": (event.metadata or {}).get(
+                "keeper_response_type_zh",
+                "",
+            ),
+            "public_response_summary": (event.metadata or {}).get(
+                "public_response_summary",
+                "",
+            ),
+            "scene_progression_tag": (event.metadata or {}).get(
+                "scene_progression_tag",
+                "",
+            ),
+            "scene_progression_tag_zh": (event.metadata or {}).get(
+                "scene_progression_tag_zh",
+                "",
+            ),
+            "not_authoritative": event.not_authoritative,
             "rule_cue_types": _csv_metadata((event.metadata or {}).get("rule_cue_types")),
             "discovered_clue_refs": _csv_metadata(
                 (event.metadata or {}).get("discovered_clue_refs")
@@ -1445,6 +1512,23 @@ def _timeline_rows(loop_result: AiSandboxProviderFullAutoLoopResult | None) -> l
         }
         for event in loop_result.final_state.timeline_events
     ]
+
+
+def _timeline_semantic_label(event: Mapping[str, Any]) -> str:
+    if event.get("action_intent"):
+        return f"{event.get('action_intent')} ({event.get('action_intent_zh')})"
+    if event.get("keeper_response_type"):
+        return (
+            f"{event.get('keeper_response_type')} "
+            f"({event.get('keeper_response_type_zh')})"
+        )
+    return "unclassified"
+
+
+def _distribution_label(value: Any) -> str:
+    if not isinstance(value, Mapping):
+        return ""
+    return ", ".join(f"{key}={count}" for key, count in sorted(value.items()))
 
 
 def _observer_summary(

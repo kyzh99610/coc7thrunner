@@ -98,6 +98,8 @@ def test_manifest_includes_expected_variants(
         "report_path_label",
         "replay_viewer_path_label",
         "bundle_index_path_label",
+        "top_action_intents",
+        "top_scene_progression_tags",
     ),
 )
 def test_each_variant_entry_has_required_fields(
@@ -155,6 +157,36 @@ def test_variant_gallery_manifest_includes_per_variant_telemetry(
         assert entry["recommended_operator_attention"]
         assert entry["viewer_readiness_score"] == 100
         assert entry["run_quality_label"] == "demo-ready"
+        assert telemetry["has_action_semantics"] is True
+        assert telemetry["player_action_diversity_count"] >= 2
+        assert telemetry["scene_progression_count"] >= 2
+
+
+def test_variant_gallery_manifest_includes_action_semantics_summary(
+    gallery: GalleryResult,
+) -> None:
+    for entry in gallery.manifest["variants"]:
+        assert entry["has_action_semantics"] is True
+        assert entry["top_action_intents"]
+        assert entry["top_scene_progression_tags"]
+        assert entry["player_action_diversity_count"] >= 2
+        assert entry["scene_progression_count"] >= 2
+
+
+def test_variant_gallery_action_semantics_are_variant_specific(
+    gallery: GalleryResult,
+) -> None:
+    intent_sets = {
+        entry["variant"]: tuple(entry["top_action_intents"])
+        for entry in gallery.manifest["variants"]
+    }
+    tag_sets = {
+        entry["variant"]: tuple(entry["top_scene_progression_tags"])
+        for entry in gallery.manifest["variants"]
+    }
+
+    assert len(set(intent_sets.values())) == 3
+    assert len(set(tag_sets.values())) == 3
 
 
 @pytest.mark.parametrize(
@@ -199,6 +231,12 @@ def test_gallery_manifest_boundary_fields(
         "viewer_readiness_score",
         "run_quality_label",
         "run_quality_label_zh",
+        "Action semantics",
+        "行动语义",
+        "AI PL action intents",
+        "Scene progression tags",
+        "player_action_diversity_count",
+        "scene_progression_count",
         "viewer_readiness_explanation",
         "quality_label_reason",
         "recommended_operator_attention",

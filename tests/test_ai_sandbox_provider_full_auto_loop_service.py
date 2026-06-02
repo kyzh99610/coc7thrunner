@@ -129,6 +129,92 @@ def test_valid_one_kp_four_pl_one_round() -> None:
     assert result.provider_called_count == 5
 
 
+def test_player_turns_record_action_semantics_in_timeline() -> None:
+    result, _ = _result(max_rounds=1, metadata={"variant": "locked-museum"})
+    player_event = _timeline_event(result, "investigator-1")
+
+    assert player_event.metadata["actor_role"] == "player"
+    assert player_event.metadata["action_intent"] in {
+        "inspect_object",
+        "research_archive",
+        "cross_check_clue",
+        "test_hypothesis",
+    }
+    assert player_event.metadata["action_intent_zh"]
+    assert player_event.metadata["public_action_summary"]
+    assert player_event.metadata["scene_progression_tag"] in {
+        "object_examined",
+        "evidence_linked",
+        "clue_progressed",
+    }
+    assert player_event.metadata["scene_progression_tag_zh"]
+    assert player_event.metadata["action_semantics_not_authoritative"] == "true"
+    assert player_event.not_authoritative is True
+    assert player_event.canonical_state_mutated is False
+
+
+def test_keeper_turns_record_response_semantics_in_timeline() -> None:
+    result, _ = _result(max_rounds=1, metadata={"variant": "midnight-train"})
+    keeper_event = _timeline_event(result, "keeper")
+
+    assert keeper_event.metadata["actor_role"] == "keeper"
+    assert keeper_event.metadata["keeper_response_type"] in {
+        "frame_scene",
+        "raise_pressure",
+        "shift_npc_reaction",
+        "call_for_rule_cue",
+    }
+    assert keeper_event.metadata["keeper_response_type_zh"]
+    assert keeper_event.metadata["public_response_summary"]
+    assert keeper_event.metadata["scene_progression_tag"]
+    assert keeper_event.metadata["scene_progression_tag_zh"]
+    assert keeper_event.metadata["action_semantics_not_authoritative"] == "true"
+    assert keeper_event.not_authoritative is True
+    assert keeper_event.canonical_state_mutated is False
+
+
+def test_loop_payload_includes_action_semantics_summary() -> None:
+    result, _ = _result(max_rounds=2, metadata={"variant": "fog-hotel"})
+    payload = result.to_payload()
+    summary = payload["action_semantics_summary"]
+
+    assert payload["has_action_semantics"] is True
+    assert summary["has_action_semantics"] is True
+    assert summary["action_intent_distribution"]
+    assert summary["keeper_response_distribution"]
+    assert summary["scene_progression_distribution"]
+    assert payload["player_action_diversity_count"] >= 2
+    assert payload["scene_progression_count"] >= 2
+    assert summary["not_authoritative"] is True
+    assert summary["canonical_state_mutated"] is False
+    assert summary["db_written"] is False
+    assert summary["review_enqueued"] is False
+    assert summary["table_loop_used"] is False
+    assert summary["behavior_memory_updated"] is False
+
+
+def test_variant_action_semantics_profiles_are_distinct() -> None:
+    fog, _ = _result(max_rounds=1, metadata={"variant": "fog-hotel"})
+    museum, _ = _result(max_rounds=1, metadata={"variant": "locked-museum"})
+    train, _ = _result(max_rounds=1, metadata={"variant": "midnight-train"})
+
+    distributions = {
+        tuple(result.to_payload()["action_intent_distribution"].keys())
+        for result in (fog, museum, train)
+    }
+
+    assert len(distributions) == 3
+
+
+def test_action_semantics_appear_in_observer_report_and_run_history() -> None:
+    result, _ = _result(max_rounds=2, metadata={"variant": "midnight-train"})
+
+    assert result.observer_report.metadata["has_action_semantics"] == "true"
+    assert result.run_history_snapshot.metadata["has_action_semantics"] == "true"
+    assert int(result.observer_report.metadata["player_action_diversity_count"]) >= 2
+    assert int(result.run_history_snapshot.metadata["scene_progression_count"]) >= 2
+
+
 def test_rejects_zero_pl() -> None:
     party = _party(())
     result, port = _result(party=party)
@@ -868,3 +954,9 @@ def _payload_text(payload: object) -> str:
     if hasattr(payload, "to_payload"):
         payload = payload.to_payload()
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _timeline_event(result: Any, actor_id: str) -> Any:
+    return next(
+        event for event in result.final_state.timeline_events if event.actor_id == actor_id
+    )

@@ -20,6 +20,9 @@ def test_telemetry_builder_creates_public_safe_summary_from_generated_run() -> N
     assert telemetry["clue_discovered_count"] == 1
     assert telemetry["uncertain_clue_count"] == 1
     assert telemetry["npc_reaction_shift_count"] == 1
+    assert telemetry["has_action_semantics"] is True
+    assert telemetry["player_action_diversity_count"] == 2
+    assert telemetry["scene_progression_count"] == 4
     assert telemetry["stop_reason"] == "max_rounds_reached"
     assert telemetry["clue_progression_present"] is True
     assert telemetry["observer_summary_present"] is True
@@ -145,24 +148,36 @@ def _run_payload() -> dict[str, object]:
                 "round_index": 1,
                 "actor_id": "keeper",
                 "event_kind": "kp_narration",
+                "actor_role": "keeper",
+                "keeper_response_type": "frame_scene",
+                "scene_progression_tag": "opening_hook",
                 "rule_cue_types": ["clue_discovered", "npc_reaction_shift"],
             },
             {
                 "round_index": 1,
                 "actor_id": "investigator-1",
                 "event_kind": "player_intent",
+                "actor_role": "player",
+                "action_intent": "ask_npc",
+                "scene_progression_tag": "testimony_collected",
                 "rule_cue_types": [],
             },
             {
                 "round_index": 2,
                 "actor_id": "keeper",
                 "event_kind": "kp_narration",
+                "actor_role": "keeper",
+                "keeper_response_type": "reveal_clue",
+                "scene_progression_tag": "clue_progressed",
                 "rule_cue_types": ["clue_missed_or_uncertain"],
             },
             {
                 "round_index": 2,
                 "actor_id": "investigator-1",
                 "event_kind": "player_intent",
+                "actor_role": "player",
+                "action_intent": "inspect_scene",
+                "scene_progression_tag": "object_examined",
                 "rule_cue_types": [],
             },
         ],

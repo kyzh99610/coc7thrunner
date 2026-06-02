@@ -239,6 +239,40 @@ def test_json_contains_cyber_cricket_telemetry(tmp_path: Path) -> None:
     assert telemetry["run_quality_label"] == "demo-ready"
 
 
+def test_json_contains_public_safe_action_semantics(tmp_path: Path) -> None:
+    payload = _run_preview(tmp_path).run_json
+    summary = payload["action_semantics_summary"]
+
+    assert payload["has_action_semantics"] is True
+    assert summary["has_action_semantics"] is True
+    assert summary["action_intent_distribution"]
+    assert summary["keeper_response_distribution"]
+    assert summary["scene_progression_distribution"]
+    assert payload["player_action_diversity_count"] >= 2
+    assert payload["scene_progression_count"] >= 2
+    assert payload["cyber_cricket_telemetry"]["has_action_semantics"] is True
+    assert payload["cyber_cricket_telemetry"]["player_action_diversity_count"] >= 2
+    assert payload["cyber_cricket_telemetry"]["scene_progression_count"] >= 2
+
+
+def test_timeline_rows_contain_action_semantics(tmp_path: Path) -> None:
+    timeline = _run_preview(tmp_path).run_json["timeline"]
+    player_rows = [row for row in timeline if row.get("actor_role") == "player"]
+    keeper_rows = [row for row in timeline if row.get("actor_role") == "keeper"]
+
+    assert player_rows
+    assert keeper_rows
+    assert all(row.get("action_intent") for row in player_rows)
+    assert all(row.get("action_intent_zh") for row in player_rows)
+    assert all(row.get("public_action_summary") for row in player_rows)
+    assert all(row.get("keeper_response_type") for row in keeper_rows)
+    assert all(row.get("keeper_response_type_zh") for row in keeper_rows)
+    assert all(row.get("public_response_summary") for row in keeper_rows)
+    assert all(row.get("scene_progression_tag") for row in timeline)
+    assert all(row.get("scene_progression_tag_zh") for row in timeline)
+    assert all(row.get("not_authoritative") is True for row in timeline)
+
+
 @pytest.mark.parametrize(
     ("field", "expected"),
     (
@@ -274,6 +308,14 @@ def test_json_boundary_fields(tmp_path: Path, field: str, expected: object) -> N
         "塞博斗蛐蛐可看性指标",
         "viewer_readiness_score",
         "run_quality_label",
+        "Action semantics",
+        "行动语义",
+        "AI PL action intents",
+        "AI KP response types",
+        "Scene progression tags",
+        "player_action_diversity_count",
+        "scene_progression_count",
+        "has_action_semantics",
         "Clue progression",
         "clue_discovered",
         "remaining core clue count",
