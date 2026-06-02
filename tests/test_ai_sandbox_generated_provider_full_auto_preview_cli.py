@@ -761,6 +761,28 @@ def test_fake_http_server_supports_local_provider_presets(
     assert {request["provider_preset"] for request in server.requests} == {preset}
 
 
+def test_fake_http_server_receives_provider_model_for_ollama_preset(
+    tmp_path: Path,
+) -> None:
+    provider_model = "qwen2.5:1.5b"
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(
+            tmp_path,
+            base_url=server.url,
+            extra=(
+                "--provider-preset",
+                "ollama-generate",
+                "--provider-model",
+                provider_model,
+            ),
+        )
+
+    assert result.code == 0
+    assert result.run_json["provider_model"] == provider_model
+    assert result.run_json["provider_model_not_required"] is False
+    assert all(f'"model": "{provider_model}"' in request["body"] for request in server.requests)
+
+
 def test_unsupported_provider_preset_is_rejected(tmp_path: Path) -> None:
     with _fake_generated_provider_server() as server:
         result = _run_real_preview(

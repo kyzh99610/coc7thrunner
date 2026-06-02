@@ -240,12 +240,14 @@ class RealProviderShapedGeneratedHttpPort(AiSandboxProviderGenerationPort):
         timeout_seconds: int,
         test_http_server: bool,
         provider_preset: str | None = None,
+        provider_model: str | None = None,
         transport: AiSandboxActualHttpTransport | None = None,
     ) -> None:
         self._base_url = base_url
         self._timeout_seconds = timeout_seconds
         self._test_http_server = test_http_server
         self._provider_preset = validate_local_provider_preset(provider_preset)
+        self._provider_model = str(provider_model or "").strip()
         self._transport = transport or AiSandboxActualHttpTransport()
         self.calls: list[str] = []
 
@@ -284,6 +286,10 @@ class RealProviderShapedGeneratedHttpPort(AiSandboxProviderGenerationPort):
                 "provider_response_shape": local_provider_response_shape(
                     self._provider_preset
                 ),
+                "provider_model": self._provider_model,
+                "provider_model_not_required": (
+                    self._provider_preset == "llama-cpp-completion"
+                ),
             },
         }
         if self._provider_preset is not None:
@@ -291,6 +297,7 @@ class RealProviderShapedGeneratedHttpPort(AiSandboxProviderGenerationPort):
                 preset=self._provider_preset,
                 request_type=request_type,
                 request_payload=provider_payload,
+                provider_model=self._provider_model or None,
             )
         try:
             response = self._transport.post_json(
@@ -352,12 +359,14 @@ class RealProviderShapedGeneratedLoopHttpTurnPort:
         timeout_seconds: int,
         test_http_server: bool,
         provider_preset: str | None = None,
+        provider_model: str | None = None,
         transport: AiSandboxActualHttpTransport | None = None,
     ) -> None:
         self._base_url = base_url
         self._timeout_seconds = timeout_seconds
         self._test_http_server = test_http_server
         self._provider_preset = validate_local_provider_preset(provider_preset)
+        self._provider_model = str(provider_model or "").strip()
         self._transport = transport or AiSandboxActualHttpTransport()
         self.calls: list[AiSandboxProviderFullAutoActorInput] = []
 
@@ -370,12 +379,14 @@ class RealProviderShapedGeneratedLoopHttpTurnPort:
             actor_input,
             test_http_server=self._test_http_server,
             provider_preset=self._provider_preset,
+            provider_model=self._provider_model,
         )
         if self._provider_preset is not None:
             provider_payload = build_local_provider_request(
                 preset=self._provider_preset,
                 request_type="loop_turn",
                 request_payload=provider_payload,
+                provider_model=self._provider_model or None,
             )
         try:
             response = self._transport.post_json(
@@ -445,6 +456,10 @@ class RealProviderShapedGeneratedLoopHttpTurnPort:
                 "provider_response_shape": local_provider_response_shape(
                     self._provider_preset
                 ),
+                "provider_model": self._provider_model,
+                "provider_model_not_required": str(
+                    self._provider_preset == "llama-cpp-completion"
+                ).lower(),
             },
             raw_provider_body=None,
         )
@@ -468,6 +483,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mock-provider", action="store_true")
     parser.add_argument("--real-provider", action="store_true")
     parser.add_argument("--provider-preset")
+    parser.add_argument("--provider-model")
+    parser.add_argument("--provider-model-source")
     parser.add_argument("--base-url")
     parser.add_argument("--timeout-seconds", type=int)
     parser.add_argument("--localhost-provider-ack", action="store_true")
@@ -606,6 +623,8 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
             "language_preference": payload["language_preference"],
             "localized_copy_profile": payload["localized_copy_profile"],
             "provider_preset": payload["provider_preset"],
+            "provider_model": payload.get("provider_model", ""),
+            "provider_model_source": payload.get("provider_model_source", ""),
             "json_path": str(json_path),
             "preview_path": str(preview_path),
             "summary_path": str(summary_path),
@@ -686,6 +705,9 @@ def build_integrated_artifacts(
         "provider_preset": args.provider_preset or "project-safe-json",
         "provider_request_shape": local_provider_request_shape(args.provider_preset),
         "provider_response_shape": local_provider_response_shape(args.provider_preset),
+        "provider_model": str(args.provider_model or "").strip(),
+        "provider_model_source": str(args.provider_model_source or "").strip(),
+        "provider_model_not_required": args.provider_preset == "llama-cpp-completion",
         "scenario_artifact_ref": scenario_payload["scenario_id"],
         "scenario_artifact_fingerprint": scenario_payload["scenario_artifact_fingerprint"],
         "party_artifact_ref": party_payload["party_id"],
@@ -914,6 +936,9 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- provider preset: `{payload.get('provider_preset')}`",
             f"- provider request shape: `{payload.get('provider_request_shape')}`",
             f"- provider response shape: `{payload.get('provider_response_shape')}`",
+            f"- provider_model: `{payload.get('provider_model', '')}`",
+            f"- provider_model_source: `{payload.get('provider_model_source', '')}`",
+            f"- provider_model_not_required: `{str(bool(payload.get('provider_model_not_required'))).lower()}`",
             "",
             "## Variant behavior summary",
             f"- behavior label: {variant_behavior.get('behavior_label', '')}",
@@ -1077,6 +1102,10 @@ def render_summary_markdown(payload: Mapping[str, Any]) -> str:
             f"- actor order: `{', '.join(payload['actor_order'])}`",
             f"- mock provider: `{str(bool(payload['mock_provider'])).lower()}`",
             f"- provider mode: `{payload['provider_mode']}`",
+            f"- provider preset: `{payload.get('provider_preset')}`",
+            f"- provider_model: `{payload.get('provider_model', '')}`",
+            f"- provider_model_source: `{payload.get('provider_model_source', '')}`",
+            f"- provider_model_not_required: `{str(bool(payload.get('provider_model_not_required'))).lower()}`",
             f"- real provider mode: `{str(bool(payload['real_provider_mode'])).lower()}`",
             f"- actual HTTP transport: `{str(bool(payload['actual_http_transport'])).lower()}`",
             f"- test HTTP server: `{str(bool(payload['test_http_server'])).lower()}`",
@@ -1212,6 +1241,7 @@ def _generation_port(args: argparse.Namespace) -> AiSandboxProviderGenerationPor
             timeout_seconds=int(args.timeout_seconds),
             test_http_server=bool(args.test_http_server),
             provider_preset=args.provider_preset,
+            provider_model=args.provider_model,
         )
     scenario_status = _scripted_generation_status(args.script_scenario_stop)
     party_status = _scripted_generation_status(args.script_party_stop)
@@ -1250,6 +1280,7 @@ def _loop_turn_port(args: argparse.Namespace) -> object:
             timeout_seconds=int(args.timeout_seconds),
             test_http_server=bool(args.test_http_server),
             provider_preset=args.provider_preset,
+            provider_model=args.provider_model,
         )
     scripted_status = None if args.script_loop_stop == "repeated_action_loop" else args.script_loop_stop
     unsafe_marker = (
@@ -1293,6 +1324,7 @@ def _http_turn_payload(
     *,
     test_http_server: bool,
     provider_preset: str | None = None,
+    provider_model: str | None = None,
 ) -> JsonObject:
     payload = actor_input.to_payload()
     payload["request_type"] = "loop_turn"
@@ -1305,6 +1337,8 @@ def _http_turn_payload(
         "provider_preset": provider_preset or "project-safe-json",
         "provider_request_shape": local_provider_request_shape(provider_preset),
         "provider_response_shape": local_provider_response_shape(provider_preset),
+        "provider_model": str(provider_model or "").strip(),
+        "provider_model_not_required": provider_preset == "llama-cpp-completion",
     }
     return payload
 

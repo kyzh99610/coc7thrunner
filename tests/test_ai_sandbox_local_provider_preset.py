@@ -51,8 +51,35 @@ def test_ollama_generate_builds_expected_request_shape() -> None:
 
     assert request["model"] == "local-ai-sandbox"
     assert request["prompt"]
+    assert request["format"] == "json"
+    assert request["options"] == {"num_predict": 700, "temperature": 0}
+    assert request["keep_alive"] == 0
     assert request["stream"] is False
     assert local_provider_request_shape("ollama-generate") == "ollama-generate.prompt"
+
+
+def test_ollama_request_includes_provider_model_when_supplied() -> None:
+    request = _request("ollama-generate", provider_model="qwen2.5:1.5b")
+
+    assert request["model"] == "qwen2.5:1.5b"
+    assert request["prompt"]
+    assert request["format"] == "json"
+    assert request["keep_alive"] == 0
+    assert request["stream"] is False
+
+
+def test_openai_compatible_request_includes_provider_model_when_supplied() -> None:
+    request = _request("openai-compatible-chat", provider_model="local-chat-model")
+
+    assert request["model"] == "local-chat-model"
+    assert request["stream"] is False
+
+
+def test_llama_cpp_completion_ignores_provider_model_in_request_body() -> None:
+    request = _request("llama-cpp-completion", provider_model="ignored-model")
+
+    assert "model" not in request
+    assert request["prompt"]
 
 
 def test_llama_cpp_completion_builds_expected_request_shape() -> None:
@@ -153,7 +180,7 @@ def test_unsafe_marker_fails_closed() -> None:
     assert result.error_code == "safety_stop"
 
 
-def _request(preset: str) -> dict[str, object]:
+def _request(preset: str, provider_model: str | None = None) -> dict[str, object]:
     return build_local_provider_request(
         preset=preset,
         request_type="scenario",
@@ -161,4 +188,5 @@ def _request(preset: str) -> dict[str, object]:
             "request_type": "scenario",
             "request_context": {"players": 2},
         },
+        provider_model=provider_model,
     )

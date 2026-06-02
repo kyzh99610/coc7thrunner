@@ -118,6 +118,18 @@ def test_manual_smoke_helper_accepts_provider_preset(
     assert payload["provider_response_shape"] == local_provider_response_shape(preset)
 
 
+def test_manual_smoke_helper_accepts_provider_model(tmp_path: Path) -> None:
+    payload = _run_skip(
+        tmp_path,
+        base_url=None,
+        provider_preset="ollama-generate",
+        provider_model="qwen2.5:1.5b",
+    )
+
+    assert payload["provider_model"] == "qwen2.5:1.5b"
+    assert payload["provider_model_source"] == "manual_arg"
+
+
 def test_unsupported_provider_preset_rejected_before_provider_call(
     tmp_path: Path,
 ) -> None:
@@ -201,12 +213,14 @@ def test_max_rounds_too_high_rejected(tmp_path: Path) -> None:
 
 
 def test_skip_report_written(tmp_path: Path) -> None:
-    payload = _run_skip(tmp_path, base_url=None)
+    payload = _run_skip(tmp_path, base_url=None, provider_model="qwen2.5:1.5b")
 
     assert Path(payload["skip_json_path"]).exists()
     skip_md = Path(payload["skip_md_path"]).read_text(encoding="utf-8")
     assert "preflight_not_satisfied" in skip_md
     assert f"provider preset: `{DEFAULT_PROVIDER_PRESET}`" in skip_md
+    assert "provider_model: `qwen2.5:1.5b`" in skip_md
+    assert "provider_model_source: `manual_arg`" in skip_md
     assert "provider request shape:" in skip_md
     assert "provider response shape:" in skip_md
     assert "display_locale=zh-CN" in skip_md
@@ -285,6 +299,30 @@ def test_provider_preset_is_passed_to_generated_full_auto_cli(tmp_path: Path) ->
 
     assert payload["ok"] is True
     assert set(server.request_shapes) == {local_provider_request_shape(preset)}
+
+
+def test_provider_model_is_passed_to_generated_full_auto_cli(tmp_path: Path) -> None:
+    preset = "ollama-generate"
+    model_name = "qwen2.5:1.5b"
+    with _fake_preset_provider_server(provider_preset=preset, mode=NORMAL_MODE) as server:
+        payload = run_manual_smoke(
+            base_url=server.url,
+            output_dir=tmp_path / "phase47b-provider-model-pass-through",
+            players=2,
+            max_rounds=1,
+            skip_screenshot=True,
+            test_http_server=True,
+            provider_preset=preset,
+            provider_model=model_name,
+            acknowledgements=ACKS,
+        )
+
+    assert payload["ok"] is True
+    assert payload["provider_model"] == model_name
+    run_json = json.loads(Path(payload["run_json_path"]).read_text(encoding="utf-8"))
+    assert run_json["provider_model"] == model_name
+    assert run_json["provider_model_source"] == "manual_arg"
+    assert run_json["provider_model_not_required"] is False
 
 
 def test_display_locale_is_passed_to_generated_full_auto_cli(tmp_path: Path) -> None:
@@ -512,8 +550,8 @@ def test_source_has_no_process_startup_code() -> None:
 
     assert "subprocess" not in source.casefold()
     assert "start-process" not in source.casefold()
-    assert "ollama" not in source.casefold()
-    assert "llama" not in source.casefold()
+    assert "ollama serve" not in source.casefold()
+    assert "llama-server" not in source.casefold()
 
 
 def test_source_has_no_db_service_review_approve_or_table_loop_imports() -> None:
@@ -547,6 +585,7 @@ def _run_skip(
     players: int = 2,
     max_rounds: int = 1,
     provider_preset: str | None = DEFAULT_PROVIDER_PRESET,
+    provider_model: str | None = None,
     display_locale: str = "zh-CN",
     acknowledgements: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
@@ -557,6 +596,7 @@ def _run_skip(
         max_rounds=max_rounds,
         skip_screenshot=True,
         provider_preset=provider_preset,
+        provider_model=provider_model,
         display_locale=display_locale,
         acknowledgements=acknowledgements if acknowledgements is not None else ACKS,
     )

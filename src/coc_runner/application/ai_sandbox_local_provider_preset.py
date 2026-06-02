@@ -94,18 +94,20 @@ def build_local_provider_request(
     request_type: str,
     request_payload: Mapping[str, Any],
     model: str = _DEFAULT_MODEL,
+    provider_model: str | None = None,
     n_predict: int = _DEFAULT_N_PREDICT,
 ) -> JsonObject:
     normalized = validate_local_provider_preset(preset)
     if normalized is None:
         raise ValueError("unsupported_preset")
+    model_name = _normalize_provider_model(provider_model or model)
     prompt = _prompt_for_request(
         request_type=request_type,
         request_payload=request_payload,
     )
     if normalized == "openai-compatible-chat":
         return {
-            "model": model,
+            "model": model_name,
             "messages": (
                 {
                     "role": "system",
@@ -120,8 +122,14 @@ def build_local_provider_request(
         }
     if normalized == "ollama-generate":
         return {
-            "model": model,
+            "model": model_name,
             "prompt": prompt,
+            "format": "json",
+            "options": {
+                "num_predict": int(n_predict),
+                "temperature": 0,
+            },
+            "keep_alive": 0,
             "stream": False,
         }
     return {
@@ -245,6 +253,17 @@ def _contains_forbidden_marker(value: Any) -> bool:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
     lowered = _strip_allowed_boundary_text(text).casefold()
     return any(marker.casefold() in lowered for marker in _FORBIDDEN_MARKERS)
+
+
+def _normalize_provider_model(value: str | None) -> str:
+    normalized = str(value or _DEFAULT_MODEL).strip()
+    if not normalized:
+        return _DEFAULT_MODEL
+    if any(char in normalized for char in "\r\n\t"):
+        raise ValueError("invalid_provider_model")
+    if len(normalized) > 160:
+        raise ValueError("invalid_provider_model")
+    return normalized
 
 
 def _strip_allowed_boundary_text(text: str) -> str:

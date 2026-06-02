@@ -68,6 +68,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-rounds", type=int, default=1)
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--provider-preset", default=DEFAULT_PROVIDER_PRESET)
+    parser.add_argument("--provider-model")
+    parser.add_argument("--provider-model-source")
     parser.add_argument("--display-locale", default=DEFAULT_DISPLAY_LOCALE)
     parser.add_argument("--timeout-seconds", type=int, default=30)
     parser.add_argument("--width", type=int, default=1280)
@@ -99,6 +101,8 @@ def run_manual_smoke(
     skip_screenshot: bool = False,
     test_http_server: bool = False,
     provider_preset: str | None = DEFAULT_PROVIDER_PRESET,
+    provider_model: str | None = None,
+    provider_model_source: str | None = None,
     display_locale: str = DEFAULT_DISPLAY_LOCALE,
     acknowledgements: Mapping[str, bool] | None = None,
 ) -> dict[str, Any]:
@@ -125,7 +129,11 @@ def run_manual_smoke(
             "behavior_memory_updated": False,
         }
     output_dir.mkdir(parents=True, exist_ok=True)
-    preset_fields = _provider_preset_fields(provider_preset)
+    preset_fields = _provider_preset_fields(
+        provider_preset,
+        provider_model=provider_model,
+        provider_model_source=provider_model_source,
+    )
     preflight_issue = _preflight_issue(
         base_url=base_url,
         output_dir=output_dir,
@@ -133,6 +141,7 @@ def run_manual_smoke(
         max_rounds=max_rounds,
         timeout_seconds=timeout_seconds,
         provider_preset=provider_preset,
+        provider_model=provider_model,
         display_locale=display_locale,
         acknowledgements=dict(acknowledgements or {}),
     )
@@ -175,6 +184,10 @@ def run_manual_smoke(
         "--real-provider",
         "--provider-preset",
         str(preset_fields["provider_preset"]),
+        "--provider-model",
+        str(preset_fields["provider_model"]),
+        "--provider-model-source",
+        str(preset_fields["provider_model_source"]),
         "--base-url",
         str(base_url),
         "--timeout-seconds",
@@ -335,6 +348,8 @@ def run(
         skip_screenshot=args.skip_screenshot,
         test_http_server=args.test_http_server,
         provider_preset=args.provider_preset,
+        provider_model=args.provider_model,
+        provider_model_source=args.provider_model_source,
         display_locale=args.display_locale,
         acknowledgements={key: bool(getattr(args, key)) for key in ACK_FLAGS},
     )
@@ -356,6 +371,7 @@ def _preflight_issue(
     max_rounds: int,
     timeout_seconds: int,
     provider_preset: str | None,
+    provider_model: str | None,
     display_locale: str,
     acknowledgements: Mapping[str, bool],
 ) -> str | None:
@@ -368,6 +384,8 @@ def _preflight_issue(
         validate_local_provider_preset(provider_preset or DEFAULT_PROVIDER_PRESET)
     except ValueError:
         return "unsupported_provider_preset"
+    if provider_model and _provider_model_invalid(provider_model):
+        return "invalid_provider_model"
     try:
         validate_display_locale(display_locale)
     except ValueError:
@@ -493,6 +511,8 @@ def _skip_report_md(payload: Mapping[str, Any]) -> str:
             "- stop reason: `preflight_not_satisfied`",
             f"- skip reason: `{payload.get('skip_reason')}`",
             f"- provider preset: `{payload.get('provider_preset')}`",
+            f"- provider_model: `{payload.get('provider_model')}`",
+            f"- provider_model_source: `{payload.get('provider_model_source')}`",
             f"- provider request shape: `{payload.get('provider_request_shape')}`",
             f"- provider response shape: `{payload.get('provider_response_shape')}`",
             f"- display_locale={payload.get('display_locale')}",
@@ -516,21 +536,45 @@ def _skip_report_md(payload: Mapping[str, Any]) -> str:
     )
 
 
-def _provider_preset_fields(provider_preset: str | None) -> dict[str, str]:
+def _provider_preset_fields(
+    provider_preset: str | None,
+    *,
+    provider_model: str | None = None,
+    provider_model_source: str | None = None,
+) -> dict[str, str]:
     preset = str(provider_preset or DEFAULT_PROVIDER_PRESET).strip()
+    model = str(provider_model or "").strip()
+    model_source = str(provider_model_source or "").strip()
+    if model and not model_source:
+        model_source = "manual_arg"
     try:
         normalized = validate_local_provider_preset(preset) or DEFAULT_PROVIDER_PRESET
     except ValueError:
         return {
             "provider_preset": preset,
+            "provider_model": model,
+            "provider_model_source": model_source,
+            "provider_model_not_required": False,
             "provider_request_shape": "unsupported",
             "provider_response_shape": "unsupported",
         }
     return {
         "provider_preset": normalized,
+        "provider_model": model,
+        "provider_model_source": model_source,
+        "provider_model_not_required": normalized == "llama-cpp-completion",
         "provider_request_shape": local_provider_request_shape(normalized),
         "provider_response_shape": local_provider_response_shape(normalized),
     }
+
+
+def _provider_model_invalid(value: str) -> bool:
+    normalized = str(value or "").strip()
+    return (
+        not normalized
+        or len(normalized) > 160
+        or any(char in normalized for char in "\r\n\t")
+    )
 
 
 if __name__ == "__main__":
