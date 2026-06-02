@@ -215,6 +215,8 @@ def render_generated_provider_full_auto_report_html(
     variant_behavior = run_payload.get("variant_behavior_summary") or {}
     rule_cue_summary = run_payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
+    battle_log = run_payload.get("battle_log_summary") or {}
+    round_battle_logs = run_payload.get("round_battle_logs") or ()
     action_semantics = run_payload.get("action_semantics_summary") or {}
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload
@@ -417,6 +419,18 @@ def render_generated_provider_full_auto_report_html(
         "</dl>",
         "</section>",
         '<section class="panel">',
+        "<h2>逐轮战报 / Battle-log summary</h2>",
+        '<dl class="summary-grid">',
+        _row("battle_log_summary_present", battle_log.get("battle_log_summary_present")),
+        _row("round_next_hook_present", battle_log.get("round_next_hook_present")),
+        _row("可读回放摘要 / battle-log profile", battle_log.get("battle_log_profile_zh")),
+        _row("battle-log profile", battle_log.get("battle_log_profile")),
+        "</dl>",
+        '<div class="cards">',
+        *(_battle_log_card(row) for row in round_battle_logs),
+        "</div>",
+        "</section>",
+        '<section class="panel">',
         "<h2>塞博斗蛐蛐可看性指标 / Cyber-cricket telemetry</h2>",
         '<dl class="summary-grid">',
         _row("viewer_readiness_score", telemetry.get("viewer_readiness_score")),
@@ -436,6 +450,8 @@ def render_generated_provider_full_auto_report_html(
         _row("action_coherence_score", telemetry.get("action_coherence_score")),
         _row("variant_action_profile_match", str(bool(telemetry.get("variant_action_profile_match"))).lower()),
         _row("previous_turn_link_present", str(bool(telemetry.get("previous_turn_link_present"))).lower()),
+        _row("battle_log_summary_present", str(bool(telemetry.get("battle_log_summary_present"))).lower()),
+        _row("round_next_hook_present", str(bool(telemetry.get("round_next_hook_present"))).lower()),
         _row("has_action_semantics", telemetry.get("has_action_semantics")),
         _row("provider call count", telemetry.get("provider_call_count")),
         _row("规则提示 / rule cue count", telemetry.get("rule_cue_count")),
@@ -539,6 +555,8 @@ def _investigator_quality_card(actor: Mapping[str, Any]) -> str:
 def _timeline_row(event: Mapping[str, Any]) -> str:
     semantic_label = _timeline_semantic_label(event)
     reason_label = _timeline_reason_label(event)
+    readable_summary = event.get("turn_readable_summary")
+    readable_summary_zh = event.get("turn_readable_summary_zh")
     return "\n".join(
         (
             "<li>",
@@ -548,9 +566,27 @@ def _timeline_row(event: Mapping[str, Any]) -> str:
             f"<span>{_e(semantic_label)}</span>",
             f"<em>{_e(event.get('scene_progression_tag'))} / {_e(event.get('scene_progression_tag_zh'))}</em>",
             f"<p><strong>Action choice reason / 行动选择原因:</strong> {_e(reason_label)}</p>",
+            f"<p><strong>可读回放摘要:</strong> {_e(readable_summary_zh or readable_summary)}</p>",
             f"<p>{_e(event.get('public_action_summary') or event.get('public_response_summary'))}</p>",
             f"<code>{_e(event.get('summary_fingerprint'))}</code>",
             "</li>",
+        )
+    )
+
+
+def _battle_log_card(row: Mapping[str, Any]) -> str:
+    key_actions = ", ".join(str(item) for item in row.get("round_key_actions", ()))
+    return "\n".join(
+        (
+            '<article class="card battle-log-card">',
+            f"<h3>Round {_e(row.get('round_index'))} · 本轮发生了什么</h3>",
+            f"<p>{_e(row.get('round_battle_log_summary_zh'))}</p>",
+            f"<p>{_e(row.get('round_battle_log_summary'))}</p>",
+            f"<p><strong>关键行动:</strong> {_e(key_actions)}</p>",
+            f"<p><strong>线索 / 压力变化:</strong> {_e(row.get('round_clue_or_pressure_shift'))}</p>",
+            f"<p><strong>下一轮钩子:</strong> {_e(row.get('round_next_hook_zh'))}</p>",
+            f"<p><strong>Next hook:</strong> {_e(row.get('round_next_hook'))}</p>",
+            "</article>",
         )
     )
 

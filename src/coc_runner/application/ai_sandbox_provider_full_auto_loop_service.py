@@ -28,6 +28,9 @@ from coc_runner.application.ai_sandbox_generated_scenario_contract import (
     AiSandboxScenarioVisibility,
 )
 from coc_runner.application.ai_sandbox_runner_contract import AiSandboxActorRole
+from coc_runner.application.ai_sandbox_replay_battle_log import (
+    build_replay_battle_log,
+)
 from coc_runner.application.ai_sandbox_synthetic_state_contract import (
     AiSandboxObserverReportSnapshot,
     AiSandboxProposedConsequence,
@@ -297,6 +300,16 @@ class AiSandboxProviderFullAutoLoopResult:
         action_semantics_summary = summarize_action_semantics(
             self.final_state.timeline_events
         )
+        battle_log = build_replay_battle_log(
+            self.final_state.timeline_events,
+            variant=str((self.final_state.metadata or {}).get("variant") or "fog-hotel"),
+            clue_progression_labels=_csv_metadata(
+                (self.final_state.metadata or {}).get("discovered_clue_refs")
+            ),
+            rule_cue_labels=_csv_metadata(
+                (self.final_state.metadata or {}).get("rule_cue_types")
+            ),
+        )
         return {
             "run_id": self.run_id,
             "final_state": self.final_state.to_payload(),
@@ -350,6 +363,11 @@ class AiSandboxProviderFullAutoLoopResult:
                 "previous_turn_link_present"
             ],
             "has_action_semantics": action_semantics_summary["has_action_semantics"],
+            "battle_log_summary": battle_log.to_payload(),
+            "round_battle_logs": [row.to_payload() for row in battle_log.rounds],
+            "battle_log_turns": [row.to_payload() for row in battle_log.turns],
+            "battle_log_summary_present": battle_log.battle_log_summary_present,
+            "round_next_hook_present": battle_log.round_next_hook_present,
         }
 
 

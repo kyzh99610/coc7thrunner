@@ -242,6 +242,8 @@ def test_json_contains_cyber_cricket_telemetry(tmp_path: Path) -> None:
     assert telemetry["action_coherence_score"] >= 50
     assert telemetry["variant_action_profile_match"] is True
     assert telemetry["previous_turn_link_present"] is True
+    assert telemetry["battle_log_summary_present"] is True
+    assert telemetry["round_next_hook_present"] is True
 
 
 def test_json_contains_public_safe_action_semantics(tmp_path: Path) -> None:
@@ -271,6 +273,24 @@ def test_json_contains_public_safe_action_semantics(tmp_path: Path) -> None:
     assert payload["cyber_cricket_telemetry"]["action_coherence_score"] >= 50
 
 
+def test_json_contains_public_safe_battle_log_summary(tmp_path: Path) -> None:
+    payload = _run_preview(tmp_path).run_json
+    battle_log = payload["battle_log_summary"]
+
+    assert payload["battle_log_summary_present"] is True
+    assert payload["round_next_hook_present"] is True
+    assert battle_log["battle_log_summary_present"] is True
+    assert battle_log["round_next_hook_present"] is True
+    assert payload["round_battle_logs"]
+    assert payload["round_battle_logs"][0]["round_battle_log_summary"]
+    assert payload["round_battle_logs"][0]["round_battle_log_summary_zh"]
+    assert payload["round_battle_logs"][0]["round_next_hook"]
+    assert payload["round_battle_logs"][0]["round_next_hook_zh"]
+    assert payload["battle_log_turns"]
+    assert payload["battle_log_turns"][0]["turn_readable_summary"]
+    assert payload["battle_log_turns"][0]["turn_readable_summary_zh"]
+
+
 def test_timeline_rows_contain_action_semantics(tmp_path: Path) -> None:
     timeline = _run_preview(tmp_path).run_json["timeline"]
     player_rows = [row for row in timeline if row.get("actor_role") == "player"]
@@ -292,6 +312,8 @@ def test_timeline_rows_contain_action_semantics(tmp_path: Path) -> None:
     assert all(row.get("scene_progression_tag_zh") for row in timeline)
     assert all(row.get("variant_action_profile_match") is True for row in timeline)
     assert any(row.get("previous_turn_link_present") is True for row in timeline)
+    assert all(row.get("turn_readable_summary") for row in timeline)
+    assert all(row.get("turn_readable_summary_zh") for row in timeline)
     assert all(row.get("not_authoritative") is True for row in timeline)
 
 
@@ -318,6 +340,12 @@ def test_json_boundary_fields(tmp_path: Path, field: str, expected: object) -> N
         "Generated scenario",
         "AI KP + AI PL roster",
         "Round-by-round timeline",
+        "Battle-log summary",
+        "逐轮战报",
+        "本轮发生了什么",
+        "关键行动",
+        "下一轮钩子",
+        "可读回放摘要",
         "Scenario quality summary",
         "Party quality summary",
         "opening scene",

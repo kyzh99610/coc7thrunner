@@ -206,6 +206,22 @@ def test_loop_payload_includes_action_semantics_summary() -> None:
     assert summary["behavior_memory_updated"] is False
 
 
+def test_loop_payload_includes_public_safe_battle_log_summary() -> None:
+    result, _ = _result(max_rounds=2, metadata={"variant": "locked-museum"})
+    payload = result.to_payload()
+
+    assert payload["battle_log_summary_present"] is True
+    assert payload["round_next_hook_present"] is True
+    assert payload["round_battle_logs"]
+    assert payload["battle_log_turns"]
+    assert payload["round_battle_logs"][0]["round_battle_log_summary"]
+    assert payload["round_battle_logs"][0]["round_battle_log_summary_zh"]
+    assert payload["round_battle_logs"][0]["round_next_hook"]
+    assert payload["round_battle_logs"][0]["round_next_hook_zh"]
+    assert payload["battle_log_turns"][0]["turn_readable_summary"]
+    assert payload["battle_log_turns"][0]["turn_readable_summary_zh"]
+
+
 def test_variant_action_semantics_profiles_are_distinct() -> None:
     fog, _ = _result(max_rounds=1, metadata={"variant": "fog-hotel"})
     museum, _ = _result(max_rounds=1, metadata={"variant": "locked-museum"})

@@ -42,6 +42,7 @@ def build_cyber_cricket_telemetry(
     party_quality = _mapping_value(run_payload.get("party_quality_summary"))
     observer_summary = _mapping_value(run_payload.get("observer_summary"))
     action_semantics = _mapping_value(run_payload.get("action_semantics_summary"))
+    battle_log_summary = _mapping_value(run_payload.get("battle_log_summary"))
     stop_reason = str(run_payload.get("stop_reason") or "")
 
     round_count = _round_count(timeline)
@@ -164,6 +165,19 @@ def build_cyber_cricket_telemetry(
         if replay_viewer_generated is not None
         else bool(run_payload.get("replay_viewer_generated"))
     )
+    battle_log_summary_present = bool(
+        run_payload.get("battle_log_summary_present")
+        or battle_log_summary.get("battle_log_summary_present")
+        or run_payload.get("round_battle_logs")
+    )
+    round_next_hook_present = bool(
+        run_payload.get("round_next_hook_present")
+        or battle_log_summary.get("round_next_hook_present")
+        or any(
+            bool(_mapping_value(row).get("round_next_hook"))
+            for row in _mapping_items(run_payload.get("round_battle_logs"))
+        )
+    )
 
     stopped_for_dice = stop_reason in _DICE_STOP_REASONS
     stopped_for_san_or_combat = stop_reason in _SAN_OR_COMBAT_STOP_REASONS
@@ -214,6 +228,8 @@ def build_cyber_cricket_telemetry(
         "action_coherence_score": action_coherence_score,
         "variant_action_profile_match": variant_action_profile_match,
         "previous_turn_link_present": previous_turn_link_present,
+        "battle_log_summary_present": battle_log_summary_present,
+        "round_next_hook_present": round_next_hook_present,
         "stop_reason": stop_reason,
         "stopped_for_rule_adjudication": stopped_for_rule_adjudication,
         "stopped_for_dice": stopped_for_dice,

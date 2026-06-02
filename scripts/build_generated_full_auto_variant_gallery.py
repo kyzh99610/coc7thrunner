@@ -369,6 +369,13 @@ def _variant_entry(
     )
     roster = run_payload.get("party_roster") or []
     behavior_summary = run_payload.get("variant_behavior_summary") or {}
+    battle_log = run_payload.get("battle_log_summary") or {}
+    round_battle_logs = run_payload.get("round_battle_logs") or ()
+    first_round_battle_log = (
+        round_battle_logs[0]
+        if isinstance(round_battle_logs, list | tuple) and round_battle_logs
+        else {}
+    )
     action_semantics = run_payload.get("action_semantics_summary") or {}
     telemetry = manifest.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload,
@@ -394,6 +401,18 @@ def _variant_entry(
         "clue_progression_label": ", ".join(
             str(item) for item in behavior_summary.get("clue_progression_labels", ())
         ),
+        "battle_log_profile_label": battle_log.get("battle_log_profile"),
+        "battle_log_profile_label_zh": battle_log.get("battle_log_profile_zh"),
+        "battle_log_summary_present": battle_log.get("battle_log_summary_present") is True,
+        "round_next_hook_present": battle_log.get("round_next_hook_present") is True,
+        "round_battle_log_summary_label": first_round_battle_log.get(
+            "round_battle_log_summary"
+        ),
+        "round_battle_log_summary_label_zh": first_round_battle_log.get(
+            "round_battle_log_summary_zh"
+        ),
+        "round_next_hook_label": first_round_battle_log.get("round_next_hook"),
+        "round_next_hook_label_zh": first_round_battle_log.get("round_next_hook_zh"),
         "party_roster_label": _roster_label(roster),
         "actor_count": len(roster),
         "run_fingerprint": run_payload.get("run_fingerprint"),
@@ -617,6 +636,13 @@ def render_gallery_index_markdown(manifest: Mapping[str, Any]) -> str:
                 f"- KP pacing: {entry.get('kp_pacing_label')}",
                 f"- Rule cue profile: {entry.get('rule_cue_profile_label')}",
                 f"- Clue progression labels: {entry.get('clue_progression_label')}",
+                f"- Battle-log summary / 逐轮战报: {entry.get('round_battle_log_summary_label_zh')}",
+                f"- Battle-log profile: {entry.get('battle_log_profile_label')}",
+                f"- 可读回放摘要: {entry.get('battle_log_profile_label_zh')}",
+                f"- 本轮发生了什么: {entry.get('round_battle_log_summary_label_zh')}",
+                f"- 下一轮钩子: {entry.get('round_next_hook_label_zh')}",
+                f"- battle_log_summary_present: `{entry.get('battle_log_summary_present')}`",
+                f"- round_next_hook_present: `{entry.get('round_next_hook_present')}`",
                 f"- Action semantics: {entry.get('has_action_semantics')}",
                 f"- AI PL action intents: {_list_label(entry.get('top_action_intents'))}",
                 f"- Scene progression tags: {_list_label(entry.get('top_scene_progression_tags'))}",
@@ -661,6 +687,13 @@ def _variant_card(entry: Mapping[str, Any]) -> str:
             _row("KP pacing", entry.get("kp_pacing_label")),
             _row("Rule cue profile", entry.get("rule_cue_profile_label")),
             _row("Clue progression labels", entry.get("clue_progression_label")),
+            _row("逐轮战报 / Battle-log summary", entry.get("round_battle_log_summary_label_zh")),
+            _row("Battle-log profile", entry.get("battle_log_profile_label")),
+            _row("可读回放摘要", entry.get("battle_log_profile_label_zh")),
+            _row("本轮发生了什么", entry.get("round_battle_log_summary_label_zh")),
+            _row("下一轮钩子", entry.get("round_next_hook_label_zh")),
+            _row("battle_log_summary_present", _bool_label(entry.get("battle_log_summary_present"))),
+            _row("round_next_hook_present", _bool_label(entry.get("round_next_hook_present"))),
             _row("行动语义 / Action semantics", _bool_label(entry.get("has_action_semantics"))),
             _row("AI PL action intents", _list_label(entry.get("top_action_intents"))),
             _row(

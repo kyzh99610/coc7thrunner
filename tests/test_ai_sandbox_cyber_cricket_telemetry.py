@@ -28,6 +28,8 @@ def test_telemetry_builder_creates_public_safe_summary_from_generated_run() -> N
     assert telemetry["action_coherence_score"] == 88
     assert telemetry["variant_action_profile_match"] is True
     assert telemetry["previous_turn_link_present"] is True
+    assert telemetry["battle_log_summary_present"] is True
+    assert telemetry["round_next_hook_present"] is True
     assert telemetry["stop_reason"] == "max_rounds_reached"
     assert telemetry["clue_progression_present"] is True
     assert telemetry["observer_summary_present"] is True
@@ -202,5 +204,16 @@ def _run_payload() -> dict[str, object]:
                 "uncertain_clue_refs": ["clue-locked-register"],
             },
         },
+        "battle_log_summary": {
+            "battle_log_summary_present": True,
+            "round_next_hook_present": True,
+        },
+        "round_battle_logs": [
+            {
+                "round_index": 1,
+                "round_battle_log_summary": "Round 1 public-safe summary",
+                "round_next_hook": "Follow the next public clue.",
+            }
+        ],
         "observer_summary": {"report_id": "observer-report-001"},
     }

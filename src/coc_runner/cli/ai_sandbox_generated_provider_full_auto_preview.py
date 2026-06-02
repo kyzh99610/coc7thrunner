@@ -61,6 +61,10 @@ from coc_runner.application.ai_sandbox_runner_contract import AiSandboxActorRole
 from coc_runner.application.ai_sandbox_synthetic_state_contract import (
     AiSandboxSyntheticEventKind,
 )
+from coc_runner.application.ai_sandbox_replay_battle_log import (
+    annotate_timeline_with_turn_summaries,
+    build_replay_battle_log,
+)
 from coc_runner.application.ai_sandbox_turn_action_semantics import (
     summarize_action_semantics,
 )
@@ -641,6 +645,17 @@ def build_integrated_artifacts(
     party_payload = _party_payload(party)
     variant_behavior_summary = _variant_behavior_payload(scenario, party)
     timeline_rows = _timeline_rows(loop_result)
+    rule_cue_summary = _rule_cue_summary(loop_result)
+    battle_log = build_replay_battle_log(
+        timeline_rows,
+        variant=args.variant,
+        clue_progression_labels=variant_behavior_summary.get(
+            "clue_progression_labels",
+            (),
+        ),
+        rule_cue_labels=rule_cue_summary.get("cue_types", ()),
+    )
+    timeline_rows = annotate_timeline_with_turn_summaries(timeline_rows, battle_log)
     action_semantics_summary = summarize_action_semantics(timeline_rows)
     actor_order = (
         [actor.actor_id for actor in run_plan.actors_in_order]
@@ -699,7 +714,12 @@ def build_integrated_artifacts(
         "consequence_count": (
             len(loop_result.final_state.proposed_consequences) if loop_result else 0
         ),
-        "rule_cue_summary": _rule_cue_summary(loop_result),
+        "rule_cue_summary": rule_cue_summary,
+        "battle_log_summary": battle_log.to_payload(),
+        "round_battle_logs": [row.to_payload() for row in battle_log.rounds],
+        "battle_log_turns": [row.to_payload() for row in battle_log.turns],
+        "battle_log_summary_present": battle_log.battle_log_summary_present,
+        "round_next_hook_present": battle_log.round_next_hook_present,
         "action_semantics_summary": action_semantics_summary,
         "action_intent_distribution": action_semantics_summary[
             "action_intent_distribution"
@@ -779,6 +799,7 @@ def build_integrated_artifacts(
             "variant_behavior_summary": payload["variant_behavior_summary"],
             "action_semantics_summary": payload["action_semantics_summary"],
             "cyber_cricket_telemetry": payload["cyber_cricket_telemetry"],
+            "battle_log_summary": payload["battle_log_summary"],
             "stop_reason": payload["stop_reason"],
         }
     )
@@ -814,6 +835,8 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     variant_behavior = payload.get("variant_behavior_summary") or {}
     rule_cue_summary = payload.get("rule_cue_summary") or {}
     clue_progression = rule_cue_summary.get("clue_progression") or {}
+    battle_log = payload.get("battle_log_summary") or {}
+    round_battle_logs = payload.get("round_battle_logs") or ()
     action_semantics = payload.get("action_semantics_summary") or {}
     telemetry = payload.get("cyber_cricket_telemetry") or {}
     investigator_summaries = party_quality.get("investigator_public_summaries") or ()
@@ -832,6 +855,16 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
         f"{event['summary_fingerprint']}"
         for event in payload["timeline"]
     ) or "- No timeline events were persisted because generation or loop stopped safely."
+    battle_log_lines = "\n".join(
+        (
+            f"- Round {row.get('round_index')} · 本轮发生了什么: "
+            f"{row.get('round_battle_log_summary_zh')} · "
+            f"关键行动: {', '.join(str(item) for item in row.get('round_key_actions', ())) } · "
+            f"线索 / 压力变化: {row.get('round_clue_or_pressure_shift')} · "
+            f"下一轮钩子: {row.get('round_next_hook_zh')}"
+        )
+        for row in round_battle_logs
+    ) or "- No public-safe battle-log summary was available."
     return "\n".join(
         (
             "# Generated provider-backed full-auto AI Sandbox preview",
@@ -884,6 +917,13 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             "",
             "## Round-by-round timeline",
             timeline,
+            "",
+            "## Battle-log summary / 逐轮战报",
+            f"- battle_log_summary_present: `{str(bool(battle_log.get('battle_log_summary_present'))).lower()}`",
+            f"- round_next_hook_present: `{str(bool(battle_log.get('round_next_hook_present'))).lower()}`",
+            f"- battle-log profile: {battle_log.get('battle_log_profile', '')}",
+            f"- 可读回放摘要: {battle_log.get('battle_log_profile_zh', '')}",
+            battle_log_lines,
             "",
             "## Action semantics / 行动语义",
             f"- has_action_semantics: `{str(bool(action_semantics.get('has_action_semantics'))).lower()}`",
@@ -982,6 +1022,8 @@ def render_summary_markdown(payload: Mapping[str, Any]) -> str:
             f"- retry count: `{payload['retry_count']}`",
             f"- viewer readiness score: `{(payload.get('cyber_cricket_telemetry') or {}).get('viewer_readiness_score', 0)}`",
             f"- run quality label: `{(payload.get('cyber_cricket_telemetry') or {}).get('run_quality_label', '')}`",
+            f"- battle_log_summary_present: `{str(bool(payload.get('battle_log_summary_present'))).lower()}`",
+            f"- round_next_hook_present: `{str(bool(payload.get('round_next_hook_present'))).lower()}`",
             f"- actor order: `{', '.join(payload['actor_order'])}`",
             f"- mock provider: `{str(bool(payload['mock_provider'])).lower()}`",
             f"- provider mode: `{payload['provider_mode']}`",

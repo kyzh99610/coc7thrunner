@@ -105,6 +105,12 @@ def test_manifest_includes_expected_variants(
         "action_coherence_score",
         "variant_action_profile_match",
         "previous_turn_link_present",
+        "battle_log_profile_label",
+        "battle_log_profile_label_zh",
+        "round_battle_log_summary_label",
+        "round_battle_log_summary_label_zh",
+        "round_next_hook_label",
+        "round_next_hook_label_zh",
     ),
 )
 def test_each_variant_entry_has_required_fields(
@@ -170,6 +176,8 @@ def test_variant_gallery_manifest_includes_per_variant_telemetry(
         assert telemetry["action_coherence_score"] >= 50
         assert telemetry["variant_action_profile_match"] is True
         assert telemetry["previous_turn_link_present"] is True
+        assert telemetry["battle_log_summary_present"] is True
+        assert telemetry["round_next_hook_present"] is True
 
 
 def test_variant_gallery_manifest_includes_action_semantics_summary(
@@ -187,6 +195,32 @@ def test_variant_gallery_manifest_includes_action_semantics_summary(
         assert entry["action_coherence_score"] >= 50
         assert entry["variant_action_profile_match"] is True
         assert entry["previous_turn_link_present"] is True
+
+
+def test_variant_gallery_manifest_includes_battle_log_profile_per_variant(
+    gallery: GalleryResult,
+) -> None:
+    expected = {
+        "fog-hotel": ("NPC", "testimony", "social pressure"),
+        "locked-museum": ("archive", "object", "evidence"),
+        "midnight-train": ("movement", "danger", "urgency"),
+    }
+    for entry in gallery.manifest["variants"]:
+        text = " ".join(
+            str(entry.get(field, ""))
+            for field in (
+                "battle_log_profile_label",
+                "battle_log_profile_label_zh",
+                "round_battle_log_summary_label",
+                "round_battle_log_summary_label_zh",
+                "round_next_hook_label",
+                "round_next_hook_label_zh",
+            )
+        )
+        assert entry["battle_log_summary_present"] is True
+        assert entry["round_next_hook_present"] is True
+        for label in expected[entry["variant"]]:
+            assert label in text
 
 
 def test_variant_gallery_action_semantics_are_variant_specific(
@@ -249,6 +283,13 @@ def test_gallery_manifest_boundary_fields(
         "run_quality_label_zh",
         "Action semantics",
         "行动语义",
+        "Battle-log summary",
+        "逐轮战报",
+        "本轮发生了什么",
+        "下一轮钩子",
+        "可读回放摘要",
+        "battle_log_summary_present",
+        "round_next_hook_present",
         "AI PL action intents",
         "Scene progression tags",
         "Action choice reason",
