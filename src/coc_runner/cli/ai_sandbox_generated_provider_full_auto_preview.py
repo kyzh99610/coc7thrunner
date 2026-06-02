@@ -65,6 +65,9 @@ from coc_runner.application.ai_sandbox_replay_battle_log import (
     annotate_timeline_with_turn_summaries,
     build_replay_battle_log,
 )
+from coc_runner.application.ai_sandbox_replay_highlights import (
+    build_operator_replay_highlights,
+)
 from coc_runner.application.ai_sandbox_turn_action_semantics import (
     summarize_action_semantics,
 )
@@ -784,6 +787,15 @@ def build_integrated_artifacts(
         "warnings": list(loop_result.warnings) if loop_result else [],
     }
     payload["cyber_cricket_telemetry"] = build_cyber_cricket_telemetry(payload)
+    operator_highlights = build_operator_replay_highlights(
+        variant=args.variant,
+        timeline=timeline_rows,
+        battle_log_summary=payload["battle_log_summary"],
+        round_battle_logs=payload["round_battle_logs"],
+        telemetry=payload["cyber_cricket_telemetry"],
+    )
+    payload.update(operator_highlights.to_payload())
+    payload["cyber_cricket_telemetry"] = build_cyber_cricket_telemetry(payload)
     payload["integrated_fingerprint"] = stable_fingerprint(
         {
             "generation_fingerprint": payload["generation_fingerprint"],
@@ -800,6 +812,7 @@ def build_integrated_artifacts(
             "action_semantics_summary": payload["action_semantics_summary"],
             "cyber_cricket_telemetry": payload["cyber_cricket_telemetry"],
             "battle_log_summary": payload["battle_log_summary"],
+            "operator_replay_highlights": payload["operator_replay_highlights"],
             "stop_reason": payload["stop_reason"],
         }
     )
@@ -837,6 +850,9 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     clue_progression = rule_cue_summary.get("clue_progression") or {}
     battle_log = payload.get("battle_log_summary") or {}
     round_battle_logs = payload.get("round_battle_logs") or ()
+    operator_highlights = payload.get("operator_replay_highlights") or ()
+    handoff_notes_zh = payload.get("operator_handoff_notes_zh") or ()
+    attention_items_zh = payload.get("operator_attention_items_zh") or ()
     action_semantics = payload.get("action_semantics_summary") or {}
     telemetry = payload.get("cyber_cricket_telemetry") or {}
     investigator_summaries = party_quality.get("investigator_public_summaries") or ()
@@ -865,6 +881,22 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
         )
         for row in round_battle_logs
     ) or "- No public-safe battle-log summary was available."
+    highlight_lines = "\n".join(
+        (
+            f"- {item.get('highlight_type')} / {item.get('highlight_type_zh')} · "
+            f"Round {item.get('source_round')} · {item.get('summary_zh')} · "
+            f"public_safe={str(bool(item.get('public_safe'))).lower()} · "
+            f"not_authoritative={str(bool(item.get('not_authoritative'))).lower()}"
+        )
+        for item in operator_highlights
+        if isinstance(item, Mapping)
+    ) or "- No operator replay highlights were available."
+    handoff_lines = "\n".join(
+        f"- {note}" for note in handoff_notes_zh
+    ) or "- No handoff notes were available."
+    attention_lines = "\n".join(
+        f"- {item}" for item in attention_items_zh
+    ) or "- No operator attention items were available."
     return "\n".join(
         (
             "# Generated provider-backed full-auto AI Sandbox preview",
@@ -918,6 +950,18 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             "## Round-by-round timeline",
             timeline,
             "",
+            "## Operator replay highlights / 回放高亮",
+            f"- operator_highlights_present: `{str(bool(payload.get('operator_highlights_present'))).lower()}`",
+            f"- handoff_notes_present: `{str(bool(payload.get('handoff_notes_present'))).lower()}`",
+            f"- operator_attention_item_count: `{payload.get('operator_attention_item_count', 0)}`",
+            highlight_lines,
+            "",
+            "## Operator handoff notes / 交接注意点",
+            handoff_lines,
+            "",
+            "## Operator attention items / operator 注意项",
+            attention_lines,
+            "",
             "## Battle-log summary / 逐轮战报",
             f"- battle_log_summary_present: `{str(bool(battle_log.get('battle_log_summary_present'))).lower()}`",
             f"- round_next_hook_present: `{str(bool(battle_log.get('round_next_hook_present'))).lower()}`",
@@ -961,6 +1005,9 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- action_coherence_score: `{telemetry.get('action_coherence_score', 0)}`",
             f"- variant_action_profile_match: `{str(bool(telemetry.get('variant_action_profile_match'))).lower()}`",
             f"- previous_turn_link_present: `{str(bool(telemetry.get('previous_turn_link_present'))).lower()}`",
+            f"- operator_highlights_present: `{str(bool(telemetry.get('operator_highlights_present'))).lower()}`",
+            f"- handoff_notes_present: `{str(bool(telemetry.get('handoff_notes_present'))).lower()}`",
+            f"- operator_attention_item_count: `{telemetry.get('operator_attention_item_count', 0)}`",
             f"- provider call count: `{telemetry.get('provider_call_count', 0)}`",
             f"- 规则提示 / rule cue count: `{telemetry.get('rule_cue_count', 0)}`",
             f"- 线索推进 / clue discovered count: `{telemetry.get('clue_discovered_count', 0)}`",
@@ -1024,6 +1071,9 @@ def render_summary_markdown(payload: Mapping[str, Any]) -> str:
             f"- run quality label: `{(payload.get('cyber_cricket_telemetry') or {}).get('run_quality_label', '')}`",
             f"- battle_log_summary_present: `{str(bool(payload.get('battle_log_summary_present'))).lower()}`",
             f"- round_next_hook_present: `{str(bool(payload.get('round_next_hook_present'))).lower()}`",
+            f"- operator_highlights_present: `{str(bool(payload.get('operator_highlights_present'))).lower()}`",
+            f"- handoff_notes_present: `{str(bool(payload.get('handoff_notes_present'))).lower()}`",
+            f"- operator_attention_item_count: `{payload.get('operator_attention_item_count', 0)}`",
             f"- actor order: `{', '.join(payload['actor_order'])}`",
             f"- mock provider: `{str(bool(payload['mock_provider'])).lower()}`",
             f"- provider mode: `{payload['provider_mode']}`",

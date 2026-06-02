@@ -222,6 +222,25 @@ def test_loop_payload_includes_public_safe_battle_log_summary() -> None:
     assert payload["battle_log_turns"][0]["turn_readable_summary_zh"]
 
 
+def test_loop_payload_includes_operator_replay_highlights() -> None:
+    result, _ = _result(max_rounds=2, metadata={"variant": "locked-museum"})
+    payload = result.to_payload()
+
+    assert payload["operator_replay_highlights"]
+    assert payload["operator_replay_highlights_zh"]
+    assert payload["operator_handoff_notes"]
+    assert payload["operator_handoff_notes_zh"]
+    assert payload["operator_attention_items"]
+    assert payload["operator_attention_items_zh"]
+    assert payload["operator_highlights_present"] is True
+    assert payload["handoff_notes_present"] is True
+    assert payload["operator_attention_item_count"] >= 2
+    assert all(
+        item["public_safe"] is True and item["not_authoritative"] is True
+        for item in payload["operator_replay_highlights"]
+    )
+
+
 def test_variant_action_semantics_profiles_are_distinct() -> None:
     fog, _ = _result(max_rounds=1, metadata={"variant": "fog-hotel"})
     museum, _ = _result(max_rounds=1, metadata={"variant": "locked-museum"})

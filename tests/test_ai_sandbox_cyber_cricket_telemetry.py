@@ -30,6 +30,9 @@ def test_telemetry_builder_creates_public_safe_summary_from_generated_run() -> N
     assert telemetry["previous_turn_link_present"] is True
     assert telemetry["battle_log_summary_present"] is True
     assert telemetry["round_next_hook_present"] is True
+    assert telemetry["operator_highlights_present"] is True
+    assert telemetry["handoff_notes_present"] is True
+    assert telemetry["operator_attention_item_count"] == 3
     assert telemetry["stop_reason"] == "max_rounds_reached"
     assert telemetry["clue_progression_present"] is True
     assert telemetry["observer_summary_present"] is True
@@ -214,6 +217,16 @@ def _run_payload() -> dict[str, object]:
                 "round_battle_log_summary": "Round 1 public-safe summary",
                 "round_next_hook": "Follow the next public clue.",
             }
+        ],
+        "operator_replay_highlights": [
+            {"highlight_type": "opening_hook"},
+            {"highlight_type": "player_reasoning"},
+        ],
+        "operator_handoff_notes": ["Review public highlights before handoff."],
+        "operator_attention_items": [
+            "run_quality_label=demo-ready",
+            "operator_highlight_count=2",
+            "requires_human_review_for_handoff=true",
         ],
         "observer_summary": {"report_id": "observer-report-001"},
     }

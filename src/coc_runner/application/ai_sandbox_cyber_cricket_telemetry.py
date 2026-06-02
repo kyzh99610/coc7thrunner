@@ -43,6 +43,13 @@ def build_cyber_cricket_telemetry(
     observer_summary = _mapping_value(run_payload.get("observer_summary"))
     action_semantics = _mapping_value(run_payload.get("action_semantics_summary"))
     battle_log_summary = _mapping_value(run_payload.get("battle_log_summary"))
+    operator_replay_highlights = _mapping_items(
+        run_payload.get("operator_replay_highlights")
+    )
+    operator_handoff_notes = _sequence_value(run_payload.get("operator_handoff_notes"))
+    operator_attention_items = _sequence_value(
+        run_payload.get("operator_attention_items")
+    )
     stop_reason = str(run_payload.get("stop_reason") or "")
 
     round_count = _round_count(timeline)
@@ -178,6 +185,19 @@ def build_cyber_cricket_telemetry(
             for row in _mapping_items(run_payload.get("round_battle_logs"))
         )
     )
+    operator_highlights_present = bool(
+        run_payload.get("operator_highlights_present")
+        or operator_replay_highlights
+    )
+    handoff_notes_present = bool(
+        run_payload.get("handoff_notes_present")
+        or operator_handoff_notes
+    )
+    operator_attention_item_count = _int_value(
+        run_payload.get("operator_attention_item_count")
+    )
+    if operator_attention_item_count == 0:
+        operator_attention_item_count = len(operator_attention_items)
 
     stopped_for_dice = stop_reason in _DICE_STOP_REASONS
     stopped_for_san_or_combat = stop_reason in _SAN_OR_COMBAT_STOP_REASONS
@@ -230,6 +250,9 @@ def build_cyber_cricket_telemetry(
         "previous_turn_link_present": previous_turn_link_present,
         "battle_log_summary_present": battle_log_summary_present,
         "round_next_hook_present": round_next_hook_present,
+        "operator_highlights_present": operator_highlights_present,
+        "handoff_notes_present": handoff_notes_present,
+        "operator_attention_item_count": operator_attention_item_count,
         "stop_reason": stop_reason,
         "stopped_for_rule_adjudication": stopped_for_rule_adjudication,
         "stopped_for_dice": stopped_for_dice,

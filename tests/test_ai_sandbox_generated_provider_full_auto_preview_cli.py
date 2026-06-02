@@ -244,6 +244,9 @@ def test_json_contains_cyber_cricket_telemetry(tmp_path: Path) -> None:
     assert telemetry["previous_turn_link_present"] is True
     assert telemetry["battle_log_summary_present"] is True
     assert telemetry["round_next_hook_present"] is True
+    assert telemetry["operator_highlights_present"] is True
+    assert telemetry["handoff_notes_present"] is True
+    assert telemetry["operator_attention_item_count"] >= 2
 
 
 def test_json_contains_public_safe_action_semantics(tmp_path: Path) -> None:
@@ -289,6 +292,28 @@ def test_json_contains_public_safe_battle_log_summary(tmp_path: Path) -> None:
     assert payload["battle_log_turns"]
     assert payload["battle_log_turns"][0]["turn_readable_summary"]
     assert payload["battle_log_turns"][0]["turn_readable_summary_zh"]
+
+
+def test_json_contains_operator_replay_highlights(tmp_path: Path) -> None:
+    payload = _run_preview(tmp_path).run_json
+
+    assert 3 <= len(payload["operator_replay_highlights"]) <= 5
+    assert payload["operator_replay_highlights_zh"]
+    assert payload["operator_handoff_notes"]
+    assert payload["operator_handoff_notes_zh"]
+    assert payload["operator_attention_items"]
+    assert payload["operator_attention_items_zh"]
+    assert payload["operator_highlights_present"] is True
+    assert payload["handoff_notes_present"] is True
+    assert payload["operator_attention_item_count"] >= 2
+    for item in payload["operator_replay_highlights"]:
+        assert item["highlight_type"]
+        assert item["highlight_type_zh"]
+        assert item["summary"]
+        assert item["summary_zh"]
+        assert item["source_round"] >= 1
+        assert item["public_safe"] is True
+        assert item["not_authoritative"] is True
 
 
 def test_timeline_rows_contain_action_semantics(tmp_path: Path) -> None:
@@ -340,6 +365,12 @@ def test_json_boundary_fields(tmp_path: Path, field: str, expected: object) -> N
         "Generated scenario",
         "AI KP + AI PL roster",
         "Round-by-round timeline",
+        "Operator replay highlights",
+        "回放高亮",
+        "交接注意点",
+        "operator_highlights_present",
+        "handoff_notes_present",
+        "operator_attention_item_count",
         "Battle-log summary",
         "逐轮战报",
         "本轮发生了什么",

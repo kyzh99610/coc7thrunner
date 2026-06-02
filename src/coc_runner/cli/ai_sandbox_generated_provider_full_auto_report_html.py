@@ -217,6 +217,9 @@ def render_generated_provider_full_auto_report_html(
     clue_progression = rule_cue_summary.get("clue_progression") or {}
     battle_log = run_payload.get("battle_log_summary") or {}
     round_battle_logs = run_payload.get("round_battle_logs") or ()
+    operator_highlights = run_payload.get("operator_replay_highlights") or ()
+    handoff_notes = run_payload.get("operator_handoff_notes_zh") or ()
+    attention_items = run_payload.get("operator_attention_items_zh") or ()
     action_semantics = run_payload.get("action_semantics_summary") or {}
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload
@@ -419,6 +422,19 @@ def render_generated_provider_full_auto_report_html(
         "</dl>",
         "</section>",
         '<section class="panel">',
+        "<h2>Operator replay highlights / 回放高亮</h2>",
+        '<div class="cards">',
+        *(_operator_highlight_card(item) for item in operator_highlights),
+        "</div>",
+        '<dl class="summary-grid">',
+        _row("operator_highlights_present", run_payload.get("operator_highlights_present")),
+        _row("handoff_notes_present", run_payload.get("handoff_notes_present")),
+        _row("operator_attention_item_count", run_payload.get("operator_attention_item_count")),
+        _row("交接注意点", " / ".join(str(item) for item in handoff_notes)),
+        _row("operator attention items", " / ".join(str(item) for item in attention_items)),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
         "<h2>逐轮战报 / Battle-log summary</h2>",
         '<dl class="summary-grid">',
         _row("battle_log_summary_present", battle_log.get("battle_log_summary_present")),
@@ -452,6 +468,9 @@ def render_generated_provider_full_auto_report_html(
         _row("previous_turn_link_present", str(bool(telemetry.get("previous_turn_link_present"))).lower()),
         _row("battle_log_summary_present", str(bool(telemetry.get("battle_log_summary_present"))).lower()),
         _row("round_next_hook_present", str(bool(telemetry.get("round_next_hook_present"))).lower()),
+        _row("operator_highlights_present", str(bool(telemetry.get("operator_highlights_present"))).lower()),
+        _row("handoff_notes_present", str(bool(telemetry.get("handoff_notes_present"))).lower()),
+        _row("operator_attention_item_count", telemetry.get("operator_attention_item_count")),
         _row("has_action_semantics", telemetry.get("has_action_semantics")),
         _row("provider call count", telemetry.get("provider_call_count")),
         _row("规则提示 / rule cue count", telemetry.get("rule_cue_count")),
@@ -586,6 +605,24 @@ def _battle_log_card(row: Mapping[str, Any]) -> str:
             f"<p><strong>线索 / 压力变化:</strong> {_e(row.get('round_clue_or_pressure_shift'))}</p>",
             f"<p><strong>下一轮钩子:</strong> {_e(row.get('round_next_hook_zh'))}</p>",
             f"<p><strong>Next hook:</strong> {_e(row.get('round_next_hook'))}</p>",
+            "</article>",
+        )
+    )
+
+
+def _operator_highlight_card(item: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="card operator-highlight-card">',
+            f"<h3>{_e(item.get('highlight_type_zh'))} / {_e(item.get('highlight_type'))}</h3>",
+            f"<p>{_e(item.get('summary_zh'))}</p>",
+            f"<p>{_e(item.get('summary'))}</p>",
+            f"<p><strong>source round:</strong> {_e(item.get('source_round'))}</p>",
+            f"<p><strong>related action:</strong> {_e(item.get('related_action_intent'))}</p>",
+            f"<p><strong>related KP response:</strong> {_e(item.get('related_keeper_response_type'))}</p>",
+            f"<p><strong>scene tag:</strong> {_e(item.get('related_scene_progression_tag'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
             "</article>",
         )
     )

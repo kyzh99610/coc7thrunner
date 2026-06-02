@@ -370,6 +370,12 @@ def _variant_entry(
     roster = run_payload.get("party_roster") or []
     behavior_summary = run_payload.get("variant_behavior_summary") or {}
     battle_log = run_payload.get("battle_log_summary") or {}
+    operator_highlights = run_payload.get("operator_replay_highlights") or ()
+    first_operator_highlight = (
+        operator_highlights[0]
+        if isinstance(operator_highlights, list | tuple) and operator_highlights
+        else {}
+    )
     round_battle_logs = run_payload.get("round_battle_logs") or ()
     first_round_battle_log = (
         round_battle_logs[0]
@@ -413,6 +419,15 @@ def _variant_entry(
         ),
         "round_next_hook_label": first_round_battle_log.get("round_next_hook"),
         "round_next_hook_label_zh": first_round_battle_log.get("round_next_hook_zh"),
+        "operator_highlight_summary_label": first_operator_highlight.get("summary"),
+        "operator_highlight_summary_label_zh": first_operator_highlight.get("summary_zh"),
+        "operator_highlight_type": first_operator_highlight.get("highlight_type"),
+        "operator_highlight_type_zh": first_operator_highlight.get("highlight_type_zh"),
+        "operator_highlights_present": run_payload.get("operator_highlights_present") is True,
+        "handoff_notes_present": run_payload.get("handoff_notes_present") is True,
+        "operator_attention_item_count": _int_value(
+            run_payload.get("operator_attention_item_count")
+        ),
         "party_roster_label": _roster_label(roster),
         "actor_count": len(roster),
         "run_fingerprint": run_payload.get("run_fingerprint"),
@@ -643,6 +658,10 @@ def render_gallery_index_markdown(manifest: Mapping[str, Any]) -> str:
                 f"- 下一轮钩子: {entry.get('round_next_hook_label_zh')}",
                 f"- battle_log_summary_present: `{entry.get('battle_log_summary_present')}`",
                 f"- round_next_hook_present: `{entry.get('round_next_hook_present')}`",
+                f"- Operator replay highlights / 回放高亮: {entry.get('operator_highlight_summary_label_zh')}",
+                f"- 交接注意点: `{entry.get('handoff_notes_present')}`",
+                f"- operator_highlights_present: `{entry.get('operator_highlights_present')}`",
+                f"- operator_attention_item_count: `{entry.get('operator_attention_item_count')}`",
                 f"- Action semantics: {entry.get('has_action_semantics')}",
                 f"- AI PL action intents: {_list_label(entry.get('top_action_intents'))}",
                 f"- Scene progression tags: {_list_label(entry.get('top_scene_progression_tags'))}",
@@ -694,6 +713,12 @@ def _variant_card(entry: Mapping[str, Any]) -> str:
             _row("下一轮钩子", entry.get("round_next_hook_label_zh")),
             _row("battle_log_summary_present", _bool_label(entry.get("battle_log_summary_present"))),
             _row("round_next_hook_present", _bool_label(entry.get("round_next_hook_present"))),
+            _row("Operator replay highlights / 回放高亮", entry.get("operator_highlight_summary_label_zh")),
+            _row("Highlight type", entry.get("operator_highlight_type_zh")),
+            _row("交接注意点 / handoff notes", _bool_label(entry.get("handoff_notes_present"))),
+            _row("operator_highlights_present", _bool_label(entry.get("operator_highlights_present"))),
+            _row("handoff_notes_present", _bool_label(entry.get("handoff_notes_present"))),
+            _row("operator_attention_item_count", entry.get("operator_attention_item_count")),
             _row("行动语义 / Action semantics", _bool_label(entry.get("has_action_semantics"))),
             _row("AI PL action intents", _list_label(entry.get("top_action_intents"))),
             _row(

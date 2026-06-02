@@ -111,6 +111,11 @@ def test_manifest_includes_expected_variants(
         "round_battle_log_summary_label_zh",
         "round_next_hook_label",
         "round_next_hook_label_zh",
+        "operator_highlight_summary_label",
+        "operator_highlight_summary_label_zh",
+        "operator_highlight_type",
+        "operator_highlight_type_zh",
+        "operator_attention_item_count",
     ),
 )
 def test_each_variant_entry_has_required_fields(
@@ -178,6 +183,9 @@ def test_variant_gallery_manifest_includes_per_variant_telemetry(
         assert telemetry["previous_turn_link_present"] is True
         assert telemetry["battle_log_summary_present"] is True
         assert telemetry["round_next_hook_present"] is True
+        assert telemetry["operator_highlights_present"] is True
+        assert telemetry["handoff_notes_present"] is True
+        assert telemetry["operator_attention_item_count"] >= 2
 
 
 def test_variant_gallery_manifest_includes_action_semantics_summary(
@@ -219,6 +227,31 @@ def test_variant_gallery_manifest_includes_battle_log_profile_per_variant(
         )
         assert entry["battle_log_summary_present"] is True
         assert entry["round_next_hook_present"] is True
+        for label in expected[entry["variant"]]:
+            assert label in text
+
+
+def test_variant_gallery_manifest_includes_operator_highlight_per_variant(
+    gallery: GalleryResult,
+) -> None:
+    expected = {
+        "fog-hotel": ("NPC", "testimony", "social pressure"),
+        "locked-museum": ("archive", "object", "evidence"),
+        "midnight-train": ("movement", "danger", "urgency"),
+    }
+    for entry in gallery.manifest["variants"]:
+        text = " ".join(
+            str(entry.get(field, ""))
+            for field in (
+                "operator_highlight_summary_label",
+                "operator_highlight_summary_label_zh",
+                "operator_highlight_type",
+                "operator_highlight_type_zh",
+            )
+        )
+        assert entry["operator_highlights_present"] is True
+        assert entry["handoff_notes_present"] is True
+        assert entry["operator_attention_item_count"] >= 2
         for label in expected[entry["variant"]]:
             assert label in text
 
@@ -278,6 +311,12 @@ def test_gallery_manifest_boundary_fields(
         "CoC rule cue summary",
         "Clue progression",
         "Cyber-cricket telemetry",
+        "Operator replay highlights",
+        "回放高亮",
+        "交接注意点",
+        "operator_highlights_present",
+        "handoff_notes_present",
+        "operator_attention_item_count",
         "viewer_readiness_score",
         "run_quality_label",
         "run_quality_label_zh",
