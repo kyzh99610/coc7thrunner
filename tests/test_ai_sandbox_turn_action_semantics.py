@@ -30,9 +30,13 @@ def test_player_turn_semantics_are_public_safe_and_zh_labeled() -> None:
     assert semantics["actor_role"] == "player"
     assert semantics["action_intent"] in PLAYER_ACTION_INTENTS
     assert semantics["action_intent_zh"]
+    assert semantics["action_choice_reason"]
+    assert semantics["action_choice_reason_zh"]
     assert semantics["public_action_summary"]
     assert semantics["scene_progression_tag"] in SCENE_PROGRESSION_TAGS
     assert semantics["scene_progression_tag_zh"]
+    assert semantics["variant_action_profile_match"] is True
+    assert semantics["previous_turn_link_present"] is False
     assert semantics["not_authoritative"] is True
 
 
@@ -49,9 +53,13 @@ def test_keeper_turn_semantics_are_public_safe_and_zh_labeled() -> None:
     assert semantics["actor_role"] == "keeper"
     assert semantics["keeper_response_type"] in KEEPER_RESPONSE_TYPES
     assert semantics["keeper_response_type_zh"]
+    assert semantics["keeper_response_reason"]
+    assert semantics["keeper_response_reason_zh"]
     assert semantics["public_response_summary"]
     assert semantics["scene_progression_tag"] in SCENE_PROGRESSION_TAGS
     assert semantics["scene_progression_tag_zh"]
+    assert semantics["variant_action_profile_match"] is True
+    assert semantics["previous_turn_link_present"] is False
     assert semantics["not_authoritative"] is True
 
 
@@ -96,35 +104,41 @@ def test_variant_profiles_have_distinct_player_intents_and_scene_tags(
 
 
 def test_semantics_summary_counts_distributions_and_fingerprint() -> None:
-    events = [
-        build_turn_action_semantics(
-            actor_id="keeper",
-            actor_role="keeper",
-            actor_order=0,
-            round_index=1,
-            variant="fog-hotel",
-        ),
-        build_turn_action_semantics(
-            actor_id="investigator-1",
-            actor_role="player",
-            actor_order=1,
-            round_index=1,
-            variant="fog-hotel",
-        ),
-        build_turn_action_semantics(
-            actor_id="investigator-2",
-            actor_role="player",
-            actor_order=2,
-            round_index=1,
-            variant="fog-hotel",
-        ),
-    ]
+    keeper = build_turn_action_semantics(
+        actor_id="keeper",
+        actor_role="keeper",
+        actor_order=0,
+        round_index=1,
+        variant="fog-hotel",
+    )
+    first_player = build_turn_action_semantics(
+        actor_id="investigator-1",
+        actor_role="player",
+        actor_order=1,
+        round_index=1,
+        variant="fog-hotel",
+        prior_events=(keeper,),
+    )
+    second_player = build_turn_action_semantics(
+        actor_id="investigator-2",
+        actor_role="player",
+        actor_order=2,
+        round_index=1,
+        variant="fog-hotel",
+        prior_events=(keeper, first_player),
+    )
+    events = [keeper, first_player, second_player]
 
     summary = summarize_action_semantics(events)
 
     assert summary["has_action_semantics"] is True
     assert summary["player_action_diversity_count"] >= 2
     assert summary["scene_progression_count"] >= 2
+    assert summary["action_repetition_count"] == 0
+    assert summary["action_diversity_score"] >= 50
+    assert summary["action_coherence_score"] >= 50
+    assert summary["variant_action_profile_match"] is True
+    assert summary["previous_turn_link_present"] is True
     assert summary["not_authoritative"] is True
     assert summary["canonical_state_mutated"] is False
     assert summary["db_written"] is False
@@ -132,6 +146,102 @@ def test_semantics_summary_counts_distributions_and_fingerprint() -> None:
     assert summary["table_loop_used"] is False
     assert summary["behavior_memory_updated"] is False
     assert summary["action_semantics_fingerprint"]
+
+
+def test_player_reason_links_to_previous_keeper_response() -> None:
+    prior_events = (
+        {
+            "actor_id": "keeper",
+            "metadata": {
+                "actor_role": "keeper",
+                "keeper_response_type": "reveal_clue",
+                "scene_progression_tag": "clue_progressed",
+            },
+        },
+    )
+
+    semantics = build_turn_action_semantics(
+        actor_id="investigator-1",
+        actor_role="player",
+        actor_order=1,
+        round_index=2,
+        variant="locked-museum",
+        prior_events=prior_events,
+    )
+
+    assert semantics["action_intent"] in {
+        "cross_check_clue",
+        "inspect_object",
+        "test_hypothesis",
+    }
+    assert "prior KP response reveal_clue" in semantics["action_choice_reason"]
+    assert "承接上一段 KP 回应" in semantics["action_choice_reason_zh"]
+    assert semantics["previous_turn_link_present"] is True
+
+
+def test_player_turn_avoids_adjacent_same_actor_repetition_when_alternative_exists() -> None:
+    prior_events = (
+        {
+            "actor_id": "investigator-1",
+            "metadata": {
+                "actor_role": "player",
+                "action_intent": "research_archive",
+                "scene_progression_tag": "object_examined",
+            },
+        },
+    )
+
+    semantics = build_turn_action_semantics(
+        actor_id="investigator-1",
+        actor_role="player",
+        actor_order=1,
+        round_index=1,
+        variant="locked-museum",
+        prior_events=prior_events,
+    )
+
+    assert semantics["action_intent"] != "research_archive"
+
+
+@pytest.mark.parametrize(
+    ("action_intent", "expected_responses"),
+    (
+        ("ask_npc", {"answer_question", "shift_npc_reaction"}),
+        ("inspect_object", {"reveal_clue", "complicate_clue"}),
+        ("research_archive", {"reveal_clue", "complicate_clue"}),
+        ("press_for_truth", {"shift_npc_reaction", "raise_pressure"}),
+        ("move_to_location", {"frame_scene", "raise_pressure"}),
+        ("test_hypothesis", {"complicate_clue", "reveal_clue"}),
+    ),
+)
+def test_keeper_response_maps_to_previous_player_action(
+    action_intent: str,
+    expected_responses: set[str],
+) -> None:
+    prior_events = (
+        {
+            "actor_id": "investigator-1",
+            "metadata": {
+                "actor_role": "player",
+                "action_intent": action_intent,
+                "scene_progression_tag": "clue_progressed",
+            },
+        },
+    )
+
+    semantics = build_turn_action_semantics(
+        actor_id="keeper",
+        actor_role="keeper",
+        actor_order=0,
+        round_index=2,
+        variant="fog-hotel",
+        prior_events=prior_events,
+    )
+
+    assert semantics["keeper_response_type"] in expected_responses
+    assert f"prior PL action {action_intent}" in semantics["keeper_response_reason"]
+    assert "回应上一段 PL 行动" in semantics["keeper_response_reason_zh"]
+    assert semantics["previous_turn_link_present"] is True
 
 
 def test_top_distribution_labels_are_deterministic() -> None:

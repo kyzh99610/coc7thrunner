@@ -100,6 +100,11 @@ def test_manifest_includes_expected_variants(
         "bundle_index_path_label",
         "top_action_intents",
         "top_scene_progression_tags",
+        "action_choice_reason_label",
+        "action_diversity_score",
+        "action_coherence_score",
+        "variant_action_profile_match",
+        "previous_turn_link_present",
     ),
 )
 def test_each_variant_entry_has_required_fields(
@@ -160,6 +165,11 @@ def test_variant_gallery_manifest_includes_per_variant_telemetry(
         assert telemetry["has_action_semantics"] is True
         assert telemetry["player_action_diversity_count"] >= 2
         assert telemetry["scene_progression_count"] >= 2
+        assert telemetry["action_repetition_count"] == 0
+        assert telemetry["action_diversity_score"] >= 50
+        assert telemetry["action_coherence_score"] >= 50
+        assert telemetry["variant_action_profile_match"] is True
+        assert telemetry["previous_turn_link_present"] is True
 
 
 def test_variant_gallery_manifest_includes_action_semantics_summary(
@@ -171,6 +181,12 @@ def test_variant_gallery_manifest_includes_action_semantics_summary(
         assert entry["top_scene_progression_tags"]
         assert entry["player_action_diversity_count"] >= 2
         assert entry["scene_progression_count"] >= 2
+        assert entry["action_choice_reason_label"]
+        assert entry["action_repetition_count"] == 0
+        assert entry["action_diversity_score"] >= 50
+        assert entry["action_coherence_score"] >= 50
+        assert entry["variant_action_profile_match"] is True
+        assert entry["previous_turn_link_present"] is True
 
 
 def test_variant_gallery_action_semantics_are_variant_specific(
@@ -235,8 +251,18 @@ def test_gallery_manifest_boundary_fields(
         "行动语义",
         "AI PL action intents",
         "Scene progression tags",
+        "Action choice reason",
+        "行动选择原因",
+        "Action coherence",
+        "行动连贯性",
         "player_action_diversity_count",
         "scene_progression_count",
+        "action_repetition_count",
+        "action_diversity_score",
+        "action_coherence_score",
+        "action coherence score",
+        "variant_action_profile_match",
+        "previous_turn_link_present",
         "viewer_readiness_explanation",
         "quality_label_reason",
         "recommended_operator_attention",

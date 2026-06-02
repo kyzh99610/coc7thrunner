@@ -334,6 +334,21 @@ class AiSandboxProviderFullAutoLoopResult:
             "scene_progression_count": action_semantics_summary[
                 "scene_progression_count"
             ],
+            "action_repetition_count": action_semantics_summary[
+                "action_repetition_count"
+            ],
+            "action_diversity_score": action_semantics_summary[
+                "action_diversity_score"
+            ],
+            "action_coherence_score": action_semantics_summary[
+                "action_coherence_score"
+            ],
+            "variant_action_profile_match": action_semantics_summary[
+                "variant_action_profile_match"
+            ],
+            "previous_turn_link_present": action_semantics_summary[
+                "previous_turn_link_present"
+            ],
             "has_action_semantics": action_semantics_summary["has_action_semantics"],
         }
 
@@ -431,7 +446,11 @@ class AiSandboxProviderFullAutoLoopService:
                     round_stopped = True
                     break
 
-                safe_output = _sanitize_turn_output(actor_input, turn_output)
+                safe_output = _sanitize_turn_output(
+                    actor_input,
+                    turn_output,
+                    prior_events=state.timeline_events,
+                )
                 actor_outputs.append(safe_output)
                 last_summary_by_actor[actor.actor_id] = turn_output.safe_summary
                 state = _append_safe_actor_output(
@@ -822,6 +841,8 @@ def _append_safe_actor_output(
 def _sanitize_turn_output(
     actor_input: AiSandboxProviderFullAutoActorInput,
     turn_output: AiSandboxProviderFullAutoTurnOutput,
+    *,
+    prior_events: Sequence[AiSandboxSyntheticTimelineEvent] = (),
 ) -> AiSandboxProviderFullAutoSafeActorOutput:
     rule_cues = build_rule_cues_from_metadata(
         metadata=turn_output.metadata or {},
@@ -853,6 +874,7 @@ def _sanitize_turn_output(
         actor_order=actor_input.actor_order,
         round_index=actor_input.round_index,
         variant=turn_metadata.get("variant") or actor_metadata.get("variant") or "fog-hotel",
+        prior_events=prior_events,
     )
     return AiSandboxProviderFullAutoSafeActorOutput(
         actor_id=actor_input.actor_id,
@@ -1365,6 +1387,15 @@ def _state_rule_metadata(state: AiSandboxSyntheticSandboxState) -> Mapping[str, 
         ),
         "scene_progression_count": str(
             action_semantics_summary["scene_progression_count"]
+        ),
+        "action_repetition_count": str(
+            action_semantics_summary["action_repetition_count"]
+        ),
+        "action_diversity_score": str(
+            action_semantics_summary["action_diversity_score"]
+        ),
+        "action_coherence_score": str(
+            action_semantics_summary["action_coherence_score"]
         ),
         "action_semantics_fingerprint": str(
             action_semantics_summary["action_semantics_fingerprint"]

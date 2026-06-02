@@ -716,6 +716,21 @@ def build_integrated_artifacts(
         "scene_progression_count": action_semantics_summary[
             "scene_progression_count"
         ],
+        "action_repetition_count": action_semantics_summary[
+            "action_repetition_count"
+        ],
+        "action_diversity_score": action_semantics_summary[
+            "action_diversity_score"
+        ],
+        "action_coherence_score": action_semantics_summary[
+            "action_coherence_score"
+        ],
+        "variant_action_profile_match": action_semantics_summary[
+            "variant_action_profile_match"
+        ],
+        "previous_turn_link_present": action_semantics_summary[
+            "previous_turn_link_present"
+        ],
         "has_action_semantics": action_semantics_summary["has_action_semantics"],
         "run_fingerprint": run_fingerprint,
         "generation_fingerprint": generation_result.generation_fingerprint,
@@ -813,7 +828,8 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     timeline = "\n".join(
         f"- Round {event['round_index']} · {event['actor_id']} · {event['event_kind']} · "
         f"{_timeline_semantic_label(event)} · {event['scene_progression_tag']} "
-        f"({event['scene_progression_tag_zh']}) · {event['summary_fingerprint']}"
+        f"({event['scene_progression_tag_zh']}) · {_timeline_reason_label(event)} · "
+        f"{event['summary_fingerprint']}"
         for event in payload["timeline"]
     ) or "- No timeline events were persisted because generation or loop stopped safely."
     return "\n".join(
@@ -876,6 +892,13 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- Scene progression tags: `{_distribution_label(action_semantics.get('scene_progression_distribution'))}`",
             f"- player_action_diversity_count: `{action_semantics.get('player_action_diversity_count', 0)}`",
             f"- scene_progression_count: `{action_semantics.get('scene_progression_count', 0)}`",
+            f"- Action choice reason / 行动选择原因: `{_timeline_reason_label((payload.get('timeline') or [{}])[0])}`",
+            f"- Action coherence / 行动连贯性: `{action_semantics.get('action_coherence_score', 0)}`",
+            f"- action_repetition_count: `{action_semantics.get('action_repetition_count', 0)}`",
+            f"- action_diversity_score: `{action_semantics.get('action_diversity_score', 0)}`",
+            f"- action_coherence_score: `{action_semantics.get('action_coherence_score', 0)}`",
+            f"- variant_action_profile_match: `{str(bool(action_semantics.get('variant_action_profile_match'))).lower()}`",
+            f"- previous_turn_link_present: `{str(bool(action_semantics.get('previous_turn_link_present'))).lower()}`",
             "",
             "## Rule cue summary",
             f"- cue count: `{rule_cue_summary.get('cue_count', 0)}`",
@@ -893,6 +916,11 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- player_action_diversity_count: `{telemetry.get('player_action_diversity_count', 0)}`",
             f"- scene_progression_count: `{telemetry.get('scene_progression_count', 0)}`",
             f"- has_action_semantics: `{str(bool(telemetry.get('has_action_semantics'))).lower()}`",
+            f"- action_repetition_count: `{telemetry.get('action_repetition_count', 0)}`",
+            f"- action_diversity_score: `{telemetry.get('action_diversity_score', 0)}`",
+            f"- action_coherence_score: `{telemetry.get('action_coherence_score', 0)}`",
+            f"- variant_action_profile_match: `{str(bool(telemetry.get('variant_action_profile_match'))).lower()}`",
+            f"- previous_turn_link_present: `{str(bool(telemetry.get('previous_turn_link_present'))).lower()}`",
             f"- provider call count: `{telemetry.get('provider_call_count', 0)}`",
             f"- 规则提示 / rule cue count: `{telemetry.get('rule_cue_count', 0)}`",
             f"- 线索推进 / clue discovered count: `{telemetry.get('clue_discovered_count', 0)}`",
@@ -1481,6 +1509,14 @@ def _timeline_rows(loop_result: AiSandboxProviderFullAutoLoopResult | None) -> l
                 "public_action_summary",
                 "",
             ),
+            "action_choice_reason": (event.metadata or {}).get(
+                "action_choice_reason",
+                "",
+            ),
+            "action_choice_reason_zh": (event.metadata or {}).get(
+                "action_choice_reason_zh",
+                "",
+            ),
             "keeper_response_type": (event.metadata or {}).get(
                 "keeper_response_type",
                 "",
@@ -1492,6 +1528,20 @@ def _timeline_rows(loop_result: AiSandboxProviderFullAutoLoopResult | None) -> l
             "public_response_summary": (event.metadata or {}).get(
                 "public_response_summary",
                 "",
+            ),
+            "keeper_response_reason": (event.metadata or {}).get(
+                "keeper_response_reason",
+                "",
+            ),
+            "keeper_response_reason_zh": (event.metadata or {}).get(
+                "keeper_response_reason_zh",
+                "",
+            ),
+            "variant_action_profile_match": _bool_metadata(
+                (event.metadata or {}).get("variant_action_profile_match")
+            ),
+            "previous_turn_link_present": _bool_metadata(
+                (event.metadata or {}).get("previous_turn_link_present")
             ),
             "scene_progression_tag": (event.metadata or {}).get(
                 "scene_progression_tag",
@@ -1514,6 +1564,12 @@ def _timeline_rows(loop_result: AiSandboxProviderFullAutoLoopResult | None) -> l
     ]
 
 
+def _bool_metadata(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().casefold() == "true"
+
+
 def _timeline_semantic_label(event: Mapping[str, Any]) -> str:
     if event.get("action_intent"):
         return f"{event.get('action_intent')} ({event.get('action_intent_zh')})"
@@ -1523,6 +1579,20 @@ def _timeline_semantic_label(event: Mapping[str, Any]) -> str:
             f"({event.get('keeper_response_type_zh')})"
         )
     return "unclassified"
+
+
+def _timeline_reason_label(event: Mapping[str, Any]) -> str:
+    if event.get("action_choice_reason"):
+        return (
+            f"{event.get('action_choice_reason')} / "
+            f"{event.get('action_choice_reason_zh')}"
+        )
+    if event.get("keeper_response_reason"):
+        return (
+            f"{event.get('keeper_response_reason')} / "
+            f"{event.get('keeper_response_reason_zh')}"
+        )
+    return "no_action_choice_reason"
 
 
 def _distribution_label(value: Any) -> str:

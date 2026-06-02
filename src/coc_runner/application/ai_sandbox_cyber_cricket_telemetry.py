@@ -98,6 +98,65 @@ def build_cyber_cricket_telemetry(
                 if event.get("scene_progression_tag")
             }
         )
+    action_repetition_count = _int_value(
+        action_semantics.get(
+            "action_repetition_count",
+            run_payload.get("action_repetition_count", 0),
+        )
+    )
+    if action_repetition_count == 0:
+        action_repetition_count = _action_repetition_count(timeline)
+    action_diversity_score = _int_value(
+        action_semantics.get(
+            "action_diversity_score",
+            run_payload.get("action_diversity_score", 0),
+        )
+    )
+    if action_diversity_score == 0 and player_turn_count:
+        action_diversity_score = round(
+            (player_action_diversity_count / player_turn_count) * 100
+        )
+    action_coherence_score = _int_value(
+        action_semantics.get(
+            "action_coherence_score",
+            run_payload.get("action_coherence_score", 0),
+        )
+    )
+    variant_action_profile_match = bool(
+        action_semantics.get("variant_action_profile_match")
+        or run_payload.get("variant_action_profile_match")
+        or (
+            has_action_semantics
+            and all(
+                _bool_value(event.get("variant_action_profile_match"))
+                for event in timeline
+                if _turn_has_action_semantics(event)
+            )
+        )
+    )
+    previous_turn_link_present = bool(
+        action_semantics.get("previous_turn_link_present")
+        or run_payload.get("previous_turn_link_present")
+        or any(
+            _bool_value(event.get("previous_turn_link_present"))
+            for event in timeline
+        )
+    )
+    if action_coherence_score == 0 and has_action_semantics:
+        semantic_turn_count = sum(1 for event in timeline if _turn_has_action_semantics(event))
+        profile_match_count = sum(
+            1
+            for event in timeline
+            if _bool_value(event.get("variant_action_profile_match"))
+        )
+        linked_count = sum(
+            1 for event in timeline if _bool_value(event.get("previous_turn_link_present"))
+        )
+        action_coherence_score = (
+            round(((profile_match_count + linked_count) / (semantic_turn_count * 2)) * 100)
+            if semantic_turn_count
+            else 0
+        )
     has_replayable_timeline = round_count > 0 and actor_turn_count > 0
     observer_summary_present = bool(observer_summary.get("report_id"))
     replay_generated = (
@@ -150,6 +209,11 @@ def build_cyber_cricket_telemetry(
         "has_action_semantics": has_action_semantics,
         "player_action_diversity_count": player_action_diversity_count,
         "scene_progression_count": scene_progression_count,
+        "action_repetition_count": action_repetition_count,
+        "action_diversity_score": action_diversity_score,
+        "action_coherence_score": action_coherence_score,
+        "variant_action_profile_match": variant_action_profile_match,
+        "previous_turn_link_present": previous_turn_link_present,
         "stop_reason": stop_reason,
         "stopped_for_rule_adjudication": stopped_for_rule_adjudication,
         "stopped_for_dice": stopped_for_dice,
@@ -321,6 +385,19 @@ def _turn_has_action_semantics(event: Mapping[str, Any]) -> bool:
     )
 
 
+def _action_repetition_count(timeline: Sequence[Mapping[str, Any]]) -> int:
+    last_by_actor: dict[str, str] = {}
+    count = 0
+    for event in timeline:
+        actor_id = str(event.get("actor_id") or "")
+        intent = str(event.get("action_intent") or "")
+        if actor_id and intent and last_by_actor.get(actor_id) == intent:
+            count += 1
+        if actor_id and intent:
+            last_by_actor[actor_id] = intent
+    return count
+
+
 def _has_party_motivation(party_quality: Mapping[str, Any]) -> bool:
     summaries = _mapping_items(party_quality.get("investigator_public_summaries"))
     return any(entry.get("motivation") for entry in summaries)
@@ -353,3 +430,9 @@ def _int_value(value: Any) -> int:
         return int(value)
     except (TypeError, ValueError):
         return 0
+
+
+def _bool_value(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().casefold() == "true"

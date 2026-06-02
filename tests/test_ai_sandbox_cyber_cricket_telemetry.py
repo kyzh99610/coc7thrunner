@@ -23,6 +23,11 @@ def test_telemetry_builder_creates_public_safe_summary_from_generated_run() -> N
     assert telemetry["has_action_semantics"] is True
     assert telemetry["player_action_diversity_count"] == 2
     assert telemetry["scene_progression_count"] == 4
+    assert telemetry["action_repetition_count"] == 0
+    assert telemetry["action_diversity_score"] == 100
+    assert telemetry["action_coherence_score"] == 88
+    assert telemetry["variant_action_profile_match"] is True
+    assert telemetry["previous_turn_link_present"] is True
     assert telemetry["stop_reason"] == "max_rounds_reached"
     assert telemetry["clue_progression_present"] is True
     assert telemetry["observer_summary_present"] is True
@@ -151,6 +156,8 @@ def _run_payload() -> dict[str, object]:
                 "actor_role": "keeper",
                 "keeper_response_type": "frame_scene",
                 "scene_progression_tag": "opening_hook",
+                "variant_action_profile_match": True,
+                "previous_turn_link_present": False,
                 "rule_cue_types": ["clue_discovered", "npc_reaction_shift"],
             },
             {
@@ -160,6 +167,8 @@ def _run_payload() -> dict[str, object]:
                 "actor_role": "player",
                 "action_intent": "ask_npc",
                 "scene_progression_tag": "testimony_collected",
+                "variant_action_profile_match": True,
+                "previous_turn_link_present": True,
                 "rule_cue_types": [],
             },
             {
@@ -169,6 +178,8 @@ def _run_payload() -> dict[str, object]:
                 "actor_role": "keeper",
                 "keeper_response_type": "reveal_clue",
                 "scene_progression_tag": "clue_progressed",
+                "variant_action_profile_match": True,
+                "previous_turn_link_present": True,
                 "rule_cue_types": ["clue_missed_or_uncertain"],
             },
             {
@@ -178,6 +189,8 @@ def _run_payload() -> dict[str, object]:
                 "actor_role": "player",
                 "action_intent": "inspect_scene",
                 "scene_progression_tag": "object_examined",
+                "variant_action_profile_match": True,
+                "previous_turn_link_present": True,
                 "rule_cue_types": [],
             },
         ],

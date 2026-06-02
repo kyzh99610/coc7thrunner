@@ -237,6 +237,11 @@ def test_json_contains_cyber_cricket_telemetry(tmp_path: Path) -> None:
     assert telemetry["observer_summary_present"] is True
     assert telemetry["viewer_readiness_score"] == 100
     assert telemetry["run_quality_label"] == "demo-ready"
+    assert telemetry["action_repetition_count"] == 0
+    assert telemetry["action_diversity_score"] >= 50
+    assert telemetry["action_coherence_score"] >= 50
+    assert telemetry["variant_action_profile_match"] is True
+    assert telemetry["previous_turn_link_present"] is True
 
 
 def test_json_contains_public_safe_action_semantics(tmp_path: Path) -> None:
@@ -250,9 +255,20 @@ def test_json_contains_public_safe_action_semantics(tmp_path: Path) -> None:
     assert summary["scene_progression_distribution"]
     assert payload["player_action_diversity_count"] >= 2
     assert payload["scene_progression_count"] >= 2
+    assert payload["action_repetition_count"] == 0
+    assert payload["action_diversity_score"] >= 50
+    assert payload["action_coherence_score"] >= 50
+    assert payload["variant_action_profile_match"] is True
+    assert payload["previous_turn_link_present"] is True
+    assert summary["action_repetition_count"] == 0
+    assert summary["action_diversity_score"] >= 50
+    assert summary["action_coherence_score"] >= 50
+    assert summary["variant_action_profile_match"] is True
+    assert summary["previous_turn_link_present"] is True
     assert payload["cyber_cricket_telemetry"]["has_action_semantics"] is True
     assert payload["cyber_cricket_telemetry"]["player_action_diversity_count"] >= 2
     assert payload["cyber_cricket_telemetry"]["scene_progression_count"] >= 2
+    assert payload["cyber_cricket_telemetry"]["action_coherence_score"] >= 50
 
 
 def test_timeline_rows_contain_action_semantics(tmp_path: Path) -> None:
@@ -264,12 +280,18 @@ def test_timeline_rows_contain_action_semantics(tmp_path: Path) -> None:
     assert keeper_rows
     assert all(row.get("action_intent") for row in player_rows)
     assert all(row.get("action_intent_zh") for row in player_rows)
+    assert all(row.get("action_choice_reason") for row in player_rows)
+    assert all(row.get("action_choice_reason_zh") for row in player_rows)
     assert all(row.get("public_action_summary") for row in player_rows)
     assert all(row.get("keeper_response_type") for row in keeper_rows)
     assert all(row.get("keeper_response_type_zh") for row in keeper_rows)
+    assert all(row.get("keeper_response_reason") for row in keeper_rows)
+    assert all(row.get("keeper_response_reason_zh") for row in keeper_rows)
     assert all(row.get("public_response_summary") for row in keeper_rows)
     assert all(row.get("scene_progression_tag") for row in timeline)
     assert all(row.get("scene_progression_tag_zh") for row in timeline)
+    assert all(row.get("variant_action_profile_match") is True for row in timeline)
+    assert any(row.get("previous_turn_link_present") is True for row in timeline)
     assert all(row.get("not_authoritative") is True for row in timeline)
 
 
@@ -313,8 +335,17 @@ def test_json_boundary_fields(tmp_path: Path, field: str, expected: object) -> N
         "AI PL action intents",
         "AI KP response types",
         "Scene progression tags",
+        "Action choice reason",
+        "行动选择原因",
+        "Action coherence",
+        "行动连贯性",
         "player_action_diversity_count",
         "scene_progression_count",
+        "action_repetition_count",
+        "action_diversity_score",
+        "action_coherence_score",
+        "variant_action_profile_match",
+        "previous_turn_link_present",
         "has_action_semantics",
         "Clue progression",
         "clue_discovered",

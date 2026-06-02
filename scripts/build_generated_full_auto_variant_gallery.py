@@ -426,6 +426,24 @@ def _variant_entry(
         "scene_progression_count": _int_value(
             action_semantics.get("scene_progression_count")
         ),
+        "action_repetition_count": _int_value(
+            action_semantics.get("action_repetition_count")
+        ),
+        "action_diversity_score": _int_value(
+            action_semantics.get("action_diversity_score")
+        ),
+        "action_coherence_score": _int_value(
+            action_semantics.get("action_coherence_score")
+        ),
+        "variant_action_profile_match": (
+            action_semantics.get("variant_action_profile_match") is True
+        ),
+        "previous_turn_link_present": (
+            action_semantics.get("previous_turn_link_present") is True
+        ),
+        "action_choice_reason_label": _first_action_reason_label(
+            run_payload.get("timeline") or ()
+        ),
         "cyber_cricket_telemetry": telemetry,
         "viewer_readiness_score": telemetry.get("viewer_readiness_score"),
         "run_quality_label": telemetry.get("run_quality_label"),
@@ -602,8 +620,16 @@ def render_gallery_index_markdown(manifest: Mapping[str, Any]) -> str:
                 f"- Action semantics: {entry.get('has_action_semantics')}",
                 f"- AI PL action intents: {_list_label(entry.get('top_action_intents'))}",
                 f"- Scene progression tags: {_list_label(entry.get('top_scene_progression_tags'))}",
+                f"- Action choice reason / 行动选择原因: {entry.get('action_choice_reason_label')}",
+                f"- Action coherence / 行动连贯性: `{entry.get('action_coherence_score')}`",
                 f"- player_action_diversity_count: `{entry.get('player_action_diversity_count')}`",
                 f"- scene_progression_count: `{entry.get('scene_progression_count')}`",
+                f"- action_repetition_count: `{entry.get('action_repetition_count')}`",
+                f"- action_diversity_score: `{entry.get('action_diversity_score')}`",
+                f"- action_coherence_score: `{entry.get('action_coherence_score')}`",
+                f"- action coherence score: `{entry.get('action_coherence_score')}`",
+                f"- variant_action_profile_match: `{entry.get('variant_action_profile_match')}`",
+                f"- previous_turn_link_present: `{entry.get('previous_turn_link_present')}`",
                 f"- viewer_readiness_score: `{entry.get('viewer_readiness_score')}`",
                 f"- run_quality_label: `{entry.get('run_quality_label')}`",
                 f"- run_quality_label_zh: `{entry.get('run_quality_label_zh')}`",
@@ -641,8 +667,16 @@ def _variant_card(entry: Mapping[str, Any]) -> str:
                 "Scene progression tags",
                 _list_label(entry.get("top_scene_progression_tags")),
             ),
+            _row("Action choice reason / 行动选择原因", entry.get("action_choice_reason_label")),
+            _row("Action coherence / 行动连贯性", entry.get("action_coherence_score")),
             _row("player_action_diversity_count", entry.get("player_action_diversity_count")),
             _row("scene_progression_count", entry.get("scene_progression_count")),
+            _row("action_repetition_count", entry.get("action_repetition_count")),
+            _row("action_diversity_score", entry.get("action_diversity_score")),
+            _row("action_coherence_score", entry.get("action_coherence_score")),
+            _row("action coherence score", entry.get("action_coherence_score")),
+            _row("variant_action_profile_match", _bool_label(entry.get("variant_action_profile_match"))),
+            _row("previous_turn_link_present", _bool_label(entry.get("previous_turn_link_present"))),
             _row("viewer_readiness_score", entry.get("viewer_readiness_score")),
             _row("run_quality_label", entry.get("run_quality_label")),
             _row("run_quality_label_zh", entry.get("run_quality_label_zh")),
@@ -708,6 +742,27 @@ def _list_label(value: Any) -> str:
 
 def _bool_label(value: Any) -> str:
     return "true" if value is True else "false"
+
+
+def _first_action_reason_label(timeline: Any) -> str:
+    if not isinstance(timeline, list | tuple):
+        return ""
+    for event in timeline:
+        if not isinstance(event, Mapping):
+            continue
+        reason = str(
+            event.get("action_choice_reason")
+            or event.get("keeper_response_reason")
+            or ""
+        )
+        reason_zh = str(
+            event.get("action_choice_reason_zh")
+            or event.get("keeper_response_reason_zh")
+            or ""
+        )
+        if reason or reason_zh:
+            return f"{reason} / {reason_zh}".strip(" /")
+    return "public-safe deterministic fallback / 公开安全的确定性回退"
 
 
 def _relative_label(root: Path, path: Path) -> str:

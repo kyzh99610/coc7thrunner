@@ -327,8 +327,16 @@ def render_replay_viewer_html(
         _row("AI PL action intents", _distribution_label(action_semantics.get("action_intent_distribution"))),
         _row("AI KP response types", _distribution_label(action_semantics.get("keeper_response_distribution"))),
         _row("Scene progression tags", _distribution_label(action_semantics.get("scene_progression_distribution"))),
+        _row("Action choice reason / 行动选择原因", _first_timeline_reason(timeline)),
+        _row("Action coherence / 行动连贯性", action_semantics.get("action_coherence_score")),
         _row("player_action_diversity_count", action_semantics.get("player_action_diversity_count")),
         _row("scene_progression_count", action_semantics.get("scene_progression_count")),
+        _row("action_repetition_count", action_semantics.get("action_repetition_count")),
+        _row("action_diversity_score", action_semantics.get("action_diversity_score")),
+        _row("action_coherence_score", action_semantics.get("action_coherence_score")),
+        _row("action coherence score", action_semantics.get("action_coherence_score")),
+        _row("variant_action_profile_match", str(bool(action_semantics.get("variant_action_profile_match"))).lower()),
+        _row("previous_turn_link_present", str(bool(action_semantics.get("previous_turn_link_present"))).lower()),
         "</dl>",
         "</section>",
         '<section class="panel">',
@@ -346,6 +354,11 @@ def render_replay_viewer_html(
         _row("player turn count", telemetry.get("player_turn_count")),
         _row("player_action_diversity_count", telemetry.get("player_action_diversity_count")),
         _row("scene_progression_count", telemetry.get("scene_progression_count")),
+        _row("action_repetition_count", telemetry.get("action_repetition_count")),
+        _row("action_diversity_score", telemetry.get("action_diversity_score")),
+        _row("action_coherence_score", telemetry.get("action_coherence_score")),
+        _row("variant_action_profile_match", str(bool(telemetry.get("variant_action_profile_match"))).lower()),
+        _row("previous_turn_link_present", str(bool(telemetry.get("previous_turn_link_present"))).lower()),
         _row("has_action_semantics", telemetry.get("has_action_semantics")),
         _row("provider call count", telemetry.get("provider_call_count")),
         _row("规则提示 / rule cue count", telemetry.get("rule_cue_count")),
@@ -405,6 +418,7 @@ def render_replay_viewer_markdown(
         (
             f"- Round {event.get('round_index')} · {event.get('actor_id')} · "
             f"{event.get('event_kind')} · {_timeline_semantic_label(event)} · "
+            f"{_timeline_reason_label(event)} · "
             f"{event.get('scene_progression_tag')} ({event.get('scene_progression_tag_zh')}) · "
             f"{event.get('public_action_summary') or event.get('public_response_summary')} · "
             f"{event.get('summary_fingerprint')}"
@@ -474,8 +488,16 @@ def render_replay_viewer_markdown(
             f"- AI PL action intents: `{_distribution_label(action_semantics.get('action_intent_distribution'))}`",
             f"- AI KP response types: `{_distribution_label(action_semantics.get('keeper_response_distribution'))}`",
             f"- Scene progression tags: `{_distribution_label(action_semantics.get('scene_progression_distribution'))}`",
+            f"- Action choice reason / 行动选择原因: {_first_timeline_reason(run_payload.get('timeline') or ())}",
+            f"- Action coherence / 行动连贯性: `{action_semantics.get('action_coherence_score', 0)}`",
             f"- player_action_diversity_count: `{action_semantics.get('player_action_diversity_count', 0)}`",
             f"- scene_progression_count: `{action_semantics.get('scene_progression_count', 0)}`",
+            f"- action_repetition_count: `{action_semantics.get('action_repetition_count', 0)}`",
+            f"- action_diversity_score: `{action_semantics.get('action_diversity_score', 0)}`",
+            f"- action_coherence_score: `{action_semantics.get('action_coherence_score', 0)}`",
+            f"- action coherence score: `{action_semantics.get('action_coherence_score', 0)}`",
+            f"- variant_action_profile_match: `{str(bool(action_semantics.get('variant_action_profile_match'))).lower()}`",
+            f"- previous_turn_link_present: `{str(bool(action_semantics.get('previous_turn_link_present'))).lower()}`",
             "",
             "## 塞博斗蛐蛐可看性指标 / Cyber-cricket telemetry",
             f"- viewer_readiness_score: `{telemetry.get('viewer_readiness_score', 0)}`",
@@ -490,6 +512,11 @@ def render_replay_viewer_markdown(
             f"- player turn count: `{telemetry.get('player_turn_count', 0)}`",
             f"- player_action_diversity_count: `{telemetry.get('player_action_diversity_count', 0)}`",
             f"- scene_progression_count: `{telemetry.get('scene_progression_count', 0)}`",
+            f"- action_repetition_count: `{telemetry.get('action_repetition_count', 0)}`",
+            f"- action_diversity_score: `{telemetry.get('action_diversity_score', 0)}`",
+            f"- action_coherence_score: `{telemetry.get('action_coherence_score', 0)}`",
+            f"- variant_action_profile_match: `{str(bool(telemetry.get('variant_action_profile_match'))).lower()}`",
+            f"- previous_turn_link_present: `{str(bool(telemetry.get('previous_turn_link_present'))).lower()}`",
             f"- has_action_semantics: `{str(bool(telemetry.get('has_action_semantics'))).lower()}`",
             f"- provider call count: `{telemetry.get('provider_call_count', 0)}`",
             f"- 规则提示 / rule cue count: `{telemetry.get('rule_cue_count', 0)}`",
@@ -598,6 +625,7 @@ def _actor_card(actor: Mapping[str, Any]) -> str:
 def _timeline_row(event: Mapping[str, Any]) -> str:
     cue_types = ", ".join(str(item) for item in event.get("rule_cue_types", ()))
     semantic_label = _timeline_semantic_label(event)
+    reason_label = _timeline_reason_label(event)
     return "\n".join(
         (
             "<li>",
@@ -606,6 +634,7 @@ def _timeline_row(event: Mapping[str, Any]) -> str:
             f"<span>{_e(event.get('event_kind'))}</span>",
             f"<span>{_e(semantic_label)}</span>",
             f"<em>{_e(event.get('scene_progression_tag'))} / {_e(event.get('scene_progression_tag_zh'))}</em>",
+            f"<p><strong>Action choice reason / 行动选择原因:</strong> {_e(reason_label)}</p>",
             f"<p>{_e(event.get('public_action_summary') or event.get('public_response_summary'))}</p>",
             f"<code>{_e(event.get('summary_fingerprint'))}</code>",
             f"<em>{_e(cue_types)}</em>",
@@ -623,6 +652,29 @@ def _timeline_semantic_label(event: Mapping[str, Any]) -> str:
             f"({event.get('keeper_response_type_zh')})"
         )
     return "unclassified"
+
+
+def _timeline_reason_label(event: Mapping[str, Any]) -> str:
+    if event.get("action_choice_reason") or event.get("action_choice_reason_zh"):
+        return (
+            f"{event.get('action_choice_reason', '')} / "
+            f"{event.get('action_choice_reason_zh', '')}"
+        )
+    if event.get("keeper_response_reason") or event.get("keeper_response_reason_zh"):
+        return (
+            f"{event.get('keeper_response_reason', '')} / "
+            f"{event.get('keeper_response_reason_zh', '')}"
+        )
+    return "public-safe deterministic fallback / 公开安全的确定性回退"
+
+
+def _first_timeline_reason(timeline: Sequence[Any]) -> str:
+    for event in timeline:
+        if isinstance(event, Mapping):
+            reason = _timeline_reason_label(event)
+            if reason:
+                return reason
+    return "public-safe deterministic fallback / 公开安全的确定性回退"
 
 
 def _distribution_label(value: Any) -> str:

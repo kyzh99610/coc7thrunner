@@ -141,6 +141,8 @@ def test_player_turns_record_action_semantics_in_timeline() -> None:
         "test_hypothesis",
     }
     assert player_event.metadata["action_intent_zh"]
+    assert player_event.metadata["action_choice_reason"]
+    assert player_event.metadata["action_choice_reason_zh"]
     assert player_event.metadata["public_action_summary"]
     assert player_event.metadata["scene_progression_tag"] in {
         "object_examined",
@@ -148,6 +150,8 @@ def test_player_turns_record_action_semantics_in_timeline() -> None:
         "clue_progressed",
     }
     assert player_event.metadata["scene_progression_tag_zh"]
+    assert player_event.metadata["variant_action_profile_match"] == "true"
+    assert player_event.metadata["previous_turn_link_present"] == "true"
     assert player_event.metadata["action_semantics_not_authoritative"] == "true"
     assert player_event.not_authoritative is True
     assert player_event.canonical_state_mutated is False
@@ -165,9 +169,13 @@ def test_keeper_turns_record_response_semantics_in_timeline() -> None:
         "call_for_rule_cue",
     }
     assert keeper_event.metadata["keeper_response_type_zh"]
+    assert keeper_event.metadata["keeper_response_reason"]
+    assert keeper_event.metadata["keeper_response_reason_zh"]
     assert keeper_event.metadata["public_response_summary"]
     assert keeper_event.metadata["scene_progression_tag"]
     assert keeper_event.metadata["scene_progression_tag_zh"]
+    assert keeper_event.metadata["variant_action_profile_match"] == "true"
+    assert keeper_event.metadata["previous_turn_link_present"] == "false"
     assert keeper_event.metadata["action_semantics_not_authoritative"] == "true"
     assert keeper_event.not_authoritative is True
     assert keeper_event.canonical_state_mutated is False
@@ -185,6 +193,11 @@ def test_loop_payload_includes_action_semantics_summary() -> None:
     assert summary["scene_progression_distribution"]
     assert payload["player_action_diversity_count"] >= 2
     assert payload["scene_progression_count"] >= 2
+    assert payload["action_repetition_count"] == 0
+    assert payload["action_diversity_score"] >= 50
+    assert payload["action_coherence_score"] >= 50
+    assert payload["variant_action_profile_match"] is True
+    assert payload["previous_turn_link_present"] is True
     assert summary["not_authoritative"] is True
     assert summary["canonical_state_mutated"] is False
     assert summary["db_written"] is False
@@ -206,6 +219,19 @@ def test_variant_action_semantics_profiles_are_distinct() -> None:
     assert len(distributions) == 3
 
 
+def test_player_action_intents_do_not_repeat_adjacent_for_same_actor() -> None:
+    result, _ = _result(max_rounds=3, metadata={"variant": "locked-museum"})
+    seen_by_actor: dict[str, list[str]] = {}
+    for event in result.final_state.timeline_events:
+        intent = event.metadata.get("action_intent")
+        if intent:
+            seen_by_actor.setdefault(event.actor_id, []).append(intent)
+
+    assert seen_by_actor
+    for intents in seen_by_actor.values():
+        assert all(left != right for left, right in zip(intents, intents[1:]))
+
+
 def test_action_semantics_appear_in_observer_report_and_run_history() -> None:
     result, _ = _result(max_rounds=2, metadata={"variant": "midnight-train"})
 
@@ -213,6 +239,9 @@ def test_action_semantics_appear_in_observer_report_and_run_history() -> None:
     assert result.run_history_snapshot.metadata["has_action_semantics"] == "true"
     assert int(result.observer_report.metadata["player_action_diversity_count"]) >= 2
     assert int(result.run_history_snapshot.metadata["scene_progression_count"]) >= 2
+    assert result.observer_report.metadata["action_repetition_count"] == "0"
+    assert int(result.run_history_snapshot.metadata["action_diversity_score"]) >= 50
+    assert int(result.observer_report.metadata["action_coherence_score"]) >= 50
 
 
 def test_rejects_zero_pl() -> None:
