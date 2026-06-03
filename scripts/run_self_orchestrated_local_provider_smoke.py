@@ -41,7 +41,7 @@ ProcessStarter = Callable[[Sequence[str]], "LocalProcess"]
 ManualSmokeRunner = Callable[..., JsonObject]
 SleepFn = Callable[[float], None]
 
-PHASE = "47B"
+PHASE = "47C"
 OLLAMA_TAGS_URL = "http://127.0.0.1:11434/api/tags"
 OLLAMA_GENERATE_URL = "http://127.0.0.1:11434/api/generate"
 OPENAI_MODEL_URLS = (
@@ -769,6 +769,18 @@ def _base_payload(
         "readiness_status": readiness_status,
         "stop_reason": stop_reason,
         "smoke_status": smoke_status,
+        "contract_stage": str((manual_smoke_payload or {}).get("contract_stage") or ""),
+        "contract_error_code": str(
+            (manual_smoke_payload or {}).get("contract_error_code") or ""
+        ),
+        "missing_fields": list(
+            (manual_smoke_payload or {}).get("missing_fields") or []
+        ),
+        "wrong_type_fields": list(
+            (manual_smoke_payload or {}).get("wrong_type_fields") or []
+        ),
+        "repair_attempted": bool((manual_smoke_payload or {}).get("repair_attempted")),
+        "repair_success": bool((manual_smoke_payload or {}).get("repair_success")),
         "model_download_attempted": (
             bool(discovery.model_download_attempted) if discovery else False
         ),
@@ -859,6 +871,12 @@ def _render_markdown(payload: Mapping[str, Any]) -> str:
             f"- max_rounds: `{payload.get('max_rounds')}`",
             f"- retry_count: `{payload.get('retry_count')}`",
             f"- stop_reason: `{payload.get('stop_reason')}`",
+            f"- contract_stage: `{payload.get('contract_stage')}`",
+            f"- contract_error_code: `{payload.get('contract_error_code')}`",
+            f"- missing_fields: `{', '.join(str(item) for item in payload.get('missing_fields', ()))}`",
+            f"- wrong_type_fields: `{', '.join(str(item) for item in payload.get('wrong_type_fields', ()))}`",
+            f"- repair_attempted: `{str(bool(payload.get('repair_attempted'))).lower()}`",
+            f"- repair_success: `{str(bool(payload.get('repair_success'))).lower()}`",
             "",
             "## Safety boundary",
             "- localhost only",

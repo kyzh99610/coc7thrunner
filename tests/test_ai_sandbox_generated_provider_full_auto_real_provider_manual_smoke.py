@@ -421,6 +421,19 @@ def test_satisfied_fake_server_preflight_records_locale_fields(
     assert result.payload[field] == result.run_json[field]
 
 
+def test_satisfied_fake_server_preflight_records_contract_diagnostics_fields(
+    tmp_path: Path,
+) -> None:
+    result = _run_fake_server_manual_smoke(tmp_path)
+
+    assert result.payload["contract_stage"] == result.run_json["contract_stage"]
+    assert result.payload["contract_error_code"] == result.run_json["contract_error_code"]
+    assert result.payload["missing_fields"] == result.run_json["missing_fields"]
+    assert result.payload["wrong_type_fields"] == result.run_json["wrong_type_fields"]
+    assert result.payload["repair_attempted"] == result.run_json["repair_attempted"]
+    assert result.payload["repair_success"] == result.run_json["repair_success"]
+
+
 @pytest.mark.parametrize("preset", PRESETS)
 def test_missing_provider_response_field_fails_closed(
     tmp_path: Path,

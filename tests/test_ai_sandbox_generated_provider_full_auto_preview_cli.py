@@ -886,6 +886,66 @@ def test_invalid_json_maps_safe_stop(tmp_path: Path) -> None:
     assert result.run_json["generation_provider_call_count"] == 1
 
 
+def test_provider_preset_extracts_json_object_from_leading_prose(
+    tmp_path: Path,
+) -> None:
+    payload_text = (
+        "model note: "
+        + json.dumps(
+            {"status": "ok", "safe_payload": _fake_scenario_payload()},
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        + " trailing note"
+    )
+    with _fake_generated_provider_server(
+        raw_text_by_request={"scenario": payload_text},
+    ) as server:
+        result = _run_real_preview(
+            tmp_path,
+            base_url=server.url,
+            extra=("--provider-preset", "ollama-generate"),
+        )
+
+    assert result.code == 0
+    assert result.run_json["scenario_generated"] is True
+    assert result.run_json["contract_error_code"] == ""
+    assert result.run_json["raw_provider_body_persisted"] is False
+
+
+def test_provider_preset_contract_error_surfaces_missing_fields(
+    tmp_path: Path,
+) -> None:
+    payload_text = json.dumps(
+        {
+            "status": "ok",
+            "safe_payload": {
+                "scenario_id": "scenario-missing-contract",
+                "title": "Missing contract",
+            },
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    with _fake_generated_provider_server(
+        raw_text_by_request={"scenario": payload_text},
+    ) as server:
+        result = _run_real_preview(
+            tmp_path,
+            base_url=server.url,
+            extra=("--provider-preset", "ollama-generate"),
+        )
+
+    assert result.run_json["stop_reason"] == AiSandboxFullAutoStopReason.SCENARIO_GENERATION_FAILED.value
+    assert result.run_json["scenario_generated"] is False
+    assert result.run_json["generation_provider_call_count"] == 1
+    assert result.run_json["contract_stage"] == "scenario"
+    assert result.run_json["contract_error_code"] == "json_schema_missing_required_field"
+    assert "premise" in result.run_json["missing_fields"]
+    assert result.run_json["raw_provider_body_persisted"] is False
+    assert "Missing contract" not in _artifact_text_without_allowed_boundary_fields(result)
+
+
 def test_unsafe_marker_maps_safety_stop(tmp_path: Path) -> None:
     with _fake_generated_provider_server(unsafe_json_by_request={"scenario": "raw_context"}) as server:
         result = _run_real_preview(tmp_path, base_url=server.url)
@@ -1142,6 +1202,7 @@ def _fake_generated_provider_server(
     http_status_by_request: Mapping[str, int] | None = None,
     invalid_json_by_request: set[str] | None = None,
     unsafe_json_by_request: Mapping[str, str] | None = None,
+    raw_text_by_request: Mapping[str, str] | None = None,
 ) -> Iterator[_ProviderServerState]:
     state = _ProviderServerState()
     actor_statuses = dict(status_by_actor or {})
@@ -1149,6 +1210,7 @@ def _fake_generated_provider_server(
     request_http_statuses = dict(http_status_by_request or {})
     invalid_requests = set(invalid_json_by_request or set())
     unsafe_requests = dict(unsafe_json_by_request or {})
+    raw_text_requests = dict(raw_text_by_request or {})
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
@@ -1189,8 +1251,13 @@ def _fake_generated_provider_server(
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            if request_type == "scenario":
+            if request_type in raw_text_requests:
                 body = _provider_response_bytes(
+                    provider_preset,
+                    raw_text_requests[request_type],
+                )
+            if request_type == "scenario":
+                body = body if request_type in raw_text_requests else _provider_response_bytes(
                     provider_preset,
                     {
                         "status": "ok",
@@ -1201,7 +1268,7 @@ def _fake_generated_provider_server(
                 players = int(
                     (contract_payload.get("request_context") or {}).get("players") or 2
                 )
-                body = _provider_response_bytes(
+                body = body if request_type in raw_text_requests else _provider_response_bytes(
                     provider_preset,
                     {
                         "status": "ok",
@@ -1241,9 +1308,18 @@ def _fake_scenario_payload(unsafe_marker: str | None = None) -> dict[str, Any]:
     return {
         "scenario_id": "scenario-generated-fake-http-full-auto",
         "title": "Generated Fake HTTP Scenario",
+        "premise": unsafe_marker
+        or "A fake HTTP hotel keeps its lighthouse room locked.",
         "public_premise": unsafe_marker
         or "A fake HTTP hotel keeps its lighthouse room locked.",
+        "keeper_brief": "Keep the fake-server scene compact, public-safe, and clue-forward.",
+        "public_hook": "The generated party arrives under a green storm lantern.",
         "opening_scene": "The generated party arrives under a green storm lantern.",
+        "locations": ["Fake HTTP Hotel Lobby", "Service Stair", "Lantern Roof"],
+        "npcs": ["Fake HTTP Night Clerk", "Bell Operator", "Missing Guest"],
+        "clues": ["Green brass key", "Fake ledger", "Lantern water stain"],
+        "threat_or_pressure": "adapter-shaped investigation pressure",
+        "safety_boundary": "artifact-only, not authoritative",
         "location_name": "Fake HTTP Hotel Lobby",
         "npc_name": "Fake HTTP Night Clerk",
         "public_clue": "Green brass key",
@@ -1279,9 +1355,13 @@ def _json_bytes(payload: Mapping[str, Any]) -> bytes:
 
 def _provider_response_bytes(
     provider_preset: str | None,
-    safe_payload: Mapping[str, Any],
+    safe_payload: Mapping[str, Any] | str,
 ) -> bytes:
-    content = json.dumps(safe_payload, ensure_ascii=False, sort_keys=True)
+    content = (
+        safe_payload
+        if isinstance(safe_payload, str)
+        else json.dumps(safe_payload, ensure_ascii=False, sort_keys=True)
+    )
     if provider_preset == "openai-compatible-chat":
         return _json_bytes({"choices": [{"message": {"content": content}}]})
     if provider_preset == "ollama-generate":

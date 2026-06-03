@@ -543,6 +543,35 @@ def test_report_records_artifacts_for_satisfied_stub_path(tmp_path: Path) -> Non
     assert (tmp_path / "phase47a" / "self-orchestrated-local-provider-smoke.json").exists()
 
 
+def test_report_surfaces_manual_smoke_contract_diagnostics(tmp_path: Path) -> None:
+    def manual_runner(**kwargs: Any) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "skipped": False,
+            "stop_reason": "scenario_generation_failed",
+            "contract_stage": "scenario",
+            "contract_error_code": "json_schema_missing_required_field",
+            "missing_fields": ["premise"],
+            "wrong_type_fields": [],
+            "repair_attempted": True,
+            "repair_success": False,
+            "raw_provider_body_persisted": False,
+            "retry_used": False,
+        }
+
+    payload = _run_with_http_map(
+        tmp_path,
+        {OLLAMA_TAGS_URL: HttpProbeResult(ok=True, status_code=200, payload={"models": [{"name": "tiny"}]})},
+        manual_smoke_runner=manual_runner,
+    )
+
+    assert payload["smoke_status"] == "failed_safe"
+    assert payload["contract_stage"] == "scenario"
+    assert payload["contract_error_code"] == "json_schema_missing_required_field"
+    assert payload["missing_fields"] == ["premise"]
+    assert payload["repair_attempted"] is True
+
+
 @pytest.mark.parametrize(
     "field",
     (

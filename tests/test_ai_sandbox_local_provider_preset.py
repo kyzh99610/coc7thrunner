@@ -44,6 +44,10 @@ def test_openai_compatible_chat_builds_expected_request_shape() -> None:
     assert local_provider_request_shape("openai-compatible-chat") == (
         "openai-compatible-chat.messages"
     )
+    assert "Return JSON only." in request["messages"][1]["content"]
+    assert "No Markdown." in request["messages"][1]["content"]
+    assert "scenario_id" in request["messages"][1]["content"]
+    assert "premise" in request["messages"][1]["content"]
 
 
 def test_ollama_generate_builds_expected_request_shape() -> None:
@@ -168,6 +172,50 @@ def test_invalid_json_fails_closed() -> None:
 
     assert result.ok is False
     assert result.error_code == "invalid_json"
+
+
+def test_scenario_contract_missing_field_diagnostics_are_sanitized() -> None:
+    result = extract_local_provider_json(
+        preset="ollama-generate",
+        response_json={
+            "response": json.dumps(
+                {
+                    "status": "ok",
+                    "safe_payload": {
+                        "scenario_id": "scenario-missing",
+                        "title": "缺字段",
+                    },
+                },
+                ensure_ascii=False,
+            )
+        },
+        request_type="scenario",
+    )
+
+    assert result.ok is False
+    assert result.error_code == "json_schema_missing_required_field"
+    assert result.diagnostics is not None
+    assert result.diagnostics["contract_stage"] == "scenario"
+    assert "premise" in result.diagnostics["missing_fields"]
+    assert result.diagnostics["raw_provider_body_persisted"] is False
+    assert "缺字段" not in json.dumps(result.diagnostics, ensure_ascii=False)
+
+
+def test_party_contract_from_fenced_json_extracts_successfully() -> None:
+    content = """```json
+{"status":"ok","safe_payload":{"party_id":"party-local","keeper":{"actor_id":"keeper","display_name":"AI KP"},"players":[{"actor_id":"investigator-1","display_name":"AI PL 1","public_role":"记者","investigation_style":"证词","public_motivation":"查明真相"},{"actor_id":"investigator-2","display_name":"AI PL 2","public_role":"医生","investigation_style":"急救","public_motivation":"保护同伴"}]}}
+```"""
+    result = extract_local_provider_json(
+        preset="openai-compatible-chat",
+        response_json={"choices": [{"message": {"content": content}}]},
+        request_type="party",
+    )
+
+    assert result.ok is True
+    assert result.payload is not None
+    assert result.payload["safe_payload"]["players"] == 2
+    assert result.diagnostics is not None
+    assert result.diagnostics["contract_error_code"] == "ok"
 
 
 def test_unsafe_marker_fails_closed() -> None:

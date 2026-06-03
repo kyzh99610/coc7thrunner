@@ -232,6 +232,7 @@ class AiSandboxProviderGenerationProviderResult:
     status: str
     safe_payload: Mapping[str, Any]
     raw_provider_body: str | None = None
+    diagnostics: Mapping[str, Any] | None = None
 
     @classmethod
     def build(
@@ -240,11 +241,13 @@ class AiSandboxProviderGenerationProviderResult:
         status: str = "ok",
         safe_payload: Mapping[str, Any] | None = None,
         raw_provider_body: str | None = None,
+        diagnostics: Mapping[str, Any] | None = None,
     ) -> "AiSandboxProviderGenerationProviderResult":
         return cls(
             status=_text(status) or "ok",
             safe_payload=dict(safe_payload or {}),
             raw_provider_body=_text(raw_provider_body) or None,
+            diagnostics=dict(diagnostics or {}),
         )
 
 
@@ -283,7 +286,7 @@ class AiSandboxProviderGenerationValidationResult:
     is_valid: bool
     violations: tuple[AiSandboxProviderGenerationViolation, ...]
     warnings: tuple[AiSandboxProviderGenerationViolation, ...] = ()
-    sanitized_metadata: Mapping[str, str] | None = None
+    sanitized_metadata: Mapping[str, Any] | None = None
 
     def to_payload(self) -> JsonObject:
         return {
@@ -394,7 +397,12 @@ class AiSandboxProviderGenerationService:
         if scenario_status is not None:
             return _failure_result(
                 request=request,
-                validation=_invalid(scenario_status, "Scenario generation failed.", "scenario"),
+                validation=_invalid(
+                    scenario_status,
+                    "Scenario generation failed.",
+                    "scenario",
+                    diagnostics=scenario_output.diagnostics,
+                ),
                 stop_reason=_stop_reason_for_status(scenario_status, scenario=True),
                 provider_called_count=1,
             )
@@ -403,7 +411,12 @@ class AiSandboxProviderGenerationService:
         if scenario_artifact is None:
             return _failure_result(
                 request=request,
-                validation=_invalid("scenario_invalid_output", "Scenario output is malformed.", "scenario"),
+                validation=_invalid(
+                    "scenario_invalid_output",
+                    "Scenario output is malformed.",
+                    "scenario",
+                    diagnostics=scenario_output.diagnostics,
+                ),
                 stop_reason=AiSandboxFullAutoStopReason.SCENARIO_GENERATION_FAILED,
                 provider_called_count=1,
             )
@@ -442,7 +455,12 @@ class AiSandboxProviderGenerationService:
         if party_status is not None:
             return _failure_result(
                 request=request,
-                validation=_invalid(party_status, "Party generation failed.", "party"),
+                validation=_invalid(
+                    party_status,
+                    "Party generation failed.",
+                    "party",
+                    diagnostics=party_output.diagnostics,
+                ),
                 stop_reason=_stop_reason_for_status(party_status, scenario=False),
                 provider_called_count=2,
                 scenario_artifact=scenario_artifact,
@@ -452,7 +470,12 @@ class AiSandboxProviderGenerationService:
         if party_artifact is None:
             return _failure_result(
                 request=request,
-                validation=_invalid("party_invalid_output", "Party output is malformed.", "party"),
+                validation=_invalid(
+                    "party_invalid_output",
+                    "Party output is malformed.",
+                    "party",
+                    diagnostics=party_output.diagnostics,
+                ),
                 stop_reason=AiSandboxFullAutoStopReason.ACTOR_GENERATION_FAILED,
                 provider_called_count=2,
                 scenario_artifact=scenario_artifact,
@@ -1309,9 +1332,17 @@ def _provider_failure_status(
 
 def _stop_reason_for_status(status: str, *, scenario: bool) -> AiSandboxFullAutoStopReason:
     normalized = status.strip().casefold()
-    if normalized == "safety_stop":
+    if normalized in {"safety_stop", "json_schema_unsafe_marker"}:
         return AiSandboxFullAutoStopReason.SAFETY_STOP
-    if normalized in {"invalid_output", "invalid_json", "collector_mismatch"}:
+    if normalized in {
+        "invalid_output",
+        "invalid_json",
+        "collector_mismatch",
+        "json_parse_failed",
+        "json_schema_missing_required_field",
+        "json_schema_wrong_type",
+        "unsupported_contract_stage",
+    }:
         return (
             AiSandboxFullAutoStopReason.SCENARIO_GENERATION_FAILED
             if scenario
@@ -1419,10 +1450,17 @@ def _invalid(
     code: str,
     message: str,
     field: str,
+    *,
+    diagnostics: Mapping[str, Any] | None = None,
 ) -> AiSandboxProviderGenerationValidationResult:
     return AiSandboxProviderGenerationValidationResult(
         is_valid=False,
         violations=(_violation(code, message, field),),
+        sanitized_metadata=_diagnostics_metadata(
+            diagnostics,
+            contract_stage=field,
+            fallback_error_code=code,
+        ),
     )
 
 
@@ -1434,6 +1472,59 @@ def _contains_forbidden_marker(payload: Any) -> bool:
     text = json.dumps(payload, ensure_ascii=False, sort_keys=True) if not isinstance(payload, str) else payload
     lowered = _strip_allowed_boundary_text(text).casefold()
     return any(marker.casefold() in lowered for marker in FORBIDDEN_MARKERS)
+
+
+def _diagnostics_metadata(
+    diagnostics: Mapping[str, Any] | None,
+    *,
+    contract_stage: str,
+    fallback_error_code: str,
+) -> Mapping[str, Any]:
+    if not diagnostics:
+        return {
+            "contract_stage": contract_stage,
+            "contract_error_code": fallback_error_code,
+            "raw_provider_body_persisted": False,
+        }
+    safe: JsonObject = {}
+    for key in (
+        "contract_stage",
+        "contract_error_code",
+        "missing_fields",
+        "wrong_type_fields",
+        "repair_attempted",
+        "repair_success",
+        "sanitized_output_shape",
+        "raw_provider_body_persisted",
+    ):
+        if key not in diagnostics:
+            continue
+        value = diagnostics[key]
+        if _contains_forbidden_marker(value):
+            continue
+        safe[key] = _safe_diagnostic_value(value)
+    safe.setdefault("contract_stage", contract_stage)
+    safe.setdefault("contract_error_code", fallback_error_code)
+    safe["raw_provider_body_persisted"] = False
+    return safe
+
+
+def _safe_diagnostic_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            _text(key): _safe_diagnostic_value(item)
+            for key, item in list(value.items())[:16]
+            if not _contains_forbidden_marker(f"{key} {item}")
+        }
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return [
+            _text(item)
+            for item in list(value)[:16]
+            if not _contains_forbidden_marker(item)
+        ]
+    if isinstance(value, bool):
+        return value
+    return _text(value)
 
 
 def _strip_allowed_boundary_text(text: str) -> str:

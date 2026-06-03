@@ -183,6 +183,24 @@ def test_scenario_invalid_output_fails_closed() -> None:
     assert result.stop_reason == AiSandboxFullAutoStopReason.SCENARIO_GENERATION_FAILED
 
 
+def test_scenario_contract_diagnostics_are_preserved_without_raw_body() -> None:
+    result = _generate(
+        port=ScriptedGenerationPort(
+            scenario_status="json_schema_missing_required_field",
+            scenario_payload={},
+            scenario_raw_body="raw model body that must not persist",
+        )
+    )
+
+    metadata = result.validation.to_payload()["sanitized_metadata"]
+    assert result.validation.is_valid is False
+    assert result.stop_reason == AiSandboxFullAutoStopReason.SCENARIO_GENERATION_FAILED
+    assert metadata["contract_stage"] == "scenario"
+    assert metadata["contract_error_code"] == "json_schema_missing_required_field"
+    assert metadata["raw_provider_body_persisted"] is False
+    assert "raw model body" not in _payload_text(result.to_payload())
+
+
 def test_scenario_unsafe_marker_fails_closed() -> None:
     result = _generate(
         port=ScriptedGenerationPort(scenario_payload={"public_premise": "raw_context"})

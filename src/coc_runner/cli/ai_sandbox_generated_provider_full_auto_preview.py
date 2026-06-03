@@ -329,25 +329,30 @@ class RealProviderShapedGeneratedHttpPort(AiSandboxProviderGenerationPort):
             extracted = extract_local_provider_json(
                 preset=self._provider_preset,
                 response_json=response.json_body,
+                request_type=request_type,
             )
             if not extracted.ok or extracted.payload is None:
                 return _safe_generation_failure(
-                    _safe_provider_status(extracted.error_code or "invalid_output")
+                    _safe_provider_status(extracted.error_code or "invalid_output"),
+                    diagnostics=extracted.diagnostics,
                 )
             response_payload = extracted.payload
+            diagnostics = extracted.diagnostics
         else:
             response_payload = response.json_body
+            diagnostics = None
 
         status = _safe_provider_status(response_payload.get("status") or "ok")
         if status != "ok":
-            return _safe_generation_failure(status)
+            return _safe_generation_failure(status, diagnostics=diagnostics)
         safe_payload = response_payload.get("safe_payload")
         if not isinstance(safe_payload, Mapping):
-            return _safe_generation_failure("invalid_output")
+            return _safe_generation_failure("invalid_output", diagnostics=diagnostics)
         return AiSandboxProviderGenerationProviderResult.build(
             status="ok",
             safe_payload=safe_payload,
             raw_provider_body=None,
+            diagnostics=diagnostics,
         )
 
 
@@ -631,6 +636,12 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
             "generation_id": payload["generation_id"],
             "run_id": payload["run_id"],
             "stop_reason": payload["stop_reason"],
+            "contract_stage": payload.get("contract_stage", ""),
+            "contract_error_code": payload.get("contract_error_code", ""),
+            "missing_fields": payload.get("missing_fields", []),
+            "wrong_type_fields": payload.get("wrong_type_fields", []),
+            "repair_attempted": payload.get("repair_attempted", False),
+            "repair_success": payload.get("repair_success", False),
             "generation_provider_call_count": payload["generation_provider_call_count"],
             "run_provider_call_count": payload["run_provider_call_count"],
             "total_provider_call_count": payload["total_provider_call_count"],
@@ -694,6 +705,7 @@ def build_integrated_artifacts(
         )
     )
     run_fingerprint = loop_result.run_fingerprint if loop_result is not None else ""
+    contract_diagnostics = _contract_diagnostics_payload(generation_result)
     payload: JsonObject = {
         "generation_id": generation_result.request_id,
         **display_locale_payload(str(args.display_locale)),
@@ -802,6 +814,19 @@ def build_integrated_artifacts(
         "real_provider_touched": False,
         "raw_provider_body_persisted": False,
         "generation_valid": generation_result.validation.is_valid,
+        "contract_diagnostics": contract_diagnostics,
+        "contract_error_code": contract_diagnostics.get("contract_error_code", ""),
+        "contract_stage": contract_diagnostics.get("contract_stage", ""),
+        "missing_fields": contract_diagnostics.get("missing_fields", []),
+        "wrong_type_fields": contract_diagnostics.get("wrong_type_fields", []),
+        "repair_attempted": contract_diagnostics.get("repair_attempted", False),
+        "repair_success": contract_diagnostics.get("repair_success", False),
+        "scenario_contract_error": (
+            contract_diagnostics if contract_diagnostics.get("contract_stage") == "scenario" else {}
+        ),
+        "party_contract_error": (
+            contract_diagnostics if contract_diagnostics.get("contract_stage") == "party" else {}
+        ),
         "loop_ran": loop_result is not None,
         "timeline": timeline_rows,
         "observer_summary": _observer_summary(loop_result, stop_reason),
@@ -939,6 +964,15 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- provider_model: `{payload.get('provider_model', '')}`",
             f"- provider_model_source: `{payload.get('provider_model_source', '')}`",
             f"- provider_model_not_required: `{str(bool(payload.get('provider_model_not_required'))).lower()}`",
+            "",
+            "## Provider JSON contract diagnostics",
+            f"- contract_stage: `{payload.get('contract_stage', '')}`",
+            f"- contract_error_code: `{payload.get('contract_error_code', '')}`",
+            f"- missing_fields: `{', '.join(str(item) for item in payload.get('missing_fields', ()))}`",
+            f"- wrong_type_fields: `{', '.join(str(item) for item in payload.get('wrong_type_fields', ()))}`",
+            f"- repair_attempted: `{str(bool(payload.get('repair_attempted'))).lower()}`",
+            f"- repair_success: `{str(bool(payload.get('repair_success'))).lower()}`",
+            "- raw_provider_body_persisted=false",
             "",
             "## Variant behavior summary",
             f"- behavior label: {variant_behavior.get('behavior_label', '')}",
@@ -1311,11 +1345,16 @@ def _provider_mode(args: argparse.Namespace) -> str:
     return "mock_provider"
 
 
-def _safe_generation_failure(status: str) -> AiSandboxProviderGenerationProviderResult:
+def _safe_generation_failure(
+    status: str,
+    *,
+    diagnostics: Mapping[str, Any] | None = None,
+) -> AiSandboxProviderGenerationProviderResult:
     return AiSandboxProviderGenerationProviderResult.build(
         status=_safe_provider_status(status),
         safe_payload={},
         raw_provider_body=None,
+        diagnostics=diagnostics,
     )
 
 
@@ -1423,6 +1462,11 @@ def _safe_provider_status(value: Any) -> str:
         "safety_stop",
         "missing_response_field",
         "unsupported_preset",
+        "json_parse_failed",
+        "json_schema_missing_required_field",
+        "json_schema_wrong_type",
+        "json_schema_unsafe_marker",
+        "unsupported_contract_stage",
         "secret_boundary_violation",
         "visibility_violation",
         "repeated_action_loop",
@@ -1740,6 +1784,37 @@ def _observer_summary(
     }
 
 
+def _contract_diagnostics_payload(
+    generation_result: AiSandboxProviderGenerationResult,
+) -> JsonObject:
+    metadata = dict(generation_result.validation.sanitized_metadata or {})
+    if not metadata:
+        return {
+            "contract_stage": "",
+            "contract_error_code": "",
+            "missing_fields": [],
+            "wrong_type_fields": [],
+            "repair_attempted": False,
+            "repair_success": False,
+            "sanitized_output_shape": {},
+            "raw_provider_body_persisted": False,
+        }
+    return {
+        "contract_stage": str(metadata.get("contract_stage") or ""),
+        "contract_error_code": str(metadata.get("contract_error_code") or ""),
+        "missing_fields": list(_list_metadata(metadata.get("missing_fields"))),
+        "wrong_type_fields": list(_list_metadata(metadata.get("wrong_type_fields"))),
+        "repair_attempted": _bool_metadata(metadata.get("repair_attempted")),
+        "repair_success": _bool_metadata(metadata.get("repair_success")),
+        "sanitized_output_shape": (
+            dict(metadata.get("sanitized_output_shape") or {})
+            if isinstance(metadata.get("sanitized_output_shape"), Mapping)
+            else {}
+        ),
+        "raw_provider_body_persisted": False,
+    }
+
+
 def _rule_cue_summary(
     loop_result: AiSandboxProviderFullAutoLoopResult | None,
 ) -> JsonObject:
@@ -1812,6 +1887,16 @@ def _csv_metadata(value: Any) -> tuple[str, ...]:
     else:
         parts = [str(value)]
     return tuple(dict.fromkeys(part.strip() for part in parts if part and part.strip()))
+
+
+def _list_metadata(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (value,) if value else ()
+    if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
+        return tuple(str(item) for item in value if str(item).strip())
+    return (str(value),)
 
 
 def _pipe_metadata(value: Any) -> tuple[str, ...]:

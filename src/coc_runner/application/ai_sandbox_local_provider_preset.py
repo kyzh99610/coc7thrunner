@@ -6,6 +6,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from coc_runner.application.ai_sandbox_provider_json_contract import (
+    extract_provider_json_contract,
+    provider_json_contract_for_request,
+)
+
 
 JsonObject = dict[str, Any]
 
@@ -55,6 +60,7 @@ class AiSandboxLocalProviderPresetJsonResult:
     ok: bool
     payload: Mapping[str, Any] | None = None
     error_code: str = ""
+    diagnostics: Mapping[str, Any] | None = None
 
 
 def validate_local_provider_preset(preset: str | None) -> str | None:
@@ -173,6 +179,7 @@ def extract_local_provider_json(
     *,
     preset: str,
     response_json: Mapping[str, Any],
+    request_type: str | None = None,
 ) -> AiSandboxLocalProviderPresetJsonResult:
     text_result = extract_local_provider_text(
         preset=preset,
@@ -182,6 +189,23 @@ def extract_local_provider_json(
         return AiSandboxLocalProviderPresetJsonResult(
             ok=False,
             error_code=text_result.error_code,
+        )
+    if str(request_type or "").strip().casefold() in {"scenario", "party"}:
+        contract_result = extract_provider_json_contract(
+            text=text_result.text,
+            contract_stage=str(request_type),
+        )
+        diagnostics = contract_result.diagnostics.to_payload()
+        if not contract_result.ok or contract_result.payload is None:
+            return AiSandboxLocalProviderPresetJsonResult(
+                ok=False,
+                error_code=diagnostics["contract_error_code"],
+                diagnostics=diagnostics,
+            )
+        return AiSandboxLocalProviderPresetJsonResult(
+            ok=True,
+            payload=dict(contract_result.payload),
+            diagnostics=diagnostics,
         )
     try:
         parsed = json.loads(text_result.text)
@@ -224,10 +248,7 @@ def _prompt_for_request(
 
 def _response_contract_for_request(request_type: str) -> Mapping[str, Any]:
     if request_type in {"scenario", "party"}:
-        return {
-            "status": "ok|provider_error|invalid_output|safety_stop",
-            "safe_payload": "object",
-        }
+        return provider_json_contract_for_request(request_type)
     return {
         "status": "ok|provider_error|invalid_output|safety_stop",
         "safe_summary": "public safe summary string",
