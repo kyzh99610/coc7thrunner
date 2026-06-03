@@ -148,6 +148,61 @@ def list_sandbox_run_records(
     ]
 
 
+def list_sandbox_run_record_payloads_read_only(
+    db_path: str | Path,
+    *,
+    limit: int = 20,
+) -> list[dict[str, object]]:
+    path = validate_dev_sandbox_db_path(db_path)
+    if limit < 1 or limit > 200:
+        raise ValueError("limit must be between 1 and 200")
+    if not path.exists():
+        return []
+    with sqlite3.connect(_read_only_uri(path), uri=True) as connection:
+        if not _table_exists(connection, "ai_sandbox_run_index"):
+            return []
+        rows = connection.execute(
+            """
+            SELECT
+                id,
+                run_fingerprint,
+                created_at_utc,
+                display_locale,
+                provider_preset,
+                provider_model,
+                provider_model_source,
+                real_provider_success,
+                real_provider_smoke_status,
+                stop_reason,
+                scenario_generated,
+                party_generated,
+                loop_ran,
+                max_rounds_reached,
+                provider_called,
+                generation_provider_call_count,
+                run_provider_call_count,
+                total_provider_call_count,
+                retry_count,
+                raw_provider_body_persisted,
+                db_written,
+                review_enqueued,
+                canonical_state_mutated,
+                table_loop_used,
+                behavior_memory_updated,
+                artifact_run_json_path,
+                artifact_preview_md_path,
+                artifact_report_html_path,
+                artifact_replay_viewer_path,
+                sanitized_summary_json
+            FROM ai_sandbox_run_index
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (int(limit),),
+        ).fetchall()
+    return [_row_payload(row) for row in rows]
+
+
 def validate_dev_sandbox_db_path(db_path: str | Path) -> Path:
     path = Path(db_path)
     normalized = str(path).replace("\\", "/").casefold()
@@ -197,6 +252,14 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
     )
 
 
+def _table_exists(connection: sqlite3.Connection, table_name: str) -> bool:
+    row = connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
 def _existing_row_id(
     connection: sqlite3.Connection,
     run_fingerprint: str,
@@ -240,3 +303,42 @@ def _record_values(record: SandboxRunRecord) -> Sequence[object]:
         record.artifact_replay_viewer_path,
         record.sanitized_summary_json,
     )
+
+
+def _read_only_uri(path: Path) -> str:
+    return f"{path.resolve().as_uri()}?mode=ro"
+
+
+def _row_payload(row: Sequence[object]) -> dict[str, object]:
+    return {
+        "id": int(row[0]),
+        "run_fingerprint": str(row[1]),
+        "created_at_utc": str(row[2]),
+        "display_locale": str(row[3]),
+        "provider_preset": str(row[4] or ""),
+        "provider_model": str(row[5] or ""),
+        "provider_model_source": str(row[6] or ""),
+        "real_provider_success": bool(row[7]),
+        "real_provider_smoke_status": str(row[8] or ""),
+        "stop_reason": str(row[9] or ""),
+        "scenario_generated": bool(row[10]),
+        "party_generated": bool(row[11]),
+        "loop_ran": bool(row[12]),
+        "max_rounds_reached": bool(row[13]),
+        "provider_called": bool(row[14]),
+        "generation_provider_call_count": int(row[15] or 0),
+        "run_provider_call_count": int(row[16] or 0),
+        "total_provider_call_count": int(row[17] or 0),
+        "retry_count": int(row[18] or 0),
+        "raw_provider_body_persisted": bool(row[19]),
+        "db_written": bool(row[20]),
+        "review_enqueued": bool(row[21]),
+        "canonical_state_mutated": bool(row[22]),
+        "table_loop_used": bool(row[23]),
+        "behavior_memory_updated": bool(row[24]),
+        "artifact_run_json_path": str(row[25] or ""),
+        "artifact_preview_md_path": str(row[26] or ""),
+        "artifact_report_html_path": str(row[27] or ""),
+        "artifact_replay_viewer_path": str(row[28] or ""),
+        "sanitized_summary_json": str(row[29] or ""),
+    }
