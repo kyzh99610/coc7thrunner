@@ -583,6 +583,7 @@ def test_report_surfaces_manual_smoke_turn_contract_diagnostics(tmp_path: Path) 
             "turn_contract_missing_fields": ["keeper_response_type"],
             "turn_contract_wrong_type_fields": [],
             "turn_contract_invalid_enum_fields": [],
+            "turn_contract_repair_actions": ["filled_actor_id_from_request"],
             "turn_contract_repair_attempted": True,
             "turn_contract_repair_success": False,
             "turn_contract_actor_id": "keeper",
@@ -598,10 +599,11 @@ def test_report_surfaces_manual_smoke_turn_contract_diagnostics(tmp_path: Path) 
     )
 
     assert payload["smoke_status"] == "failed_safe"
-    assert payload["phase"] == "47D"
+    assert payload["phase"] == "47E"
     assert payload["turn_contract_stage"] == "loop_turn"
     assert payload["turn_contract_error_code"] == "turn_json_missing_required_field"
     assert payload["turn_contract_missing_fields"] == ["keeper_response_type"]
+    assert payload["turn_contract_repair_actions"] == ["filled_actor_id_from_request"]
     assert payload["turn_contract_repair_attempted"] is True
     assert payload["turn_contract_actor_id"] == "keeper"
 

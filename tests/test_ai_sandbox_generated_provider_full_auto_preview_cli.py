@@ -1470,9 +1470,27 @@ def _contract_payload_from_request(payload: Mapping[str, Any]) -> Mapping[str, A
         prompt = str(payload.get("prompt") or "")
     if not prompt:
         return payload
-    parsed = json.loads(prompt)
+    try:
+        parsed = json.loads(prompt)
+    except json.JSONDecodeError:
+        return _compact_loop_turn_contract_payload(prompt)
     inner = parsed.get("request_payload")
     return inner if isinstance(inner, Mapping) else parsed
+
+
+def _compact_loop_turn_contract_payload(prompt: str) -> Mapping[str, Any]:
+    rows: dict[str, str] = {}
+    for line in prompt.splitlines():
+        if "=" in line:
+            key, value = line.split("=", 1)
+            rows[key.strip()] = value.strip()
+    return {
+        "request_type": rows.get("REQUEST_TYPE", "loop_turn"),
+        "actor_id": rows.get("REQUEST_ACTOR_ID", ""),
+        "role": rows.get("REQUEST_ACTOR_ROLE", ""),
+        "round_index": int(rows.get("REQUEST_ROUND_INDEX") or 1),
+        "metadata": {"variant": rows.get("REQUEST_VARIANT", "")},
+    }
 
 
 class _ProviderServerState:

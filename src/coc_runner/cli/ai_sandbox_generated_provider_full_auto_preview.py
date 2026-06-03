@@ -870,6 +870,10 @@ def build_integrated_artifacts(
             "turn_contract_repair_attempted",
             False,
         ),
+        "turn_contract_repair_actions": turn_contract_diagnostics.get(
+            "turn_contract_repair_actions",
+            [],
+        ),
         "turn_contract_repair_success": turn_contract_diagnostics.get(
             "turn_contract_repair_success",
             False,
@@ -1035,6 +1039,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- turn_contract_missing_fields: `{', '.join(str(item) for item in payload.get('turn_contract_missing_fields', ()))}`",
             f"- turn_contract_wrong_type_fields: `{', '.join(str(item) for item in payload.get('turn_contract_wrong_type_fields', ()))}`",
             f"- turn_contract_invalid_enum_fields: `{', '.join(str(item) for item in payload.get('turn_contract_invalid_enum_fields', ()))}`",
+            f"- turn_contract_repair_actions: `{', '.join(str(item) for item in payload.get('turn_contract_repair_actions', ()))}`",
             f"- turn_contract_repair_attempted: `{str(bool(payload.get('turn_contract_repair_attempted'))).lower()}`",
             f"- turn_contract_repair_success: `{str(bool(payload.get('turn_contract_repair_success'))).lower()}`",
             f"- turn_contract_actor_id: `{payload.get('turn_contract_actor_id', '')}`",
@@ -1577,6 +1582,7 @@ def _turn_contract_metadata(
         "turn_contract_missing_fields": "",
         "turn_contract_wrong_type_fields": "",
         "turn_contract_invalid_enum_fields": "",
+        "turn_contract_repair_actions": "",
         "turn_contract_repair_attempted": "false",
         "turn_contract_repair_success": "false",
         "turn_contract_actor_id": actor_input.actor_id,
@@ -1601,6 +1607,9 @@ def _turn_contract_metadata(
             ),
             "turn_contract_invalid_enum_fields": ",".join(
                 str(item) for item in _list_metadata(diagnostics.get("invalid_enum_fields"))
+            ),
+            "turn_contract_repair_actions": ",".join(
+                str(item) for item in _list_metadata(diagnostics.get("repair_actions"))
             ),
             "turn_contract_repair_attempted": str(
                 bool(diagnostics.get("repair_attempted"))
@@ -1978,6 +1987,7 @@ def _turn_contract_diagnostics_payload(
             "turn_contract_missing_fields": [],
             "turn_contract_wrong_type_fields": [],
             "turn_contract_invalid_enum_fields": [],
+            "turn_contract_repair_actions": [],
             "turn_contract_repair_attempted": False,
             "turn_contract_repair_success": False,
             "turn_contract_actor_id": "",
@@ -1996,6 +2006,9 @@ def _turn_contract_diagnostics_payload(
         ),
         "turn_contract_invalid_enum_fields": list(
             _csv_metadata(metadata.get("turn_contract_invalid_enum_fields"))
+        ),
+        "turn_contract_repair_actions": list(
+            _csv_metadata(metadata.get("turn_contract_repair_actions"))
         ),
         "turn_contract_repair_attempted": _bool_metadata(
             metadata.get("turn_contract_repair_attempted")

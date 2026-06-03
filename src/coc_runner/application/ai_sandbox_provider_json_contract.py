@@ -79,6 +79,44 @@ KEEPER_TURN_JSON_REQUIRED_FIELDS = (
     "not_authoritative",
 )
 
+KEEPER_TURN_PROMPT_RESPONSE_TYPES = (
+    "frame_scene",
+    "answer_question",
+    "reveal_clue",
+    "raise_pressure",
+    "close_round",
+)
+
+SCENE_PROGRESSION_PROMPT_TAGS = (
+    "clue_progressed",
+    "round_stabilized",
+    "object_examined",
+    "testimony_collected",
+    "danger_escalated",
+    "location_changed",
+)
+
+PLAYER_TURN_PROMPT_INTENTS_BY_VARIANT = {
+    "locked-museum": (
+        "inspect_object",
+        "research_archive",
+        "cross_check_clue",
+        "test_hypothesis",
+    ),
+    "fog-hotel": (
+        "ask_npc",
+        "inspect_scene",
+        "press_for_truth",
+        "cross_check_clue",
+    ),
+    "midnight-train": (
+        "move_to_location",
+        "ask_npc",
+        "avoid_danger",
+        "press_for_truth",
+    ),
+}
+
 PROVIDER_JSON_CONTRACT_FORBIDDEN_MARKERS = (
     "raw_context",
     "raw_provider_envelope",
@@ -102,6 +140,7 @@ class AiSandboxProviderJsonContractDiagnostics:
     missing_fields: tuple[str, ...] = ()
     wrong_type_fields: tuple[str, ...] = ()
     invalid_enum_fields: tuple[str, ...] = ()
+    repair_actions: tuple[str, ...] = ()
     repair_attempted: bool = False
     repair_success: bool = False
     actor_id: str = ""
@@ -116,6 +155,7 @@ class AiSandboxProviderJsonContractDiagnostics:
             "missing_fields": list(self.missing_fields),
             "wrong_type_fields": list(self.wrong_type_fields),
             "invalid_enum_fields": list(self.invalid_enum_fields),
+            "repair_actions": list(self.repair_actions),
             "repair_attempted": self.repair_attempted,
             "repair_success": self.repair_success,
             "actor_id": self.actor_id,
@@ -207,18 +247,22 @@ def provider_json_contract_for_request(
         }
     if request_type == "loop_turn":
         role = _expected_actor_role(request_payload)
+        actor_id = _expected_actor_id(request_payload)
+        variant = _expected_variant(request_payload)
         common = {
             "instruction": (
                 "Return JSON only. No Markdown. No code fence. No explanation. "
-                "Use exactly these keys."
+                "Use exactly this object shape. Use exactly these keys. Do not include comments. "
+                "Do not translate JSON keys. Only values may be Chinese. "
+                "Boolean must be true, not 'true'."
             ),
             "language": "zh-CN visible text, English keys.",
-            "max_length_guidance": "Keep each string short and public-safe.",
+            "max_length_guidance": "Keep strings short. Visible text is 1-2 short sentences.",
             "fallback_guidance": (
                 "If uncertain, fill safe short placeholder values rather than "
-                "omitting required keys."
+                "omitting required keys. Choose one of these exact enum strings."
             ),
-            "allowed_scene_progression_tag": list(SCENE_PROGRESSION_TAGS),
+            "allowed_scene_progression_tag": list(SCENE_PROGRESSION_PROMPT_TAGS),
             "required_boundary": {
                 "not_authoritative": True,
                 "raw_provider_body_persisted": False,
@@ -227,43 +271,47 @@ def provider_json_contract_for_request(
         if role == "keeper":
             return {
                 **common,
+                "minimal_mode": True,
                 "actor_role": "keeper",
                 "turn_kind": "keeper_response",
                 "required_safe_payload_keys": list(KEEPER_TURN_JSON_REQUIRED_FIELDS),
-                "allowed_keeper_response_type": list(KEEPER_RESPONSE_TYPES),
+                "allowed_keeper_response_type": list(KEEPER_TURN_PROMPT_RESPONSE_TYPES),
                 "example": {
-                    "actor_id": _expected_actor_id(request_payload) or "keeper",
+                    "actor_id": actor_id or "keeper",
                     "actor_role": "keeper",
                     "turn_kind": "keeper_response",
-                    "public_turn_summary": "KP 用公开安全的话语回应上一段行动。",
+                    "public_turn_summary": "short public summary",
                     "keeper_response_type": "frame_scene",
                     "keeper_response_type_zh": KEEPER_RESPONSE_TYPE_ZH["frame_scene"],
-                    "keeper_response_reason": "Frames the scene without applying authoritative state.",
-                    "keeper_response_reason_zh": "铺设场景，但不写入权威状态。",
-                    "scene_progression_tag": "opening_hook",
-                    "scene_progression_tag_zh": SCENE_PROGRESSION_TAG_ZH["opening_hook"],
-                    "keeper_visible_text": "雾气贴着门缝，KP 提醒大家只记录 artifact-only 线索。",
+                    "keeper_response_reason": "short public reason",
+                    "keeper_response_reason_zh": "简短公开原因",
+                    "scene_progression_tag": "round_stabilized",
+                    "scene_progression_tag_zh": SCENE_PROGRESSION_TAG_ZH["round_stabilized"],
+                    "keeper_visible_text": "1-2 short sentences visible to players",
                     "not_authoritative": True,
                 },
             }
+        player_intents = _player_prompt_intents(variant)
         return {
             **common,
+            "minimal_mode": True,
             "actor_role": "player",
             "turn_kind": "player_action",
             "required_safe_payload_keys": list(PLAYER_TURN_JSON_REQUIRED_FIELDS),
-            "allowed_action_intent": list(PLAYER_ACTION_INTENTS),
+            "allowed_action_intent": list(player_intents),
+            "variant_prompt_profile": variant,
             "example": {
-                "actor_id": _expected_actor_id(request_payload) or "investigator-1",
+                "actor_id": actor_id or "investigator-1",
                 "actor_role": "player",
                 "turn_kind": "player_action",
-                "public_turn_summary": "调查员提出一个公开安全的调查行动。",
-                "action_intent": "inspect_scene",
-                "action_intent_zh": PLAYER_ACTION_INTENT_ZH["inspect_scene"],
-                "action_choice_reason": "Checks the visible scene for safe public clues.",
-                "action_choice_reason_zh": "检查可见现场，寻找公开安全线索。",
-                "scene_progression_tag": "object_examined",
-                "scene_progression_tag_zh": SCENE_PROGRESSION_TAG_ZH["object_examined"],
-                "player_visible_text": "我先检查门口的水痕和登记簿，不做任何权威结论。",
+                "public_turn_summary": "short public summary",
+                "action_intent": player_intents[0],
+                "action_intent_zh": PLAYER_ACTION_INTENT_ZH[player_intents[0]],
+                "action_choice_reason": "short public reason",
+                "action_choice_reason_zh": "简短公开原因",
+                "scene_progression_tag": "clue_progressed",
+                "scene_progression_tag_zh": SCENE_PROGRESSION_TAG_ZH["clue_progressed"],
+                "player_visible_text": "1-2 short sentences visible to Keeper and table",
                 "not_authoritative": True,
             },
         }
@@ -536,14 +584,20 @@ def _validate_loop_turn_contract(
     if legacy_result is not None:
         return legacy_result
 
+    expected_role = expected_actor_role or _normalize_actor_role(payload.get("actor_role"))
+    payload, repair_actions = _repair_turn_safe_fields(
+        payload,
+        expected_actor_id=expected_actor_id,
+        expected_role=expected_role,
+    )
+    repair_attempted = repair_attempted or bool(repair_actions)
+    repair_success = repair_success or bool(repair_actions)
     role = _safe_text(payload.get("actor_role")).casefold()
-    expected_role = expected_actor_role or role
     required = (
         KEEPER_TURN_JSON_REQUIRED_FIELDS
         if expected_role == "keeper"
         else PLAYER_TURN_JSON_REQUIRED_FIELDS
     )
-    payload = _repair_turn_zh_labels(payload, expected_role)
     missing = tuple(field for field in required if field not in payload)
     wrong: list[str] = []
     for field in required:
@@ -573,6 +627,7 @@ def _validate_loop_turn_contract(
             missing_fields=missing,
             repair_attempted=repair_attempted,
             repair_success=repair_success,
+            repair_actions=repair_actions,
             actor_id=expected_actor_id,
             actor_role=expected_role,
             shape=_sanitized_shape(payload),
@@ -584,6 +639,7 @@ def _validate_loop_turn_contract(
             wrong_type_fields=tuple(dict.fromkeys(wrong)),
             repair_attempted=repair_attempted,
             repair_success=repair_success,
+            repair_actions=repair_actions,
             actor_id=expected_actor_id,
             actor_role=expected_role,
             shape=_sanitized_shape(payload),
@@ -595,17 +651,23 @@ def _validate_loop_turn_contract(
             invalid_enum_fields=invalid_enum,
             repair_attempted=repair_attempted,
             repair_success=repair_success,
+            repair_actions=repair_actions,
             actor_id=expected_actor_id,
             actor_role=expected_role,
             shape=_sanitized_shape(payload),
         )
 
-    normalized = _normalized_turn_payload(payload, expected_role)
+    normalized = _normalized_turn_payload(
+        payload,
+        expected_role,
+        repair_actions=repair_actions,
+    )
     return _ok(
         "loop_turn",
         normalized,
         repair_attempted=repair_attempted,
         repair_success=repair_success,
+        repair_actions=repair_actions,
         actor_id=expected_actor_id,
         actor_role=expected_role,
         shape=_sanitized_shape(normalized),
@@ -792,29 +854,50 @@ def _legacy_adapter_payload_result(
     return None
 
 
-def _repair_turn_zh_labels(
+def _repair_turn_safe_fields(
     payload: Mapping[str, Any],
+    *,
+    expected_actor_id: str,
     expected_role: str,
-) -> JsonObject:
+) -> tuple[JsonObject, tuple[str, ...]]:
     repaired = dict(payload)
+    actions: list[str] = []
+    if expected_actor_id and not _is_nonempty_text(repaired.get("actor_id")):
+        repaired["actor_id"] = expected_actor_id
+        actions.append("filled_actor_id_from_request")
+    if repaired.get("not_authoritative") == "true":
+        repaired["not_authoritative"] = True
+        actions.append("coerced_not_authoritative_boolean")
+    visible_field = "keeper_visible_text" if expected_role == "keeper" else "player_visible_text"
+    if not _is_nonempty_text(repaired.get("public_turn_summary")) and _is_nonempty_text(
+        repaired.get(visible_field)
+    ):
+        repaired["public_turn_summary"] = _safe_text(repaired[visible_field])
+        actions.append("filled_summary_from_visible_text")
+    if not _is_nonempty_text(repaired.get("scene_progression_tag")):
+        repaired["scene_progression_tag"] = "round_stabilized"
+        actions.append("filled_scene_progression_tag_default")
     scene = _safe_text(repaired.get("scene_progression_tag"))
     if scene in SCENE_PROGRESSION_TAG_ZH and not _is_nonempty_text(
         repaired.get("scene_progression_tag_zh")
     ):
         repaired["scene_progression_tag_zh"] = SCENE_PROGRESSION_TAG_ZH[scene]
+        actions.append("filled_zh_label_from_enum")
     if expected_role == "keeper":
         response = _safe_text(repaired.get("keeper_response_type"))
         if response in KEEPER_RESPONSE_TYPE_ZH and not _is_nonempty_text(
             repaired.get("keeper_response_type_zh")
         ):
             repaired["keeper_response_type_zh"] = KEEPER_RESPONSE_TYPE_ZH[response]
+            actions.append("filled_zh_label_from_enum")
     else:
         intent = _safe_text(repaired.get("action_intent"))
         if intent in PLAYER_ACTION_INTENT_ZH and not _is_nonempty_text(
             repaired.get("action_intent_zh")
         ):
             repaired["action_intent_zh"] = PLAYER_ACTION_INTENT_ZH[intent]
-    return repaired
+            actions.append("filled_zh_label_from_enum")
+    return repaired, tuple(dict.fromkeys(actions))
 
 
 def _turn_invalid_enum_fields(
@@ -842,6 +925,8 @@ def _turn_invalid_enum_fields(
 def _normalized_turn_payload(
     payload: Mapping[str, Any],
     expected_role: str,
+    *,
+    repair_actions: Sequence[str] = (),
 ) -> JsonObject:
     scene = validate_scene_progression_tag(_safe_text(payload.get("scene_progression_tag")))
     metadata: JsonObject = {
@@ -851,6 +936,7 @@ def _normalized_turn_payload(
         "turn_contract_actor_role": expected_role,
         "turn_contract_repair_attempted": "false",
         "turn_contract_repair_success": "false",
+        "turn_contract_repair_actions": ",".join(repair_actions),
         "raw_provider_body_persisted": "false",
         "actor_role": expected_role,
         "scene_progression_tag": scene,
@@ -1096,6 +1182,7 @@ def _ok(
     *,
     repair_attempted: bool,
     repair_success: bool,
+    repair_actions: Sequence[str] = (),
     actor_id: str | None = None,
     actor_role: str | None = None,
     shape: Mapping[str, Any],
@@ -1112,6 +1199,7 @@ def _ok(
         diagnostics=AiSandboxProviderJsonContractDiagnostics(
             contract_stage=stage,
             contract_error_code="ok",
+            repair_actions=tuple(repair_actions),
             repair_attempted=repair_attempted,
             repair_success=repair_success,
             actor_id=_safe_text(actor_id),
@@ -1128,6 +1216,7 @@ def _error(
     missing_fields: tuple[str, ...] = (),
     wrong_type_fields: tuple[str, ...] = (),
     invalid_enum_fields: tuple[str, ...] = (),
+    repair_actions: Sequence[str] = (),
     repair_attempted: bool = False,
     repair_success: bool = False,
     actor_id: str | None = None,
@@ -1143,6 +1232,7 @@ def _error(
             missing_fields=missing_fields,
             wrong_type_fields=wrong_type_fields,
             invalid_enum_fields=invalid_enum_fields,
+            repair_actions=tuple(repair_actions),
             repair_attempted=repair_attempted,
             repair_success=repair_success,
             actor_id=_safe_text(actor_id),
@@ -1167,6 +1257,24 @@ def _expected_actor_id(request_payload: Mapping[str, Any] | None) -> str:
     if not isinstance(request_payload, Mapping):
         return ""
     return _safe_text(request_payload.get("actor_id"))
+
+
+def _expected_variant(request_payload: Mapping[str, Any] | None) -> str:
+    if not isinstance(request_payload, Mapping):
+        return "fog-hotel"
+    metadata = request_payload.get("metadata")
+    value = request_payload.get("variant")
+    if not value and isinstance(metadata, Mapping):
+        value = metadata.get("variant")
+    normalized = str(value or "fog-hotel").strip().casefold()
+    return normalized if normalized in PLAYER_TURN_PROMPT_INTENTS_BY_VARIANT else "fog-hotel"
+
+
+def _player_prompt_intents(variant: str) -> tuple[str, ...]:
+    return PLAYER_TURN_PROMPT_INTENTS_BY_VARIANT.get(
+        str(variant or "").strip().casefold(),
+        PLAYER_TURN_PROMPT_INTENTS_BY_VARIANT["fog-hotel"],
+    )
 
 
 def _normalize_actor_role(value: Any) -> str:

@@ -1073,6 +1073,7 @@ def _rule_event_metadata(
             "turn_contract_missing_fields",
             "turn_contract_wrong_type_fields",
             "turn_contract_invalid_enum_fields",
+            "turn_contract_repair_actions",
             "turn_contract_repair_attempted",
             "turn_contract_repair_success",
             "turn_contract_actor_id",
@@ -1518,6 +1519,10 @@ def _state_turn_contract_metadata(metadata: Mapping[str, str]) -> Mapping[str, s
         ),
         "turn_contract_invalid_enum_fields": metadata.get(
             "turn_contract_invalid_enum_fields",
+            "",
+        ),
+        "turn_contract_repair_actions": metadata.get(
+            "turn_contract_repair_actions",
             "",
         ),
         "turn_contract_repair_attempted": metadata.get(

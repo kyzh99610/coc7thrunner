@@ -110,9 +110,13 @@ def test_loop_turn_request_includes_player_turn_contract() -> None:
     prompt = str(request["prompt"])
 
     assert "Use exactly these keys." in prompt
+    assert "Use exactly this object shape." in prompt
+    assert "Do not translate JSON keys." in prompt
+    assert "Boolean must be true" in prompt
     assert "player_action" in prompt
     assert "action_intent" in prompt
     assert "inspect_scene" in prompt
+    assert "complicate_clue" not in prompt
 
 
 def test_loop_turn_request_includes_keeper_turn_contract() -> None:
@@ -130,6 +134,47 @@ def test_loop_turn_request_includes_keeper_turn_contract() -> None:
     assert "keeper_response" in prompt
     assert "keeper_response_type" in prompt
     assert "frame_scene" in prompt
+    assert "call_for_rule_cue" not in prompt
+
+
+def test_loop_turn_request_uses_locked_museum_intent_subset() -> None:
+    request = build_local_provider_request(
+        preset="ollama-generate",
+        request_type="loop_turn",
+        request_payload={
+            "request_type": "loop_turn",
+            "actor_id": "investigator-1",
+            "role": "player",
+            "metadata": {"variant": "locked-museum"},
+        },
+    )
+    prompt = str(request["prompt"])
+
+    assert "inspect_object" in prompt
+    assert "research_archive" in prompt
+    assert "cross_check_clue" in prompt
+    assert "test_hypothesis" in prompt
+    assert "avoid_danger" not in prompt
+
+
+def test_loop_turn_request_uses_midnight_train_intent_subset() -> None:
+    request = build_local_provider_request(
+        preset="ollama-generate",
+        request_type="loop_turn",
+        request_payload={
+            "request_type": "loop_turn",
+            "actor_id": "investigator-1",
+            "role": "player",
+            "metadata": {"variant": "midnight-train"},
+        },
+    )
+    prompt = str(request["prompt"])
+
+    assert "move_to_location" in prompt
+    assert "ask_npc" in prompt
+    assert "avoid_danger" in prompt
+    assert "press_for_truth" in prompt
+    assert "research_archive" not in prompt
 
 
 def test_openai_compatible_chat_extracts_message_content() -> None:

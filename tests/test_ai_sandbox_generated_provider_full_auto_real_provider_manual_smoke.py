@@ -448,6 +448,7 @@ def test_satisfied_fake_server_preflight_records_turn_contract_fields(
         "turn_contract_missing_fields",
         "turn_contract_wrong_type_fields",
         "turn_contract_invalid_enum_fields",
+        "turn_contract_repair_actions",
         "turn_contract_repair_attempted",
         "turn_contract_repair_success",
         "turn_contract_actor_id",

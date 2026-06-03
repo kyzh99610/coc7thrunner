@@ -236,6 +236,8 @@ def _prompt_for_request(
     request_type: str,
     request_payload: Mapping[str, Any],
 ) -> str:
+    if str(request_type).strip().casefold() == "loop_turn":
+        return _compact_loop_turn_prompt(request_payload)
     return json.dumps(
         {
             "request_type": str(request_type),
@@ -250,6 +252,57 @@ def _prompt_for_request(
         },
         ensure_ascii=False,
         sort_keys=True,
+    )
+
+
+def _compact_loop_turn_prompt(request_payload: Mapping[str, Any]) -> str:
+    contract = _response_contract_for_request(
+        "loop_turn",
+        request_payload=request_payload,
+    )
+    example = contract.get("example") if isinstance(contract, Mapping) else {}
+    role = str(request_payload.get("role") or request_payload.get("actor_role") or "")
+    actor_id = str(request_payload.get("actor_id") or "")
+    round_index = str(request_payload.get("round_index") or "")
+    metadata = request_payload.get("metadata")
+    variant = ""
+    if isinstance(metadata, Mapping):
+        variant = str(metadata.get("variant") or "")
+    allowed_action = contract.get("allowed_action_intent") or ()
+    allowed_keeper = contract.get("allowed_keeper_response_type") or ()
+    allowed_scene = contract.get("allowed_scene_progression_tag") or ()
+    enum_lines: list[str] = []
+    if allowed_keeper:
+        enum_lines.append(
+            "keeper_response_type choose one: "
+            + ", ".join(str(item) for item in allowed_keeper)
+        )
+    if allowed_action:
+        enum_lines.append(
+            "action_intent choose one: "
+            + ", ".join(str(item) for item in allowed_action)
+        )
+    enum_lines.append(
+        "scene_progression_tag choose one: "
+        + ", ".join(str(item) for item in allowed_scene)
+    )
+    return "\n".join(
+        (
+            "Return JSON only. No Markdown. No code fence. No explanation.",
+            "Use exactly this object shape. Use exactly these keys.",
+            "Do not translate JSON keys. Only values may be Chinese.",
+            "Do not include comments.",
+            "Boolean must be true, not 'true'.",
+            "If uncertain, use short safe public placeholder values.",
+            f"REQUEST_TYPE=loop_turn",
+            f"REQUEST_ACTOR_ID={actor_id}",
+            f"REQUEST_ACTOR_ROLE={role}",
+            f"REQUEST_ROUND_INDEX={round_index}",
+            f"REQUEST_VARIANT={variant}",
+            *enum_lines,
+            "Return only one JSON object matching this example:",
+            json.dumps(example, ensure_ascii=False, sort_keys=False),
+        )
     )
 
 

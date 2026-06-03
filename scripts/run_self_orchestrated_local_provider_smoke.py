@@ -41,7 +41,7 @@ ProcessStarter = Callable[[Sequence[str]], "LocalProcess"]
 ManualSmokeRunner = Callable[..., JsonObject]
 SleepFn = Callable[[float], None]
 
-PHASE = "47D"
+PHASE = "47E"
 OLLAMA_TAGS_URL = "http://127.0.0.1:11434/api/tags"
 OLLAMA_GENERATE_URL = "http://127.0.0.1:11434/api/generate"
 OPENAI_MODEL_URLS = (
@@ -796,6 +796,9 @@ def _base_payload(
         "turn_contract_invalid_enum_fields": list(
             (manual_smoke_payload or {}).get("turn_contract_invalid_enum_fields") or []
         ),
+        "turn_contract_repair_actions": list(
+            (manual_smoke_payload or {}).get("turn_contract_repair_actions") or []
+        ),
         "turn_contract_repair_attempted": bool(
             (manual_smoke_payload or {}).get("turn_contract_repair_attempted")
         ),
@@ -909,6 +912,7 @@ def _render_markdown(payload: Mapping[str, Any]) -> str:
             f"- turn_contract_missing_fields: `{', '.join(str(item) for item in payload.get('turn_contract_missing_fields', ()))}`",
             f"- turn_contract_wrong_type_fields: `{', '.join(str(item) for item in payload.get('turn_contract_wrong_type_fields', ()))}`",
             f"- turn_contract_invalid_enum_fields: `{', '.join(str(item) for item in payload.get('turn_contract_invalid_enum_fields', ()))}`",
+            f"- turn_contract_repair_actions: `{', '.join(str(item) for item in payload.get('turn_contract_repair_actions', ()))}`",
             f"- turn_contract_repair_attempted: `{str(bool(payload.get('turn_contract_repair_attempted'))).lower()}`",
             f"- turn_contract_repair_success: `{str(bool(payload.get('turn_contract_repair_success'))).lower()}`",
             f"- turn_contract_actor_id: `{payload.get('turn_contract_actor_id')}`",

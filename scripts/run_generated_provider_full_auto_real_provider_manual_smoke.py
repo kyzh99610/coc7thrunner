@@ -323,6 +323,10 @@ def run_manual_smoke(
             "turn_contract_invalid_enum_fields",
             [],
         ),
+        "turn_contract_repair_actions": run_payload.get(
+            "turn_contract_repair_actions",
+            [],
+        ),
         "turn_contract_repair_attempted": run_payload.get(
             "turn_contract_repair_attempted",
             False,
