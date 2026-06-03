@@ -41,6 +41,8 @@ class GeneratedManualSmokeResult:
         self.preview_md_path = Path(str(payload.get("preview_md_path", "")))
         self.summary_md_path = Path(str(payload.get("summary_md_path", "")))
         self.report_html_path = Path(str(payload.get("report_html_path", "")))
+        self.replay_html_path = Path(str(payload.get("replay_html_path", "")))
+        self.replay_md_path = Path(str(payload.get("replay_md_path", "")))
         self.smoke_json_path = Path(str(payload.get("smoke_json_path", "")))
         self.smoke_md_path = Path(str(payload.get("smoke_md_path", "")))
         self.run_json = (
@@ -55,6 +57,8 @@ class GeneratedManualSmokeResult:
                 self.preview_md_path,
                 self.summary_md_path,
                 self.report_html_path,
+                self.replay_html_path,
+                self.replay_md_path,
                 self.smoke_json_path,
                 self.smoke_md_path,
             )
@@ -262,6 +266,8 @@ def test_fake_server_manual_test_mode_simulates_satisfied_preflight(
     assert result.payload["test_http_server"] is True
     assert result.payload["provider_called"] is True
     assert result.payload["real_provider_called"] is False
+    assert result.payload["real_provider_success"] is False
+    assert result.run_json["real_provider_success"] is False
 
 
 @pytest.mark.parametrize("preset", PRESETS)
@@ -281,6 +287,47 @@ def test_satisfied_fake_server_preflight_works_with_provider_preset(
     assert result.payload["real_provider_called"] is False
     assert result.payload["display_locale"] == "zh-CN"
     assert result.run_json["display_locale"] == "zh-CN"
+
+
+def test_manual_smoke_records_real_provider_success_for_localhost_completion(
+    tmp_path: Path,
+) -> None:
+    with _fake_preset_provider_server(
+        provider_preset="ollama-generate",
+        mode=NORMAL_MODE,
+    ) as server:
+        payload = run_manual_smoke(
+            base_url=server.url,
+            output_dir=tmp_path / "phase47f-manual-success",
+            players=2,
+            max_rounds=1,
+            skip_screenshot=True,
+            test_http_server=False,
+            provider_preset="ollama-generate",
+            provider_model="qwen2.5:1.5b",
+            provider_model_source="ollama_tags",
+            display_locale="zh-CN",
+            acknowledgements=ACKS,
+        )
+    result = GeneratedManualSmokeResult(payload)
+
+    assert payload["ok"] is True
+    assert payload["provider_called"] is True
+    assert payload["real_provider_called"] is True
+    assert payload["real_provider_success"] is True
+    assert payload["real_provider_smoke_status"] == "completed"
+    assert payload["provider_model"] == "qwen2.5:1.5b"
+    assert payload["provider_base_url_host"] == "127.0.0.1"
+    assert payload["max_rounds_reached"] is True
+    assert payload["raw_provider_body_persisted"] is False
+    assert result.run_json["real_provider_success"] is True
+    assert result.run_json["not_mock_provider"] is True
+    assert result.run_json["not_fake_server"] is True
+    assert result.replay_html_path.exists()
+    assert result.replay_md_path.exists()
+    assert "Real provider success" in result.artifact_text
+    assert "真实 provider 已跑通" in result.artifact_text
+    assert "qwen2.5:1.5b" in result.artifact_text
 
 
 def test_provider_preset_is_passed_to_generated_full_auto_cli(tmp_path: Path) -> None:

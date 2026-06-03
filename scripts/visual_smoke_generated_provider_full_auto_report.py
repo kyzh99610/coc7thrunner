@@ -55,6 +55,13 @@ MODE_TEXT_GROUPS = (
         "real_network_call=false",
         "raw_provider_body_persisted=false",
     ),
+    (
+        "Real provider success",
+        "真实 provider 已跑通",
+        "Localhost Ollama",
+        "raw_provider_body_persisted=false",
+        "max_rounds_reached",
+    ),
 )
 
 FORBIDDEN_MARKERS = (
@@ -80,7 +87,6 @@ MISLEADING_PHRASES = (
     "behavior memory updated",
     "DB write completed",
     "production route enabled",
-    "real provider success",
     "KP-only truth raw",
     "player-private raw",
 )
@@ -91,7 +97,12 @@ ALLOWED_BOUNDARY_PHRASES = (
     "No canonical mutation",
     "No DB write",
     "No real provider",
+    "No real provider call during rendering",
     "No behavior memory update",
+    "Real provider success",
+    "真实 provider 已跑通",
+    "Localhost Ollama",
+    "max_rounds_reached",
     "Not authoritative",
     "Requires human review for handoff",
     "table_loop_used",

@@ -180,6 +180,22 @@ def test_html_escapes_dynamic_text(tmp_path: Path) -> None:
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in result.html
 
 
+def test_replay_viewer_contains_real_provider_success_section(tmp_path: Path) -> None:
+    result = _render_viewer(
+        tmp_path,
+        artifacts=_real_provider_success_artifacts(tmp_path),
+    )
+
+    assert "Real provider success" in result.combined_text
+    assert "真实 provider 已跑通" in result.combined_text
+    assert "Localhost Ollama" in result.combined_text
+    assert "qwen2.5:1.5b" in result.combined_text
+    assert "max_rounds_reached" in result.combined_text
+    assert "raw_provider_body_persisted=false" in result.combined_text
+    assert "Battle-log summary" in result.combined_text
+    assert "Operator replay highlights" in result.combined_text
+
+
 def test_html_has_no_external_js_or_remote_images(tmp_path: Path) -> None:
     html = _render_viewer(tmp_path).html.casefold()
 
@@ -382,6 +398,72 @@ def _diagnostic_artifacts(tmp_path: Path, diagnostic_id: str) -> PreviewArtifact
         encoding="utf-8",
     )
     summary_path.write_text("# Diagnostic summary\n", encoding="utf-8")
+    return PreviewArtifacts(
+        json_path=json_path,
+        preview_path=preview_path,
+        summary_path=summary_path,
+    )
+
+
+def _real_provider_success_artifacts(tmp_path: Path) -> PreviewArtifacts:
+    source = _generate_preview(tmp_path)
+    output_dir = tmp_path / "real-provider-success-replay-source"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    json_path = output_dir / "generated-provider-full-auto-run.json"
+    preview_path = output_dir / "generated-provider-full-auto-preview.md"
+    summary_path = output_dir / "generated-provider-full-auto-run-summary.md"
+    payload = json.loads(source.json_path.read_text(encoding="utf-8"))
+    payload.update(
+        {
+            "provider_mode": "real_provider_flag",
+            "mock_provider": False,
+            "real_provider_mode": True,
+            "actual_http_transport": True,
+            "test_http_server": False,
+            "real_network_call": True,
+            "fake_server_evidence_not_real_success": False,
+            "not_mock_provider": True,
+            "not_fake_server": True,
+            "provider_called": True,
+            "real_provider_success": True,
+            "real_provider_smoke_status": "completed",
+            "provider_preset": "ollama-generate",
+            "provider_request_shape": "ollama-generate.prompt",
+            "provider_response_shape": "ollama-generate.response",
+            "provider_model": "qwen2.5:1.5b",
+            "provider_model_source": "ollama_tags",
+            "provider_base_url_host": "127.0.0.1",
+            "stop_reason": "max_rounds_reached",
+            "scenario_generated": True,
+            "party_generated": True,
+            "loop_ran": True,
+            "run_completed": True,
+            "max_rounds_reached": True,
+            "real_provider_touched": True,
+            "raw_provider_body_persisted": False,
+        }
+    )
+    json_path.write_text(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True),
+        encoding="utf-8",
+    )
+    preview_path.write_text(
+        "\n".join(
+            (
+                "# Preview",
+                "Real provider success",
+                "真实 provider 已跑通",
+                "provider_model=qwen2.5:1.5b",
+                "stop_reason=max_rounds_reached",
+                "raw_provider_body_persisted=false",
+            )
+        ),
+        encoding="utf-8",
+    )
+    summary_path.write_text(
+        "# Summary\n- real provider success: `true`\n",
+        encoding="utf-8",
+    )
     return PreviewArtifacts(
         json_path=json_path,
         preview_path=preview_path,

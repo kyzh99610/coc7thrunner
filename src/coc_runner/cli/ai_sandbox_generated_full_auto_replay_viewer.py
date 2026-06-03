@@ -222,6 +222,7 @@ def render_replay_viewer_html(
         replay_viewer_generated=True,
     )
     locale_metadata = _locale_metadata(run_payload)
+    real_provider_success = run_payload.get("real_provider_success") is True
     parts = [
         "<!doctype html>",
         '<html lang="zh-CN">',
@@ -246,16 +247,27 @@ def render_replay_viewer_html(
         _badge("仅 artifact 输出"),
         _badge("非权威状态"),
         _badge("不写 DB"),
-        _badge("不调用真实 provider"),
+        _badge("不调用真实 provider" if not real_provider_success else "仅调用 operator 授权的 localhost provider"),
         _badge("不入队 review"),
         _badge("不修改 canonical state"),
         _badge("不调用 table-loop"),
         _badge("交接前需要人工审阅"),
+        *(
+            (
+                _badge("Real provider success"),
+                _badge("真实 provider 已跑通"),
+                _badge(_provider_runtime_label(run_payload)),
+                _badge(str(run_payload.get("provider_model") or "")),
+                _badge(str(run_payload.get("stop_reason") or "")),
+            )
+            if real_provider_success
+            else ()
+        ),
         _badge("Sandbox only"),
         _badge("Artifact-only"),
         _badge("Not authoritative"),
         _badge("No DB write"),
-        _badge("No real provider"),
+        _badge("No real provider call during rendering" if real_provider_success else "No real provider"),
         _badge("No review enqueue"),
         _badge("No canonical mutation"),
         _badge("No table-loop"),
@@ -267,6 +279,7 @@ def render_replay_viewer_html(
         f"{_e(locale_metadata['localized_copy_profile'])} · mock_provider · not_authoritative · "
         "canonical_state_mutated=false · provider_preset · variant_fingerprint</p>",
         "</section>",
+        *(_real_provider_success_panel(run_payload) if real_provider_success else ()),
         '<section class="panel">',
         "<h2>自动生成调查员队伍 / AI KP + AI PL roster</h2>",
         '<div class="roster">',
@@ -314,6 +327,10 @@ def render_replay_viewer_html(
         _row("localized_copy_profile", locale_metadata["localized_copy_profile"]),
         _row("variant fingerprint", run_payload.get("variant_fingerprint")),
         _row("Stop reason", run_payload.get("stop_reason")),
+        _row("real_provider_success", str(bool(run_payload.get("real_provider_success"))).lower()),
+        _row("provider_preset", run_payload.get("provider_preset")),
+        _row("provider_model", run_payload.get("provider_model")),
+        _row("provider_base_url_host", run_payload.get("provider_base_url_host")),
         _row("observer report id", observer_summary.get("report_id")),
         _row("timeline count", run_payload.get("timeline_count")),
         _row("memory count", run_payload.get("memory_count")),
@@ -418,11 +435,12 @@ def render_replay_viewer_html(
         _row("artifact-only", "true"),
         _row("not authoritative", "true"),
         _row("DB written", "false"),
-        _row("real provider touched", "false"),
+        _row("real provider touched", str(bool(run_payload.get("real_provider_touched"))).lower()),
         _row("review enqueued", "false"),
         _row("canonical state mutated", "false"),
         _row("table-loop used", "false"),
         _row("raw provider body persisted", "false"),
+        _row("behavior memory updated", "false"),
         "</dl>",
         "</section>",
         '<section class="panel evidence">',
@@ -474,6 +492,7 @@ def render_replay_viewer_markdown(
         replay_viewer_generated=True,
     )
     locale_metadata = _locale_metadata(run_payload)
+    real_provider_success = run_payload.get("real_provider_success") is True
     battle_log_lines = "\n".join(
         (
             f"- Round {row.get('round_index')} · 本轮发生了什么: "
@@ -507,7 +526,12 @@ def render_replay_viewer_markdown(
             "塞博斗蛐蛐预览。Cyber-cricket observer view.",
             "",
             "Sandbox only. Artifact-only. Not authoritative. No DB write. "
-            "No real provider. No review enqueue. No canonical mutation. "
+            + (
+                "No real provider call during rendering. "
+                if real_provider_success
+                else "No real provider. "
+            )
+            + "No review enqueue. No canonical mutation. "
             "No table-loop. Requires human review for handoff.",
             "",
             "Technical flags: `mock_provider`, `not_authoritative`, "
@@ -519,6 +543,7 @@ def render_replay_viewer_markdown(
             "这是一个本地开发用预览，不会写入正式跑团状态。"
             "所有结果都是 artifact-only，需要人工审阅后才能用于正式交接。",
             "",
+            *(_real_provider_success_markdown_lines(run_payload) if real_provider_success else ()),
             "## 自动生成调查员队伍 / AI KP + AI PL roster",
             roster,
             "",
@@ -548,6 +573,10 @@ def render_replay_viewer_markdown(
             f"- variant: `{run_payload.get('variant')}`",
             f"- seed: `{run_payload.get('seed')}`",
             f"- Stop reason: `{run_payload.get('stop_reason')}`",
+            f"- real_provider_success: `{str(bool(run_payload.get('real_provider_success'))).lower()}`",
+            f"- provider_preset: `{run_payload.get('provider_preset', '')}`",
+            f"- provider_model: `{run_payload.get('provider_model', '')}`",
+            f"- provider_base_url_host: `{run_payload.get('provider_base_url_host', '')}`",
             f"- Run fingerprint: `{run_payload.get('run_fingerprint')}`",
             f"- timeline count: `{run_payload.get('timeline_count')}`",
             f"- memory count: `{run_payload.get('memory_count')}`",
@@ -685,6 +714,7 @@ def _strip_allowed_boundary_text(text: str) -> str:
         "raw provider body persisted": "raw-provider-body-boundary-copy",
         "No behavior memory update": "behavior-memory-not-updated",
         "behavior_memory_updated": "behavior-memory-boundary-field",
+        "behavior memory updated": "behavior-memory-boundary-copy",
         "Not authoritative": "not-authoritative-boundary",
         "not_authoritative": "not-authoritative-field",
         "Requires human review for handoff": "human-review-required-for-handoff",
@@ -803,6 +833,74 @@ def _first_timeline_reason(timeline: Sequence[Any]) -> str:
             if reason:
                 return reason
     return "public-safe deterministic fallback / 公开安全的确定性回退"
+
+
+def _provider_runtime_label(payload: Mapping[str, Any]) -> str:
+    if payload.get("provider_preset") == "ollama-generate":
+        return "Localhost Ollama"
+    if payload.get("provider_preset") == "openai-compatible-chat":
+        return "Localhost OpenAI-compatible"
+    if payload.get("provider_preset") == "llama-cpp-completion":
+        return "Localhost llama.cpp"
+    return "Localhost provider"
+
+
+def _real_provider_success_panel(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    return (
+        '<section class="panel provider-success">',
+        "<h2>Real provider success / 真实 provider 已跑通</h2>",
+        '<div class="cards">',
+        _card(
+            _provider_runtime_label(payload),
+            (
+                f"provider_preset={payload.get('provider_preset')} · "
+                f"provider_model={payload.get('provider_model')} · "
+                f"provider_model_source={payload.get('provider_model_source')}"
+            ),
+        ),
+        _card(
+            "max_rounds_reached",
+            (
+                f"stop_reason={payload.get('stop_reason')} · "
+                f"provider_base_url_host={payload.get('provider_base_url_host')} · "
+                "raw_provider_body_persisted=false"
+            ),
+        ),
+        _card(
+            "Safety boundary",
+            "No DB write. No review enqueue. No canonical mutation. No table-loop. No behavior memory update.",
+        ),
+        "</div>",
+        '<dl class="summary-grid">',
+        _row("real_provider_success", str(bool(payload.get("real_provider_success"))).lower()),
+        _row("real_provider_smoke_status", payload.get("real_provider_smoke_status")),
+        _row("provider_called", str(bool(payload.get("provider_called"))).lower()),
+        _row("scenario_generated", str(bool(payload.get("scenario_generated"))).lower()),
+        _row("party_generated", str(bool(payload.get("party_generated"))).lower()),
+        _row("loop_ran", str(bool(payload.get("loop_ran"))).lower()),
+        _row("max_rounds_reached", str(bool(payload.get("max_rounds_reached"))).lower()),
+        "</dl>",
+        "</section>",
+    )
+
+
+def _real_provider_success_markdown_lines(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    return (
+        "## Real provider success / 真实 provider 已跑通",
+        f"- runtime: `{_provider_runtime_label(payload)}`",
+        f"- provider_preset: `{payload.get('provider_preset', '')}`",
+        f"- provider_model: `{payload.get('provider_model', '')}`",
+        f"- provider_model_source: `{payload.get('provider_model_source', '')}`",
+        f"- provider_base_url_host: `{payload.get('provider_base_url_host', '')}`",
+        f"- stop_reason: `{payload.get('stop_reason', '')}`",
+        "- raw_provider_body_persisted=false",
+        "- No DB write",
+        "- No review enqueue",
+        "- No canonical mutation",
+        "- No table-loop",
+        "- No behavior memory update",
+        "",
+    )
 
 
 def _distribution_label(value: Any) -> str:

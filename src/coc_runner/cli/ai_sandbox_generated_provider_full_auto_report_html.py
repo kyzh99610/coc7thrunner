@@ -226,6 +226,7 @@ def render_generated_provider_full_auto_report_html(
     )
     investigator_quality = party_quality.get("investigator_public_summaries") or ()
     locale_metadata = _locale_metadata(run_payload)
+    real_provider_success = run_payload.get("real_provider_success") is True
     guarantees = {
         "not_authoritative": run_payload.get("not_authoritative") is True,
         "canonical_state_mutated": run_payload.get("canonical_state_mutated") is False,
@@ -241,12 +242,22 @@ def render_generated_provider_full_auto_report_html(
         "fake_server_evidence_not_real_success": (
             run_payload.get("fake_server_evidence_not_real_success") is True
         ),
-        "real_provider_touched": run_payload.get("real_provider_touched") is False,
+        "real_provider_touched": run_payload.get("real_provider_touched") is True,
         "raw_provider_body_persisted": (
             run_payload.get("raw_provider_body_persisted") is False
         ),
     }
     provider_badges = (
+        (
+            _badge("Real provider success"),
+            _badge("真实 provider 已跑通"),
+            _badge(_provider_runtime_label(run_payload)),
+            _badge(str(run_payload.get("provider_model") or "provider_model unavailable")),
+            _badge(str(run_payload.get("stop_reason") or "")),
+            _badge("raw_provider_body_persisted=false"),
+        )
+        if real_provider_success
+        else (
         (
             _badge("real-provider mode"),
             _badge("actual HTTP transport"),
@@ -257,8 +268,25 @@ def render_generated_provider_full_auto_report_html(
         )
         if run_payload.get("real_provider_mode") is True
         else (_badge("Mock provider only"),)
+        )
     )
     provider_cards = (
+        (
+            _card(
+                "Real provider success",
+                "真实 provider 已跑通；localhost-only smoke reached max_rounds_reached.",
+            ),
+            _card(
+                _provider_runtime_label(run_payload),
+                (
+                    f"provider_preset={run_payload.get('provider_preset')} · "
+                    f"provider_model={run_payload.get('provider_model')} · "
+                    f"provider_base_url_host={run_payload.get('provider_base_url_host')}"
+                ),
+            ),
+        )
+        if real_provider_success
+        else (
         (
             _card(
                 "real-provider mode",
@@ -271,6 +299,7 @@ def render_generated_provider_full_auto_report_html(
         )
         if run_payload.get("real_provider_mode") is True
         else (_card("Mock provider only", "No localhost provider or model process touched."),)
+        )
     )
     parts = [
         "<!doctype html>",
@@ -288,8 +317,8 @@ def render_generated_provider_full_auto_report_html(
         '<section class="hero">',
         '<p class="eyebrow">塞博斗蛐蛐预览 · Cyber-cricket preview · Generated scenario · Generated party</p>',
         "<h1>AI 沙盒 · Generated provider-backed full-auto AI Sandbox</h1>",
-        "<p class=\"hero-copy\">A mock-provider report for generated scenario, "
-        "generated AI KP and AI PL party, and full-auto sandbox progression.</p>",
+        "<p class=\"hero-copy\">"
+        f"{_e(_provider_hero_copy(run_payload))}</p>",
         "<p class=\"hero-copy\">这是一个本地开发用预览，不会写入正式跑团状态。"
         "所有结果都是 artifact-only，需要人工审阅后才能用于正式交接。</p>",
         '<div class="badge-row">',
@@ -304,7 +333,7 @@ def render_generated_provider_full_auto_report_html(
         _badge("仅 artifact 输出"),
         _badge("非权威状态"),
         _badge("不写 DB"),
-        _badge("不调用真实 provider"),
+        _badge("不调用真实 provider" if not real_provider_success else "仅调用 operator 授权的 localhost provider"),
         _badge("不入队 review"),
         _badge("不修改 canonical state"),
         _badge("不调用 table-loop"),
@@ -315,7 +344,7 @@ def render_generated_provider_full_auto_report_html(
         *provider_badges,
         _badge("Not authoritative"),
         _badge("No DB write"),
-        _badge("No real provider"),
+        _badge("No real provider call during rendering" if real_provider_success else "No real provider"),
         _badge("No review enqueue"),
         _badge("No canonical mutation"),
         _badge("No table-loop"),
@@ -335,13 +364,22 @@ def render_generated_provider_full_auto_report_html(
         _card("Generated party", "Public roster only; no raw player-private profiles."),
         *provider_cards,
         _card("No DB write", "No persistence or canonical state changes."),
-        _card("No real provider", "No real provider calls happened."),
+        _card(
+            "No real provider call during rendering" if real_provider_success else "No real provider",
+            (
+                "Report rendering reads explicit artifacts only."
+                if real_provider_success
+                else "No real provider calls happened."
+            ),
+        ),
         _card("No review enqueue", "Review handoff remains human-gated evidence."),
         _card("No canonical mutation", "Synthetic state is not authoritative."),
         _card("No table-loop", "No autonomous production table loop."),
+        _card("No behavior memory update", "No future behavior conditioning changed."),
         _card("Requires human review for handoff", "No auto-approve path exists."),
         "</div>",
         "</section>",
+        *(_real_provider_success_panel(run_payload) if real_provider_success else ()),
         '<section class="panel">',
         "<h2>自动生成剧本 / generated scenario premise</h2>",
         f"<p>{_e(run_payload.get('generated_scenario_public_premise'))}</p>",
@@ -662,6 +700,87 @@ def _first_timeline_reason(timeline: Sequence[Any]) -> str:
     return "public-safe deterministic fallback / 公开安全的确定性回退"
 
 
+def _provider_runtime_label(payload: Mapping[str, Any]) -> str:
+    if payload.get("provider_preset") == "ollama-generate":
+        return "Localhost Ollama"
+    if payload.get("provider_preset") == "openai-compatible-chat":
+        return "Localhost OpenAI-compatible"
+    if payload.get("provider_preset") == "llama-cpp-completion":
+        return "Localhost llama.cpp"
+    return "Localhost provider"
+
+
+def _provider_hero_copy(payload: Mapping[str, Any]) -> str:
+    if payload.get("real_provider_success") is True:
+        return (
+            "Real provider success / 真实 provider 已跑通. "
+            f"{_provider_runtime_label(payload)} reached {payload.get('stop_reason')} "
+            f"with provider_model={payload.get('provider_model')} and "
+            "raw_provider_body_persisted=false."
+        )
+    if payload.get("real_provider_mode") is True:
+        return (
+            "A real-provider-shaped fake-server report for generated scenario, "
+            "generated AI KP and AI PL party, and full-auto sandbox progression."
+        )
+    return (
+        "A mock-provider report for generated scenario, generated AI KP and AI PL "
+        "party, and full-auto sandbox progression."
+    )
+
+
+def _real_provider_success_panel(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    return (
+        '<section class="panel provider-success">',
+        "<h2>Real provider success / 真实 provider 已跑通</h2>",
+        '<div class="cards">',
+        _card(
+            _provider_runtime_label(payload),
+            (
+                f"provider_preset={payload.get('provider_preset')} · "
+                f"provider_model={payload.get('provider_model')} · "
+                f"provider_model_source={payload.get('provider_model_source')}"
+            ),
+        ),
+        _card(
+            "max_rounds_reached",
+            (
+                f"stop_reason={payload.get('stop_reason')} · "
+                f"provider_base_url_host={payload.get('provider_base_url_host')} · "
+                f"provider_called={str(bool(payload.get('provider_called'))).lower()}"
+            ),
+        ),
+        _card(
+            "raw_provider_body_persisted=false",
+            "No raw provider request or response body is persisted in public artifacts.",
+        ),
+        _card(
+            "Safety boundary",
+            "No DB write. No review enqueue. No canonical mutation. No table-loop. No behavior memory update.",
+        ),
+        "</div>",
+        '<dl class="summary-grid">',
+        _row("real_provider_success", str(bool(payload.get("real_provider_success"))).lower()),
+        _row("real_provider_smoke_status", payload.get("real_provider_smoke_status")),
+        _row("provider_preset", payload.get("provider_preset")),
+        _row("provider_model", payload.get("provider_model")),
+        _row("provider_model_source", payload.get("provider_model_source")),
+        _row("provider_base_url_host", payload.get("provider_base_url_host")),
+        _row("scenario_generated", str(bool(payload.get("scenario_generated"))).lower()),
+        _row("party_generated", str(bool(payload.get("party_generated"))).lower()),
+        _row("loop_ran", str(bool(payload.get("loop_ran"))).lower()),
+        _row("max_rounds_reached", str(bool(payload.get("max_rounds_reached"))).lower()),
+        _row("raw_provider_body_persisted", "false"),
+        _row("db_written", "false"),
+        _row("review_enqueued", "false"),
+        _row("canonical_state_mutated", "false"),
+        _row("table_loop_used", "false"),
+        _row("behavior_memory_updated", "false"),
+        "</dl>",
+        "</section>",
+    )
+
+
 def _distribution_label(value: Any) -> str:
     if not isinstance(value, Mapping):
         return ""
@@ -736,6 +855,7 @@ def _strip_allowed_boundary_text(text: str) -> str:
         "raw_provider_body_persisted=false": "raw-provider-body-false-boundary-copy",
         "No behavior memory update": "behavior-memory-not-updated",
         "behavior_memory_updated": "behavior-memory-boundary-field",
+        "behavior memory updated": "behavior-memory-boundary-copy",
         "Not authoritative": "not-authoritative-boundary",
         "not_authoritative": "not-authoritative-field",
         "Requires human review for handoff": "human-review-required-for-handoff",

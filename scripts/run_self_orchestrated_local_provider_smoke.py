@@ -41,7 +41,7 @@ ProcessStarter = Callable[[Sequence[str]], "LocalProcess"]
 ManualSmokeRunner = Callable[..., JsonObject]
 SleepFn = Callable[[float], None]
 
-PHASE = "47E"
+PHASE = "47F"
 OLLAMA_TAGS_URL = "http://127.0.0.1:11434/api/tags"
 OLLAMA_GENERATE_URL = "http://127.0.0.1:11434/api/generate"
 OPENAI_MODEL_URLS = (
@@ -732,6 +732,11 @@ def _base_payload(
         else ()
     )
     artifacts = _manual_smoke_artifacts(manual_smoke_payload or {})
+    real_provider_success = bool(
+        provider_called
+        and (manual_smoke_payload or {}).get("real_provider_success") is True
+        and not bool((manual_smoke_payload or {}).get("raw_provider_body_persisted"))
+    )
     return {
         "ok": True,
         "phase": PHASE,
@@ -747,10 +752,22 @@ def _base_payload(
         "provider_model_not_required": (
             candidate.provider_model_not_required if candidate else False
         ),
+        "provider_base_url_host": str(
+            (manual_smoke_payload or {}).get("provider_base_url_host") or ""
+        ),
         "base_url": candidate.base_url if candidate else "",
         "discovery_source": candidate.discovery_source if candidate else "",
         "provider_called": bool(provider_called),
         "real_provider_touched": bool(provider_called),
+        "real_provider_success": real_provider_success,
+        "real_provider_smoke_status": str(
+            (manual_smoke_payload or {}).get("real_provider_smoke_status")
+            or ("completed" if real_provider_success else smoke_status)
+        ),
+        "not_mock_provider": bool(provider_called),
+        "not_fake_server": bool(
+            provider_called and not bool((manual_smoke_payload or {}).get("test_http_server"))
+        ),
         "process_started": process_started,
         "started_process_pid": discovery.started_process_pid if discovery else None,
         "process_cleanup_attempted": False,
@@ -769,6 +786,17 @@ def _base_payload(
         "readiness_status": readiness_status,
         "stop_reason": stop_reason,
         "smoke_status": smoke_status,
+        "scenario_generated": bool(
+            (manual_smoke_payload or {}).get("scenario_generated")
+        ),
+        "party_generated": bool((manual_smoke_payload or {}).get("party_generated")),
+        "run_completed": bool((manual_smoke_payload or {}).get("run_completed")),
+        "loop_ran": bool((manual_smoke_payload or {}).get("loop_ran"))
+        or bool((manual_smoke_payload or {}).get("run_completed")),
+        "max_rounds_reached": bool(
+            (manual_smoke_payload or {}).get("max_rounds_reached")
+        )
+        or stop_reason == "max_rounds_reached",
         "contract_stage": str((manual_smoke_payload or {}).get("contract_stage") or ""),
         "contract_error_code": str(
             (manual_smoke_payload or {}).get("contract_error_code") or ""
@@ -834,6 +862,8 @@ def _manual_smoke_artifacts(payload: Mapping[str, Any]) -> JsonObject:
         "preview_md_path",
         "summary_md_path",
         "report_html_path",
+        "replay_html_path",
+        "replay_md_path",
         "smoke_json_path",
         "smoke_md_path",
         "skip_json_path",
@@ -887,8 +917,13 @@ def _render_markdown(payload: Mapping[str, Any]) -> str:
             f"- provider_preset: `{payload.get('provider_preset')}`",
             f"- provider_model: `{payload.get('provider_model')}`",
             f"- provider_model_source: `{payload.get('provider_model_source')}`",
+            f"- provider_base_url_host: `{payload.get('provider_base_url_host')}`",
+            f"- real_provider_success: `{str(bool(payload.get('real_provider_success'))).lower()}`",
+            f"- real_provider_smoke_status: `{payload.get('real_provider_smoke_status')}`",
             f"- base_url: `{payload.get('base_url')}`",
             f"- provider_called: `{str(bool(payload.get('provider_called'))).lower()}`",
+            f"- not_mock_provider: `{str(bool(payload.get('not_mock_provider'))).lower()}`",
+            f"- not_fake_server: `{str(bool(payload.get('not_fake_server'))).lower()}`",
             f"- process_started: `{str(bool(payload.get('process_started'))).lower()}`",
             f"- process_cleanup_attempted: `{str(bool(payload.get('process_cleanup_attempted'))).lower()}`",
             f"- process_cleanup_success: `{str(bool(payload.get('process_cleanup_success'))).lower()}`",
@@ -901,6 +936,11 @@ def _render_markdown(payload: Mapping[str, Any]) -> str:
             f"- max_rounds: `{payload.get('max_rounds')}`",
             f"- retry_count: `{payload.get('retry_count')}`",
             f"- stop_reason: `{payload.get('stop_reason')}`",
+            f"- scenario_generated: `{str(bool(payload.get('scenario_generated'))).lower()}`",
+            f"- party_generated: `{str(bool(payload.get('party_generated'))).lower()}`",
+            f"- loop_ran: `{str(bool(payload.get('loop_ran'))).lower()}`",
+            f"- run_completed: `{str(bool(payload.get('run_completed'))).lower()}`",
+            f"- max_rounds_reached: `{str(bool(payload.get('max_rounds_reached'))).lower()}`",
             f"- contract_stage: `{payload.get('contract_stage')}`",
             f"- contract_error_code: `{payload.get('contract_error_code')}`",
             f"- missing_fields: `{', '.join(str(item) for item in payload.get('missing_fields', ()))}`",

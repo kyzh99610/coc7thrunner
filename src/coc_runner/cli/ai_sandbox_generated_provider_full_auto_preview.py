@@ -6,6 +6,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
+from urllib.parse import urlparse
 
 from coc_runner.application.ai_sandbox_actual_http_transport import (
     AiSandboxActualHttpTransport,
@@ -650,6 +651,13 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
             "provider_preset": payload["provider_preset"],
             "provider_model": payload.get("provider_model", ""),
             "provider_model_source": payload.get("provider_model_source", ""),
+            "provider_base_url_host": payload.get("provider_base_url_host", ""),
+            "real_provider_success": payload.get("real_provider_success", False),
+            "real_provider_smoke_status": payload.get("real_provider_smoke_status", ""),
+            "provider_called": payload.get("provider_called", False),
+            "not_mock_provider": payload.get("not_mock_provider", False),
+            "not_fake_server": payload.get("not_fake_server", False),
+            "max_rounds_reached": payload.get("max_rounds_reached", False),
             "json_path": str(json_path),
             "preview_path": str(preview_path),
             "summary_path": str(summary_path),
@@ -670,9 +678,10 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
             "real_provider_mode": bool(args.real_provider),
             "actual_http_transport": bool(args.real_provider),
             "test_http_server": bool(args.test_http_server),
-            "real_network_call": False if args.test_http_server else None,
+            "real_network_call": bool(args.real_provider and not args.test_http_server),
             "fake_server_evidence_not_real_success": bool(args.real_provider and args.test_http_server),
-            "real_provider_touched": False,
+            "real_provider_touched": payload.get("real_provider_touched", False),
+            "raw_provider_body_persisted": False,
             "db_written": False,
             "review_enqueued": False,
             "canonical_state_mutated": False,
@@ -727,6 +736,26 @@ def build_integrated_artifacts(
     run_fingerprint = loop_result.run_fingerprint if loop_result is not None else ""
     contract_diagnostics = _contract_diagnostics_payload(generation_result)
     turn_contract_diagnostics = _turn_contract_diagnostics_payload(loop_result)
+    provider_called = bool(
+        args.real_provider
+        and (
+            generation_result.provider_called_count
+            + (loop_result.provider_called_count if loop_result else 0)
+        )
+    )
+    max_rounds_reached = stop_reason == AiSandboxFullAutoStopReason.MAX_ROUNDS_REACHED.value
+    real_provider_success = _real_provider_success(
+        real_provider_mode=bool(args.real_provider),
+        provider_called=provider_called,
+        test_http_server=bool(args.test_http_server),
+        stop_reason=stop_reason,
+        raw_provider_body_persisted=False,
+        db_written=False,
+        review_enqueued=False,
+        canonical_state_mutated=False,
+        table_loop_used=False,
+        behavior_memory_updated=False,
+    )
     payload: JsonObject = {
         "generation_id": generation_result.request_id,
         **display_locale_payload(str(args.display_locale)),
@@ -741,6 +770,7 @@ def build_integrated_artifacts(
         "provider_model": str(args.provider_model or "").strip(),
         "provider_model_source": str(args.provider_model_source or "").strip(),
         "provider_model_not_required": args.provider_preset == "llama-cpp-completion",
+        "provider_base_url_host": _provider_base_url_host(args),
         "scenario_artifact_ref": scenario_payload["scenario_id"],
         "scenario_artifact_fingerprint": scenario_payload["scenario_artifact_fingerprint"],
         "party_artifact_ref": party_payload["party_id"],
@@ -824,15 +854,25 @@ def build_integrated_artifacts(
         "real_provider_mode": bool(args.real_provider),
         "actual_http_transport": bool(args.real_provider),
         "test_http_server": bool(args.test_http_server),
-        "real_network_call": False if args.test_http_server else None,
+        "real_network_call": bool(args.real_provider and not args.test_http_server),
         "fake_server_evidence_not_real_success": bool(args.real_provider and args.test_http_server),
+        "not_mock_provider": bool(args.real_provider),
+        "not_fake_server": bool(args.real_provider and not args.test_http_server),
+        "provider_called": provider_called,
+        "real_provider_success": real_provider_success,
+        "real_provider_smoke_status": _real_provider_smoke_status(
+            real_provider_mode=bool(args.real_provider),
+            test_http_server=bool(args.test_http_server),
+            real_provider_success=real_provider_success,
+        ),
         "scenario_generated": scenario is not None,
         "party_generated": party is not None,
         "run_completed": (
             loop_result is not None
             and loop_result.stop_reason == AiSandboxFullAutoStopReason.MAX_ROUNDS_REACHED
         ),
-        "real_provider_touched": False,
+        "max_rounds_reached": max_rounds_reached,
+        "real_provider_touched": bool(args.real_provider and not args.test_http_server and provider_called),
         "raw_provider_body_persisted": False,
         "generation_valid": generation_result.validation.is_valid,
         "contract_diagnostics": contract_diagnostics,
@@ -930,21 +970,8 @@ def build_integrated_artifacts(
 
 
 def render_preview_markdown(payload: Mapping[str, Any]) -> str:
-    provider_copy = (
-        "real-provider mode. actual HTTP transport. test HTTP server. "
-        "fake-server evidence, not real provider success. real_network_call=false."
-        if payload.get("real_provider_mode")
-        else "Mock provider only."
-    )
-    provider_card = (
-        "- real-provider mode\n"
-        "- actual HTTP transport\n"
-        "- test HTTP server\n"
-        "- fake-server evidence, not real provider success\n"
-        "- real_network_call=false"
-        if payload.get("real_provider_mode")
-        else "- Mock provider only"
-    )
+    provider_copy = _provider_preview_copy(payload)
+    provider_card = _provider_preview_card(payload)
     roster = "\n".join(
         f"- {actor['role']}: {actor['display_name']} (`{actor['actor_id']}`)"
         for actor in payload["party_roster"]
@@ -1023,6 +1050,13 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- provider_model: `{payload.get('provider_model', '')}`",
             f"- provider_model_source: `{payload.get('provider_model_source', '')}`",
             f"- provider_model_not_required: `{str(bool(payload.get('provider_model_not_required'))).lower()}`",
+            f"- provider_base_url_host: `{payload.get('provider_base_url_host', '')}`",
+            f"- real_provider_success: `{str(bool(payload.get('real_provider_success'))).lower()}`",
+            f"- real_provider_smoke_status: `{payload.get('real_provider_smoke_status', '')}`",
+            f"- provider_called: `{str(bool(payload.get('provider_called'))).lower()}`",
+            f"- not_mock_provider: `{str(bool(payload.get('not_mock_provider'))).lower()}`",
+            f"- not_fake_server: `{str(bool(payload.get('not_fake_server'))).lower()}`",
+            f"- max_rounds_reached: `{str(bool(payload.get('max_rounds_reached'))).lower()}`",
             "",
             "## Provider JSON contract diagnostics",
             f"- contract_stage: `{payload.get('contract_stage', '')}`",
@@ -1153,6 +1187,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             "",
             "## Observer summary",
             f"- stop reason: `{payload['stop_reason']}`",
+            f"- real_provider_success: `{str(bool(payload.get('real_provider_success'))).lower()}`",
             f"- generation provider call count: `{payload['generation_provider_call_count']}`",
             f"- run provider call count: `{payload['run_provider_call_count']}`",
             f"- total provider call count: `{payload['total_provider_call_count']}`",
@@ -1177,6 +1212,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             "- No canonical mutation",
             "- No table-loop",
             "- Requires human review for handoff",
+            "- DB/review/canonical/table-loop untouched",
             "",
         )
     )
@@ -1212,19 +1248,73 @@ def render_summary_markdown(payload: Mapping[str, Any]) -> str:
             f"- provider_model: `{payload.get('provider_model', '')}`",
             f"- provider_model_source: `{payload.get('provider_model_source', '')}`",
             f"- provider_model_not_required: `{str(bool(payload.get('provider_model_not_required'))).lower()}`",
+            f"- provider_base_url_host: `{payload.get('provider_base_url_host', '')}`",
+            f"- real provider success: `{str(bool(payload.get('real_provider_success'))).lower()}`",
+            f"- real provider smoke status: `{payload.get('real_provider_smoke_status', '')}`",
+            f"- provider called: `{str(bool(payload.get('provider_called'))).lower()}`",
+            f"- not mock provider: `{str(bool(payload.get('not_mock_provider'))).lower()}`",
+            f"- not fake server: `{str(bool(payload.get('not_fake_server'))).lower()}`",
+            f"- max rounds reached: `{str(bool(payload.get('max_rounds_reached'))).lower()}`",
             f"- real provider mode: `{str(bool(payload['real_provider_mode'])).lower()}`",
             f"- actual HTTP transport: `{str(bool(payload['actual_http_transport'])).lower()}`",
             f"- test HTTP server: `{str(bool(payload['test_http_server'])).lower()}`",
             f"- fake server evidence, not real success: `{str(bool(payload['fake_server_evidence_not_real_success'])).lower()}`",
-            "- real provider touched: `false`",
+            f"- real provider touched: `{str(bool(payload.get('real_provider_touched'))).lower()}`",
             "- raw provider body persisted: `false`",
             "- DB written: `false`",
             "- review enqueued: `false`",
             "- canonical state mutated: `false`",
+            "- table-loop used: `false`",
             "- behavior memory update: `false`",
             "",
         )
     )
+
+
+def _provider_preview_copy(payload: Mapping[str, Any]) -> str:
+    if payload.get("real_provider_success") is True:
+        return (
+            "Real provider success. 真实 provider 已跑通. "
+            f"provider_preset={payload.get('provider_preset')}. "
+            f"provider_model={payload.get('provider_model', '')}. "
+            f"stop_reason={payload.get('stop_reason')}. "
+            "raw_provider_body_persisted=false. "
+            "DB/review/canonical/table-loop untouched."
+        )
+    if payload.get("real_provider_mode"):
+        return (
+            "real-provider mode. actual HTTP transport. test HTTP server. "
+            "fake-server evidence, not real provider success. real_network_call=false."
+        )
+    return "Mock provider only."
+
+
+def _provider_preview_card(payload: Mapping[str, Any]) -> str:
+    if payload.get("real_provider_success") is True:
+        return "\n".join(
+            (
+                "- Real provider success",
+                "- 真实 provider 已跑通",
+                "- Localhost Ollama",
+                f"- provider_preset={payload.get('provider_preset')}",
+                f"- provider_model={payload.get('provider_model', '')}",
+                f"- provider_base_url_host={payload.get('provider_base_url_host', '')}",
+                f"- stop_reason={payload.get('stop_reason')}",
+                "- raw_provider_body_persisted=false",
+                "- DB/review/canonical/table-loop untouched",
+            )
+        )
+    if payload.get("real_provider_mode"):
+        return "\n".join(
+            (
+                "- real-provider mode",
+                "- actual HTTP transport",
+                "- test HTTP server",
+                "- fake-server evidence, not real provider success",
+                "- real_network_call=false",
+            )
+        )
+    return "- Mock provider only"
 
 
 def _validate_args(args: argparse.Namespace) -> tuple[str, str] | None:
@@ -1415,6 +1505,54 @@ def _provider_mode(args: argparse.Namespace) -> str:
     if args.real_provider:
         return "real_provider_flag"
     return "mock_provider"
+
+
+def _provider_base_url_host(args: argparse.Namespace) -> str:
+    if not args.real_provider or not args.base_url:
+        return ""
+    return str(urlparse(str(args.base_url)).hostname or "")
+
+
+def _real_provider_success(
+    *,
+    real_provider_mode: bool,
+    provider_called: bool,
+    test_http_server: bool,
+    stop_reason: str,
+    raw_provider_body_persisted: bool,
+    db_written: bool,
+    review_enqueued: bool,
+    canonical_state_mutated: bool,
+    table_loop_used: bool,
+    behavior_memory_updated: bool,
+) -> bool:
+    return (
+        real_provider_mode
+        and provider_called
+        and not test_http_server
+        and stop_reason == AiSandboxFullAutoStopReason.MAX_ROUNDS_REACHED.value
+        and not raw_provider_body_persisted
+        and not db_written
+        and not review_enqueued
+        and not canonical_state_mutated
+        and not table_loop_used
+        and not behavior_memory_updated
+    )
+
+
+def _real_provider_smoke_status(
+    *,
+    real_provider_mode: bool,
+    test_http_server: bool,
+    real_provider_success: bool,
+) -> str:
+    if real_provider_success:
+        return "completed"
+    if real_provider_mode and test_http_server:
+        return "fake_server_evidence_not_real_success"
+    if real_provider_mode:
+        return "failed_safe"
+    return "mock_provider_only"
 
 
 def _safe_generation_failure(

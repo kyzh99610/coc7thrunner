@@ -648,6 +648,59 @@ def test_fake_http_server_success_generates_scenario_party_and_two_round_run(
         "loop_turn",
         "loop_turn",
     ]
+    assert result.run_json["real_provider_success"] is False
+    assert result.run_json["not_mock_provider"] is True
+    assert result.run_json["not_fake_server"] is False
+
+
+def test_localhost_provider_shaped_completion_marks_real_provider_success(
+    tmp_path: Path,
+) -> None:
+    with _fake_generated_provider_server() as server:
+        result = _run_real_preview(
+            tmp_path,
+            base_url=server.url,
+            players=2,
+            max_rounds=1,
+            omit=("--test-http-server",),
+            extra=(
+                "--provider-preset",
+                "ollama-generate",
+                "--provider-model",
+                "qwen2.5:1.5b",
+                "--provider-model-source",
+                "ollama_tags",
+            ),
+        )
+
+    assert result.code == 0
+    assert result.run_json["provider_called"] is True
+    assert result.run_json["real_provider_success"] is True
+    assert result.run_json["real_provider_smoke_status"] == "completed"
+    assert result.run_json["not_mock_provider"] is True
+    assert result.run_json["not_fake_server"] is True
+    assert result.run_json["provider_base_url_host"] == "127.0.0.1"
+    assert result.run_json["provider_preset"] == "ollama-generate"
+    assert result.run_json["provider_model"] == "qwen2.5:1.5b"
+    assert result.run_json["provider_model_source"] == "ollama_tags"
+    assert result.run_json["scenario_generated"] is True
+    assert result.run_json["party_generated"] is True
+    assert result.run_json["loop_ran"] is True
+    assert result.run_json["max_rounds_reached"] is True
+    assert result.run_json["raw_provider_body_persisted"] is False
+    assert result.run_json["retry_count"] == 0
+    assert result.run_json["db_written"] is False
+    assert result.run_json["review_enqueued"] is False
+    assert result.run_json["canonical_state_mutated"] is False
+    assert result.run_json["table_loop_used"] is False
+    assert result.run_json["behavior_memory_updated"] is False
+    assert server.call_count == 5
+    assert "Real provider success" in result.preview_markdown
+    assert "真实 provider 已跑通" in result.preview_markdown
+    assert "provider_model=qwen2.5:1.5b" in result.preview_markdown
+    assert "stop_reason=max_rounds_reached" in result.preview_markdown
+    assert "raw_provider_body_persisted=false" in result.preview_markdown
+    assert "DB/review/canonical/table-loop untouched" in result.preview_markdown
 
 
 def test_fake_http_server_success_supports_four_pl_one_round(tmp_path: Path) -> None:

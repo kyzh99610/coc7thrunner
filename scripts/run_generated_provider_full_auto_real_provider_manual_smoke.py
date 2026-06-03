@@ -34,6 +34,9 @@ from coc_runner.cli.ai_sandbox_generated_provider_full_auto_preview import (
 from coc_runner.cli.ai_sandbox_generated_provider_full_auto_report_html import (
     run_ai_sandbox_generated_provider_full_auto_report_html,
 )
+from coc_runner.cli.ai_sandbox_generated_full_auto_replay_viewer import (
+    run_ai_sandbox_generated_full_auto_replay_viewer,
+)
 from scripts.visual_smoke_generated_provider_full_auto_report import run_visual_smoke
 
 
@@ -163,6 +166,8 @@ def run_manual_smoke(
         "preview_md": output_dir / "generated-provider-full-auto-real-provider-manual-smoke-preview.md",
         "summary_md": output_dir / "generated-provider-full-auto-real-provider-manual-smoke-run-summary.md",
         "report_html": output_dir / "generated-provider-full-auto-real-provider-manual-smoke-report.html",
+        "replay_html": output_dir / "generated-provider-full-auto-real-provider-manual-smoke-replay-viewer.html",
+        "replay_md": output_dir / "generated-provider-full-auto-real-provider-manual-smoke-replay-viewer.md",
         "smoke_json": output_dir / f"generated-provider-full-auto-real-provider-manual-smoke-report-{width}x{height}.json",
         "smoke_md": output_dir / "generated-provider-full-auto-real-provider-manual-smoke-visual-smoke.md",
         "smoke_png": output_dir / f"generated-provider-full-auto-real-provider-manual-smoke-report-{width}x{height}.png",
@@ -277,6 +282,42 @@ def run_manual_smoke(
             locale_fields=locale_fields,
         )
 
+    replay_stdout = io.StringIO()
+    replay_stderr = io.StringIO()
+    replay_code = run_ai_sandbox_generated_full_auto_replay_viewer(
+        [
+            "--run-json",
+            str(final_paths["run_json"]),
+            "--preview-md",
+            str(final_paths["preview_md"]),
+            "--summary-md",
+            str(final_paths["summary_md"]),
+            "--output-html",
+            str(final_paths["replay_html"]),
+            "--output-md",
+            str(final_paths["replay_md"]),
+            "--sandbox-only-ack",
+            "--artifact-only-ack",
+            "--non-authoritative-ack",
+            "--no-db-write",
+            "--no-real-provider",
+            "--no-review-enqueue",
+            "--no-canonical-mutation",
+            "--no-table-loop",
+        ],
+        stdout=replay_stdout,
+        stderr=replay_stderr,
+    )
+    if replay_code != 0:
+        return _write_failure_report(
+            output_dir=output_dir,
+            reason="manual_smoke_replay_viewer_failed",
+            detail=replay_stderr.getvalue(),
+            paths=final_paths,
+            preset_fields=preset_fields,
+            locale_fields=locale_fields,
+        )
+
     smoke_payload = run_visual_smoke(
         html_path=final_paths["report_html"],
         output_dir=smoke_dir,
@@ -309,6 +350,16 @@ def run_manual_smoke(
         "wrong_type_fields": run_payload.get("wrong_type_fields", []),
         "repair_attempted": run_payload.get("repair_attempted", False),
         "repair_success": run_payload.get("repair_success", False),
+        "real_provider_success": run_payload.get("real_provider_success", False),
+        "real_provider_smoke_status": run_payload.get(
+            "real_provider_smoke_status",
+            "",
+        ),
+        "provider_called": run_payload.get("provider_called", True),
+        "not_mock_provider": run_payload.get("not_mock_provider", True),
+        "not_fake_server": run_payload.get("not_fake_server", not test_http_server),
+        "provider_base_url_host": run_payload.get("provider_base_url_host", ""),
+        "max_rounds_reached": run_payload.get("max_rounds_reached", False),
         "turn_contract_stage": run_payload.get("turn_contract_stage", ""),
         "turn_contract_error_code": run_payload.get("turn_contract_error_code", ""),
         "turn_contract_missing_fields": run_payload.get(
@@ -344,6 +395,8 @@ def run_manual_smoke(
         "preview_md_path": str(final_paths["preview_md"]),
         "summary_md_path": str(final_paths["summary_md"]),
         "report_html_path": str(final_paths["report_html"]),
+        "replay_html_path": str(final_paths["replay_html"]),
+        "replay_md_path": str(final_paths["replay_md"]),
         "smoke_json_path": str(final_paths["smoke_json"]),
         "smoke_md_path": str(final_paths["smoke_md"]),
         "screenshot_path": str(final_paths["smoke_png"]),
@@ -528,6 +581,9 @@ def _normalize_fake_server_manual_run_json(path: Path) -> None:
     payload["test_http_server"] = True
     payload["real_network_call"] = False
     payload["fake_server_evidence_not_real_success"] = True
+    payload["not_fake_server"] = False
+    payload["real_provider_success"] = False
+    payload["real_provider_smoke_status"] = "fake_server_evidence_not_real_success"
     payload["raw_provider_body_persisted"] = False
     payload["process_manager_used"] = False
     payload["retry_used"] = False

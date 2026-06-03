@@ -56,6 +56,22 @@ class ManualSmokeRecorder:
             "skipped": False,
             "stop_reason": "max_rounds_reached" if self.ok else "provider_error",
             "run_json_path": str(Path(kwargs["output_dir"]) / "run.json"),
+            "preview_md_path": str(Path(kwargs["output_dir"]) / "preview.md"),
+            "summary_md_path": str(Path(kwargs["output_dir"]) / "summary.md"),
+            "report_html_path": str(Path(kwargs["output_dir"]) / "report.html"),
+            "replay_html_path": str(Path(kwargs["output_dir"]) / "replay.html"),
+            "replay_md_path": str(Path(kwargs["output_dir"]) / "replay.md"),
+            "real_provider_success": self.ok,
+            "real_provider_smoke_status": "completed" if self.ok else "failed_safe",
+            "provider_base_url_host": "127.0.0.1" if self.ok else "",
+            "provider_called": True,
+            "not_mock_provider": self.ok,
+            "not_fake_server": self.ok,
+            "scenario_generated": self.ok,
+            "party_generated": self.ok,
+            "loop_ran": self.ok,
+            "run_completed": self.ok,
+            "max_rounds_reached": self.ok,
             "raw_provider_body_persisted": False,
             "retry_used": False,
         }
@@ -599,13 +615,41 @@ def test_report_surfaces_manual_smoke_turn_contract_diagnostics(tmp_path: Path) 
     )
 
     assert payload["smoke_status"] == "failed_safe"
-    assert payload["phase"] == "47E"
+    assert payload["phase"] == "47F"
     assert payload["turn_contract_stage"] == "loop_turn"
     assert payload["turn_contract_error_code"] == "turn_json_missing_required_field"
     assert payload["turn_contract_missing_fields"] == ["keeper_response_type"]
     assert payload["turn_contract_repair_actions"] == ["filled_actor_id_from_request"]
     assert payload["turn_contract_repair_attempted"] is True
     assert payload["turn_contract_actor_id"] == "keeper"
+
+
+def test_orchestration_report_records_real_provider_success_summary(
+    tmp_path: Path,
+) -> None:
+    payload = _run_with_http_map(
+        tmp_path,
+        {OLLAMA_TAGS_URL: HttpProbeResult(ok=True, status_code=200, payload={"models": [{"name": "qwen2.5:1.5b"}]})},
+    )
+
+    assert payload["real_provider_success"] is True
+    assert payload["real_provider_smoke_status"] == "completed"
+    assert payload["provider_called"] is True
+    assert payload["provider_model"] == "qwen2.5:1.5b"
+    assert payload["provider_base_url_host"] == "127.0.0.1"
+    assert payload["scenario_generated"] is True
+    assert payload["party_generated"] is True
+    assert payload["loop_ran"] is True
+    assert payload["run_completed"] is True
+    assert payload["max_rounds_reached"] is True
+    assert payload["raw_provider_body_persisted"] is False
+    assert payload["retry_count"] == 0
+    assert payload["db_written"] is False
+    assert payload["review_enqueued"] is False
+    assert payload["canonical_state_mutated"] is False
+    assert payload["table_loop_used"] is False
+    assert payload["behavior_memory_updated"] is False
+    assert "replay_html_path" in payload["artifacts"]
 
 
 @pytest.mark.parametrize(
