@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from html import escape
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -25,6 +26,19 @@ def build_sandbox_run_index_report(
         for record in report_records
     )
     status = "unsafe_sanitized_summary_marker_found" if marker_found else read_status
+    successful_runs = [
+        record
+        for record in report_records
+        if bool(record.get("real_provider_success"))
+    ]
+    provider_models_seen = sorted(
+        {
+            str(record.get("provider_model"))
+            for record in report_records
+            if str(record.get("provider_model") or "").strip()
+        }
+    )
+    latest_record = report_records[0] if report_records else {}
     return {
         "report_id": REPORT_ID,
         "db_path": str(db_path),
@@ -35,6 +49,11 @@ def build_sandbox_run_index_report(
         "record_count": len(report_records),
         "limit": int(limit),
         "records": report_records,
+        "successful_real_provider_runs": len(successful_runs),
+        "failed_or_incomplete_runs": len(report_records) - len(successful_runs),
+        "provider_models_seen": provider_models_seen,
+        "latest_run_fingerprint": str(latest_record.get("run_fingerprint") or ""),
+        "latest_stop_reason": str(latest_record.get("stop_reason") or ""),
         "db_written": False,
         "review_enqueued": False,
         "canonical_state_mutated": False,
@@ -46,6 +65,66 @@ def build_sandbox_run_index_report(
         ),
         "unsafe_sanitized_summary_marker_found": marker_found,
     }
+
+
+def render_sandbox_run_index_html(report: Mapping[str, Any]) -> str:
+    records = [record for record in report.get("records") or [] if isinstance(record, Mapping)]
+    rows = "\n".join(_html_record_row(record) for record in records)
+    if not rows:
+        rows = '<tr><td colspan="13">No records found.</td></tr>'
+    return "\n".join(
+        (
+            "<!doctype html>",
+            '<html lang="zh-CN">',
+            "<head>",
+            '<meta charset="utf-8">',
+            "<title>AI Sandbox Smoke Run Index</title>",
+            "<style>",
+            "body{font-family:Segoe UI,'Microsoft YaHei',sans-serif;margin:2rem;background:#f6f2ea;color:#1f2523}",
+            ".cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:1rem;margin:1rem 0}",
+            ".card{background:#fff;border:1px solid #d8cfc1;border-radius:12px;padding:1rem}",
+            "table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #d8cfc1}",
+            "th,td{border-bottom:1px solid #e9dfd1;padding:.6rem;text-align:left;vertical-align:top}",
+            "th{background:#efe3d0}",
+            "code{font-family:Consolas,monospace;word-break:break-all}",
+            ".boundary{background:#e8f0e6;border:1px solid #cadbc3;border-radius:12px;padding:1rem}",
+            "</style>",
+            "</head>",
+            "<body>",
+            "<h1>AI Sandbox Smoke Run Index</h1>",
+            "<h2>AI 沙盒 smoke run 索引</h2>",
+            '<p class="boundary">Dev-only · Read-only · No production DB · No canonical mutation · No review enqueue · No table-loop · No behavior memory update</p>',
+            '<section class="cards">',
+            _summary_card("record_count", report.get("record_count")),
+            _summary_card("successful_real_provider_runs", report.get("successful_real_provider_runs")),
+            _summary_card("failed_or_incomplete_runs", report.get("failed_or_incomplete_runs")),
+            _summary_card("latest_provider_model", _latest_provider_model(records)),
+            _summary_card("latest_stop_reason", report.get("latest_stop_reason")),
+            _summary_card("production_db_touched", _bool_label(report.get("production_db_touched"))),
+            "</section>",
+            "<table>",
+            "<thead><tr>",
+            "<th>created_at_utc</th>",
+            "<th>run_fingerprint</th>",
+            "<th>provider_preset</th>",
+            "<th>provider_model</th>",
+            "<th>real_provider_success</th>",
+            "<th>real_provider_smoke_status</th>",
+            "<th>stop_reason</th>",
+            "<th>max_rounds_reached</th>",
+            "<th>provider_called</th>",
+            "<th>total_provider_call_count</th>",
+            "<th>retry_count</th>",
+            "<th>raw_provider_body_persisted</th>",
+            "<th>artifact path labels</th>",
+            "</tr></thead>",
+            f"<tbody>{rows}</tbody>",
+            "</table>",
+            "</body>",
+            "</html>",
+            "",
+        )
+    )
 
 
 def render_sandbox_run_index_markdown(report: Mapping[str, Any]) -> str:
@@ -65,6 +144,11 @@ def render_sandbox_run_index_markdown(report: Mapping[str, Any]) -> str:
         f"- db_path: `{report.get('db_path')}`",
         f"- record_count: `{report.get('record_count')}`",
         f"- limit: `{report.get('limit')}`",
+        f"- successful_real_provider_runs: `{report.get('successful_real_provider_runs')}`",
+        f"- failed_or_incomplete_runs: `{report.get('failed_or_incomplete_runs')}`",
+        f"- provider_models_seen: `{', '.join(str(model) for model in report.get('provider_models_seen') or [])}`",
+        f"- latest_run_fingerprint: `{report.get('latest_run_fingerprint')}`",
+        f"- latest_stop_reason: `{report.get('latest_stop_reason')}`",
         f"- read_only: `{str(bool(report.get('read_only'))).lower()}`",
         f"- dev_db_only: `{str(bool(report.get('dev_db_only'))).lower()}`",
         f"- production_db_touched: `{str(bool(report.get('production_db_touched'))).lower()}`",
@@ -154,6 +238,53 @@ def _report_record(record: Mapping[str, Any]) -> JsonObject:
         },
         "unsafe_sanitized_summary_marker_found": marker is not None,
     }
+
+
+def _summary_card(label: str, value: Any) -> str:
+    return (
+        '<div class="card">'
+        f"<strong>{escape(str(label))}</strong>"
+        f"<br><code>{escape(str(value or ''))}</code>"
+        "</div>"
+    )
+
+
+def _html_record_row(record: Mapping[str, Any]) -> str:
+    artifact_paths = record.get("artifact_paths") or {}
+    if not isinstance(artifact_paths, Mapping):
+        artifact_paths = {}
+    artifacts = "<br>".join(
+        (
+            f"run_json: <code>{escape(str(artifact_paths.get('run_json') or ''))}</code>",
+            f"preview_md: <code>{escape(str(artifact_paths.get('preview_md') or ''))}</code>",
+            f"report_html: <code>{escape(str(artifact_paths.get('report_html') or ''))}</code>",
+            f"replay_viewer: <code>{escape(str(artifact_paths.get('replay_viewer') or ''))}</code>",
+        )
+    )
+    cells = (
+        record.get("created_at_utc"),
+        record.get("run_fingerprint"),
+        record.get("provider_preset"),
+        record.get("provider_model"),
+        _bool_label(record.get("real_provider_success")),
+        record.get("real_provider_smoke_status"),
+        record.get("stop_reason"),
+        _bool_label(record.get("max_rounds_reached")),
+        _bool_label(record.get("provider_called")),
+        record.get("total_provider_call_count"),
+        record.get("retry_count"),
+        _bool_label(record.get("raw_provider_body_persisted")),
+    )
+    cells_html = "".join(
+        f"<td><code>{escape(str(value or ''))}</code></td>" for value in cells
+    )
+    return f"<tr>{cells_html}<td>{artifacts}</td></tr>"
+
+
+def _latest_provider_model(records: Sequence[Mapping[str, Any]]) -> str:
+    if not records:
+        return ""
+    return str(records[0].get("provider_model") or "")
 
 
 def _bool_label(value: Any) -> str:

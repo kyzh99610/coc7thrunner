@@ -16,6 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from coc_runner.application.ai_sandbox_run_index_report import (
     build_sandbox_run_index_report,
+    render_sandbox_run_index_html,
     render_sandbox_run_index_markdown,
 )
 from coc_runner.infrastructure.ai_sandbox_run_persistence_sqlite import (
@@ -38,6 +39,7 @@ REQUIRED_ACK_FLAGS = {
 
 REPORT_JSON_NAME = "ai-sandbox-smoke-run-index-report.json"
 REPORT_MD_NAME = "ai-sandbox-smoke-run-index-report.md"
+REPORT_HTML_NAME = "ai-sandbox-smoke-run-index-report.html"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -137,15 +139,21 @@ def run(
     report_dir.mkdir(parents=True, exist_ok=True)
     json_report_path = report_dir / REPORT_JSON_NAME
     md_report_path = report_dir / REPORT_MD_NAME
+    html_report_path = report_dir / REPORT_HTML_NAME
     report["ok"] = True
     report["report_json_path"] = str(json_report_path)
     report["report_md_path"] = str(md_report_path)
+    report["report_html_path"] = str(html_report_path)
     json_report_path.write_text(
         json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2),
         encoding="utf-8",
     )
     md_report_path.write_text(
         render_sandbox_run_index_markdown(report),
+        encoding="utf-8",
+    )
+    html_report_path.write_text(
+        render_sandbox_run_index_html(report),
         encoding="utf-8",
     )
     _write_json(output, report)

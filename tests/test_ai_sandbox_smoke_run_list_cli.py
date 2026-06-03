@@ -40,6 +40,12 @@ def test_cli_creates_markdown_report(tmp_path: Path) -> None:
     assert result["md_path"].exists()
 
 
+def test_cli_creates_html_report(tmp_path: Path) -> None:
+    result = _run_cli(tmp_path)
+
+    assert result["html_path"].exists()
+
+
 @pytest.mark.parametrize(
     "missing_ack",
     (
@@ -113,6 +119,16 @@ def test_json_report_has_read_only_safety_flags(tmp_path: Path) -> None:
     assert payload["behavior_memory_updated"] is False
 
 
+def test_json_report_has_aggregate_fields(tmp_path: Path) -> None:
+    payload = _run_cli(tmp_path)["report"]
+
+    assert payload["successful_real_provider_runs"] == 1
+    assert payload["failed_or_incomplete_runs"] == 0
+    assert payload["provider_models_seen"] == ["qwen2.5:1.5b"]
+    assert payload["latest_run_fingerprint"] == "run-fingerprint-48b"
+    assert payload["latest_stop_reason"] == "max_rounds_reached"
+
+
 def test_markdown_contains_required_index_copy(tmp_path: Path) -> None:
     result = _run_cli(tmp_path)
     markdown = result["md_path"].read_text(encoding="utf-8")
@@ -121,6 +137,33 @@ def test_markdown_contains_required_index_copy(tmp_path: Path) -> None:
     assert "Dev-only" in markdown
     assert "Read-only" in markdown
     assert "qwen2.5:1.5b" in markdown
+
+
+def test_html_contains_required_index_copy_and_table_fields(tmp_path: Path) -> None:
+    result = _run_cli(tmp_path)
+    html = result["html_path"].read_text(encoding="utf-8")
+
+    assert "AI Sandbox Smoke Run Index" in html
+    assert "AI 沙盒 smoke run 索引" in html
+    assert "Dev-only" in html
+    assert "Read-only" in html
+    assert "No production DB" in html
+    assert "qwen2.5:1.5b" in html
+    assert "max_rounds_reached" in html
+    assert "real_provider_success" in html
+    assert "raw_provider_body_persisted" in html
+    assert "artifact path labels" in html
+
+
+def test_html_has_no_script_external_js_or_remote_image(tmp_path: Path) -> None:
+    result = _run_cli(tmp_path)
+    html = result["html_path"].read_text(encoding="utf-8").casefold()
+
+    assert "<script" not in html
+    assert "src=" not in html
+    assert "<img" not in html
+    assert "http://" not in html
+    assert "https://" not in html
 
 
 @pytest.mark.parametrize(
@@ -215,11 +258,13 @@ def _run_cli(tmp_path: Path, *, db_path: Path | None = None) -> dict[str, object
     payload = json.loads(stdout.getvalue())
     json_path = output_dir / "ai-sandbox-smoke-run-index-report.json"
     md_path = output_dir / "ai-sandbox-smoke-run-index-report.md"
+    html_path = output_dir / "ai-sandbox-smoke-run-index-report.html"
     return {
         "payload": payload,
         "report": json.loads(json_path.read_text(encoding="utf-8")),
         "json_path": json_path,
         "md_path": md_path,
+        "html_path": html_path,
     }
 
 
