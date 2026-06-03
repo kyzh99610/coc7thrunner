@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 
 from coc_runner.application.ai_sandbox_provider_json_contract import (
+    KEEPER_TURN_JSON_REQUIRED_FIELDS,
     PARTY_JSON_REQUIRED_FIELDS,
     PARTY_PLAYER_REQUIRED_FIELDS,
+    PLAYER_TURN_JSON_REQUIRED_FIELDS,
     SCENARIO_JSON_REQUIRED_FIELDS,
     extract_provider_json_contract,
     provider_json_contract_for_request,
@@ -31,6 +33,35 @@ def test_party_contract_prompt_lists_player_required_fields() -> None:
     for field in PARTY_JSON_REQUIRED_FIELDS:
         assert field in text
     for field in PARTY_PLAYER_REQUIRED_FIELDS:
+        assert field in text
+
+
+def test_loop_turn_contract_prompt_lists_player_fields_and_enums() -> None:
+    contract = provider_json_contract_for_request(
+        "loop_turn",
+        {"actor_id": "investigator-1", "role": "player"},
+    )
+    text = json.dumps(contract, ensure_ascii=False)
+
+    assert "Return JSON only." in text
+    assert "Use exactly these keys." in text
+    assert "No Markdown." in text
+    assert "player_action" in text
+    assert "inspect_scene" in text
+    for field in PLAYER_TURN_JSON_REQUIRED_FIELDS:
+        assert field in text
+
+
+def test_loop_turn_contract_prompt_lists_keeper_fields_and_enums() -> None:
+    contract = provider_json_contract_for_request(
+        "loop_turn",
+        {"actor_id": "keeper", "role": "keeper"},
+    )
+    text = json.dumps(contract, ensure_ascii=False)
+
+    assert "keeper_response" in text
+    assert "frame_scene" in text
+    for field in KEEPER_TURN_JSON_REQUIRED_FIELDS:
         assert field in text
 
 
@@ -168,6 +199,161 @@ def test_legacy_fake_server_adapter_shape_is_normalized_without_raw_body() -> No
     assert result.diagnostics.raw_provider_body_persisted is False
 
 
+def test_player_turn_contract_normalizes_valid_payload() -> None:
+    result = extract_provider_json_contract(
+        text=f"preface {_player_turn_json()}",
+        contract_stage="loop_turn",
+        actor_id="investigator-1",
+        actor_role="player",
+    )
+
+    assert result.ok is True
+    assert result.payload is not None
+    assert result.payload["status"] == "ok"
+    assert result.payload["safe_summary"] == "我检查前台登记簿。"
+    assert result.payload["metadata"]["action_intent"] == "inspect_scene"
+    assert result.payload["metadata"]["action_intent_zh"] == "调查现场"
+    assert result.payload["metadata"]["scene_progression_tag"] == "object_examined"
+    assert result.payload["metadata"]["turn_contract_error_code"] == "ok"
+    assert result.diagnostics.to_payload()["actor_role"] == "player"
+    assert result.diagnostics.raw_provider_body_persisted is False
+
+
+def test_keeper_turn_contract_normalizes_valid_payload() -> None:
+    result = extract_provider_json_contract(
+        text=f"```json\n{_keeper_turn_json()}\n```",
+        contract_stage="loop_turn",
+        actor_id="keeper",
+        actor_role="keeper",
+    )
+
+    assert result.ok is True
+    assert result.payload is not None
+    assert result.payload["safe_summary"] == "雾气让证词互相矛盾。"
+    assert result.payload["metadata"]["keeper_response_type"] == "frame_scene"
+    assert result.payload["metadata"]["keeper_response_type_zh"] == "铺设场景"
+    assert result.payload["metadata"]["scene_progression_tag_zh"] == "开场钩子"
+
+
+def test_turn_contract_derives_missing_zh_labels_when_enums_are_valid() -> None:
+    payload = json.loads(_player_turn_json())
+    del payload["action_intent_zh"]
+    del payload["scene_progression_tag_zh"]
+    result = extract_provider_json_contract(
+        text=json.dumps(payload, ensure_ascii=False),
+        contract_stage="loop_turn",
+        actor_id="investigator-1",
+        actor_role="player",
+    )
+
+    assert result.ok is True
+    assert result.payload is not None
+    assert result.payload["metadata"]["action_intent_zh"] == "调查现场"
+    assert result.payload["metadata"]["scene_progression_tag_zh"] == "检查物件"
+
+
+def test_turn_contract_missing_required_field_fails_closed() -> None:
+    payload = json.loads(_player_turn_json())
+    del payload["action_intent"]
+    result = extract_provider_json_contract(
+        text=json.dumps(payload, ensure_ascii=False),
+        contract_stage="loop_turn",
+        actor_id="investigator-1",
+        actor_role="player",
+    )
+
+    assert result.ok is False
+    assert result.diagnostics.contract_error_code == "turn_json_missing_required_field"
+    assert result.diagnostics.missing_fields == ("action_intent",)
+    assert result.diagnostics.actor_id == "investigator-1"
+
+
+def test_turn_contract_invalid_enum_fails_closed() -> None:
+    payload = json.loads(_keeper_turn_json())
+    payload["keeper_response_type"] = "make_canonical_truth"
+    result = extract_provider_json_contract(
+        text=json.dumps(payload, ensure_ascii=False),
+        contract_stage="loop_turn",
+        actor_id="keeper",
+        actor_role="keeper",
+    )
+
+    assert result.ok is False
+    assert result.diagnostics.contract_error_code == "turn_json_invalid_enum"
+    assert result.diagnostics.invalid_enum_fields == ("keeper_response_type",)
+
+
+def test_turn_contract_wrong_role_or_kind_fails_closed() -> None:
+    payload = json.loads(_player_turn_json())
+    payload["actor_role"] = "keeper"
+    result = extract_provider_json_contract(
+        text=json.dumps(payload, ensure_ascii=False),
+        contract_stage="loop_turn",
+        actor_id="investigator-1",
+        actor_role="player",
+    )
+
+    assert result.ok is False
+    assert result.diagnostics.contract_error_code == "turn_json_wrong_type"
+    assert "actor_role" in result.diagnostics.wrong_type_fields
+
+
+def test_turn_contract_trailing_comma_repair_is_sanitized() -> None:
+    raw = _player_turn_json().replace(
+        '"not_authoritative": true',
+        '"not_authoritative": true,',
+    )
+    result = extract_provider_json_contract(
+        text=raw,
+        contract_stage="loop_turn",
+        actor_id="investigator-1",
+        actor_role="player",
+    )
+
+    assert result.ok is True
+    assert result.diagnostics.repair_attempted is True
+    assert result.diagnostics.repair_success is True
+    diagnostics_text = json.dumps(result.diagnostics.to_payload(), ensure_ascii=False)
+    assert "我检查前台登记簿" not in diagnostics_text
+
+
+def test_turn_contract_unsafe_marker_fails_closed() -> None:
+    payload = json.loads(_player_turn_json())
+    payload["player_visible_text"] = "raw_context"
+    result = extract_provider_json_contract(
+        text=json.dumps(payload, ensure_ascii=False),
+        contract_stage="loop_turn",
+        actor_id="investigator-1",
+        actor_role="player",
+    )
+
+    assert result.ok is False
+    assert result.diagnostics.contract_error_code == "turn_json_unsafe_marker"
+    assert result.diagnostics.raw_provider_body_persisted is False
+
+
+def test_legacy_loop_turn_fake_server_shape_is_normalized() -> None:
+    result = extract_provider_json_contract(
+        text=json.dumps(
+            {
+                "status": "ok",
+                "event_kind": "PLAYER_INTENT",
+                "safe_summary": "legacy fake turn",
+                "metadata": {"provider_shape": "fake"},
+            },
+            ensure_ascii=False,
+        ),
+        contract_stage="loop_turn",
+        actor_id="investigator-1",
+        actor_role="player",
+    )
+
+    assert result.ok is True
+    assert result.payload is not None
+    assert result.payload["metadata"]["turn_contract_legacy_shape_repaired"] == "true"
+    assert result.payload["metadata"]["action_intent"] == "inspect_scene"
+
+
 def _scenario_json() -> str:
     return json.dumps(
         {
@@ -213,6 +399,46 @@ def _party_json() -> str:
                     },
                 ],
             },
+        },
+        ensure_ascii=False,
+    )
+
+
+def _player_turn_json() -> str:
+    return json.dumps(
+        {
+            "actor_id": "investigator-1",
+            "actor_role": "player",
+            "turn_kind": "player_action",
+            "public_turn_summary": "调查员检查前台登记簿。",
+            "action_intent": "inspect_scene",
+            "action_intent_zh": "调查现场",
+            "action_choice_reason": "Looks for public-safe evidence before moving.",
+            "action_choice_reason_zh": "先找公开安全证据，再决定是否移动。",
+            "scene_progression_tag": "object_examined",
+            "scene_progression_tag_zh": "检查物件",
+            "player_visible_text": "我检查前台登记簿。",
+            "not_authoritative": True,
+        },
+        ensure_ascii=False,
+    )
+
+
+def _keeper_turn_json() -> str:
+    return json.dumps(
+        {
+            "actor_id": "keeper",
+            "actor_role": "keeper",
+            "turn_kind": "keeper_response",
+            "public_turn_summary": "KP 描述雾气与矛盾证词。",
+            "keeper_response_type": "frame_scene",
+            "keeper_response_type_zh": "铺设场景",
+            "keeper_response_reason": "Keeps the opening clue public-safe.",
+            "keeper_response_reason_zh": "让开场线索保持公开安全。",
+            "scene_progression_tag": "opening_hook",
+            "scene_progression_tag_zh": "开场钩子",
+            "keeper_visible_text": "雾气让证词互相矛盾。",
+            "not_authoritative": True,
         },
         ensure_ascii=False,
     )

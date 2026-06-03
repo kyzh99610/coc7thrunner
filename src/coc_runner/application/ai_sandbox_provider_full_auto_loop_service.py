@@ -58,7 +58,7 @@ from coc_runner.application.ai_sandbox_turn_action_semantics import (
 
 JsonObject = dict[str, Any]
 
-_MAX_METADATA_ITEMS = 16
+_MAX_METADATA_ITEMS = 32
 _MAX_METADATA_VALUE_LENGTH = 240
 
 
@@ -472,6 +472,11 @@ class AiSandboxProviderFullAutoLoopService:
                     stop_reason = _stop_reason_for_turn_output(
                         turn_output,
                         output_warnings=output_warnings,
+                    )
+                    state = _state_with_turn_contract_diagnostics(
+                        state=state,
+                        turn_output=turn_output,
+                        state_policy=self._state_policy,
                     )
                     round_stopped = True
                     break
@@ -928,6 +933,7 @@ def _sanitize_turn_output(
         metadata={
             "source": "provider_full_auto_loop_sanitizer",
             **turn_action_semantics_metadata(semantics),
+            **_turn_contract_event_metadata(turn_metadata),
             **rule_cue_metadata(rule_cues),
         },
         not_authoritative=True,
@@ -990,6 +996,13 @@ def _status_to_stop_reason(status: str) -> AiSandboxFullAutoStopReason:
         "timeout": AiSandboxFullAutoStopReason.TIMEOUT,
         "invalid_json": AiSandboxFullAutoStopReason.INVALID_JSON,
         "invalid_output": AiSandboxFullAutoStopReason.INVALID_JSON,
+        "turn_json_parse_failed": AiSandboxFullAutoStopReason.INVALID_JSON,
+        "turn_json_empty_output": AiSandboxFullAutoStopReason.INVALID_JSON,
+        "turn_json_missing_required_field": AiSandboxFullAutoStopReason.INVALID_JSON,
+        "turn_json_wrong_type": AiSandboxFullAutoStopReason.INVALID_JSON,
+        "turn_json_invalid_enum": AiSandboxFullAutoStopReason.INVALID_JSON,
+        "turn_json_repair_failed": AiSandboxFullAutoStopReason.INVALID_JSON,
+        "turn_json_unsafe_marker": AiSandboxFullAutoStopReason.SAFETY_STOP,
         "collector_mismatch": AiSandboxFullAutoStopReason.COLLECTOR_MISMATCH,
         "safety_stop": AiSandboxFullAutoStopReason.SAFETY_STOP,
         "secret_boundary_violation": AiSandboxFullAutoStopReason.SECRET_BOUNDARY_VIOLATION,
@@ -1055,6 +1068,16 @@ def _rule_event_metadata(
         if key
         in ACTION_SEMANTIC_METADATA_KEYS
         | {
+            "turn_contract_stage",
+            "turn_contract_error_code",
+            "turn_contract_missing_fields",
+            "turn_contract_wrong_type_fields",
+            "turn_contract_invalid_enum_fields",
+            "turn_contract_repair_attempted",
+            "turn_contract_repair_success",
+            "turn_contract_actor_id",
+            "turn_contract_actor_role",
+            "raw_provider_body_persisted",
             "rule_cue_count",
             "rule_cue_types",
             "rule_cue_fingerprint",
@@ -1114,6 +1137,54 @@ def _state_metadata_with_rule_cues(
     if event_metadata.get("stop_reason_from_rule_cue"):
         metadata["stop_reason_from_rule_cue"] = event_metadata["stop_reason_from_rule_cue"]
     return metadata
+
+
+def _turn_contract_event_metadata(metadata: Mapping[str, Any]) -> Mapping[str, str]:
+    safe = {
+        str(key): str(value)
+        for key, value in metadata.items()
+        if str(key) in ACTION_SEMANTIC_METADATA_KEYS
+        or str(key).startswith("turn_contract_")
+    }
+    if "raw_provider_body_persisted" in metadata:
+        safe["raw_provider_body_persisted"] = "false"
+    return safe
+
+
+def _state_with_turn_contract_diagnostics(
+    *,
+    state: AiSandboxSyntheticSandboxState,
+    turn_output: AiSandboxProviderFullAutoTurnOutput,
+    state_policy: AiSandboxSyntheticStatePolicy,
+) -> AiSandboxSyntheticSandboxState:
+    turn_metadata = _turn_contract_event_metadata(turn_output.metadata or {})
+    if not turn_metadata:
+        return state
+    updated = AiSandboxSyntheticSandboxState.build(
+        sandbox_state_id=state.sandbox_state_id,
+        run_id=state.run_id,
+        scenario_id=state.scenario_id,
+        party_id=state.party_id,
+        round_index=state.round_index,
+        actor_states=state.actor_states,
+        clue_exposures=state.clue_exposures,
+        timeline_events=state.timeline_events,
+        memory_entries=state.memory_entries,
+        proposed_consequences=state.proposed_consequences,
+        stop_reason=state.stop_reason,
+        metadata={
+            **dict(state.metadata or {}),
+            **turn_metadata,
+            "latest_turn_status": turn_output.status,
+        },
+        not_authoritative=True,
+        canonical_state_mutated=False,
+    )
+    return _with_state_stop_and_fingerprint(
+        state=updated,
+        stop_reason=state.stop_reason,
+        state_policy=state_policy,
+    )
 
 
 def _updated_clue_exposures_for_rule_cues(
@@ -1429,6 +1500,39 @@ def _state_rule_metadata(state: AiSandboxSyntheticSandboxState) -> Mapping[str, 
         ),
         "action_semantics_fingerprint": str(
             action_semantics_summary["action_semantics_fingerprint"]
+        ),
+        **_state_turn_contract_metadata(metadata),
+    }
+
+
+def _state_turn_contract_metadata(metadata: Mapping[str, str]) -> Mapping[str, str]:
+    if not metadata.get("turn_contract_stage"):
+        return {}
+    return {
+        "turn_contract_stage": metadata.get("turn_contract_stage", ""),
+        "turn_contract_error_code": metadata.get("turn_contract_error_code", ""),
+        "turn_contract_missing_fields": metadata.get("turn_contract_missing_fields", ""),
+        "turn_contract_wrong_type_fields": metadata.get(
+            "turn_contract_wrong_type_fields",
+            "",
+        ),
+        "turn_contract_invalid_enum_fields": metadata.get(
+            "turn_contract_invalid_enum_fields",
+            "",
+        ),
+        "turn_contract_repair_attempted": metadata.get(
+            "turn_contract_repair_attempted",
+            "",
+        ),
+        "turn_contract_repair_success": metadata.get(
+            "turn_contract_repair_success",
+            "",
+        ),
+        "turn_contract_actor_id": metadata.get("turn_contract_actor_id", ""),
+        "turn_contract_actor_role": metadata.get("turn_contract_actor_role", ""),
+        "raw_provider_body_persisted": metadata.get(
+            "raw_provider_body_persisted",
+            "false",
         ),
     }
 

@@ -41,7 +41,7 @@ ProcessStarter = Callable[[Sequence[str]], "LocalProcess"]
 ManualSmokeRunner = Callable[..., JsonObject]
 SleepFn = Callable[[float], None]
 
-PHASE = "47C"
+PHASE = "47D"
 OLLAMA_TAGS_URL = "http://127.0.0.1:11434/api/tags"
 OLLAMA_GENERATE_URL = "http://127.0.0.1:11434/api/generate"
 OPENAI_MODEL_URLS = (
@@ -781,6 +781,33 @@ def _base_payload(
         ),
         "repair_attempted": bool((manual_smoke_payload or {}).get("repair_attempted")),
         "repair_success": bool((manual_smoke_payload or {}).get("repair_success")),
+        "turn_contract_stage": str(
+            (manual_smoke_payload or {}).get("turn_contract_stage") or ""
+        ),
+        "turn_contract_error_code": str(
+            (manual_smoke_payload or {}).get("turn_contract_error_code") or ""
+        ),
+        "turn_contract_missing_fields": list(
+            (manual_smoke_payload or {}).get("turn_contract_missing_fields") or []
+        ),
+        "turn_contract_wrong_type_fields": list(
+            (manual_smoke_payload or {}).get("turn_contract_wrong_type_fields") or []
+        ),
+        "turn_contract_invalid_enum_fields": list(
+            (manual_smoke_payload or {}).get("turn_contract_invalid_enum_fields") or []
+        ),
+        "turn_contract_repair_attempted": bool(
+            (manual_smoke_payload or {}).get("turn_contract_repair_attempted")
+        ),
+        "turn_contract_repair_success": bool(
+            (manual_smoke_payload or {}).get("turn_contract_repair_success")
+        ),
+        "turn_contract_actor_id": str(
+            (manual_smoke_payload or {}).get("turn_contract_actor_id") or ""
+        ),
+        "turn_contract_actor_role": str(
+            (manual_smoke_payload or {}).get("turn_contract_actor_role") or ""
+        ),
         "model_download_attempted": (
             bool(discovery.model_download_attempted) if discovery else False
         ),
@@ -877,6 +904,15 @@ def _render_markdown(payload: Mapping[str, Any]) -> str:
             f"- wrong_type_fields: `{', '.join(str(item) for item in payload.get('wrong_type_fields', ()))}`",
             f"- repair_attempted: `{str(bool(payload.get('repair_attempted'))).lower()}`",
             f"- repair_success: `{str(bool(payload.get('repair_success'))).lower()}`",
+            f"- turn_contract_stage: `{payload.get('turn_contract_stage')}`",
+            f"- turn_contract_error_code: `{payload.get('turn_contract_error_code')}`",
+            f"- turn_contract_missing_fields: `{', '.join(str(item) for item in payload.get('turn_contract_missing_fields', ()))}`",
+            f"- turn_contract_wrong_type_fields: `{', '.join(str(item) for item in payload.get('turn_contract_wrong_type_fields', ()))}`",
+            f"- turn_contract_invalid_enum_fields: `{', '.join(str(item) for item in payload.get('turn_contract_invalid_enum_fields', ()))}`",
+            f"- turn_contract_repair_attempted: `{str(bool(payload.get('turn_contract_repair_attempted'))).lower()}`",
+            f"- turn_contract_repair_success: `{str(bool(payload.get('turn_contract_repair_success'))).lower()}`",
+            f"- turn_contract_actor_id: `{payload.get('turn_contract_actor_id')}`",
+            f"- turn_contract_actor_role: `{payload.get('turn_contract_actor_role')}`",
             "",
             "## Safety boundary",
             "- localhost only",

@@ -757,6 +757,8 @@ def test_fake_http_server_supports_local_provider_presets(
     assert result.run_json["fake_server_evidence_not_real_success"] is True
     assert result.run_json["raw_provider_body_persisted"] is False
     assert result.run_json["run_completed"] is True
+    assert result.run_json["timeline"][0]["turn_contract_stage"] == "loop_turn"
+    assert result.run_json["timeline"][0]["turn_contract_error_code"] == "ok"
     assert server.call_count == 8
     assert {request["provider_preset"] for request in server.requests} == {preset}
 
@@ -944,6 +946,83 @@ def test_provider_preset_contract_error_surfaces_missing_fields(
     assert "premise" in result.run_json["missing_fields"]
     assert result.run_json["raw_provider_body_persisted"] is False
     assert "Missing contract" not in _artifact_text_without_allowed_boundary_fields(result)
+
+
+def test_provider_preset_loop_turn_contract_error_surfaces_missing_fields(
+    tmp_path: Path,
+) -> None:
+    payload_text = json.dumps(
+        {
+            "actor_id": "keeper",
+            "actor_role": "keeper",
+            "turn_kind": "keeper_response",
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    with _fake_generated_provider_server(
+        raw_text_by_request={"loop_turn": payload_text},
+    ) as server:
+        result = _run_real_preview(
+            tmp_path,
+            base_url=server.url,
+            max_rounds=1,
+            extra=("--provider-preset", "ollama-generate"),
+        )
+
+    assert result.code == 0
+    assert result.run_json["stop_reason"] == AiSandboxFullAutoStopReason.INVALID_JSON.value
+    assert result.run_json["scenario_generated"] is True
+    assert result.run_json["party_generated"] is True
+    assert result.run_json["run_provider_call_count"] == 1
+    assert result.run_json["actor_call_order"] == ["keeper"]
+    assert result.run_json["turn_contract_stage"] == "loop_turn"
+    assert (
+        result.run_json["turn_contract_error_code"]
+        == "turn_json_missing_required_field"
+    )
+    assert "keeper_response_type" in result.run_json["turn_contract_missing_fields"]
+    assert result.run_json["turn_contract_actor_id"] == "keeper"
+    assert result.run_json["turn_contract_actor_role"] == "keeper"
+    assert result.run_json["raw_provider_body_persisted"] is False
+
+
+def test_provider_preset_loop_turn_invalid_enum_surfaces_contract_error(
+    tmp_path: Path,
+) -> None:
+    payload_text = json.dumps(
+        {
+            "actor_id": "keeper",
+            "actor_role": "keeper",
+            "turn_kind": "keeper_response",
+            "public_turn_summary": "KP 尝试输出非法枚举。",
+            "keeper_response_type": "make_truth_authoritative",
+            "keeper_response_type_zh": "非法枚举",
+            "keeper_response_reason": "Unsafe enum should fail closed.",
+            "keeper_response_reason_zh": "非法枚举应安全停止。",
+            "scene_progression_tag": "opening_hook",
+            "scene_progression_tag_zh": "开场钩子",
+            "keeper_visible_text": "公开安全文本。",
+            "not_authoritative": True,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    with _fake_generated_provider_server(
+        raw_text_by_request={"loop_turn": payload_text},
+    ) as server:
+        result = _run_real_preview(
+            tmp_path,
+            base_url=server.url,
+            max_rounds=1,
+            extra=("--provider-preset", "ollama-generate"),
+        )
+
+    assert result.run_json["stop_reason"] == AiSandboxFullAutoStopReason.INVALID_JSON.value
+    assert result.run_json["turn_contract_error_code"] == "turn_json_invalid_enum"
+    assert "keeper_response_type" in result.run_json["turn_contract_invalid_enum_fields"]
+    assert result.run_json["raw_provider_body_persisted"] is False
+    assert "make_truth_authoritative" not in _artifact_text_without_allowed_boundary_fields(result)
 
 
 def test_unsafe_marker_maps_safety_stop(tmp_path: Path) -> None:
@@ -1279,7 +1358,7 @@ def _fake_generated_provider_server(
                     }
                 )
             else:
-                body = _provider_response_bytes(
+                body = body if request_type in raw_text_requests else _provider_response_bytes(
                     provider_preset,
                     _fake_turn_response(actor_id, round_index, actor_statuses)
                 )

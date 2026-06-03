@@ -434,6 +434,29 @@ def test_satisfied_fake_server_preflight_records_contract_diagnostics_fields(
     assert result.payload["repair_success"] == result.run_json["repair_success"]
 
 
+def test_satisfied_fake_server_preflight_records_turn_contract_fields(
+    tmp_path: Path,
+) -> None:
+    result = _run_fake_server_manual_smoke(
+        tmp_path,
+        provider_preset="ollama-generate",
+    )
+
+    for field in (
+        "turn_contract_stage",
+        "turn_contract_error_code",
+        "turn_contract_missing_fields",
+        "turn_contract_wrong_type_fields",
+        "turn_contract_invalid_enum_fields",
+        "turn_contract_repair_attempted",
+        "turn_contract_repair_success",
+        "turn_contract_actor_id",
+        "turn_contract_actor_role",
+    ):
+        assert result.payload[field] == result.run_json[field]
+    assert result.payload["raw_provider_body_persisted"] is False
+
+
 @pytest.mark.parametrize("preset", PRESETS)
 def test_missing_provider_response_field_fails_closed(
     tmp_path: Path,

@@ -572,6 +572,40 @@ def test_report_surfaces_manual_smoke_contract_diagnostics(tmp_path: Path) -> No
     assert payload["repair_attempted"] is True
 
 
+def test_report_surfaces_manual_smoke_turn_contract_diagnostics(tmp_path: Path) -> None:
+    def manual_runner(**kwargs: Any) -> dict[str, Any]:
+        return {
+            "ok": False,
+            "skipped": False,
+            "stop_reason": "invalid_json",
+            "turn_contract_stage": "loop_turn",
+            "turn_contract_error_code": "turn_json_missing_required_field",
+            "turn_contract_missing_fields": ["keeper_response_type"],
+            "turn_contract_wrong_type_fields": [],
+            "turn_contract_invalid_enum_fields": [],
+            "turn_contract_repair_attempted": True,
+            "turn_contract_repair_success": False,
+            "turn_contract_actor_id": "keeper",
+            "turn_contract_actor_role": "keeper",
+            "raw_provider_body_persisted": False,
+            "retry_used": False,
+        }
+
+    payload = _run_with_http_map(
+        tmp_path,
+        {OLLAMA_TAGS_URL: HttpProbeResult(ok=True, status_code=200, payload={"models": [{"name": "tiny"}]})},
+        manual_smoke_runner=manual_runner,
+    )
+
+    assert payload["smoke_status"] == "failed_safe"
+    assert payload["phase"] == "47D"
+    assert payload["turn_contract_stage"] == "loop_turn"
+    assert payload["turn_contract_error_code"] == "turn_json_missing_required_field"
+    assert payload["turn_contract_missing_fields"] == ["keeper_response_type"]
+    assert payload["turn_contract_repair_attempted"] is True
+    assert payload["turn_contract_actor_id"] == "keeper"
+
+
 @pytest.mark.parametrize(
     "field",
     (

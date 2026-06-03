@@ -309,6 +309,30 @@ def run_manual_smoke(
         "wrong_type_fields": run_payload.get("wrong_type_fields", []),
         "repair_attempted": run_payload.get("repair_attempted", False),
         "repair_success": run_payload.get("repair_success", False),
+        "turn_contract_stage": run_payload.get("turn_contract_stage", ""),
+        "turn_contract_error_code": run_payload.get("turn_contract_error_code", ""),
+        "turn_contract_missing_fields": run_payload.get(
+            "turn_contract_missing_fields",
+            [],
+        ),
+        "turn_contract_wrong_type_fields": run_payload.get(
+            "turn_contract_wrong_type_fields",
+            [],
+        ),
+        "turn_contract_invalid_enum_fields": run_payload.get(
+            "turn_contract_invalid_enum_fields",
+            [],
+        ),
+        "turn_contract_repair_attempted": run_payload.get(
+            "turn_contract_repair_attempted",
+            False,
+        ),
+        "turn_contract_repair_success": run_payload.get(
+            "turn_contract_repair_success",
+            False,
+        ),
+        "turn_contract_actor_id": run_payload.get("turn_contract_actor_id", ""),
+        "turn_contract_actor_role": run_payload.get("turn_contract_actor_role", ""),
         "generation_provider_call_count": run_payload.get("generation_provider_call_count"),
         "run_provider_call_count": run_payload.get("run_provider_call_count"),
         "total_provider_call_count": run_payload.get("total_provider_call_count"),

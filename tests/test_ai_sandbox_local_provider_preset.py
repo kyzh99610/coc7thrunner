@@ -97,6 +97,41 @@ def test_llama_cpp_completion_builds_expected_request_shape() -> None:
     )
 
 
+def test_loop_turn_request_includes_player_turn_contract() -> None:
+    request = build_local_provider_request(
+        preset="ollama-generate",
+        request_type="loop_turn",
+        request_payload={
+            "request_type": "loop_turn",
+            "actor_id": "investigator-1",
+            "role": "player",
+        },
+    )
+    prompt = str(request["prompt"])
+
+    assert "Use exactly these keys." in prompt
+    assert "player_action" in prompt
+    assert "action_intent" in prompt
+    assert "inspect_scene" in prompt
+
+
+def test_loop_turn_request_includes_keeper_turn_contract() -> None:
+    request = build_local_provider_request(
+        preset="openai-compatible-chat",
+        request_type="loop_turn",
+        request_payload={
+            "request_type": "loop_turn",
+            "actor_id": "keeper",
+            "role": "keeper",
+        },
+    )
+    prompt = str(request["messages"][1]["content"])
+
+    assert "keeper_response" in prompt
+    assert "keeper_response_type" in prompt
+    assert "frame_scene" in prompt
+
+
 def test_openai_compatible_chat_extracts_message_content() -> None:
     result = extract_local_provider_text(
         preset="openai-compatible-chat",
@@ -216,6 +251,55 @@ def test_party_contract_from_fenced_json_extracts_successfully() -> None:
     assert result.payload["safe_payload"]["players"] == 2
     assert result.diagnostics is not None
     assert result.diagnostics["contract_error_code"] == "ok"
+
+
+def test_loop_turn_contract_from_provider_preset_extracts_successfully() -> None:
+    content = json.dumps(
+        {
+            "actor_id": "investigator-1",
+            "actor_role": "player",
+            "turn_kind": "player_action",
+            "public_turn_summary": "调查员检查车票。",
+            "action_intent": "inspect_object",
+            "action_choice_reason": "Checks public evidence.",
+            "action_choice_reason_zh": "检查公开证物。",
+            "scene_progression_tag": "object_examined",
+            "player_visible_text": "我检查车票的打孔痕迹。",
+            "not_authoritative": True,
+        },
+        ensure_ascii=False,
+    )
+    result = extract_local_provider_json(
+        preset="ollama-generate",
+        response_json={"response": content},
+        request_type="loop_turn",
+        actor_id="investigator-1",
+        actor_role="player",
+    )
+
+    assert result.ok is True
+    assert result.payload is not None
+    assert result.payload["metadata"]["action_intent"] == "inspect_object"
+    assert result.payload["metadata"]["action_intent_zh"] == "检查物件"
+    assert result.payload["metadata"]["turn_contract_error_code"] == "ok"
+    assert result.diagnostics is not None
+    assert result.diagnostics["raw_provider_body_persisted"] is False
+
+
+def test_loop_turn_missing_content_fails_with_turn_diagnostics() -> None:
+    result = extract_local_provider_json(
+        preset="llama-cpp-completion",
+        response_json={"content": "{\"actor_id\":\"investigator-1\"}"},
+        request_type="loop_turn",
+        actor_id="investigator-1",
+        actor_role="player",
+    )
+
+    assert result.ok is False
+    assert result.error_code == "turn_json_missing_required_field"
+    assert result.diagnostics is not None
+    assert result.diagnostics["contract_stage"] == "loop_turn"
+    assert "action_intent" in result.diagnostics["missing_fields"]
 
 
 def test_unsafe_marker_fails_closed() -> None:

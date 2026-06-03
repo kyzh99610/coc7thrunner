@@ -180,6 +180,8 @@ def extract_local_provider_json(
     preset: str,
     response_json: Mapping[str, Any],
     request_type: str | None = None,
+    actor_id: str | None = None,
+    actor_role: str | None = None,
 ) -> AiSandboxLocalProviderPresetJsonResult:
     text_result = extract_local_provider_text(
         preset=preset,
@@ -190,10 +192,12 @@ def extract_local_provider_json(
             ok=False,
             error_code=text_result.error_code,
         )
-    if str(request_type or "").strip().casefold() in {"scenario", "party"}:
+    if str(request_type or "").strip().casefold() in {"scenario", "party", "loop_turn"}:
         contract_result = extract_provider_json_contract(
             text=text_result.text,
             contract_stage=str(request_type),
+            actor_id=actor_id,
+            actor_role=actor_role,
         )
         diagnostics = contract_result.diagnostics.to_payload()
         if not contract_result.ok or contract_result.payload is None:
@@ -236,7 +240,10 @@ def _prompt_for_request(
         {
             "request_type": str(request_type),
             "request_payload": dict(request_payload),
-            "response_contract": _response_contract_for_request(request_type),
+            "response_contract": _response_contract_for_request(
+                request_type,
+                request_payload=request_payload,
+            ),
             "artifact_only": True,
             "not_authoritative": True,
             "raw_provider_body_persisted": False,
@@ -246,9 +253,16 @@ def _prompt_for_request(
     )
 
 
-def _response_contract_for_request(request_type: str) -> Mapping[str, Any]:
-    if request_type in {"scenario", "party"}:
-        return provider_json_contract_for_request(request_type)
+def _response_contract_for_request(
+    request_type: str,
+    *,
+    request_payload: Mapping[str, Any] | None = None,
+) -> Mapping[str, Any]:
+    if request_type in {"scenario", "party", "loop_turn"}:
+        return provider_json_contract_for_request(
+            request_type,
+            request_payload=request_payload,
+        )
     return {
         "status": "ok|provider_error|invalid_output|safety_stop",
         "safe_summary": "public safe summary string",

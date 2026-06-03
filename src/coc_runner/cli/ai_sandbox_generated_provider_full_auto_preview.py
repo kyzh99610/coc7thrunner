@@ -425,22 +425,41 @@ class RealProviderShapedGeneratedLoopHttpTurnPort:
             extracted = extract_local_provider_json(
                 preset=self._provider_preset,
                 response_json=response.json_body,
+                request_type="loop_turn",
+                actor_id=actor_input.actor_id,
+                actor_role=actor_input.role.value,
             )
             if not extracted.ok or extracted.payload is None:
                 return _safe_http_turn_failure(
                     actor_input,
                     _safe_provider_status(extracted.error_code or "invalid_output"),
+                    diagnostics=extracted.diagnostics,
                 )
             response_payload = extracted.payload
+            diagnostics = extracted.diagnostics
         else:
             response_payload = response.json_body
+            diagnostics = None
 
         status = _safe_provider_status(response_payload.get("status") or "ok")
         summary = str(response_payload.get("safe_summary") or "").strip()
         if status == "ok" and not summary:
-            return _safe_http_turn_failure(actor_input, "invalid_output")
+            return _safe_http_turn_failure(
+                actor_input,
+                "invalid_output",
+                diagnostics=diagnostics,
+            )
         if status != "ok":
-            return _safe_http_turn_failure(actor_input, status)
+            return _safe_http_turn_failure(
+                actor_input,
+                status,
+                diagnostics=diagnostics,
+            )
+        response_metadata = (
+            dict(response_payload.get("metadata") or {})
+            if isinstance(response_payload.get("metadata"), Mapping)
+            else {}
+        )
 
         return AiSandboxProviderFullAutoTurnOutput.build(
             actor_id=actor_input.actor_id,
@@ -451,6 +470,7 @@ class RealProviderShapedGeneratedLoopHttpTurnPort:
             event_kind=_event_kind(response_payload.get("event_kind"), actor_input.role),
             metadata={
                 "source": "generated_full_auto_real_provider_flag_http_turn_port",
+                **response_metadata,
                 "actual_http_transport": "true",
                 "test_http_server": str(self._test_http_server).lower(),
                 "provider_body_persisted": "false",
@@ -706,6 +726,7 @@ def build_integrated_artifacts(
     )
     run_fingerprint = loop_result.run_fingerprint if loop_result is not None else ""
     contract_diagnostics = _contract_diagnostics_payload(generation_result)
+    turn_contract_diagnostics = _turn_contract_diagnostics_payload(loop_result)
     payload: JsonObject = {
         "generation_id": generation_result.request_id,
         **display_locale_payload(str(args.display_locale)),
@@ -826,6 +847,40 @@ def build_integrated_artifacts(
         ),
         "party_contract_error": (
             contract_diagnostics if contract_diagnostics.get("contract_stage") == "party" else {}
+        ),
+        "turn_contract_diagnostics": turn_contract_diagnostics,
+        "turn_contract_stage": turn_contract_diagnostics.get("turn_contract_stage", ""),
+        "turn_contract_error_code": turn_contract_diagnostics.get(
+            "turn_contract_error_code",
+            "",
+        ),
+        "turn_contract_missing_fields": turn_contract_diagnostics.get(
+            "turn_contract_missing_fields",
+            [],
+        ),
+        "turn_contract_wrong_type_fields": turn_contract_diagnostics.get(
+            "turn_contract_wrong_type_fields",
+            [],
+        ),
+        "turn_contract_invalid_enum_fields": turn_contract_diagnostics.get(
+            "turn_contract_invalid_enum_fields",
+            [],
+        ),
+        "turn_contract_repair_attempted": turn_contract_diagnostics.get(
+            "turn_contract_repair_attempted",
+            False,
+        ),
+        "turn_contract_repair_success": turn_contract_diagnostics.get(
+            "turn_contract_repair_success",
+            False,
+        ),
+        "turn_contract_actor_id": turn_contract_diagnostics.get(
+            "turn_contract_actor_id",
+            "",
+        ),
+        "turn_contract_actor_role": turn_contract_diagnostics.get(
+            "turn_contract_actor_role",
+            "",
         ),
         "loop_ran": loop_result is not None,
         "timeline": timeline_rows,
@@ -972,6 +1027,18 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- wrong_type_fields: `{', '.join(str(item) for item in payload.get('wrong_type_fields', ()))}`",
             f"- repair_attempted: `{str(bool(payload.get('repair_attempted'))).lower()}`",
             f"- repair_success: `{str(bool(payload.get('repair_success'))).lower()}`",
+            "- raw_provider_body_persisted=false",
+            "",
+            "## Turn JSON contract diagnostics",
+            f"- turn_contract_stage: `{payload.get('turn_contract_stage', '')}`",
+            f"- turn_contract_error_code: `{payload.get('turn_contract_error_code', '')}`",
+            f"- turn_contract_missing_fields: `{', '.join(str(item) for item in payload.get('turn_contract_missing_fields', ()))}`",
+            f"- turn_contract_wrong_type_fields: `{', '.join(str(item) for item in payload.get('turn_contract_wrong_type_fields', ()))}`",
+            f"- turn_contract_invalid_enum_fields: `{', '.join(str(item) for item in payload.get('turn_contract_invalid_enum_fields', ()))}`",
+            f"- turn_contract_repair_attempted: `{str(bool(payload.get('turn_contract_repair_attempted'))).lower()}`",
+            f"- turn_contract_repair_success: `{str(bool(payload.get('turn_contract_repair_success'))).lower()}`",
+            f"- turn_contract_actor_id: `{payload.get('turn_contract_actor_id', '')}`",
+            f"- turn_contract_actor_role: `{payload.get('turn_contract_actor_role', '')}`",
             "- raw_provider_body_persisted=false",
             "",
             "## Variant behavior summary",
@@ -1385,8 +1452,15 @@ def _http_turn_payload(
 def _safe_http_turn_failure(
     actor_input: AiSandboxProviderFullAutoActorInput,
     status: str,
+    *,
+    diagnostics: Mapping[str, Any] | None = None,
 ) -> AiSandboxProviderFullAutoTurnOutput:
     safe_status = _safe_provider_status(status)
+    contract_metadata = _turn_contract_metadata(
+        diagnostics,
+        actor_input=actor_input,
+        fallback_error_code=safe_status,
+    )
     return AiSandboxProviderFullAutoTurnOutput.build(
         actor_id=actor_input.actor_id,
         role=actor_input.role,
@@ -1401,6 +1475,7 @@ def _safe_http_turn_failure(
         metadata={
             "source": "generated_full_auto_http_safe_failure",
             "provider_body_persisted": "false",
+            **contract_metadata,
         },
     )
 
@@ -1467,6 +1542,13 @@ def _safe_provider_status(value: Any) -> str:
         "json_schema_wrong_type",
         "json_schema_unsafe_marker",
         "unsupported_contract_stage",
+        "turn_json_parse_failed",
+        "turn_json_empty_output",
+        "turn_json_missing_required_field",
+        "turn_json_wrong_type",
+        "turn_json_invalid_enum",
+        "turn_json_unsafe_marker",
+        "turn_json_repair_failed",
         "secret_boundary_violation",
         "visibility_violation",
         "repeated_action_loop",
@@ -1476,9 +1558,66 @@ def _safe_provider_status(value: Any) -> str:
     }
     if text in {"missing_response_field", "unsupported_preset"}:
         return "invalid_output"
+    if text in {"json_parse_failed"}:
+        return "invalid_json"
     if text == "response_too_large":
         return "provider_error"
     return text if text in allowed else "safety_stop"
+
+
+def _turn_contract_metadata(
+    diagnostics: Mapping[str, Any] | None,
+    *,
+    actor_input: AiSandboxProviderFullAutoActorInput,
+    fallback_error_code: str,
+) -> Mapping[str, str]:
+    metadata: dict[str, str] = {
+        "turn_contract_stage": "loop_turn",
+        "turn_contract_error_code": str(fallback_error_code or "invalid_output"),
+        "turn_contract_missing_fields": "",
+        "turn_contract_wrong_type_fields": "",
+        "turn_contract_invalid_enum_fields": "",
+        "turn_contract_repair_attempted": "false",
+        "turn_contract_repair_success": "false",
+        "turn_contract_actor_id": actor_input.actor_id,
+        "turn_contract_actor_role": actor_input.role.value,
+        "raw_provider_body_persisted": "false",
+    }
+    if not isinstance(diagnostics, Mapping):
+        return metadata
+    metadata.update(
+        {
+            "turn_contract_stage": str(
+                diagnostics.get("contract_stage") or "loop_turn"
+            ),
+            "turn_contract_error_code": str(
+                diagnostics.get("contract_error_code") or fallback_error_code
+            ),
+            "turn_contract_missing_fields": ",".join(
+                str(item) for item in _list_metadata(diagnostics.get("missing_fields"))
+            ),
+            "turn_contract_wrong_type_fields": ",".join(
+                str(item) for item in _list_metadata(diagnostics.get("wrong_type_fields"))
+            ),
+            "turn_contract_invalid_enum_fields": ",".join(
+                str(item) for item in _list_metadata(diagnostics.get("invalid_enum_fields"))
+            ),
+            "turn_contract_repair_attempted": str(
+                bool(diagnostics.get("repair_attempted"))
+            ).lower(),
+            "turn_contract_repair_success": str(
+                bool(diagnostics.get("repair_success"))
+            ).lower(),
+            "turn_contract_actor_id": str(
+                diagnostics.get("actor_id") or actor_input.actor_id
+            ),
+            "turn_contract_actor_role": str(
+                diagnostics.get("actor_role") or actor_input.role.value
+            ),
+            "raw_provider_body_persisted": "false",
+        }
+    )
+    return metadata
 
 
 def _event_kind(value: Any, role: AiSandboxActorRole) -> AiSandboxSyntheticEventKind:
@@ -1721,6 +1860,20 @@ def _timeline_rows(loop_result: AiSandboxProviderFullAutoLoopResult | None) -> l
                 "scene_progression_tag_zh",
                 "",
             ),
+            "turn_contract_stage": (event.metadata or {}).get(
+                "turn_contract_stage",
+                "",
+            ),
+            "turn_contract_error_code": (event.metadata or {}).get(
+                "turn_contract_error_code",
+                "",
+            ),
+            "turn_contract_repair_attempted": _bool_metadata(
+                (event.metadata or {}).get("turn_contract_repair_attempted")
+            ),
+            "turn_contract_repair_success": _bool_metadata(
+                (event.metadata or {}).get("turn_contract_repair_success")
+            ),
             "not_authoritative": event.not_authoritative,
             "rule_cue_types": _csv_metadata((event.metadata or {}).get("rule_cue_types")),
             "discovered_clue_refs": _csv_metadata(
@@ -1810,6 +1963,49 @@ def _contract_diagnostics_payload(
             dict(metadata.get("sanitized_output_shape") or {})
             if isinstance(metadata.get("sanitized_output_shape"), Mapping)
             else {}
+        ),
+        "raw_provider_body_persisted": False,
+    }
+
+
+def _turn_contract_diagnostics_payload(
+    loop_result: AiSandboxProviderFullAutoLoopResult | None,
+) -> JsonObject:
+    if loop_result is None:
+        return {
+            "turn_contract_stage": "",
+            "turn_contract_error_code": "",
+            "turn_contract_missing_fields": [],
+            "turn_contract_wrong_type_fields": [],
+            "turn_contract_invalid_enum_fields": [],
+            "turn_contract_repair_attempted": False,
+            "turn_contract_repair_success": False,
+            "turn_contract_actor_id": "",
+            "turn_contract_actor_role": "",
+            "raw_provider_body_persisted": False,
+        }
+    metadata = dict(loop_result.final_state.metadata or {})
+    return {
+        "turn_contract_stage": str(metadata.get("turn_contract_stage") or ""),
+        "turn_contract_error_code": str(metadata.get("turn_contract_error_code") or ""),
+        "turn_contract_missing_fields": list(
+            _csv_metadata(metadata.get("turn_contract_missing_fields"))
+        ),
+        "turn_contract_wrong_type_fields": list(
+            _csv_metadata(metadata.get("turn_contract_wrong_type_fields"))
+        ),
+        "turn_contract_invalid_enum_fields": list(
+            _csv_metadata(metadata.get("turn_contract_invalid_enum_fields"))
+        ),
+        "turn_contract_repair_attempted": _bool_metadata(
+            metadata.get("turn_contract_repair_attempted")
+        ),
+        "turn_contract_repair_success": _bool_metadata(
+            metadata.get("turn_contract_repair_success")
+        ),
+        "turn_contract_actor_id": str(metadata.get("turn_contract_actor_id") or ""),
+        "turn_contract_actor_role": str(
+            metadata.get("turn_contract_actor_role") or ""
         ),
         "raw_provider_body_persisted": False,
     }

@@ -181,6 +181,84 @@ def test_keeper_turns_record_response_semantics_in_timeline() -> None:
     assert keeper_event.canonical_state_mutated is False
 
 
+def test_provider_validated_player_turn_semantics_override_timeline_metadata() -> None:
+    port = MockedFullAutoProviderTurnPort(
+        metadata_by_actor={
+            "investigator-1": {
+                "turn_contract_stage": "loop_turn",
+                "turn_contract_error_code": "ok",
+                "turn_contract_actor_id": "investigator-1",
+                "turn_contract_actor_role": "player",
+                "turn_contract_repair_attempted": "false",
+                "turn_contract_repair_success": "false",
+                "actor_role": "player",
+                "action_intent": "press_for_truth",
+                "action_intent_zh": "追问真相",
+                "action_choice_reason": "Provider contract chose a social push.",
+                "action_choice_reason_zh": "provider contract 选择社交施压。",
+                "public_action_summary": "调查员追问证词矛盾。",
+                "scene_progression_tag": "testimony_collected",
+                "scene_progression_tag_zh": "取得证词",
+                "raw_provider_body_persisted": "false",
+            }
+        }
+    )
+    result, _ = _result(
+        max_rounds=1,
+        port=port,
+    )
+    event = _timeline_event(result, "investigator-1")
+
+    assert event.metadata["turn_contract_stage"] == "loop_turn"
+    assert event.metadata["turn_contract_error_code"] == "ok"
+    assert event.metadata["action_intent"] == "press_for_truth"
+    assert event.metadata["action_choice_reason"] == "Provider contract chose a social push."
+    assert event.metadata["scene_progression_tag"] == "testimony_collected"
+
+
+def test_turn_contract_failure_diagnostics_reach_state_observer_and_history() -> None:
+    port = MockedFullAutoProviderTurnPort(
+        statuses={(1, "keeper"): "turn_json_missing_required_field"},
+        metadata_by_actor={
+            "keeper": {
+                "turn_contract_stage": "loop_turn",
+                "turn_contract_error_code": "turn_json_missing_required_field",
+                "turn_contract_missing_fields": "keeper_response_type",
+                "turn_contract_wrong_type_fields": "",
+                "turn_contract_invalid_enum_fields": "",
+                "turn_contract_repair_attempted": "true",
+                "turn_contract_repair_success": "false",
+                "turn_contract_actor_id": "keeper",
+                "turn_contract_actor_role": "keeper",
+                "raw_provider_body_persisted": "false",
+            }
+        },
+    )
+    result, _ = _result(
+        max_rounds=1,
+        port=port,
+    )
+
+    assert result.stop_reason == AiSandboxFullAutoStopReason.INVALID_JSON
+    assert result.provider_called_count == 1
+    assert "actor_output_status:turn_json_missing_required_field" in result.warnings
+    assert result.final_state.metadata["turn_contract_stage"] == "loop_turn"
+    assert (
+        result.final_state.metadata["turn_contract_error_code"]
+        == "turn_json_missing_required_field"
+    )
+    assert result.final_state.metadata["turn_contract_missing_fields"] == "keeper_response_type"
+    assert result.final_state.metadata["raw_provider_body_persisted"] == "false"
+    assert (
+        result.observer_report.metadata["turn_contract_error_code"]
+        == "turn_json_missing_required_field"
+    )
+    assert (
+        result.run_history_snapshot.metadata["turn_contract_error_code"]
+        == "turn_json_missing_required_field"
+    )
+
+
 def test_loop_payload_includes_action_semantics_summary() -> None:
     result, _ = _result(max_rounds=2, metadata={"variant": "fog-hotel"})
     payload = result.to_payload()
