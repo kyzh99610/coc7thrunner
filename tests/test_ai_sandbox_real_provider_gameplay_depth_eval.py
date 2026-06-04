@@ -180,6 +180,8 @@ def test_markdown_contains_required_zh_cn_copy(tmp_path: Path) -> None:
     assert "AI 沙盒真实 provider 游戏深度评估" in markdown
     assert "调查深度" in markdown
     assert "变体风格" in markdown
+    assert "Variant results / 变体结果" in markdown
+    assert "stop_reason=`max_rounds_reached`" in markdown
 
 
 def test_report_artifacts_avoid_forbidden_markers(tmp_path: Path) -> None:

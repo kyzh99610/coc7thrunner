@@ -520,6 +520,10 @@ def _write_reports(output_dir: Path, payload: Mapping[str, Any]) -> None:
 
 def _render_markdown(payload: Mapping[str, Any]) -> str:
     metrics = _mapping(payload.get("metrics_summary"))
+    variant_lines = tuple(
+        _variant_markdown_line(_mapping(item))
+        for item in _list(payload.get("variant_results"))
+    )
     return "\n".join(
         (
             "# AI Sandbox Real-provider Gameplay Depth Evaluation",
@@ -536,6 +540,9 @@ def _render_markdown(payload: Mapping[str, Any]) -> str:
             f"- Action diversity / 行动多样性: `{metrics.get('action_diversity_score_avg')}`",
             f"- Clue progression / 线索推进: `{metrics.get('clue_progression_count')}`",
             f"- Recommended next phase: `{payload.get('recommended_next_phase')}`",
+            "",
+            "## Variant results / 变体结果",
+            *(variant_lines or ("- No variant results available.",)),
             "- raw_provider_body_persisted=false",
             "- No production DB",
             "- No canonical mutation",
@@ -544,6 +551,16 @@ def _render_markdown(payload: Mapping[str, Any]) -> str:
             "- No behavior memory update",
             "",
         )
+    )
+
+
+def _variant_markdown_line(row: Mapping[str, Any]) -> str:
+    return (
+        f"- `{row.get('variant')}` seed=`{row.get('seed')}` "
+        f"stop_reason=`{row.get('stop_reason')}` "
+        f"rounds=`{row.get('rounds_completed')}` "
+        f"repetition_count=`{row.get('repetition_count')}` "
+        f"Investigation depth / 调查深度=`{row.get('investigation_depth_label')}`"
     )
 
 
