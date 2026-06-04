@@ -366,6 +366,25 @@ def test_actor_input_includes_round_strategy_and_anti_repeat_context() -> None:
     assert metadata["previous_actor_action_intent"]
     assert metadata["next_hook_context"]
     assert "previous_summary_fingerprint=" in metadata["previous_action_context"]
+    assert metadata["ledger_context_included"] == "true"
+    assert metadata["ledger_public_safe"] == "true"
+    assert metadata["do_not_contradict_public_facts"] == "true"
+    assert metadata["advance_one_open_question_if_possible"] == "true"
+    assert metadata["open_questions_to_advance"]
+    assert metadata["compact_ledger_context"]
+    assert len(metadata["compact_ledger_context"].split(" | ")) <= 5
+
+
+def test_loop_payload_includes_investigation_continuity_ledger() -> None:
+    result, _ = _result(max_rounds=2, metadata={"variant": "fog-hotel"})
+    payload = result.to_payload()
+
+    assert payload["investigation_continuity_ledger"]["ledger_public_safe"] is True
+    assert payload["ledger_updates_by_round"]
+    assert payload["ledger_context_included"] is True
+    assert payload["ledger_item_counts"]["open_question"] >= 1
+    assert payload["open_question_count"] >= 1
+    assert payload["clue_thread_count"] >= 1
 
 
 def test_action_semantics_appear_in_observer_report_and_run_history() -> None:

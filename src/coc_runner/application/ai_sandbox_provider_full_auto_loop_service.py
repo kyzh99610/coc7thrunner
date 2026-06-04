@@ -10,6 +10,12 @@ from coc_runner.application.ai_sandbox_full_auto_run_contract import (
     AiSandboxFullAutoStopReason,
     stable_fingerprint,
 )
+from coc_runner.application.ai_sandbox_investigation_continuity_ledger import (
+    build_compact_ledger_prompt_context,
+    build_investigation_continuity_ledger,
+    build_ledger_updates_by_round,
+    ledger_item_counts,
+)
 from coc_runner.application.ai_sandbox_coc_rule_cue_contract import (
     AiSandboxCocRuleCue,
     AiSandboxCocRuleCueType,
@@ -58,7 +64,7 @@ from coc_runner.application.ai_sandbox_turn_action_semantics import (
 
 JsonObject = dict[str, Any]
 
-_MAX_METADATA_ITEMS = 32
+_MAX_METADATA_ITEMS = 48
 _MAX_METADATA_VALUE_LENGTH = 240
 
 PROMPT_CONTEXT_METADATA_KEYS = (
@@ -74,6 +80,17 @@ PROMPT_CONTEXT_METADATA_KEYS = (
     "previous_keeper_response_type",
     "previous_actor_scene_progression_tag",
     "next_hook_context",
+    "ledger_context_included",
+    "ledger_public_safe",
+    "known_public_facts",
+    "npc_claims_to_consider",
+    "open_questions_to_advance",
+    "possible_contradictions_to_check",
+    "next_investigation_priorities",
+    "compact_ledger_context",
+    "do_not_contradict_public_facts",
+    "advance_one_open_question_if_possible",
+    "public_ledger_instruction",
 )
 
 
@@ -336,6 +353,16 @@ class AiSandboxProviderFullAutoLoopResult:
             telemetry={},
         )
         highlights_payload = operator_highlights.to_payload()
+        variant = str((self.final_state.metadata or {}).get("variant") or "fog-hotel")
+        continuity_ledger = build_investigation_continuity_ledger(
+            self.final_state.timeline_events,
+            variant=variant,
+        )
+        ledger_updates = build_ledger_updates_by_round(
+            self.final_state.timeline_events,
+            variant=variant,
+        )
+        counts = ledger_item_counts(continuity_ledger)
         return {
             "run_id": self.run_id,
             "final_state": self.final_state.to_payload(),
@@ -394,6 +421,14 @@ class AiSandboxProviderFullAutoLoopResult:
             "battle_log_turns": [row.to_payload() for row in battle_log.turns],
             "battle_log_summary_present": battle_log.battle_log_summary_present,
             "round_next_hook_present": battle_log.round_next_hook_present,
+            "investigation_continuity_ledger": continuity_ledger,
+            "ledger_updates_by_round": ledger_updates,
+            "ledger_context_included": bool(self.final_state.timeline_events),
+            "ledger_public_safe": True,
+            "ledger_item_counts": counts,
+            "open_question_count": counts["open_question"],
+            "possible_contradiction_count": counts["possible_contradiction"],
+            "clue_thread_count": counts["clue_thread"],
             **highlights_payload,
         }
 
@@ -752,6 +787,11 @@ def _actor_input_for(
             role=role,
             actor_order=actor_order,
             timeline_events=state.timeline_events,
+        ),
+        **build_compact_ledger_prompt_context(
+            state.timeline_events,
+            variant=str(variant),
+            max_bullets=5,
         ),
     }
     if role == AiSandboxActorRole.KEEPER:

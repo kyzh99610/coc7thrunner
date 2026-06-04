@@ -25,6 +25,11 @@ from coc_runner.application.ai_sandbox_full_auto_run_contract import (
     AiSandboxFullAutoStopReason,
     stable_fingerprint,
 )
+from coc_runner.application.ai_sandbox_investigation_continuity_ledger import (
+    build_investigation_continuity_ledger,
+    build_ledger_updates_by_round,
+    ledger_item_counts,
+)
 from coc_runner.application.ai_sandbox_live_dry_run_client_adapter import (
     MAX_DRY_RUN_TIMEOUT_SECONDS,
     MIN_DRY_RUN_TIMEOUT_SECONDS,
@@ -718,6 +723,15 @@ def build_integrated_artifacts(
         rule_cue_labels=rule_cue_summary.get("cue_types", ()),
     )
     timeline_rows = annotate_timeline_with_turn_summaries(timeline_rows, battle_log)
+    continuity_ledger = build_investigation_continuity_ledger(
+        timeline_rows,
+        variant=str(args.variant),
+    )
+    ledger_updates = build_ledger_updates_by_round(
+        timeline_rows,
+        variant=str(args.variant),
+    )
+    ledger_counts = ledger_item_counts(continuity_ledger)
     action_semantics_summary = summarize_action_semantics(timeline_rows)
     actor_order = (
         [actor.actor_id for actor in run_plan.actors_in_order]
@@ -816,6 +830,14 @@ def build_integrated_artifacts(
         "battle_log_turns": [row.to_payload() for row in battle_log.turns],
         "battle_log_summary_present": battle_log.battle_log_summary_present,
         "round_next_hook_present": battle_log.round_next_hook_present,
+        "investigation_continuity_ledger": continuity_ledger,
+        "ledger_updates_by_round": ledger_updates,
+        "ledger_context_included": bool(timeline_rows),
+        "ledger_public_safe": True,
+        "ledger_item_counts": ledger_counts,
+        "open_question_count": ledger_counts["open_question"],
+        "possible_contradiction_count": ledger_counts["possible_contradiction"],
+        "clue_thread_count": ledger_counts["clue_thread"],
         "action_semantics_summary": action_semantics_summary,
         "action_intent_distribution": action_semantics_summary[
             "action_intent_distribution"
@@ -1003,6 +1025,8 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     attention_items_zh = payload.get("operator_attention_items_zh") or ()
     action_semantics = payload.get("action_semantics_summary") or {}
     telemetry = payload.get("cyber_cricket_telemetry") or {}
+    ledger = payload.get("investigation_continuity_ledger") or {}
+    ledger_counts = payload.get("ledger_item_counts") or {}
     investigator_summaries = party_quality.get("investigator_public_summaries") or ()
     investigator_quality = "\n".join(
         (
@@ -1045,6 +1069,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     attention_lines = "\n".join(
         f"- {item}" for item in attention_items_zh
     ) or "- No operator attention items were available."
+    ledger_lines = _ledger_markdown_lines(ledger)
     return "\n".join(
         (
             "# Generated provider-backed full-auto AI Sandbox preview",
@@ -1155,6 +1180,19 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- battle-log profile: {battle_log.get('battle_log_profile', '')}",
             f"- 可读回放摘要: {battle_log.get('battle_log_profile_zh', '')}",
             battle_log_lines,
+            "",
+            "## Investigation continuity ledger / 调查连续性账本",
+            f"- ledger_context_included: `{str(bool(payload.get('ledger_context_included'))).lower()}`",
+            f"- ledger_public_safe: `{str(bool(payload.get('ledger_public_safe'))).lower()}`",
+            f"- public facts / 公开事实: `{ledger_counts.get('public_fact', 0)}`",
+            f"- NPC 说法: `{ledger_counts.get('npc_claim', 0)}`",
+            f"- 线索线: `{ledger_counts.get('clue_thread', 0)}`",
+            f"- 未解问题: `{ledger_counts.get('open_question', 0)}`",
+            f"- 可能矛盾: `{ledger_counts.get('possible_contradiction', 0)}`",
+            f"- 地点线: `{ledger_counts.get('location_thread', 0)}`",
+            f"- 压力线: `{ledger_counts.get('pressure_thread', 0)}`",
+            f"- 下一调查优先级: `{ledger_counts.get('next_priority', 0)}`",
+            ledger_lines,
             "",
             "## Action semantics / 行动语义",
             f"- has_action_semantics: `{str(bool(action_semantics.get('has_action_semantics'))).lower()}`",
@@ -1309,6 +1347,30 @@ def _provider_preview_copy(payload: Mapping[str, Any]) -> str:
             "fake-server evidence, not real provider success. real_network_call=false."
         )
     return "Mock provider only."
+
+
+def _ledger_markdown_lines(ledger: Mapping[str, Any]) -> str:
+    if not ledger:
+        return "- No investigation continuity ledger was available."
+    rows: list[str] = []
+    sections = (
+        ("npc_claims", "NPC 说法"),
+        ("clue_threads", "线索线"),
+        ("open_questions", "未解问题"),
+        ("suspected_contradictions", "可能矛盾"),
+        ("next_investigation_priorities", "下一调查优先级"),
+    )
+    for key, label in sections:
+        for item in (ledger.get(key) or [])[:2]:
+            if not isinstance(item, Mapping):
+                continue
+            rows.append(
+                f"- {label}: {item.get('summary_zh') or item.get('summary')} "
+                f"(round={item.get('source_round')}, "
+                f"public_safe={str(bool(item.get('public_safe'))).lower()}, "
+                f"not_authoritative={str(bool(item.get('not_authoritative'))).lower()})"
+            )
+    return "\n".join(rows) or "- Ledger exists, but no compact public-safe rows were available."
 
 
 def _provider_preview_card(payload: Mapping[str, Any]) -> str:

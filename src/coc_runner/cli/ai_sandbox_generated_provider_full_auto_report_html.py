@@ -221,6 +221,9 @@ def render_generated_provider_full_auto_report_html(
     handoff_notes = run_payload.get("operator_handoff_notes_zh") or ()
     attention_items = run_payload.get("operator_attention_items_zh") or ()
     action_semantics = run_payload.get("action_semantics_summary") or {}
+    ledger = run_payload.get("investigation_continuity_ledger") or {}
+    ledger_counts = run_payload.get("ledger_item_counts") or {}
+    ledger_updates = run_payload.get("ledger_updates_by_round") or ()
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload
     )
@@ -485,6 +488,44 @@ def render_generated_provider_full_auto_report_html(
         "</div>",
         "</section>",
         '<section class="panel">',
+        "<h2>Investigation continuity ledger / 调查连续性账本</h2>",
+        '<dl class="summary-grid">',
+        _row("ledger_context_included", str(bool(run_payload.get("ledger_context_included"))).lower()),
+        _row("ledger_public_safe", str(bool(run_payload.get("ledger_public_safe"))).lower()),
+        _row("public facts / 公开事实", ledger_counts.get("public_fact")),
+        _row("NPC 说法", ledger_counts.get("npc_claim")),
+        _row("线索线", ledger_counts.get("clue_thread")),
+        _row("未解问题", ledger_counts.get("open_question")),
+        _row("可能矛盾", ledger_counts.get("possible_contradiction")),
+        _row("地点线", ledger_counts.get("location_thread")),
+        _row("压力线", ledger_counts.get("pressure_thread")),
+        _row("下一调查优先级", ledger_counts.get("next_priority")),
+        _row("last_round_summary", ledger.get("last_round_summary")),
+        "</dl>",
+        '<div class="cards">',
+        *(_ledger_item_card(item, "NPC 说法") for item in (ledger.get("npc_claims") or ())[:2]),
+        *(_ledger_item_card(item, "线索线") for item in (ledger.get("clue_threads") or ())[:2]),
+        *(_ledger_item_card(item, "未解问题") for item in (ledger.get("open_questions") or ())[:2]),
+        *(_ledger_item_card(item, "可能矛盾") for item in (ledger.get("suspected_contradictions") or ())[:2]),
+        *(_ledger_item_card(item, "下一调查优先级") for item in (ledger.get("next_investigation_priorities") or ())[:2]),
+        "</div>",
+        "<h3>round-by-round ledger updates</h3>",
+        '<dl class="summary-grid">',
+        *(
+            _row(
+                f"round {row.get('round_index')}",
+                (
+                    f"open_questions={row.get('open_question_count')} · "
+                    f"possible_contradictions={row.get('possible_contradiction_count')} · "
+                    f"clue_threads={row.get('clue_thread_count')}"
+                ),
+            )
+            for row in ledger_updates
+            if isinstance(row, Mapping)
+        ),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
         "<h2>塞博斗蛐蛐可看性指标 / Cyber-cricket telemetry</h2>",
         '<dl class="summary-grid">',
         _row("viewer_readiness_score", telemetry.get("viewer_readiness_score")),
@@ -659,6 +700,24 @@ def _operator_highlight_card(item: Mapping[str, Any]) -> str:
             f"<p><strong>related action:</strong> {_e(item.get('related_action_intent'))}</p>",
             f"<p><strong>related KP response:</strong> {_e(item.get('related_keeper_response_type'))}</p>",
             f"<p><strong>scene tag:</strong> {_e(item.get('related_scene_progression_tag'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
+            "</article>",
+        )
+    )
+
+
+def _ledger_item_card(item: Mapping[str, Any], label: str) -> str:
+    return "\n".join(
+        (
+            '<article class="card ledger-card">',
+            f"<h3>{_e(label)} / {_e(item.get('item_type'))}</h3>",
+            f"<p>{_e(item.get('summary_zh') or item.get('summary'))}</p>",
+            f"<p>{_e(item.get('summary'))}</p>",
+            f"<p><strong>source round:</strong> {_e(item.get('source_round'))}</p>",
+            f"<p><strong>actor:</strong> {_e(item.get('source_actor_id'))}</p>",
+            f"<p><strong>clue:</strong> {_e(item.get('related_clue'))}</p>",
+            f"<p><strong>NPC:</strong> {_e(item.get('related_npc'))}</p>",
             f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
             f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
             "</article>",

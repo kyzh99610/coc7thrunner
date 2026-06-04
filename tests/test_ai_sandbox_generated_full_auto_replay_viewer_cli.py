@@ -118,6 +118,15 @@ def test_renderer_creates_html_and_markdown(tmp_path: Path) -> None:
         "No canonical mutation",
         "No table-loop",
         "Requires human review for handoff",
+        "Investigation continuity ledger",
+        "调查连续性账本",
+        "NPC 说法",
+        "线索线",
+        "未解问题",
+        "可能矛盾",
+        "下一调查优先级",
+        "ledger_context_included",
+        "ledger_public_safe",
     ),
 )
 def test_html_contains_required_text(tmp_path: Path, required_text: str) -> None:
@@ -159,6 +168,15 @@ def test_html_contains_required_text(tmp_path: Path, required_text: str) -> None
         "viewer_readiness_explanation",
         "quality_label_reason",
         "Clue progression",
+        "Investigation continuity ledger",
+        "调查连续性账本",
+        "NPC 说法",
+        "线索线",
+        "未解问题",
+        "可能矛盾",
+        "下一调查优先级",
+        "ledger_context_included",
+        "ledger_public_safe",
     ),
 )
 def test_markdown_contains_observer_sections(

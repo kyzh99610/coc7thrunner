@@ -217,6 +217,9 @@ def render_replay_viewer_html(
     handoff_notes = run_payload.get("operator_handoff_notes_zh") or ()
     attention_items = run_payload.get("operator_attention_items_zh") or ()
     action_semantics = run_payload.get("action_semantics_summary") or {}
+    ledger = run_payload.get("investigation_continuity_ledger") or {}
+    ledger_counts = run_payload.get("ledger_item_counts") or {}
+    ledger_updates = run_payload.get("ledger_updates_by_round") or ()
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload,
         replay_viewer_generated=True,
@@ -310,6 +313,41 @@ def render_replay_viewer_html(
         '<div class="cards">',
         *(_battle_log_card(row) for row in round_battle_logs),
         "</div>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>Investigation continuity ledger / 调查连续性账本</h2>",
+        '<dl class="summary-grid">',
+        _row("ledger_context_included", str(bool(run_payload.get("ledger_context_included"))).lower()),
+        _row("ledger_public_safe", str(bool(run_payload.get("ledger_public_safe"))).lower()),
+        _row("NPC 说法", ledger_counts.get("npc_claim")),
+        _row("线索线", ledger_counts.get("clue_thread")),
+        _row("未解问题", ledger_counts.get("open_question")),
+        _row("可能矛盾", ledger_counts.get("possible_contradiction")),
+        _row("下一调查优先级", ledger_counts.get("next_priority")),
+        _row("last_round_summary", ledger.get("last_round_summary")),
+        "</dl>",
+        '<div class="cards">',
+        *(_ledger_item_card(item, "NPC 说法") for item in (ledger.get("npc_claims") or ())[:2]),
+        *(_ledger_item_card(item, "线索线") for item in (ledger.get("clue_threads") or ())[:2]),
+        *(_ledger_item_card(item, "未解问题") for item in (ledger.get("open_questions") or ())[:2]),
+        *(_ledger_item_card(item, "可能矛盾") for item in (ledger.get("suspected_contradictions") or ())[:2]),
+        *(_ledger_item_card(item, "下一调查优先级") for item in (ledger.get("next_investigation_priorities") or ())[:2]),
+        "</div>",
+        "<h3>round-by-round ledger updates</h3>",
+        '<dl class="summary-grid">',
+        *(
+            _row(
+                f"round {row.get('round_index')}",
+                (
+                    f"open_questions={row.get('open_question_count')} · "
+                    f"possible_contradictions={row.get('possible_contradiction_count')} · "
+                    f"clue_threads={row.get('clue_thread_count')}"
+                ),
+            )
+            for row in ledger_updates
+            if isinstance(row, Mapping)
+        ),
+        "</dl>",
         "</section>",
         '<section class="panel">',
         "<h2>逐轮时间线 / Round-by-round timeline</h2>",
@@ -487,6 +525,8 @@ def render_replay_viewer_markdown(
     handoff_notes_zh = run_payload.get("operator_handoff_notes_zh") or ()
     attention_items_zh = run_payload.get("operator_attention_items_zh") or ()
     action_semantics = run_payload.get("action_semantics_summary") or {}
+    ledger = run_payload.get("investigation_continuity_ledger") or {}
+    ledger_counts = run_payload.get("ledger_item_counts") or {}
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload,
         replay_viewer_generated=True,
@@ -519,6 +559,7 @@ def render_replay_viewer_markdown(
     attention_lines = "\n".join(
         f"- {item}" for item in attention_items_zh
     ) or "- No operator attention items were available."
+    ledger_lines = _ledger_markdown_lines(ledger)
     return "\n".join(
         (
             "# 回放 / 观察者视图 · Generated Full-Auto Replay Viewer",
@@ -565,6 +606,16 @@ def render_replay_viewer_markdown(
             f"- 可读回放摘要: {battle_log.get('battle_log_profile_zh', '')}",
             f"- battle-log profile: {battle_log.get('battle_log_profile', '')}",
             battle_log_lines,
+            "",
+            "## Investigation continuity ledger / 调查连续性账本",
+            f"- ledger_context_included: `{str(bool(run_payload.get('ledger_context_included'))).lower()}`",
+            f"- ledger_public_safe: `{str(bool(run_payload.get('ledger_public_safe'))).lower()}`",
+            f"- NPC 说法: `{ledger_counts.get('npc_claim', 0)}`",
+            f"- 线索线: `{ledger_counts.get('clue_thread', 0)}`",
+            f"- 未解问题: `{ledger_counts.get('open_question', 0)}`",
+            f"- 可能矛盾: `{ledger_counts.get('possible_contradiction', 0)}`",
+            f"- 下一调查优先级: `{ledger_counts.get('next_priority', 0)}`",
+            ledger_lines,
             "",
             "## 逐轮时间线 / Round-by-round timeline",
             timeline,
@@ -799,6 +850,48 @@ def _operator_highlight_card(item: Mapping[str, Any]) -> str:
             "</article>",
         )
     )
+
+
+def _ledger_item_card(item: Mapping[str, Any], label: str) -> str:
+    return "\n".join(
+        (
+            '<article class="card ledger-card">',
+            f"<h3>{_e(label)} / {_e(item.get('item_type'))}</h3>",
+            f"<p>{_e(item.get('summary_zh') or item.get('summary'))}</p>",
+            f"<p>{_e(item.get('summary'))}</p>",
+            f"<p><strong>source round:</strong> {_e(item.get('source_round'))}</p>",
+            f"<p><strong>actor:</strong> {_e(item.get('source_actor_id'))}</p>",
+            f"<p><strong>clue:</strong> {_e(item.get('related_clue'))}</p>",
+            f"<p><strong>NPC:</strong> {_e(item.get('related_npc'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
+            "</article>",
+        )
+    )
+
+
+def _ledger_markdown_lines(ledger: Mapping[str, Any]) -> str:
+    if not ledger:
+        return "- No investigation continuity ledger was available."
+    rows: list[str] = []
+    sections = (
+        ("npc_claims", "NPC 说法"),
+        ("clue_threads", "线索线"),
+        ("open_questions", "未解问题"),
+        ("suspected_contradictions", "可能矛盾"),
+        ("next_investigation_priorities", "下一调查优先级"),
+    )
+    for key, label in sections:
+        for item in (ledger.get(key) or [])[:2]:
+            if not isinstance(item, Mapping):
+                continue
+            rows.append(
+                f"- {label}: {item.get('summary_zh') or item.get('summary')} "
+                f"(round={item.get('source_round')}, "
+                f"public_safe={str(bool(item.get('public_safe'))).lower()}, "
+                f"not_authoritative={str(bool(item.get('not_authoritative'))).lower()})"
+            )
+    return "\n".join(rows) or "- Ledger exists, but no compact public-safe rows were available."
 
 
 def _timeline_semantic_label(event: Mapping[str, Any]) -> str:

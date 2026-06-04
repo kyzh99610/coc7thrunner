@@ -303,10 +303,37 @@ def _build_status(
             gameplay_payload.get("overall_investigation_depth_label")
         )
         or "not_available",
+        "continuity_depth_label": _text(gameplay_payload.get("continuity_depth_label"))
+        or "not_available",
         "stop_reason_counts": stop_reason_counts,
         "repetition_count_total": _int(
             _mapping(gameplay_payload.get("metrics_summary")).get(
                 "repetition_count_total"
+            )
+        ),
+        "ledger_present_count": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "ledger_present_count"
+            )
+        ),
+        "ledger_context_included_count": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "ledger_context_included_count"
+            )
+        ),
+        "open_question_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "open_question_count_total"
+            )
+        ),
+        "clue_thread_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "clue_thread_count_total"
+            )
+        ),
+        "possible_contradiction_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "possible_contradiction_count_total"
             )
         ),
         "raw_provider_body_persisted": _bool(
@@ -383,8 +410,14 @@ def _render_markdown(status: Mapping[str, Any]) -> str:
             f"- completed_runs: `{status.get('completed_runs')}`",
             f"- success_rate: `{status.get('success_rate')}`",
             f"- overall_depth_label: `{status.get('overall_depth_label')}`",
+            f"- continuity_depth_label: `{status.get('continuity_depth_label')}`",
             f"- stop_reason_counts: `{stop_reason_text}`",
             f"- repetition_count_total: `{status.get('repetition_count_total')}`",
+            f"- ledger_present_count: `{status.get('ledger_present_count')}`",
+            f"- ledger_context_included_count: `{status.get('ledger_context_included_count')}`",
+            f"- open_question_count_total: `{status.get('open_question_count_total')}`",
+            f"- clue_thread_count_total: `{status.get('clue_thread_count_total')}`",
+            f"- possible_contradiction_count_total: `{status.get('possible_contradiction_count_total')}`",
             "",
             "## Recommended operator action",
             "",

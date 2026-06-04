@@ -77,6 +77,16 @@ def test_gameplay_eval_helper_computes_action_score_averages(
     assert payload["metrics_summary"]["action_diversity_score_avg"] >= 70
 
 
+def test_gameplay_eval_helper_computes_ledger_metrics(tmp_path: Path) -> None:
+    payload = _run_eval(tmp_path)
+
+    assert payload["metrics_summary"]["ledger_present_count"] == 3
+    assert payload["metrics_summary"]["ledger_context_included_count"] == 3
+    assert payload["metrics_summary"]["open_question_count_total"] >= 3
+    assert payload["metrics_summary"]["clue_thread_count_total"] >= 3
+    assert payload["continuity_depth_label"] == "continuity-supported"
+
+
 def test_assigns_shallow_json_compliant_for_low_depth() -> None:
     assert (
         investigation_depth_label(
@@ -375,6 +385,25 @@ def _run_payload(variant: str) -> dict[str, Any]:
                 "uncertain_clue_refs": [],
             },
         },
+        "investigation_continuity_ledger": {
+            "ledger_public_safe": True,
+            "not_authoritative": True,
+        },
+        "ledger_updates_by_round": [
+            {"round_index": 1},
+            {"round_index": 2},
+            {"round_index": 3},
+        ],
+        "ledger_context_included": True,
+        "ledger_public_safe": True,
+        "ledger_item_counts": {
+            "open_question": 1,
+            "clue_thread": 1,
+            "possible_contradiction": 1,
+        },
+        "open_question_count": 1,
+        "clue_thread_count": 1,
+        "possible_contradiction_count": 1,
         "timeline": [
             {"action_intent": "ask_npc", "scene_progression_tag": "clue_progressed"},
             {

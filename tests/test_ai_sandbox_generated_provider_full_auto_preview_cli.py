@@ -410,6 +410,13 @@ def test_json_boundary_fields(tmp_path: Path, field: str, expected: object) -> N
         "关键行动",
         "下一轮钩子",
         "可读回放摘要",
+        "Investigation continuity ledger",
+        "调查连续性账本",
+        "NPC 说法",
+        "线索线",
+        "未解问题",
+        "可能矛盾",
+        "下一调查优先级",
         "Scenario quality summary",
         "Party quality summary",
         "opening scene",
@@ -450,6 +457,18 @@ def test_json_boundary_fields(tmp_path: Path, field: str, expected: object) -> N
 )
 def test_markdown_contains_required_text(tmp_path: Path, required_text: str) -> None:
     assert required_text in _run_preview(tmp_path).preview_markdown
+
+
+def test_run_json_includes_investigation_continuity_ledger(tmp_path: Path) -> None:
+    payload = _run_preview(tmp_path).run_json
+
+    assert payload["investigation_continuity_ledger"]["ledger_public_safe"] is True
+    assert payload["ledger_updates_by_round"]
+    assert payload["ledger_context_included"] is True
+    assert payload["ledger_public_safe"] is True
+    assert payload["ledger_item_counts"]["open_question"] >= 1
+    assert payload["open_question_count"] >= 1
+    assert payload["clue_thread_count"] >= 1
 
 
 def test_generation_provider_call_count_deterministic(tmp_path: Path) -> None:

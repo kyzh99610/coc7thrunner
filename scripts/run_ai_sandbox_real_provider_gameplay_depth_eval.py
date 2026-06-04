@@ -260,6 +260,9 @@ def evaluate_variant_run(
     battle_log = _mapping(run_payload.get("battle_log_summary"))
     rule_cue_summary = _mapping(run_payload.get("rule_cue_summary"))
     clue_progression = _mapping(rule_cue_summary.get("clue_progression"))
+    continuity_ledger = _mapping(run_payload.get("investigation_continuity_ledger"))
+    ledger_counts = _mapping(run_payload.get("ledger_item_counts"))
+    ledger_updates = _list(run_payload.get("ledger_updates_by_round"))
     timeline = _list(run_payload.get("timeline"))
     round_battle_logs = _list(run_payload.get("round_battle_logs"))
     highlights = _list(run_payload.get("operator_replay_highlights"))
@@ -313,6 +316,17 @@ def evaluate_variant_run(
         "action_diversity_score": _int(action_semantics.get("action_diversity_score")),
         "repetition_count": _int(action_semantics.get("action_repetition_count")),
         "variant_profile_match": variant_match,
+        "ledger_present": bool(continuity_ledger),
+        "ledger_context_included": _bool(run_payload.get("ledger_context_included")),
+        "open_question_count": _int(run_payload.get("open_question_count"))
+        or _int(ledger_counts.get("open_question")),
+        "clue_thread_count": _int(run_payload.get("clue_thread_count"))
+        or _int(ledger_counts.get("clue_thread")),
+        "possible_contradiction_count": _int(
+            run_payload.get("possible_contradiction_count")
+        )
+        or _int(ledger_counts.get("possible_contradiction")),
+        "ledger_update_round_count": len(ledger_updates),
     }
     depth_label = investigation_depth_label(metrics)
     return {
@@ -365,6 +379,19 @@ def investigation_depth_label(metrics: Mapping[str, Any]) -> str:
         and scene_count >= 2
         and has_readability
         and _bool(metrics.get("variant_profile_match"))
+    ):
+        return "good-demo-investigation"
+    if (
+        clue_count >= 1
+        and action_count >= 2
+        and scene_count >= 2
+        and has_readability
+        and _bool(metrics.get("variant_profile_match"))
+        and _bool(metrics.get("ledger_present"))
+        and _bool(metrics.get("ledger_context_included"))
+        and _int(metrics.get("clue_thread_count")) >= 1
+        and _int(metrics.get("open_question_count")) >= 1
+        and _int(metrics.get("ledger_update_round_count")) >= 2
     ):
         return "good-demo-investigation"
     if clue_count >= 1 and action_count >= 1 and has_readability:
@@ -428,6 +455,24 @@ def build_eval_summary(
         "repetition_count_total": sum(
             _int(item.get("repetition_count")) for item in variant_results
         ),
+        "ledger_present_count": sum(
+            1 for item in variant_results if _bool(item.get("ledger_present"))
+        ),
+        "ledger_context_included_count": sum(
+            1
+            for item in variant_results
+            if _bool(item.get("ledger_context_included"))
+        ),
+        "open_question_count_total": sum(
+            _int(item.get("open_question_count")) for item in variant_results
+        ),
+        "clue_thread_count_total": sum(
+            _int(item.get("clue_thread_count")) for item in variant_results
+        ),
+        "possible_contradiction_count_total": sum(
+            _int(item.get("possible_contradiction_count"))
+            for item in variant_results
+        ),
         "variant_profile_match_count": sum(
             1 for item in variant_results if _bool(item.get("variant_profile_match"))
         ),
@@ -446,6 +491,10 @@ def build_eval_summary(
         "completed_runs": completed_runs,
         "success_rate": success_rate,
         "overall_investigation_depth_label": overall_label,
+        "continuity_depth_label": continuity_depth_label(
+            metrics_summary,
+            overall_label,
+        ),
         "variant_results": [dict(item) for item in variant_results],
         "metrics_summary": metrics_summary,
         "recommended_next_phase": recommended_next_phase(overall_label),
@@ -470,6 +519,23 @@ def overall_depth_label(labels: Sequence[str]) -> str:
     return "basic-investigation"
 
 
+def continuity_depth_label(
+    metrics_summary: Mapping[str, Any],
+    overall_label: str,
+) -> str:
+    if _int(metrics_summary.get("ledger_present_count")) <= 0:
+        return "no-ledger"
+    if (
+        _int(metrics_summary.get("ledger_context_included_count")) >= 3
+        and _int(metrics_summary.get("clue_thread_count_total")) >= 3
+        and _int(metrics_summary.get("open_question_count_total")) >= 3
+    ):
+        return "continuity-supported"
+    if overall_label == "needs-depth-hardening":
+        return "continuity-needs-hardening"
+    return "continuity-basic"
+
+
 def recommended_next_phase(overall_label: str) -> str:
     if overall_label == "good-demo-investigation":
         return "Phase 49D: one-click dev launcher for real-provider cyber-cricket run"
@@ -491,6 +557,7 @@ def _base_payload(config: GameplayDepthConfig, *, error: str) -> JsonObject:
         "completed_runs": 0,
         "success_rate": 0.0,
         "overall_investigation_depth_label": "needs-depth-hardening",
+        "continuity_depth_label": "no-ledger",
         "variant_results": [],
         "metrics_summary": {},
         "recommended_next_phase": recommended_next_phase("needs-depth-hardening"),
@@ -539,6 +606,12 @@ def _render_markdown(payload: Mapping[str, Any]) -> str:
             f"- Variant behavior / 变体风格: `{metrics.get('variant_profile_match_count')}`",
             f"- Action diversity / 行动多样性: `{metrics.get('action_diversity_score_avg')}`",
             f"- Clue progression / 线索推进: `{metrics.get('clue_progression_count')}`",
+            f"- Investigation continuity ledger: `{metrics.get('ledger_present_count', 0)}`",
+            f"- ledger_context_included_count: `{metrics.get('ledger_context_included_count', 0)}`",
+            f"- open_question_count_total: `{metrics.get('open_question_count_total', 0)}`",
+            f"- clue_thread_count_total: `{metrics.get('clue_thread_count_total', 0)}`",
+            f"- possible_contradiction_count_total: `{metrics.get('possible_contradiction_count_total', 0)}`",
+            f"- continuity_depth_label: `{payload.get('continuity_depth_label', '')}`",
             f"- Recommended next phase: `{payload.get('recommended_next_phase')}`",
             "",
             "## Variant results / 变体结果",
