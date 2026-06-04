@@ -1,0 +1,384 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from scripts.run_ai_sandbox_real_provider_gameplay_depth_eval import (
+    DEFAULT_PROVIDER_MODEL,
+    GameplayDepthConfig,
+    VariantRunSpec,
+    build_eval_summary,
+    evaluate_variant_run,
+    investigation_depth_label,
+    qualitative_variant_match,
+    run_gameplay_depth_eval,
+)
+
+
+def test_gameplay_eval_helper_aggregates_completed_runs(tmp_path: Path) -> None:
+    payload = _run_eval(tmp_path)
+
+    assert payload["completed_runs"] == 3
+
+
+def test_gameplay_eval_helper_computes_success_rate(tmp_path: Path) -> None:
+    payload = _run_eval(tmp_path)
+
+    assert payload["success_rate"] == 1.0
+
+
+def test_gameplay_eval_helper_computes_clue_progression_count(
+    tmp_path: Path,
+) -> None:
+    payload = _run_eval(tmp_path)
+
+    assert payload["metrics_summary"]["clue_progression_count"] >= 3
+
+
+def test_gameplay_eval_helper_computes_unique_action_intents_count(
+    tmp_path: Path,
+) -> None:
+    result = _variant_result(tmp_path, "fog-hotel")
+
+    assert result["unique_action_intents_count"] >= 2
+
+
+def test_gameplay_eval_helper_computes_unique_scene_progression_tags_count(
+    tmp_path: Path,
+) -> None:
+    result = _variant_result(tmp_path, "fog-hotel")
+
+    assert result["unique_scene_progression_tags_count"] >= 2
+
+
+def test_gameplay_eval_helper_computes_operator_highlights_count(
+    tmp_path: Path,
+) -> None:
+    result = _variant_result(tmp_path, "fog-hotel")
+
+    assert result["operator_highlights_count"] == 3
+
+
+def test_gameplay_eval_helper_computes_battle_log_summary_present_count(
+    tmp_path: Path,
+) -> None:
+    payload = _run_eval(tmp_path)
+
+    assert payload["metrics_summary"]["battle_log_summary_present_count"] == 3
+
+
+def test_gameplay_eval_helper_computes_action_score_averages(
+    tmp_path: Path,
+) -> None:
+    payload = _run_eval(tmp_path)
+
+    assert payload["metrics_summary"]["action_coherence_score_avg"] >= 80
+    assert payload["metrics_summary"]["action_diversity_score_avg"] >= 70
+
+
+def test_assigns_shallow_json_compliant_for_low_depth() -> None:
+    assert (
+        investigation_depth_label(
+            {
+                "completed": True,
+                "clue_progression_count": 0,
+                "unique_action_intents_count": 1,
+                "unique_scene_progression_tags_count": 1,
+                "battle_log_summary_present": False,
+                "operator_highlights_count": 0,
+                "round_next_hook_present_count": 0,
+                "variant_profile_match": False,
+            }
+        )
+        == "shallow-json-compliant"
+    )
+
+
+def test_assigns_basic_investigation_for_moderate_depth() -> None:
+    assert (
+        investigation_depth_label(
+            {
+                "completed": True,
+                "clue_progression_count": 1,
+                "unique_action_intents_count": 1,
+                "unique_scene_progression_tags_count": 1,
+                "battle_log_summary_present": True,
+                "operator_highlights_count": 2,
+                "round_next_hook_present_count": 1,
+                "variant_profile_match": False,
+            }
+        )
+        == "basic-investigation"
+    )
+
+
+def test_assigns_good_demo_investigation_for_strong_depth() -> None:
+    assert (
+        investigation_depth_label(
+            {
+                "completed": True,
+                "clue_progression_count": 2,
+                "unique_action_intents_count": 2,
+                "unique_scene_progression_tags_count": 2,
+                "battle_log_summary_present": True,
+                "operator_highlights_count": 3,
+                "round_next_hook_present_count": 2,
+                "variant_profile_match": True,
+            }
+        )
+        == "good-demo-investigation"
+    )
+
+
+def test_fog_hotel_qualitative_check_detects_social_testimony() -> None:
+    assert qualitative_variant_match(
+        "fog-hotel",
+        {"text": "NPC testimony and witness social pressure"},
+    )
+
+
+def test_locked_museum_qualitative_check_detects_archive_evidence() -> None:
+    assert qualitative_variant_match(
+        "locked-museum",
+        {"text": "archive object evidence exhibit"},
+    )
+
+
+def test_midnight_train_qualitative_check_detects_urgency() -> None:
+    assert qualitative_variant_match(
+        "midnight-train",
+        {"text": "movement danger urgency passenger carriage"},
+    )
+
+
+def test_report_json_contains_provider_model(tmp_path: Path) -> None:
+    payload = _run_eval(tmp_path)
+
+    assert payload["provider_model"] == DEFAULT_PROVIDER_MODEL
+
+
+def test_report_json_contains_safety_boundaries(tmp_path: Path) -> None:
+    payload = _run_eval(tmp_path)
+
+    assert payload["raw_provider_body_persisted"] is False
+    assert payload["production_db_touched"] is False
+    assert payload["canonical_state_mutated"] is False
+    assert payload["review_enqueued"] is False
+    assert payload["table_loop_used"] is False
+    assert payload["behavior_memory_updated"] is False
+
+
+def test_markdown_contains_required_zh_cn_copy(tmp_path: Path) -> None:
+    _run_eval(tmp_path)
+    markdown = (
+        tmp_path
+        / "phase49c"
+        / "ai-sandbox-real-provider-gameplay-depth-eval.md"
+    ).read_text(encoding="utf-8")
+
+    assert "AI 沙盒真实 provider 游戏深度评估" in markdown
+    assert "调查深度" in markdown
+    assert "变体风格" in markdown
+
+
+def test_report_artifacts_avoid_forbidden_markers(tmp_path: Path) -> None:
+    _run_eval(tmp_path)
+    base = tmp_path / "phase49c"
+    text = "\n".join(
+        (
+            (base / "ai-sandbox-real-provider-gameplay-depth-eval.json").read_text(
+                encoding="utf-8"
+            ),
+            (base / "ai-sandbox-real-provider-gameplay-depth-eval.md").read_text(
+                encoding="utf-8"
+            ),
+        )
+    )
+
+    for marker in (
+        "raw_context",
+        "raw_provider_envelope",
+        "raw_model_output",
+        "session_json",
+        "private_notes",
+        "secret_state_refs",
+        "authoritative_apply",
+        "enqueue_review",
+        "approve_action",
+        "production_ai_enabled",
+        "autonomous_canonical",
+        "canonical_progression",
+    ):
+        assert marker not in text
+
+
+def test_source_has_no_production_service_imports() -> None:
+    source = Path(
+        "scripts/run_ai_sandbox_real_provider_gameplay_depth_eval.py"
+    ).read_text(encoding="utf-8")
+    import_lines = "\n".join(
+        line.strip()
+        for line in source.splitlines()
+        if line.strip().startswith(("import ", "from "))
+    )
+
+    assert "SessionLocal" not in import_lines
+    assert "database" not in import_lines
+    assert "review" not in import_lines
+    assert "approve" not in import_lines
+    assert "table_loop" not in import_lines
+    assert "canonical" not in import_lines
+
+
+def _run_eval(tmp_path: Path) -> dict[str, Any]:
+    return run_gameplay_depth_eval(
+        _config(tmp_path),
+        manual_smoke_runner=FakeManualSmokeRunner(),
+    )
+
+
+def _variant_result(tmp_path: Path, variant: str) -> dict[str, Any]:
+    output_dir = tmp_path / variant
+    run_json = output_dir / "run.json"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    run_json.write_text(
+        json.dumps(_run_payload(variant), ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return evaluate_variant_run(
+        variant=variant,
+        seed="seed",
+        output_dir=output_dir,
+        payload=_manual_payload(variant, run_json),
+    )
+
+
+class FakeManualSmokeRunner:
+    def __call__(self, **kwargs: Any) -> dict[str, Any]:
+        variant = str(kwargs["variant"])
+        run_json = Path(kwargs["output_dir"]) / "run.json"
+        run_json.parent.mkdir(parents=True, exist_ok=True)
+        run_json.write_text(
+            json.dumps(_run_payload(variant), ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return _manual_payload(variant, run_json)
+
+
+def _config(tmp_path: Path) -> GameplayDepthConfig:
+    return GameplayDepthConfig(
+        output_dir=tmp_path / "phase49c",
+        provider_preset="ollama-generate",
+        preferred_provider_model=DEFAULT_PROVIDER_MODEL,
+        display_locale="zh-CN",
+        players=2,
+        max_rounds=3,
+        variants=(
+            VariantRunSpec("fog-hotel", "depth-fog-1"),
+            VariantRunSpec("locked-museum", "depth-vault-1"),
+            VariantRunSpec("midnight-train", "depth-rail-1"),
+        ),
+        base_url="http://127.0.0.1:11434/api/generate",
+        localhost_only=True,
+        operator_authorizes_local_resource_use=True,
+        raw_body_never_persisted_ack=True,
+        no_downloads=True,
+        no_installs_without_allowlist=True,
+        no_db_write=True,
+        no_review_enqueue=True,
+        no_canonical_mutation=True,
+        no_table_loop=True,
+        no_behavior_memory=True,
+    )
+
+
+def _manual_payload(variant: str, run_json: Path) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "real_provider_smoke_status": "completed",
+        "stop_reason": "max_rounds_reached",
+        "provider_called": True,
+        "provider_preset": "ollama-generate",
+        "provider_model": DEFAULT_PROVIDER_MODEL,
+        "scenario_generated": True,
+        "party_generated": True,
+        "run_completed": True,
+        "max_rounds_reached": True,
+        "retry_count": 0,
+        "raw_provider_body_persisted": False,
+        "run_json_path": str(run_json),
+        "report_html_path": str(run_json.with_suffix(".html")),
+        "replay_html_path": str(run_json.with_name("replay.html")),
+        "preview_md_path": str(run_json.with_suffix(".md")),
+        "variant": variant,
+    }
+
+
+def _run_payload(variant: str) -> dict[str, Any]:
+    profile_text = {
+        "fog-hotel": "NPC testimony witness social pressure",
+        "locked-museum": "archive object evidence exhibit",
+        "midnight-train": "movement danger urgency passenger carriage",
+    }[variant]
+    return {
+        "variant": variant,
+        "provider_model": DEFAULT_PROVIDER_MODEL,
+        "loop_ran": True,
+        "cyber_cricket_telemetry": {
+            "round_count": 3,
+            "clue_discovered_count": 1,
+            "battle_log_summary_present": True,
+        },
+        "action_semantics_summary": {
+            "action_coherence_score": 85,
+            "action_diversity_score": 75,
+            "action_repetition_count": 0,
+            "action_intent_distribution": {
+                "ask_npc": 2,
+                "inspect_scene": 1,
+            },
+            "scene_progression_distribution": {
+                "clue_progressed": 2,
+                "pressure_escalated": 1,
+            },
+        },
+        "battle_log_summary": {
+            "battle_log_summary_present": True,
+        },
+        "round_battle_logs": [
+            {
+                "round_index": 1,
+                "round_next_hook": "Follow the clue.",
+            },
+            {
+                "round_index": 2,
+                "round_next_hook": "Compare evidence.",
+            },
+            {
+                "round_index": 3,
+                "round_next_hook": "Escalate pressure.",
+            },
+        ],
+        "operator_replay_highlights": [
+            {"summary": profile_text},
+            {"summary": "clue progression"},
+            {"summary": "player reasoning"},
+        ],
+        "operator_handoff_notes": ["handoff note"],
+        "operator_attention_items": ["attention"],
+        "rule_cue_summary": {
+            "clue_progression": {
+                "discovered_clue_refs": ["clue-1"],
+                "uncertain_clue_refs": [],
+            },
+        },
+        "timeline": [
+            {"action_intent": "ask_npc", "scene_progression_tag": "clue_progressed"},
+            {
+                "action_intent": "inspect_scene",
+                "scene_progression_tag": "pressure_escalated",
+            },
+        ],
+        "public_variant_profile": profile_text,
+    }

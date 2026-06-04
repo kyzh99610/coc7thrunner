@@ -28,6 +28,12 @@ from coc_runner.application.ai_sandbox_local_provider_preset import (
     local_provider_response_shape,
     validate_local_provider_preset,
 )
+from coc_runner.application.ai_sandbox_provider_generation_service import (
+    DEFAULT_GENERATED_SEED,
+    DEFAULT_GENERATED_VARIANT,
+    SUPPORTED_GENERATED_VARIANTS,
+    is_safe_generated_seed,
+)
 from coc_runner.cli.ai_sandbox_generated_provider_full_auto_preview import (
     run_ai_sandbox_generated_provider_full_auto_preview,
 )
@@ -73,6 +79,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--provider-preset", default=DEFAULT_PROVIDER_PRESET)
     parser.add_argument("--provider-model")
     parser.add_argument("--provider-model-source")
+    parser.add_argument("--variant", default=DEFAULT_GENERATED_VARIANT)
+    parser.add_argument("--seed", default=DEFAULT_GENERATED_SEED)
     parser.add_argument("--display-locale", default=DEFAULT_DISPLAY_LOCALE)
     parser.add_argument("--timeout-seconds", type=int, default=30)
     parser.add_argument("--width", type=int, default=1280)
@@ -106,6 +114,8 @@ def run_manual_smoke(
     provider_preset: str | None = DEFAULT_PROVIDER_PRESET,
     provider_model: str | None = None,
     provider_model_source: str | None = None,
+    variant: str = DEFAULT_GENERATED_VARIANT,
+    seed: str = DEFAULT_GENERATED_SEED,
     display_locale: str = DEFAULT_DISPLAY_LOCALE,
     acknowledgements: Mapping[str, bool] | None = None,
 ) -> dict[str, Any]:
@@ -145,6 +155,8 @@ def run_manual_smoke(
         timeout_seconds=timeout_seconds,
         provider_preset=provider_preset,
         provider_model=provider_model,
+        variant=variant,
+        seed=seed,
         display_locale=display_locale,
         acknowledgements=dict(acknowledgements or {}),
     )
@@ -193,6 +205,10 @@ def run_manual_smoke(
         str(preset_fields["provider_model"]),
         "--provider-model-source",
         str(preset_fields["provider_model_source"]),
+        "--variant",
+        str(variant),
+        "--seed",
+        str(seed),
         "--base-url",
         str(base_url),
         "--timeout-seconds",
@@ -388,6 +404,8 @@ def run_manual_smoke(
         ),
         "turn_contract_actor_id": run_payload.get("turn_contract_actor_id", ""),
         "turn_contract_actor_role": run_payload.get("turn_contract_actor_role", ""),
+        "variant": run_payload.get("variant", variant),
+        "seed": run_payload.get("seed", seed),
         "generation_provider_call_count": run_payload.get("generation_provider_call_count"),
         "run_provider_call_count": run_payload.get("run_provider_call_count"),
         "total_provider_call_count": run_payload.get("total_provider_call_count"),
@@ -437,6 +455,8 @@ def run(
         provider_preset=args.provider_preset,
         provider_model=args.provider_model,
         provider_model_source=args.provider_model_source,
+        variant=args.variant,
+        seed=args.seed,
         display_locale=args.display_locale,
         acknowledgements={key: bool(getattr(args, key)) for key in ACK_FLAGS},
     )
@@ -459,6 +479,8 @@ def _preflight_issue(
     timeout_seconds: int,
     provider_preset: str | None,
     provider_model: str | None,
+    variant: str,
+    seed: str,
     display_locale: str,
     acknowledgements: Mapping[str, bool],
 ) -> str | None:
@@ -473,6 +495,10 @@ def _preflight_issue(
         return "unsupported_provider_preset"
     if provider_model and _provider_model_invalid(provider_model):
         return "invalid_provider_model"
+    if str(variant) not in SUPPORTED_GENERATED_VARIANTS:
+        return "unsupported_variant"
+    if not is_safe_generated_seed(str(seed)):
+        return "unsafe_seed"
     try:
         validate_display_locale(display_locale)
     except ValueError:
@@ -483,7 +509,7 @@ def _preflight_issue(
         return "non_localhost_base_url"
     if players < 2 or players > 4:
         return "players_out_of_range"
-    if max_rounds < 1 or max_rounds > 2:
+    if max_rounds < 1 or max_rounds > 3:
         return "max_rounds_out_of_manual_range"
     if timeout_seconds < 1 or timeout_seconds > 120:
         return "timeout_out_of_range"
