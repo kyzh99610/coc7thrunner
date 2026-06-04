@@ -158,10 +158,23 @@ def evaluate_variant_quality(record: Mapping[str, Any]) -> JsonObject:
     variant = _text(record.get("variant")) or _text(run_payload.get("variant"))
     ledger = _mapping(run_payload.get("investigation_continuity_ledger"))
     ledger_updates = _list(run_payload.get("ledger_updates_by_round"))
+    npc_claim_memory = _mapping(run_payload.get("npc_claim_memory"))
     scores = {
         "ledger_presence_score": ledger_presence_score(ledger, run_payload),
         "clue_thread_coherence_score": clue_thread_coherence_score(ledger),
         "npc_claim_continuity_score": npc_claim_continuity_score(ledger, variant),
+        "npc_claim_attribution_score": npc_claim_attribution_score(
+            npc_claim_memory,
+            ledger,
+        ),
+        "npc_claim_followup_score": npc_claim_followup_score(
+            npc_claim_memory,
+            ledger,
+        ),
+        "npc_contradiction_linkage_score": npc_contradiction_linkage_score(
+            npc_claim_memory,
+            ledger,
+        ),
         "open_question_progression_score": open_question_progression_score(
             ledger,
             ledger_updates,
@@ -188,6 +201,11 @@ def evaluate_variant_quality(record: Mapping[str, Any]) -> JsonObject:
         "ledger_public_safe": _bool(ledger.get("ledger_public_safe"))
         or _bool(run_payload.get("ledger_public_safe")),
         "ledger_context_included": _bool(run_payload.get("ledger_context_included")),
+        "npc_claim_memory_present": bool(npc_claim_memory),
+        "npc_claim_context_included": _bool(
+            run_payload.get("npc_claim_context_included")
+        )
+        or _bool(npc_claim_memory.get("npc_claim_context_included")),
         "ledger_update_round_count": len(ledger_updates),
         "ledger_item_counts": counts,
         **scores,
@@ -262,6 +280,67 @@ def npc_claim_continuity_score(ledger: Mapping[str, Any], variant: str) -> int:
         ("npc", "witness", "passenger", "conductor", "证词", "目击", "乘客", "列车员"),
     ):
         score += 15
+    return _clamp(score)
+
+
+def npc_claim_attribution_score(
+    npc_claim_memory: Mapping[str, Any],
+    ledger: Mapping[str, Any],
+) -> int:
+    named_npcs = _items(npc_claim_memory, "named_npcs")
+    claims = _items(npc_claim_memory, "npc_claim_threads")
+    if not npc_claim_memory:
+        return 65 if _items(ledger, "npc_claims") else 35
+    attributed_claims = [
+        claim
+        for claim in claims
+        if _text(claim.get("npc_id")) and _text(claim.get("npc_display_name"))
+    ]
+    score = 40
+    score += min(len(named_npcs), 3) * 10
+    score += min(len(attributed_claims), 4) * 10
+    if all(_bool(claim.get("public_safe")) for claim in attributed_claims):
+        score += 10
+    return _clamp(score)
+
+
+def npc_claim_followup_score(
+    npc_claim_memory: Mapping[str, Any],
+    ledger: Mapping[str, Any],
+) -> int:
+    if not npc_claim_memory:
+        return 60 if _items(ledger, "npc_claims") else 30
+    followups = _int(npc_claim_memory.get("npc_claim_followup_count"))
+    claims = _int(npc_claim_memory.get("npc_claim_count_total"))
+    updates = _items(npc_claim_memory, "npc_claim_updates_by_round")
+    score = 45 + min(followups, 3) * 15
+    if claims >= 2:
+        score += 10
+    if len(updates) >= 2:
+        score += 10
+    return _clamp(score)
+
+
+def npc_contradiction_linkage_score(
+    npc_claim_memory: Mapping[str, Any],
+    ledger: Mapping[str, Any],
+) -> int:
+    if not npc_claim_memory:
+        return 60 if _items(ledger, "suspected_contradictions") else 45
+    contradictions = _items(npc_claim_memory, "possible_npc_contradictions")
+    if not contradictions:
+        return 55
+    linked = [
+        item
+        for item in contradictions
+        if _text(item.get("npc_id")) and _text(item.get("claim_id"))
+    ]
+    text = _combined_items_text(contradictions)
+    score = 45 + min(len(linked), 3) * 15
+    if _contains_any(text, ("possible", "可能")):
+        score += 15
+    if any(_text(item.get("related_clue")) for item in linked):
+        score += 10
     return _clamp(score)
 
 
@@ -362,14 +441,17 @@ def round_to_round_continuity_score(
 
 def investigation_quality_score(scores: Mapping[str, Any]) -> int:
     weighted = (
-        _int(scores.get("ledger_presence_score")) * 0.12
-        + _int(scores.get("clue_thread_coherence_score")) * 0.16
-        + _int(scores.get("npc_claim_continuity_score")) * 0.11
-        + _int(scores.get("open_question_progression_score")) * 0.14
-        + _int(scores.get("possible_contradiction_plausibility_score")) * 0.14
-        + _int(scores.get("next_priority_followthrough_score")) * 0.13
-        + _int(scores.get("variant_style_fit_score")) * 0.10
-        + _int(scores.get("round_to_round_continuity_score")) * 0.10
+        _int(scores.get("ledger_presence_score")) * 0.10
+        + _int(scores.get("clue_thread_coherence_score")) * 0.14
+        + _int(scores.get("npc_claim_continuity_score")) * 0.10
+        + _int(scores.get("npc_claim_attribution_score")) * 0.05
+        + _int(scores.get("npc_claim_followup_score")) * 0.04
+        + _int(scores.get("npc_contradiction_linkage_score")) * 0.04
+        + _int(scores.get("open_question_progression_score")) * 0.12
+        + _int(scores.get("possible_contradiction_plausibility_score")) * 0.12
+        + _int(scores.get("next_priority_followthrough_score")) * 0.11
+        + _int(scores.get("variant_style_fit_score")) * 0.09
+        + _int(scores.get("round_to_round_continuity_score")) * 0.09
     )
     return _clamp(round(weighted))
 
@@ -385,14 +467,17 @@ def investigation_quality_label(
         or _int(scores.get("variant_style_fit_score")) < 40
     ):
         return "needs-consistency-hardening"
+    required_good_demo_keys = [
+        "clue_thread_coherence_score",
+        "open_question_progression_score",
+        "next_priority_followthrough_score",
+        "round_to_round_continuity_score",
+    ]
+    if "npc_claim_attribution_score" in scores:
+        required_good_demo_keys.append("npc_claim_attribution_score")
     if quality_score >= 75 and all(
         _int(scores.get(key)) >= 55
-        for key in (
-            "clue_thread_coherence_score",
-            "open_question_progression_score",
-            "next_priority_followthrough_score",
-            "round_to_round_continuity_score",
-        )
+        for key in required_good_demo_keys
     ):
         return "good-demo-continuity"
     if quality_score >= 45:
@@ -448,6 +533,18 @@ def build_metrics_summary(
         "npc_claim_continuity_score_avg": _average(
             _int(result.get("npc_claim_continuity_score")) for result in variant_results
         ),
+        "npc_claim_attribution_score_avg": _average(
+            _int(result.get("npc_claim_attribution_score"))
+            for result in variant_results
+        ),
+        "npc_claim_followup_score_avg": _average(
+            _int(result.get("npc_claim_followup_score"))
+            for result in variant_results
+        ),
+        "npc_contradiction_linkage_score_avg": _average(
+            _int(result.get("npc_contradiction_linkage_score"))
+            for result in variant_results
+        ),
         "open_question_progression_score_avg": _average(
             _int(result.get("open_question_progression_score"))
             for result in variant_results
@@ -499,6 +596,9 @@ def render_investigation_quality_markdown(payload: Mapping[str, Any]) -> str:
         "## Metrics / 指标",
         f"- Clue thread coherence / 线索线一致性: `{metrics.get('clue_thread_coherence_score_avg')}`",
         f"- NPC claim continuity / NPC 说法连续性: `{metrics.get('npc_claim_continuity_score_avg')}`",
+        f"- NPC claim attribution / 具名 NPC 归属: `{metrics.get('npc_claim_attribution_score_avg')}`",
+        f"- NPC claim follow-up / NPC 追问承接: `{metrics.get('npc_claim_followup_score_avg')}`",
+        f"- NPC contradiction linkage / NPC 矛盾链接: `{metrics.get('npc_contradiction_linkage_score_avg')}`",
         f"- Possible contradiction plausibility / 可能矛盾可信度: `{metrics.get('possible_contradiction_plausibility_score_avg')}`",
         f"- Next priority follow-through / 下一调查优先级承接: `{metrics.get('next_priority_followthrough_score_avg')}`",
         f"- Variant style fit / 变体风格匹配: `{metrics.get('variant_style_fit_score_avg')}`",
@@ -515,6 +615,9 @@ def render_investigation_quality_markdown(payload: Mapping[str, Any]) -> str:
             f"score=`{row.get('investigation_quality_score')}` "
             f"clue=`{row.get('clue_thread_coherence_score')}` "
             f"npc=`{row.get('npc_claim_continuity_score')}` "
+            f"npc_attribution=`{row.get('npc_claim_attribution_score')}` "
+            f"npc_followup=`{row.get('npc_claim_followup_score')}` "
+            f"npc_contradiction_linkage=`{row.get('npc_contradiction_linkage_score')}` "
             f"contradiction=`{row.get('possible_contradiction_plausibility_score')}` "
             f"priority=`{row.get('next_priority_followthrough_score')}`"
         )

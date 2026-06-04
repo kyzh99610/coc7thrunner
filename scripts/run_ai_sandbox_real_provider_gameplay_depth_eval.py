@@ -263,6 +263,7 @@ def evaluate_variant_run(
     continuity_ledger = _mapping(run_payload.get("investigation_continuity_ledger"))
     ledger_counts = _mapping(run_payload.get("ledger_item_counts"))
     ledger_updates = _list(run_payload.get("ledger_updates_by_round"))
+    npc_claim_memory = _mapping(run_payload.get("npc_claim_memory"))
     timeline = _list(run_payload.get("timeline"))
     round_battle_logs = _list(run_payload.get("round_battle_logs"))
     highlights = _list(run_payload.get("operator_replay_highlights"))
@@ -327,6 +328,21 @@ def evaluate_variant_run(
         )
         or _int(ledger_counts.get("possible_contradiction")),
         "ledger_update_round_count": len(ledger_updates),
+        "npc_memory_present": bool(npc_claim_memory),
+        "npc_memory_context_included": _bool(
+            run_payload.get("npc_claim_context_included")
+        )
+        or _bool(npc_claim_memory.get("npc_claim_context_included")),
+        "named_npc_count": _int(run_payload.get("named_npc_count"))
+        or _int(npc_claim_memory.get("named_npc_count")),
+        "npc_claim_count_total": _int(run_payload.get("npc_claim_count_total"))
+        or _int(npc_claim_memory.get("npc_claim_count_total")),
+        "npc_claim_followup_count": _int(run_payload.get("npc_claim_followup_count"))
+        or _int(npc_claim_memory.get("npc_claim_followup_count")),
+        "npc_claim_possible_contradiction_count": _int(
+            run_payload.get("npc_claim_possible_contradiction_count")
+        )
+        or _int(npc_claim_memory.get("npc_claim_possible_contradiction_count")),
     }
     depth_label = investigation_depth_label(metrics)
     return {
@@ -473,6 +489,27 @@ def build_eval_summary(
             _int(item.get("possible_contradiction_count"))
             for item in variant_results
         ),
+        "npc_memory_present_count": sum(
+            1 for item in variant_results if _bool(item.get("npc_memory_present"))
+        ),
+        "named_npc_count_total": sum(
+            _int(item.get("named_npc_count")) for item in variant_results
+        ),
+        "npc_claim_count_total": sum(
+            _int(item.get("npc_claim_count_total")) for item in variant_results
+        ),
+        "npc_claim_followup_count_total": sum(
+            _int(item.get("npc_claim_followup_count")) for item in variant_results
+        ),
+        "npc_claim_possible_contradiction_count_total": sum(
+            _int(item.get("npc_claim_possible_contradiction_count"))
+            for item in variant_results
+        ),
+        "npc_memory_context_included_count": sum(
+            1
+            for item in variant_results
+            if _bool(item.get("npc_memory_context_included"))
+        ),
         "variant_profile_match_count": sum(
             1 for item in variant_results if _bool(item.get("variant_profile_match"))
         ),
@@ -495,6 +532,7 @@ def build_eval_summary(
             metrics_summary,
             overall_label,
         ),
+        "npc_memory_depth_label": npc_memory_depth_label(metrics_summary, overall_label),
         "variant_results": [dict(item) for item in variant_results],
         "metrics_summary": metrics_summary,
         "recommended_next_phase": recommended_next_phase(overall_label),
@@ -536,6 +574,27 @@ def continuity_depth_label(
     return "continuity-basic"
 
 
+def npc_memory_depth_label(
+    metrics_summary: Mapping[str, Any],
+    overall_label: str,
+) -> str:
+    if _int(metrics_summary.get("npc_memory_present_count")) <= 0:
+        return "npc-memory-thin"
+    if (
+        _int(metrics_summary.get("npc_memory_present_count")) >= 3
+        and _int(metrics_summary.get("npc_memory_context_included_count")) >= 3
+        and _int(metrics_summary.get("named_npc_count_total")) >= 3
+        and _int(metrics_summary.get("npc_claim_count_total")) >= 3
+        and _int(metrics_summary.get("npc_claim_followup_count_total")) >= 2
+    ):
+        return "npc-memory-good-demo"
+    if overall_label == "needs-depth-hardening":
+        return "npc-memory-needs-hardening"
+    if _int(metrics_summary.get("npc_claim_count_total")) >= 1:
+        return "npc-memory-basic"
+    return "npc-memory-thin"
+
+
 def recommended_next_phase(overall_label: str) -> str:
     if overall_label == "good-demo-investigation":
         return "Phase 49D: one-click dev launcher for real-provider cyber-cricket run"
@@ -558,6 +617,7 @@ def _base_payload(config: GameplayDepthConfig, *, error: str) -> JsonObject:
         "success_rate": 0.0,
         "overall_investigation_depth_label": "needs-depth-hardening",
         "continuity_depth_label": "no-ledger",
+        "npc_memory_depth_label": "npc-memory-thin",
         "variant_results": [],
         "metrics_summary": {},
         "recommended_next_phase": recommended_next_phase("needs-depth-hardening"),
@@ -612,6 +672,13 @@ def _render_markdown(payload: Mapping[str, Any]) -> str:
             f"- clue_thread_count_total: `{metrics.get('clue_thread_count_total', 0)}`",
             f"- possible_contradiction_count_total: `{metrics.get('possible_contradiction_count_total', 0)}`",
             f"- continuity_depth_label: `{payload.get('continuity_depth_label', '')}`",
+            f"- npc_memory_depth_label: `{payload.get('npc_memory_depth_label', '')}`",
+            f"- npc_memory_present_count: `{metrics.get('npc_memory_present_count', 0)}`",
+            f"- named_npc_count_total: `{metrics.get('named_npc_count_total', 0)}`",
+            f"- npc_claim_count_total: `{metrics.get('npc_claim_count_total', 0)}`",
+            f"- npc_claim_followup_count_total: `{metrics.get('npc_claim_followup_count_total', 0)}`",
+            f"- npc_claim_possible_contradiction_count_total: `{metrics.get('npc_claim_possible_contradiction_count_total', 0)}`",
+            f"- npc_memory_context_included_count: `{metrics.get('npc_memory_context_included_count', 0)}`",
             f"- Recommended next phase: `{payload.get('recommended_next_phase')}`",
             "",
             "## Variant results / 变体结果",
@@ -633,6 +700,8 @@ def _variant_markdown_line(row: Mapping[str, Any]) -> str:
         f"stop_reason=`{row.get('stop_reason')}` "
         f"rounds=`{row.get('rounds_completed')}` "
         f"repetition_count=`{row.get('repetition_count')}` "
+        f"npc_claims=`{row.get('npc_claim_count_total')}` "
+        f"npc_followups=`{row.get('npc_claim_followup_count')}` "
         f"Investigation depth / 调查深度=`{row.get('investigation_depth_label')}`"
     )
 

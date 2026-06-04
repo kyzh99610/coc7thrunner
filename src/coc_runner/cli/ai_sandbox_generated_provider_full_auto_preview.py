@@ -30,6 +30,7 @@ from coc_runner.application.ai_sandbox_investigation_continuity_ledger import (
     build_ledger_updates_by_round,
     ledger_item_counts,
 )
+from coc_runner.application.ai_sandbox_npc_claim_memory import build_npc_claim_memory
 from coc_runner.application.ai_sandbox_live_dry_run_client_adapter import (
     MAX_DRY_RUN_TIMEOUT_SECONDS,
     MIN_DRY_RUN_TIMEOUT_SECONDS,
@@ -732,6 +733,12 @@ def build_integrated_artifacts(
         variant=str(args.variant),
     )
     ledger_counts = ledger_item_counts(continuity_ledger)
+    npc_claim_memory = build_npc_claim_memory(
+        timeline_rows,
+        continuity_ledger=continuity_ledger,
+        variant=str(args.variant),
+        scenario_npcs=scenario.npc_refs if scenario is not None else (),
+    )
     action_semantics_summary = summarize_action_semantics(timeline_rows)
     actor_order = (
         [actor.actor_id for actor in run_plan.actors_in_order]
@@ -838,6 +845,19 @@ def build_integrated_artifacts(
         "open_question_count": ledger_counts["open_question"],
         "possible_contradiction_count": ledger_counts["possible_contradiction"],
         "clue_thread_count": ledger_counts["clue_thread"],
+        "npc_claim_memory": npc_claim_memory,
+        "npc_claim_memory_version": npc_claim_memory["npc_claim_memory_version"],
+        "named_npcs": npc_claim_memory["named_npcs"],
+        "npc_claim_threads": npc_claim_memory["npc_claim_threads"],
+        "npc_claim_updates_by_round": npc_claim_memory["npc_claim_updates_by_round"],
+        "npc_claim_context_included": npc_claim_memory["npc_claim_context_included"],
+        "npc_claim_memory_public_safe": True,
+        "named_npc_count": npc_claim_memory["named_npc_count"],
+        "npc_claim_count_total": npc_claim_memory["npc_claim_count_total"],
+        "npc_claim_followup_count": npc_claim_memory["npc_claim_followup_count"],
+        "npc_claim_possible_contradiction_count": npc_claim_memory[
+            "npc_claim_possible_contradiction_count"
+        ],
         "action_semantics_summary": action_semantics_summary,
         "action_intent_distribution": action_semantics_summary[
             "action_intent_distribution"
@@ -995,6 +1015,7 @@ def build_integrated_artifacts(
             "action_semantics_summary": payload["action_semantics_summary"],
             "cyber_cricket_telemetry": payload["cyber_cricket_telemetry"],
             "battle_log_summary": payload["battle_log_summary"],
+            "npc_claim_memory": payload["npc_claim_memory"],
             "operator_replay_highlights": payload["operator_replay_highlights"],
             "stop_reason": payload["stop_reason"],
         }
@@ -1027,6 +1048,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     telemetry = payload.get("cyber_cricket_telemetry") or {}
     ledger = payload.get("investigation_continuity_ledger") or {}
     ledger_counts = payload.get("ledger_item_counts") or {}
+    npc_claim_memory = payload.get("npc_claim_memory") or {}
     investigator_summaries = party_quality.get("investigator_public_summaries") or ()
     investigator_quality = "\n".join(
         (
@@ -1070,6 +1092,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
         f"- {item}" for item in attention_items_zh
     ) or "- No operator attention items were available."
     ledger_lines = _ledger_markdown_lines(ledger)
+    npc_claim_memory_lines = _npc_claim_memory_markdown_lines(npc_claim_memory)
     return "\n".join(
         (
             "# Generated provider-backed full-auto AI Sandbox preview",
@@ -1193,6 +1216,16 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- 压力线: `{ledger_counts.get('pressure_thread', 0)}`",
             f"- 下一调查优先级: `{ledger_counts.get('next_priority', 0)}`",
             ledger_lines,
+            "",
+            "## NPC claim memory / NPC 说法记忆",
+            f"- npc_claim_memory_version: `{npc_claim_memory.get('npc_claim_memory_version', '')}`",
+            f"- npc_claim_context_included: `{str(bool(payload.get('npc_claim_context_included'))).lower()}`",
+            f"- npc_claim_memory_public_safe: `{str(bool(payload.get('npc_claim_memory_public_safe'))).lower()}`",
+            f"- Named NPCs / 具名 NPC: `{payload.get('named_npc_count', 0)}`",
+            f"- NPC claims / NPC 说法: `{payload.get('npc_claim_count_total', 0)}`",
+            f"- NPC follow-up / NPC 追问: `{payload.get('npc_claim_followup_count', 0)}`",
+            f"- Possible NPC contradictions / NPC 可能矛盾: `{payload.get('npc_claim_possible_contradiction_count', 0)}`",
+            npc_claim_memory_lines,
             "",
             "## Action semantics / 行动语义",
             f"- has_action_semantics: `{str(bool(action_semantics.get('has_action_semantics'))).lower()}`",
@@ -1371,6 +1404,40 @@ def _ledger_markdown_lines(ledger: Mapping[str, Any]) -> str:
                 f"not_authoritative={str(bool(item.get('not_authoritative'))).lower()})"
             )
     return "\n".join(rows) or "- Ledger exists, but no compact public-safe rows were available."
+
+
+def _npc_claim_memory_markdown_lines(memory: Mapping[str, Any]) -> str:
+    if not memory:
+        return "- No NPC claim memory was available."
+    rows: list[str] = []
+    for npc in (memory.get("named_npcs") or [])[:3]:
+        if not isinstance(npc, Mapping):
+            continue
+        rows.append(
+            f"- Named NPCs / 具名 NPC: {npc.get('npc_display_name')} "
+            f"(`{npc.get('npc_id')}`) · claims={npc.get('claim_count')} · "
+            f"possible_contradictions={npc.get('possible_contradiction_count')} · "
+            f"public_safe={str(bool(npc.get('public_safe'))).lower()} · "
+            f"not_authoritative={str(bool(npc.get('not_authoritative'))).lower()}"
+        )
+    for claim in (memory.get("npc_claim_threads") or [])[:3]:
+        if not isinstance(claim, Mapping):
+            continue
+        rows.append(
+            f"- NPC claims / NPC 说法: {claim.get('npc_display_name')} · "
+            f"{claim.get('claim_summary_zh') or claim.get('claim_summary')} · "
+            f"status={claim.get('claim_status')} / {claim.get('claim_status_zh')} · "
+            f"round={claim.get('source_round')}"
+        )
+    for contradiction in (memory.get("possible_npc_contradictions") or [])[:2]:
+        if not isinstance(contradiction, Mapping):
+            continue
+        rows.append(
+            f"- Possible NPC contradictions / NPC 可能矛盾: "
+            f"{contradiction.get('npc_display_name')} · "
+            f"{contradiction.get('contradiction_summary_zh') or contradiction.get('contradiction_summary')}"
+        )
+    return "\n".join(rows) or "- NPC claim memory exists, but no compact rows were available."
 
 
 def _provider_preview_card(payload: Mapping[str, Any]) -> str:

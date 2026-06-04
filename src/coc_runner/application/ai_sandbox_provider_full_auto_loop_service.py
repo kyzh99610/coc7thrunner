@@ -16,6 +16,10 @@ from coc_runner.application.ai_sandbox_investigation_continuity_ledger import (
     build_ledger_updates_by_round,
     ledger_item_counts,
 )
+from coc_runner.application.ai_sandbox_npc_claim_memory import (
+    build_compact_npc_claim_prompt_context,
+    build_npc_claim_memory,
+)
 from coc_runner.application.ai_sandbox_coc_rule_cue_contract import (
     AiSandboxCocRuleCue,
     AiSandboxCocRuleCueType,
@@ -91,6 +95,19 @@ PROMPT_CONTEXT_METADATA_KEYS = (
     "do_not_contradict_public_facts",
     "advance_one_open_question_if_possible",
     "public_ledger_instruction",
+    "npc_claim_context_included",
+    "npc_claim_memory_public_safe",
+    "npc_claim_memory_version",
+    "named_npc_count",
+    "npc_claim_count_total",
+    "npc_claim_followup_count",
+    "npc_claim_possible_contradiction_count",
+    "compact_npc_claim_context",
+    "npc_claim_memory_instruction",
+    "npc_claim_followup_instruction",
+    "npc_claim_contradiction_boundary",
+    "npc_claim_secret_boundary",
+    "npc_claim_advancement_instruction",
 )
 
 
@@ -363,6 +380,11 @@ class AiSandboxProviderFullAutoLoopResult:
             variant=variant,
         )
         counts = ledger_item_counts(continuity_ledger)
+        npc_claim_memory = build_npc_claim_memory(
+            self.final_state.timeline_events,
+            continuity_ledger=continuity_ledger,
+            variant=variant,
+        )
         return {
             "run_id": self.run_id,
             "final_state": self.final_state.to_payload(),
@@ -429,6 +451,23 @@ class AiSandboxProviderFullAutoLoopResult:
             "open_question_count": counts["open_question"],
             "possible_contradiction_count": counts["possible_contradiction"],
             "clue_thread_count": counts["clue_thread"],
+            "npc_claim_memory": npc_claim_memory,
+            "npc_claim_memory_version": npc_claim_memory["npc_claim_memory_version"],
+            "named_npcs": npc_claim_memory["named_npcs"],
+            "npc_claim_threads": npc_claim_memory["npc_claim_threads"],
+            "npc_claim_updates_by_round": npc_claim_memory[
+                "npc_claim_updates_by_round"
+            ],
+            "npc_claim_context_included": npc_claim_memory[
+                "npc_claim_context_included"
+            ],
+            "npc_claim_memory_public_safe": True,
+            "named_npc_count": npc_claim_memory["named_npc_count"],
+            "npc_claim_count_total": npc_claim_memory["npc_claim_count_total"],
+            "npc_claim_followup_count": npc_claim_memory["npc_claim_followup_count"],
+            "npc_claim_possible_contradiction_count": npc_claim_memory[
+                "npc_claim_possible_contradiction_count"
+            ],
             **highlights_payload,
         }
 
@@ -771,6 +810,10 @@ def _actor_input_for(
         or party_metadata.get("seed")
         or ""
     )
+    continuity_ledger = build_investigation_continuity_ledger(
+        state.timeline_events,
+        variant=str(variant),
+    )
     metadata: dict[str, str] = {
         "source": "provider_full_auto_loop_scaffold",
         "context_mode": "fingerprints_only",
@@ -792,6 +835,13 @@ def _actor_input_for(
             state.timeline_events,
             variant=str(variant),
             max_bullets=5,
+        ),
+        **build_compact_npc_claim_prompt_context(
+            state.timeline_events,
+            continuity_ledger=continuity_ledger,
+            variant=str(variant),
+            scenario_npcs=scenario.npc_refs,
+            max_bullets=4,
         ),
     }
     if role == AiSandboxActorRole.KEEPER:

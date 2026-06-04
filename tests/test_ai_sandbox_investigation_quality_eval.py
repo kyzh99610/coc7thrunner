@@ -11,6 +11,9 @@ from coc_runner.application.ai_sandbox_investigation_quality_eval import (
     ledger_presence_score,
     load_variant_run_records,
     next_priority_followthrough_score,
+    npc_claim_attribution_score,
+    npc_claim_followup_score,
+    npc_contradiction_linkage_score,
     possible_contradiction_plausibility_score,
     variant_style_fit_score,
 )
@@ -48,6 +51,24 @@ def test_evaluator_computes_npc_claim_continuity_score(tmp_path: Path) -> None:
     result = _first_result(tmp_path)
 
     assert result["npc_claim_continuity_score"] >= 70
+
+
+def test_evaluator_computes_npc_claim_attribution_score(tmp_path: Path) -> None:
+    result = _first_result(tmp_path)
+
+    assert result["npc_claim_attribution_score"] >= 70
+
+
+def test_evaluator_computes_npc_claim_followup_score(tmp_path: Path) -> None:
+    result = _first_result(tmp_path)
+
+    assert result["npc_claim_followup_score"] >= 70
+
+
+def test_evaluator_computes_npc_contradiction_linkage_score(tmp_path: Path) -> None:
+    result = _first_result(tmp_path)
+
+    assert result["npc_contradiction_linkage_score"] >= 70
 
 
 def test_evaluator_computes_open_question_progression_score(tmp_path: Path) -> None:
@@ -88,6 +109,18 @@ def test_evaluator_computes_midnight_train_variant_style_fit() -> None:
     score = variant_style_fit_score(_strong_ledger("midnight-train"), "midnight-train")
 
     assert score >= 70
+
+
+def test_npc_claim_attribution_score_rewards_named_claims() -> None:
+    assert npc_claim_attribution_score(_npc_claim_memory("fog-hotel"), {}) >= 70
+
+
+def test_npc_claim_followup_score_rewards_followups() -> None:
+    assert npc_claim_followup_score(_npc_claim_memory("fog-hotel"), {}) >= 70
+
+
+def test_npc_contradiction_linkage_score_rewards_claim_links() -> None:
+    assert npc_contradiction_linkage_score(_npc_claim_memory("fog-hotel"), {}) >= 70
 
 
 def test_evaluator_assigns_thin_continuity_for_weak_data() -> None:
@@ -256,7 +289,84 @@ def _run_payload(variant: str) -> dict[str, Any]:
         ],
         "action_semantics_summary": {"action_repetition_count": 0},
         "investigation_continuity_ledger": _strong_ledger(variant),
+        "npc_claim_memory": _npc_claim_memory(variant),
+        "npc_claim_context_included": True,
         "raw_provider_body_persisted": False,
+    }
+
+
+def _npc_claim_memory(variant: str) -> dict[str, Any]:
+    npc_id = {
+        "fog-hotel": "hotel_clerk",
+        "locked-museum": "security_guard",
+        "midnight-train": "train_conductor",
+    }[variant]
+    npc_name = {
+        "fog-hotel": "Hotel clerk",
+        "locked-museum": "Security guard",
+        "midnight-train": "Train conductor",
+    }[variant]
+    return {
+        "npc_claim_memory_version": "1.0",
+        "named_npcs": [
+            {
+                "npc_id": npc_id,
+                "npc_display_name": npc_name,
+                "npc_role": "public witness",
+                "first_seen_round": 1,
+                "last_seen_round": 3,
+                "associated_location": variant,
+                "public_description": "Public-safe NPC memory fixture.",
+                "claim_count": 1,
+                "open_question_count": 1,
+                "possible_contradiction_count": 1,
+                "public_safe": True,
+                "not_authoritative": True,
+            }
+        ],
+        "npc_claim_threads": [
+            {
+                "claim_id": f"claim-{variant}",
+                "npc_id": npc_id,
+                "npc_display_name": npc_name,
+                "claim_summary": "NPC public claim needs follow-up.",
+                "claim_summary_zh": "NPC 公开说法需要追问。",
+                "claim_status": "possibly_contradicted",
+                "claim_status_zh": "可能矛盾",
+                "source_round": 1,
+                "source_actor_id": "investigator-1",
+                "related_clue": "clue-1",
+                "possible_contradiction_ids": [f"contradiction-{variant}"],
+                "public_safe": True,
+                "not_authoritative": True,
+            }
+        ],
+        "possible_npc_contradictions": [
+            {
+                "contradiction_id": f"contradiction-{variant}",
+                "npc_id": npc_id,
+                "npc_display_name": npc_name,
+                "claim_id": f"claim-{variant}",
+                "contradiction_summary": "Possible contradiction in public NPC claim.",
+                "contradiction_summary_zh": "NPC 公开说法可能存在矛盾。",
+                "source_round": 2,
+                "related_clue": "clue-1",
+                "public_safe": True,
+                "not_authoritative": True,
+            }
+        ],
+        "npc_claim_updates_by_round": [
+            {"round_index": 1},
+            {"round_index": 2},
+            {"round_index": 3},
+        ],
+        "npc_claim_context_included": True,
+        "npc_claim_memory_public_safe": True,
+        "not_authoritative": True,
+        "named_npc_count": 1,
+        "npc_claim_count_total": 1,
+        "npc_claim_followup_count": 1,
+        "npc_claim_possible_contradiction_count": 1,
     }
 
 

@@ -305,6 +305,8 @@ def _build_status(
         or "not_available",
         "continuity_depth_label": _text(gameplay_payload.get("continuity_depth_label"))
         or "not_available",
+        "npc_memory_depth_label": _text(gameplay_payload.get("npc_memory_depth_label"))
+        or "not_available",
         "stop_reason_counts": stop_reason_counts,
         "repetition_count_total": _int(
             _mapping(gameplay_payload.get("metrics_summary")).get(
@@ -334,6 +336,36 @@ def _build_status(
         "possible_contradiction_count_total": _int(
             _mapping(gameplay_payload.get("metrics_summary")).get(
                 "possible_contradiction_count_total"
+            )
+        ),
+        "npc_memory_present_count": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "npc_memory_present_count"
+            )
+        ),
+        "named_npc_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "named_npc_count_total"
+            )
+        ),
+        "npc_claim_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "npc_claim_count_total"
+            )
+        ),
+        "npc_claim_followup_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "npc_claim_followup_count_total"
+            )
+        ),
+        "npc_claim_possible_contradiction_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "npc_claim_possible_contradiction_count_total"
+            )
+        ),
+        "npc_memory_context_included_count": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "npc_memory_context_included_count"
             )
         ),
         "raw_provider_body_persisted": _bool(
@@ -411,6 +443,7 @@ def _render_markdown(status: Mapping[str, Any]) -> str:
             f"- success_rate: `{status.get('success_rate')}`",
             f"- overall_depth_label: `{status.get('overall_depth_label')}`",
             f"- continuity_depth_label: `{status.get('continuity_depth_label')}`",
+            f"- npc_memory_depth_label: `{status.get('npc_memory_depth_label')}`",
             f"- stop_reason_counts: `{stop_reason_text}`",
             f"- repetition_count_total: `{status.get('repetition_count_total')}`",
             f"- ledger_present_count: `{status.get('ledger_present_count')}`",
@@ -418,6 +451,12 @@ def _render_markdown(status: Mapping[str, Any]) -> str:
             f"- open_question_count_total: `{status.get('open_question_count_total')}`",
             f"- clue_thread_count_total: `{status.get('clue_thread_count_total')}`",
             f"- possible_contradiction_count_total: `{status.get('possible_contradiction_count_total')}`",
+            f"- npc_memory_present_count: `{status.get('npc_memory_present_count')}`",
+            f"- named_npc_count_total: `{status.get('named_npc_count_total')}`",
+            f"- npc_claim_count_total: `{status.get('npc_claim_count_total')}`",
+            f"- npc_claim_followup_count_total: `{status.get('npc_claim_followup_count_total')}`",
+            f"- npc_claim_possible_contradiction_count_total: `{status.get('npc_claim_possible_contradiction_count_total')}`",
+            f"- npc_memory_context_included_count: `{status.get('npc_memory_context_included_count')}`",
             "",
             "## Recommended operator action",
             "",

@@ -224,6 +224,7 @@ def render_generated_provider_full_auto_report_html(
     ledger = run_payload.get("investigation_continuity_ledger") or {}
     ledger_counts = run_payload.get("ledger_item_counts") or {}
     ledger_updates = run_payload.get("ledger_updates_by_round") or ()
+    npc_claim_memory = run_payload.get("npc_claim_memory") or {}
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload
     )
@@ -526,6 +527,23 @@ def render_generated_provider_full_auto_report_html(
         "</dl>",
         "</section>",
         '<section class="panel">',
+        "<h2>NPC claim memory / NPC 说法记忆</h2>",
+        '<dl class="summary-grid">',
+        _row("npc_claim_memory_version", npc_claim_memory.get("npc_claim_memory_version")),
+        _row("npc_claim_context_included", str(bool(run_payload.get("npc_claim_context_included"))).lower()),
+        _row("npc_claim_memory_public_safe", str(bool(run_payload.get("npc_claim_memory_public_safe"))).lower()),
+        _row("Named NPCs / 具名 NPC", run_payload.get("named_npc_count")),
+        _row("NPC claims / NPC 说法", run_payload.get("npc_claim_count_total")),
+        _row("NPC follow-up / NPC 追问", run_payload.get("npc_claim_followup_count")),
+        _row("Possible NPC contradictions / NPC 可能矛盾", run_payload.get("npc_claim_possible_contradiction_count")),
+        "</dl>",
+        '<div class="cards">',
+        *(_npc_memory_card(item) for item in (npc_claim_memory.get("named_npcs") or ())[:3]),
+        *(_npc_claim_card(item) for item in (npc_claim_memory.get("npc_claim_threads") or ())[:3]),
+        *(_npc_contradiction_card(item) for item in (npc_claim_memory.get("possible_npc_contradictions") or ())[:2]),
+        "</div>",
+        "</section>",
+        '<section class="panel">',
         "<h2>塞博斗蛐蛐可看性指标 / Cyber-cricket telemetry</h2>",
         '<dl class="summary-grid">',
         _row("viewer_readiness_score", telemetry.get("viewer_readiness_score")),
@@ -718,6 +736,61 @@ def _ledger_item_card(item: Mapping[str, Any], label: str) -> str:
             f"<p><strong>actor:</strong> {_e(item.get('source_actor_id'))}</p>",
             f"<p><strong>clue:</strong> {_e(item.get('related_clue'))}</p>",
             f"<p><strong>NPC:</strong> {_e(item.get('related_npc'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
+            "</article>",
+        )
+    )
+
+
+def _npc_memory_card(item: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="card npc-memory-card">',
+            f"<h3>具名 NPC / {_e(item.get('npc_display_name'))}</h3>",
+            f"<p><strong>npc_id:</strong> {_e(item.get('npc_id'))}</p>",
+            f"<p><strong>role:</strong> {_e(item.get('npc_role'))}</p>",
+            f"<p><strong>location:</strong> {_e(item.get('associated_location'))}</p>",
+            f"<p>{_e(item.get('public_description'))}</p>",
+            f"<p><strong>claims:</strong> {_e(item.get('claim_count'))} · "
+            f"<strong>open questions:</strong> {_e(item.get('open_question_count'))} · "
+            f"<strong>possible contradictions:</strong> {_e(item.get('possible_contradiction_count'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
+            "</article>",
+        )
+    )
+
+
+def _npc_claim_card(item: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="card npc-claim-card">',
+            f"<h3>NPC 说法 / {_e(item.get('npc_display_name'))}</h3>",
+            f"<p>{_e(item.get('claim_summary_zh') or item.get('claim_summary'))}</p>",
+            f"<p>{_e(item.get('claim_summary'))}</p>",
+            f"<p><strong>status:</strong> {_e(item.get('claim_status'))} / {_e(item.get('claim_status_zh'))}</p>",
+            f"<p><strong>round:</strong> {_e(item.get('source_round'))} · "
+            f"<strong>actor:</strong> {_e(item.get('source_actor_id'))}</p>",
+            f"<p><strong>clue:</strong> {_e(item.get('related_clue'))}</p>",
+            f"<p><strong>open question:</strong> {_e(item.get('related_open_question'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
+            "</article>",
+        )
+    )
+
+
+def _npc_contradiction_card(item: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="card npc-contradiction-card">',
+            f"<h3>NPC 可能矛盾 / {_e(item.get('npc_display_name'))}</h3>",
+            f"<p>{_e(item.get('contradiction_summary_zh') or item.get('contradiction_summary'))}</p>",
+            f"<p>{_e(item.get('contradiction_summary'))}</p>",
+            f"<p><strong>claim:</strong> {_e(item.get('claim_id'))}</p>",
+            f"<p><strong>round:</strong> {_e(item.get('source_round'))}</p>",
+            f"<p><strong>clue:</strong> {_e(item.get('related_clue'))}</p>",
             f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
             f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
             "</article>",

@@ -167,6 +167,21 @@ def test_html_contains_retry_count_zero(tmp_path: Path) -> None:
     assert ">0</dd>" in html or "`0`" in html
 
 
+def test_html_report_contains_npc_claim_memory_section(tmp_path: Path) -> None:
+    html = _render_report(tmp_path).html
+
+    assert "NPC claim memory" in html
+    assert "NPC 说法记忆" in html
+    assert "Named NPCs" in html
+    assert "具名 NPC" in html
+    assert "NPC claims" in html
+    assert "NPC 说法" in html
+    assert "Possible NPC contradictions" in html
+    assert "NPC 可能矛盾" in html
+    assert "NPC follow-up" in html
+    assert "NPC 追问" in html
+
+
 def test_html_report_contains_real_provider_success_section(tmp_path: Path) -> None:
     html = _render_report(
         tmp_path,

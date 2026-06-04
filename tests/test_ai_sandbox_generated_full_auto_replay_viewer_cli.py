@@ -198,6 +198,21 @@ def test_html_escapes_dynamic_text(tmp_path: Path) -> None:
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in result.html
 
 
+def test_replay_viewer_contains_npc_claim_memory_section(tmp_path: Path) -> None:
+    result = _render_viewer(tmp_path)
+
+    assert "NPC claim memory" in result.combined_text
+    assert "NPC 说法记忆" in result.combined_text
+    assert "Named NPCs" in result.combined_text
+    assert "具名 NPC" in result.combined_text
+    assert "NPC claims" in result.combined_text
+    assert "NPC 说法" in result.combined_text
+    assert "Possible NPC contradictions" in result.combined_text
+    assert "NPC 可能矛盾" in result.combined_text
+    assert "NPC follow-up" in result.combined_text
+    assert "NPC 追问" in result.combined_text
+
+
 def test_replay_viewer_contains_real_provider_success_section(tmp_path: Path) -> None:
     result = _render_viewer(
         tmp_path,

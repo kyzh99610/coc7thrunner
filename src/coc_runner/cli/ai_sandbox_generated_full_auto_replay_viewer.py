@@ -219,7 +219,9 @@ def render_replay_viewer_html(
     action_semantics = run_payload.get("action_semantics_summary") or {}
     ledger = run_payload.get("investigation_continuity_ledger") or {}
     ledger_counts = run_payload.get("ledger_item_counts") or {}
+    npc_claim_memory = run_payload.get("npc_claim_memory") or {}
     ledger_updates = run_payload.get("ledger_updates_by_round") or ()
+    npc_claim_memory = run_payload.get("npc_claim_memory") or {}
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload,
         replay_viewer_generated=True,
@@ -348,6 +350,23 @@ def render_replay_viewer_html(
             if isinstance(row, Mapping)
         ),
         "</dl>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>NPC claim memory / NPC 说法记忆</h2>",
+        '<dl class="summary-grid">',
+        _row("npc_claim_memory_version", npc_claim_memory.get("npc_claim_memory_version")),
+        _row("npc_claim_context_included", str(bool(run_payload.get("npc_claim_context_included"))).lower()),
+        _row("npc_claim_memory_public_safe", str(bool(run_payload.get("npc_claim_memory_public_safe"))).lower()),
+        _row("Named NPCs / 具名 NPC", run_payload.get("named_npc_count")),
+        _row("NPC claims / NPC 说法", run_payload.get("npc_claim_count_total")),
+        _row("NPC follow-up / NPC 追问", run_payload.get("npc_claim_followup_count")),
+        _row("Possible NPC contradictions / NPC 可能矛盾", run_payload.get("npc_claim_possible_contradiction_count")),
+        "</dl>",
+        '<div class="cards">',
+        *(_npc_memory_card(item) for item in (npc_claim_memory.get("named_npcs") or ())[:3]),
+        *(_npc_claim_card(item) for item in (npc_claim_memory.get("npc_claim_threads") or ())[:3]),
+        *(_npc_contradiction_card(item) for item in (npc_claim_memory.get("possible_npc_contradictions") or ())[:2]),
+        "</div>",
         "</section>",
         '<section class="panel">',
         "<h2>逐轮时间线 / Round-by-round timeline</h2>",
@@ -527,6 +546,7 @@ def render_replay_viewer_markdown(
     action_semantics = run_payload.get("action_semantics_summary") or {}
     ledger = run_payload.get("investigation_continuity_ledger") or {}
     ledger_counts = run_payload.get("ledger_item_counts") or {}
+    npc_claim_memory = run_payload.get("npc_claim_memory") or {}
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload,
         replay_viewer_generated=True,
@@ -560,6 +580,7 @@ def render_replay_viewer_markdown(
         f"- {item}" for item in attention_items_zh
     ) or "- No operator attention items were available."
     ledger_lines = _ledger_markdown_lines(ledger)
+    npc_claim_memory_lines = _npc_claim_memory_markdown_lines(npc_claim_memory)
     return "\n".join(
         (
             "# 回放 / 观察者视图 · Generated Full-Auto Replay Viewer",
@@ -616,6 +637,16 @@ def render_replay_viewer_markdown(
             f"- 可能矛盾: `{ledger_counts.get('possible_contradiction', 0)}`",
             f"- 下一调查优先级: `{ledger_counts.get('next_priority', 0)}`",
             ledger_lines,
+            "",
+            "## NPC claim memory / NPC 说法记忆",
+            f"- npc_claim_memory_version: `{npc_claim_memory.get('npc_claim_memory_version', '')}`",
+            f"- npc_claim_context_included: `{str(bool(run_payload.get('npc_claim_context_included'))).lower()}`",
+            f"- npc_claim_memory_public_safe: `{str(bool(run_payload.get('npc_claim_memory_public_safe'))).lower()}`",
+            f"- Named NPCs / 具名 NPC: `{run_payload.get('named_npc_count', 0)}`",
+            f"- NPC claims / NPC 说法: `{run_payload.get('npc_claim_count_total', 0)}`",
+            f"- NPC follow-up / NPC 追问: `{run_payload.get('npc_claim_followup_count', 0)}`",
+            f"- Possible NPC contradictions / NPC 可能矛盾: `{run_payload.get('npc_claim_possible_contradiction_count', 0)}`",
+            npc_claim_memory_lines,
             "",
             "## 逐轮时间线 / Round-by-round timeline",
             timeline,
@@ -870,6 +901,61 @@ def _ledger_item_card(item: Mapping[str, Any], label: str) -> str:
     )
 
 
+def _npc_memory_card(item: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="card npc-memory-card">',
+            f"<h3>具名 NPC / {_e(item.get('npc_display_name'))}</h3>",
+            f"<p><strong>npc_id:</strong> {_e(item.get('npc_id'))}</p>",
+            f"<p><strong>role:</strong> {_e(item.get('npc_role'))}</p>",
+            f"<p><strong>location:</strong> {_e(item.get('associated_location'))}</p>",
+            f"<p>{_e(item.get('public_description'))}</p>",
+            f"<p><strong>claims:</strong> {_e(item.get('claim_count'))} · "
+            f"<strong>open questions:</strong> {_e(item.get('open_question_count'))} · "
+            f"<strong>possible contradictions:</strong> {_e(item.get('possible_contradiction_count'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
+            "</article>",
+        )
+    )
+
+
+def _npc_claim_card(item: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="card npc-claim-card">',
+            f"<h3>NPC 说法 / {_e(item.get('npc_display_name'))}</h3>",
+            f"<p>{_e(item.get('claim_summary_zh') or item.get('claim_summary'))}</p>",
+            f"<p>{_e(item.get('claim_summary'))}</p>",
+            f"<p><strong>status:</strong> {_e(item.get('claim_status'))} / {_e(item.get('claim_status_zh'))}</p>",
+            f"<p><strong>round:</strong> {_e(item.get('source_round'))} · "
+            f"<strong>actor:</strong> {_e(item.get('source_actor_id'))}</p>",
+            f"<p><strong>clue:</strong> {_e(item.get('related_clue'))}</p>",
+            f"<p><strong>open question:</strong> {_e(item.get('related_open_question'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
+            "</article>",
+        )
+    )
+
+
+def _npc_contradiction_card(item: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="card npc-contradiction-card">',
+            f"<h3>NPC 可能矛盾 / {_e(item.get('npc_display_name'))}</h3>",
+            f"<p>{_e(item.get('contradiction_summary_zh') or item.get('contradiction_summary'))}</p>",
+            f"<p>{_e(item.get('contradiction_summary'))}</p>",
+            f"<p><strong>claim:</strong> {_e(item.get('claim_id'))}</p>",
+            f"<p><strong>round:</strong> {_e(item.get('source_round'))}</p>",
+            f"<p><strong>clue:</strong> {_e(item.get('related_clue'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
+            "</article>",
+        )
+    )
+
+
 def _ledger_markdown_lines(ledger: Mapping[str, Any]) -> str:
     if not ledger:
         return "- No investigation continuity ledger was available."
@@ -892,6 +978,40 @@ def _ledger_markdown_lines(ledger: Mapping[str, Any]) -> str:
                 f"not_authoritative={str(bool(item.get('not_authoritative'))).lower()})"
             )
     return "\n".join(rows) or "- Ledger exists, but no compact public-safe rows were available."
+
+
+def _npc_claim_memory_markdown_lines(memory: Mapping[str, Any]) -> str:
+    if not memory:
+        return "- No NPC claim memory was available."
+    rows: list[str] = []
+    for npc in (memory.get("named_npcs") or [])[:3]:
+        if not isinstance(npc, Mapping):
+            continue
+        rows.append(
+            f"- Named NPCs / 具名 NPC: {npc.get('npc_display_name')} "
+            f"(`{npc.get('npc_id')}`) · claims={npc.get('claim_count')} · "
+            f"possible_contradictions={npc.get('possible_contradiction_count')} · "
+            f"public_safe={str(bool(npc.get('public_safe'))).lower()} · "
+            f"not_authoritative={str(bool(npc.get('not_authoritative'))).lower()}"
+        )
+    for claim in (memory.get("npc_claim_threads") or [])[:3]:
+        if not isinstance(claim, Mapping):
+            continue
+        rows.append(
+            f"- NPC claims / NPC 说法: {claim.get('npc_display_name')} · "
+            f"{claim.get('claim_summary_zh') or claim.get('claim_summary')} · "
+            f"status={claim.get('claim_status')} / {claim.get('claim_status_zh')} · "
+            f"round={claim.get('source_round')}"
+        )
+    for contradiction in (memory.get("possible_npc_contradictions") or [])[:2]:
+        if not isinstance(contradiction, Mapping):
+            continue
+        rows.append(
+            f"- Possible NPC contradictions / NPC 可能矛盾: "
+            f"{contradiction.get('npc_display_name')} · "
+            f"{contradiction.get('contradiction_summary_zh') or contradiction.get('contradiction_summary')}"
+        )
+    return "\n".join(rows) or "- NPC claim memory exists, but no compact rows were available."
 
 
 def _timeline_semantic_label(event: Mapping[str, Any]) -> str:

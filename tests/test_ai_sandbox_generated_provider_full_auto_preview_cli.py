@@ -471,6 +471,36 @@ def test_run_json_includes_investigation_continuity_ledger(tmp_path: Path) -> No
     assert payload["clue_thread_count"] >= 1
 
 
+def test_run_json_includes_npc_claim_memory(tmp_path: Path) -> None:
+    payload = _run_preview(tmp_path).run_json
+
+    assert payload["npc_claim_memory"]["npc_claim_memory_public_safe"] is True
+    assert payload["npc_claim_memory_version"] == "1.0"
+    assert payload["named_npcs"]
+    assert payload["npc_claim_threads"]
+    assert payload["npc_claim_updates_by_round"]
+    assert payload["npc_claim_context_included"] is True
+    assert payload["named_npc_count"] >= 1
+    assert payload["npc_claim_count_total"] >= 1
+    assert payload["npc_claim_followup_count"] >= 1
+    assert payload["npc_claim_possible_contradiction_count"] >= 1
+
+
+def test_preview_markdown_contains_npc_claim_memory_section(tmp_path: Path) -> None:
+    markdown = _run_preview(tmp_path).preview_markdown
+
+    assert "NPC claim memory" in markdown
+    assert "NPC 说法记忆" in markdown
+    assert "Named NPCs" in markdown
+    assert "具名 NPC" in markdown
+    assert "NPC claims" in markdown
+    assert "NPC 说法" in markdown
+    assert "Possible NPC contradictions" in markdown
+    assert "NPC 可能矛盾" in markdown
+    assert "NPC follow-up" in markdown
+    assert "NPC 追问" in markdown
+
+
 def test_generation_provider_call_count_deterministic(tmp_path: Path) -> None:
     first = _run_preview(tmp_path / "first").run_json["generation_provider_call_count"]
     second = _run_preview(tmp_path / "second").run_json["generation_provider_call_count"]

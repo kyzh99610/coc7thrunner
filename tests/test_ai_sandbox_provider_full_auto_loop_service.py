@@ -346,7 +346,7 @@ def test_player_action_intents_do_not_repeat_adjacent_for_same_actor() -> None:
 
 
 def test_actor_input_includes_round_strategy_and_anti_repeat_context() -> None:
-    result, port = _result(max_rounds=3, metadata={"variant": "locked-museum"})
+    result, port = _result(max_rounds=3, metadata={"variant": "fog-hotel"})
 
     assert result.stop_reason == AiSandboxFullAutoStopReason.MAX_ROUNDS_REACHED
     second_round_call = next(
@@ -373,6 +373,20 @@ def test_actor_input_includes_round_strategy_and_anti_repeat_context() -> None:
     assert metadata["open_questions_to_advance"]
     assert metadata["compact_ledger_context"]
     assert len(metadata["compact_ledger_context"].split(" | ")) <= 5
+    assert metadata["npc_claim_context_included"] == "true"
+    assert metadata["npc_claim_memory_public_safe"] == "true"
+    assert metadata["npc_claim_memory_instruction"] == (
+        "Use named NPC claim memory to maintain continuity."
+    )
+    assert (
+        metadata["npc_claim_followup_instruction"]
+        == "If asking/pressing an NPC, refer to a previous public claim when relevant."
+    )
+    assert metadata["npc_claim_contradiction_boundary"] == (
+        "Do not treat possible contradictions as confirmed truth."
+    )
+    assert metadata["compact_npc_claim_context"]
+    assert len(metadata["compact_npc_claim_context"].split(" | ")) <= 4
 
 
 def test_loop_payload_includes_investigation_continuity_ledger() -> None:
@@ -385,6 +399,22 @@ def test_loop_payload_includes_investigation_continuity_ledger() -> None:
     assert payload["ledger_item_counts"]["open_question"] >= 1
     assert payload["open_question_count"] >= 1
     assert payload["clue_thread_count"] >= 1
+
+
+def test_loop_payload_includes_npc_claim_memory() -> None:
+    result, _ = _result(max_rounds=2, metadata={"variant": "fog-hotel"})
+    payload = result.to_payload()
+
+    assert payload["npc_claim_memory"]["npc_claim_memory_public_safe"] is True
+    assert payload["npc_claim_memory_version"] == "1.0"
+    assert payload["named_npcs"]
+    assert payload["npc_claim_threads"]
+    assert payload["npc_claim_updates_by_round"]
+    assert payload["npc_claim_context_included"] is True
+    assert payload["named_npc_count"] >= 1
+    assert payload["npc_claim_count_total"] >= 1
+    assert payload["npc_claim_followup_count"] >= 1
+    assert payload["npc_claim_possible_contradiction_count"] >= 1
 
 
 def test_action_semantics_appear_in_observer_report_and_run_history() -> None:
