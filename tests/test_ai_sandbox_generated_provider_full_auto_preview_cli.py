@@ -276,6 +276,39 @@ def test_json_contains_public_safe_action_semantics(tmp_path: Path) -> None:
     assert payload["cyber_cricket_telemetry"]["action_coherence_score"] >= 50
 
 
+def test_json_contains_round_strategy_prompt_hardening_metadata(tmp_path: Path) -> None:
+    payload = _run_preview(
+        tmp_path,
+        max_rounds=3,
+        extra=("--variant", "locked-museum"),
+    ).run_json
+
+    assert payload["round_strategy_hint"]
+    assert "evidence" in payload["round_strategy_hint"]
+    assert payload["anti_repetition_hint_applied"] is True
+    assert payload["previous_action_context_included"] is True
+    assert payload["next_hook_context_included"] is True
+    assert payload["phase_aware_action_options"] is True
+
+
+def test_preview_markdown_contains_round_strategy_prompt_hardening_metadata(
+    tmp_path: Path,
+) -> None:
+    result = _run_preview(
+        tmp_path,
+        max_rounds=3,
+        extra=("--variant", "midnight-train"),
+    )
+    text = result.preview_path.read_text(encoding="utf-8")
+
+    assert "Round strategy / prompt hardening" in text
+    assert "round_strategy_hint" in text
+    assert "anti_repetition_hint_applied: `true`" in text
+    assert "previous_action_context_included: `true`" in text
+    assert "next_hook_context_included: `true`" in text
+    assert "phase_aware_action_options: `true`" in text
+
+
 def test_json_contains_public_safe_battle_log_summary(tmp_path: Path) -> None:
     payload = _run_preview(tmp_path).run_json
     battle_log = payload["battle_log_summary"]

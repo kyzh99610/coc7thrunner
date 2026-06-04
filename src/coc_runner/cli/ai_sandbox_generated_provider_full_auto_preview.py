@@ -764,6 +764,14 @@ def build_integrated_artifacts(
         "seed": args.seed,
         "variant_fingerprint": generated_variant_fingerprint(args.variant, args.seed),
         "variant_behavior_summary": variant_behavior_summary,
+        "round_strategy_hint": _round_strategy_hint_for_preview(
+            str(args.variant),
+            int(args.max_rounds),
+        ),
+        "anti_repetition_hint_applied": True,
+        "previous_action_context_included": True,
+        "next_hook_context_included": True,
+        "phase_aware_action_options": True,
         "provider_preset": args.provider_preset or "project-safe-json",
         "provider_request_shape": local_provider_request_shape(args.provider_preset),
         "provider_response_shape": local_provider_response_shape(args.provider_preset),
@@ -955,6 +963,13 @@ def build_integrated_artifacts(
             "language_preference": payload["language_preference"],
             "localized_copy_profile": payload["localized_copy_profile"],
             "variant_behavior_summary": payload["variant_behavior_summary"],
+            "round_strategy_hint": payload["round_strategy_hint"],
+            "anti_repetition_hint_applied": payload["anti_repetition_hint_applied"],
+            "previous_action_context_included": payload[
+                "previous_action_context_included"
+            ],
+            "next_hook_context_included": payload["next_hook_context_included"],
+            "phase_aware_action_options": payload["phase_aware_action_options"],
             "action_semantics_summary": payload["action_semantics_summary"],
             "cyber_cricket_telemetry": payload["cyber_cricket_telemetry"],
             "battle_log_summary": payload["battle_log_summary"],
@@ -1090,6 +1105,13 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- Rule cue profile: `{', '.join(str(item) for item in variant_behavior.get('rule_cue_profile', ()))}`",
             f"- Clue progression labels: `{', '.join(str(item) for item in variant_behavior.get('clue_progression_labels', ()))}`",
             f"- Variant behavior fingerprint: `{variant_behavior.get('variant_behavior_fingerprint', '')}`",
+            "",
+            "## Round strategy / prompt hardening",
+            f"- round_strategy_hint: `{payload.get('round_strategy_hint', '')}`",
+            f"- anti_repetition_hint_applied: `{str(bool(payload.get('anti_repetition_hint_applied'))).lower()}`",
+            f"- previous_action_context_included: `{str(bool(payload.get('previous_action_context_included'))).lower()}`",
+            f"- next_hook_context_included: `{str(bool(payload.get('next_hook_context_included'))).lower()}`",
+            f"- phase_aware_action_options: `{str(bool(payload.get('phase_aware_action_options'))).lower()}`",
             "",
             "## Generated scenario premise",
             str(payload["generated_scenario_public_premise"] or "Unavailable after safe stop."),
@@ -1511,6 +1533,30 @@ def _provider_base_url_host(args: argparse.Namespace) -> str:
     if not args.real_provider or not args.base_url:
         return ""
     return str(urlparse(str(args.base_url)).hostname or "")
+
+
+def _round_strategy_hint_for_preview(variant: str, max_rounds: int) -> str:
+    normalized = str(variant or DEFAULT_GENERATED_VARIANT).strip().casefold()
+    rounds = max(1, int(max_rounds or 1))
+    profiles = {
+        "fog-hotel": (
+            "slow-burn witness setup",
+            "testimony and room evidence cross-check",
+            "missing guest contradiction handoff",
+        ),
+        "locked-museum": (
+            "exhibit object and archive setup",
+            "security log and mechanism cross-check",
+            "evidence-chain hypothesis handoff",
+        ),
+        "midnight-train": (
+            "carriage movement and ticket setup",
+            "passenger pressure and risky movement",
+            "timetable danger handoff",
+        ),
+    }
+    selected = profiles.get(normalized, profiles["fog-hotel"])[: min(rounds, 3)]
+    return " -> ".join(selected)
 
 
 def _real_provider_success(

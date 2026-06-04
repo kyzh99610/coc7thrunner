@@ -269,20 +269,22 @@ def provider_json_contract_for_request(
             },
         }
         if role == "keeper":
+            keeper_responses = _phase_aware_keeper_responses(request_payload)
+            keeper_response = keeper_responses[0]
             return {
                 **common,
                 "minimal_mode": True,
                 "actor_role": "keeper",
                 "turn_kind": "keeper_response",
                 "required_safe_payload_keys": list(KEEPER_TURN_JSON_REQUIRED_FIELDS),
-                "allowed_keeper_response_type": list(KEEPER_TURN_PROMPT_RESPONSE_TYPES),
+                "allowed_keeper_response_type": list(keeper_responses),
                 "example": {
                     "actor_id": actor_id or "keeper",
                     "actor_role": "keeper",
                     "turn_kind": "keeper_response",
                     "public_turn_summary": "short public summary",
-                    "keeper_response_type": "frame_scene",
-                    "keeper_response_type_zh": KEEPER_RESPONSE_TYPE_ZH["frame_scene"],
+                    "keeper_response_type": keeper_response,
+                    "keeper_response_type_zh": KEEPER_RESPONSE_TYPE_ZH[keeper_response],
                     "keeper_response_reason": "short public reason",
                     "keeper_response_reason_zh": "简短公开原因",
                     "scene_progression_tag": "round_stabilized",
@@ -291,7 +293,10 @@ def provider_json_contract_for_request(
                     "not_authoritative": True,
                 },
             }
-        player_intents = _player_prompt_intents(variant)
+        player_intents = _phase_aware_player_intents(
+            request_payload,
+            fallback=_player_prompt_intents(variant),
+        )
         return {
             **common,
             "minimal_mode": True,
@@ -380,6 +385,9 @@ def extract_provider_json_contract(
             repair_success=repair_success,
         )
 
+    parsed, shape_repair_actions = _repair_generation_safe_payload_wrapper(stage, parsed)
+    repair_attempted = repair_attempted or bool(shape_repair_actions)
+    repair_success = repair_success or bool(shape_repair_actions)
     status = str(parsed.get("status") or "ok").strip().casefold()
     safe_payload = parsed.get("safe_payload")
     if status != "ok":
@@ -389,6 +397,7 @@ def extract_provider_json_contract(
             payload,
             repair_attempted=repair_attempted,
             repair_success=repair_success,
+            repair_actions=shape_repair_actions,
             shape=_sanitized_shape(payload),
         )
     if isinstance(safe_payload, Mapping):
@@ -414,16 +423,27 @@ def extract_provider_json_contract(
         )
 
     if stage == "scenario":
-        return _validate_scenario_contract(
+        result = _validate_scenario_contract(
             contract_payload,
             repair_attempted=repair_attempted,
             repair_success=repair_success,
         )
-    return _validate_party_contract(
-        contract_payload,
-        repair_attempted=repair_attempted,
-        repair_success=repair_success,
-    )
+    else:
+        result = _validate_party_contract(
+            contract_payload,
+            repair_attempted=repair_attempted,
+            repair_success=repair_success,
+        )
+    if result.ok and result.payload is not None and shape_repair_actions:
+        return _ok(
+            stage,
+            result.payload,
+            repair_attempted=True,
+            repair_success=True,
+            repair_actions=shape_repair_actions,
+            shape=result.diagnostics.sanitized_output_shape,
+        )
+    return result
 
 
 def _validate_scenario_contract(
@@ -868,6 +888,9 @@ def _repair_turn_safe_fields(
     if repaired.get("not_authoritative") == "true":
         repaired["not_authoritative"] = True
         actions.append("coerced_not_authoritative_boolean")
+    if "not_authoritative" not in repaired:
+        repaired["not_authoritative"] = True
+        actions.append("filled_not_authoritative_boundary")
     visible_field = "keeper_visible_text" if expected_role == "keeper" else "player_visible_text"
     if not _is_nonempty_text(repaired.get("public_turn_summary")) and _is_nonempty_text(
         repaired.get(visible_field)
@@ -964,8 +987,11 @@ def _normalized_turn_payload(
         )
         return {
             "status": "ok",
-            "safe_summary": _safe_text(
-                payload.get("keeper_visible_text") or payload.get("public_turn_summary")
+            "safe_summary": _turn_safe_summary(
+                payload,
+                expected_role=expected_role,
+                semantic_tag=response,
+                scene_tag=scene,
             ),
             "event_kind": _safe_text(payload.get("event_kind") or "KP_NARRATION"),
             "metadata": metadata,
@@ -986,12 +1012,29 @@ def _normalized_turn_payload(
     )
     return {
         "status": "ok",
-        "safe_summary": _safe_text(
-            payload.get("player_visible_text") or payload.get("public_turn_summary")
+        "safe_summary": _turn_safe_summary(
+            payload,
+            expected_role=expected_role,
+            semantic_tag=intent,
+            scene_tag=scene,
         ),
         "event_kind": _safe_text(payload.get("event_kind") or "PLAYER_INTENT"),
         "metadata": metadata,
     }
+
+
+def _turn_safe_summary(
+    payload: Mapping[str, Any],
+    *,
+    expected_role: str,
+    semantic_tag: str,
+    scene_tag: str,
+) -> str:
+    visible_field = "keeper_visible_text" if expected_role == "keeper" else "player_visible_text"
+    visible = _safe_text(payload.get(visible_field) or payload.get("public_turn_summary"))
+    return _safe_text(
+        f"{expected_role}:{semantic_tag}:{scene_tag}:{visible or 'safe public turn'}"
+    )
 
 
 def _parse_json_with_repair(text: str) -> tuple[Any | None, bool, bool]:
@@ -1060,6 +1103,32 @@ def _looks_like_direct_contract(stage: str, payload: Mapping[str, Any]) -> bool:
     else:
         required = PLAYER_TURN_JSON_REQUIRED_FIELDS + KEEPER_TURN_JSON_REQUIRED_FIELDS
     return any(field in payload for field in required)
+
+
+def _repair_generation_safe_payload_wrapper(
+    stage: str,
+    payload: Mapping[str, Any],
+) -> tuple[Mapping[str, Any], tuple[str, ...]]:
+    if stage not in {"scenario", "party"} or isinstance(payload.get("safe_payload"), Mapping):
+        return payload, ()
+    if _looks_like_direct_contract(stage, payload):
+        return {"status": payload.get("status") or "ok", "safe_payload": dict(payload)}, (
+            "wrapped_direct_generation_payload",
+        )
+    response_contract = payload.get("response_contract")
+    if isinstance(response_contract, Mapping):
+        example = response_contract.get("example")
+        if isinstance(example, Mapping):
+            safe_payload = example.get("safe_payload")
+            if isinstance(safe_payload, Mapping) and _looks_like_direct_contract(
+                stage,
+                safe_payload,
+            ):
+                return {
+                    "status": payload.get("status") or example.get("status") or "ok",
+                    "safe_payload": dict(safe_payload),
+                }, ("wrapped_response_contract_example_safe_payload",)
+    return payload, ()
 
 
 def _is_nonempty_text(value: Any) -> bool:
@@ -1275,6 +1344,63 @@ def _player_prompt_intents(variant: str) -> tuple[str, ...]:
         str(variant or "").strip().casefold(),
         PLAYER_TURN_PROMPT_INTENTS_BY_VARIANT["fog-hotel"],
     )
+
+
+def _phase_aware_player_intents(
+    request_payload: Mapping[str, Any] | None,
+    *,
+    fallback: tuple[str, ...],
+) -> tuple[str, ...]:
+    metadata = _request_metadata(request_payload)
+    configured = _csv_values(
+        metadata.get("phase_aware_action_option_list")
+        or metadata.get("phase_aware_action_options")
+    )
+    allowed = tuple(
+        item for item in configured if item in PLAYER_ACTION_INTENTS and item in fallback
+    )
+    previous = _safe_text(metadata.get("previous_actor_action_intent"))
+    if previous and len(allowed) > 1:
+        filtered = tuple(item for item in allowed if item != previous)
+        if filtered:
+            allowed = filtered
+    preferred = _safe_text(metadata.get("preferred_action_intent"))
+    if preferred in allowed:
+        allowed = (preferred, *(item for item in allowed if item != preferred))
+    return allowed or fallback
+
+
+def _phase_aware_keeper_responses(
+    request_payload: Mapping[str, Any] | None,
+) -> tuple[str, ...]:
+    metadata = _request_metadata(request_payload)
+    configured = _csv_values(metadata.get("phase_aware_keeper_response_options"))
+    allowed = tuple(item for item in configured if item in KEEPER_RESPONSE_TYPES)
+    previous = _safe_text(metadata.get("previous_keeper_response_type"))
+    if previous and len(allowed) > 1:
+        filtered = tuple(item for item in allowed if item != previous)
+        if filtered:
+            allowed = filtered
+    preferred = _safe_text(metadata.get("preferred_keeper_response_type"))
+    if preferred in allowed:
+        allowed = (preferred, *(item for item in allowed if item != preferred))
+    return allowed or KEEPER_TURN_PROMPT_RESPONSE_TYPES
+
+
+def _request_metadata(request_payload: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    if not isinstance(request_payload, Mapping):
+        return {}
+    metadata = request_payload.get("metadata")
+    return metadata if isinstance(metadata, Mapping) else {}
+
+
+def _csv_values(value: Any) -> tuple[str, ...]:
+    rows: list[str] = []
+    for item in str(value or "").split(","):
+        normalized = item.strip()
+        if normalized and normalized not in rows:
+            rows.append(normalized)
+    return tuple(rows)
 
 
 def _normalize_actor_role(value: Any) -> str:

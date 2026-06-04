@@ -61,6 +61,21 @@ JsonObject = dict[str, Any]
 _MAX_METADATA_ITEMS = 32
 _MAX_METADATA_VALUE_LENGTH = 240
 
+PROMPT_CONTEXT_METADATA_KEYS = (
+    "round_strategy_hint",
+    "anti_repetition_hint_applied",
+    "previous_action_context_included",
+    "next_hook_context_included",
+    "phase_aware_action_options",
+    "phase_aware_action_option_list",
+    "preferred_action_intent",
+    "preferred_keeper_response_type",
+    "previous_actor_action_intent",
+    "previous_keeper_response_type",
+    "previous_actor_scene_progression_tag",
+    "next_hook_context",
+)
+
 
 @dataclass(frozen=True)
 class AiSandboxProviderFullAutoActorInput:
@@ -730,6 +745,14 @@ def _actor_input_for(
         "provider_body_persisted": "false",
         "variant": str(variant),
         "seed": str(seed),
+        **_round_strategy_metadata(
+            variant=str(variant),
+            round_index=round_index,
+            actor_id=actor_id,
+            role=role,
+            actor_order=actor_order,
+            timeline_events=state.timeline_events,
+        ),
     }
     if role == AiSandboxActorRole.KEEPER:
         metadata["visibility_scope"] = "kp_only_fingerprints"
@@ -770,6 +793,173 @@ def _actor_input_for(
         synthetic_state_fingerprint=state.state_fingerprint,
         metadata=metadata,
     )
+
+
+def _round_strategy_metadata(
+    *,
+    variant: str,
+    round_index: int,
+    actor_id: str,
+    role: AiSandboxActorRole,
+    actor_order: int,
+    timeline_events: Sequence[AiSandboxSyntheticTimelineEvent],
+) -> Mapping[str, str]:
+    previous = _previous_actor_event_metadata(timeline_events, actor_id)
+    options = _phase_action_options(
+        variant=variant,
+        round_index=round_index,
+        role=role,
+    )
+    preferred_action = ""
+    preferred_keeper = ""
+    if role == AiSandboxActorRole.KEEPER:
+        previous_keeper = str(previous.get("keeper_response_type") or "")
+        keeper_options = [item for item in options if item != previous_keeper] or list(options)
+        preferred_keeper = keeper_options[0] if keeper_options else ""
+    else:
+        previous_action = str(previous.get("action_intent") or "")
+        player_options = [item for item in options if item != previous_action] or list(options)
+        if player_options:
+            preferred_action = player_options[(max(actor_order, 1) - 1) % len(player_options)]
+    previous_action = str(previous.get("action_intent") or "")
+    previous_keeper_response = str(previous.get("keeper_response_type") or "")
+    previous_scene = str(previous.get("scene_progression_tag") or "")
+    previous_summary_fingerprint = str(previous.get("summary_fingerprint") or "")
+    return {
+        "round_strategy_hint": _round_strategy_hint(variant, round_index),
+        "anti_repetition_hint_applied": "true",
+        "previous_action_context_included": "true",
+        "next_hook_context_included": "true",
+        "phase_aware_action_options": "true",
+        "phase_aware_action_option_list": ",".join(options),
+        "phase_aware_keeper_response_options": ",".join(
+            _phase_action_options(
+                variant=variant,
+                round_index=round_index,
+                role=AiSandboxActorRole.KEEPER,
+            )
+        ),
+        "preferred_action_intent": preferred_action,
+        "preferred_keeper_response_type": preferred_keeper,
+        "previous_actor_action_intent": previous_action,
+        "previous_keeper_response_type": previous_keeper_response,
+        "previous_actor_scene_progression_tag": previous_scene,
+        "previous_action_context": (
+            "none"
+            if not previous
+            else (
+                f"previous_action={previous_action or previous_keeper_response}; "
+                f"previous_scene={previous_scene}; "
+                f"previous_summary_fingerprint={previous_summary_fingerprint}"
+            )
+        ),
+        "next_hook_context": _next_hook_hint(variant, round_index),
+    }
+
+
+def _previous_actor_event_metadata(
+    timeline_events: Sequence[AiSandboxSyntheticTimelineEvent],
+    actor_id: str,
+) -> Mapping[str, str]:
+    for event in reversed(timeline_events):
+        if event.actor_id == actor_id:
+            metadata = dict(event.metadata or {})
+            metadata["summary_fingerprint"] = event.summary_fingerprint
+            return metadata
+    return {}
+
+
+def _phase_action_options(
+    *,
+    variant: str,
+    round_index: int,
+    role: AiSandboxActorRole,
+) -> tuple[str, ...]:
+    normalized = str(variant or "fog-hotel").strip().casefold()
+    phase_index = max(0, min(int(round_index) - 1, 2))
+    if role == AiSandboxActorRole.KEEPER:
+        options = {
+            "fog-hotel": (
+                ("frame_scene", "reveal_clue"),
+                ("raise_pressure", "answer_question", "reveal_clue"),
+                ("answer_question", "close_round", "raise_pressure"),
+            ),
+            "locked-museum": (
+                ("frame_scene", "reveal_clue"),
+                ("reveal_clue", "answer_question", "raise_pressure"),
+                ("answer_question", "close_round", "reveal_clue"),
+            ),
+            "midnight-train": (
+                ("frame_scene", "raise_pressure"),
+                ("raise_pressure", "reveal_clue", "answer_question"),
+                ("close_round", "raise_pressure", "answer_question"),
+            ),
+        }
+    else:
+        options = {
+            "fog-hotel": (
+                ("ask_npc", "inspect_scene"),
+                ("press_for_truth", "cross_check_clue", "inspect_scene"),
+                ("cross_check_clue", "ask_npc", "press_for_truth"),
+            ),
+            "locked-museum": (
+                ("inspect_object", "research_archive"),
+                ("cross_check_clue", "test_hypothesis", "research_archive"),
+                ("test_hypothesis", "cross_check_clue", "inspect_object"),
+            ),
+            "midnight-train": (
+                ("move_to_location", "ask_npc"),
+                ("avoid_danger", "press_for_truth", "ask_npc"),
+                ("press_for_truth", "avoid_danger", "move_to_location"),
+            ),
+        }
+    return options.get(normalized, options["fog-hotel"])[phase_index]
+
+
+def _round_strategy_hint(variant: str, round_index: int) -> str:
+    normalized = str(variant or "fog-hotel").strip().casefold()
+    phase = max(1, min(int(round_index), 3))
+    hints = {
+        "fog-hotel": (
+            "slow-burn witness setup; collect testimony before pressure",
+            "compare testimony with room evidence; escalate SAN pressure carefully",
+            "connect ledger contradictions to missing guest and hand off for review",
+        ),
+        "locked-museum": (
+            "establish exhibit object and archive/security evidence",
+            "cross-check archive record, security log, and hidden mechanism",
+            "test evidence-chain hypothesis and prepare keeper adjudication",
+        ),
+        "midnight-train": (
+            "establish carriage movement, conductor/ticket clue, and deadline",
+            "push passenger pressure and risky movement between cars",
+            "resolve timetable pressure with chase/danger handoff",
+        ),
+    }
+    return hints.get(normalized, hints["fog-hotel"])[phase - 1]
+
+
+def _next_hook_hint(variant: str, round_index: int) -> str:
+    normalized = str(variant or "fog-hotel").strip().casefold()
+    phase = max(1, min(int(round_index), 3))
+    hooks = {
+        "fog-hotel": (
+            "next: question a witness without repeating the arrival beat",
+            "next: compare ledger and room evidence instead of another generic search",
+            "next: summarize contradiction and request human review for handoff",
+        ),
+        "locked-museum": (
+            "next: move from exhibit label to archive/security evidence",
+            "next: test the hidden mechanism against the evidence chain",
+            "next: close with public-safe artifact conclusion",
+        ),
+        "midnight-train": (
+            "next: change carriage or pressure a passenger before midnight",
+            "next: turn risky movement into a clue/danger decision",
+            "next: close the timetable pressure for human review",
+        ),
+    }
+    return hooks.get(normalized, hooks["fog-hotel"])[phase - 1]
 
 
 def _append_safe_actor_output(
@@ -1067,6 +1257,7 @@ def _rule_event_metadata(
         for key, value in metadata.items()
         if key
         in ACTION_SEMANTIC_METADATA_KEYS
+        | set(PROMPT_CONTEXT_METADATA_KEYS)
         | {
             "turn_contract_stage",
             "turn_contract_error_code",
@@ -1133,6 +1324,7 @@ def _state_metadata_with_rule_cues(
             summary.clue_progression.to_payload()
         ),
     }
+    metadata.update(_state_prompt_context_metadata(event_metadata))
     if event_metadata.get("rule_cue_fingerprint"):
         metadata["latest_rule_cue_fingerprint"] = event_metadata["rule_cue_fingerprint"]
     if event_metadata.get("stop_reason_from_rule_cue"):
@@ -1502,7 +1694,16 @@ def _state_rule_metadata(state: AiSandboxSyntheticSandboxState) -> Mapping[str, 
         "action_semantics_fingerprint": str(
             action_semantics_summary["action_semantics_fingerprint"]
         ),
+        **_state_prompt_context_metadata(metadata),
         **_state_turn_contract_metadata(metadata),
+    }
+
+
+def _state_prompt_context_metadata(metadata: Mapping[str, str]) -> Mapping[str, str]:
+    return {
+        key: str(metadata.get(key) or "")
+        for key in PROMPT_CONTEXT_METADATA_KEYS
+        if str(metadata.get(key) or "")
     }
 
 

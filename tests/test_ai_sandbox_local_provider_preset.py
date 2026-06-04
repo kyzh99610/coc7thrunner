@@ -177,6 +177,37 @@ def test_loop_turn_request_uses_midnight_train_intent_subset() -> None:
     assert "research_archive" not in prompt
 
 
+def test_loop_turn_request_includes_round_strategy_and_anti_repeat_context() -> None:
+    request = build_local_provider_request(
+        preset="ollama-generate",
+        request_type="loop_turn",
+        request_payload={
+            "request_type": "loop_turn",
+            "actor_id": "investigator-1",
+            "role": "player",
+            "round_index": 2,
+            "metadata": {
+                "variant": "locked-museum",
+                "round_strategy_hint": "cross-check archive and object evidence",
+                "phase_aware_action_options": "true",
+                "phase_aware_action_option_list": "cross_check_clue,test_hypothesis",
+                "preferred_action_intent": "cross_check_clue",
+                "previous_action_context": "previous_action=inspect_object",
+                "next_hook_context": "next: hidden mechanism",
+            },
+        },
+    )
+    prompt = str(request["prompt"])
+
+    assert "ROUND_STRATEGY_HINT=cross-check archive and object evidence" in prompt
+    assert "ANTI_REPETITION_HINT=Do not repeat" in prompt
+    assert "PREVIOUS_ACTION_CONTEXT=previous_action=inspect_object" in prompt
+    assert "NEXT_HOOK_CONTEXT=next: hidden mechanism" in prompt
+    assert "PHASE_AWARE_ACTION_OPTIONS_APPLIED=true" in prompt
+    assert "PHASE_AWARE_ACTION_OPTION_LIST=cross_check_clue,test_hypothesis" in prompt
+    assert "PREFERRED_ACTION_INTENT=cross_check_clue" in prompt
+
+
 def test_openai_compatible_chat_extracts_message_content() -> None:
     result = extract_local_provider_text(
         preset="openai-compatible-chat",

@@ -345,6 +345,29 @@ def test_player_action_intents_do_not_repeat_adjacent_for_same_actor() -> None:
         assert all(left != right for left, right in zip(intents, intents[1:]))
 
 
+def test_actor_input_includes_round_strategy_and_anti_repeat_context() -> None:
+    result, port = _result(max_rounds=3, metadata={"variant": "locked-museum"})
+
+    assert result.stop_reason == AiSandboxFullAutoStopReason.MAX_ROUNDS_REACHED
+    second_round_call = next(
+        call
+        for call in port.calls
+        if call.actor_id == "investigator-1" and call.round_index == 2
+    )
+    metadata = dict(second_round_call.metadata or {})
+
+    assert metadata["round_strategy_hint"]
+    assert metadata["anti_repetition_hint_applied"] == "true"
+    assert metadata["previous_action_context_included"] == "true"
+    assert metadata["next_hook_context_included"] == "true"
+    assert metadata["phase_aware_action_options"] == "true"
+    assert metadata["phase_aware_action_option_list"]
+    assert metadata["preferred_action_intent"]
+    assert metadata["previous_actor_action_intent"]
+    assert metadata["next_hook_context"]
+    assert "previous_summary_fingerprint=" in metadata["previous_action_context"]
+
+
 def test_action_semantics_appear_in_observer_report_and_run_history() -> None:
     result, _ = _result(max_rounds=2, metadata={"variant": "midnight-train"})
 

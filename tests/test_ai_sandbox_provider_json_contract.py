@@ -91,6 +91,44 @@ def test_loop_turn_player_prompt_uses_locked_museum_intent_subset() -> None:
     assert "avoid_danger" not in text
 
 
+def test_loop_turn_player_prompt_uses_phase_aware_action_options() -> None:
+    contract = provider_json_contract_for_request(
+        "loop_turn",
+        {
+            "actor_id": "investigator-1",
+            "role": "player",
+            "metadata": {
+                "variant": "locked-museum",
+                "phase_aware_action_options": "true",
+                "phase_aware_action_option_list": "inspect_object,research_archive",
+                "previous_actor_action_intent": "inspect_object",
+                "preferred_action_intent": "research_archive",
+            },
+        },
+    )
+
+    assert contract["allowed_action_intent"] == ["research_archive"]
+    assert contract["example"]["action_intent"] == "research_archive"
+
+
+def test_loop_turn_keeper_prompt_uses_phase_aware_response_options() -> None:
+    contract = provider_json_contract_for_request(
+        "loop_turn",
+        {
+            "actor_id": "keeper",
+            "role": "keeper",
+            "metadata": {
+                "phase_aware_keeper_response_options": "frame_scene,reveal_clue",
+                "previous_keeper_response_type": "frame_scene",
+                "preferred_keeper_response_type": "reveal_clue",
+            },
+        },
+    )
+
+    assert contract["allowed_keeper_response_type"] == ["reveal_clue"]
+    assert contract["example"]["keeper_response_type"] == "reveal_clue"
+
+
 def test_loop_turn_player_prompt_uses_midnight_train_intent_subset() -> None:
     contract = provider_json_contract_for_request(
         "loop_turn",
@@ -158,6 +196,49 @@ def test_missing_required_field_fails_closed() -> None:
     assert result.ok is False
     assert result.diagnostics.contract_error_code == "json_schema_missing_required_field"
     assert result.diagnostics.missing_fields == ("premise",)
+
+
+def test_scenario_response_contract_example_shape_repairs_in_memory() -> None:
+    payload = json.loads(_scenario_json())
+    result = extract_provider_json_contract(
+        text=json.dumps(
+            {
+                "status": "ok",
+                "request_type": "scenario",
+                "response_contract": {
+                    "example": {
+                        "status": "ok",
+                        "safe_payload": payload["safe_payload"],
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        contract_stage="scenario",
+    )
+
+    assert result.ok is True
+    assert result.payload is not None
+    assert result.payload["safe_payload"]["scenario_id"] == "scenario-contract-test"
+    assert result.diagnostics.repair_attempted is True
+    assert result.diagnostics.repair_success is True
+    assert result.diagnostics.repair_actions == (
+        "wrapped_response_contract_example_safe_payload",
+    )
+    assert result.diagnostics.raw_provider_body_persisted is False
+
+
+def test_direct_generation_payload_shape_repairs_in_memory() -> None:
+    payload = json.loads(_scenario_json())["safe_payload"]
+    result = extract_provider_json_contract(
+        text=json.dumps({"status": "ok", **payload}, ensure_ascii=False),
+        contract_stage="scenario",
+    )
+
+    assert result.ok is True
+    assert result.payload is not None
+    assert result.payload["safe_payload"]["scenario_id"] == "scenario-contract-test"
+    assert result.diagnostics.repair_actions == ("wrapped_direct_generation_payload",)
 
 
 def test_wrong_type_field_fails_closed() -> None:
@@ -253,7 +334,10 @@ def test_player_turn_contract_normalizes_valid_payload() -> None:
     assert result.ok is True
     assert result.payload is not None
     assert result.payload["status"] == "ok"
-    assert result.payload["safe_summary"] == "我检查前台登记簿。"
+    assert result.payload["safe_summary"].startswith(
+        "player:inspect_scene:object_examined:"
+    )
+    assert "我检查前台登记簿。" in result.payload["safe_summary"]
     assert result.payload["metadata"]["action_intent"] == "inspect_scene"
     assert result.payload["metadata"]["action_intent_zh"] == "调查现场"
     assert result.payload["metadata"]["scene_progression_tag"] == "object_examined"
@@ -272,10 +356,39 @@ def test_keeper_turn_contract_normalizes_valid_payload() -> None:
 
     assert result.ok is True
     assert result.payload is not None
-    assert result.payload["safe_summary"] == "雾气让证词互相矛盾。"
+    assert result.payload["safe_summary"].startswith("keeper:frame_scene:opening_hook:")
+    assert "雾气让证词互相矛盾。" in result.payload["safe_summary"]
     assert result.payload["metadata"]["keeper_response_type"] == "frame_scene"
     assert result.payload["metadata"]["keeper_response_type_zh"] == "铺设场景"
     assert result.payload["metadata"]["scene_progression_tag_zh"] == "开场钩子"
+
+
+def test_turn_safe_summary_includes_semantic_tags_to_avoid_false_repeat() -> None:
+    first = json.loads(_player_turn_json())
+    second = json.loads(_player_turn_json())
+    second["action_intent"] = "cross_check_clue"
+    second["scene_progression_tag"] = "clue_progressed"
+    second["player_visible_text"] = first["player_visible_text"]
+    second["public_turn_summary"] = first["public_turn_summary"]
+
+    first_result = extract_provider_json_contract(
+        text=json.dumps(first, ensure_ascii=False),
+        contract_stage="loop_turn",
+        actor_id="investigator-1",
+        actor_role="player",
+    )
+    second_result = extract_provider_json_contract(
+        text=json.dumps(second, ensure_ascii=False),
+        contract_stage="loop_turn",
+        actor_id="investigator-1",
+        actor_role="player",
+    )
+
+    assert first_result.ok is True
+    assert second_result.ok is True
+    assert first_result.payload is not None
+    assert second_result.payload is not None
+    assert first_result.payload["safe_summary"] != second_result.payload["safe_summary"]
 
 
 def test_turn_contract_derives_missing_zh_labels_when_enums_are_valid() -> None:
@@ -311,6 +424,27 @@ def test_turn_contract_coerces_string_boolean_and_records_repair() -> None:
     assert result.diagnostics.repair_attempted is True
     assert "coerced_not_authoritative_boolean" in result.diagnostics.repair_actions
     assert "coerced_not_authoritative_boolean" in result.payload["metadata"]["turn_contract_repair_actions"]
+
+
+def test_turn_contract_fills_missing_not_authoritative_boundary() -> None:
+    payload = json.loads(_keeper_turn_json())
+    del payload["not_authoritative"]
+    result = extract_provider_json_contract(
+        text=json.dumps(payload, ensure_ascii=False),
+        contract_stage="loop_turn",
+        actor_id="keeper",
+        actor_role="keeper",
+    )
+
+    assert result.ok is True
+    assert result.payload is not None
+    assert result.payload["metadata"]["turn_contract_repair_attempted"] == "true"
+    assert result.payload["metadata"]["turn_contract_repair_success"] == "true"
+    assert "filled_not_authoritative_boundary" in result.diagnostics.repair_actions
+    assert "filled_not_authoritative_boundary" in result.payload["metadata"][
+        "turn_contract_repair_actions"
+    ]
+    assert result.diagnostics.raw_provider_body_persisted is False
 
 
 def test_turn_contract_fills_missing_actor_id_from_request() -> None:

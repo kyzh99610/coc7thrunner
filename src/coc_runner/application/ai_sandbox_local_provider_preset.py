@@ -236,8 +236,14 @@ def _prompt_for_request(
     request_type: str,
     request_payload: Mapping[str, Any],
 ) -> str:
-    if str(request_type).strip().casefold() == "loop_turn":
+    normalized_request_type = str(request_type).strip().casefold()
+    if normalized_request_type == "loop_turn":
         return _compact_loop_turn_prompt(request_payload)
+    if normalized_request_type in {"scenario", "party"}:
+        return _compact_generation_prompt(
+            request_type=normalized_request_type,
+            request_payload=request_payload,
+        )
     return json.dumps(
         {
             "request_type": str(request_type),
@@ -255,6 +261,43 @@ def _prompt_for_request(
     )
 
 
+def _compact_generation_prompt(
+    *,
+    request_type: str,
+    request_payload: Mapping[str, Any],
+) -> str:
+    contract = _response_contract_for_request(
+        request_type,
+        request_payload=request_payload,
+    )
+    example = contract.get("example") if isinstance(contract, Mapping) else {}
+    request_context = request_payload.get("request_context")
+    context = request_context if isinstance(request_context, Mapping) else {}
+    variant = str(context.get("variant") or request_payload.get("variant") or "")
+    seed = str(context.get("seed") or request_payload.get("seed") or "")
+    players = str(context.get("players") or request_payload.get("players") or "")
+    required = contract.get("required_safe_payload_keys") or ()
+    return "\n".join(
+        (
+            "Return JSON only. No Markdown. No code fence. No explanation.",
+            "Top-level keys must be exactly: status, safe_payload.",
+            "Do not return request_type, request_payload, response_contract, or response_json_example.",
+            "Do not wrap the answer in another object.",
+            "Use every required safe_payload key listed below.",
+            "If uncertain, fill short public-safe placeholder values instead of omitting keys.",
+            "Do not include private notes, raw context, or authoritative actions.",
+            f"REQUEST_TYPE={request_type}",
+            f"REQUEST_VARIANT={variant}",
+            f"REQUEST_SEED={seed}",
+            f"REQUEST_PLAYERS={players}",
+            "REQUIRED_SAFE_PAYLOAD_KEYS="
+            + ", ".join(str(item) for item in required),
+            "Return only one JSON object matching this example:",
+            json.dumps(example, ensure_ascii=False, sort_keys=False),
+        )
+    )
+
+
 def _compact_loop_turn_prompt(request_payload: Mapping[str, Any]) -> str:
     contract = _response_contract_for_request(
         "loop_turn",
@@ -268,6 +311,15 @@ def _compact_loop_turn_prompt(request_payload: Mapping[str, Any]) -> str:
     variant = ""
     if isinstance(metadata, Mapping):
         variant = str(metadata.get("variant") or "")
+    metadata_map = metadata if isinstance(metadata, Mapping) else {}
+    round_strategy_hint = str(metadata_map.get("round_strategy_hint") or "")
+    previous_action_context = str(metadata_map.get("previous_action_context") or "")
+    next_hook_context = str(metadata_map.get("next_hook_context") or "")
+    phase_options = str(metadata_map.get("phase_aware_action_option_list") or "")
+    preferred_action = str(metadata_map.get("preferred_action_intent") or "")
+    preferred_keeper_response = str(
+        metadata_map.get("preferred_keeper_response_type") or ""
+    )
     allowed_action = contract.get("allowed_action_intent") or ()
     allowed_keeper = contract.get("allowed_keeper_response_type") or ()
     allowed_scene = contract.get("allowed_scene_progression_tag") or ()
@@ -299,6 +351,15 @@ def _compact_loop_turn_prompt(request_payload: Mapping[str, Any]) -> str:
             f"REQUEST_ACTOR_ROLE={role}",
             f"REQUEST_ROUND_INDEX={round_index}",
             f"REQUEST_VARIANT={variant}",
+            f"ROUND_STRATEGY_HINT={round_strategy_hint}",
+            "ANTI_REPETITION_HINT=Do not repeat this actor's previous action_intent, "
+            "keeper_response_type, or visible sentence. Advance the next hook.",
+            f"PREVIOUS_ACTION_CONTEXT={previous_action_context}",
+            f"NEXT_HOOK_CONTEXT={next_hook_context}",
+            f"PHASE_AWARE_ACTION_OPTIONS_APPLIED={metadata_map.get('phase_aware_action_options') or ''}",
+            f"PHASE_AWARE_ACTION_OPTION_LIST={phase_options}",
+            f"PREFERRED_ACTION_INTENT={preferred_action}",
+            f"PREFERRED_KEEPER_RESPONSE_TYPE={preferred_keeper_response}",
             *enum_lines,
             "Return only one JSON object matching this example:",
             json.dumps(example, ensure_ascii=False, sort_keys=False),
