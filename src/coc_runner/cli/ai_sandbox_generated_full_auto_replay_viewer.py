@@ -220,8 +220,10 @@ def render_replay_viewer_html(
     ledger = run_payload.get("investigation_continuity_ledger") or {}
     ledger_counts = run_payload.get("ledger_item_counts") or {}
     npc_claim_memory = run_payload.get("npc_claim_memory") or {}
+    clue_graph = run_payload.get("clue_graph_consistency") or {}
     ledger_updates = run_payload.get("ledger_updates_by_round") or ()
     npc_claim_memory = run_payload.get("npc_claim_memory") or {}
+    clue_graph = run_payload.get("clue_graph_consistency") or {}
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload,
         replay_viewer_generated=True,
@@ -366,6 +368,23 @@ def render_replay_viewer_html(
         *(_npc_memory_card(item) for item in (npc_claim_memory.get("named_npcs") or ())[:3]),
         *(_npc_claim_card(item) for item in (npc_claim_memory.get("npc_claim_threads") or ())[:3]),
         *(_npc_contradiction_card(item) for item in (npc_claim_memory.get("possible_npc_contradictions") or ())[:2]),
+        "</div>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>Clue graph consistency / 线索图一致性</h2>",
+        '<dl class="summary-grid">',
+        _row("clue_graph_version", clue_graph.get("clue_graph_version")),
+        _row("clue_graph_context_included", str(bool(run_payload.get("clue_graph_context_included"))).lower()),
+        _row("clue_graph_public_safe", str(bool(run_payload.get("clue_graph_public_safe"))).lower()),
+        _row("Clue nodes / 线索节点", run_payload.get("clue_node_count")),
+        _row("Clue dependencies / 线索依赖", run_payload.get("clue_edge_count")),
+        _row("Supports / challenges NPC claims / 支持 / 挑战 NPC 说法", f"{run_payload.get('npc_claim_support_edge_count', 0)} / {run_payload.get('npc_claim_challenge_edge_count', 0)}"),
+        _row("Unresolved clue links / 未解线索关联", run_payload.get("open_question_clue_link_count")),
+        _row("orphan_clue_count", run_payload.get("orphan_clue_count")),
+        "</dl>",
+        '<div class="cards">',
+        *(_clue_node_card(item) for item in (clue_graph.get("clue_nodes") or ())[:3]),
+        *(_clue_edge_card(item) for item in (clue_graph.get("clue_edges") or ())[:3]),
         "</div>",
         "</section>",
         '<section class="panel">',
@@ -547,6 +566,7 @@ def render_replay_viewer_markdown(
     ledger = run_payload.get("investigation_continuity_ledger") or {}
     ledger_counts = run_payload.get("ledger_item_counts") or {}
     npc_claim_memory = run_payload.get("npc_claim_memory") or {}
+    clue_graph = run_payload.get("clue_graph_consistency") or {}
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload,
         replay_viewer_generated=True,
@@ -581,6 +601,7 @@ def render_replay_viewer_markdown(
     ) or "- No operator attention items were available."
     ledger_lines = _ledger_markdown_lines(ledger)
     npc_claim_memory_lines = _npc_claim_memory_markdown_lines(npc_claim_memory)
+    clue_graph_lines = _clue_graph_markdown_lines(clue_graph)
     return "\n".join(
         (
             "# 回放 / 观察者视图 · Generated Full-Auto Replay Viewer",
@@ -647,6 +668,17 @@ def render_replay_viewer_markdown(
             f"- NPC follow-up / NPC 追问: `{run_payload.get('npc_claim_followup_count', 0)}`",
             f"- Possible NPC contradictions / NPC 可能矛盾: `{run_payload.get('npc_claim_possible_contradiction_count', 0)}`",
             npc_claim_memory_lines,
+            "",
+            "## Clue graph consistency / 线索图一致性",
+            f"- clue_graph_version: `{clue_graph.get('clue_graph_version', '')}`",
+            f"- clue_graph_context_included: `{str(bool(run_payload.get('clue_graph_context_included'))).lower()}`",
+            f"- clue_graph_public_safe: `{str(bool(run_payload.get('clue_graph_public_safe'))).lower()}`",
+            f"- Clue nodes / 线索节点: `{run_payload.get('clue_node_count', 0)}`",
+            f"- Clue dependencies / 线索依赖: `{run_payload.get('clue_edge_count', 0)}`",
+            f"- Supports / challenges NPC claims / 支持 / 挑战 NPC 说法: `{run_payload.get('npc_claim_support_edge_count', 0)}` / `{run_payload.get('npc_claim_challenge_edge_count', 0)}`",
+            f"- Unresolved clue links / 未解线索关联: `{run_payload.get('open_question_clue_link_count', 0)}`",
+            f"- orphan_clue_count: `{run_payload.get('orphan_clue_count', 0)}`",
+            clue_graph_lines,
             "",
             "## 逐轮时间线 / Round-by-round timeline",
             timeline,
@@ -956,6 +988,39 @@ def _npc_contradiction_card(item: Mapping[str, Any]) -> str:
     )
 
 
+def _clue_node_card(item: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="card clue-node-card">',
+            f"<h3>线索节点 / {_e(item.get('clue_label'))}</h3>",
+            f"<p>{_e(item.get('clue_label_zh'))}</p>",
+            f"<p><strong>type:</strong> {_e(item.get('clue_type'))}</p>",
+            f"<p><strong>round:</strong> {_e(item.get('source_round'))} · "
+            f"<strong>actor:</strong> {_e(item.get('source_actor_id'))}</p>",
+            f"<p><strong>location:</strong> {_e(item.get('related_location'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
+            "</article>",
+        )
+    )
+
+
+def _clue_edge_card(item: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="card clue-edge-card">',
+            f"<h3>线索依赖 / {_e(item.get('relation_type'))}</h3>",
+            f"<p>{_e(item.get('relation_summary_zh'))}</p>",
+            f"<p>{_e(item.get('relation_summary'))}</p>",
+            f"<p><strong>from:</strong> {_e(item.get('from_clue_id'))}</p>",
+            f"<p><strong>to:</strong> {_e(item.get('to_target_type'))} · {_e(item.get('to_target_id'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
+            "</article>",
+        )
+    )
+
+
 def _ledger_markdown_lines(ledger: Mapping[str, Any]) -> str:
     if not ledger:
         return "- No investigation continuity ledger was available."
@@ -1012,6 +1077,28 @@ def _npc_claim_memory_markdown_lines(memory: Mapping[str, Any]) -> str:
             f"{contradiction.get('contradiction_summary_zh') or contradiction.get('contradiction_summary')}"
         )
     return "\n".join(rows) or "- NPC claim memory exists, but no compact rows were available."
+
+
+def _clue_graph_markdown_lines(graph: Mapping[str, Any]) -> str:
+    if not graph:
+        return "- No clue graph consistency data was available."
+    rows: list[str] = []
+    for node in (graph.get("clue_nodes") or [])[:3]:
+        if not isinstance(node, Mapping):
+            continue
+        rows.append(
+            f"- Clue nodes / 线索节点: {node.get('clue_label')} · "
+            f"type={node.get('clue_type')} · round={node.get('source_round')} · "
+            f"not_authoritative={str(bool(node.get('not_authoritative'))).lower()}"
+        )
+    for edge in (graph.get("clue_edges") or [])[:3]:
+        if not isinstance(edge, Mapping):
+            continue
+        rows.append(
+            f"- Clue dependencies / 线索依赖: {edge.get('relation_type')} · "
+            f"{edge.get('relation_summary')}"
+        )
+    return "\n".join(rows) or "- Clue graph exists, but no compact rows were available."
 
 
 def _timeline_semantic_label(event: Mapping[str, Any]) -> str:

@@ -159,6 +159,7 @@ def evaluate_variant_quality(record: Mapping[str, Any]) -> JsonObject:
     ledger = _mapping(run_payload.get("investigation_continuity_ledger"))
     ledger_updates = _list(run_payload.get("ledger_updates_by_round"))
     npc_claim_memory = _mapping(run_payload.get("npc_claim_memory"))
+    clue_graph = _mapping(run_payload.get("clue_graph_consistency"))
     scores = {
         "ledger_presence_score": ledger_presence_score(ledger, run_payload),
         "clue_thread_coherence_score": clue_thread_coherence_score(ledger),
@@ -189,6 +190,13 @@ def evaluate_variant_quality(record: Mapping[str, Any]) -> JsonObject:
             ledger_updates,
             run_payload,
         ),
+        "clue_graph_coherence_score": clue_graph_coherence_score(clue_graph),
+        "clue_dependency_score": clue_dependency_score(clue_graph),
+        "npc_claim_clue_linkage_score": npc_claim_clue_linkage_score(
+            clue_graph,
+            npc_claim_memory,
+        ),
+        "orphan_clue_penalty": orphan_clue_penalty(clue_graph),
     }
     quality_score = investigation_quality_score(scores)
     label = investigation_quality_label(quality_score, scores)
@@ -202,6 +210,11 @@ def evaluate_variant_quality(record: Mapping[str, Any]) -> JsonObject:
         or _bool(run_payload.get("ledger_public_safe")),
         "ledger_context_included": _bool(run_payload.get("ledger_context_included")),
         "npc_claim_memory_present": bool(npc_claim_memory),
+        "clue_graph_present": bool(clue_graph),
+        "clue_graph_context_included": _bool(
+            run_payload.get("clue_graph_context_included")
+        )
+        or _bool(clue_graph.get("clue_graph_context_included")),
         "npc_claim_context_included": _bool(
             run_payload.get("npc_claim_context_included")
         )
@@ -439,19 +452,83 @@ def round_to_round_continuity_score(
     return _clamp(score)
 
 
+def clue_graph_coherence_score(clue_graph: Mapping[str, Any]) -> int:
+    if not clue_graph:
+        return 35
+    nodes = _items(clue_graph, "clue_nodes")
+    edges = _items(clue_graph, "clue_edges")
+    score = 35 + min(len(nodes), 4) * 10 + min(len(edges), 4) * 8
+    if _bool(clue_graph.get("clue_graph_public_safe")):
+        score += 8
+    if _bool(clue_graph.get("clue_graph_context_included")):
+        score += 8
+    if any(_text(node.get("clue_type")) for node in nodes):
+        score += 6
+    return _clamp(score)
+
+
+def clue_dependency_score(clue_graph: Mapping[str, Any]) -> int:
+    if not clue_graph:
+        return 30
+    edges = _items(clue_graph, "clue_edges")
+    relation_types = {_text(edge.get("relation_type")) for edge in edges}
+    score = 35 + min(len(edges), 5) * 8
+    if "depends_on" in relation_types:
+        score += 18
+    if "raises_question" in relation_types:
+        score += 12
+    return _clamp(score)
+
+
+def npc_claim_clue_linkage_score(
+    clue_graph: Mapping[str, Any],
+    npc_claim_memory: Mapping[str, Any],
+) -> int:
+    if not clue_graph:
+        return 35 if npc_claim_memory else 25
+    support_edges = _int(clue_graph.get("npc_claim_support_edge_count"))
+    challenge_edges = _int(clue_graph.get("npc_claim_challenge_edge_count"))
+    claims = _items(npc_claim_memory, "npc_claim_threads")
+    score = 35 + min(support_edges + challenge_edges, 4) * 14
+    if claims:
+        score += 10
+    if support_edges and challenge_edges:
+        score += 10
+    return _clamp(score)
+
+
+def orphan_clue_penalty(clue_graph: Mapping[str, Any]) -> int:
+    if not clue_graph:
+        return 55
+    orphan_count = _int(clue_graph.get("orphan_clue_count"))
+    node_count = _int(clue_graph.get("clue_node_count")) or len(
+        _items(clue_graph, "clue_nodes")
+    )
+    if node_count <= 0:
+        return 55
+    score = 100 - min(orphan_count * 12, 60)
+    if _int(clue_graph.get("clue_edge_count")) > 0:
+        score += 5
+    return _clamp(score)
+
+
 def investigation_quality_score(scores: Mapping[str, Any]) -> int:
     weighted = (
-        _int(scores.get("ledger_presence_score")) * 0.10
-        + _int(scores.get("clue_thread_coherence_score")) * 0.14
-        + _int(scores.get("npc_claim_continuity_score")) * 0.10
+        _int(scores.get("ledger_presence_score")) * 0.08
+        + _int(scores.get("clue_thread_coherence_score")) * 0.11
+        + _int(scores.get("npc_claim_continuity_score")) * 0.08
         + _int(scores.get("npc_claim_attribution_score")) * 0.05
         + _int(scores.get("npc_claim_followup_score")) * 0.04
         + _int(scores.get("npc_contradiction_linkage_score")) * 0.04
-        + _int(scores.get("open_question_progression_score")) * 0.12
-        + _int(scores.get("possible_contradiction_plausibility_score")) * 0.12
-        + _int(scores.get("next_priority_followthrough_score")) * 0.11
-        + _int(scores.get("variant_style_fit_score")) * 0.09
-        + _int(scores.get("round_to_round_continuity_score")) * 0.09
+        + _int(scores.get("open_question_progression_score")) * 0.10
+        + _int(scores.get("possible_contradiction_plausibility_score")) * 0.10
+        + _int(scores.get("next_priority_followthrough_score")) * 0.09
+        + _int(scores.get("variant_style_fit_score")) * 0.07
+        + _int(scores.get("round_to_round_continuity_score")) * 0.08
+        + _int(scores.get("clue_graph_coherence_score")) * 0.06
+        + _int(scores.get("clue_dependency_score")) * 0.04
+        + _int(scores.get("npc_claim_clue_linkage_score")) * 0.04
+        + _int(scores.get("orphan_clue_penalty")) * 0.02
     )
     return _clamp(round(weighted))
 
@@ -564,6 +641,20 @@ def build_metrics_summary(
             _int(result.get("round_to_round_continuity_score"))
             for result in variant_results
         ),
+        "clue_graph_coherence_score_avg": _average(
+            _int(result.get("clue_graph_coherence_score"))
+            for result in variant_results
+        ),
+        "clue_dependency_score_avg": _average(
+            _int(result.get("clue_dependency_score")) for result in variant_results
+        ),
+        "npc_claim_clue_linkage_score_avg": _average(
+            _int(result.get("npc_claim_clue_linkage_score"))
+            for result in variant_results
+        ),
+        "orphan_clue_penalty_avg": _average(
+            _int(result.get("orphan_clue_penalty")) for result in variant_results
+        ),
     }
 
 
@@ -603,6 +694,10 @@ def render_investigation_quality_markdown(payload: Mapping[str, Any]) -> str:
         f"- Next priority follow-through / 下一调查优先级承接: `{metrics.get('next_priority_followthrough_score_avg')}`",
         f"- Variant style fit / 变体风格匹配: `{metrics.get('variant_style_fit_score_avg')}`",
         f"- Round-to-round continuity: `{metrics.get('round_to_round_continuity_score_avg')}`",
+        f"- Clue graph coherence / 线索图一致性: `{metrics.get('clue_graph_coherence_score_avg')}`",
+        f"- Clue dependency / 线索依赖: `{metrics.get('clue_dependency_score_avg')}`",
+        f"- NPC claim clue linkage / NPC 说法线索链接: `{metrics.get('npc_claim_clue_linkage_score_avg')}`",
+        f"- Orphan clue penalty / 孤立线索惩罚: `{metrics.get('orphan_clue_penalty_avg')}`",
         "",
         "## Variant quality results / 变体质量结果",
     ]
@@ -618,6 +713,9 @@ def render_investigation_quality_markdown(payload: Mapping[str, Any]) -> str:
             f"npc_attribution=`{row.get('npc_claim_attribution_score')}` "
             f"npc_followup=`{row.get('npc_claim_followup_score')}` "
             f"npc_contradiction_linkage=`{row.get('npc_contradiction_linkage_score')}` "
+            f"clue_graph=`{row.get('clue_graph_coherence_score')}` "
+            f"clue_dependency=`{row.get('clue_dependency_score')}` "
+            f"claim_clue_linkage=`{row.get('npc_claim_clue_linkage_score')}` "
             f"contradiction=`{row.get('possible_contradiction_plausibility_score')}` "
             f"priority=`{row.get('next_priority_followthrough_score')}`"
         )

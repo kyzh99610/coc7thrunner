@@ -25,6 +25,9 @@ from coc_runner.application.ai_sandbox_full_auto_run_contract import (
     AiSandboxFullAutoStopReason,
     stable_fingerprint,
 )
+from coc_runner.application.ai_sandbox_clue_graph_consistency import (
+    build_clue_graph_consistency,
+)
 from coc_runner.application.ai_sandbox_investigation_continuity_ledger import (
     build_investigation_continuity_ledger,
     build_ledger_updates_by_round,
@@ -739,6 +742,12 @@ def build_integrated_artifacts(
         variant=str(args.variant),
         scenario_npcs=scenario.npc_refs if scenario is not None else (),
     )
+    clue_graph = build_clue_graph_consistency(
+        timeline_rows,
+        continuity_ledger=continuity_ledger,
+        npc_claim_memory=npc_claim_memory,
+        variant=str(args.variant),
+    )
     action_semantics_summary = summarize_action_semantics(timeline_rows)
     actor_order = (
         [actor.actor_id for actor in run_plan.actors_in_order]
@@ -858,6 +867,23 @@ def build_integrated_artifacts(
         "npc_claim_possible_contradiction_count": npc_claim_memory[
             "npc_claim_possible_contradiction_count"
         ],
+        "clue_graph_consistency": clue_graph,
+        "clue_graph_version": clue_graph["clue_graph_version"],
+        "clue_nodes": clue_graph["clue_nodes"],
+        "clue_edges": clue_graph["clue_edges"],
+        "clue_graph_updates_by_round": clue_graph["clue_graph_updates_by_round"],
+        "clue_graph_context_included": clue_graph["clue_graph_context_included"],
+        "clue_graph_public_safe": True,
+        "clue_node_count": clue_graph["clue_node_count"],
+        "clue_edge_count": clue_graph["clue_edge_count"],
+        "npc_claim_support_edge_count": clue_graph["npc_claim_support_edge_count"],
+        "npc_claim_challenge_edge_count": clue_graph[
+            "npc_claim_challenge_edge_count"
+        ],
+        "open_question_clue_link_count": clue_graph[
+            "open_question_clue_link_count"
+        ],
+        "orphan_clue_count": clue_graph["orphan_clue_count"],
         "action_semantics_summary": action_semantics_summary,
         "action_intent_distribution": action_semantics_summary[
             "action_intent_distribution"
@@ -1016,6 +1042,7 @@ def build_integrated_artifacts(
             "cyber_cricket_telemetry": payload["cyber_cricket_telemetry"],
             "battle_log_summary": payload["battle_log_summary"],
             "npc_claim_memory": payload["npc_claim_memory"],
+            "clue_graph_consistency": payload["clue_graph_consistency"],
             "operator_replay_highlights": payload["operator_replay_highlights"],
             "stop_reason": payload["stop_reason"],
         }
@@ -1049,6 +1076,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     ledger = payload.get("investigation_continuity_ledger") or {}
     ledger_counts = payload.get("ledger_item_counts") or {}
     npc_claim_memory = payload.get("npc_claim_memory") or {}
+    clue_graph = payload.get("clue_graph_consistency") or {}
     investigator_summaries = party_quality.get("investigator_public_summaries") or ()
     investigator_quality = "\n".join(
         (
@@ -1093,6 +1121,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     ) or "- No operator attention items were available."
     ledger_lines = _ledger_markdown_lines(ledger)
     npc_claim_memory_lines = _npc_claim_memory_markdown_lines(npc_claim_memory)
+    clue_graph_lines = _clue_graph_markdown_lines(clue_graph)
     return "\n".join(
         (
             "# Generated provider-backed full-auto AI Sandbox preview",
@@ -1226,6 +1255,17 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- NPC follow-up / NPC 追问: `{payload.get('npc_claim_followup_count', 0)}`",
             f"- Possible NPC contradictions / NPC 可能矛盾: `{payload.get('npc_claim_possible_contradiction_count', 0)}`",
             npc_claim_memory_lines,
+            "",
+            "## Clue graph consistency / 线索图一致性",
+            f"- clue_graph_version: `{clue_graph.get('clue_graph_version', '')}`",
+            f"- clue_graph_context_included: `{str(bool(payload.get('clue_graph_context_included'))).lower()}`",
+            f"- clue_graph_public_safe: `{str(bool(payload.get('clue_graph_public_safe'))).lower()}`",
+            f"- Clue nodes / 线索节点: `{payload.get('clue_node_count', 0)}`",
+            f"- Clue dependencies / 线索依赖: `{payload.get('clue_edge_count', 0)}`",
+            f"- Supports / challenges NPC claims / 支持 / 挑战 NPC 说法: `{payload.get('npc_claim_support_edge_count', 0)}` / `{payload.get('npc_claim_challenge_edge_count', 0)}`",
+            f"- Unresolved clue links / 未解线索关联: `{payload.get('open_question_clue_link_count', 0)}`",
+            f"- orphan_clue_count: `{payload.get('orphan_clue_count', 0)}`",
+            clue_graph_lines,
             "",
             "## Action semantics / 行动语义",
             f"- has_action_semantics: `{str(bool(action_semantics.get('has_action_semantics'))).lower()}`",
@@ -1438,6 +1478,28 @@ def _npc_claim_memory_markdown_lines(memory: Mapping[str, Any]) -> str:
             f"{contradiction.get('contradiction_summary_zh') or contradiction.get('contradiction_summary')}"
         )
     return "\n".join(rows) or "- NPC claim memory exists, but no compact rows were available."
+
+
+def _clue_graph_markdown_lines(graph: Mapping[str, Any]) -> str:
+    if not graph:
+        return "- No clue graph consistency data was available."
+    rows: list[str] = []
+    for node in (graph.get("clue_nodes") or [])[:3]:
+        if not isinstance(node, Mapping):
+            continue
+        rows.append(
+            f"- Clue nodes / 线索节点: {node.get('clue_label')} · "
+            f"type={node.get('clue_type')} · round={node.get('source_round')} · "
+            f"not_authoritative={str(bool(node.get('not_authoritative'))).lower()}"
+        )
+    for edge in (graph.get("clue_edges") or [])[:3]:
+        if not isinstance(edge, Mapping):
+            continue
+        rows.append(
+            f"- Clue dependencies / 线索依赖: {edge.get('relation_type')} · "
+            f"{edge.get('relation_summary')}"
+        )
+    return "\n".join(rows) or "- Clue graph exists, but no compact rows were available."
 
 
 def _provider_preview_card(payload: Mapping[str, Any]) -> str:

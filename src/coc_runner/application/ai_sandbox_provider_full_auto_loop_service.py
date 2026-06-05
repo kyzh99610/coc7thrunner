@@ -10,6 +10,10 @@ from coc_runner.application.ai_sandbox_full_auto_run_contract import (
     AiSandboxFullAutoStopReason,
     stable_fingerprint,
 )
+from coc_runner.application.ai_sandbox_clue_graph_consistency import (
+    build_clue_graph_consistency,
+    build_compact_clue_graph_prompt_context,
+)
 from coc_runner.application.ai_sandbox_investigation_continuity_ledger import (
     build_compact_ledger_prompt_context,
     build_investigation_continuity_ledger,
@@ -68,7 +72,7 @@ from coc_runner.application.ai_sandbox_turn_action_semantics import (
 
 JsonObject = dict[str, Any]
 
-_MAX_METADATA_ITEMS = 48
+_MAX_METADATA_ITEMS = 64
 _MAX_METADATA_VALUE_LENGTH = 240
 
 PROMPT_CONTEXT_METADATA_KEYS = (
@@ -108,6 +112,17 @@ PROMPT_CONTEXT_METADATA_KEYS = (
     "npc_claim_contradiction_boundary",
     "npc_claim_secret_boundary",
     "npc_claim_advancement_instruction",
+    "clue_graph_context_included",
+    "clue_graph_public_safe",
+    "clue_graph_version",
+    "clue_node_count",
+    "clue_edge_count",
+    "orphan_clue_count",
+    "compact_clue_graph_context",
+    "clue_graph_advancement_instruction",
+    "clue_graph_truth_boundary",
+    "clue_graph_hypothesis_boundary",
+    "clue_graph_action_instruction",
 )
 
 
@@ -385,6 +400,12 @@ class AiSandboxProviderFullAutoLoopResult:
             continuity_ledger=continuity_ledger,
             variant=variant,
         )
+        clue_graph = build_clue_graph_consistency(
+            self.final_state.timeline_events,
+            continuity_ledger=continuity_ledger,
+            npc_claim_memory=npc_claim_memory,
+            variant=variant,
+        )
         return {
             "run_id": self.run_id,
             "final_state": self.final_state.to_payload(),
@@ -468,6 +489,29 @@ class AiSandboxProviderFullAutoLoopResult:
             "npc_claim_possible_contradiction_count": npc_claim_memory[
                 "npc_claim_possible_contradiction_count"
             ],
+            "clue_graph_consistency": clue_graph,
+            "clue_graph_version": clue_graph["clue_graph_version"],
+            "clue_nodes": clue_graph["clue_nodes"],
+            "clue_edges": clue_graph["clue_edges"],
+            "clue_graph_updates_by_round": clue_graph[
+                "clue_graph_updates_by_round"
+            ],
+            "clue_graph_context_included": clue_graph[
+                "clue_graph_context_included"
+            ],
+            "clue_graph_public_safe": True,
+            "clue_node_count": clue_graph["clue_node_count"],
+            "clue_edge_count": clue_graph["clue_edge_count"],
+            "npc_claim_support_edge_count": clue_graph[
+                "npc_claim_support_edge_count"
+            ],
+            "npc_claim_challenge_edge_count": clue_graph[
+                "npc_claim_challenge_edge_count"
+            ],
+            "open_question_clue_link_count": clue_graph[
+                "open_question_clue_link_count"
+            ],
+            "orphan_clue_count": clue_graph["orphan_clue_count"],
             **highlights_payload,
         }
 
@@ -814,6 +858,12 @@ def _actor_input_for(
         state.timeline_events,
         variant=str(variant),
     )
+    npc_claim_memory = build_npc_claim_memory(
+        state.timeline_events,
+        continuity_ledger=continuity_ledger,
+        variant=str(variant),
+        scenario_npcs=scenario.npc_refs,
+    )
     metadata: dict[str, str] = {
         "source": "provider_full_auto_loop_scaffold",
         "context_mode": "fingerprints_only",
@@ -842,6 +892,13 @@ def _actor_input_for(
             variant=str(variant),
             scenario_npcs=scenario.npc_refs,
             max_bullets=4,
+        ),
+        **build_compact_clue_graph_prompt_context(
+            state.timeline_events,
+            continuity_ledger=continuity_ledger,
+            npc_claim_memory=npc_claim_memory,
+            variant=str(variant),
+            max_bullets=5,
         ),
     }
     if role == AiSandboxActorRole.KEEPER:

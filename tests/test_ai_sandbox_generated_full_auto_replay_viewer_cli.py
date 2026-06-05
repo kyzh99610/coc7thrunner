@@ -213,6 +213,21 @@ def test_replay_viewer_contains_npc_claim_memory_section(tmp_path: Path) -> None
     assert "NPC 追问" in result.combined_text
 
 
+def test_replay_viewer_contains_clue_graph_section(tmp_path: Path) -> None:
+    result = _render_viewer(tmp_path)
+
+    assert "Clue graph consistency" in result.combined_text
+    assert "线索图一致性" in result.combined_text
+    assert "Clue nodes" in result.combined_text
+    assert "线索节点" in result.combined_text
+    assert "Clue dependencies" in result.combined_text
+    assert "线索依赖" in result.combined_text
+    assert "Supports / challenges NPC claims" in result.combined_text
+    assert "支持 / 挑战 NPC 说法" in result.combined_text
+    assert "Unresolved clue links" in result.combined_text
+    assert "未解线索关联" in result.combined_text
+
+
 def test_replay_viewer_contains_real_provider_success_section(tmp_path: Path) -> None:
     result = _render_viewer(
         tmp_path,

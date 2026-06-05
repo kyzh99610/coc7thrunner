@@ -102,6 +102,18 @@ def test_gameplay_eval_helper_computes_npc_memory_metrics(tmp_path: Path) -> Non
     assert payload["npc_memory_depth_label"] == "npc-memory-good-demo"
 
 
+def test_gameplay_eval_helper_computes_clue_graph_metrics(tmp_path: Path) -> None:
+    payload = _run_eval(tmp_path)
+
+    assert payload["metrics_summary"]["clue_graph_present_count"] == 3
+    assert payload["metrics_summary"]["clue_graph_context_included_count"] == 3
+    assert payload["metrics_summary"]["clue_node_count_total"] >= 3
+    assert payload["metrics_summary"]["clue_edge_count_total"] >= 3
+    assert payload["metrics_summary"]["npc_claim_support_edge_count_total"] >= 3
+    assert payload["metrics_summary"]["open_question_clue_link_count_total"] >= 3
+    assert payload["clue_graph_depth_label"] == "clue-graph-good-demo"
+
+
 def test_assigns_shallow_json_compliant_for_low_depth() -> None:
     assert (
         investigation_depth_label(
@@ -426,6 +438,15 @@ def _run_payload(variant: str) -> dict[str, Any]:
         "npc_claim_count_total": 1,
         "npc_claim_followup_count": 1,
         "npc_claim_possible_contradiction_count": 1,
+        "clue_graph_consistency": _clue_graph(),
+        "clue_graph_context_included": True,
+        "clue_graph_public_safe": True,
+        "clue_node_count": 2,
+        "clue_edge_count": 2,
+        "npc_claim_support_edge_count": 1,
+        "npc_claim_challenge_edge_count": 0,
+        "open_question_clue_link_count": 1,
+        "orphan_clue_count": 0,
         "timeline": [
             {"action_intent": "ask_npc", "scene_progression_tag": "clue_progressed"},
             {
@@ -509,4 +530,59 @@ def _npc_claim_memory(variant: str) -> dict[str, Any]:
         "npc_claim_count_total": 1,
         "npc_claim_followup_count": 1,
         "npc_claim_possible_contradiction_count": 1,
+    }
+
+
+def _clue_graph() -> dict[str, Any]:
+    return {
+        "clue_graph_version": "1.0",
+        "clue_graph_public_safe": True,
+        "not_authoritative": True,
+        "clue_graph_context_included": True,
+        "clue_node_count": 2,
+        "clue_edge_count": 2,
+        "npc_claim_support_edge_count": 1,
+        "npc_claim_challenge_edge_count": 0,
+        "open_question_clue_link_count": 1,
+        "orphan_clue_count": 0,
+        "clue_nodes": [
+            {
+                "clue_id": "clue-ledger",
+                "clue_label": "guest ledger page",
+                "clue_type": "document",
+                "source_round": 1,
+                "public_safe": True,
+                "not_authoritative": True,
+            },
+            {
+                "clue_id": "clue-question",
+                "clue_label": "Which witness claim should be checked next?",
+                "clue_type": "open_question_link",
+                "source_round": 1,
+                "public_safe": True,
+                "not_authoritative": True,
+            },
+        ],
+        "clue_edges": [
+            {
+                "edge_id": "edge-support",
+                "from_clue_id": "clue-ledger",
+                "to_target_id": "claim-1",
+                "to_target_type": "npc_claim",
+                "relation_type": "supports",
+                "source_round": 1,
+                "public_safe": True,
+                "not_authoritative": True,
+            },
+            {
+                "edge_id": "edge-question",
+                "from_clue_id": "clue-ledger",
+                "to_target_id": "open-question-1",
+                "to_target_type": "open_question",
+                "relation_type": "raises_question",
+                "source_round": 1,
+                "public_safe": True,
+                "not_authoritative": True,
+            },
+        ],
     }

@@ -486,6 +486,20 @@ def test_run_json_includes_npc_claim_memory(tmp_path: Path) -> None:
     assert payload["npc_claim_possible_contradiction_count"] >= 1
 
 
+def test_run_json_includes_clue_graph_consistency(tmp_path: Path) -> None:
+    payload = _run_preview(tmp_path).run_json
+
+    assert payload["clue_graph_consistency"]["clue_graph_public_safe"] is True
+    assert payload["clue_graph_version"] == "1.0"
+    assert payload["clue_nodes"]
+    assert payload["clue_edges"]
+    assert payload["clue_graph_updates_by_round"]
+    assert payload["clue_graph_context_included"] is True
+    assert payload["clue_node_count"] >= 1
+    assert payload["clue_edge_count"] >= 1
+    assert payload["open_question_clue_link_count"] >= 1
+
+
 def test_preview_markdown_contains_npc_claim_memory_section(tmp_path: Path) -> None:
     markdown = _run_preview(tmp_path).preview_markdown
 
@@ -499,6 +513,21 @@ def test_preview_markdown_contains_npc_claim_memory_section(tmp_path: Path) -> N
     assert "NPC 可能矛盾" in markdown
     assert "NPC follow-up" in markdown
     assert "NPC 追问" in markdown
+
+
+def test_preview_markdown_contains_clue_graph_section(tmp_path: Path) -> None:
+    markdown = _run_preview(tmp_path).preview_markdown
+
+    assert "Clue graph consistency" in markdown
+    assert "线索图一致性" in markdown
+    assert "Clue nodes" in markdown
+    assert "线索节点" in markdown
+    assert "Clue dependencies" in markdown
+    assert "线索依赖" in markdown
+    assert "Supports / challenges NPC claims" in markdown
+    assert "支持 / 挑战 NPC 说法" in markdown
+    assert "Unresolved clue links" in markdown
+    assert "未解线索关联" in markdown
 
 
 def test_generation_provider_call_count_deterministic(tmp_path: Path) -> None:

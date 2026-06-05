@@ -264,6 +264,7 @@ def evaluate_variant_run(
     ledger_counts = _mapping(run_payload.get("ledger_item_counts"))
     ledger_updates = _list(run_payload.get("ledger_updates_by_round"))
     npc_claim_memory = _mapping(run_payload.get("npc_claim_memory"))
+    clue_graph = _mapping(run_payload.get("clue_graph_consistency"))
     timeline = _list(run_payload.get("timeline"))
     round_battle_logs = _list(run_payload.get("round_battle_logs"))
     highlights = _list(run_payload.get("operator_replay_highlights"))
@@ -343,6 +344,29 @@ def evaluate_variant_run(
             run_payload.get("npc_claim_possible_contradiction_count")
         )
         or _int(npc_claim_memory.get("npc_claim_possible_contradiction_count")),
+        "clue_graph_present": bool(clue_graph),
+        "clue_graph_context_included": _bool(
+            run_payload.get("clue_graph_context_included")
+        )
+        or _bool(clue_graph.get("clue_graph_context_included")),
+        "clue_node_count": _int(run_payload.get("clue_node_count"))
+        or _int(clue_graph.get("clue_node_count")),
+        "clue_edge_count": _int(run_payload.get("clue_edge_count"))
+        or _int(clue_graph.get("clue_edge_count")),
+        "npc_claim_support_edge_count": _int(
+            run_payload.get("npc_claim_support_edge_count")
+        )
+        or _int(clue_graph.get("npc_claim_support_edge_count")),
+        "npc_claim_challenge_edge_count": _int(
+            run_payload.get("npc_claim_challenge_edge_count")
+        )
+        or _int(clue_graph.get("npc_claim_challenge_edge_count")),
+        "open_question_clue_link_count": _int(
+            run_payload.get("open_question_clue_link_count")
+        )
+        or _int(clue_graph.get("open_question_clue_link_count")),
+        "orphan_clue_count": _int(run_payload.get("orphan_clue_count"))
+        or _int(clue_graph.get("orphan_clue_count")),
     }
     depth_label = investigation_depth_label(metrics)
     return {
@@ -510,6 +534,32 @@ def build_eval_summary(
             for item in variant_results
             if _bool(item.get("npc_memory_context_included"))
         ),
+        "clue_graph_present_count": sum(
+            1 for item in variant_results if _bool(item.get("clue_graph_present"))
+        ),
+        "clue_graph_context_included_count": sum(
+            1
+            for item in variant_results
+            if _bool(item.get("clue_graph_context_included"))
+        ),
+        "clue_node_count_total": sum(
+            _int(item.get("clue_node_count")) for item in variant_results
+        ),
+        "clue_edge_count_total": sum(
+            _int(item.get("clue_edge_count")) for item in variant_results
+        ),
+        "npc_claim_support_edge_count_total": sum(
+            _int(item.get("npc_claim_support_edge_count")) for item in variant_results
+        ),
+        "npc_claim_challenge_edge_count_total": sum(
+            _int(item.get("npc_claim_challenge_edge_count")) for item in variant_results
+        ),
+        "open_question_clue_link_count_total": sum(
+            _int(item.get("open_question_clue_link_count")) for item in variant_results
+        ),
+        "orphan_clue_count_total": sum(
+            _int(item.get("orphan_clue_count")) for item in variant_results
+        ),
         "variant_profile_match_count": sum(
             1 for item in variant_results if _bool(item.get("variant_profile_match"))
         ),
@@ -533,6 +583,10 @@ def build_eval_summary(
             overall_label,
         ),
         "npc_memory_depth_label": npc_memory_depth_label(metrics_summary, overall_label),
+        "clue_graph_depth_label": clue_graph_depth_label(
+            metrics_summary,
+            overall_label,
+        ),
         "variant_results": [dict(item) for item in variant_results],
         "metrics_summary": metrics_summary,
         "recommended_next_phase": recommended_next_phase(overall_label),
@@ -593,6 +647,27 @@ def npc_memory_depth_label(
     if _int(metrics_summary.get("npc_claim_count_total")) >= 1:
         return "npc-memory-basic"
     return "npc-memory-thin"
+
+
+def clue_graph_depth_label(
+    metrics_summary: Mapping[str, Any],
+    overall_label: str,
+) -> str:
+    if _int(metrics_summary.get("clue_graph_present_count")) <= 0:
+        return "clue-graph-thin"
+    if (
+        _int(metrics_summary.get("clue_graph_present_count")) >= 3
+        and _int(metrics_summary.get("clue_graph_context_included_count")) >= 3
+        and _int(metrics_summary.get("clue_node_count_total")) >= 3
+        and _int(metrics_summary.get("clue_edge_count_total")) >= 3
+        and _int(metrics_summary.get("open_question_clue_link_count_total")) >= 1
+    ):
+        return "clue-graph-good-demo"
+    if overall_label == "needs-depth-hardening":
+        return "clue-graph-needs-hardening"
+    if _int(metrics_summary.get("clue_node_count_total")) >= 1:
+        return "clue-graph-basic"
+    return "clue-graph-thin"
 
 
 def recommended_next_phase(overall_label: str) -> str:
@@ -679,6 +754,15 @@ def _render_markdown(payload: Mapping[str, Any]) -> str:
             f"- npc_claim_followup_count_total: `{metrics.get('npc_claim_followup_count_total', 0)}`",
             f"- npc_claim_possible_contradiction_count_total: `{metrics.get('npc_claim_possible_contradiction_count_total', 0)}`",
             f"- npc_memory_context_included_count: `{metrics.get('npc_memory_context_included_count', 0)}`",
+            f"- clue_graph_depth_label: `{payload.get('clue_graph_depth_label', '')}`",
+            f"- clue_graph_present_count: `{metrics.get('clue_graph_present_count', 0)}`",
+            f"- clue_graph_context_included_count: `{metrics.get('clue_graph_context_included_count', 0)}`",
+            f"- clue_node_count_total: `{metrics.get('clue_node_count_total', 0)}`",
+            f"- clue_edge_count_total: `{metrics.get('clue_edge_count_total', 0)}`",
+            f"- npc_claim_support_edge_count_total: `{metrics.get('npc_claim_support_edge_count_total', 0)}`",
+            f"- npc_claim_challenge_edge_count_total: `{metrics.get('npc_claim_challenge_edge_count_total', 0)}`",
+            f"- open_question_clue_link_count_total: `{metrics.get('open_question_clue_link_count_total', 0)}`",
+            f"- orphan_clue_count_total: `{metrics.get('orphan_clue_count_total', 0)}`",
             f"- Recommended next phase: `{payload.get('recommended_next_phase')}`",
             "",
             "## Variant results / 变体结果",
@@ -702,6 +786,8 @@ def _variant_markdown_line(row: Mapping[str, Any]) -> str:
         f"repetition_count=`{row.get('repetition_count')}` "
         f"npc_claims=`{row.get('npc_claim_count_total')}` "
         f"npc_followups=`{row.get('npc_claim_followup_count')}` "
+        f"clue_nodes=`{row.get('clue_node_count')}` "
+        f"clue_edges=`{row.get('clue_edge_count')}` "
         f"Investigation depth / 调查深度=`{row.get('investigation_depth_label')}`"
     )
 

@@ -225,6 +225,7 @@ def render_generated_provider_full_auto_report_html(
     ledger_counts = run_payload.get("ledger_item_counts") or {}
     ledger_updates = run_payload.get("ledger_updates_by_round") or ()
     npc_claim_memory = run_payload.get("npc_claim_memory") or {}
+    clue_graph = run_payload.get("clue_graph_consistency") or {}
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload
     )
@@ -544,6 +545,23 @@ def render_generated_provider_full_auto_report_html(
         "</div>",
         "</section>",
         '<section class="panel">',
+        "<h2>Clue graph consistency / 线索图一致性</h2>",
+        '<dl class="summary-grid">',
+        _row("clue_graph_version", clue_graph.get("clue_graph_version")),
+        _row("clue_graph_context_included", str(bool(run_payload.get("clue_graph_context_included"))).lower()),
+        _row("clue_graph_public_safe", str(bool(run_payload.get("clue_graph_public_safe"))).lower()),
+        _row("Clue nodes / 线索节点", run_payload.get("clue_node_count")),
+        _row("Clue dependencies / 线索依赖", run_payload.get("clue_edge_count")),
+        _row("Supports / challenges NPC claims / 支持 / 挑战 NPC 说法", f"{run_payload.get('npc_claim_support_edge_count', 0)} / {run_payload.get('npc_claim_challenge_edge_count', 0)}"),
+        _row("Unresolved clue links / 未解线索关联", run_payload.get("open_question_clue_link_count")),
+        _row("orphan_clue_count", run_payload.get("orphan_clue_count")),
+        "</dl>",
+        '<div class="cards">',
+        *(_clue_node_card(item) for item in (clue_graph.get("clue_nodes") or ())[:3]),
+        *(_clue_edge_card(item) for item in (clue_graph.get("clue_edges") or ())[:3]),
+        "</div>",
+        "</section>",
+        '<section class="panel">',
         "<h2>塞博斗蛐蛐可看性指标 / Cyber-cricket telemetry</h2>",
         '<dl class="summary-grid">',
         _row("viewer_readiness_score", telemetry.get("viewer_readiness_score")),
@@ -791,6 +809,39 @@ def _npc_contradiction_card(item: Mapping[str, Any]) -> str:
             f"<p><strong>claim:</strong> {_e(item.get('claim_id'))}</p>",
             f"<p><strong>round:</strong> {_e(item.get('source_round'))}</p>",
             f"<p><strong>clue:</strong> {_e(item.get('related_clue'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
+            "</article>",
+        )
+    )
+
+
+def _clue_node_card(item: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="card clue-node-card">',
+            f"<h3>线索节点 / {_e(item.get('clue_label'))}</h3>",
+            f"<p>{_e(item.get('clue_label_zh'))}</p>",
+            f"<p><strong>type:</strong> {_e(item.get('clue_type'))}</p>",
+            f"<p><strong>round:</strong> {_e(item.get('source_round'))} · "
+            f"<strong>actor:</strong> {_e(item.get('source_actor_id'))}</p>",
+            f"<p><strong>location:</strong> {_e(item.get('related_location'))}</p>",
+            f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
+            f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
+            "</article>",
+        )
+    )
+
+
+def _clue_edge_card(item: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            '<article class="card clue-edge-card">',
+            f"<h3>线索依赖 / {_e(item.get('relation_type'))}</h3>",
+            f"<p>{_e(item.get('relation_summary_zh'))}</p>",
+            f"<p>{_e(item.get('relation_summary'))}</p>",
+            f"<p><strong>from:</strong> {_e(item.get('from_clue_id'))}</p>",
+            f"<p><strong>to:</strong> {_e(item.get('to_target_type'))} · {_e(item.get('to_target_id'))}</p>",
             f"<p><code>public_safe={str(bool(item.get('public_safe'))).lower()}</code> "
             f"<code>not_authoritative={str(bool(item.get('not_authoritative'))).lower()}</code></p>",
             "</article>",

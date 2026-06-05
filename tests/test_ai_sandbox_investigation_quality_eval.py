@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any
 
 from coc_runner.application.ai_sandbox_investigation_quality_eval import (
+    clue_dependency_score,
+    clue_graph_coherence_score,
     evaluate_investigation_quality,
     evaluate_variant_quality,
     investigation_quality_label,
@@ -12,8 +14,10 @@ from coc_runner.application.ai_sandbox_investigation_quality_eval import (
     load_variant_run_records,
     next_priority_followthrough_score,
     npc_claim_attribution_score,
+    npc_claim_clue_linkage_score,
     npc_claim_followup_score,
     npc_contradiction_linkage_score,
+    orphan_clue_penalty,
     possible_contradiction_plausibility_score,
     variant_style_fit_score,
 )
@@ -121,6 +125,28 @@ def test_npc_claim_followup_score_rewards_followups() -> None:
 
 def test_npc_contradiction_linkage_score_rewards_claim_links() -> None:
     assert npc_contradiction_linkage_score(_npc_claim_memory("fog-hotel"), {}) >= 70
+
+
+def test_clue_graph_coherence_score_rewards_nodes_and_edges() -> None:
+    assert clue_graph_coherence_score(_clue_graph()) >= 70
+
+
+def test_clue_dependency_score_rewards_dependency_edges() -> None:
+    assert clue_dependency_score(_clue_graph()) >= 70
+
+
+def test_npc_claim_clue_linkage_score_rewards_claim_edges() -> None:
+    assert (
+        npc_claim_clue_linkage_score(
+            _clue_graph(),
+            _npc_claim_memory("fog-hotel"),
+        )
+        >= 70
+    )
+
+
+def test_orphan_clue_penalty_rewards_linked_clues() -> None:
+    assert orphan_clue_penalty(_clue_graph()) >= 70
 
 
 def test_evaluator_assigns_thin_continuity_for_weak_data() -> None:
@@ -291,6 +317,8 @@ def _run_payload(variant: str) -> dict[str, Any]:
         "investigation_continuity_ledger": _strong_ledger(variant),
         "npc_claim_memory": _npc_claim_memory(variant),
         "npc_claim_context_included": True,
+        "clue_graph_consistency": _clue_graph(),
+        "clue_graph_context_included": True,
         "raw_provider_body_persisted": False,
     }
 
@@ -367,6 +395,89 @@ def _npc_claim_memory(variant: str) -> dict[str, Any]:
         "npc_claim_count_total": 1,
         "npc_claim_followup_count": 1,
         "npc_claim_possible_contradiction_count": 1,
+    }
+
+
+def _clue_graph() -> dict[str, Any]:
+    return {
+        "clue_graph_version": "1.0",
+        "clue_graph_public_safe": True,
+        "not_authoritative": True,
+        "clue_graph_context_included": True,
+        "clue_node_count": 3,
+        "clue_edge_count": 3,
+        "npc_claim_support_edge_count": 1,
+        "npc_claim_challenge_edge_count": 1,
+        "open_question_clue_link_count": 1,
+        "orphan_clue_count": 0,
+        "clue_nodes": [
+            {
+                "clue_id": "clue-ledger",
+                "clue_label": "guest ledger page",
+                "clue_type": "document",
+                "source_round": 1,
+                "public_safe": True,
+                "not_authoritative": True,
+            },
+            {
+                "clue_id": "clue-room",
+                "clue_label": "room evidence",
+                "clue_type": "physical_evidence",
+                "source_round": 2,
+                "public_safe": True,
+                "not_authoritative": True,
+            },
+            {
+                "clue_id": "clue-question",
+                "clue_label": "Which witness claim should be checked next?",
+                "clue_type": "open_question_link",
+                "source_round": 3,
+                "public_safe": True,
+                "not_authoritative": True,
+            },
+        ],
+        "clue_edges": [
+            {
+                "edge_id": "edge-support",
+                "from_clue_id": "clue-ledger",
+                "to_target_id": "claim-fog-hotel",
+                "to_target_type": "npc_claim",
+                "relation_type": "supports",
+                "source_round": 1,
+                "public_safe": True,
+                "not_authoritative": True,
+            },
+            {
+                "edge_id": "edge-challenge",
+                "from_clue_id": "clue-room",
+                "to_target_id": "claim-fog-hotel",
+                "to_target_type": "npc_claim",
+                "relation_type": "challenges",
+                "source_round": 2,
+                "public_safe": True,
+                "not_authoritative": True,
+            },
+            {
+                "edge_id": "edge-dependency",
+                "from_clue_id": "clue-ledger",
+                "to_target_id": "clue-room",
+                "to_target_type": "clue",
+                "relation_type": "depends_on",
+                "source_round": 2,
+                "public_safe": True,
+                "not_authoritative": True,
+            },
+            {
+                "edge_id": "edge-question",
+                "from_clue_id": "clue-room",
+                "to_target_id": "open-question-1",
+                "to_target_type": "open_question",
+                "relation_type": "raises_question",
+                "source_round": 3,
+                "public_safe": True,
+                "not_authoritative": True,
+            },
+        ],
     }
 
 

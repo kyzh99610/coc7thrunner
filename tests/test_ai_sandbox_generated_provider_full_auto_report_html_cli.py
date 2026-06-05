@@ -182,6 +182,21 @@ def test_html_report_contains_npc_claim_memory_section(tmp_path: Path) -> None:
     assert "NPC 追问" in html
 
 
+def test_html_report_contains_clue_graph_section(tmp_path: Path) -> None:
+    html = _render_report(tmp_path).html
+
+    assert "Clue graph consistency" in html
+    assert "线索图一致性" in html
+    assert "Clue nodes" in html
+    assert "线索节点" in html
+    assert "Clue dependencies" in html
+    assert "线索依赖" in html
+    assert "Supports / challenges NPC claims" in html
+    assert "支持 / 挑战 NPC 说法" in html
+    assert "Unresolved clue links" in html
+    assert "未解线索关联" in html
+
+
 def test_html_report_contains_real_provider_success_section(tmp_path: Path) -> None:
     html = _render_report(
         tmp_path,

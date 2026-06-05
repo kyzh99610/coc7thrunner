@@ -387,6 +387,17 @@ def test_actor_input_includes_round_strategy_and_anti_repeat_context() -> None:
     )
     assert metadata["compact_npc_claim_context"]
     assert len(metadata["compact_npc_claim_context"].split(" | ")) <= 4
+    assert metadata["clue_graph_context_included"] == "true"
+    assert metadata["clue_graph_public_safe"] == "true"
+    assert metadata["compact_clue_graph_context"]
+    assert len(metadata["compact_clue_graph_context"].split(" | ")) <= 5
+    assert metadata["clue_graph_advancement_instruction"] == (
+        "Use clue graph context to advance one unresolved clue or open question."
+    )
+    assert metadata["clue_graph_truth_boundary"] == "Do not invent hidden truth."
+    assert metadata["clue_graph_hypothesis_boundary"] == (
+        "Treat clue relations as public hypotheses, not canonical truth."
+    )
 
 
 def test_loop_payload_includes_investigation_continuity_ledger() -> None:
@@ -415,6 +426,21 @@ def test_loop_payload_includes_npc_claim_memory() -> None:
     assert payload["npc_claim_count_total"] >= 1
     assert payload["npc_claim_followup_count"] >= 1
     assert payload["npc_claim_possible_contradiction_count"] >= 1
+
+
+def test_loop_payload_includes_clue_graph_consistency() -> None:
+    result, _ = _result(max_rounds=2, metadata={"variant": "fog-hotel"})
+    payload = result.to_payload()
+
+    assert payload["clue_graph_consistency"]["clue_graph_public_safe"] is True
+    assert payload["clue_graph_version"] == "1.0"
+    assert payload["clue_nodes"]
+    assert payload["clue_edges"]
+    assert payload["clue_graph_updates_by_round"]
+    assert payload["clue_graph_context_included"] is True
+    assert payload["clue_node_count"] >= 1
+    assert payload["clue_edge_count"] >= 1
+    assert payload["open_question_clue_link_count"] >= 1
 
 
 def test_action_semantics_appear_in_observer_report_and_run_history() -> None:

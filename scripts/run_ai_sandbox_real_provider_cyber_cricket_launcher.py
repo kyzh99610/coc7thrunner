@@ -307,6 +307,8 @@ def _build_status(
         or "not_available",
         "npc_memory_depth_label": _text(gameplay_payload.get("npc_memory_depth_label"))
         or "not_available",
+        "clue_graph_depth_label": _text(gameplay_payload.get("clue_graph_depth_label"))
+        or "not_available",
         "stop_reason_counts": stop_reason_counts,
         "repetition_count_total": _int(
             _mapping(gameplay_payload.get("metrics_summary")).get(
@@ -366,6 +368,46 @@ def _build_status(
         "npc_memory_context_included_count": _int(
             _mapping(gameplay_payload.get("metrics_summary")).get(
                 "npc_memory_context_included_count"
+            )
+        ),
+        "clue_graph_present_count": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "clue_graph_present_count"
+            )
+        ),
+        "clue_graph_context_included_count": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "clue_graph_context_included_count"
+            )
+        ),
+        "clue_node_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "clue_node_count_total"
+            )
+        ),
+        "clue_edge_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "clue_edge_count_total"
+            )
+        ),
+        "npc_claim_support_edge_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "npc_claim_support_edge_count_total"
+            )
+        ),
+        "npc_claim_challenge_edge_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "npc_claim_challenge_edge_count_total"
+            )
+        ),
+        "open_question_clue_link_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "open_question_clue_link_count_total"
+            )
+        ),
+        "orphan_clue_count_total": _int(
+            _mapping(gameplay_payload.get("metrics_summary")).get(
+                "orphan_clue_count_total"
             )
         ),
         "raw_provider_body_persisted": _bool(
@@ -444,6 +486,7 @@ def _render_markdown(status: Mapping[str, Any]) -> str:
             f"- overall_depth_label: `{status.get('overall_depth_label')}`",
             f"- continuity_depth_label: `{status.get('continuity_depth_label')}`",
             f"- npc_memory_depth_label: `{status.get('npc_memory_depth_label')}`",
+            f"- clue_graph_depth_label: `{status.get('clue_graph_depth_label')}`",
             f"- stop_reason_counts: `{stop_reason_text}`",
             f"- repetition_count_total: `{status.get('repetition_count_total')}`",
             f"- ledger_present_count: `{status.get('ledger_present_count')}`",
@@ -457,6 +500,14 @@ def _render_markdown(status: Mapping[str, Any]) -> str:
             f"- npc_claim_followup_count_total: `{status.get('npc_claim_followup_count_total')}`",
             f"- npc_claim_possible_contradiction_count_total: `{status.get('npc_claim_possible_contradiction_count_total')}`",
             f"- npc_memory_context_included_count: `{status.get('npc_memory_context_included_count')}`",
+            f"- clue_graph_present_count: `{status.get('clue_graph_present_count')}`",
+            f"- clue_graph_context_included_count: `{status.get('clue_graph_context_included_count')}`",
+            f"- clue_node_count_total: `{status.get('clue_node_count_total')}`",
+            f"- clue_edge_count_total: `{status.get('clue_edge_count_total')}`",
+            f"- npc_claim_support_edge_count_total: `{status.get('npc_claim_support_edge_count_total')}`",
+            f"- npc_claim_challenge_edge_count_total: `{status.get('npc_claim_challenge_edge_count_total')}`",
+            f"- open_question_clue_link_count_total: `{status.get('open_question_clue_link_count_total')}`",
+            f"- orphan_clue_count_total: `{status.get('orphan_clue_count_total')}`",
             "",
             "## Recommended operator action",
             "",
