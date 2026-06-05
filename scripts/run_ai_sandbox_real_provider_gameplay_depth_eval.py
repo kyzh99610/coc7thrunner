@@ -36,6 +36,7 @@ REPORT_JSON_NAME = "ai-sandbox-real-provider-gameplay-depth-eval.json"
 REPORT_MD_NAME = "ai-sandbox-real-provider-gameplay-depth-eval.md"
 DEFAULT_PROVIDER_PRESET = "ollama-generate"
 DEFAULT_PROVIDER_MODEL = "qwen2.5:1.5b"
+ALLOWED_MAX_ROUNDS = (3, 5)
 
 FORBIDDEN_MARKERS = (
     "raw_context",
@@ -85,7 +86,7 @@ class GameplayDepthConfig:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Run real localhost provider 3-round gameplay-depth evaluation for "
+            "Run real localhost provider 3/5-round gameplay-depth evaluation for "
             "AI Sandbox cyber-cricket variants. It writes dev-only artifacts, "
             "never persists raw provider bodies, and does not touch production "
             "DB, review, canonical state, behavior memory, or table-loop."
@@ -212,8 +213,8 @@ def validate_config(config: GameplayDepthConfig) -> str | None:
         return "unsupported_display_locale"
     if config.players != 2:
         return "players_must_be_2"
-    if config.max_rounds != 3:
-        return "max_rounds_must_be_3"
+    if config.max_rounds not in ALLOWED_MAX_ROUNDS:
+        return "max_rounds_must_be_3_or_5"
     if len(config.variants) != 3:
         return "three_variants_required"
     if not config.localhost_only:
@@ -734,7 +735,7 @@ def _render_markdown(payload: Mapping[str, Any]) -> str:
             "",
             f"- provider_model: `{payload.get('provider_model')}`",
             f"- provider_preset: `{payload.get('provider_preset')}`",
-            "- 3-round real-provider runs",
+            f"- {payload.get('max_rounds')}-round real-provider runs",
             f"- completed_runs: `{payload.get('completed_runs')}`",
             f"- success_rate: `{payload.get('success_rate')}`",
             f"- Investigation depth / 调查深度: `{payload.get('overall_investigation_depth_label')}`",

@@ -60,6 +60,7 @@ ACK_FLAGS = {
 }
 
 DEFAULT_PROVIDER_PRESET = "openai-compatible-chat"
+ALLOWED_MANUAL_MAX_ROUNDS = (1, 2, 3, 5)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -509,7 +510,7 @@ def _preflight_issue(
         return "non_localhost_base_url"
     if players < 2 or players > 4:
         return "players_out_of_range"
-    if max_rounds < 1 or max_rounds > 3:
+    if max_rounds not in ALLOWED_MANUAL_MAX_ROUNDS:
         return "max_rounds_out_of_manual_range"
     if timeout_seconds < 1 or timeout_seconds > 120:
         return "timeout_out_of_range"

@@ -20,6 +20,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from coc_runner.application.ai_sandbox_actual_http_transport import is_localhost_url
 from coc_runner.application.ai_sandbox_display_locale import DEFAULT_DISPLAY_LOCALE
 from scripts.run_ai_sandbox_real_provider_gameplay_depth_eval import (
+    ALLOWED_MAX_ROUNDS,
     DEFAULT_PROVIDER_MODEL,
     DEFAULT_PROVIDER_PRESET,
     REPORT_JSON_NAME as GAMEPLAY_EVAL_JSON_NAME,
@@ -209,8 +210,8 @@ def validate_launcher_config(config: CyberCricketLauncherConfig) -> str | None:
         return "unsupported_display_locale"
     if config.players != 2:
         return "players_must_be_2"
-    if config.max_rounds != 3:
-        return "max_rounds_must_be_3"
+    if config.max_rounds not in ALLOWED_MAX_ROUNDS:
+        return "max_rounds_must_be_3_or_5"
     if len(config.variants) != 3:
         return "three_variants_required"
     if not config.localhost_only:
@@ -475,7 +476,7 @@ def _render_markdown(status: Mapping[str, Any]) -> str:
             f"- provider_preset: `{status.get('provider_preset')}`",
             f"- provider_model: `{status.get('provider_model')}`",
             f"- display_locale: `{status.get('display_locale')}`",
-            "- 3-round real-provider runs",
+            f"- {status.get('max_rounds')}-round real-provider runs",
             f"- players: `{status.get('players')}`",
             f"- max_rounds: `{status.get('max_rounds')}`",
             f"- variants: `{_variant_label(status)}`",

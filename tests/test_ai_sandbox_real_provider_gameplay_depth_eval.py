@@ -13,6 +13,7 @@ from scripts.run_ai_sandbox_real_provider_gameplay_depth_eval import (
     investigation_depth_label,
     qualitative_variant_match,
     run_gameplay_depth_eval,
+    validate_config,
 )
 
 
@@ -195,6 +196,14 @@ def test_report_json_contains_provider_model(tmp_path: Path) -> None:
     assert payload["provider_model"] == DEFAULT_PROVIDER_MODEL
 
 
+def test_five_round_quality_eval_is_allowed(tmp_path: Path) -> None:
+    assert validate_config(_config(tmp_path, max_rounds=5)) is None
+
+
+def test_unsupported_max_rounds_are_rejected(tmp_path: Path) -> None:
+    assert validate_config(_config(tmp_path, max_rounds=1)) == "max_rounds_must_be_3_or_5"
+
+
 def test_report_json_contains_safety_boundaries(tmp_path: Path) -> None:
     payload = _run_eval(tmp_path)
 
@@ -305,14 +314,14 @@ class FakeManualSmokeRunner:
         return _manual_payload(variant, run_json)
 
 
-def _config(tmp_path: Path) -> GameplayDepthConfig:
+def _config(tmp_path: Path, *, max_rounds: int = 3) -> GameplayDepthConfig:
     return GameplayDepthConfig(
         output_dir=tmp_path / "phase49c",
         provider_preset="ollama-generate",
         preferred_provider_model=DEFAULT_PROVIDER_MODEL,
         display_locale="zh-CN",
         players=2,
-        max_rounds=3,
+        max_rounds=max_rounds,
         variants=(
             VariantRunSpec("fog-hotel", "depth-fog-1"),
             VariantRunSpec("locked-museum", "depth-vault-1"),

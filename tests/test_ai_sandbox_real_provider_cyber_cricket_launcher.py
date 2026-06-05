@@ -77,10 +77,14 @@ def test_players_must_stay_minimal_first_run(tmp_path: Path) -> None:
     assert error == "players_must_be_2"
 
 
-def test_max_rounds_must_match_three_round_demo(tmp_path: Path) -> None:
+def test_max_rounds_must_be_explicit_quality_allowlist(tmp_path: Path) -> None:
     error = validate_launcher_config(_config(tmp_path, max_rounds=1))
 
-    assert error == "max_rounds_must_be_3"
+    assert error == "max_rounds_must_be_3_or_5"
+
+
+def test_five_round_quality_eval_is_allowed(tmp_path: Path) -> None:
+    assert validate_launcher_config(_config(tmp_path, max_rounds=5)) is None
 
 
 def test_success_path_passes_expected_gameplay_depth_config(tmp_path: Path) -> None:

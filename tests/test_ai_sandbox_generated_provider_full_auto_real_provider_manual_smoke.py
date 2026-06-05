@@ -246,6 +246,36 @@ def test_manual_smoke_allows_three_round_depth_eval_range(
     assert payload["seed"] == "depth-vault-1"
 
 
+def test_manual_smoke_allows_five_round_coherence_eval_range(
+    tmp_path: Path,
+) -> None:
+    with _fake_preset_provider_server(
+        provider_preset="ollama-generate",
+        mode=NORMAL_MODE,
+    ) as server:
+        payload = run_manual_smoke(
+            base_url=server.url,
+            output_dir=tmp_path / "manual-five-round",
+            players=2,
+            max_rounds=5,
+            timeout_seconds=5,
+            skip_screenshot=True,
+            test_http_server=True,
+            provider_preset="ollama-generate",
+            provider_model="qwen2.5:1.5b",
+            provider_model_source="test",
+            variant="locked-museum",
+            seed="depth-vault-5",
+            display_locale="zh-CN",
+            acknowledgements=ACKS,
+        )
+
+    assert payload["ok"] is True
+    assert payload["skipped"] is False
+    assert payload["variant"] == "locked-museum"
+    assert payload["seed"] == "depth-vault-5"
+
+
 def test_skip_report_written(tmp_path: Path) -> None:
     payload = _run_skip(tmp_path, base_url=None, provider_model="qwen2.5:1.5b")
 
