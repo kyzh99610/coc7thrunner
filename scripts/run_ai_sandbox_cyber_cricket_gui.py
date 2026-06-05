@@ -65,6 +65,12 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from coc_runner.application.ai_sandbox_actual_http_transport import is_localhost_url
 from coc_runner.application.ai_sandbox_display_locale import DEFAULT_DISPLAY_LOCALE
+from coc_runner.application.ai_sandbox_gui_progress_summary import (
+    build_gui_progress_summary,
+    render_progress_text,
+    render_quality_text,
+    render_timeline_text,
+)
 from scripts.run_ai_sandbox_real_provider_cyber_cricket_launcher import (
     STATUS_JSON_NAME,
     STATUS_MD_NAME,
@@ -126,12 +132,20 @@ ARTIFACT_BUTTON_LABELS: Mapping[str, str] = {
     "replay_viewer_html": "Open Replay Viewer / 打开回放",
     "html_report": "Open HTML Report / 打开 HTML 报告",
 }
+PROGRESS_PANEL_LABELS: Mapping[str, str] = {
+    "live_progress": "Live Progress / 实时进度",
+    "observer_timeline": "Observer Timeline / 观战时间线",
+    "quality_summary": "Quality Summary / 调查质量摘要",
+}
 SECTION_LABELS = (
     "Model / 模型",
     "Scenario / 团本",
     "Investigators / 调查员",
     "Run / 运行",
     "Results / 结果",
+    "Live Progress / 实时进度",
+    "Observer Timeline / 观战时间线",
+    "Quality Summary / 调查质量摘要",
     "Artifacts / 产物",
     "Log / 日志",
 )
@@ -305,6 +319,7 @@ def gui_ux_copy() -> JsonObject:
         "run_help": RUN_HELP_TEXT,
         "scenario_labels": dict(SCENARIO_LABELS),
         "artifact_button_labels": dict(ARTIFACT_BUTTON_LABELS),
+        "progress_panel_labels": dict(PROGRESS_PANEL_LABELS),
         "section_labels": list(SECTION_LABELS),
         "start_button_label": "Start Cyber-cricket Run / 开始塞博斗蛐蛐",
     }
@@ -719,6 +734,9 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
     state = CyberCricketGuiState()
     log_queue: queue.Queue[str] = queue.Queue()
     status_var = tk.StringVar(value="Ready / 就绪")
+    progress_var = tk.StringVar(value="")
+    timeline_var = tk.StringVar(value="")
+    quality_var = tk.StringVar(value="")
     provider_preset_var = tk.StringVar(value=initial_config.provider_preset)
     provider_model_var = tk.StringVar(value=initial_config.provider_model)
     base_url_var = tk.StringVar(value=initial_config.base_url)
@@ -862,6 +880,36 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
     status_frame.pack(fill="x")
     ttk.Label(status_frame, textvariable=status_var, wraplength=860).pack(anchor="w")
 
+    progress_frame = ttk.LabelFrame(
+        frame,
+        text=PROGRESS_PANEL_LABELS["live_progress"],
+        padding=10,
+    )
+    progress_frame.pack(fill="x", pady=(10, 0))
+    ttk.Label(progress_frame, textvariable=progress_var, wraplength=860).pack(
+        anchor="w"
+    )
+
+    timeline_frame = ttk.LabelFrame(
+        frame,
+        text=PROGRESS_PANEL_LABELS["observer_timeline"],
+        padding=10,
+    )
+    timeline_frame.pack(fill="x", pady=(10, 0))
+    ttk.Label(timeline_frame, textvariable=timeline_var, wraplength=860).pack(
+        anchor="w"
+    )
+
+    quality_frame = ttk.LabelFrame(
+        frame,
+        text=PROGRESS_PANEL_LABELS["quality_summary"],
+        padding=10,
+    )
+    quality_frame.pack(fill="x", pady=(10, 0))
+    ttk.Label(quality_frame, textvariable=quality_var, wraplength=860).pack(
+        anchor="w"
+    )
+
     artifact_frame = ttk.LabelFrame(frame, text="Artifacts / 产物", padding=10)
     artifact_frame.pack(fill="x", pady=(10, 0))
     for index, (key, var) in enumerate(artifact_vars.items()):
@@ -899,6 +947,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         selected = filedialog.askdirectory(initialdir=str(PROJECT_ROOT))
         if selected:
             output_dir_var.set(selected)
+            _refresh_progress_summary()
 
     def _set_running(value: bool) -> None:
         state.running = value
@@ -927,6 +976,27 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         _render_log(f"Variant / 团本: {variant_label_for_choice(config.variant_choice)}")
         _render_log(f"players={config.players} max_rounds={config.max_rounds}")
 
+    def _refresh_progress_summary() -> None:
+        elapsed = (
+            int(time.monotonic() - run_started_at["value"])
+            if state.running and run_started_at["value"]
+            else 0
+        )
+        summary = build_gui_progress_summary(
+            Path(output_dir_var.get()),
+            running=state.running,
+            elapsed_seconds=elapsed,
+            provider_preset=provider_preset_var.get(),
+            provider_model=provider_model_var.get(),
+            players=int(players_var.get()),
+            max_rounds=int(rounds_var.get()),
+            variant_choice=variant_label_var.get(),
+            project_root=PROJECT_ROOT,
+        )
+        progress_var.set(render_progress_text(summary))
+        timeline_var.set(render_timeline_text(summary))
+        quality_var.set(render_quality_text(summary))
+
     def _start_run() -> None:
         config = _current_config()
         invalid = validate_gui_config(config)
@@ -943,6 +1013,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         for var in artifact_vars.values():
             var.set("")
         _set_artifact_button_states()
+        _refresh_progress_summary()
         _log_safe_launch_summary(config)
 
         def _worker() -> None:
@@ -961,6 +1032,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         _render_log("Success / 成功" if status.launcher_completed else "Failure / 失败")
         _render_log(human_status_summary(status))
         _set_running(False)
+        _refresh_progress_summary()
 
     def _poll_log_queue() -> None:
         while True:
@@ -980,6 +1052,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
                 f"elapsed={elapsed}s | model={provider_model_var.get()} | "
                 f"output={output_dir_var.get()}"
             )
+            _refresh_progress_summary()
         root.after(250, _poll_log_queue)
 
     def _open_artifact(key: str) -> None:
@@ -990,6 +1063,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             _render_log(f"Artifact open failed / 打开产物失败: {key} {message}")
 
     _set_artifact_button_states()
+    _refresh_progress_summary()
     _poll_log_queue()
     root.mainloop()
 

@@ -5,6 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from coc_runner.application.ai_sandbox_gui_progress_summary import (
+    build_gui_progress_summary,
+    render_progress_text,
+)
 from scripts.run_ai_sandbox_cyber_cricket_gui import (
     DEFAULT_PROVIDER_MODEL,
     DEFAULT_PROVIDER_PRESET,
@@ -87,6 +91,14 @@ def test_gui_start_and_artifact_button_labels_are_human_readable() -> None:
     assert "打开 HTML 报告" in artifact_labels["html_report"]
 
 
+def test_gui_progress_panel_labels_are_human_readable() -> None:
+    labels = gui_ux_copy()["progress_panel_labels"]
+
+    assert labels["live_progress"] == "Live Progress / 实时进度"
+    assert labels["observer_timeline"] == "Observer Timeline / 观战时间线"
+    assert labels["quality_summary"] == "Quality Summary / 调查质量摘要"
+
+
 def test_gui_sections_group_human_workflow() -> None:
     sections = gui_ux_copy()["section_labels"]
 
@@ -96,6 +108,9 @@ def test_gui_sections_group_human_workflow() -> None:
         "Investigators / 调查员",
         "Run / 运行",
         "Results / 结果",
+        "Live Progress / 实时进度",
+        "Observer Timeline / 观战时间线",
+        "Quality Summary / 调查质量摘要",
         "Artifacts / 产物",
         "Log / 日志",
     ]
@@ -313,6 +328,25 @@ def test_status_parser_returns_readable_model_unavailable_message() -> None:
     assert "Local Ollama/model not reachable" in summary
 
 
+def test_gui_progress_text_uses_safe_parser_summary(tmp_path: Path) -> None:
+    summary = build_gui_progress_summary(
+        tmp_path / "run",
+        running=True,
+        elapsed_seconds=7,
+        provider_preset="ollama-generate",
+        provider_model="qwen2.5:1.5b",
+        players=2,
+        max_rounds=3,
+        variant_choice="all-three",
+        project_root=tmp_path,
+    )
+    progress_text = render_progress_text(summary)
+
+    assert "State / 状态: running" in progress_text
+    assert "Elapsed / 已用时: 7s" in progress_text
+    assert "qwen2.5:1.5b" in progress_text
+
+
 def test_safe_local_artifact_path_rejects_remote_url(tmp_path: Path) -> None:
     assert (
         is_safe_local_artifact_path(
@@ -385,6 +419,10 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / GUI_SMOKE_JSON_NAME).exists()
     assert (tmp_path / GUI_SMOKE_MD_NAME).exists()
     assert payload["ux_copy"]["window_title"] == "CoC Cyber-cricket Dev Launcher"
+    assert (
+        payload["ux_copy"]["progress_panel_labels"]["live_progress"]
+        == "Live Progress / 实时进度"
+    )
 
 
 def test_exe_real_run_smoke_writes_status_with_artifact_checks(
