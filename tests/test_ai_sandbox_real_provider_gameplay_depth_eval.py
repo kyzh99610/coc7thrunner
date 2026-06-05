@@ -200,6 +200,23 @@ def test_five_round_quality_eval_is_allowed(tmp_path: Path) -> None:
     assert validate_config(_config(tmp_path, max_rounds=5)) is None
 
 
+def test_players_support_dev_gui_range(tmp_path: Path) -> None:
+    assert validate_config(_config(tmp_path, players=3)) is None
+
+
+def test_players_above_dev_gui_range_are_rejected(tmp_path: Path) -> None:
+    assert validate_config(_config(tmp_path, players=5)) == "players_must_be_2_to_4"
+
+
+def test_single_variant_eval_is_allowed_for_gui_smoke(tmp_path: Path) -> None:
+    config = _config(
+        tmp_path,
+        variants=(VariantRunSpec("fog-hotel", "gui-fog-1"),),
+    )
+
+    assert validate_config(config) is None
+
+
 def test_unsupported_max_rounds_are_rejected(tmp_path: Path) -> None:
     assert validate_config(_config(tmp_path, max_rounds=1)) == "max_rounds_must_be_3_or_5"
 
@@ -314,19 +331,25 @@ class FakeManualSmokeRunner:
         return _manual_payload(variant, run_json)
 
 
-def _config(tmp_path: Path, *, max_rounds: int = 3) -> GameplayDepthConfig:
+def _config(tmp_path: Path, **overrides: Any) -> GameplayDepthConfig:
+    values = {
+        "max_rounds": 3,
+        "players": 2,
+        "variants": (
+            VariantRunSpec("fog-hotel", "depth-fog-1"),
+            VariantRunSpec("locked-museum", "depth-vault-1"),
+            VariantRunSpec("midnight-train", "depth-rail-1"),
+        ),
+    }
+    values.update(overrides)
     return GameplayDepthConfig(
         output_dir=tmp_path / "phase49c",
         provider_preset="ollama-generate",
         preferred_provider_model=DEFAULT_PROVIDER_MODEL,
         display_locale="zh-CN",
-        players=2,
-        max_rounds=max_rounds,
-        variants=(
-            VariantRunSpec("fog-hotel", "depth-fog-1"),
-            VariantRunSpec("locked-museum", "depth-vault-1"),
-            VariantRunSpec("midnight-train", "depth-rail-1"),
-        ),
+        players=int(values["players"]),
+        max_rounds=int(values["max_rounds"]),
+        variants=values["variants"],
         base_url="http://127.0.0.1:11434/api/generate",
         localhost_only=True,
         operator_authorizes_local_resource_use=True,

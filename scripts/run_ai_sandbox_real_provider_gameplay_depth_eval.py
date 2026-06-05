@@ -211,12 +211,12 @@ def validate_config(config: GameplayDepthConfig) -> str | None:
         return "unsupported_provider_preset"
     if config.display_locale != DEFAULT_DISPLAY_LOCALE:
         return "unsupported_display_locale"
-    if config.players != 2:
-        return "players_must_be_2"
+    if config.players < 2 or config.players > 4:
+        return "players_must_be_2_to_4"
     if config.max_rounds not in ALLOWED_MAX_ROUNDS:
         return "max_rounds_must_be_3_or_5"
-    if len(config.variants) != 3:
-        return "three_variants_required"
+    if len(config.variants) not in {1, 3}:
+        return "one_or_three_variants_required"
     if not config.localhost_only:
         return "missing_ack:localhost_only"
     if not is_localhost_url(config.base_url):

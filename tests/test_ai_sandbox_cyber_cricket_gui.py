@@ -1,0 +1,374 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from scripts.run_ai_sandbox_cyber_cricket_gui import (
+    DEFAULT_PROVIDER_MODEL,
+    DEFAULT_PROVIDER_PRESET,
+    GUI_SMOKE_JSON_NAME,
+    GUI_SMOKE_MD_NAME,
+    STATUS_JSON_NAME,
+    CyberCricketGuiConfig,
+    CyberCricketGuiState,
+    CyberCricketGuiStatus,
+    build_launcher_command,
+    gui_ux_copy,
+    human_status_summary,
+    is_safe_local_artifact_path,
+    open_local_artifact,
+    open_local_artifact_with_message,
+    parse_launcher_status,
+    public_safe_archetype_hints,
+    run_headless_smoke,
+    validate_gui_config,
+    variant_args_for_choice,
+)
+
+
+def test_gui_config_defaults_to_ollama_qwen_zh_cn() -> None:
+    config = CyberCricketGuiConfig()
+
+    assert config.provider_preset == DEFAULT_PROVIDER_PRESET
+    assert config.provider_model == DEFAULT_PROVIDER_MODEL
+    assert config.display_locale == "zh-CN"
+    assert config.players == 2
+    assert config.max_rounds == 5
+    assert config.variant_choice == "all-three"
+
+
+def test_gui_has_human_readable_title_and_chinese_description() -> None:
+    copy = gui_ux_copy()
+
+    assert copy["window_title"] == "CoC Cyber-cricket Dev Launcher"
+    assert "克苏鲁跑团塞博斗蛐蛐启动器" in str(copy["hero_title"])
+    assert "选择 demo 团本" in str(copy["hero_description"])
+    assert "Dev-only" in str(copy["safety_banner"])
+
+
+def test_gui_safety_banner_is_visible_and_readable() -> None:
+    banner = str(gui_ux_copy()["safety_banner"])
+
+    assert "localhost provider only" in banner
+    assert "raw_provider_body_persisted=false" in banner
+    assert "No production DB" in banner
+    assert "No canonical mutation" in banner
+    assert "No review enqueue" in banner
+    assert "No table-loop" in banner
+    assert "No behavior memory update" in banner
+
+
+def test_gui_scenario_labels_are_human_readable() -> None:
+    labels = gui_ux_copy()["scenario_labels"]
+
+    assert labels["all-three"] == "All three demo scenarios / 三个 demo 团本全跑"
+    assert labels["fog-hotel"] == "Fog Hotel / 雾中旅馆"
+    assert labels["locked-museum"] == "Locked Museum / 锁闭博物馆"
+    assert labels["midnight-train"] == "Midnight Train / 午夜列车"
+    assert "not bundled copyrighted scenarios" in str(gui_ux_copy()["scenario_help"])
+
+
+def test_gui_start_and_artifact_button_labels_are_human_readable() -> None:
+    copy = gui_ux_copy()
+    artifact_labels = copy["artifact_button_labels"]
+
+    assert "开始塞博斗蛐蛐" in str(copy["start_button_label"])
+    assert "打开输出目录" in artifact_labels["output_folder"]
+    assert "打开状态说明" in artifact_labels["launcher_status_md"]
+    assert "打开跑团战报" in artifact_labels["gameplay_depth_eval_md"]
+    assert "打开回放" in artifact_labels["replay_viewer_html"]
+    assert "打开 HTML 报告" in artifact_labels["html_report"]
+
+
+def test_gui_sections_group_human_workflow() -> None:
+    sections = gui_ux_copy()["section_labels"]
+
+    assert sections == [
+        "Model / 模型",
+        "Scenario / 团本",
+        "Investigators / 调查员",
+        "Run / 运行",
+        "Results / 结果",
+        "Artifacts / 产物",
+        "Log / 日志",
+    ]
+
+
+def test_gui_config_rejects_remote_provider_url(tmp_path: Path) -> None:
+    config = _config(tmp_path, base_url="https://example.com/api/generate")
+
+    assert validate_gui_config(config) == "non_localhost_provider_forbidden"
+
+
+def test_gui_config_rejects_output_traversal(tmp_path: Path) -> None:
+    config = _config(tmp_path, output_dir=Path("build-artifacts") / ".." / "escape")
+
+    assert validate_gui_config(config) == "output_traversal_rejected"
+
+
+def test_gui_config_rejects_production_db_output_path(tmp_path: Path) -> None:
+    config = _config(tmp_path, output_dir=Path("data") / "coc_runner.db")
+
+    assert validate_gui_config(config) == "output_path_must_not_target_production_db"
+
+
+def test_gui_command_builder_includes_provider_model_and_run_shape(
+    tmp_path: Path,
+) -> None:
+    command = build_launcher_command(
+        _config(
+            tmp_path,
+            players=3,
+            max_rounds=5,
+            variant_choice="locked-museum",
+        ),
+        python_executable="python",
+    )
+    command_text = " ".join(command)
+
+    assert command[0] == "python"
+    assert "scripts/run_ai_sandbox_real_provider_cyber_cricket_launcher.py" in command
+    assert "--provider-preset ollama-generate" in command_text
+    assert "--preferred-provider-model qwen2.5:1.5b" in command_text
+    assert "--display-locale zh-CN" in command_text
+    assert "--players 3" in command_text
+    assert "--max-rounds 5" in command_text
+    assert "--variant locked-museum:gui-vault-1" in command_text
+
+
+def test_gui_command_builder_includes_required_safety_ack_flags(
+    tmp_path: Path,
+) -> None:
+    command = build_launcher_command(_config(tmp_path), python_executable="python")
+
+    for flag in (
+        "--localhost-only",
+        "--operator-authorizes-local-resource-use",
+        "--raw-body-never-persisted-ack",
+        "--no-downloads",
+        "--no-installs-without-allowlist",
+        "--no-db-write",
+        "--no-review-enqueue",
+        "--no-canonical-mutation",
+        "--no-table-loop",
+    ):
+        assert flag in command
+
+
+def test_gui_command_builder_does_not_enable_raw_body_persistence(
+    tmp_path: Path,
+) -> None:
+    command_text = " ".join(build_launcher_command(_config(tmp_path)))
+
+    assert "raw_provider_body" not in command_text
+    assert "--raw-body-never-persisted-ack" in command_text
+
+
+def test_variant_choice_all_three_uses_launcher_defaults() -> None:
+    assert variant_args_for_choice("all-three") == ()
+
+
+def test_variant_choice_single_uses_deterministic_gui_seed() -> None:
+    assert variant_args_for_choice("midnight-train") == (
+        "midnight-train:gui-rail-1",
+    )
+
+
+def test_public_safe_archetype_hints_are_sanitized_and_padded(
+    tmp_path: Path,
+) -> None:
+    hints = public_safe_archetype_hints(
+        _config(
+            tmp_path,
+            players=4,
+            player_archetype_hints=("reporter\nsecret", "doctor", ""),
+        )
+    )
+
+    assert hints == ("reportersecret", "doctor", "custom", "custom")
+
+
+def test_parse_launcher_status_reads_core_gui_fields(tmp_path: Path) -> None:
+    status_path = tmp_path / STATUS_JSON_NAME
+    variant_dir = tmp_path / "fog-hotel"
+    payload = {
+        "launcher_completed": True,
+        "gameplay_eval_completed": True,
+        "completed_runs": 3,
+        "success_rate": 1.0,
+        "stop_reason_counts": {"max_rounds_reached": 3},
+        "overall_depth_label": "good-demo-investigation",
+        "continuity_depth_label": "continuity-supported",
+        "npc_memory_depth_label": "npc-memory-good-demo",
+        "clue_graph_depth_label": "clue-graph-good-demo",
+        "artifact_paths": {
+            "launcher_status_md": str(tmp_path / "status.md"),
+            "gameplay_eval_md": str(tmp_path / "depth.md"),
+            "variant_outputs": [str(variant_dir)],
+        },
+    }
+    status_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    status = parse_launcher_status(tmp_path)
+
+    assert status.status == "finished"
+    assert status.launcher_completed is True
+    assert status.gameplay_eval_completed is True
+    assert status.completed_runs == 3
+    assert status.success_rate == pytest.approx(1.0)
+    assert status.stop_reason_counts == {"max_rounds_reached": 3}
+    assert status.overall_depth_label == "good-demo-investigation"
+    assert status.continuity_depth_label == "continuity-supported"
+    assert status.artifact_paths["replay_viewer_html"].endswith(
+        "generated-provider-full-auto-real-provider-manual-smoke-replay-viewer.html"
+    )
+    assert status.artifact_paths["html_report"].endswith(
+        "generated-provider-full-auto-real-provider-manual-smoke-report.html"
+    )
+
+
+def test_parse_launcher_status_handles_missing_status(tmp_path: Path) -> None:
+    status = parse_launcher_status(tmp_path)
+
+    assert status.status == "missing_status"
+    assert status.launcher_completed is False
+    assert status.failure_reason == "launcher status JSON missing"
+
+
+def test_status_parser_returns_readable_success_summary(tmp_path: Path) -> None:
+    status_path = tmp_path / STATUS_JSON_NAME
+    status_path.write_text(
+        json.dumps(
+            {
+                "launcher_completed": True,
+                "gameplay_eval_completed": True,
+                "completed_runs": 3,
+                "success_rate": 1.0,
+                "stop_reason_counts": {"max_rounds_reached": 3},
+                "overall_depth_label": "good-demo-investigation",
+                "continuity_depth_label": "continuity-supported",
+                "npc_memory_depth_label": "npc-memory-good-demo",
+                "clue_graph_depth_label": "clue-graph-good-demo",
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary = human_status_summary(parse_launcher_status(tmp_path))
+
+    assert "Run completed successfully / 跑团完成" in summary
+    assert "Investigation quality: good-demo-investigation" in summary
+    assert "Continuity: continuity-supported" in summary
+    assert "NPC memory: npc-memory-good-demo" in summary
+    assert "Clue graph: clue-graph-good-demo" in summary
+    assert "stop_reason_counts=max_rounds_reached=3" in summary
+
+
+def test_status_parser_returns_readable_model_unavailable_message() -> None:
+    summary = human_status_summary(
+        CyberCricketGuiStatus(status="failed", failure_reason="provider_error")
+    )
+
+    assert "Local Ollama/model not reachable" in summary
+
+
+def test_safe_local_artifact_path_rejects_remote_url(tmp_path: Path) -> None:
+    assert (
+        is_safe_local_artifact_path(
+            "https://example.com/report.html",
+            project_root=tmp_path,
+        )
+        is False
+    )
+
+
+def test_open_local_artifact_accepts_existing_path_under_root(tmp_path: Path) -> None:
+    artifact = tmp_path / "report.html"
+    artifact.write_text("safe", encoding="utf-8")
+    opened: list[str] = []
+
+    result = open_local_artifact(
+        str(artifact),
+        opener=lambda path: opened.append(path) is None or True,
+        project_root=tmp_path,
+    )
+
+    assert result is True
+    assert opened == [str(artifact.resolve())]
+
+
+def test_open_local_artifact_rejects_missing_path(tmp_path: Path) -> None:
+    result = open_local_artifact(
+        str(tmp_path / "missing.html"),
+        opener=lambda _: True,
+        project_root=tmp_path,
+    )
+
+    assert result is False
+
+
+def test_missing_artifact_path_returns_friendly_error(tmp_path: Path) -> None:
+    opened, message = open_local_artifact_with_message(
+        str(tmp_path / "missing.html"),
+        opener=lambda _: True,
+        project_root=tmp_path,
+    )
+
+    assert opened is False
+    assert "Artifact file does not exist yet" in message
+    assert "产物文件尚未生成" in message
+
+
+def test_gui_state_disables_start_while_running() -> None:
+    state = CyberCricketGuiState()
+
+    assert state.start_button_enabled is True
+    state.mark_running()
+    assert state.start_button_enabled is False
+
+
+def test_headless_smoke_writes_gui_artifacts_without_provider_call(
+    tmp_path: Path,
+) -> None:
+    payload = run_headless_smoke(_config(tmp_path))
+
+    assert payload["ok"] is True
+    assert payload["launcher_command_built"] is True
+    assert payload["selected_gui_implementation"] == "tkinter"
+    assert payload["raw_provider_body_persisted"] is False
+    assert payload["db_written"] is False
+    assert payload["review_enqueued"] is False
+    assert payload["canonical_state_mutated"] is False
+    assert payload["table_loop_used"] is False
+    assert payload["behavior_memory_updated"] is False
+    assert (tmp_path / GUI_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / GUI_SMOKE_MD_NAME).exists()
+    assert payload["ux_copy"]["window_title"] == "CoC Cyber-cricket Dev Launcher"
+
+
+def test_source_has_no_production_service_imports() -> None:
+    source = Path("scripts/run_ai_sandbox_cyber_cricket_gui.py").read_text(
+        encoding="utf-8"
+    )
+    import_lines = "\n".join(
+        line.strip()
+        for line in source.splitlines()
+        if line.strip().startswith(("import ", "from "))
+    )
+
+    assert "SessionLocal" not in import_lines
+    assert "database" not in import_lines
+    assert "review" not in import_lines
+    assert "approve" not in import_lines
+    assert "table_loop" not in import_lines
+    assert "canonical" not in import_lines
+
+
+def _config(tmp_path: Path, **overrides: object) -> CyberCricketGuiConfig:
+    values: dict[str, object] = {
+        "output_dir": tmp_path,
+        "base_url": "http://127.0.0.1:11434/api/generate",
+    }
+    values.update(overrides)
+    return CyberCricketGuiConfig(**values)

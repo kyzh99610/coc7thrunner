@@ -71,10 +71,14 @@ def test_non_localhost_base_url_is_rejected(tmp_path: Path) -> None:
     assert error == "non_localhost_provider_forbidden"
 
 
-def test_players_must_stay_minimal_first_run(tmp_path: Path) -> None:
-    error = validate_launcher_config(_config(tmp_path, players=3))
+def test_players_support_dev_gui_range(tmp_path: Path) -> None:
+    assert validate_launcher_config(_config(tmp_path, players=3)) is None
 
-    assert error == "players_must_be_2"
+
+def test_players_above_dev_gui_range_are_rejected(tmp_path: Path) -> None:
+    error = validate_launcher_config(_config(tmp_path, players=5))
+
+    assert error == "players_must_be_2_to_4"
 
 
 def test_max_rounds_must_be_explicit_quality_allowlist(tmp_path: Path) -> None:
@@ -107,6 +111,19 @@ def test_success_path_passes_three_variant_specs(tmp_path: Path) -> None:
     run_launcher(_config(tmp_path), gameplay_depth_runner=recorder)
 
     assert recorder.calls[0].variants == DEFAULT_VARIANTS
+
+
+def test_success_path_allows_single_variant_spec(tmp_path: Path) -> None:
+    recorder = FakeGameplayDepthRunner(completed_runs=1)
+    variants = (DEFAULT_VARIANTS[0],)
+    status = run_launcher(
+        _config(tmp_path, variants=variants),
+        gameplay_depth_runner=recorder,
+    )
+
+    assert status["launcher_completed"] is True
+    assert status["completed_runs"] == 1
+    assert recorder.calls[0].variants == variants
 
 
 def test_launcher_writes_status_json(tmp_path: Path) -> None:

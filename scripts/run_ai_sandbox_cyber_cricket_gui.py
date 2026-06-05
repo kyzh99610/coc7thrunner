@@ -1,0 +1,1026 @@
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, TextIO
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+SRC_ROOT = PROJECT_ROOT / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from coc_runner.application.ai_sandbox_actual_http_transport import is_localhost_url
+from coc_runner.application.ai_sandbox_display_locale import DEFAULT_DISPLAY_LOCALE
+from scripts.run_ai_sandbox_real_provider_cyber_cricket_launcher import (
+    STATUS_JSON_NAME,
+    STATUS_MD_NAME,
+)
+from scripts.run_ai_sandbox_real_provider_gameplay_depth_eval import (
+    REPORT_MD_NAME as GAMEPLAY_EVAL_MD_NAME,
+)
+from scripts.run_self_orchestrated_local_provider_smoke import OLLAMA_GENERATE_URL
+
+
+JsonObject = dict[str, Any]
+
+DEFAULT_PROVIDER_PRESET = "ollama-generate"
+DEFAULT_PROVIDER_MODEL = "qwen2.5:1.5b"
+DEFAULT_OUTPUT_DIR = Path("build-artifacts/local-model-baseline/phase60a/gui-run-001")
+SUPPORTED_ROUNDS = (3, 5)
+SUPPORTED_PLAYERS = (2, 3, 4)
+SUPPORTED_VARIANT_CHOICES = ("all-three", "fog-hotel", "locked-museum", "midnight-train")
+GUI_SMOKE_JSON_NAME = "gui-smoke-status.json"
+GUI_SMOKE_MD_NAME = "gui-smoke-status.md"
+WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
+HERO_TITLE = "CoC Cyber-cricket Dev Launcher / 克苏鲁跑团塞博斗蛐蛐启动器"
+HERO_DESCRIPTION = (
+    "Select a demo scenario, generate AI investigators, run local AI "
+    "Keeper/players, then watch the report/replay. / 选择 demo 团本，生成 AI "
+    "调查员，让本地 AI KP/PL 跑团，然后查看战报和回放。"
+)
+SAFETY_BANNER_TEXT = (
+    "Dev-only / 本地演示 · localhost provider only · "
+    "raw_provider_body_persisted=false · No production DB · "
+    "No canonical mutation · No review enqueue · No table-loop · "
+    "No behavior memory update"
+)
+SCENARIO_HELP_TEXT = (
+    "These are generated demo variants, not bundled copyrighted scenarios. / "
+    "这些是自动生成的 demo 变体，不是内置的版权团本。"
+)
+MODEL_HELP_TEXT = (
+    "Use this unless you are testing another local Ollama model. Bigger models "
+    "may fail JSON contracts unless profiled. / 默认即可；除非你在测试其他本地 "
+    "Ollama 模型。未 profile 的大模型可能破坏 JSON contract。"
+)
+RUN_HELP_TEXT = (
+    "Tip: start with players=2 and max_rounds=3 for a quick smoke, then use "
+    "5 rounds for a fuller demo. / 建议先用 2 人 3 回合快速试跑，再用 5 回合看完整效果。"
+)
+SCENARIO_LABELS: Mapping[str, str] = {
+    "all-three": "All three demo scenarios / 三个 demo 团本全跑",
+    "fog-hotel": "Fog Hotel / 雾中旅馆",
+    "locked-museum": "Locked Museum / 锁闭博物馆",
+    "midnight-train": "Midnight Train / 午夜列车",
+}
+ARTIFACT_BUTTON_LABELS: Mapping[str, str] = {
+    "output_folder": "Open Output Folder / 打开输出目录",
+    "launcher_status_md": "Open Status Markdown / 打开状态说明",
+    "gameplay_depth_eval_md": "Open Gameplay Report / 打开跑团战报",
+    "replay_viewer_html": "Open Replay Viewer / 打开回放",
+    "html_report": "Open HTML Report / 打开 HTML 报告",
+}
+SECTION_LABELS = (
+    "Model / 模型",
+    "Scenario / 团本",
+    "Investigators / 调查员",
+    "Run / 运行",
+    "Results / 结果",
+    "Artifacts / 产物",
+    "Log / 日志",
+)
+
+
+@dataclass(frozen=True)
+class CyberCricketGuiConfig:
+    output_dir: Path = DEFAULT_OUTPUT_DIR
+    provider_preset: str = DEFAULT_PROVIDER_PRESET
+    provider_model: str = DEFAULT_PROVIDER_MODEL
+    base_url: str = OLLAMA_GENERATE_URL
+    display_locale: str = DEFAULT_DISPLAY_LOCALE
+    players: int = 2
+    max_rounds: int = 5
+    variant_choice: str = "all-three"
+    player_archetype_hints: tuple[str, ...] = ("journalist", "doctor")
+    timeout_seconds: int = 20
+    localhost_only: bool = True
+    raw_body_never_persisted_ack: bool = True
+    no_downloads: bool = True
+    no_installs_without_allowlist: bool = True
+    no_db_write: bool = True
+    no_review_enqueue: bool = True
+    no_canonical_mutation: bool = True
+    no_table_loop: bool = True
+    no_behavior_memory: bool = True
+
+
+@dataclass(frozen=True)
+class CyberCricketGuiStatus:
+    status: str = "not_started"
+    launcher_completed: bool = False
+    gameplay_eval_completed: bool = False
+    success_rate: float = 0.0
+    completed_runs: int = 0
+    stop_reason_counts: Mapping[str, Any] = field(default_factory=dict)
+    overall_depth_label: str = ""
+    continuity_depth_label: str = ""
+    npc_memory_depth_label: str = ""
+    clue_graph_depth_label: str = ""
+    output_dir: Path = DEFAULT_OUTPUT_DIR
+    artifact_paths: Mapping[str, str] = field(default_factory=dict)
+    failure_reason: str = ""
+
+
+@dataclass
+class CyberCricketGuiState:
+    running: bool = False
+    status_text: str = "ready"
+    last_error: str = ""
+
+    @property
+    def start_button_enabled(self) -> bool:
+        return not self.running
+
+    def mark_running(self) -> None:
+        self.running = True
+        self.status_text = "running"
+        self.last_error = ""
+
+    def mark_finished(self, status: CyberCricketGuiStatus) -> None:
+        self.running = False
+        self.status_text = "finished" if status.launcher_completed else "failed"
+        self.last_error = status.failure_reason
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Launch a dev-only Tkinter GUI for AI Sandbox cyber-cricket runs. "
+            "The GUI wraps the existing localhost real-provider launcher and "
+            "does not touch production DB, review, canonical state, table-loop, "
+            "or behavior memory."
+        ),
+        allow_abbrev=False,
+    )
+    parser.add_argument("--headless-smoke", action="store_true")
+    parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR))
+    parser.add_argument("--provider-preset", default=DEFAULT_PROVIDER_PRESET)
+    parser.add_argument("--provider-model", default=DEFAULT_PROVIDER_MODEL)
+    parser.add_argument("--base-url", default=OLLAMA_GENERATE_URL)
+    parser.add_argument("--display-locale", default=DEFAULT_DISPLAY_LOCALE)
+    parser.add_argument("--players", type=int, default=2)
+    parser.add_argument("--max-rounds", type=int, default=5)
+    parser.add_argument("--variant-choice", default="all-three")
+    parser.add_argument("--player-archetype", action="append")
+    parser.add_argument("--timeout-seconds", type=int, default=20)
+    return parser
+
+
+def run(argv: Sequence[str] | None = None, *, stdout: TextIO | None = None) -> int:
+    args = build_parser().parse_args(list(argv) if argv is not None else None)
+    config = CyberCricketGuiConfig(
+        output_dir=Path(args.output_dir),
+        provider_preset=str(args.provider_preset),
+        provider_model=str(args.provider_model),
+        base_url=str(args.base_url),
+        display_locale=str(args.display_locale),
+        players=int(args.players),
+        max_rounds=int(args.max_rounds),
+        variant_choice=str(args.variant_choice),
+        player_archetype_hints=tuple(args.player_archetype or ("journalist", "doctor")),
+        timeout_seconds=int(args.timeout_seconds),
+    )
+    if args.headless_smoke:
+        payload = run_headless_smoke(config)
+        stream = stdout or sys.stdout
+        _write_json_line(stream, payload)
+        return 0 if payload.get("ok") else 2
+    run_tkinter_gui(config)
+    return 0
+
+
+def main() -> int:
+    return run()
+
+
+def validate_gui_config(config: CyberCricketGuiConfig) -> str:
+    if _path_mentions_production_db(config.output_dir):
+        return "output_path_must_not_target_production_db"
+    if ".." in config.output_dir.parts:
+        return "output_traversal_rejected"
+    if config.provider_preset != DEFAULT_PROVIDER_PRESET:
+        return "unsupported_provider_preset"
+    if not config.provider_model.strip():
+        return "missing_provider_model"
+    if config.display_locale != DEFAULT_DISPLAY_LOCALE:
+        return "unsupported_display_locale"
+    if config.players not in SUPPORTED_PLAYERS:
+        return "players_must_be_2_to_4"
+    if config.max_rounds not in SUPPORTED_ROUNDS:
+        return "max_rounds_must_be_3_or_5"
+    if config.variant_choice not in SUPPORTED_VARIANT_CHOICES:
+        return "unsupported_variant_choice"
+    if not config.localhost_only:
+        return "missing_ack:localhost_only"
+    if not is_localhost_url(config.base_url):
+        return "non_localhost_provider_forbidden"
+    required = {
+        "raw_body_never_persisted_ack": config.raw_body_never_persisted_ack,
+        "no_downloads": config.no_downloads,
+        "no_installs_without_allowlist": config.no_installs_without_allowlist,
+        "no_db_write": config.no_db_write,
+        "no_review_enqueue": config.no_review_enqueue,
+        "no_canonical_mutation": config.no_canonical_mutation,
+        "no_table_loop": config.no_table_loop,
+        "no_behavior_memory": config.no_behavior_memory,
+    }
+    for key, value in required.items():
+        if not value:
+            return f"missing_ack:{key}"
+    return ""
+
+
+def gui_ux_copy() -> JsonObject:
+    return {
+        "window_title": WINDOW_TITLE,
+        "hero_title": HERO_TITLE,
+        "hero_description": HERO_DESCRIPTION,
+        "safety_banner": SAFETY_BANNER_TEXT,
+        "scenario_help": SCENARIO_HELP_TEXT,
+        "model_help": MODEL_HELP_TEXT,
+        "run_help": RUN_HELP_TEXT,
+        "scenario_labels": dict(SCENARIO_LABELS),
+        "artifact_button_labels": dict(ARTIFACT_BUTTON_LABELS),
+        "section_labels": list(SECTION_LABELS),
+        "start_button_label": "Start Cyber-cricket Run / 开始塞博斗蛐蛐",
+    }
+
+
+def variant_label_for_choice(choice: str) -> str:
+    if choice not in SCENARIO_LABELS:
+        raise ValueError("unsupported_variant_choice")
+    return str(SCENARIO_LABELS[choice])
+
+
+def variant_choice_from_label(label: str) -> str:
+    normalized = str(label or "").strip()
+    for choice, display_label in SCENARIO_LABELS.items():
+        if normalized == display_label:
+            return str(choice)
+    if normalized in SUPPORTED_VARIANT_CHOICES:
+        return normalized
+    raise ValueError("unsupported_variant_choice")
+
+
+def human_status_summary(status: CyberCricketGuiStatus) -> str:
+    if status.launcher_completed:
+        lead = "Run completed successfully / 跑团完成"
+    elif status.status == "missing_status":
+        lead = "Run status unavailable / 尚未找到运行状态"
+    else:
+        lead = "Run failed or incomplete / 跑团失败或未完成"
+    stop_reason_text = ", ".join(
+        f"{key}={value}" for key, value in sorted(status.stop_reason_counts.items())
+    ) or "not_available"
+    return " | ".join(
+        (
+            lead,
+            f"launcher_completed={status.launcher_completed}",
+            f"gameplay_eval_completed={status.gameplay_eval_completed}",
+            f"success_rate={status.success_rate}",
+            f"completed_runs={status.completed_runs}",
+            f"stop_reason_counts={stop_reason_text}",
+            f"Investigation quality: {status.overall_depth_label or 'not_available'}",
+            f"Continuity: {status.continuity_depth_label or 'not_available'}",
+            f"NPC memory: {status.npc_memory_depth_label or 'not_available'}",
+            f"Clue graph: {status.clue_graph_depth_label or 'not_available'}",
+            f"failure={friendly_failure_message(status)}",
+        )
+    )
+
+
+def friendly_failure_message(status: CyberCricketGuiStatus) -> str:
+    reason = status.failure_reason or status.status
+    lowered = reason.casefold()
+    if any(
+        marker in lowered
+        for marker in ("connection", "timeout", "provider_error", "not_reachable")
+    ):
+        return (
+            "Local Ollama/model not reachable. Start Ollama or choose an installed "
+            "model. / 本地 Ollama 或模型不可达，请启动 Ollama 或选择已安装模型。"
+        )
+    if not reason or reason == "finished":
+        return ""
+    return reason
+
+
+def build_launcher_command(
+    config: CyberCricketGuiConfig,
+    *,
+    python_executable: str | None = None,
+) -> list[str]:
+    invalid = validate_gui_config(config)
+    if invalid:
+        raise ValueError(invalid)
+    command = [
+        python_executable or sys.executable,
+        "scripts/run_ai_sandbox_real_provider_cyber_cricket_launcher.py",
+        "--output-dir",
+        str(config.output_dir),
+        "--base-url",
+        config.base_url,
+        "--provider-preset",
+        config.provider_preset,
+        "--preferred-provider-model",
+        config.provider_model,
+        "--display-locale",
+        config.display_locale,
+        "--players",
+        str(config.players),
+        "--max-rounds",
+        str(config.max_rounds),
+        "--timeout-seconds",
+        str(config.timeout_seconds),
+        "--localhost-only",
+        "--operator-authorizes-local-resource-use",
+        "--raw-body-never-persisted-ack",
+        "--no-downloads",
+        "--no-installs-without-allowlist",
+        "--no-db-write",
+        "--no-review-enqueue",
+        "--no-canonical-mutation",
+        "--no-table-loop",
+    ]
+    for variant_arg in variant_args_for_choice(config.variant_choice):
+        command.extend(["--variant", variant_arg])
+    return command
+
+
+def variant_args_for_choice(choice: str) -> tuple[str, ...]:
+    if choice == "all-three":
+        return ()
+    if choice not in SUPPORTED_VARIANT_CHOICES:
+        raise ValueError("unsupported_variant_choice")
+    seed_slug = {
+        "fog-hotel": "gui-fog-1",
+        "locked-museum": "gui-vault-1",
+        "midnight-train": "gui-rail-1",
+    }[choice]
+    return (f"{choice}:{seed_slug}",)
+
+
+def parse_launcher_status(output_dir: Path) -> CyberCricketGuiStatus:
+    status_path = output_dir / STATUS_JSON_NAME
+    if not status_path.exists():
+        return CyberCricketGuiStatus(
+            status="missing_status",
+            output_dir=output_dir,
+            failure_reason="launcher status JSON missing",
+        )
+    try:
+        payload = json.loads(status_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return CyberCricketGuiStatus(
+            status="invalid_status",
+            output_dir=output_dir,
+            failure_reason="launcher status JSON invalid",
+        )
+    artifact_paths = artifact_paths_from_status(output_dir, payload)
+    launcher_completed = _bool(payload.get("launcher_completed"))
+    return CyberCricketGuiStatus(
+        status="finished" if launcher_completed else "failed",
+        launcher_completed=launcher_completed,
+        gameplay_eval_completed=_bool(payload.get("gameplay_eval_completed")),
+        success_rate=_float(payload.get("success_rate")),
+        completed_runs=_int(payload.get("completed_runs")),
+        stop_reason_counts=dict(_mapping(payload.get("stop_reason_counts"))),
+        overall_depth_label=_text(payload.get("overall_depth_label")),
+        continuity_depth_label=_text(payload.get("continuity_depth_label")),
+        npc_memory_depth_label=_text(payload.get("npc_memory_depth_label")),
+        clue_graph_depth_label=_text(payload.get("clue_graph_depth_label")),
+        output_dir=output_dir,
+        artifact_paths=artifact_paths,
+        failure_reason=_text(payload.get("failure_reason")),
+    )
+
+
+def artifact_paths_from_status(
+    output_dir: Path,
+    payload: Mapping[str, Any],
+) -> dict[str, str]:
+    paths = _mapping(payload.get("artifact_paths"))
+    artifacts: dict[str, str] = {
+        "output_folder": str(output_dir),
+        "launcher_status_md": _text(paths.get("launcher_status_md"))
+        or str(output_dir / STATUS_MD_NAME),
+        "gameplay_depth_eval_md": _text(paths.get("gameplay_eval_md"))
+        or str(output_dir / GAMEPLAY_EVAL_MD_NAME),
+    }
+    variant_outputs = [
+        Path(str(item))
+        for item in _list(paths.get("variant_outputs"))
+        if _text(item)
+    ]
+    if variant_outputs:
+        first_variant = variant_outputs[0]
+        artifacts["replay_viewer_html"] = str(
+            first_variant
+            / "generated-provider-full-auto-real-provider-manual-smoke-replay-viewer.html"
+        )
+        artifacts["html_report"] = str(
+            first_variant
+            / "generated-provider-full-auto-real-provider-manual-smoke-report.html"
+        )
+    return artifacts
+
+
+def is_safe_local_artifact_path(path_text: str, *, project_root: Path = PROJECT_ROOT) -> bool:
+    text = _text(path_text)
+    if not text:
+        return False
+    lowered = text.casefold()
+    if lowered.startswith(("http://", "https://", "file://")):
+        return False
+    path = Path(text)
+    try:
+        resolved = path.resolve()
+        root = project_root.resolve()
+    except OSError:
+        return False
+    return resolved == root or root in resolved.parents
+
+
+def open_local_artifact(
+    path_text: str,
+    *,
+    opener: Callable[[str], bool] | None = None,
+    project_root: Path = PROJECT_ROOT,
+) -> bool:
+    if not is_safe_local_artifact_path(path_text, project_root=project_root):
+        return False
+    path = Path(path_text)
+    if not path.exists():
+        return False
+    open_fn = opener or _default_local_opener
+    try:
+        return bool(open_fn(str(path.resolve())))
+    except OSError:
+        return False
+
+
+def open_local_artifact_with_message(
+    path_text: str,
+    *,
+    opener: Callable[[str], bool] | None = None,
+    project_root: Path = PROJECT_ROOT,
+) -> tuple[bool, str]:
+    if not _text(path_text):
+        return False, "Artifact path is not available yet. / 产物路径尚不可用。"
+    if not is_safe_local_artifact_path(path_text, project_root=project_root):
+        return False, "Unsafe or non-local artifact path. / 产物路径不安全或不是本地路径。"
+    if not Path(path_text).exists():
+        return False, "Artifact file does not exist yet. / 产物文件尚未生成。"
+    opened = open_local_artifact(
+        path_text,
+        opener=opener,
+        project_root=project_root,
+    )
+    if opened:
+        return True, "Artifact opened. / 已打开产物。"
+    return False, "Could not open artifact. / 无法打开产物。"
+
+
+def run_launcher_subprocess(
+    config: CyberCricketGuiConfig,
+    *,
+    on_log: Callable[[str], None] | None = None,
+) -> CyberCricketGuiStatus:
+    command = build_launcher_command(config)
+    process = subprocess.Popen(
+        command,
+        cwd=PROJECT_ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    assert process.stdout is not None
+    for line in process.stdout:
+        if on_log:
+            on_log(line.rstrip())
+    process.wait()
+    status = parse_launcher_status(config.output_dir)
+    if process.returncode != 0 and status.failure_reason == "":
+        return CyberCricketGuiStatus(
+            status="failed",
+            output_dir=config.output_dir,
+            failure_reason=f"launcher exited with code {process.returncode}",
+        )
+    return status
+
+
+def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
+    invalid = validate_gui_config(config)
+    command = [] if invalid else build_launcher_command(config)
+    payload = {
+        "ok": invalid == "",
+        "mode": "phase60a-cyber-cricket-gui-headless-smoke",
+        "timestamp_utc": _utc_now_label(),
+        "selected_gui_implementation": "tkinter",
+        "ux_copy": gui_ux_copy(),
+        "launcher_command_built": invalid == "",
+        "invalid_reason": invalid,
+        "provider_preset": config.provider_preset,
+        "provider_model": config.provider_model,
+        "display_locale": config.display_locale,
+        "players": config.players,
+        "max_rounds": config.max_rounds,
+        "variant_choice": config.variant_choice,
+        "player_archetype_hints": list(public_safe_archetype_hints(config)),
+        "command": command,
+        "raw_provider_body_persisted": False,
+        "db_written": False,
+        "review_enqueued": False,
+        "canonical_state_mutated": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+    }
+    output_dir = config.output_dir
+    output_dir.mkdir(parents=True, exist_ok=True)
+    json_path = output_dir / GUI_SMOKE_JSON_NAME
+    md_path = output_dir / GUI_SMOKE_MD_NAME
+    report_payload = dict(payload)
+    report_payload["gui_smoke_json_path"] = str(json_path)
+    report_payload["gui_smoke_md_path"] = str(md_path)
+    json_path.write_text(
+        json.dumps(report_payload, ensure_ascii=False, sort_keys=True, indent=2),
+        encoding="utf-8",
+    )
+    md_path.write_text(_render_headless_smoke_md(report_payload), encoding="utf-8")
+    return report_payload
+
+
+def public_safe_archetype_hints(config: CyberCricketGuiConfig) -> tuple[str, ...]:
+    hints = tuple(_safe_hint(item) for item in config.player_archetype_hints)
+    if len(hints) < config.players:
+        hints = (*hints, *(("custom",) * (config.players - len(hints))))
+    return tuple(hints[: config.players])
+
+
+def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
+    try:
+        import tkinter as tk
+        from tkinter import filedialog, scrolledtext, ttk
+    except ImportError as exc:  # pragma: no cover - depends on host runtime
+        raise RuntimeError("当前 Python 缺少 Tkinter，无法启动 GUI。") from exc
+
+    root = tk.Tk()
+    root.title(WINDOW_TITLE)
+    root.geometry("920x720")
+    root.minsize(820, 620)
+    state = CyberCricketGuiState()
+    log_queue: queue.Queue[str] = queue.Queue()
+    status_var = tk.StringVar(value="Ready / 就绪")
+    provider_preset_var = tk.StringVar(value=initial_config.provider_preset)
+    provider_model_var = tk.StringVar(value=initial_config.provider_model)
+    base_url_var = tk.StringVar(value=initial_config.base_url)
+    rounds_var = tk.StringVar(value=str(initial_config.max_rounds))
+    players_var = tk.StringVar(value=str(initial_config.players))
+    variant_label_var = tk.StringVar(
+        value=variant_label_for_choice(initial_config.variant_choice)
+    )
+    output_dir_var = tk.StringVar(value=str(initial_config.output_dir))
+    hint_vars = [
+        tk.StringVar(value=value)
+        for value in ("journalist", "doctor", "professor", "detective")
+    ]
+    artifact_vars: dict[str, tk.StringVar] = {
+        key: tk.StringVar(value="")
+        for key in (
+            "output_folder",
+            "launcher_status_md",
+            "gameplay_depth_eval_md",
+            "replay_viewer_html",
+            "html_report",
+        )
+    }
+    run_started_at = {"value": 0.0}
+
+    frame = ttk.Frame(root, padding=14)
+    frame.pack(fill="both", expand=True)
+    ttk.Label(frame, text=HERO_TITLE, font=("Segoe UI", 16, "bold")).pack(anchor="w")
+    ttk.Label(frame, text=HERO_DESCRIPTION, wraplength=860).pack(anchor="w", pady=(4, 8))
+    tk.Label(
+        frame,
+        text=SAFETY_BANNER_TEXT,
+        wraplength=860,
+        fg="#6b2f00",
+        bg="#fff2cc",
+        padx=8,
+        pady=8,
+        justify="left",
+        anchor="w",
+    ).pack(fill="x", pady=(0, 12))
+
+    model_frame = ttk.LabelFrame(frame, text="Model / 模型", padding=10)
+    model_frame.pack(fill="x")
+    _row_entry(model_frame, "provider_preset", provider_preset_var, row=0, width=28)
+    _row_entry(model_frame, "provider_model", provider_model_var, row=1, width=28)
+    _row_entry(model_frame, "base_url", base_url_var, row=2, width=58)
+    ttk.Label(model_frame, text=MODEL_HELP_TEXT, wraplength=820).grid(
+        row=3,
+        column=0,
+        columnspan=3,
+        sticky="w",
+        pady=(6, 0),
+    )
+
+    scenario_frame = ttk.LabelFrame(frame, text="Scenario / 团本", padding=10)
+    scenario_frame.pack(fill="x", pady=(10, 0))
+    _row_combo(
+        scenario_frame,
+        "variant",
+        variant_label_var,
+        [SCENARIO_LABELS[key] for key in SUPPORTED_VARIANT_CHOICES],
+        row=0,
+    )
+    ttk.Label(scenario_frame, text=SCENARIO_HELP_TEXT, wraplength=820).grid(
+        row=1,
+        column=0,
+        columnspan=3,
+        sticky="w",
+        pady=(6, 0),
+    )
+
+    run_frame = ttk.LabelFrame(frame, text="Run / 运行", padding=10)
+    run_frame.pack(fill="x", pady=(10, 0))
+    _row_combo(
+        run_frame,
+        "max_rounds",
+        rounds_var,
+        [str(item) for item in SUPPORTED_ROUNDS],
+        row=0,
+    )
+    _row_combo(
+        run_frame,
+        "players",
+        players_var,
+        [str(item) for item in SUPPORTED_PLAYERS],
+        row=1,
+    )
+    _row_entry(run_frame, "output_dir", output_dir_var, row=2, width=58)
+    ttk.Button(
+        run_frame,
+        text="选择输出目录",
+        command=lambda: _choose_output_dir(),
+    ).grid(row=2, column=2, padx=(8, 0), sticky="w")
+    ttk.Label(run_frame, text=RUN_HELP_TEXT, wraplength=820).grid(
+        row=3,
+        column=0,
+        columnspan=3,
+        sticky="w",
+        pady=(6, 0),
+    )
+
+    hints = ttk.LabelFrame(frame, text="Investigators / 调查员", padding=10)
+    hints.pack(fill="x", pady=(10, 0))
+    hint_entries: list[Any] = []
+    for index, var in enumerate(hint_vars):
+        label = (
+            f"Investigator {index + 1} archetype"
+            if index < 2
+            else f"Optional Investigator {index + 1} archetype"
+        )
+        hint_entries.append(_row_entry(hints, label, var, row=index, width=28))
+
+    def _sync_hint_entry_state(*_: Any) -> None:
+        enabled_count = int(players_var.get())
+        for index, entry in enumerate(hint_entries):
+            entry.configure(state="normal" if index < enabled_count else "disabled")
+
+    players_var.trace_add("write", _sync_hint_entry_state)
+    _sync_hint_entry_state()
+
+    controls = ttk.Frame(frame)
+    controls.pack(fill="x", pady=(12, 8))
+    start_button = ttk.Button(
+        controls,
+        text=str(gui_ux_copy()["start_button_label"]),
+        command=lambda: _start_run(),
+    )
+    start_button.pack(side="left")
+    artifact_buttons: dict[str, Any] = {}
+    for key, label in ARTIFACT_BUTTON_LABELS.items():
+        button = ttk.Button(
+            controls,
+            text=label,
+            command=lambda artifact_key=key: _open_artifact(artifact_key),
+            state="disabled",
+        )
+        button.pack(side="left", padx=(8, 0))
+        artifact_buttons[key] = button
+
+    status_frame = ttk.LabelFrame(frame, text="Results / 结果", padding=10)
+    status_frame.pack(fill="x")
+    ttk.Label(status_frame, textvariable=status_var, wraplength=860).pack(anchor="w")
+
+    artifact_frame = ttk.LabelFrame(frame, text="Artifacts / 产物", padding=10)
+    artifact_frame.pack(fill="x", pady=(10, 0))
+    for index, (key, var) in enumerate(artifact_vars.items()):
+        ttk.Label(artifact_frame, text=ARTIFACT_BUTTON_LABELS[key]).grid(
+            row=index,
+            column=0,
+            sticky="w",
+        )
+        ttk.Label(artifact_frame, textvariable=var, wraplength=720).grid(
+            row=index,
+            column=1,
+            sticky="w",
+            padx=(8, 0),
+        )
+
+    log_frame = ttk.LabelFrame(frame, text="Log / 日志", padding=10)
+    log_frame.pack(fill="both", expand=True, pady=(10, 0))
+    log_box = scrolledtext.ScrolledText(log_frame, height=14, wrap="word", state="disabled")
+    log_box.pack(fill="both", expand=True)
+
+    def _current_config() -> CyberCricketGuiConfig:
+        return CyberCricketGuiConfig(
+            output_dir=Path(output_dir_var.get()),
+            provider_preset=provider_preset_var.get(),
+            provider_model=provider_model_var.get(),
+            base_url=base_url_var.get(),
+            display_locale=DEFAULT_DISPLAY_LOCALE,
+            players=int(players_var.get()),
+            max_rounds=int(rounds_var.get()),
+            variant_choice=variant_choice_from_label(variant_label_var.get()),
+            player_archetype_hints=tuple(var.get() for var in hint_vars),
+        )
+
+    def _choose_output_dir() -> None:
+        selected = filedialog.askdirectory(initialdir=str(PROJECT_ROOT))
+        if selected:
+            output_dir_var.set(selected)
+
+    def _set_running(value: bool) -> None:
+        state.running = value
+        start_button.configure(state="disabled" if value else "normal")
+        _set_artifact_button_states()
+
+    def _set_artifact_button_states() -> None:
+        for key, button in artifact_buttons.items():
+            path = artifact_vars[key].get()
+            enabled = bool(path) and is_safe_local_artifact_path(path) and Path(path).exists()
+            button.configure(state="normal" if enabled else "disabled")
+
+    def _append_log(line: str) -> None:
+        log_queue.put(line)
+
+    def _render_log(line: str) -> None:
+        log_box.configure(state="normal")
+        log_box.insert("end", line + "\n")
+        log_box.see("end")
+        log_box.configure(state="disabled")
+
+    def _log_safe_launch_summary(config: CyberCricketGuiConfig) -> None:
+        _render_log("Command started / 命令已启动")
+        _render_log(f"Output dir / 输出目录: {config.output_dir}")
+        _render_log(f"Model / 模型: {config.provider_preset} {config.provider_model}")
+        _render_log(f"Variant / 团本: {variant_label_for_choice(config.variant_choice)}")
+        _render_log(f"players={config.players} max_rounds={config.max_rounds}")
+
+    def _start_run() -> None:
+        config = _current_config()
+        invalid = validate_gui_config(config)
+        if invalid:
+            status_var.set(f"Config invalid / 配置无效: {invalid}")
+            return
+        _set_running(True)
+        state.mark_running()
+        run_started_at["value"] = time.monotonic()
+        status_var.set(
+            "Running... 本地模型跑团中，请等待 | "
+            f"model={config.provider_model} | output={config.output_dir}"
+        )
+        for var in artifact_vars.values():
+            var.set("")
+        _set_artifact_button_states()
+        _log_safe_launch_summary(config)
+
+        def _worker() -> None:
+            status = run_launcher_subprocess(config, on_log=_append_log)
+            log_queue.put("__STATUS__" + json.dumps(_status_payload(status), ensure_ascii=False))
+
+        threading.Thread(target=_worker, daemon=True, name="cyber-cricket-gui-runner").start()
+
+    def _apply_status(status: CyberCricketGuiStatus) -> None:
+        state.mark_finished(status)
+        status_var.set(human_status_summary(status))
+        for key, value in status.artifact_paths.items():
+            if key in artifact_vars:
+                artifact_vars[key].set(value)
+                _render_log(f"Artifact / 产物 {key}: {value}")
+        _render_log("Success / 成功" if status.launcher_completed else "Failure / 失败")
+        _render_log(human_status_summary(status))
+        _set_running(False)
+
+    def _poll_log_queue() -> None:
+        while True:
+            try:
+                line = log_queue.get_nowait()
+            except queue.Empty:
+                break
+            if line.startswith("__STATUS__"):
+                payload = json.loads(line[len("__STATUS__") :])
+                _apply_status(_status_from_payload(payload))
+            else:
+                _render_log(line)
+        if state.running:
+            elapsed = int(time.monotonic() - run_started_at["value"])
+            status_var.set(
+                "Running... 本地模型跑团中，请等待 | "
+                f"elapsed={elapsed}s | model={provider_model_var.get()} | "
+                f"output={output_dir_var.get()}"
+            )
+        root.after(250, _poll_log_queue)
+
+    def _open_artifact(key: str) -> None:
+        path = artifact_vars[key].get()
+        opened, message = open_local_artifact_with_message(path)
+        status_var.set(f"{message} [{key}]")
+        if not opened:
+            _render_log(f"Artifact open failed / 打开产物失败: {key} {message}")
+
+    _set_artifact_button_states()
+    _poll_log_queue()
+    root.mainloop()
+
+
+def _row_entry(parent: Any, label: str, variable: Any, *, row: int, width: int) -> Any:
+    import tkinter.ttk as ttk
+
+    ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=2)
+    entry = ttk.Entry(parent, textvariable=variable, width=width)
+    entry.grid(
+        row=row,
+        column=1,
+        sticky="w",
+        pady=2,
+    )
+    return entry
+
+
+def _row_combo(parent: Any, label: str, variable: Any, values: Sequence[str], *, row: int) -> None:
+    import tkinter.ttk as ttk
+
+    ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=2)
+    ttk.Combobox(parent, textvariable=variable, values=list(values), state="readonly", width=25).grid(
+        row=row,
+        column=1,
+        sticky="w",
+        pady=2,
+    )
+
+
+def _status_payload(status: CyberCricketGuiStatus) -> JsonObject:
+    return {
+        "status": status.status,
+        "launcher_completed": status.launcher_completed,
+        "gameplay_eval_completed": status.gameplay_eval_completed,
+        "success_rate": status.success_rate,
+        "completed_runs": status.completed_runs,
+        "stop_reason_counts": dict(status.stop_reason_counts),
+        "overall_depth_label": status.overall_depth_label,
+        "continuity_depth_label": status.continuity_depth_label,
+        "npc_memory_depth_label": status.npc_memory_depth_label,
+        "clue_graph_depth_label": status.clue_graph_depth_label,
+        "output_dir": str(status.output_dir),
+        "artifact_paths": dict(status.artifact_paths),
+        "failure_reason": status.failure_reason,
+    }
+
+
+def _status_from_payload(payload: Mapping[str, Any]) -> CyberCricketGuiStatus:
+    return CyberCricketGuiStatus(
+        status=_text(payload.get("status")),
+        launcher_completed=_bool(payload.get("launcher_completed")),
+        gameplay_eval_completed=_bool(payload.get("gameplay_eval_completed")),
+        success_rate=_float(payload.get("success_rate")),
+        completed_runs=_int(payload.get("completed_runs")),
+        stop_reason_counts=dict(_mapping(payload.get("stop_reason_counts"))),
+        overall_depth_label=_text(payload.get("overall_depth_label")),
+        continuity_depth_label=_text(payload.get("continuity_depth_label")),
+        npc_memory_depth_label=_text(payload.get("npc_memory_depth_label")),
+        clue_graph_depth_label=_text(payload.get("clue_graph_depth_label")),
+        output_dir=Path(_text(payload.get("output_dir")) or DEFAULT_OUTPUT_DIR),
+        artifact_paths=dict(_mapping(payload.get("artifact_paths"))),
+        failure_reason=_text(payload.get("failure_reason")),
+    )
+
+
+def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
+    return "\n".join(
+        (
+            "# AI Sandbox Cyber-cricket GUI Smoke",
+            "",
+            "## AI 沙盒塞博斗蛐蛐 GUI smoke",
+            "",
+            f"- ok: `{payload.get('ok')}`",
+            f"- selected_gui_implementation: `{payload.get('selected_gui_implementation')}`",
+            f"- provider_preset: `{payload.get('provider_preset')}`",
+            f"- provider_model: `{payload.get('provider_model')}`",
+            f"- players: `{payload.get('players')}`",
+            f"- max_rounds: `{payload.get('max_rounds')}`",
+            f"- variant_choice: `{payload.get('variant_choice')}`",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+        )
+    )
+
+
+def _default_local_opener(path: str) -> bool:
+    if os.name == "nt":
+        os.startfile(path)  # type: ignore[attr-defined]
+        return True
+    return webbrowser.open(Path(path).resolve().as_uri())
+
+
+def _safe_hint(value: Any) -> str:
+    text = str(value or "").strip()
+    return "".join(char for char in text if char.isalnum() or char in " -_/")[:48] or "custom"
+
+
+def _path_mentions_production_db(path: Path) -> bool:
+    return "data\\coc_runner.db" in str(path).replace("/", "\\").casefold()
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _list(value: Any) -> list[Any]:
+    return list(value) if isinstance(value, list | tuple) else []
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return bool(value)
+    return str(value or "").strip().casefold() == "true"
+
+
+def _int(value: Any) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    text = str(value or "").strip()
+    return int(float(text)) if text else 0
+
+
+def _float(value: Any) -> float:
+    if isinstance(value, bool):
+        return float(int(value))
+    if isinstance(value, int | float):
+        return float(value)
+    text = str(value or "").strip()
+    return float(text) if text else 0.0
+
+
+def _utc_now_label() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _write_json_line(stream: TextIO, payload: Mapping[str, Any]) -> None:
+    line = json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n"
+    try:
+        stream.write(line)
+    except UnicodeEncodeError:
+        buffer = getattr(stream, "buffer", None)
+        if buffer is None:
+            stream.write(json.dumps(payload, ensure_ascii=True, sort_keys=True))
+            stream.write("\n")
+        else:
+            buffer.write(line.encode("utf-8"))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
