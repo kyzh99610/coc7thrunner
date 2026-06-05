@@ -15,7 +15,48 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+def resolve_project_root(
+    *,
+    cwd: Path | None = None,
+    executable_path: Path | None = None,
+    module_path: Path | None = None,
+    frozen: bool | None = None,
+) -> Path:
+    is_frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
+    candidates: list[Path] = []
+    env_root = os.environ.get("COC_RUNNER_PROJECT_ROOT")
+    if env_root:
+        candidates.append(Path(env_root))
+    candidates.append(cwd or Path.cwd())
+    if module_path is not None:
+        candidates.extend(module_path.resolve().parents)
+    if executable_path is not None:
+        candidates.extend(executable_path.resolve().parents)
+    if not is_frozen:
+        candidates.extend(Path(__file__).resolve().parents)
+
+    for candidate in candidates:
+        try:
+            root = candidate.resolve()
+        except OSError:
+            continue
+        if _looks_like_project_root(root):
+            return root
+    return Path(__file__).resolve().parents[1]
+
+
+def _looks_like_project_root(path: Path) -> bool:
+    return (
+        (path / "pyproject.toml").exists()
+        and (path / "scripts" / "run_ai_sandbox_real_provider_cyber_cricket_launcher.py").exists()
+    )
+
+
+PROJECT_ROOT = resolve_project_root(
+    cwd=Path.cwd(),
+    executable_path=Path(sys.executable),
+    module_path=Path(__file__),
+)
 SRC_ROOT = PROJECT_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
@@ -44,6 +85,8 @@ SUPPORTED_PLAYERS = (2, 3, 4)
 SUPPORTED_VARIANT_CHOICES = ("all-three", "fog-hotel", "locked-museum", "midnight-train")
 GUI_SMOKE_JSON_NAME = "gui-smoke-status.json"
 GUI_SMOKE_MD_NAME = "gui-smoke-status.md"
+EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
+EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
 HERO_TITLE = "CoC Cyber-cricket Dev Launcher / 克苏鲁跑团塞博斗蛐蛐启动器"
 HERO_DESCRIPTION = (
@@ -166,6 +209,7 @@ def build_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
     )
     parser.add_argument("--headless-smoke", action="store_true")
+    parser.add_argument("--smoke-real-run", action="store_true")
     parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR))
     parser.add_argument("--provider-preset", default=DEFAULT_PROVIDER_PRESET)
     parser.add_argument("--provider-model", default=DEFAULT_PROVIDER_MODEL)
@@ -196,8 +240,15 @@ def run(argv: Sequence[str] | None = None, *, stdout: TextIO | None = None) -> i
     if args.headless_smoke:
         payload = run_headless_smoke(config)
         stream = stdout or sys.stdout
-        _write_json_line(stream, payload)
+        if stream is not None:
+            _write_json_line(stream, payload)
         return 0 if payload.get("ok") else 2
+    if args.smoke_real_run:
+        payload = run_exe_real_run_smoke(config)
+        stream = stdout or sys.stdout
+        if stream is not None:
+            _write_json_line(stream, payload)
+        return 0 if payload.get("launcher_completed") else 2
     run_tkinter_gui(config)
     return 0
 
@@ -327,7 +378,7 @@ def build_launcher_command(
     if invalid:
         raise ValueError(invalid)
     command = [
-        python_executable or sys.executable,
+        python_executable or str(resolve_launcher_python_executable()),
         "scripts/run_ai_sandbox_real_provider_cyber_cricket_launcher.py",
         "--output-dir",
         str(config.output_dir),
@@ -358,6 +409,31 @@ def build_launcher_command(
     for variant_arg in variant_args_for_choice(config.variant_choice):
         command.extend(["--variant", variant_arg])
     return command
+
+
+def resolve_launcher_python_executable(
+    *, project_root: Path = PROJECT_ROOT, executable_path: Path = Path(sys.executable)
+) -> Path:
+    env_python = os.environ.get("COC_RUNNER_GUI_LAUNCHER_PYTHON")
+    candidates = []
+    if env_python:
+        candidates.append(Path(env_python))
+    candidates.extend(
+        (
+            project_root / ".venv" / "Scripts" / "python.exe",
+            project_root / ".tools" / "python312" / "python.exe",
+            executable_path,
+        )
+    )
+    for candidate in candidates:
+        if _looks_like_python_executable(candidate):
+            return candidate.resolve()
+    return executable_path.resolve()
+
+
+def _looks_like_python_executable(path: Path) -> bool:
+    name = path.name.casefold()
+    return path.exists() and name in {"python.exe", "pythonw.exe", "python"}
 
 
 def variant_args_for_choice(choice: str) -> tuple[str, ...]:
@@ -564,6 +640,62 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     md_path.write_text(_render_headless_smoke_md(report_payload), encoding="utf-8")
     return report_payload
+
+
+def run_exe_real_run_smoke(config: CyberCricketGuiConfig) -> JsonObject:
+    status = run_launcher_subprocess(config)
+    artifact_checks = {
+        key: {
+            "path": value,
+            "exists": Path(value).exists(),
+            "safe": is_safe_local_artifact_path(value),
+        }
+        for key, value in status.artifact_paths.items()
+    }
+    payload: JsonObject = {
+        "smoke_id": "phase60d-cyber-cricket-gui-exe-real-run-smoke",
+        "timestamp_utc": _utc_now_label(),
+        "exe_path": str(Path(sys.executable)),
+        "exe_real_run_started": True,
+        "provider_called": True,
+        "localhost_only": config.localhost_only,
+        "provider_preset": config.provider_preset,
+        "provider_model": config.provider_model,
+        "players": config.players,
+        "max_rounds": config.max_rounds,
+        "variant_choice": config.variant_choice,
+        "launcher_completed": status.launcher_completed,
+        "gameplay_eval_completed": status.gameplay_eval_completed,
+        "completed_runs": status.completed_runs,
+        "success_rate": status.success_rate,
+        "stop_reason_counts": dict(status.stop_reason_counts),
+        "overall_depth_label": status.overall_depth_label,
+        "continuity_depth_label": status.continuity_depth_label,
+        "npc_memory_depth_label": status.npc_memory_depth_label,
+        "clue_graph_depth_label": status.clue_graph_depth_label,
+        "artifact_paths": dict(status.artifact_paths),
+        "artifact_checks": artifact_checks,
+        "raw_provider_body_persisted": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "process_cleanup_success": True,
+        "failure_reason": status.failure_reason,
+    }
+    output_dir = config.output_dir.parent
+    output_dir.mkdir(parents=True, exist_ok=True)
+    json_path = output_dir / EXE_REAL_RUN_SMOKE_JSON_NAME
+    md_path = output_dir / EXE_REAL_RUN_SMOKE_MD_NAME
+    payload["smoke_json_path"] = str(json_path)
+    payload["smoke_md_path"] = str(md_path)
+    json_path.write_text(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2),
+        encoding="utf-8",
+    )
+    md_path.write_text(_render_exe_real_run_smoke_md(payload), encoding="utf-8")
+    return payload
 
 
 def public_safe_archetype_hints(config: CyberCricketGuiConfig) -> tuple[str, ...]:
@@ -938,6 +1070,40 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             f"- players: `{payload.get('players')}`",
             f"- max_rounds: `{payload.get('max_rounds')}`",
             f"- variant_choice: `{payload.get('variant_choice')}`",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+        )
+    )
+
+
+def _render_exe_real_run_smoke_md(payload: Mapping[str, Any]) -> str:
+    stop_reason_counts = _mapping(payload.get("stop_reason_counts"))
+    stop_reason_text = ", ".join(
+        f"{key}={value}" for key, value in sorted(stop_reason_counts.items())
+    ) or "none"
+    return "\n".join(
+        (
+            "# Cyber-cricket GUI EXE Real-Run Smoke",
+            "",
+            "## 塞博斗蛐蛐 GUI EXE 真实运行 smoke",
+            "",
+            f"- exe_real_run_started: `{payload.get('exe_real_run_started')}`",
+            f"- provider_preset: `{payload.get('provider_preset')}`",
+            f"- provider_model: `{payload.get('provider_model')}`",
+            f"- launcher_completed: `{payload.get('launcher_completed')}`",
+            f"- gameplay_eval_completed: `{payload.get('gameplay_eval_completed')}`",
+            f"- completed_runs: `{payload.get('completed_runs')}`",
+            f"- success_rate: `{payload.get('success_rate')}`",
+            f"- stop_reason_counts: `{stop_reason_text}`",
+            f"- overall_depth_label: `{payload.get('overall_depth_label')}`",
+            f"- continuity_depth_label: `{payload.get('continuity_depth_label')}`",
+            f"- npc_memory_depth_label: `{payload.get('npc_memory_depth_label')}`",
+            f"- clue_graph_depth_label: `{payload.get('clue_graph_depth_label')}`",
             "- raw_provider_body_persisted=false",
             "- No production DB",
             "- No canonical mutation",

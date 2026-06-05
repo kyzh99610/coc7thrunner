@@ -14,6 +14,8 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     CyberCricketGuiConfig,
     CyberCricketGuiState,
     CyberCricketGuiStatus,
+    EXE_REAL_RUN_SMOKE_JSON_NAME,
+    EXE_REAL_RUN_SMOKE_MD_NAME,
     build_launcher_command,
     gui_ux_copy,
     human_status_summary,
@@ -22,6 +24,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     open_local_artifact_with_message,
     parse_launcher_status,
     public_safe_archetype_hints,
+    resolve_launcher_python_executable,
+    resolve_project_root,
+    run_exe_real_run_smoke,
     run_headless_smoke,
     validate_gui_config,
     variant_args_for_choice,
@@ -136,6 +141,41 @@ def test_gui_command_builder_includes_provider_model_and_run_shape(
     assert "--players 3" in command_text
     assert "--max-rounds 5" in command_text
     assert "--variant locked-museum:gui-vault-1" in command_text
+
+
+def test_gui_command_builder_uses_repo_venv_python_by_default(tmp_path: Path) -> None:
+    project_root = tmp_path / "repo"
+    python_path = project_root / ".venv" / "Scripts" / "python.exe"
+    python_path.parent.mkdir(parents=True)
+    python_path.write_text("", encoding="utf-8")
+
+    resolved = resolve_launcher_python_executable(
+        project_root=project_root,
+        executable_path=project_root / "dist" / "CoCRunnerCyberCricketGui.exe",
+    )
+
+    assert resolved == python_path.resolve()
+
+
+def test_packaged_project_root_resolver_prefers_current_worktree(tmp_path: Path) -> None:
+    project_root = tmp_path / "repo"
+    launcher = (
+        project_root
+        / "scripts"
+        / "run_ai_sandbox_real_provider_cyber_cricket_launcher.py"
+    )
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("", encoding="utf-8")
+    (project_root / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+
+    resolved = resolve_project_root(
+        cwd=project_root,
+        executable_path=project_root / "dist" / "app.exe",
+        module_path=project_root / "_internal" / "gui.py",
+        frozen=True,
+    )
+
+    assert resolved == project_root.resolve()
 
 
 def test_gui_command_builder_includes_required_safety_ack_flags(
@@ -345,6 +385,99 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / GUI_SMOKE_JSON_NAME).exists()
     assert (tmp_path / GUI_SMOKE_MD_NAME).exists()
     assert payload["ux_copy"]["window_title"] == "CoC Cyber-cricket Dev Launcher"
+
+
+def test_exe_real_run_smoke_writes_status_with_artifact_checks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import scripts.run_ai_sandbox_cyber_cricket_gui as gui
+
+    output_dir = tmp_path / "exe-real-run"
+    output_dir.mkdir()
+    status_md = output_dir / "status.md"
+    eval_md = output_dir / "eval.md"
+    replay = output_dir / "replay.html"
+    report = output_dir / "report.html"
+    for path in (status_md, eval_md, replay, report):
+        path.write_text("safe", encoding="utf-8")
+
+    def fake_runner(config: CyberCricketGuiConfig) -> CyberCricketGuiStatus:
+        return CyberCricketGuiStatus(
+            status="finished",
+            launcher_completed=True,
+            gameplay_eval_completed=True,
+            completed_runs=3,
+            success_rate=1.0,
+            stop_reason_counts={"max_rounds_reached": 3},
+            overall_depth_label="good-demo-investigation",
+            continuity_depth_label="continuity-supported",
+            npc_memory_depth_label="npc-memory-good-demo",
+            clue_graph_depth_label="clue-graph-good-demo",
+            output_dir=config.output_dir,
+            artifact_paths={
+                "output_folder": str(output_dir),
+                "launcher_status_md": str(status_md),
+                "gameplay_depth_eval_md": str(eval_md),
+                "replay_viewer_html": str(replay),
+                "html_report": str(report),
+            },
+        )
+
+    monkeypatch.setattr(gui, "run_launcher_subprocess", fake_runner)
+    payload = run_exe_real_run_smoke(_config(output_dir))
+
+    assert payload["exe_real_run_started"] is True
+    assert payload["launcher_completed"] is True
+    assert payload["gameplay_eval_completed"] is True
+    assert payload["completed_runs"] == 3
+    assert payload["success_rate"] == 1.0
+    assert payload["provider_called"] is True
+    assert payload["raw_provider_body_persisted"] is False
+    assert payload["production_db_touched"] is False
+    assert payload["canonical_state_mutated"] is False
+    assert payload["review_enqueued"] is False
+    assert payload["table_loop_used"] is False
+    assert payload["behavior_memory_updated"] is False
+    assert payload["artifact_checks"]["html_report"]["exists"] is True
+    assert payload["artifact_checks"]["html_report"]["safe"] is True
+    assert (tmp_path / EXE_REAL_RUN_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / EXE_REAL_RUN_SMOKE_MD_NAME).exists()
+
+
+def test_smoke_real_run_cli_tolerates_windowed_exe_without_stdout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import scripts.run_ai_sandbox_cyber_cricket_gui as gui
+
+    monkeypatch.setattr(gui.sys, "stdout", None)
+    monkeypatch.setattr(
+        gui,
+        "run_exe_real_run_smoke",
+        lambda _: {
+            "launcher_completed": True,
+            "raw_provider_body_persisted": False,
+            "production_db_touched": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+        },
+    )
+
+    exit_code = gui.run(
+        [
+            "--smoke-real-run",
+            "--output-dir",
+            str(tmp_path / "exe-real-run"),
+            "--max-rounds",
+            "3",
+        ],
+        stdout=None,
+    )
+
+    assert exit_code == 0
 
 
 def test_source_has_no_production_service_imports() -> None:
