@@ -82,8 +82,12 @@ def test_gui_scenario_labels_are_human_readable() -> None:
 def test_gui_start_and_artifact_button_labels_are_human_readable() -> None:
     copy = gui_ux_copy()
     artifact_labels = copy["artifact_button_labels"]
+    preset_labels = copy["preset_action_labels"]
 
     assert "开始塞博斗蛐蛐" in str(copy["start_button_label"])
+    assert preset_labels["save"] == "Save Preset / 保存预设"
+    assert preset_labels["load"] == "Load Preset / 读取预设"
+    assert preset_labels["reset"] == "Reset Defaults / 恢复默认"
     assert "打开输出目录" in artifact_labels["output_folder"]
     assert "打开状态说明" in artifact_labels["launcher_status_md"]
     assert "打开跑团战报" in artifact_labels["gameplay_depth_eval_md"]
@@ -97,6 +101,16 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     assert labels["live_progress"] == "Live Progress / 实时进度"
     assert labels["observer_timeline"] == "Observer Timeline / 观战时间线"
     assert labels["quality_summary"] == "Quality Summary / 调查质量摘要"
+
+
+def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
+    copy = gui_ux_copy()
+    role_options = copy["investigator_role_options"]
+
+    assert "Journalist / 记者" in role_options
+    assert "Doctor / 医生" in role_options
+    assert "Detective / 侦探" in role_options
+    assert "Professor / 教授" in role_options
 
 
 def test_gui_sections_group_human_workflow() -> None:
@@ -156,6 +170,31 @@ def test_gui_command_builder_includes_provider_model_and_run_shape(
     assert "--players 3" in command_text
     assert "--max-rounds 5" in command_text
     assert "--variant locked-museum:gui-vault-1" in command_text
+    assert "--player-archetype journalist" in command_text
+    assert "--player-archetype doctor" in command_text
+
+
+def test_gui_command_builder_includes_custom_public_safe_player_hints(
+    tmp_path: Path,
+) -> None:
+    command_text = " ".join(
+        build_launcher_command(
+            _config(
+                tmp_path,
+                players=3,
+                player_archetype_hints=(
+                    "journalist / 记者",
+                    "doctor / 医生",
+                    "detective / 侦探",
+                ),
+            ),
+            python_executable="python",
+        )
+    )
+
+    assert "--player-archetype journalist / 记者" in command_text
+    assert "--player-archetype doctor / 医生" in command_text
+    assert "--player-archetype detective / 侦探" in command_text
 
 
 def test_gui_command_builder_uses_repo_venv_python_by_default(tmp_path: Path) -> None:

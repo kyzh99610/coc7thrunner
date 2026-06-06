@@ -71,6 +71,12 @@ from coc_runner.application.ai_sandbox_gui_progress_summary import (
     render_quality_text,
     render_timeline_text,
 )
+from coc_runner.application.ai_sandbox_gui_run_presets import (
+    AiSandboxGuiRunPreset,
+    build_default_gui_run_preset,
+    load_gui_run_preset,
+    save_gui_run_preset,
+)
 from scripts.run_ai_sandbox_real_provider_cyber_cricket_launcher import (
     STATUS_JSON_NAME,
     STATUS_MD_NAME,
@@ -132,6 +138,21 @@ ARTIFACT_BUTTON_LABELS: Mapping[str, str] = {
     "replay_viewer_html": "Open Replay Viewer / 打开回放",
     "html_report": "Open HTML Report / 打开 HTML 报告",
 }
+PRESET_ACTION_LABELS: Mapping[str, str] = {
+    "save": "Save Preset / 保存预设",
+    "load": "Load Preset / 读取预设",
+    "reset": "Reset Defaults / 恢复默认",
+}
+INVESTIGATOR_ROLE_OPTIONS: tuple[str, ...] = (
+    "Journalist / 记者",
+    "Doctor / 医生",
+    "Detective / 侦探",
+    "Professor / 教授",
+    "Occultist / 神秘学者",
+    "Police / 警员",
+    "Student / 学生",
+    "Custom / 自定义",
+)
 PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "live_progress": "Live Progress / 实时进度",
     "observer_timeline": "Observer Timeline / 观战时间线",
@@ -319,6 +340,8 @@ def gui_ux_copy() -> JsonObject:
         "run_help": RUN_HELP_TEXT,
         "scenario_labels": dict(SCENARIO_LABELS),
         "artifact_button_labels": dict(ARTIFACT_BUTTON_LABELS),
+        "preset_action_labels": dict(PRESET_ACTION_LABELS),
+        "investigator_role_options": list(INVESTIGATOR_ROLE_OPTIONS),
         "progress_panel_labels": dict(PROGRESS_PANEL_LABELS),
         "section_labels": list(SECTION_LABELS),
         "start_button_label": "Start Cyber-cricket Run / 开始塞博斗蛐蛐",
@@ -423,6 +446,8 @@ def build_launcher_command(
     ]
     for variant_arg in variant_args_for_choice(config.variant_choice):
         command.extend(["--variant", variant_arg])
+    for hint in public_safe_archetype_hints(config):
+        command.extend(["--player-archetype", hint])
     return command
 
 
@@ -748,7 +773,12 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
     output_dir_var = tk.StringVar(value=str(initial_config.output_dir))
     hint_vars = [
         tk.StringVar(value=value)
-        for value in ("journalist", "doctor", "professor", "detective")
+        for value in (
+            "journalist / 记者",
+            "doctor / 医生",
+            "detective / 侦探",
+            "professor / 教授",
+        )
     ]
     artifact_vars: dict[str, tk.StringVar] = {
         key: tk.StringVar(value="")
@@ -843,11 +873,37 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
     hint_entries: list[Any] = []
     for index, var in enumerate(hint_vars):
         label = (
-            f"Investigator {index + 1} archetype"
+            f"Investigator {index + 1} role/profession"
             if index < 2
-            else f"Optional Investigator {index + 1} archetype"
+            else f"Optional Investigator {index + 1} role/profession"
         )
         hint_entries.append(_row_entry(hints, label, var, row=index, width=28))
+    ttk.Label(
+        hints,
+        text=(
+            "角色职业提示是公开安全的生成提示，不是秘密背景。 / "
+            "Role/profession hints are public-safe generation hints, not secrets."
+        ),
+        wraplength=820,
+    ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
+
+    preset_controls = ttk.Frame(hints)
+    preset_controls.grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
+    ttk.Button(
+        preset_controls,
+        text=PRESET_ACTION_LABELS["save"],
+        command=lambda: _save_preset(),
+    ).pack(side="left")
+    ttk.Button(
+        preset_controls,
+        text=PRESET_ACTION_LABELS["load"],
+        command=lambda: _load_preset(),
+    ).pack(side="left", padx=(8, 0))
+    ttk.Button(
+        preset_controls,
+        text=PRESET_ACTION_LABELS["reset"],
+        command=lambda: _reset_defaults(),
+    ).pack(side="left", padx=(8, 0))
 
     def _sync_hint_entry_state(*_: Any) -> None:
         enabled_count = int(players_var.get())
@@ -948,6 +1004,74 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         if selected:
             output_dir_var.set(selected)
             _refresh_progress_summary()
+
+    def _current_preset() -> AiSandboxGuiRunPreset:
+        config = _current_config()
+        hints = public_safe_archetype_hints(config)
+        return AiSandboxGuiRunPreset(
+            preset_name="GUI cyber-cricket run preset / GUI 塞博斗蛐蛐运行预设",
+            scenario_choice=config.variant_choice,
+            variant_choice=config.variant_choice,
+            provider_preset=config.provider_preset,
+            provider_model=config.provider_model,
+            players=config.players,
+            max_rounds=config.max_rounds,
+            investigator_archetypes=hints,
+            investigator_profession_hints=hints,
+            tone_hint="investigative dread / 调查向克苏鲁压迫感",
+            observer_mode=True,
+            output_dir=str(config.output_dir),
+        )
+
+    def _apply_preset(preset: AiSandboxGuiRunPreset) -> None:
+        provider_preset_var.set(preset.provider_preset)
+        provider_model_var.set(preset.provider_model)
+        players_var.set(str(preset.players))
+        rounds_var.set(str(preset.max_rounds))
+        output_dir_var.set(preset.output_dir or str(initial_config.output_dir))
+        variant_label_var.set(variant_label_for_choice(preset.variant_choice))
+        for index, var in enumerate(hint_vars):
+            value = (
+                preset.investigator_profession_hints[index]
+                if index < len(preset.investigator_profession_hints)
+                else "custom / 自定义"
+            )
+            var.set(value)
+        _sync_hint_entry_state()
+        _refresh_progress_summary()
+
+    def _save_preset() -> None:
+        selected = filedialog.asksaveasfilename(
+            initialdir=str(PROJECT_ROOT),
+            defaultextension=".json",
+            filetypes=(("JSON preset", "*.json"),),
+        )
+        if not selected:
+            return
+        try:
+            save_gui_run_preset(_current_preset(), Path(selected))
+            status_var.set(f"Preset saved / 预设已保存: {selected}")
+        except (OSError, ValueError) as exc:
+            status_var.set(f"Preset save failed / 预设保存失败: {exc}")
+
+    def _load_preset() -> None:
+        selected = filedialog.askopenfilename(
+            initialdir=str(PROJECT_ROOT),
+            filetypes=(("JSON preset", "*.json"),),
+        )
+        if not selected:
+            return
+        try:
+            _apply_preset(load_gui_run_preset(Path(selected)))
+            status_var.set(f"Preset loaded / 预设已读取: {selected}")
+        except (OSError, ValueError) as exc:
+            status_var.set(f"Preset load failed / 预设读取失败: {exc}")
+
+    def _reset_defaults() -> None:
+        _apply_preset(
+            build_default_gui_run_preset(output_dir=str(initial_config.output_dir))
+        )
+        status_var.set("Preset defaults restored / 已恢复默认预设")
 
     def _set_running(value: bool) -> None:
         state.running = value

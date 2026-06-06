@@ -106,6 +106,22 @@ def test_success_path_passes_expected_gameplay_depth_config(tmp_path: Path) -> N
     assert captured.no_installs_without_allowlist is True
 
 
+def test_success_path_passes_public_safe_player_hints(tmp_path: Path) -> None:
+    recorder = FakeGameplayDepthRunner()
+    run_launcher(
+        _config(
+            tmp_path,
+            player_archetype_hints=("journalist / 记者", "doctor / 医生"),
+        ),
+        gameplay_depth_runner=recorder,
+    )
+
+    assert recorder.calls[0].player_archetype_hints == (
+        "journalist / 记者",
+        "doctor / 医生",
+    )
+
+
 def test_success_path_passes_three_variant_specs(tmp_path: Path) -> None:
     recorder = FakeGameplayDepthRunner()
     run_launcher(_config(tmp_path), gameplay_depth_runner=recorder)
@@ -140,7 +156,7 @@ def test_launcher_writes_status_markdown(tmp_path: Path) -> None:
 
 def test_status_json_contains_core_success_fields(tmp_path: Path) -> None:
     status = run_launcher(
-        _config(tmp_path),
+        _config(tmp_path, player_archetype_hints=("journalist / 记者", "doctor / 医生")),
         gameplay_depth_runner=FakeGameplayDepthRunner(),
     )
 
@@ -149,6 +165,7 @@ def test_status_json_contains_core_success_fields(tmp_path: Path) -> None:
     assert status["gameplay_eval_completed"] is True
     assert status["completed_runs"] == 3
     assert status["success_rate"] == 1.0
+    assert status["player_archetype_hints"] == ["journalist / 记者", "doctor / 医生"]
 
 
 def test_status_json_contains_stop_reason_counts(tmp_path: Path) -> None:

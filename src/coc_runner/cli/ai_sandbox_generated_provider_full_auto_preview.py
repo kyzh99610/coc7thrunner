@@ -533,6 +533,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--provider-base-url")
     parser.add_argument("--script-scenario-stop", choices=("provider_error", "invalid_output", "safety_stop"))
     parser.add_argument("--script-party-stop", choices=("provider_error", "invalid_output", "safety_stop"))
+    parser.add_argument("--player-archetype", action="append")
     parser.add_argument(
         "--script-loop-stop",
         choices=(
@@ -595,6 +596,9 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
                 "phase": "25d" if args.real_provider else "25b",
                 "provider_mode": _provider_mode(args),
                 "test_http_server": str(bool(args.test_http_server)).lower(),
+                "player_archetype_hints": "|".join(
+                    _safe_hint_tuple(args.player_archetype or ())
+                ),
             },
         ),
         generation_port,
@@ -786,6 +790,7 @@ def build_integrated_artifacts(
         table_loop_used=False,
         behavior_memory_updated=False,
     )
+    player_archetype_hints = _safe_hint_tuple(args.player_archetype or ())
     payload: JsonObject = {
         "generation_id": generation_result.request_id,
         **display_locale_payload(str(args.display_locale)),
@@ -825,6 +830,7 @@ def build_integrated_artifacts(
         "run_id": loop_result.run_id if loop_result is not None else _run_id(generation_result),
         "players": args.players,
         "max_rounds": args.max_rounds,
+        "player_archetype_hints": list(player_archetype_hints),
         "actor_order": actor_order,
         "actor_call_order": list(loop_result.actor_call_order) if loop_result else [],
         "stop_reason": stop_reason,
@@ -1149,6 +1155,7 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- not_mock_provider: `{str(bool(payload.get('not_mock_provider'))).lower()}`",
             f"- not_fake_server: `{str(bool(payload.get('not_fake_server'))).lower()}`",
             f"- max_rounds_reached: `{str(bool(payload.get('max_rounds_reached'))).lower()}`",
+            f"- Player archetype hints: `{', '.join(str(item) for item in payload.get('player_archetype_hints', ()))}`",
             "",
             "## Provider JSON contract diagnostics",
             f"- contract_stage: `{payload.get('contract_stage', '')}`",
@@ -2493,6 +2500,21 @@ def _pipe_metadata(value: Any) -> tuple[str, ...]:
     else:
         parts = [str(value)]
     return tuple(dict.fromkeys(part.strip() for part in parts if part and part.strip()))
+
+
+def _safe_hint_tuple(values: Sequence[str]) -> tuple[str, ...]:
+    hints = tuple(_safe_hint(value) for value in values)
+    return tuple(hint for hint in hints if hint)[:4]
+
+
+def _safe_hint(value: Any) -> str:
+    text = str(value or "").strip().replace("\n", " ").replace("\r", " ")
+    allowed = "".join(
+        char for char in text if char.isalnum() or char in " _-/·，,()（）:"
+    )
+    if _scan_forbidden_text(allowed) is not None:
+        return ""
+    return allowed[:96]
 
 
 def _scan_forbidden_text(*texts: str) -> str | None:

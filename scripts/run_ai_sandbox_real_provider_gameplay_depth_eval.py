@@ -81,6 +81,7 @@ class GameplayDepthConfig:
     no_table_loop: bool
     no_behavior_memory: bool
     timeout_seconds: int = 20
+    player_archetype_hints: tuple[str, ...] = ()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -100,6 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--players", type=int, default=2)
     parser.add_argument("--max-rounds", type=int, default=3)
     parser.add_argument("--variant", action="append", required=True)
+    parser.add_argument("--player-archetype", action="append")
     parser.add_argument("--base-url", default=OLLAMA_GENERATE_URL)
     parser.add_argument("--timeout-seconds", type=int, default=20)
     parser.add_argument("--localhost-only", action="store_true")
@@ -128,6 +130,7 @@ def run(
         players=int(args.players),
         max_rounds=int(args.max_rounds),
         variants=tuple(parse_variant_spec(item) for item in args.variant),
+        player_archetype_hints=_safe_hint_tuple(args.player_archetype or ()),
         base_url=str(args.base_url),
         localhost_only=bool(args.localhost_only),
         operator_authorizes_local_resource_use=bool(
@@ -183,6 +186,7 @@ def run_gameplay_depth_eval(
             variant=spec.variant,
             seed=spec.seed,
             display_locale=config.display_locale,
+            player_archetype_hints=config.player_archetype_hints,
             acknowledgements={key: True for key in ACK_FLAGS},
         )
         variant_results.append(
@@ -204,6 +208,22 @@ def parse_variant_spec(value: str) -> VariantRunSpec:
         raise ValueError("--variant must use variant:seed")
     variant, seed = value.split(":", 1)
     return VariantRunSpec(variant=variant.strip(), seed=seed.strip())
+
+
+def _safe_hint_tuple(values: Sequence[str]) -> tuple[str, ...]:
+    hints = tuple(_safe_hint(value) for value in values)
+    return tuple(hint for hint in hints if hint)[:4]
+
+
+def _safe_hint(value: Any) -> str:
+    text = str(value or "").strip().replace("\n", " ").replace("\r", " ")
+    allowed = "".join(
+        char for char in text if char.isalnum() or char in " _-/·，,()（）:"
+    )
+    lowered = allowed.casefold()
+    if any(marker in lowered for marker in FORBIDDEN_MARKERS):
+        return ""
+    return allowed[:96]
 
 
 def validate_config(config: GameplayDepthConfig) -> str | None:
@@ -574,6 +594,7 @@ def build_eval_summary(
         "eval_timestamp_utc": _utc_now_label(),
         "provider_preset": config.provider_preset,
         "provider_model": config.preferred_provider_model,
+        "player_archetype_hints": list(config.player_archetype_hints),
         "run_count": len(variant_results),
         "max_rounds": config.max_rounds,
         "completed_runs": completed_runs,

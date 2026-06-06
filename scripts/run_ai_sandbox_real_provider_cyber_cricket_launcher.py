@@ -70,6 +70,7 @@ class CyberCricketLauncherConfig:
     players: int = 2
     max_rounds: int = 3
     variants: tuple[VariantRunSpec, ...] = DEFAULT_VARIANTS
+    player_archetype_hints: tuple[str, ...] = ()
     base_url: str = OLLAMA_GENERATE_URL
     localhost_only: bool = False
     operator_authorizes_local_resource_use: bool = False
@@ -102,6 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--players", type=int, default=2)
     parser.add_argument("--max-rounds", type=int, default=3)
     parser.add_argument("--variant", action="append")
+    parser.add_argument("--player-archetype", action="append")
     parser.add_argument("--timeout-seconds", type=int, default=20)
     parser.add_argument("--localhost-only", action="store_true")
     parser.add_argument("--operator-authorizes-local-resource-use", action="store_true")
@@ -130,6 +132,7 @@ def run(
         players=int(args.players),
         max_rounds=int(args.max_rounds),
         variants=_parse_variants(args.variant),
+        player_archetype_hints=_safe_hint_tuple(args.player_archetype or ()),
         timeout_seconds=int(args.timeout_seconds),
         localhost_only=bool(args.localhost_only),
         operator_authorizes_local_resource_use=bool(
@@ -248,6 +251,7 @@ def _to_gameplay_config(config: CyberCricketLauncherConfig) -> GameplayDepthConf
         players=config.players,
         max_rounds=config.max_rounds,
         variants=config.variants,
+        player_archetype_hints=config.player_archetype_hints,
         base_url=config.base_url,
         localhost_only=config.localhost_only,
         operator_authorizes_local_resource_use=(
@@ -296,6 +300,7 @@ def _build_status(
         "variants": [
             {"variant": spec.variant, "seed": spec.seed} for spec in config.variants
         ],
+        "player_archetype_hints": list(config.player_archetype_hints),
         "launcher_completed": launcher_completed,
         "gameplay_eval_completed": gameplay_eval_completed,
         "completed_runs": _int(gameplay_payload.get("completed_runs")),
@@ -539,6 +544,22 @@ def _parse_variant(value: str) -> VariantRunSpec:
         raise ValueError("--variant must use variant:seed")
     variant, seed = value.split(":", 1)
     return VariantRunSpec(variant=variant.strip(), seed=seed.strip())
+
+
+def _safe_hint_tuple(values: Sequence[str]) -> tuple[str, ...]:
+    hints = tuple(_safe_hint(value) for value in values)
+    return tuple(hint for hint in hints if hint)[:4]
+
+
+def _safe_hint(value: Any) -> str:
+    text = str(value or "").strip().replace("\n", " ").replace("\r", " ")
+    allowed = "".join(
+        char for char in text if char.isalnum() or char in " _-/·，,()（）:"
+    )
+    lowered = allowed.casefold()
+    if any(marker in lowered for marker in FORBIDDEN_MARKERS):
+        return ""
+    return allowed[:96]
 
 
 def _stop_reason_counts(variant_results: Sequence[Any]) -> dict[str, int]:

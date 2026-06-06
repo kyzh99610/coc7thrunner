@@ -391,6 +391,9 @@ class AiSandboxProviderGenerationService:
                     request.variant,
                     request.seed,
                 ),
+                "player_archetype_hints": _pipe_metadata(
+                    dict(request.metadata or {}).get("player_archetype_hints")
+                ),
             }
         )
         scenario_status = _provider_failure_status(scenario_output)
@@ -449,6 +452,9 @@ class AiSandboxProviderGenerationService:
                     request.seed,
                 ),
                 "scenario_id": scenario_artifact.scenario_id,
+                "player_archetype_hints": _pipe_metadata(
+                    dict(request.metadata or {}).get("player_archetype_hints")
+                ),
             }
         )
         party_status = _provider_failure_status(party_output)
@@ -845,6 +851,9 @@ def _build_party_artifact(
         return None
     variant = _party_variant(request.variant, request.seed)
     behavior_summary = generated_variant_behavior_summary(request.variant, request.seed)
+    player_hints = _pipe_metadata(
+        dict(request.metadata or {}).get("player_archetype_hints")
+    )
     prefix = _text(payload.get("roster_prefix") or variant["prefix"])
     duplicate = payload.get("duplicate_actor_ids") is True
     profile_templates: tuple[Mapping[str, Any], ...] = tuple(variant["profile_templates"])
@@ -852,6 +861,7 @@ def _build_party_artifact(
     for index in range(1, players + 1):
         actor_id = "investigator-1" if duplicate and index == 2 else f"investigator-{index}"
         template = profile_templates[index - 1]
+        player_hint = player_hints[index - 1] if index <= len(player_hints) else ""
         investigators.append(
             AiSandboxGeneratedInvestigatorProfileRef.build(
                 actor_id=actor_id,
@@ -874,6 +884,7 @@ def _build_party_artifact(
                     "flaw_or_fear": str(template["flaw_or_fear"]),
                     "personal_hook": str(template["personal_hook"]),
                     "public_summary": str(template["public_summary"]),
+                    "player_archetype_hint": player_hint,
                     "scenario_tie": str(variant["scenario_tie"]),
                     "quality_profile": "distinct_m0_investigator",
                     "variant_behavior_label": str(behavior_summary["behavior_label"]),
@@ -962,6 +973,7 @@ def _build_party_artifact(
             "clue_progression_labels": _join_pipe(
                 behavior_summary["clue_progression_labels"]
             ),
+            "player_archetype_hints": _join_pipe(player_hints),
             "investigator_count": str(players),
         },
     )
@@ -1622,6 +1634,27 @@ def _join_pipe(values: Any) -> str:
     if isinstance(values, Sequence):
         return " | ".join(str(value) for value in values)
     return ""
+
+
+def _pipe_metadata(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        raw_values: Sequence[Any] = value.split("|")
+    elif isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
+        raw_values = value
+    else:
+        raw_values = (value,)
+    safe_values: list[str] = []
+    for item in raw_values:
+        text = _text(item)
+        if not text or _contains_forbidden_marker(text):
+            continue
+        if text not in safe_values:
+            safe_values.append(text)
+        if len(safe_values) >= 4:
+            break
+    return tuple(safe_values)
 
 
 def _text(value: Any) -> str:

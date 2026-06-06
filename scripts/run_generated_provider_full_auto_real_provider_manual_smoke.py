@@ -5,7 +5,7 @@ import io
 import json
 import shutil
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -61,6 +61,20 @@ ACK_FLAGS = {
 
 DEFAULT_PROVIDER_PRESET = "openai-compatible-chat"
 ALLOWED_MANUAL_MAX_ROUNDS = (1, 2, 3, 5)
+FORBIDDEN_MARKERS = (
+    "raw_context",
+    "raw_provider_envelope",
+    "raw_model_output",
+    "session_json",
+    "private_notes",
+    "secret_state_refs",
+    "authoritative_apply",
+    "enqueue_review",
+    "approve_action",
+    "production_ai_enabled",
+    "autonomous_canonical",
+    "canonical_progression",
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -82,6 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--provider-model-source")
     parser.add_argument("--variant", default=DEFAULT_GENERATED_VARIANT)
     parser.add_argument("--seed", default=DEFAULT_GENERATED_SEED)
+    parser.add_argument("--player-archetype", action="append")
     parser.add_argument("--display-locale", default=DEFAULT_DISPLAY_LOCALE)
     parser.add_argument("--timeout-seconds", type=int, default=30)
     parser.add_argument("--width", type=int, default=1280)
@@ -117,6 +132,7 @@ def run_manual_smoke(
     provider_model_source: str | None = None,
     variant: str = DEFAULT_GENERATED_VARIANT,
     seed: str = DEFAULT_GENERATED_SEED,
+    player_archetype_hints: Sequence[str] | None = None,
     display_locale: str = DEFAULT_DISPLAY_LOCALE,
     acknowledgements: Mapping[str, bool] | None = None,
 ) -> dict[str, Any]:
@@ -185,6 +201,7 @@ def run_manual_smoke(
         "smoke_md": output_dir / "generated-provider-full-auto-real-provider-manual-smoke-visual-smoke.md",
         "smoke_png": output_dir / f"generated-provider-full-auto-real-provider-manual-smoke-report-{width}x{height}.png",
     }
+    public_safe_hints = _safe_hint_tuple(player_archetype_hints or ())
 
     cli_stdout = io.StringIO()
     cli_stderr = io.StringIO()
@@ -230,6 +247,8 @@ def run_manual_smoke(
         "--no-process-manager",
         "--no-retry",
     ]
+    for hint in public_safe_hints:
+        cli_args.extend(("--player-archetype", hint))
     if test_http_server:
         cli_args.append("--test-http-server")
     cli_code = run_ai_sandbox_generated_provider_full_auto_preview(
@@ -407,6 +426,7 @@ def run_manual_smoke(
         "turn_contract_actor_role": run_payload.get("turn_contract_actor_role", ""),
         "variant": run_payload.get("variant", variant),
         "seed": run_payload.get("seed", seed),
+        "player_archetype_hints": list(public_safe_hints),
         "generation_provider_call_count": run_payload.get("generation_provider_call_count"),
         "run_provider_call_count": run_payload.get("run_provider_call_count"),
         "total_provider_call_count": run_payload.get("total_provider_call_count"),
@@ -458,6 +478,7 @@ def run(
         provider_model_source=args.provider_model_source,
         variant=args.variant,
         seed=args.seed,
+        player_archetype_hints=tuple(args.player_archetype or ()),
         display_locale=args.display_locale,
         acknowledgements={key: bool(getattr(args, key)) for key in ACK_FLAGS},
     )
@@ -692,6 +713,22 @@ def _provider_model_invalid(value: str) -> bool:
         or len(normalized) > 160
         or any(char in normalized for char in "\r\n\t")
     )
+
+
+def _safe_hint_tuple(values: Sequence[str]) -> tuple[str, ...]:
+    hints = tuple(_safe_hint(value) for value in values)
+    return tuple(hint for hint in hints if hint)[:4]
+
+
+def _safe_hint(value: Any) -> str:
+    text = str(value or "").strip().replace("\n", " ").replace("\r", " ")
+    allowed = "".join(
+        char for char in text if char.isalnum() or char in " _-/·，,()（）:"
+    )
+    lowered = allowed.casefold()
+    if any(marker in lowered for marker in FORBIDDEN_MARKERS):
+        return ""
+    return allowed[:96]
 
 
 if __name__ == "__main__":

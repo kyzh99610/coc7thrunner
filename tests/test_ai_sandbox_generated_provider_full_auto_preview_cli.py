@@ -80,6 +80,26 @@ def test_cli_generates_scenario_party_and_run_for_two_players_two_rounds(tmp_pat
     ]
 
 
+def test_cli_records_public_safe_player_archetype_hints(tmp_path: Path) -> None:
+    result = _run_preview(
+        tmp_path,
+        extra=(
+            "--player-archetype",
+            "journalist / 记者",
+            "--player-archetype",
+            "doctor / 医生",
+        ),
+    )
+
+    assert result.code == 0
+    assert result.run_json["player_archetype_hints"] == [
+        "journalist / 记者",
+        "doctor / 医生",
+    ]
+    assert "Player archetype hints" in result.preview_markdown
+    assert "journalist / 记者" in result.preview_markdown
+
+
 def test_cli_generates_scenario_party_and_run_for_four_players_one_round(tmp_path: Path) -> None:
     result = _run_preview(tmp_path, players=4, max_rounds=1)
 
