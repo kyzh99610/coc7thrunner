@@ -149,8 +149,7 @@ def run(
     )
     payload = run_launcher(config)
     stream = stdout or sys.stdout
-    stream.write(json.dumps(payload, ensure_ascii=False, sort_keys=True))
-    stream.write("\n")
+    _write_json_line(stream, payload)
     return 0 if payload.get("launcher_completed") else 2
 
 
@@ -633,6 +632,11 @@ def _float(value: Any) -> float:
 
 def _utc_now_label() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _write_json_line(stream: TextIO, payload: Mapping[str, Any]) -> None:
+    stream.write(json.dumps(payload, ensure_ascii=True, sort_keys=True))
+    stream.write("\n")
 
 
 if __name__ == "__main__":

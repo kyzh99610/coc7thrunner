@@ -84,6 +84,25 @@ def test_generates_scenario_and_party_for_four_players() -> None:
     assert len(result.party_artifact.investigator_profiles) == 4
 
 
+def test_party_payload_player_count_cannot_override_requested_count() -> None:
+    result = _generate(
+        players=3,
+        port=ScriptedGenerationPort(party_payload={"players": 2}),
+    )
+
+    assert result.validation.is_valid is True
+    assert result.party_artifact is not None
+    assert len(result.party_artifact.investigator_profiles) == 3
+    assert result.party_artifact.party_id.endswith("-3pl")
+    assert result.run_plan is not None
+    assert [actor.actor_id for actor in result.run_plan.actors_in_order] == [
+        "keeper",
+        "investigator-1",
+        "investigator-2",
+        "investigator-3",
+    ]
+
+
 @pytest.mark.parametrize("players", (1, 5))
 def test_rejects_invalid_player_count(players: int) -> None:
     port = ScriptedGenerationPort()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from scripts.run_ai_sandbox_real_provider_cyber_cricket_launcher import (
     CyberCricketLauncherConfig,
     run_launcher,
     validate_launcher_config,
+    _write_json_line,
 )
 from scripts.run_ai_sandbox_real_provider_gameplay_depth_eval import (
     GameplayDepthConfig,
@@ -166,6 +168,20 @@ def test_status_json_contains_core_success_fields(tmp_path: Path) -> None:
     assert status["completed_runs"] == 3
     assert status["success_rate"] == 1.0
     assert status["player_archetype_hints"] == ["journalist / 记者", "doctor / 医生"]
+
+
+def test_stdout_json_escapes_bilingual_player_hints() -> None:
+    stream = io.StringIO()
+
+    _write_json_line(
+        stream,
+        {"player_archetype_hints": ["journalist / 记者", "doctor / 医生"]},
+    )
+
+    text = stream.getvalue()
+    assert "journalist / \\u8bb0\\u8005" in text
+    assert "doctor / \\u533b\\u751f" in text
+    assert "记者" not in text
 
 
 def test_status_json_contains_stop_reason_counts(tmp_path: Path) -> None:

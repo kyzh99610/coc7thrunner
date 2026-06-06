@@ -846,7 +846,7 @@ def _build_party_artifact(
         return None
     if _contains_forbidden_marker(payload):
         return None
-    players = int(payload.get("players") or request.players)
+    players = request.players
     if players < 2 or players > 4:
         return None
     variant = _party_variant(request.variant, request.seed)
