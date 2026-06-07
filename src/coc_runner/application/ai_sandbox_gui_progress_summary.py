@@ -6,6 +6,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from coc_runner.application.ai_sandbox_observer_narration import (
+    build_observer_narration,
+)
+
 
 JsonObject = dict[str, Any]
 
@@ -74,6 +78,8 @@ def build_gui_progress_summary(
     gameplay_payload = _read_json(output_dir / GAMEPLAY_EVAL_JSON_NAME)
     variant_dirs = _variant_dirs(output_dir, launcher_payload)
     artifact_paths = _artifact_paths(output_dir, launcher_payload, variant_dirs)
+    first_run_path = artifact_paths.get("variant_run_json")
+    first_run_payload = _read_json(first_run_path) if first_run_path is not None else {}
     availability = {key: path.exists() for key, path in artifact_paths.items()}
     safe_paths = {
         key: str(path)
@@ -95,6 +101,7 @@ def build_gui_progress_summary(
         players=players,
         max_rounds=max_rounds,
         variant_choice=variant_choice,
+        variant_run_payload=first_run_payload,
     )
     timeline = _timeline_items(
         output_dir=output_dir,
@@ -171,6 +178,14 @@ def render_quality_text(summary: GuiProgressSummary) -> str:
             (
                 "clue_graph_depth_label="
                 f"{_safe_text(quality.get('clue_graph_depth_label')) or 'not_available'}"
+            ),
+            (
+                "spectator_readability_label="
+                f"{_safe_text(quality.get('spectator_readability_label')) or 'not_available'}"
+            ),
+            (
+                "observer_narration_summary_zh="
+                f"{_safe_text(quality.get('observer_narration_summary_zh')) or 'not_available'}"
             ),
         )
     )
@@ -294,9 +309,13 @@ def _quality_summary(
     players: int,
     max_rounds: int,
     variant_choice: str,
+    variant_run_payload: Mapping[str, Any],
 ) -> JsonObject:
     source = launcher_payload or gameplay_payload
     metrics = _mapping(source.get("metrics_summary"))
+    observer_narration = _mapping(variant_run_payload.get("observer_narration"))
+    if not observer_narration and variant_run_payload:
+        observer_narration = build_observer_narration(variant_run_payload)
     return {
         "provider_preset": _safe_text(source.get("provider_preset")) or _safe_text(provider_preset),
         "provider_model": _safe_text(source.get("provider_model")) or _safe_text(provider_model),
@@ -327,6 +346,16 @@ def _quality_summary(
         or _int(metrics.get("npc_memory_present_count")),
         "clue_graph_present_count": _int(source.get("clue_graph_present_count"))
         or _int(metrics.get("clue_graph_present_count")),
+        "spectator_readability_label": _safe_text(
+            observer_narration.get("spectator_readability_label")
+        ),
+        "observer_narration_summary": _safe_text(
+            observer_narration.get("observer_narration_summary")
+        ),
+        "observer_narration_summary_zh": _safe_text(
+            observer_narration.get("observer_narration_summary_zh")
+        ),
+        "next_scene_hook": _safe_text(observer_narration.get("next_scene_hook")),
     }
 
 

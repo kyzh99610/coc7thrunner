@@ -12,6 +12,9 @@ from coc_runner.application.ai_sandbox_cyber_cricket_telemetry import (
     build_cyber_cricket_telemetry,
 )
 from coc_runner.application.ai_sandbox_display_locale import display_locale_payload
+from coc_runner.application.ai_sandbox_observer_narration import (
+    build_observer_narration,
+)
 
 
 REQUIRED_ACK_FLAGS = {
@@ -224,6 +227,9 @@ def render_replay_viewer_html(
     ledger_updates = run_payload.get("ledger_updates_by_round") or ()
     npc_claim_memory = run_payload.get("npc_claim_memory") or {}
     clue_graph = run_payload.get("clue_graph_consistency") or {}
+    observer_narration = run_payload.get("observer_narration") or build_observer_narration(
+        run_payload
+    )
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload,
         replay_viewer_generated=True,
@@ -304,6 +310,27 @@ def render_replay_viewer_html(
         _row("operator_attention_item_count", run_payload.get("operator_attention_item_count")),
         _row("交接注意点", " / ".join(str(item) for item in handoff_notes)),
         _row("operator attention items", " / ".join(str(item) for item in attention_items)),
+        "</dl>",
+        "</section>",
+        '<section class="panel">',
+        "<h2>Observer narration / 观战叙事</h2>",
+        '<div class="cards">',
+        _card(
+            str(observer_narration.get("spectator_readability_label") or ""),
+            str(observer_narration.get("observer_narration_summary_zh") or ""),
+        ),
+        _card(
+            "Next scene hook / 下一幕悬念",
+            str(observer_narration.get("next_scene_hook") or ""),
+        ),
+        "</div>",
+        '<dl class="summary-grid">',
+        _row("observer_narration_summary", observer_narration.get("observer_narration_summary")),
+        _row("observer_narration_summary_zh", observer_narration.get("observer_narration_summary_zh")),
+        _row("round_observer_beats", len(observer_narration.get("round_observer_beats") or ())),
+        _row("highlighted_investigator_actions", len(observer_narration.get("highlighted_investigator_actions") or ())),
+        _row("highlighted_npc_claim_moments", len(observer_narration.get("highlighted_npc_claim_moments") or ())),
+        _row("highlighted_clue_graph_moments", len(observer_narration.get("highlighted_clue_graph_moments") or ())),
         "</dl>",
         "</section>",
         '<section class="panel">',
@@ -567,6 +594,9 @@ def render_replay_viewer_markdown(
     ledger_counts = run_payload.get("ledger_item_counts") or {}
     npc_claim_memory = run_payload.get("npc_claim_memory") or {}
     clue_graph = run_payload.get("clue_graph_consistency") or {}
+    observer_narration = run_payload.get("observer_narration") or build_observer_narration(
+        run_payload
+    )
     telemetry = run_payload.get("cyber_cricket_telemetry") or build_cyber_cricket_telemetry(
         run_payload,
         replay_viewer_generated=True,
@@ -641,6 +671,16 @@ def render_replay_viewer_markdown(
             "",
             "## Operator attention items / operator 注意项",
             attention_lines,
+            "",
+            "## Observer narration / 观战叙事",
+            f"- spectator_readability_label: `{observer_narration.get('spectator_readability_label', '')}`",
+            f"- observer_narration_summary: {observer_narration.get('observer_narration_summary', '')}",
+            f"- observer_narration_summary_zh: {observer_narration.get('observer_narration_summary_zh', '')}",
+            f"- next_scene_hook: {observer_narration.get('next_scene_hook', '')}",
+            f"- round_observer_beats: `{len(observer_narration.get('round_observer_beats') or ())}`",
+            f"- highlighted_investigator_actions: `{len(observer_narration.get('highlighted_investigator_actions') or ())}`",
+            f"- highlighted_npc_claim_moments: `{len(observer_narration.get('highlighted_npc_claim_moments') or ())}`",
+            f"- highlighted_clue_graph_moments: `{len(observer_narration.get('highlighted_clue_graph_moments') or ())}`",
             "",
             "## 逐轮战报 / Battle-log summary",
             f"- battle_log_summary_present: `{str(bool(battle_log.get('battle_log_summary_present'))).lower()}`",

@@ -34,6 +34,9 @@ from coc_runner.application.ai_sandbox_investigation_continuity_ledger import (
     ledger_item_counts,
 )
 from coc_runner.application.ai_sandbox_npc_claim_memory import build_npc_claim_memory
+from coc_runner.application.ai_sandbox_observer_narration import (
+    build_observer_narration,
+)
 from coc_runner.application.ai_sandbox_live_dry_run_client_adapter import (
     MAX_DRY_RUN_TIMEOUT_SECONDS,
     MIN_DRY_RUN_TIMEOUT_SECONDS,
@@ -1023,6 +1026,9 @@ def build_integrated_artifacts(
         telemetry=payload["cyber_cricket_telemetry"],
     )
     payload.update(operator_highlights.to_payload())
+    observer_narration = build_observer_narration(payload)
+    payload["observer_narration"] = observer_narration
+    payload.update(observer_narration)
     payload["cyber_cricket_telemetry"] = build_cyber_cricket_telemetry(payload)
     payload["integrated_fingerprint"] = stable_fingerprint(
         {
@@ -1050,6 +1056,7 @@ def build_integrated_artifacts(
             "npc_claim_memory": payload["npc_claim_memory"],
             "clue_graph_consistency": payload["clue_graph_consistency"],
             "operator_replay_highlights": payload["operator_replay_highlights"],
+            "observer_narration": payload["observer_narration"],
             "stop_reason": payload["stop_reason"],
         }
     )
@@ -1083,6 +1090,9 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
     ledger_counts = payload.get("ledger_item_counts") or {}
     npc_claim_memory = payload.get("npc_claim_memory") or {}
     clue_graph = payload.get("clue_graph_consistency") or {}
+    observer_narration = payload.get("observer_narration") or build_observer_narration(
+        payload
+    )
     investigator_summaries = party_quality.get("investigator_public_summaries") or ()
     investigator_quality = "\n".join(
         (
@@ -1232,6 +1242,16 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             "",
             "## Operator attention items / operator 注意项",
             attention_lines,
+            "",
+            "## Observer narration / 观战叙事",
+            f"- spectator_readability_label: `{observer_narration.get('spectator_readability_label', '')}`",
+            f"- observer_narration_summary: {observer_narration.get('observer_narration_summary', '')}",
+            f"- observer_narration_summary_zh: {observer_narration.get('observer_narration_summary_zh', '')}",
+            f"- next_scene_hook: {observer_narration.get('next_scene_hook', '')}",
+            f"- round_observer_beats: `{len(observer_narration.get('round_observer_beats') or [])}`",
+            f"- highlighted_investigator_actions: `{len(observer_narration.get('highlighted_investigator_actions') or [])}`",
+            f"- highlighted_npc_claim_moments: `{len(observer_narration.get('highlighted_npc_claim_moments') or [])}`",
+            f"- highlighted_clue_graph_moments: `{len(observer_narration.get('highlighted_clue_graph_moments') or [])}`",
             "",
             "## Battle-log summary / 逐轮战报",
             f"- battle_log_summary_present: `{str(bool(battle_log.get('battle_log_summary_present'))).lower()}`",

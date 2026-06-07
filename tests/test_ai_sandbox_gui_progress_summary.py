@@ -101,6 +101,34 @@ def test_progress_summary_extracts_depth_labels(tmp_path: Path) -> None:
     assert summary.quality_summary["clue_graph_depth_label"] == "clue-graph-good-demo"
 
 
+def test_progress_summary_extracts_observer_narration(tmp_path: Path) -> None:
+    output_dir = _completed_output(tmp_path)
+    variant_run = output_dir / "fog-hotel" / RUN_JSON_NAME
+    variant_run.write_text(
+        json.dumps(
+            {
+                "observer_narration": {
+                    "spectator_readability_label": "spectator-readable",
+                    "observer_narration_summary": "Investigators pressed the witness.",
+                    "observer_narration_summary_zh": "调查员连续追问证词，观战节奏清晰。",
+                    "next_scene_hook": "继续追查旅馆账本。",
+                }
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+
+    summary = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    quality_text = render_quality_text(summary)
+
+    assert summary.quality_summary["spectator_readability_label"] == "spectator-readable"
+    assert "observer_narration_summary_zh" in summary.quality_summary
+    assert "spectator_readability_label=spectator-readable" in quality_text
+    assert "调查员连续追问证词" in quality_text
+
+
 def test_progress_summary_creates_human_readable_timeline(tmp_path: Path) -> None:
     summary = build_gui_progress_summary(
         _completed_output(tmp_path),
