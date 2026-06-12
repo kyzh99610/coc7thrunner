@@ -66,10 +66,15 @@ if str(PROJECT_ROOT) not in sys.path:
 from coc_runner.application.ai_sandbox_actual_http_transport import is_localhost_url
 from coc_runner.application.ai_sandbox_display_locale import DEFAULT_DISPLAY_LOCALE
 from coc_runner.application.ai_sandbox_gui_progress_summary import (
+    PREVIEW_MD_NAME,
     build_gui_progress_summary,
     render_progress_text,
     render_quality_text,
     render_timeline_text,
+)
+from coc_runner.application.ai_sandbox_gui_observer_playback import (
+    build_observer_playback_summary,
+    render_observer_playback_text,
 )
 from coc_runner.application.ai_sandbox_gui_run_presets import (
     AiSandboxGuiRunPreset,
@@ -150,6 +155,7 @@ ARTIFACT_BUTTON_LABELS: Mapping[str, str] = {
     "output_folder": "Open Output Folder / 打开输出目录",
     "launcher_status_md": "Open Status Markdown / 打开状态说明",
     "gameplay_depth_eval_md": "Open Gameplay Report / 打开跑团战报",
+    "preview_md": "Open Preview / 打开预览",
     "replay_viewer_html": "Open Replay Viewer / 打开回放",
     "html_report": "Open HTML Report / 打开 HTML 报告",
 }
@@ -172,6 +178,17 @@ PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "live_progress": "Live Progress / 实时进度",
     "observer_timeline": "Observer Timeline / 观战时间线",
     "quality_summary": "Quality Summary / 调查质量摘要",
+    "observer_playback": "Observer Playback / 观战回放",
+    "timeline": "Timeline / 时间线",
+    "selected_beat": "Selected Beat / 当前片段",
+    "investigator_highlights": "Investigator Highlights / 调查员高光",
+    "npc_claim_highlights": "NPC Claim Highlights / NPC 证词高光",
+    "clue_highlights": "Clue Highlights / 线索高光",
+    "narration": "Narration / 观战叙事",
+    "fallback": (
+        "Run completed, but playback details are not available yet. / "
+        "跑团已完成，但观战回放细节暂不可用。"
+    ),
 }
 SECTION_LABELS = (
     "Model / 模型",
@@ -182,6 +199,7 @@ SECTION_LABELS = (
     "Live Progress / 实时进度",
     "Observer Timeline / 观战时间线",
     "Quality Summary / 调查质量摘要",
+    "Observer Playback / 观战回放",
     "Artifacts / 产物",
     "Log / 日志",
 )
@@ -577,6 +595,7 @@ def artifact_paths_from_status(
             first_variant
             / "generated-provider-full-auto-real-provider-manual-smoke-report.html"
         )
+        artifacts["preview_md"] = str(first_variant / PREVIEW_MD_NAME)
     return artifacts
 
 
@@ -790,6 +809,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
     progress_var = tk.StringVar(value="")
     timeline_var = tk.StringVar(value="")
     quality_var = tk.StringVar(value="")
+    playback_var = tk.StringVar(value="")
     provider_preset_var = tk.StringVar(value=initial_config.provider_preset)
     provider_model_var = tk.StringVar(value=initial_config.provider_model)
     base_url_var = tk.StringVar(value=initial_config.base_url)
@@ -814,6 +834,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             "output_folder",
             "launcher_status_md",
             "gameplay_depth_eval_md",
+            "preview_md",
             "replay_viewer_html",
             "html_report",
         )
@@ -994,6 +1015,16 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         anchor="w"
     )
 
+    playback_frame = ttk.LabelFrame(
+        frame,
+        text=PROGRESS_PANEL_LABELS["observer_playback"],
+        padding=10,
+    )
+    playback_frame.pack(fill="x", pady=(10, 0))
+    ttk.Label(playback_frame, textvariable=playback_var, wraplength=860).pack(
+        anchor="w"
+    )
+
     artifact_frame = ttk.LabelFrame(frame, text="Artifacts / 产物", padding=10)
     artifact_frame.pack(fill="x", pady=(10, 0))
     for index, (key, var) in enumerate(artifact_vars.items()):
@@ -1148,6 +1179,11 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         progress_var.set(render_progress_text(summary))
         timeline_var.set(render_timeline_text(summary))
         quality_var.set(render_quality_text(summary))
+        playback = build_observer_playback_summary(
+            summary,
+            project_root=PROJECT_ROOT,
+        )
+        playback_var.set(render_observer_playback_text(playback))
 
     def _start_run() -> None:
         config = _current_config()

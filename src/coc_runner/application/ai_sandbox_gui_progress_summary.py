@@ -18,6 +18,7 @@ LAUNCHER_STATUS_MD_NAME = "ai-sandbox-real-provider-cyber-cricket-launcher-statu
 GAMEPLAY_EVAL_JSON_NAME = "ai-sandbox-real-provider-gameplay-depth-eval.json"
 GAMEPLAY_EVAL_MD_NAME = "ai-sandbox-real-provider-gameplay-depth-eval.md"
 RUN_JSON_NAME = "generated-provider-full-auto-real-provider-manual-smoke-run.json"
+PREVIEW_MD_NAME = "generated-provider-full-auto-real-provider-manual-smoke-preview.md"
 REPLAY_VIEWER_HTML_NAME = (
     "generated-provider-full-auto-real-provider-manual-smoke-replay-viewer.html"
 )
@@ -230,6 +231,7 @@ def _artifact_paths(
     first_variant = next(iter(variant_dirs), None)
     if first_variant is not None:
         artifacts["variant_run_json"] = first_variant / RUN_JSON_NAME
+        artifacts["preview_md"] = first_variant / PREVIEW_MD_NAME
         artifacts["replay_viewer_html"] = first_variant / REPLAY_VIEWER_HTML_NAME
         artifacts["html_report"] = first_variant / HTML_REPORT_NAME
     return artifacts

@@ -95,6 +95,7 @@ def test_gui_start_and_artifact_button_labels_are_human_readable() -> None:
     assert "打开输出目录" in artifact_labels["output_folder"]
     assert "打开状态说明" in artifact_labels["launcher_status_md"]
     assert "打开跑团战报" in artifact_labels["gameplay_depth_eval_md"]
+    assert "打开预览" in artifact_labels["preview_md"]
     assert "打开回放" in artifact_labels["replay_viewer_html"]
     assert "打开 HTML 报告" in artifact_labels["html_report"]
 
@@ -105,6 +106,13 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     assert labels["live_progress"] == "Live Progress / 实时进度"
     assert labels["observer_timeline"] == "Observer Timeline / 观战时间线"
     assert labels["quality_summary"] == "Quality Summary / 调查质量摘要"
+    assert labels["observer_playback"] == "Observer Playback / 观战回放"
+    assert labels["timeline"] == "Timeline / 时间线"
+    assert labels["selected_beat"] == "Selected Beat / 当前片段"
+    assert labels["investigator_highlights"] == "Investigator Highlights / 调查员高光"
+    assert labels["npc_claim_highlights"] == "NPC Claim Highlights / NPC 证词高光"
+    assert labels["clue_highlights"] == "Clue Highlights / 线索高光"
+    assert labels["narration"] == "Narration / 观战叙事"
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -129,9 +137,31 @@ def test_gui_sections_group_human_workflow() -> None:
         "Live Progress / 实时进度",
         "Observer Timeline / 观战时间线",
         "Quality Summary / 调查质量摘要",
+        "Observer Playback / 观战回放",
         "Artifacts / 产物",
         "Log / 日志",
     ]
+
+
+def test_gui_source_includes_observer_playback_controls() -> None:
+    source = Path("scripts/run_ai_sandbox_cyber_cricket_gui.py").read_text(
+        encoding="utf-8"
+    )
+
+    assert "Observer Playback / 观战回放" in source
+    assert "Timeline / 时间线" in source
+    assert "Selected Beat / 当前片段" in source
+    assert "Investigator Highlights / 调查员高光" in source
+    assert "NPC Claim Highlights / NPC 证词高光" in source
+    assert "Clue Highlights / 线索高光" in source
+    assert "Narration / 观战叙事" in source
+    assert "Live Progress / 实时进度" in source
+    assert "Observer Timeline / 观战时间线" in source
+    assert "Quality Summary / 调查质量摘要" in source
+    assert "production_db_service" not in source
+    assert "review_service" not in source
+    assert "approve_service" not in source
+    assert "table_loop_service" not in source
 
 
 def test_gui_copy_exposes_local_scenario_pack_controls() -> None:
