@@ -71,6 +71,7 @@ class CyberCricketLauncherConfig:
     max_rounds: int = 3
     variants: tuple[VariantRunSpec, ...] = DEFAULT_VARIANTS
     player_archetype_hints: tuple[str, ...] = ()
+    local_scenario_pack_path: str = ""
     base_url: str = OLLAMA_GENERATE_URL
     localhost_only: bool = False
     operator_authorizes_local_resource_use: bool = False
@@ -104,6 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-rounds", type=int, default=3)
     parser.add_argument("--variant", action="append")
     parser.add_argument("--player-archetype", action="append")
+    parser.add_argument("--local-scenario-pack")
     parser.add_argument("--timeout-seconds", type=int, default=20)
     parser.add_argument("--localhost-only", action="store_true")
     parser.add_argument("--operator-authorizes-local-resource-use", action="store_true")
@@ -133,6 +135,7 @@ def run(
         max_rounds=int(args.max_rounds),
         variants=_parse_variants(args.variant),
         player_archetype_hints=_safe_hint_tuple(args.player_archetype or ()),
+        local_scenario_pack_path=str(args.local_scenario_pack or ""),
         timeout_seconds=int(args.timeout_seconds),
         localhost_only=bool(args.localhost_only),
         operator_authorizes_local_resource_use=bool(
@@ -251,6 +254,7 @@ def _to_gameplay_config(config: CyberCricketLauncherConfig) -> GameplayDepthConf
         max_rounds=config.max_rounds,
         variants=config.variants,
         player_archetype_hints=config.player_archetype_hints,
+        local_scenario_pack_path=config.local_scenario_pack_path,
         base_url=config.base_url,
         localhost_only=config.localhost_only,
         operator_authorizes_local_resource_use=(
@@ -300,6 +304,8 @@ def _build_status(
             {"variant": spec.variant, "seed": spec.seed} for spec in config.variants
         ],
         "player_archetype_hints": list(config.player_archetype_hints),
+        "local_scenario_pack_requested": bool(config.local_scenario_pack_path),
+        "local_scenario_pack_path": config.local_scenario_pack_path,
         "launcher_completed": launcher_completed,
         "gameplay_eval_completed": gameplay_eval_completed,
         "completed_runs": _int(gameplay_payload.get("completed_runs")),
@@ -484,6 +490,8 @@ def _render_markdown(status: Mapping[str, Any]) -> str:
             f"- players: `{status.get('players')}`",
             f"- max_rounds: `{status.get('max_rounds')}`",
             f"- variants: `{_variant_label(status)}`",
+            f"- local_scenario_pack_requested: `{status.get('local_scenario_pack_requested')}`",
+            f"- local_scenario_pack_path: `{status.get('local_scenario_pack_path', '')}`",
             f"- launcher_completed: `{status.get('launcher_completed')}`",
             f"- gameplay_eval_completed: `{status.get('gameplay_eval_completed')}`",
             f"- completed_runs: `{status.get('completed_runs')}`",

@@ -51,6 +51,12 @@ from coc_runner.application.ai_sandbox_local_provider_preset import (
     local_provider_response_shape,
     validate_local_provider_preset,
 )
+from coc_runner.application.ai_sandbox_local_scenario_pack import (
+    compact_scenario_pack_context,
+    load_local_scenario_pack,
+    scenario_pack_context_json,
+    scenario_pack_metadata,
+)
 from coc_runner.application.ai_sandbox_provider_full_auto_loop_service import (
     AiSandboxProviderFullAutoActorInput,
     AiSandboxProviderFullAutoLoopInput,
@@ -518,6 +524,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--players", required=True, type=int)
     parser.add_argument("--max-rounds", required=True, type=int)
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--local-scenario-pack")
     parser.add_argument("--mock-provider", action="store_true")
     parser.add_argument("--real-provider", action="store_true")
     parser.add_argument("--provider-preset")
@@ -582,6 +589,28 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
         _write_error(errors, "generated_provider_full_auto_preview_invalid_args", invalid[0], invalid[1])
         return 2
 
+    try:
+        scenario_pack_payload = (
+            load_local_scenario_pack(Path(args.local_scenario_pack))
+            if args.local_scenario_pack
+            else {}
+        )
+    except ValueError as exc:
+        _write_error(
+            errors,
+            "generated_provider_full_auto_preview_invalid_scenario_pack",
+            str(exc),
+            "--local-scenario-pack",
+        )
+        return 2
+    scenario_pack_context = (
+        compact_scenario_pack_context(scenario_pack_payload)
+        if scenario_pack_payload
+        else {}
+    )
+    setattr(args, "scenario_pack_payload", scenario_pack_payload)
+    setattr(args, "scenario_pack_context", scenario_pack_context)
+
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -601,6 +630,11 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
                 "test_http_server": str(bool(args.test_http_server)).lower(),
                 "player_archetype_hints": "|".join(
                     _safe_hint_tuple(args.player_archetype or ())
+                ),
+                "local_scenario_pack_context": (
+                    scenario_pack_context_json(scenario_pack_payload)
+                    if scenario_pack_payload
+                    else ""
                 ),
             },
         ),
@@ -701,6 +735,9 @@ def run_ai_sandbox_generated_provider_full_auto_preview(
             "db_written": False,
             "review_enqueued": False,
             "canonical_state_mutated": False,
+            "local_scenario_pack_used": payload.get("local_scenario_pack_used", False),
+            "scenario_pack_id": payload.get("scenario_pack_id", ""),
+            "scenario_pack_title": payload.get("scenario_pack_title", ""),
         },
     )
     return 0
@@ -794,6 +831,10 @@ def build_integrated_artifacts(
         behavior_memory_updated=False,
     )
     player_archetype_hints = _safe_hint_tuple(args.player_archetype or ())
+    scenario_pack_payload = getattr(args, "scenario_pack_payload", {}) or {}
+    scenario_pack_fields = (
+        scenario_pack_metadata(scenario_pack_payload) if scenario_pack_payload else {}
+    )
     payload: JsonObject = {
         "generation_id": generation_result.request_id,
         **display_locale_payload(str(args.display_locale)),
@@ -834,6 +875,17 @@ def build_integrated_artifacts(
         "players": args.players,
         "max_rounds": args.max_rounds,
         "player_archetype_hints": list(player_archetype_hints),
+        "local_scenario_pack_used": bool(scenario_pack_fields),
+        "scenario_pack_id": scenario_pack_fields.get("scenario_pack_id", ""),
+        "scenario_pack_title": scenario_pack_fields.get("scenario_pack_title", ""),
+        "scenario_pack_title_zh": scenario_pack_fields.get("scenario_pack_title_zh", ""),
+        "scenario_pack_summary": scenario_pack_fields.get("scenario_pack_summary", ""),
+        "scenario_pack_summary_zh": scenario_pack_fields.get("scenario_pack_summary_zh", ""),
+        "scenario_pack_public_safe": scenario_pack_fields.get("scenario_pack_public_safe", False),
+        "scenario_pack_not_authoritative": scenario_pack_fields.get("scenario_pack_not_authoritative", False),
+        "scenario_pack_location_count": scenario_pack_fields.get("scenario_pack_location_count", 0),
+        "scenario_pack_npc_count": scenario_pack_fields.get("scenario_pack_npc_count", 0),
+        "scenario_pack_clue_seed_count": scenario_pack_fields.get("scenario_pack_clue_seed_count", 0),
         "actor_order": actor_order,
         "actor_call_order": list(loop_result.actor_call_order) if loop_result else [],
         "stop_reason": stop_reason,
@@ -1166,6 +1218,19 @@ def render_preview_markdown(payload: Mapping[str, Any]) -> str:
             f"- not_fake_server: `{str(bool(payload.get('not_fake_server'))).lower()}`",
             f"- max_rounds_reached: `{str(bool(payload.get('max_rounds_reached'))).lower()}`",
             f"- Player archetype hints: `{', '.join(str(item) for item in payload.get('player_archetype_hints', ()))}`",
+            "",
+            "## Local scenario pack / 本地团本 JSON",
+            f"- local_scenario_pack_used: `{str(bool(payload.get('local_scenario_pack_used'))).lower()}`",
+            f"- scenario_pack_id: `{payload.get('scenario_pack_id', '')}`",
+            f"- scenario_pack_title: {payload.get('scenario_pack_title', '')}",
+            f"- scenario_pack_title_zh: {payload.get('scenario_pack_title_zh', '')}",
+            f"- scenario_pack_summary: {payload.get('scenario_pack_summary', '')}",
+            f"- scenario_pack_summary_zh: {payload.get('scenario_pack_summary_zh', '')}",
+            f"- scenario_pack_public_safe: `{str(bool(payload.get('scenario_pack_public_safe'))).lower()}`",
+            f"- scenario_pack_not_authoritative: `{str(bool(payload.get('scenario_pack_not_authoritative'))).lower()}`",
+            f"- Locations: `{payload.get('scenario_pack_location_count', 0)}`",
+            f"- NPCs: `{payload.get('scenario_pack_npc_count', 0)}`",
+            f"- Clue seeds: `{payload.get('scenario_pack_clue_seed_count', 0)}`",
             "",
             "## Provider JSON contract diagnostics",
             f"- contract_stage: `{payload.get('contract_stage', '')}`",

@@ -77,6 +77,9 @@ from coc_runner.application.ai_sandbox_gui_run_presets import (
     load_gui_run_preset,
     save_gui_run_preset,
 )
+from coc_runner.application.ai_sandbox_local_scenario_pack import (
+    load_local_scenario_pack,
+)
 from scripts.run_ai_sandbox_real_provider_cyber_cricket_launcher import (
     STATUS_JSON_NAME,
     STATUS_MD_NAME,
@@ -116,6 +119,18 @@ SCENARIO_HELP_TEXT = (
     "These are generated demo variants, not bundled copyrighted scenarios. / "
     "这些是自动生成的 demo 变体，不是内置的版权团本。"
 )
+SCENARIO_PACK_LABELS: Mapping[str, str] = {
+    "section": "Local scenario pack / 本地团本 JSON",
+    "demo_scenarios": "Demo scenarios / Demo 团本",
+    "load": "Load Scenario Pack / 读取团本 JSON",
+    "clear": "Clear Scenario Pack / 清除团本",
+    "title": "Scenario title",
+    "summary": "Scenario summary",
+    "locations": "Locations",
+    "npcs": "NPCs",
+    "clue_seeds": "Clue seeds",
+    "recommended_archetypes": "Recommended investigator archetypes",
+}
 MODEL_HELP_TEXT = (
     "Use this unless you are testing another local Ollama model. Bigger models "
     "may fail JSON contracts unless profiled. / 默认即可；除非你在测试其他本地 "
@@ -183,6 +198,7 @@ class CyberCricketGuiConfig:
     max_rounds: int = 5
     variant_choice: str = "all-three"
     player_archetype_hints: tuple[str, ...] = ("journalist", "doctor")
+    local_scenario_pack_path: str = ""
     timeout_seconds: int = 20
     localhost_only: bool = True
     raw_body_never_persisted_ack: bool = True
@@ -254,6 +270,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-rounds", type=int, default=5)
     parser.add_argument("--variant-choice", default="all-three")
     parser.add_argument("--player-archetype", action="append")
+    parser.add_argument("--local-scenario-pack")
     parser.add_argument("--timeout-seconds", type=int, default=20)
     return parser
 
@@ -270,6 +287,7 @@ def run(argv: Sequence[str] | None = None, *, stdout: TextIO | None = None) -> i
         max_rounds=int(args.max_rounds),
         variant_choice=str(args.variant_choice),
         player_archetype_hints=tuple(args.player_archetype or ("journalist", "doctor")),
+        local_scenario_pack_path=str(args.local_scenario_pack or ""),
         timeout_seconds=int(args.timeout_seconds),
     )
     if args.headless_smoke:
@@ -309,6 +327,11 @@ def validate_gui_config(config: CyberCricketGuiConfig) -> str:
         return "max_rounds_must_be_3_or_5"
     if config.variant_choice not in SUPPORTED_VARIANT_CHOICES:
         return "unsupported_variant_choice"
+    if config.local_scenario_pack_path:
+        try:
+            load_local_scenario_pack(Path(config.local_scenario_pack_path))
+        except ValueError:
+            return "invalid_local_scenario_pack"
     if not config.localhost_only:
         return "missing_ack:localhost_only"
     if not is_localhost_url(config.base_url):
@@ -341,6 +364,7 @@ def gui_ux_copy() -> JsonObject:
         "scenario_labels": dict(SCENARIO_LABELS),
         "artifact_button_labels": dict(ARTIFACT_BUTTON_LABELS),
         "preset_action_labels": dict(PRESET_ACTION_LABELS),
+        "scenario_pack_labels": dict(SCENARIO_PACK_LABELS),
         "investigator_role_options": list(INVESTIGATOR_ROLE_OPTIONS),
         "progress_panel_labels": dict(PROGRESS_PANEL_LABELS),
         "section_labels": list(SECTION_LABELS),
@@ -448,6 +472,8 @@ def build_launcher_command(
         command.extend(["--variant", variant_arg])
     for hint in public_safe_archetype_hints(config):
         command.extend(["--player-archetype", hint])
+    if config.local_scenario_pack_path:
+        command.extend(["--local-scenario-pack", config.local_scenario_pack_path])
     return command
 
 
@@ -659,6 +685,8 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "max_rounds": config.max_rounds,
         "variant_choice": config.variant_choice,
         "player_archetype_hints": list(public_safe_archetype_hints(config)),
+        "local_scenario_pack_used": bool(config.local_scenario_pack_path),
+        "local_scenario_pack_path": config.local_scenario_pack_path,
         "command": command,
         "raw_provider_body_persisted": False,
         "db_written": False,

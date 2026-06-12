@@ -124,6 +124,18 @@ def test_success_path_passes_public_safe_player_hints(tmp_path: Path) -> None:
     )
 
 
+def test_success_path_passes_local_scenario_pack_path(tmp_path: Path) -> None:
+    recorder = FakeGameplayDepthRunner()
+    pack_path = tmp_path / "fog-library-demo.json"
+
+    run_launcher(
+        _config(tmp_path, local_scenario_pack_path=str(pack_path)),
+        gameplay_depth_runner=recorder,
+    )
+
+    assert recorder.calls[0].local_scenario_pack_path == str(pack_path)
+
+
 def test_success_path_passes_three_variant_specs(tmp_path: Path) -> None:
     recorder = FakeGameplayDepthRunner()
     run_launcher(_config(tmp_path), gameplay_depth_runner=recorder)

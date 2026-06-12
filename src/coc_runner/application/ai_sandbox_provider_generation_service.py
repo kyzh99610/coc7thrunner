@@ -378,6 +378,7 @@ class AiSandboxProviderGenerationService:
                 stop_reason=AiSandboxFullAutoStopReason.ACTOR_GENERATION_FAILED,
                 provider_called_count=0,
             )
+        scenario_pack_context = _local_scenario_pack_context(request)
 
         scenario_output = provider_port.generate_scenario(
             {
@@ -394,6 +395,7 @@ class AiSandboxProviderGenerationService:
                 "player_archetype_hints": _pipe_metadata(
                     dict(request.metadata or {}).get("player_archetype_hints")
                 ),
+                "local_scenario_pack_context": scenario_pack_context,
             }
         )
         scenario_status = _provider_failure_status(scenario_output)
@@ -455,6 +457,7 @@ class AiSandboxProviderGenerationService:
                 "player_archetype_hints": _pipe_metadata(
                     dict(request.metadata or {}).get("player_archetype_hints")
                 ),
+                "local_scenario_pack_context": scenario_pack_context,
             }
         )
         party_status = _provider_failure_status(party_output)
@@ -579,17 +582,47 @@ def _build_scenario_artifact(
         return None
     variant = _scenario_variant(request.variant, request.seed)
     behavior_summary = generated_variant_behavior_summary(request.variant, request.seed)
+    scenario_pack_context = _local_scenario_pack_context(request)
     public_premise = _text(
         payload.get("public_premise")
+        or scenario_pack_context.get("scenario_pack_summary")
+        or scenario_pack_context.get("scenario_pack_summary_zh")
         or variant["public_premise"]
     )
     if not public_premise:
         return None
-    title = _text(payload.get("title") or variant["title"])
-    scenario_id = _text(payload.get("scenario_id") or variant["scenario_id"])
-    location_names = tuple(variant["location_names"])
-    npc_names = tuple(variant["npc_names"])
-    clue_names = tuple(variant["clue_names"])
+    title = _text(
+        payload.get("title")
+        or scenario_pack_context.get("scenario_pack_title")
+        or variant["title"]
+    )
+    scenario_id = _text(
+        payload.get("scenario_id")
+        or scenario_pack_context.get("scenario_pack_id")
+        or variant["scenario_id"]
+    )
+    location_names = _pack_labels(
+        scenario_pack_context,
+        section="locations",
+        zh_key="name_zh",
+        en_key="name",
+        fallback=tuple(variant["location_names"]),
+    )
+    npc_names = _pack_labels(
+        scenario_pack_context,
+        section="public_npcs",
+        zh_key="display_name_zh",
+        en_key="display_name",
+        fallback=tuple(variant["npc_names"]),
+    )
+    clue_names = _pack_labels(
+        scenario_pack_context,
+        section="clue_seeds",
+        zh_key="clue_label_zh",
+        en_key="clue_label",
+        fallback=tuple(variant["clue_names"]),
+        minimum=5,
+    )
     location_refs = (
         AiSandboxGeneratedLocationRef.build(
             location_id="loc-fog-hotel-lobby",
@@ -768,6 +801,7 @@ def _build_scenario_artifact(
         )
     opening_summary = _text(
         payload.get("opening_scene")
+        or scenario_pack_context.get("opening_situation")
         or variant["opening_scene"]
     )
     return AiSandboxGeneratedScenarioArtifact.build(
@@ -829,11 +863,16 @@ def _build_scenario_artifact(
                 behavior_summary["clue_progression_labels"]
             ),
             "pressure_type": str(behavior_summary["pressure_type"]),
-            "location_count": "3",
-            "npc_count": "3",
-            "clue_count": "5",
+            "location_count": str(len(location_names)),
+            "npc_count": str(len(npc_names)),
+            "clue_count": str(len(clue_names)),
             "core_clue_count": "3",
             "red_herring_count": "1",
+            "local_scenario_pack_used": str(bool(scenario_pack_context)).lower(),
+            "scenario_pack_id": str(scenario_pack_context.get("scenario_pack_id", "")),
+            "scenario_pack_title": str(scenario_pack_context.get("scenario_pack_title", "")),
+            "scenario_pack_public_safe": "true" if scenario_pack_context else "",
+            "scenario_pack_not_authoritative": "true" if scenario_pack_context else "",
         },
     )
 
@@ -1655,6 +1694,49 @@ def _pipe_metadata(value: Any) -> tuple[str, ...]:
         if len(safe_values) >= 4:
             break
     return tuple(safe_values)
+
+
+def _local_scenario_pack_context(
+    request: AiSandboxProviderGenerationRequest,
+) -> Mapping[str, Any]:
+    value = dict(request.metadata or {}).get("local_scenario_pack_context")
+    if not value or not isinstance(value, str):
+        return {}
+    try:
+        payload = json.loads(value)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(payload, Mapping) or _contains_forbidden_marker(payload):
+        return {}
+    return payload
+
+
+def _pack_labels(
+    context: Mapping[str, Any],
+    *,
+    section: str,
+    zh_key: str,
+    en_key: str,
+    fallback: tuple[str, ...],
+    minimum: int = 3,
+) -> tuple[str, ...]:
+    values: list[str] = []
+    for item in _sequence(context.get(section)):
+        mapping = item if isinstance(item, Mapping) else {}
+        label = _text(mapping.get(zh_key) or mapping.get(en_key))
+        if label and not _contains_forbidden_marker(label):
+            values.append(label)
+    for item in fallback:
+        if len(values) >= minimum:
+            break
+        values.append(_text(item))
+    return tuple(values[: max(minimum, len(values))])
+
+
+def _sequence(value: Any) -> tuple[Any, ...]:
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return tuple(value)
+    return ()
 
 
 def _text(value: Any) -> str:

@@ -96,6 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--provider-model-source")
     parser.add_argument("--variant", default=DEFAULT_GENERATED_VARIANT)
     parser.add_argument("--seed", default=DEFAULT_GENERATED_SEED)
+    parser.add_argument("--local-scenario-pack")
     parser.add_argument("--player-archetype", action="append")
     parser.add_argument("--display-locale", default=DEFAULT_DISPLAY_LOCALE)
     parser.add_argument("--timeout-seconds", type=int, default=30)
@@ -132,6 +133,7 @@ def run_manual_smoke(
     provider_model_source: str | None = None,
     variant: str = DEFAULT_GENERATED_VARIANT,
     seed: str = DEFAULT_GENERATED_SEED,
+    local_scenario_pack_path: str | None = None,
     player_archetype_hints: Sequence[str] | None = None,
     display_locale: str = DEFAULT_DISPLAY_LOCALE,
     acknowledgements: Mapping[str, bool] | None = None,
@@ -247,6 +249,8 @@ def run_manual_smoke(
         "--no-process-manager",
         "--no-retry",
     ]
+    if local_scenario_pack_path:
+        cli_args.extend(("--local-scenario-pack", str(local_scenario_pack_path)))
     for hint in public_safe_hints:
         cli_args.extend(("--player-archetype", hint))
     if test_http_server:
@@ -478,6 +482,7 @@ def run(
         provider_model_source=args.provider_model_source,
         variant=args.variant,
         seed=args.seed,
+        local_scenario_pack_path=args.local_scenario_pack,
         player_archetype_hints=tuple(args.player_archetype or ()),
         display_locale=args.display_locale,
         acknowledgements={key: bool(getattr(args, key)) for key in ACK_FLAGS},

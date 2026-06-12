@@ -9,6 +9,10 @@ from coc_runner.application.ai_sandbox_gui_progress_summary import (
     build_gui_progress_summary,
     render_progress_text,
 )
+from coc_runner.application.ai_sandbox_local_scenario_pack import (
+    build_sample_local_scenario_pack,
+    write_local_scenario_pack,
+)
 from scripts.run_ai_sandbox_cyber_cricket_gui import (
     DEFAULT_PROVIDER_MODEL,
     DEFAULT_PROVIDER_PRESET,
@@ -130,6 +134,16 @@ def test_gui_sections_group_human_workflow() -> None:
     ]
 
 
+def test_gui_copy_exposes_local_scenario_pack_controls() -> None:
+    labels = gui_ux_copy()["scenario_pack_labels"]
+
+    assert labels["section"] == "Local scenario pack / 本地团本 JSON"
+    assert labels["demo_scenarios"] == "Demo scenarios / Demo 团本"
+    assert labels["load"] == "Load Scenario Pack / 读取团本 JSON"
+    assert labels["clear"] == "Clear Scenario Pack / 清除团本"
+    assert labels["clue_seeds"] == "Clue seeds"
+
+
 def test_gui_config_rejects_remote_provider_url(tmp_path: Path) -> None:
     config = _config(tmp_path, base_url="https://example.com/api/generate")
 
@@ -195,6 +209,34 @@ def test_gui_command_builder_includes_custom_public_safe_player_hints(
     assert "--player-archetype journalist / 记者" in command_text
     assert "--player-archetype doctor / 医生" in command_text
     assert "--player-archetype detective / 侦探" in command_text
+
+
+def test_gui_command_builder_includes_local_scenario_pack_path(tmp_path: Path) -> None:
+    pack_path = tmp_path / "fog-library-demo-scenario-pack.json"
+    write_local_scenario_pack(build_sample_local_scenario_pack(), pack_path)
+
+    command_text = " ".join(
+        build_launcher_command(
+            _config(tmp_path, local_scenario_pack_path=str(pack_path)),
+            python_executable="python",
+        )
+    )
+
+    assert "--local-scenario-pack" in command_text
+    assert str(pack_path) in command_text
+    assert validate_gui_config(
+        _config(tmp_path, local_scenario_pack_path=str(pack_path))
+    ) == ""
+
+
+def test_gui_rejects_invalid_local_scenario_pack(tmp_path: Path) -> None:
+    pack_path = tmp_path / "bad-pack.json"
+    pack_path.write_text('{"title":"missing required fields"}', encoding="utf-8")
+
+    assert (
+        validate_gui_config(_config(tmp_path, local_scenario_pack_path=str(pack_path)))
+        == "invalid_local_scenario_pack"
+    )
 
 
 def test_gui_command_builder_uses_repo_venv_python_by_default(tmp_path: Path) -> None:

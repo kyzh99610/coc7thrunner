@@ -22,6 +22,10 @@ from coc_runner.application.ai_sandbox_live_dry_run_client_adapter import (
     AiSandboxLiveDryRunHttpResponse,
     AiSandboxLiveDryRunTransportTimeout,
 )
+from coc_runner.application.ai_sandbox_local_scenario_pack import (
+    build_sample_local_scenario_pack,
+    write_local_scenario_pack,
+)
 from coc_runner.cli.ai_sandbox_generated_provider_full_auto_preview import (
     run_ai_sandbox_generated_provider_full_auto_preview,
 )
@@ -98,6 +102,25 @@ def test_cli_records_public_safe_player_archetype_hints(tmp_path: Path) -> None:
     ]
     assert "Player archetype hints" in result.preview_markdown
     assert "journalist / 记者" in result.preview_markdown
+
+
+def test_cli_records_local_scenario_pack_metadata(tmp_path: Path) -> None:
+    pack_path = tmp_path / "fog-library-demo-scenario-pack.json"
+    write_local_scenario_pack(build_sample_local_scenario_pack(), pack_path)
+
+    result = _run_preview(
+        tmp_path,
+        extra=("--local-scenario-pack", str(pack_path)),
+    )
+
+    assert result.code == 0
+    assert result.run_json["local_scenario_pack_used"] is True
+    assert result.run_json["scenario_pack_id"] == "fog-library-demo"
+    assert result.run_json["scenario_pack_title"] == "Fog Library Demo"
+    assert result.run_json["scenario_pack_public_safe"] is True
+    assert "Local scenario pack / 本地团本 JSON" in result.preview_markdown
+    assert "Fog Library Demo" in result.preview_markdown
+    assert "围绕一张失踪借书卡" in result.preview_markdown
 
 
 def test_cli_generates_scenario_party_and_run_for_four_players_one_round(tmp_path: Path) -> None:

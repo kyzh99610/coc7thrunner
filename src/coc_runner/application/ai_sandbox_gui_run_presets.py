@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from coc_runner.application.ai_sandbox_local_scenario_pack import load_local_scenario_pack
+
 
 JsonObject = dict[str, Any]
 
@@ -61,6 +63,9 @@ class AiSandboxGuiRunPreset:
     tone_hint: str
     observer_mode: bool
     output_dir: str
+    local_scenario_pack_path: str = ""
+    local_scenario_pack_id: str = ""
+    local_scenario_pack_title: str = ""
     public_safe: bool = True
     dev_only: bool = True
     not_authoritative: bool = True
@@ -105,6 +110,15 @@ def validate_gui_run_preset(preset: AiSandboxGuiRunPreset) -> str | None:
         return "unsupported_scenario_choice"
     if preset.variant_choice not in SUPPORTED_SCENARIO_CHOICES:
         return "unsupported_variant_choice"
+    if preset.local_scenario_pack_path:
+        try:
+            pack = load_local_scenario_pack(Path(preset.local_scenario_pack_path))
+        except ValueError:
+            return "invalid_local_scenario_pack"
+        if preset.local_scenario_pack_id and preset.local_scenario_pack_id != str(
+            pack.get("scenario_id", "")
+        ):
+            return "local_scenario_pack_id_mismatch"
     if preset.players < 2 or preset.players > 4:
         return "players_must_be_2_to_4"
     if not preset.provider_preset.strip():
@@ -178,6 +192,9 @@ def preset_from_payload(payload: Mapping[str, Any]) -> AiSandboxGuiRunPreset:
         tone_hint=_safe_text(payload.get("tone_hint")),
         observer_mode=_bool(payload.get("observer_mode"), default=True),
         output_dir=_safe_text(payload.get("output_dir")),
+        local_scenario_pack_path=_safe_path_text(payload.get("local_scenario_pack_path")),
+        local_scenario_pack_id=_safe_text(payload.get("local_scenario_pack_id")),
+        local_scenario_pack_title=_safe_text(payload.get("local_scenario_pack_title")),
         public_safe=_bool(payload.get("public_safe"), default=True),
         dev_only=_bool(payload.get("dev_only"), default=True),
         not_authoritative=_bool(payload.get("not_authoritative"), default=True),
@@ -190,6 +207,34 @@ def public_safe_player_archetype_hints(
     players: int,
 ) -> tuple[str, ...]:
     return _safe_hint_tuple(hints, players=players)
+
+
+def preset_with_local_scenario_pack(
+    preset: AiSandboxGuiRunPreset,
+    pack_path: Path,
+) -> AiSandboxGuiRunPreset:
+    pack = load_local_scenario_pack(pack_path)
+    return AiSandboxGuiRunPreset(
+        **{
+            **preset.to_payload(),
+            "local_scenario_pack_path": str(pack_path),
+            "local_scenario_pack_id": str(pack.get("scenario_id", "")),
+            "local_scenario_pack_title": str(pack.get("title_zh") or pack.get("title") or ""),
+        }
+    )
+
+
+def preset_without_local_scenario_pack(
+    preset: AiSandboxGuiRunPreset,
+) -> AiSandboxGuiRunPreset:
+    return AiSandboxGuiRunPreset(
+        **{
+            **preset.to_payload(),
+            "local_scenario_pack_path": "",
+            "local_scenario_pack_id": "",
+            "local_scenario_pack_title": "",
+        }
+    )
 
 
 def _safe_hint_tuple(value: Any, *, players: int) -> tuple[str, ...]:
@@ -209,6 +254,15 @@ def _safe_text(value: Any) -> str:
     if _contains_forbidden_marker(allowed):
         return ""
     return allowed[:96] or ""
+
+
+def _safe_path_text(value: Any) -> str:
+    text = str(value or "").strip().replace("\n", " ").replace("\r", " ")
+    if _contains_forbidden_marker(text):
+        return ""
+    if text.casefold().startswith(("http://", "https://", "file://")):
+        return ""
+    return text[:260]
 
 
 def _contains_forbidden_marker(value: Any) -> bool:

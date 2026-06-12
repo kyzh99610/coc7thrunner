@@ -11,9 +11,15 @@ from coc_runner.application.ai_sandbox_gui_run_presets import (
     AiSandboxGuiRunPreset,
     build_default_gui_run_preset,
     load_gui_run_preset,
+    preset_with_local_scenario_pack,
+    preset_without_local_scenario_pack,
     public_safe_player_archetype_hints,
     save_gui_run_preset,
     validate_gui_run_preset,
+)
+from coc_runner.application.ai_sandbox_local_scenario_pack import (
+    build_sample_local_scenario_pack,
+    write_local_scenario_pack,
 )
 
 
@@ -81,6 +87,30 @@ def test_preset_loads_from_json(tmp_path: Path) -> None:
         "doctor / 医生",
         "custom / 自定义",
     )
+
+
+def test_preset_can_store_local_scenario_pack_path_and_id(tmp_path: Path) -> None:
+    pack_path = tmp_path / "fog-library-demo.json"
+    write_local_scenario_pack(build_sample_local_scenario_pack(), pack_path)
+
+    preset = preset_with_local_scenario_pack(build_default_gui_run_preset(), pack_path)
+
+    assert preset.local_scenario_pack_path == str(pack_path)
+    assert preset.local_scenario_pack_id == "fog-library-demo"
+    assert "图书馆" in preset.local_scenario_pack_title
+    assert validate_gui_run_preset(preset) is None
+
+
+def test_preset_can_clear_local_scenario_pack(tmp_path: Path) -> None:
+    pack_path = tmp_path / "fog-library-demo.json"
+    write_local_scenario_pack(build_sample_local_scenario_pack(), pack_path)
+    preset = preset_with_local_scenario_pack(build_default_gui_run_preset(), pack_path)
+
+    cleared = preset_without_local_scenario_pack(preset)
+
+    assert cleared.local_scenario_pack_path == ""
+    assert cleared.local_scenario_pack_id == ""
+    assert validate_gui_run_preset(cleared) is None
 
 
 @pytest.mark.parametrize(

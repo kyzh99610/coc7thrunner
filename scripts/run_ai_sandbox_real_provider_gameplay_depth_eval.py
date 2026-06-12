@@ -82,6 +82,7 @@ class GameplayDepthConfig:
     no_behavior_memory: bool
     timeout_seconds: int = 20
     player_archetype_hints: tuple[str, ...] = ()
+    local_scenario_pack_path: str = ""
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -102,6 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-rounds", type=int, default=3)
     parser.add_argument("--variant", action="append", required=True)
     parser.add_argument("--player-archetype", action="append")
+    parser.add_argument("--local-scenario-pack")
     parser.add_argument("--base-url", default=OLLAMA_GENERATE_URL)
     parser.add_argument("--timeout-seconds", type=int, default=20)
     parser.add_argument("--localhost-only", action="store_true")
@@ -145,6 +147,7 @@ def run(
         no_table_loop=bool(args.no_table_loop),
         no_behavior_memory=True,
         timeout_seconds=int(args.timeout_seconds),
+        local_scenario_pack_path=str(args.local_scenario_pack or ""),
     )
     payload = run_gameplay_depth_eval(config)
     stream = stdout or sys.stdout
@@ -185,6 +188,7 @@ def run_gameplay_depth_eval(
             provider_model_source="manual_arg",
             variant=spec.variant,
             seed=spec.seed,
+            local_scenario_pack_path=config.local_scenario_pack_path or None,
             display_locale=config.display_locale,
             player_archetype_hints=config.player_archetype_hints,
             acknowledgements={key: True for key in ACK_FLAGS},
