@@ -210,6 +210,65 @@ def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:
     assert "secret_state_refs" not in text
 
 
+def test_playback_render_normalizes_sentence_join_punctuation(tmp_path: Path) -> None:
+    output_dir = _completed_output(tmp_path)
+    run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
+    payload = json.loads(run_path.read_text(encoding="utf-8"))
+    payload["observer_narration"] = {
+        "spectator_readability_label": "spectator-readable",
+        "observer_prose_summary_zh": (
+            "下一幕可继续追问：继续比对investigator 的证词"
+        ),
+        "round_observer_beats": [
+            {
+                "round_index": 1,
+                "beat_zh": (
+                    "第 1 轮：KP 回应：frame_scene。行动原因：简短公开原因。。"
+                ),
+                "key_actions": ["ask_npc"],
+                "next_hook_zh": "继续比对investigator 的证词。",
+            }
+        ],
+        "highlighted_investigator_actions": [
+            {
+                "actor_id": "investigator-1",
+                "action_intent_zh": "询问 NPC",
+                "scene_progression_tag_zh": "线索推进",
+                "summary": (
+                    "investigator-1 选择询问 NPC，行动原因：简短公开原因；"
+                    "场景推进到线索推进。"
+                ),
+            }
+        ],
+        "highlighted_npc_claim_moments": [
+            {
+                "npc_display_name": "图书管理员",
+                "claim_status_zh": "待核实",
+                "related_clue": "wet-footprint",
+                "summary": "行动原因：简短公开原因。",
+            }
+        ],
+        "highlighted_clue_graph_moments": [
+            {
+                "relation_type": "supports",
+                "from_clue_id": "wet-footprint",
+                "summary": "公开线索关系支持 NPC 说法。",
+            }
+        ],
+        "next_scene_hook": "继续比对investigator 的证词。",
+    }
+    run_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    text = render_observer_playback_text(playback)
+
+    assert "，；" not in text
+    assert "。。" not in text
+    assert "比对investigator" not in text
+    assert "。KP" not in text
+
+
 def _playback(
     tmp_path: Path,
     *,

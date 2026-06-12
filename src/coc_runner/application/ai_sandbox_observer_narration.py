@@ -159,7 +159,10 @@ def build_scene_recap_sentence(
         f"{prefix}里，{action_text}把{npc_context}和{clue_context}并排摆到观众面前。"
     )
     if next_hook:
-        sentence = f"{sentence}下一幕可继续追问：{next_hook}"
+        sentence = _join_public_sentences(
+            sentence,
+            f"下一幕可继续追问：{next_hook}",
+        )
     return _polish_public_text(sentence)
 
 
@@ -498,9 +501,10 @@ def _observer_prose_summary_zh(
         action=first_action,
         scene_context=f"{_npc_context(npc_moments)}与{_clue_context(clue_moments)}",
     )
-    return _polish_public_text(
-        f"{variant} 的观战回放更像一段公开调查记录：{scene_recap}"
-        f"{action_reason}下一幕悬念：{next_hook}"
+    return _join_public_sentences(
+        f"{variant} 的观战回放更像一段公开调查记录：{scene_recap}",
+        action_reason,
+        f"下一幕悬念：{next_hook}",
     )
 
 
@@ -518,9 +522,10 @@ def _observer_prose_summary_en(
     action = _safe_text(investigator_actions[0].get("action_intent")) if investigator_actions else "follow the public clues"
     npc_context = _npc_context(npc_moments)
     clue_context = _clue_context(clue_moments)
-    return _polish_public_text(
-        f"{variant} now reads like a public investigation recap: {actor} uses {action} "
-        f"to compare {npc_context} with {clue_context}. Next scene hook: {next_hook}"
+    return _join_public_sentences(
+        f"{variant} now reads like a public investigation recap.",
+        f"{actor} uses {action} to compare {npc_context} with {clue_context}.",
+        f"Next scene hook: {next_hook}",
     )
 
 
@@ -599,7 +604,7 @@ def _remove_template_phrases(text: str) -> str:
     cleaned = cleaned.replace("线索推进，线索推进", "线索逐步变得可核对")
     cleaned = cleaned.replace("线索推进、线索推进", "线索逐步变得可核对")
     cleaned = cleaned.replace("线索推进。线索推进", "线索逐步变得可核对。")
-    return " ".join(cleaned.split()).strip(" ；;，,。")
+    return _normalize_public_punctuation(" ".join(cleaned.split())).strip(" ；;，,。")
 
 
 def _polish_public_text(text: str) -> str:
@@ -609,7 +614,51 @@ def _polish_public_text(text: str) -> str:
     polished = polished.replace("线索推进", "公开线索推进")
     while "公开公开" in polished:
         polished = polished.replace("公开公开", "公开")
-    return polished
+    return _normalize_public_punctuation(polished)
+
+
+def _join_public_sentences(*parts: str) -> str:
+    cleaned = [_polish_public_text(part) for part in parts if _safe_text(part)]
+    sentences = []
+    for part in cleaned:
+        stripped = part.strip(" ；;，,")
+        if not stripped:
+            continue
+        if stripped.endswith(("。", "！", "？", ".", "!", "?")):
+            sentences.append(stripped)
+        else:
+            sentences.append(f"{stripped}。")
+    return _normalize_public_punctuation("".join(sentences))
+
+
+def _normalize_public_punctuation(text: str) -> str:
+    normalized = text
+    replacements = {
+        "，；": "，",
+        "，;": "，",
+        "；；": "；",
+        ";;": ";",
+        "。。": "。",
+        ".。": "。",
+        "。.": "。",
+        "。，": "。",
+        "，。": "。",
+        "；。": "。",
+        "；，": "，",
+    }
+    changed = True
+    while changed:
+        changed = False
+        for old, new in replacements.items():
+            if old in normalized:
+                normalized = normalized.replace(old, new)
+                changed = True
+    normalized = normalized.replace(" 和", "和")
+    normalized = normalized.replace("与clue", "与 clue")
+    normalized = normalized.replace("和clue", "和 clue")
+    normalized = normalized.replace("比对investigator", "比对。investigator")
+    normalized = normalized.replace("。KP", "。 KP")
+    return normalized
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:

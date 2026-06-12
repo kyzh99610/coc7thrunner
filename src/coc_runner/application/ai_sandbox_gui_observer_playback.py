@@ -105,7 +105,8 @@ def build_observer_playback_summary(
         selected_index=selected_index,
         round_beats=round_beats,
     )
-    prose_zh = _safe_text(
+    prose_zh = _polish_playback_text(
+        _safe_text(
         observer.get("observer_prose_summary_zh")
         or _build_playback_prose_summary_zh(
             observer=observer,
@@ -114,8 +115,10 @@ def build_observer_playback_summary(
             npc_highlights=npc_highlights,
             clue_highlights=clue_highlights,
         )
+        )
     )
-    prose = _safe_text(
+    prose = _polish_playback_text(
+        _safe_text(
         observer.get("observer_prose_summary")
         or _build_playback_prose_summary(
             observer=observer,
@@ -123,6 +126,7 @@ def build_observer_playback_summary(
             investigator_highlights=investigator_highlights,
             npc_highlights=npc_highlights,
             clue_highlights=clue_highlights,
+        )
         )
     )
     prose_label = _safe_text(observer.get("spectator_prose_quality_label")) or (
@@ -137,13 +141,17 @@ def build_observer_playback_summary(
         timeline_items=timeline,
         selected_timeline_index=selected_index,
         selected_timeline_detail=detail,
-        observer_narration_summary=_safe_text(
+        observer_narration_summary=_polish_playback_text(
+            _safe_text(
             observer.get("observer_narration_summary")
             or quality.get("observer_narration_summary")
+            )
         ),
-        observer_narration_summary_zh=_safe_text(
+        observer_narration_summary_zh=_polish_playback_text(
+            _safe_text(
             observer.get("observer_narration_summary_zh")
             or quality.get("observer_narration_summary_zh")
+            )
         ),
         observer_prose_summary=prose,
         observer_prose_summary_zh=prose_zh,
@@ -310,7 +318,7 @@ def _build_playback_prose_summary_zh(
     npc = npc_highlights[0] if npc_highlights else "关键 NPC 的说法仍需核对。"
     clue = clue_highlights[0] if clue_highlights else "公开线索关系等待进一步连接。"
     tail = f"下一幕悬念：{hook}" if hook else "下一幕可以继续追问公开矛盾点。"
-    return _polish_playback_text(f"{lead}{action}{npc}{clue}{tail}")
+    return _join_playback_sentences(lead, action, npc, clue, tail)
 
 
 def _build_playback_prose_summary(
@@ -327,7 +335,7 @@ def _build_playback_prose_summary(
     npc = npc_highlights[0] if npc_highlights else "A key NPC claim still needs comparison."
     clue = clue_highlights[0] if clue_highlights else "The public clue links remain open."
     tail = f"Next scene hook: {hook}" if hook else "Next scene hook: press the public contradiction."
-    return _polish_playback_text(f"{lead} {action} {npc} {clue} {tail}")
+    return _join_playback_sentences(lead, action, npc, clue, tail)
 
 
 def _selected_detail(
@@ -374,7 +382,50 @@ def _polish_playback_text(text: str) -> str:
     polished = polished.replace("场景推进到线索推进", "调查焦点转向可核对的公开线索")
     polished = polished.replace("线索推进，", "公开线索继续推进，")
     polished = polished.replace("线索推进。", "公开线索继续推进。")
-    return " ".join(polished.split()).strip(" ；;，,。")
+    return _normalize_playback_punctuation(" ".join(polished.split())).strip(" ；;，,。")
+
+
+def _join_playback_sentences(*parts: str) -> str:
+    sentences = []
+    for part in parts:
+        cleaned = _polish_playback_text(part)
+        if not cleaned:
+            continue
+        cleaned = cleaned.strip(" ；;，,")
+        if cleaned.endswith(("。", "！", "？", ".", "!", "?")):
+            sentences.append(cleaned)
+        else:
+            sentences.append(f"{cleaned}。")
+    return _normalize_playback_punctuation("".join(sentences))
+
+
+def _normalize_playback_punctuation(text: str) -> str:
+    normalized = text
+    replacements = {
+        "，；": "，",
+        "，;": "，",
+        "；；": "；",
+        ";;": ";",
+        "。。": "。",
+        ".。": "。",
+        "。.": "。",
+        "。，": "。",
+        "，。": "。",
+        "；。": "。",
+        "；，": "，",
+    }
+    changed = True
+    while changed:
+        changed = False
+        for old, new in replacements.items():
+            if old in normalized:
+                normalized = normalized.replace(old, new)
+                changed = True
+    normalized = normalized.replace("与clue", "与 clue")
+    normalized = normalized.replace("和clue", "和 clue")
+    normalized = normalized.replace("比对investigator", "比对。investigator")
+    normalized = normalized.replace("。KP", "。 KP")
+    return normalized
 
 
 def _strip_forbidden(value: Any) -> Any:

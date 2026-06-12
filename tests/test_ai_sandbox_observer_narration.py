@@ -131,6 +131,28 @@ def test_observer_narration_polishes_placeholder_phrases() -> None:
     }
 
 
+def test_observer_narration_normalizes_sentence_join_punctuation() -> None:
+    payload = _public_safe_run_payload()
+    payload["round_battle_logs"][0]["round_battle_log_summary_zh"] = (
+        "第 1 轮：KP 回应：frame_scene。行动原因：简短公开原因。。"
+    )
+    payload["timeline"][0]["turn_readable_summary_zh"] = (
+        "investigator-1 选择追问证词，行动原因：简短公开原因；"
+        "场景推进到线索推进。"
+    )
+
+    rendered = json.dumps(
+        build_observer_narration(payload),
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+
+    assert "，；" not in rendered
+    assert "。。" not in rendered
+    assert "比对investigator" not in rendered
+    assert "。KP" not in rendered
+
+
 def test_template_phrase_detection_and_quality_label() -> None:
     template_text = "简短公开原因。线索推进，线索推进。"
 
