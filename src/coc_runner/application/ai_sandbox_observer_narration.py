@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -153,16 +154,10 @@ def build_scene_recap_sentence(
     action_text = "、".join(key_actions) if key_actions else "调查员的追问"
     npc_context = _npc_context(npc_claims)
     clue_context = _clue_context(clue_moments)
-    next_hook = _safe_text(mapping.get("next_hook_zh") or mapping.get("next_hook"))
     prefix = f"第 {round_index} 轮" if round_index else "这一轮"
     sentence = (
         f"{prefix}里，{action_text}把{npc_context}和{clue_context}并排摆到观众面前。"
     )
-    if next_hook:
-        sentence = _join_public_sentences(
-            sentence,
-            f"下一幕可继续追问：{next_hook}",
-        )
     return _polish_public_text(sentence)
 
 
@@ -343,9 +338,16 @@ def _highlighted_npc_claim_moments(run_payload: Mapping[str, Any]) -> list[JsonO
 
 def _highlighted_clue_graph_moments(run_payload: Mapping[str, Any]) -> list[JsonObject]:
     graph = _mapping(run_payload.get("clue_graph_consistency"))
+    clue_labels = _clue_label_lookup(graph)
     moments: list[JsonObject] = []
     for edge in _list(graph.get("clue_edges"))[:4]:
         mapping = _mapping(edge)
+        clue_id = _safe_text(mapping.get("from_clue_id"))
+        clue_label = _safe_text(
+            mapping.get("clue_label_zh")
+            or mapping.get("clue_label")
+            or clue_labels.get(clue_id)
+        )
         summary = _safe_text(
             mapping.get("relation_summary_zh") or mapping.get("relation_summary")
         )
@@ -358,9 +360,11 @@ def _highlighted_clue_graph_moments(run_payload: Mapping[str, Any]) -> list[Json
                     "summary": _polished_clue_summary(
                         summary,
                         relation_type=relation_type,
-                        clue_id=_safe_text(mapping.get("from_clue_id")),
+                        clue_id=clue_id,
+                        clue_label=clue_label,
                     ),
-                    "from_clue_id": _safe_text(mapping.get("from_clue_id")),
+                    "from_clue_id": clue_id,
+                    "clue_label": clue_label,
                     "to_target_type": _safe_text(mapping.get("to_target_type")),
                 }
             )
@@ -380,6 +384,7 @@ def _highlighted_clue_graph_moments(run_payload: Mapping[str, Any]) -> list[Json
                     "relation_type": "clue_node",
                     "summary": label,
                     "from_clue_id": _safe_text(mapping.get("clue_id")),
+                    "clue_label": label,
                     "to_target_type": "clue",
                 }
             )
@@ -448,10 +453,11 @@ def _summary_zh(
     rounds = len(round_beats)
     npc_name = _safe_text(npc_moments[0].get("npc_display_name")) if npc_moments else "关键 NPC"
     clue_relation = _clue_context(clue_moments)
+    hook_sentence = _scene_hook_sentence_zh(next_hook)
     return _polish_public_text(
         f"这场 {variant} 塞博斗蛐蛐已有 {rounds} 个可读回合节拍；"
-        f"调查员行动、{npc_name} 的说法追问、以及 {clue_relation} 都进入观战摘要。"
-        f"下一幕悬念：{next_hook} 观战可读性={label}。"
+        f"调查员行动、{npc_name}的说法追问、以及{clue_relation}都进入观战摘要。"
+        f"{hook_sentence} 观战可读性={label}。"
     )
 
 
@@ -504,7 +510,7 @@ def _observer_prose_summary_zh(
     return _join_public_sentences(
         f"{variant} 的观战回放更像一段公开调查记录：{scene_recap}",
         action_reason,
-        f"下一幕悬念：{next_hook}",
+        _scene_hook_sentence_zh(next_hook),
     )
 
 
@@ -557,7 +563,9 @@ def _polished_npc_summary(
         npc = npc_name or "关键 NPC"
         status = claim_status or "待核实"
         clue = related_clue or "公开线索"
-        return f"{npc} 的说法处于{status}状态，需要继续和 {clue} 交叉核对。"
+        return _polish_public_text(
+            f"{npc}的说法处于{status}状态，需要继续和 {clue} 交叉核对。"
+        )
     return _polish_public_text(summary)
 
 
@@ -566,15 +574,14 @@ def _polished_clue_summary(
     *,
     relation_type: str,
     clue_id: str,
+    clue_label: str = "",
 ) -> str:
+    clue_text = clue_label or clue_id or "公开线索"
+    relation = _relation_label_zh(relation_type)
     if detect_template_phrases(summary):
-        relation = relation_type or "关联"
-        clue = clue_id or "公开线索"
-        return f"{clue} 显示出 {relation} 关系，让证词与物证的公开连接更清楚。"
+        return f"{clue_text}显示出{relation}关系，让证词与物证的公开连接更清楚。"
     if summary in {"公开线索推进或提出一个未解调查问题。", "公开线索关系支持 NPC 说法。", "公开线索关系挑战 NPC 说法。"}:
-        relation = relation_type or "关联"
-        clue = clue_id or "公开线索"
-        return f"{clue} 呈现 {relation} 关系，帮助观众判断证词和物证如何互相支撑或冲突。"
+        return f"{clue_text}呈现{relation}关系，帮助观众判断证词和物证如何互相支撑或冲突。"
     return _polish_public_text(summary)
 
 
@@ -586,15 +593,52 @@ def _npc_context(npc_moments: Sequence[Mapping[str, Any]]) -> str:
         npc_moments[0].get("claim_status_zh")
         or npc_moments[0].get("claim_status")
     )
-    return f"{npc} 的公开说法" + (f"（{status}）" if status else "")
+    return f"{npc}的公开说法" + (f"（{status}）" if status else "")
 
 
 def _clue_context(clue_moments: Sequence[Mapping[str, Any]]) -> str:
     if not clue_moments:
         return "公开线索关系"
-    relation = _safe_text(clue_moments[0].get("relation_type")) or "关联"
-    clue = _safe_text(clue_moments[0].get("from_clue_id")) or "公开线索"
-    return f"{clue} 的 {relation} 关系"
+    relation = _relation_label_zh(_safe_text(clue_moments[0].get("relation_type")))
+    clue = _safe_text(
+        clue_moments[0].get("clue_label")
+        or clue_moments[0].get("clue_label_zh")
+        or clue_moments[0].get("from_clue_id")
+    ) or "公开线索"
+    return f"{clue}的{relation}关系"
+
+
+def _clue_label_lookup(graph: Mapping[str, Any]) -> dict[str, str]:
+    labels: dict[str, str] = {}
+    for node in _list(graph.get("clue_nodes")):
+        mapping = _mapping(node)
+        clue_id = _safe_text(mapping.get("clue_id"))
+        label = _safe_text(mapping.get("clue_label_zh") or mapping.get("clue_label"))
+        if clue_id and label:
+            labels[clue_id] = label
+    return labels
+
+
+def _relation_label_zh(relation_type: str) -> str:
+    relation = _safe_text(relation_type)
+    labels = {
+        "supports_npc_claim": "支持证词",
+        "challenges_npc_claim": "挑战证词",
+        "supports": "支撑",
+        "challenges": "挑战",
+        "contradicts": "矛盾",
+        "clue_node": "公开线索",
+    }
+    return labels.get(relation, relation or "关联")
+
+
+def _scene_hook_sentence_zh(next_hook: str) -> str:
+    hook = _polish_public_text(next_hook)
+    if not hook:
+        return "下一幕继续追问关键证词，并把尚未闭合的公开线索关系补上。"
+    if "下一幕" in hook or "下一轮" in hook:
+        return hook
+    return f"下一幕悬念：{hook}"
 
 
 def _remove_template_phrases(text: str) -> str:
@@ -658,7 +702,56 @@ def _normalize_public_punctuation(text: str) -> str:
     normalized = normalized.replace("和clue", "和 clue")
     normalized = normalized.replace("比对investigator", "比对。investigator")
     normalized = normalized.replace("。KP", "。 KP")
+    normalized = _normalize_chinese_spacing(normalized)
+    return _dedupe_scene_hook_sentences(normalized)
+
+
+def _normalize_chinese_spacing(text: str) -> str:
+    normalized = text
+    normalized = re.sub(
+        r"([\u3400-\u9fff])\s+的\s*([\u3400-\u9fffA-Za-z0-9])",
+        r"\1的\2",
+        normalized,
+    )
+    normalized = re.sub(
+        r"([A-Za-z0-9_-])\s+的\s*([\u3400-\u9fff])",
+        r"\1的\2",
+        normalized,
+    )
+    normalized = re.sub(
+        r"([\u3400-\u9fff])\s+(和|与|及|或|把|被|在|对|向|从|到|里|中)(?=[\u3400-\u9fff])",
+        r"\1\2",
+        normalized,
+    )
+    normalized = re.sub(
+        r"([\u3400-\u9fff])\s+([，。！？；：、])",
+        r"\1\2",
+        normalized,
+    )
+    normalized = re.sub(
+        r"([，。！？；：、])\s+([\u3400-\u9fff])",
+        r"\1\2",
+        normalized,
+    )
     return normalized
+
+
+def _dedupe_scene_hook_sentences(text: str) -> str:
+    parts = re.split(r"(?<=[。！？.!?])", text)
+    if len(parts) <= 1:
+        return text
+    seen_hook = False
+    result: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        has_hook = "下一幕" in part or "下一轮" in part
+        if has_hook and seen_hook:
+            continue
+        if has_hook:
+            seen_hook = True
+        result.append(part)
+    return "".join(result)
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:

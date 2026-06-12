@@ -269,6 +269,56 @@ def test_playback_render_normalizes_sentence_join_punctuation(tmp_path: Path) ->
     assert "。KP" not in text
 
 
+def test_playback_render_prefers_human_labels_and_keeps_machine_clue_ids(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output(tmp_path)
+    run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
+    payload = json.loads(run_path.read_text(encoding="utf-8"))
+    payload["observer_narration"] = {
+        "spectator_readability_label": "spectator-readable",
+        "round_observer_beats": [
+            {
+                "round_index": 1,
+                "beat_zh": "夜班柜员 的说法和 wet-footprint 的关系需要核对。",
+                "key_actions": ["ask_npc"],
+            }
+        ],
+        "highlighted_npc_claim_moments": [
+            {
+                "npc_display_name": "夜班柜员",
+                "claim_status_zh": "待核实",
+                "related_clue": "wet-footprint",
+                "summary": "行动原因：简短公开原因。",
+            }
+        ],
+        "highlighted_clue_graph_moments": [
+            {
+                "relation_type": "challenges",
+                "from_clue_id": "wet-footprint",
+                "clue_label_zh": "潮湿脚印",
+                "summary": "公开线索关系挑战 NPC 说法。",
+            }
+        ],
+        "next_scene_hook": "下一轮继续核对夜班柜员的说法。",
+    }
+    run_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    text = render_observer_playback_text(playback)
+    payload_text = json.dumps(playback.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert "夜班柜员 的说法" not in text
+    assert "夜班柜员的" in text
+    assert "潮湿脚印" in text
+    assert "wet-footprint 的" not in text
+    assert "wet-footprint" in payload_text
+    assert text.count("下一轮") == 1
+    assert "下一幕" not in text
+    assert "\n\n" in text
+
+
 def _playback(
     tmp_path: Path,
     *,

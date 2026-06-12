@@ -153,6 +153,51 @@ def test_observer_narration_normalizes_sentence_join_punctuation() -> None:
     assert "。KP" not in rendered
 
 
+def test_observer_narration_prefers_chinese_npc_and_clue_labels() -> None:
+    payload = _public_safe_run_payload()
+    payload["npc_claim_memory"]["npc_claim_threads"][0]["npc_display_name"] = "夜班柜员"
+    payload["npc_claim_memory"]["npc_claim_threads"][0]["claim_summary_zh"] = (
+        "行动原因：简短公开原因。"
+    )
+    payload["clue_graph_consistency"]["clue_nodes"] = [
+        {
+            "source_round": 1,
+            "clue_id": "wet-footprint",
+            "clue_label": "Wet footprint",
+            "clue_label_zh": "潮湿脚印",
+        }
+    ]
+    payload["clue_graph_consistency"]["clue_edges"][0]["from_clue_id"] = "wet-footprint"
+    payload["clue_graph_consistency"]["clue_edges"][0]["relation_summary_zh"] = (
+        "公开线索关系挑战 NPC 说法。"
+    )
+
+    narration = build_observer_narration(payload)
+    rendered = json.dumps(narration, ensure_ascii=False, sort_keys=True)
+
+    assert "夜班柜员 的说法" not in rendered
+    assert "夜班柜员的" in rendered
+    assert "潮湿脚印" in rendered
+    assert "wet-footprint" in rendered
+    assert "wet-footprint 的" not in rendered
+
+
+def test_observer_narration_does_not_duplicate_next_scene_hooks() -> None:
+    payload = _public_safe_run_payload()
+    payload["round_battle_logs"][0]["round_next_hook_zh"] = (
+        "下一轮继续核对夜班柜员的说法。"
+    )
+    payload["round_battle_logs"][1]["round_next_hook_zh"] = (
+        "下一轮继续核对夜班柜员的说法。"
+    )
+
+    narration = build_observer_narration(payload)
+    prose = narration["observer_prose_summary_zh"]
+
+    assert "下一幕" not in prose
+    assert prose.count("下一轮") == 1
+
+
 def test_template_phrase_detection_and_quality_label() -> None:
     template_text = "简短公开原因。线索推进，线索推进。"
 

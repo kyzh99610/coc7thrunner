@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -170,6 +171,13 @@ def build_observer_playback_summary(
 
 def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
     links = ", ".join(sorted(summary.safe_artifact_links)) or "not_available"
+    narration = (
+        summary.observer_prose_summary_zh
+        or summary.observer_prose_summary
+        or summary.observer_narration_summary_zh
+        or summary.observer_narration_summary
+        or FALLBACK_DETAIL
+    )
     return "\n".join(
         (
             "Observer Playback / 观战回放",
@@ -184,11 +192,7 @@ def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
             "Clue Highlights / 线索高光:",
             _render_items(summary.clue_graph_highlights),
             "Narration / 观战叙事:",
-            summary.observer_prose_summary_zh
-            or summary.observer_prose_summary
-            or summary.observer_narration_summary_zh
-            or summary.observer_narration_summary
-            or FALLBACK_DETAIL,
+            _format_narration_paragraphs(narration),
             f"spectator_readability_label={summary.spectator_readability_label or 'not_available'}",
             f"spectator_prose_quality_label={summary.spectator_prose_quality_label or SPECTATOR_TOO_TEMPLATE}",
             f"safe_artifact_links={links}",
@@ -262,6 +266,7 @@ def _highlight_line_from_mapping(mapping: Mapping[str, Any]) -> str:
         mapping.get("summary_zh")
         or mapping.get("summary")
         or mapping.get("claim_summary")
+        or mapping.get("clue_label_zh")
         or mapping.get("clue_label")
         or mapping.get("action_summary")
         or mapping.get("npc_display_name")
@@ -285,9 +290,13 @@ def _highlight_line_from_mapping(mapping: Mapping[str, Any]) -> str:
     if npc_name and detect_template_phrases(summary):
         status = _safe_text(mapping.get("claim_status_zh") or mapping.get("claim_status"))
         clue = _safe_text(mapping.get("related_clue")) or "公开线索"
-        return f"{npc_name} 的说法处于{status or '待核实'}状态，需要继续和 {clue} 交叉核对。"
+        return _polish_playback_text(
+            f"{npc_name}的说法处于{status or '待核实'}状态，需要继续和 {clue} 交叉核对。"
+        )
     relation_type = _safe_text(mapping.get("relation_type"))
     clue_id = _safe_text(mapping.get("from_clue_id") or mapping.get("clue_id"))
+    clue_label = _safe_text(mapping.get("clue_label_zh") or mapping.get("clue_label"))
+    clue_text = clue_label or clue_id or "公开线索"
     if relation_type and (
         detect_template_phrases(summary)
         or summary
@@ -298,7 +307,7 @@ def _highlight_line_from_mapping(mapping: Mapping[str, Any]) -> str:
         }
     ):
         return (
-            f"{clue_id or '公开线索'} 呈现 {relation_type} 关系，"
+            f"{clue_text}呈现{_relation_label_zh(relation_type)}关系，"
             "帮助观众判断证词和物证如何互相支撑或冲突。"
         )
     return _polish_playback_text(summary)
@@ -317,7 +326,7 @@ def _build_playback_prose_summary_zh(
     action = investigator_highlights[0] if investigator_highlights else "调查员继续围绕公开线索推进。"
     npc = npc_highlights[0] if npc_highlights else "关键 NPC 的说法仍需核对。"
     clue = clue_highlights[0] if clue_highlights else "公开线索关系等待进一步连接。"
-    tail = f"下一幕悬念：{hook}" if hook else "下一幕可以继续追问公开矛盾点。"
+    tail = _scene_hook_sentence_zh(hook)
     return _join_playback_sentences(lead, action, npc, clue, tail)
 
 
@@ -361,6 +370,20 @@ def _render_items(items: Sequence[str]) -> str:
     if not items:
         return f"- {FALLBACK_DETAIL}"
     return "\n".join(f"- {item}" for item in items)
+
+
+def _format_narration_paragraphs(text: str) -> str:
+    polished = _polish_playback_text(text)
+    if not polished:
+        return FALLBACK_DETAIL
+    sentences = [
+        item
+        for item in re.split(r"(?<=[。！？.!?])", polished)
+        if item.strip()
+    ]
+    if len(sentences) <= 2:
+        return polished
+    return "\n\n".join(("".join(sentences[:2]), "".join(sentences[2:])))
 
 
 def _polish_playback_text(text: str) -> str:
@@ -425,7 +448,71 @@ def _normalize_playback_punctuation(text: str) -> str:
     normalized = normalized.replace("和clue", "和 clue")
     normalized = normalized.replace("比对investigator", "比对。investigator")
     normalized = normalized.replace("。KP", "。 KP")
+    normalized = _normalize_chinese_spacing(normalized)
+    return _dedupe_scene_hook_sentences(normalized)
+
+
+def _scene_hook_sentence_zh(next_hook: str) -> str:
+    hook = _polish_playback_text(next_hook)
+    if not hook:
+        return "下一幕可以继续追问公开矛盾点。"
+    if "下一幕" in hook or "下一轮" in hook:
+        return hook
+    return f"下一幕悬念：{hook}"
+
+
+def _relation_label_zh(relation_type: str) -> str:
+    relation = _safe_text(relation_type)
+    labels = {
+        "supports_npc_claim": "支持证词",
+        "challenges_npc_claim": "挑战证词",
+        "supports": "支撑",
+        "challenges": "挑战",
+        "contradicts": "矛盾",
+        "clue_node": "公开线索",
+    }
+    return labels.get(relation, relation or "关联")
+
+
+def _normalize_chinese_spacing(text: str) -> str:
+    normalized = text
+    normalized = re.sub(
+        r"([\u3400-\u9fff])\s+的\s*([\u3400-\u9fffA-Za-z0-9])",
+        r"\1的\2",
+        normalized,
+    )
+    normalized = re.sub(
+        r"([A-Za-z0-9_-])\s+的\s*([\u3400-\u9fff])",
+        r"\1的\2",
+        normalized,
+    )
+    normalized = re.sub(
+        r"([\u3400-\u9fff])\s+"
+        r"(和|与|及|或|把|被|在|对|向|从|到|里|中)(?=[\u3400-\u9fff])",
+        r"\1\2",
+        normalized,
+    )
+    normalized = re.sub(r"([\u3400-\u9fff])\s+([，。！？；：、])", r"\1\2", normalized)
+    normalized = re.sub(r"([，。！？；：、])\s+([\u3400-\u9fff])", r"\1\2", normalized)
     return normalized
+
+
+def _dedupe_scene_hook_sentences(text: str) -> str:
+    parts = re.split(r"(?<=[。！？.!?])", text)
+    if len(parts) <= 1:
+        return text
+    seen_hook = False
+    result: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        has_hook = "下一幕" in part or "下一轮" in part
+        if has_hook and seen_hook:
+            continue
+        if has_hook:
+            seen_hook = True
+        result.append(part)
+    return "".join(result)
 
 
 def _strip_forbidden(value: Any) -> Any:
