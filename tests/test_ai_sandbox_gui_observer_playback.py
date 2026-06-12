@@ -141,6 +141,73 @@ def test_playback_render_contains_required_gui_labels(tmp_path: Path) -> None:
     assert "Narration / 观战叙事" in text
     assert "public_safe=true" in text
     assert "not_authoritative=true" in text
+    assert "spectator_prose_quality_label=" in text
+
+
+def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:
+    output_dir = _completed_output(tmp_path)
+    run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
+    payload = json.loads(run_path.read_text(encoding="utf-8"))
+    payload["observer_narration"] = {
+        "spectator_readability_label": "spectator-readable",
+        "observer_narration_summary_zh": (
+            "行动原因：简短公开原因。线索推进，线索推进。"
+        ),
+        "round_observer_beats": [
+            {
+                "round_index": 1,
+                "beat_zh": "第 1 轮：行动原因：简短公开原因。线索推进，线索推进。",
+                "key_actions": ["ask_npc", "inspect_scene"],
+                "next_hook_zh": "继续追问图书管理员的证词矛盾。",
+            }
+        ],
+        "highlighted_investigator_actions": [
+            {
+                "actor_id": "investigator-1",
+                "action_intent": "ask_npc",
+                "action_intent_zh": "询问 NPC",
+                "scene_progression_tag_zh": "证词与湿脚印",
+                "summary": (
+                    "investigator-1 选择询问 NPC，行动原因：简短公开原因；"
+                    "场景推进到线索推进。"
+                ),
+            }
+        ],
+        "highlighted_npc_claim_moments": [
+            {
+                "npc_display_name": "图书管理员",
+                "claim_status_zh": "待核实",
+                "related_clue": "wet-footprint",
+                "summary": "行动原因：简短公开原因。线索推进，线索推进。",
+            }
+        ],
+        "highlighted_clue_graph_moments": [
+            {
+                "relation_type": "challenges",
+                "from_clue_id": "wet-footprint",
+                "summary": "公开线索关系挑战 NPC 说法。",
+            }
+        ],
+        "next_scene_hook": "继续追问图书管理员的证词矛盾。",
+    }
+    run_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    text = render_observer_playback_text(playback)
+
+    assert "简短公开原因" not in text
+    assert "线索推进，线索推进" not in text
+    assert "investigator-1" in text
+    assert "询问 NPC" in text
+    assert "图书管理员" in text
+    assert "wet-footprint" in text
+    assert "继续追问图书管理员的证词矛盾" in text
+    assert "spectator_prose_quality_label=" in text
+    assert "raw_provider_body" not in text
+    assert "raw_model_output" not in text
+    assert "private_notes" not in text
+    assert "secret_state_refs" not in text
 
 
 def _playback(

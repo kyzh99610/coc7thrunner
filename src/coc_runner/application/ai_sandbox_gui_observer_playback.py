@@ -6,6 +6,13 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from coc_runner.application.ai_sandbox_observer_narration import (
+    SPECTATOR_TOO_TEMPLATE,
+    build_scene_recap_sentence,
+    detect_template_phrases,
+    polish_public_action_reason,
+    spectator_prose_quality_label,
+)
 from coc_runner.application.ai_sandbox_gui_progress_summary import (
     GuiProgressSummary,
     is_safe_local_progress_path,
@@ -45,12 +52,15 @@ class ObserverPlaybackSummary:
     selected_timeline_detail: str = ""
     observer_narration_summary: str = ""
     observer_narration_summary_zh: str = ""
+    observer_prose_summary: str = ""
+    observer_prose_summary_zh: str = ""
     round_beats: tuple[str, ...] = field(default_factory=tuple)
     investigator_action_highlights: tuple[str, ...] = field(default_factory=tuple)
     npc_claim_highlights: tuple[str, ...] = field(default_factory=tuple)
     clue_graph_highlights: tuple[str, ...] = field(default_factory=tuple)
     safe_artifact_links: Mapping[str, str] = field(default_factory=dict)
     spectator_readability_label: str = ""
+    spectator_prose_quality_label: str = ""
     public_safe: bool = True
     dev_only: bool = True
     not_authoritative: bool = True
@@ -95,6 +105,32 @@ def build_observer_playback_summary(
         selected_index=selected_index,
         round_beats=round_beats,
     )
+    prose_zh = _safe_text(
+        observer.get("observer_prose_summary_zh")
+        or _build_playback_prose_summary_zh(
+            observer=observer,
+            round_beats=round_beats,
+            investigator_highlights=investigator_highlights,
+            npc_highlights=npc_highlights,
+            clue_highlights=clue_highlights,
+        )
+    )
+    prose = _safe_text(
+        observer.get("observer_prose_summary")
+        or _build_playback_prose_summary(
+            observer=observer,
+            round_beats=round_beats,
+            investigator_highlights=investigator_highlights,
+            npc_highlights=npc_highlights,
+            clue_highlights=clue_highlights,
+        )
+    )
+    prose_label = _safe_text(observer.get("spectator_prose_quality_label")) or (
+        spectator_prose_quality_label(
+            "\n".join((prose_zh, prose)),
+            has_public_context=bool(investigator_highlights and (npc_highlights or clue_highlights)),
+        )
+    )
     return ObserverPlaybackSummary(
         run_state=_safe_text(progress_summary.run_state),
         current_milestone=_safe_text(progress_summary.current_milestone),
@@ -109,6 +145,8 @@ def build_observer_playback_summary(
             observer.get("observer_narration_summary_zh")
             or quality.get("observer_narration_summary_zh")
         ),
+        observer_prose_summary=prose,
+        observer_prose_summary_zh=prose_zh,
         round_beats=round_beats,
         investigator_action_highlights=investigator_highlights,
         npc_claim_highlights=npc_highlights,
@@ -118,6 +156,7 @@ def build_observer_playback_summary(
             observer.get("spectator_readability_label")
             or quality.get("spectator_readability_label")
         ),
+        spectator_prose_quality_label=prose_label,
     )
 
 
@@ -137,10 +176,13 @@ def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
             "Clue Highlights / 线索高光:",
             _render_items(summary.clue_graph_highlights),
             "Narration / 观战叙事:",
-            summary.observer_narration_summary_zh
+            summary.observer_prose_summary_zh
+            or summary.observer_prose_summary
+            or summary.observer_narration_summary_zh
             or summary.observer_narration_summary
             or FALLBACK_DETAIL,
             f"spectator_readability_label={summary.spectator_readability_label or 'not_available'}",
+            f"spectator_prose_quality_label={summary.spectator_prose_quality_label or SPECTATOR_TOO_TEMPLATE}",
             f"safe_artifact_links={links}",
             "public_safe=true",
             "dev_only=true",
@@ -171,17 +213,26 @@ def _read_run_payload(path_text: str | None) -> JsonObject:
 
 def _round_beats(observer: Mapping[str, Any]) -> tuple[str, ...]:
     rows = []
+    npc_claims = [_mapping(item) for item in _list(observer.get("highlighted_npc_claim_moments"))]
+    clue_moments = [_mapping(item) for item in _list(observer.get("highlighted_clue_graph_moments"))]
     for item in _list(observer.get("round_observer_beats")):
         mapping = _mapping(item)
-        rows.append(
-            _safe_text(
-                mapping.get("beat_summary_zh")
+        if mapping:
+            line = _safe_text(
+                mapping.get("beat_recap_zh")
+                or mapping.get("beat_summary_zh")
+                or mapping.get("beat_zh")
+                or mapping.get("beat_recap")
                 or mapping.get("beat_summary")
+                or mapping.get("beat")
                 or mapping.get("summary_zh")
                 or mapping.get("summary")
-                or item
             )
-        )
+            if detect_template_phrases(line):
+                line = build_scene_recap_sentence(mapping, npc_claims, clue_moments)
+        else:
+            line = _safe_text(item)
+        rows.append(_polish_playback_text(line))
     return tuple(item for item in rows if item)
 
 
@@ -190,19 +241,93 @@ def _highlight_lines(value: Any) -> tuple[str, ...]:
     for item in _list(value):
         mapping = _mapping(item)
         if mapping:
-            line = _safe_text(
-                mapping.get("summary_zh")
-                or mapping.get("summary")
-                or mapping.get("claim_summary")
-                or mapping.get("clue_label")
-                or mapping.get("action_summary")
-                or mapping.get("npc_display_name")
-            )
+            line = _highlight_line_from_mapping(mapping)
         else:
-            line = _safe_text(item)
+            line = _polish_playback_text(_safe_text(item))
         if line:
             lines.append(line)
     return tuple(lines[:8])
+
+
+def _highlight_line_from_mapping(mapping: Mapping[str, Any]) -> str:
+    summary = _safe_text(
+        mapping.get("summary_zh")
+        or mapping.get("summary")
+        or mapping.get("claim_summary")
+        or mapping.get("clue_label")
+        or mapping.get("action_summary")
+        or mapping.get("npc_display_name")
+    )
+    actor = _safe_text(mapping.get("actor_id"))
+    action = _safe_text(mapping.get("action_intent_zh") or mapping.get("action_intent"))
+    if actor or action:
+        scene_context = _safe_text(
+            mapping.get("scene_progression_tag_zh")
+            or mapping.get("scene_progression_tag")
+            or "公开线索"
+        )
+        if detect_template_phrases(summary):
+            return polish_public_action_reason(
+                summary,
+                actor=actor,
+                action=action,
+                scene_context=scene_context,
+            )
+    npc_name = _safe_text(mapping.get("npc_display_name"))
+    if npc_name and detect_template_phrases(summary):
+        status = _safe_text(mapping.get("claim_status_zh") or mapping.get("claim_status"))
+        clue = _safe_text(mapping.get("related_clue")) or "公开线索"
+        return f"{npc_name} 的说法处于{status or '待核实'}状态，需要继续和 {clue} 交叉核对。"
+    relation_type = _safe_text(mapping.get("relation_type"))
+    clue_id = _safe_text(mapping.get("from_clue_id") or mapping.get("clue_id"))
+    if relation_type and (
+        detect_template_phrases(summary)
+        or summary
+        in {
+            "公开线索推进或提出一个未解调查问题。",
+            "公开线索关系支持 NPC 说法。",
+            "公开线索关系挑战 NPC 说法。",
+        }
+    ):
+        return (
+            f"{clue_id or '公开线索'} 呈现 {relation_type} 关系，"
+            "帮助观众判断证词和物证如何互相支撑或冲突。"
+        )
+    return _polish_playback_text(summary)
+
+
+def _build_playback_prose_summary_zh(
+    *,
+    observer: Mapping[str, Any],
+    round_beats: Sequence[str],
+    investigator_highlights: Sequence[str],
+    npc_highlights: Sequence[str],
+    clue_highlights: Sequence[str],
+) -> str:
+    hook = _safe_text(observer.get("next_scene_hook"))
+    lead = round_beats[0] if round_beats else "这段回放把公开证词、行动选择和线索关系放在同一视角下。"
+    action = investigator_highlights[0] if investigator_highlights else "调查员继续围绕公开线索推进。"
+    npc = npc_highlights[0] if npc_highlights else "关键 NPC 的说法仍需核对。"
+    clue = clue_highlights[0] if clue_highlights else "公开线索关系等待进一步连接。"
+    tail = f"下一幕悬念：{hook}" if hook else "下一幕可以继续追问公开矛盾点。"
+    return _polish_playback_text(f"{lead}{action}{npc}{clue}{tail}")
+
+
+def _build_playback_prose_summary(
+    *,
+    observer: Mapping[str, Any],
+    round_beats: Sequence[str],
+    investigator_highlights: Sequence[str],
+    npc_highlights: Sequence[str],
+    clue_highlights: Sequence[str],
+) -> str:
+    hook = _safe_text(observer.get("next_scene_hook"))
+    lead = round_beats[0] if round_beats else "The replay keeps testimony, actions, and clues in one public view."
+    action = investigator_highlights[0] if investigator_highlights else "The investigators keep following public clues."
+    npc = npc_highlights[0] if npc_highlights else "A key NPC claim still needs comparison."
+    clue = clue_highlights[0] if clue_highlights else "The public clue links remain open."
+    tail = f"Next scene hook: {hook}" if hook else "Next scene hook: press the public contradiction."
+    return _polish_playback_text(f"{lead} {action} {npc} {clue} {tail}")
 
 
 def _selected_detail(
@@ -228,6 +353,28 @@ def _render_items(items: Sequence[str]) -> str:
     if not items:
         return f"- {FALLBACK_DETAIL}"
     return "\n".join(f"- {item}" for item in items)
+
+
+def _polish_playback_text(text: str) -> str:
+    polished = _safe_text(text)
+    if not polished:
+        return ""
+    for phrase in (
+        "简短公开原因",
+        "简短公开总结",
+        "brief public reason",
+        "brief public summary",
+        "Reason chain:",
+        "行动原因：",
+        "KP 回应原因：",
+    ):
+        polished = polished.replace(phrase, "")
+    polished = polished.replace("线索推进，线索推进", "线索逐步变得可核对")
+    polished = polished.replace("线索推进。线索推进", "线索逐步变得可核对。")
+    polished = polished.replace("场景推进到线索推进", "调查焦点转向可核对的公开线索")
+    polished = polished.replace("线索推进，", "公开线索继续推进，")
+    polished = polished.replace("线索推进。", "公开线索继续推进。")
+    return " ".join(polished.split()).strip(" ；;，,。")
 
 
 def _strip_forbidden(value: Any) -> Any:
