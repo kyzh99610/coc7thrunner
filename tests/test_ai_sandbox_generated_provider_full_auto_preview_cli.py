@@ -118,8 +118,16 @@ def test_cli_records_local_scenario_pack_metadata(tmp_path: Path) -> None:
     assert result.run_json["scenario_pack_id"] == "fog-library-demo"
     assert result.run_json["scenario_pack_title"] == "Fog Library Demo"
     assert result.run_json["scenario_pack_public_safe"] is True
+    assert result.run_json["scenario_pack_location_labels"] == (
+        "Old Library, Reading Room, Archive Desk"
+    )
+    assert result.run_json["scenario_pack_npc_labels"] == "librarian, night guard"
+    assert "Wet footprint" in result.run_json["scenario_pack_clue_seed_labels"]
     assert "Local scenario pack / 本地团本 JSON" in result.preview_markdown
     assert "Fog Library Demo" in result.preview_markdown
+    assert "Old Library" in result.preview_markdown
+    assert "librarian" in result.preview_markdown
+    assert "Torn index slip" in result.preview_markdown
     assert "围绕一张失踪借书卡" in result.preview_markdown
 
 

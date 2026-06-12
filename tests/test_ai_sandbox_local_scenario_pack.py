@@ -10,6 +10,7 @@ from coc_runner.application.ai_sandbox_local_scenario_pack import (
     compact_scenario_pack_context,
     load_local_scenario_pack,
     scenario_pack_context_json,
+    scenario_pack_metadata,
     validate_local_scenario_pack,
     write_local_scenario_pack,
 )
@@ -127,3 +128,15 @@ def test_scenario_pack_context_json_is_public_safe() -> None:
     assert "fog-library-demo" in rendered
     assert "raw_context" not in rendered
     assert "private_notes" not in rendered
+
+
+def test_scenario_pack_metadata_includes_public_safe_display_labels() -> None:
+    metadata = scenario_pack_metadata(build_sample_local_scenario_pack())
+
+    assert metadata["scenario_pack_location_labels"] == (
+        "Old Library, Reading Room, Archive Desk"
+    )
+    assert metadata["scenario_pack_npc_labels"] == "librarian, night guard"
+    assert metadata["scenario_pack_clue_seed_labels"] == (
+        "Missing library card, Wet footprint, Torn index slip"
+    )

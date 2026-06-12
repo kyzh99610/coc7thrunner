@@ -325,6 +325,30 @@ def render_compact_prompt_context(context: Mapping[str, Any]) -> str:
 
 def scenario_pack_metadata(payload: Mapping[str, Any]) -> JsonObject:
     context = compact_scenario_pack_context(payload)
+    location_labels = _join_labels(
+        _safe_text(_mapping(item).get("name"))
+        for item in _list(context.get("locations"))
+    )
+    location_labels_zh = _join_labels(
+        _safe_text(_mapping(item).get("name_zh"))
+        for item in _list(context.get("locations"))
+    )
+    npc_labels = _join_labels(
+        _safe_text(_mapping(item).get("public_role") or _mapping(item).get("display_name"))
+        for item in _list(context.get("public_npcs"))
+    )
+    npc_labels_zh = _join_labels(
+        _safe_text(_mapping(item).get("public_role_zh") or _mapping(item).get("display_name_zh"))
+        for item in _list(context.get("public_npcs"))
+    )
+    clue_seed_labels = _join_labels(
+        _safe_text(_mapping(item).get("clue_label"))
+        for item in _list(context.get("clue_seeds"))
+    )
+    clue_seed_labels_zh = _join_labels(
+        _safe_text(_mapping(item).get("clue_label_zh"))
+        for item in _list(context.get("clue_seeds"))
+    )
     return {
         "local_scenario_pack_used": True,
         "scenario_pack_id": context["scenario_pack_id"],
@@ -337,6 +361,12 @@ def scenario_pack_metadata(payload: Mapping[str, Any]) -> JsonObject:
         "scenario_pack_location_count": len(context["locations"]),
         "scenario_pack_npc_count": len(context["public_npcs"]),
         "scenario_pack_clue_seed_count": len(context["clue_seeds"]),
+        "scenario_pack_location_labels": location_labels,
+        "scenario_pack_location_labels_zh": location_labels_zh,
+        "scenario_pack_npc_labels": npc_labels,
+        "scenario_pack_npc_labels_zh": npc_labels_zh,
+        "scenario_pack_clue_seed_labels": clue_seed_labels,
+        "scenario_pack_clue_seed_labels_zh": clue_seed_labels_zh,
     }
 
 
@@ -388,6 +418,11 @@ def _safe_text(value: Any) -> str:
     if _contains_forbidden_marker(text) or REMOTE_URL_PATTERN.search(text):
         return ""
     return text[:MAX_TEXT_LENGTH]
+
+
+def _join_labels(values: Any) -> str:
+    labels = [_safe_text(value) for value in values]
+    return ", ".join(label for label in labels if label)[:MAX_TEXT_LENGTH]
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
