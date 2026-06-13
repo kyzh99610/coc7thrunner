@@ -80,6 +80,9 @@ from coc_runner.application.ai_sandbox_gui_run_presets import (
     AiSandboxGuiRunPreset,
     build_default_gui_run_preset,
     load_gui_run_preset,
+    preset_with_local_scenario_pack,
+    preset_without_local_scenario_pack,
+    render_preset_local_scenario_pack_editor_summary,
     save_gui_run_preset,
 )
 from coc_runner.application.ai_sandbox_local_scenario_pack import (
@@ -126,10 +129,19 @@ SCENARIO_HELP_TEXT = (
 )
 SCENARIO_PACK_LABELS: Mapping[str, str] = {
     "section": "Local scenario pack / 本地团本 JSON",
+    "editor_section": "Local scenario pack editor / 本地团本公开字段编辑",
     "demo_scenarios": "Demo scenarios / Demo 团本",
     "load": "Load Scenario Pack / 读取团本 JSON",
     "clear": "Clear Scenario Pack / 清除团本",
     "title": "Scenario title",
+    "title_zh": "Chinese scenario title / 中文团本标题",
+    "location_label": "Location label",
+    "location_label_zh": "Chinese location label / 中文地点标签",
+    "premise_public": "Public premise",
+    "premise_public_zh": "Chinese public premise / 中文公开前提",
+    "npc_public_labels": "NPC public labels",
+    "clue_public_labels": "Clue public labels",
+    "public_safety_notes": "Public safety notes",
     "summary": "Scenario summary",
     "locations": "Locations",
     "npcs": "NPCs",
@@ -383,6 +395,21 @@ def gui_ux_copy() -> JsonObject:
         "artifact_button_labels": dict(ARTIFACT_BUTTON_LABELS),
         "preset_action_labels": dict(PRESET_ACTION_LABELS),
         "scenario_pack_labels": dict(SCENARIO_PACK_LABELS),
+        "scenario_pack_editor_fields": (
+            "scenario_pack_path",
+            "scenario_id",
+            "scenario_title",
+            "scenario_title_zh",
+            "location_label",
+            "location_label_zh",
+            "premise_public",
+            "premise_public_zh",
+            "npc_public_labels",
+            "clue_public_labels",
+            "player_archetype_hints",
+            "max_rounds_hint",
+            "public_safety_notes",
+        ),
         "investigator_role_options": list(INVESTIGATOR_ROLE_OPTIONS),
         "progress_panel_labels": dict(PROGRESS_PANEL_LABELS),
         "section_labels": list(SECTION_LABELS),
@@ -689,6 +716,7 @@ def run_launcher_subprocess(
 def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     invalid = validate_gui_config(config)
     command = [] if invalid else build_launcher_command(config)
+    scenario_pack_editor_summary = _scenario_pack_editor_summary_for_config(config)
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -706,6 +734,7 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "player_archetype_hints": list(public_safe_archetype_hints(config)),
         "local_scenario_pack_used": bool(config.local_scenario_pack_path),
         "local_scenario_pack_path": config.local_scenario_pack_path,
+        "scenario_pack_editor_summary": scenario_pack_editor_summary,
         "command": command,
         "raw_provider_body_persisted": False,
         "db_written": False,
@@ -792,6 +821,19 @@ def public_safe_archetype_hints(config: CyberCricketGuiConfig) -> tuple[str, ...
     return tuple(hints[: config.players])
 
 
+def _scenario_pack_editor_summary_for_config(config: CyberCricketGuiConfig) -> str:
+    if not config.local_scenario_pack_path:
+        return "Local scenario pack editor / 本地团本公开字段编辑\nscenario_pack_path=not_selected"
+    try:
+        preset = preset_with_local_scenario_pack(
+            build_default_gui_run_preset(output_dir=str(config.output_dir)),
+            Path(config.local_scenario_pack_path),
+        )
+    except ValueError:
+        return "Local scenario pack editor / 本地团本公开字段编辑\nscenario_pack_path=invalid"
+    return render_preset_local_scenario_pack_editor_summary(preset)
+
+
 def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
     try:
         import tkinter as tk
@@ -819,6 +861,18 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         value=variant_label_for_choice(initial_config.variant_choice)
     )
     output_dir_var = tk.StringVar(value=str(initial_config.output_dir))
+    local_scenario_pack_path_var = tk.StringVar(
+        value=initial_config.local_scenario_pack_path
+    )
+    scenario_title_var = tk.StringVar(value="")
+    scenario_title_zh_var = tk.StringVar(value="")
+    location_label_var = tk.StringVar(value="")
+    location_label_zh_var = tk.StringVar(value="")
+    premise_public_var = tk.StringVar(value="")
+    premise_public_zh_var = tk.StringVar(value="")
+    npc_public_labels_var = tk.StringVar(value="")
+    clue_public_labels_var = tk.StringVar(value="")
+    public_safety_notes_var = tk.StringVar(value="")
     hint_vars = [
         tk.StringVar(value=value)
         for value in (
@@ -886,6 +940,77 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         sticky="w",
         pady=(6, 0),
     )
+    _row_entry(
+        scenario_frame,
+        "scenario_pack_path",
+        local_scenario_pack_path_var,
+        row=2,
+        width=58,
+    )
+    ttk.Button(
+        scenario_frame,
+        text=SCENARIO_PACK_LABELS["load"],
+        command=lambda: _load_scenario_pack(),
+    ).grid(row=2, column=2, padx=(8, 0), sticky="w")
+    ttk.Button(
+        scenario_frame,
+        text=SCENARIO_PACK_LABELS["clear"],
+        command=lambda: _clear_scenario_pack(),
+    ).grid(row=3, column=2, padx=(8, 0), sticky="w")
+    _row_entry(scenario_frame, "scenario_title", scenario_title_var, row=3, width=34)
+    _row_entry(
+        scenario_frame,
+        "scenario_title_zh",
+        scenario_title_zh_var,
+        row=4,
+        width=34,
+    )
+    _row_entry(scenario_frame, "location_label", location_label_var, row=5, width=34)
+    _row_entry(
+        scenario_frame,
+        "location_label_zh",
+        location_label_zh_var,
+        row=6,
+        width=34,
+    )
+    _row_entry(scenario_frame, "premise_public", premise_public_var, row=7, width=58)
+    _row_entry(
+        scenario_frame,
+        "premise_public_zh",
+        premise_public_zh_var,
+        row=8,
+        width=58,
+    )
+    _row_entry(
+        scenario_frame,
+        "npc_public_labels",
+        npc_public_labels_var,
+        row=9,
+        width=58,
+    )
+    _row_entry(
+        scenario_frame,
+        "clue_public_labels",
+        clue_public_labels_var,
+        row=10,
+        width=58,
+    )
+    _row_entry(
+        scenario_frame,
+        "public_safety_notes",
+        public_safety_notes_var,
+        row=11,
+        width=58,
+    )
+    ttk.Label(
+        scenario_frame,
+        text=(
+            "Editable fields are public display metadata only; they do not "
+            "overwrite the original JSON by default. / 这些字段只用于公开展示，"
+            "默认不会覆盖原始团本 JSON。"
+        ),
+        wraplength=820,
+    ).grid(row=12, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
     run_frame = ttk.LabelFrame(frame, text="Run / 运行", padding=10)
     run_frame.pack(fill="x", pady=(10, 0))
@@ -1056,6 +1181,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             max_rounds=int(rounds_var.get()),
             variant_choice=variant_choice_from_label(variant_label_var.get()),
             player_archetype_hints=tuple(var.get() for var in hint_vars),
+            local_scenario_pack_path=local_scenario_pack_path_var.get(),
         )
 
     def _choose_output_dir() -> None:
@@ -1080,6 +1206,20 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             tone_hint="investigative dread / 调查向克苏鲁压迫感",
             observer_mode=True,
             output_dir=str(config.output_dir),
+            local_scenario_pack_path=local_scenario_pack_path_var.get(),
+            local_scenario_pack_title=scenario_title_var.get(),
+            local_scenario_pack_title_zh=scenario_title_zh_var.get(),
+            local_scenario_pack_location_label=location_label_var.get(),
+            local_scenario_pack_location_label_zh=location_label_zh_var.get(),
+            local_scenario_pack_premise_public=premise_public_var.get(),
+            local_scenario_pack_premise_public_zh=premise_public_zh_var.get(),
+            local_scenario_pack_npc_public_labels=_split_public_label_entry(
+                npc_public_labels_var.get()
+            ),
+            local_scenario_pack_clue_public_labels=_split_public_label_entry(
+                clue_public_labels_var.get()
+            ),
+            local_scenario_pack_public_safety_notes=public_safety_notes_var.get(),
         )
 
     def _apply_preset(preset: AiSandboxGuiRunPreset) -> None:
@@ -1089,6 +1229,16 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         rounds_var.set(str(preset.max_rounds))
         output_dir_var.set(preset.output_dir or str(initial_config.output_dir))
         variant_label_var.set(variant_label_for_choice(preset.variant_choice))
+        local_scenario_pack_path_var.set(preset.local_scenario_pack_path)
+        scenario_title_var.set(preset.local_scenario_pack_title)
+        scenario_title_zh_var.set(preset.local_scenario_pack_title_zh)
+        location_label_var.set(preset.local_scenario_pack_location_label)
+        location_label_zh_var.set(preset.local_scenario_pack_location_label_zh)
+        premise_public_var.set(preset.local_scenario_pack_premise_public)
+        premise_public_zh_var.set(preset.local_scenario_pack_premise_public_zh)
+        npc_public_labels_var.set(", ".join(preset.local_scenario_pack_npc_public_labels))
+        clue_public_labels_var.set(", ".join(preset.local_scenario_pack_clue_public_labels))
+        public_safety_notes_var.set(preset.local_scenario_pack_public_safety_notes)
         for index, var in enumerate(hint_vars):
             value = (
                 preset.investigator_profession_hints[index]
@@ -1098,6 +1248,25 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             var.set(value)
         _sync_hint_entry_state()
         _refresh_progress_summary()
+
+    def _load_scenario_pack() -> None:
+        selected = filedialog.askopenfilename(
+            initialdir=str(PROJECT_ROOT),
+            filetypes=(("JSON scenario pack", "*.json"),),
+        )
+        if not selected:
+            return
+        try:
+            _apply_preset(
+                preset_with_local_scenario_pack(_current_preset(), Path(selected))
+            )
+            status_var.set(f"Scenario pack loaded / 团本 JSON 已读取: {selected}")
+        except (OSError, ValueError) as exc:
+            status_var.set(f"Scenario pack load failed / 团本读取失败: {exc}")
+
+    def _clear_scenario_pack() -> None:
+        _apply_preset(preset_without_local_scenario_pack(_current_preset()))
+        status_var.set("Scenario pack cleared / 已清除本地团本")
 
     def _save_preset() -> None:
         selected = filedialog.asksaveasfilename(
@@ -1319,6 +1488,8 @@ def _status_from_payload(payload: Mapping[str, Any]) -> CyberCricketGuiStatus:
 
 
 def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
+    command_text = " ".join(str(item) for item in _list(payload.get("command")))
+    scenario_pack_editor_summary = _text(payload.get("scenario_pack_editor_summary"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -1332,6 +1503,16 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             f"- players: `{payload.get('players')}`",
             f"- max_rounds: `{payload.get('max_rounds')}`",
             f"- variant_choice: `{payload.get('variant_choice')}`",
+            "",
+            "## Local scenario pack editor UI smoke",
+            "",
+            "## 本地场景包编辑 UI smoke",
+            "",
+            scenario_pack_editor_summary,
+            f"- launcher command includes local scenario pack: `{('--local-scenario-pack' in command_text)}`",
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
             "- raw_provider_body_persisted=false",
             "- No production DB",
             "- No canonical mutation",
@@ -1387,6 +1568,16 @@ def _default_local_opener(path: str) -> bool:
 def _safe_hint(value: Any) -> str:
     text = str(value or "").strip()
     return "".join(char for char in text if char.isalnum() or char in " -_/")[:48] or "custom"
+
+
+def _split_public_label_entry(value: Any) -> tuple[str, ...]:
+    text = str(value or "").replace("，", ",")
+    labels = []
+    for item in text.split(","):
+        label = " ".join(str(item or "").split())
+        if label:
+            labels.append(label[:96])
+    return tuple(labels[:12])
 
 
 def _path_mentions_production_db(path: Path) -> bool:

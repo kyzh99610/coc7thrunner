@@ -6,7 +6,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from coc_runner.application.ai_sandbox_local_scenario_pack import load_local_scenario_pack
+from coc_runner.application.ai_sandbox_local_scenario_pack import (
+    editable_scenario_pack_public_metadata,
+    load_local_scenario_pack,
+    render_editable_scenario_pack_public_summary,
+)
 
 
 JsonObject = dict[str, Any]
@@ -66,6 +70,14 @@ class AiSandboxGuiRunPreset:
     local_scenario_pack_path: str = ""
     local_scenario_pack_id: str = ""
     local_scenario_pack_title: str = ""
+    local_scenario_pack_title_zh: str = ""
+    local_scenario_pack_location_label: str = ""
+    local_scenario_pack_location_label_zh: str = ""
+    local_scenario_pack_premise_public: str = ""
+    local_scenario_pack_premise_public_zh: str = ""
+    local_scenario_pack_npc_public_labels: tuple[str, ...] = ()
+    local_scenario_pack_clue_public_labels: tuple[str, ...] = ()
+    local_scenario_pack_public_safety_notes: str = ""
     public_safe: bool = True
     dev_only: bool = True
     not_authoritative: bool = True
@@ -75,6 +87,12 @@ class AiSandboxGuiRunPreset:
         payload["investigator_archetypes"] = list(self.investigator_archetypes)
         payload["investigator_profession_hints"] = list(
             self.investigator_profession_hints
+        )
+        payload["local_scenario_pack_npc_public_labels"] = list(
+            self.local_scenario_pack_npc_public_labels
+        )
+        payload["local_scenario_pack_clue_public_labels"] = list(
+            self.local_scenario_pack_clue_public_labels
         )
         return payload
 
@@ -195,6 +213,30 @@ def preset_from_payload(payload: Mapping[str, Any]) -> AiSandboxGuiRunPreset:
         local_scenario_pack_path=_safe_path_text(payload.get("local_scenario_pack_path")),
         local_scenario_pack_id=_safe_text(payload.get("local_scenario_pack_id")),
         local_scenario_pack_title=_safe_text(payload.get("local_scenario_pack_title")),
+        local_scenario_pack_title_zh=_safe_text(
+            payload.get("local_scenario_pack_title_zh")
+        ),
+        local_scenario_pack_location_label=_safe_text(
+            payload.get("local_scenario_pack_location_label")
+        ),
+        local_scenario_pack_location_label_zh=_safe_text(
+            payload.get("local_scenario_pack_location_label_zh")
+        ),
+        local_scenario_pack_premise_public=_safe_text(
+            payload.get("local_scenario_pack_premise_public")
+        ),
+        local_scenario_pack_premise_public_zh=_safe_text(
+            payload.get("local_scenario_pack_premise_public_zh")
+        ),
+        local_scenario_pack_npc_public_labels=_safe_text_tuple(
+            payload.get("local_scenario_pack_npc_public_labels") or ()
+        ),
+        local_scenario_pack_clue_public_labels=_safe_text_tuple(
+            payload.get("local_scenario_pack_clue_public_labels") or ()
+        ),
+        local_scenario_pack_public_safety_notes=_safe_text(
+            payload.get("local_scenario_pack_public_safety_notes")
+        ),
         public_safe=_bool(payload.get("public_safe"), default=True),
         dev_only=_bool(payload.get("dev_only"), default=True),
         not_authoritative=_bool(payload.get("not_authoritative"), default=True),
@@ -214,12 +256,24 @@ def preset_with_local_scenario_pack(
     pack_path: Path,
 ) -> AiSandboxGuiRunPreset:
     pack = load_local_scenario_pack(pack_path)
+    metadata = editable_scenario_pack_public_metadata(
+        pack,
+        scenario_pack_path=pack_path,
+    )
     return AiSandboxGuiRunPreset(
         **{
             **preset.to_payload(),
             "local_scenario_pack_path": str(pack_path),
-            "local_scenario_pack_id": str(pack.get("scenario_id", "")),
-            "local_scenario_pack_title": str(pack.get("title_zh") or pack.get("title") or ""),
+            "local_scenario_pack_id": metadata.scenario_id,
+            "local_scenario_pack_title": metadata.scenario_title,
+            "local_scenario_pack_title_zh": metadata.scenario_title_zh,
+            "local_scenario_pack_location_label": metadata.location_label,
+            "local_scenario_pack_location_label_zh": metadata.location_label_zh,
+            "local_scenario_pack_premise_public": metadata.premise_public,
+            "local_scenario_pack_premise_public_zh": metadata.premise_public_zh,
+            "local_scenario_pack_npc_public_labels": metadata.npc_public_labels,
+            "local_scenario_pack_clue_public_labels": metadata.clue_public_labels,
+            "local_scenario_pack_public_safety_notes": metadata.public_safety_notes,
         }
     )
 
@@ -233,8 +287,41 @@ def preset_without_local_scenario_pack(
             "local_scenario_pack_path": "",
             "local_scenario_pack_id": "",
             "local_scenario_pack_title": "",
+            "local_scenario_pack_title_zh": "",
+            "local_scenario_pack_location_label": "",
+            "local_scenario_pack_location_label_zh": "",
+            "local_scenario_pack_premise_public": "",
+            "local_scenario_pack_premise_public_zh": "",
+            "local_scenario_pack_npc_public_labels": (),
+            "local_scenario_pack_clue_public_labels": (),
+            "local_scenario_pack_public_safety_notes": "",
         }
     )
+
+
+def render_preset_local_scenario_pack_editor_summary(
+    preset: AiSandboxGuiRunPreset,
+) -> str:
+    if not preset.local_scenario_pack_path:
+        return "Local scenario pack editor / 本地团本公开字段编辑\nscenario_pack_path=not_selected"
+    metadata = editable_scenario_pack_public_metadata(
+        load_local_scenario_pack(Path(preset.local_scenario_pack_path)),
+        scenario_pack_path=preset.local_scenario_pack_path,
+        overrides={
+            "scenario_title": preset.local_scenario_pack_title,
+            "scenario_title_zh": preset.local_scenario_pack_title_zh,
+            "location_label": preset.local_scenario_pack_location_label,
+            "location_label_zh": preset.local_scenario_pack_location_label_zh,
+            "premise_public": preset.local_scenario_pack_premise_public,
+            "premise_public_zh": preset.local_scenario_pack_premise_public_zh,
+            "npc_public_labels": preset.local_scenario_pack_npc_public_labels,
+            "clue_public_labels": preset.local_scenario_pack_clue_public_labels,
+            "player_archetype_hints": preset.investigator_profession_hints,
+            "max_rounds_hint": preset.max_rounds,
+            "public_safety_notes": preset.local_scenario_pack_public_safety_notes,
+        },
+    )
+    return render_editable_scenario_pack_public_summary(metadata)
 
 
 def _safe_hint_tuple(value: Any, *, players: int) -> tuple[str, ...]:
@@ -244,6 +331,11 @@ def _safe_hint_tuple(value: Any, *, players: int) -> tuple[str, ...]:
     if len(hints) < players:
         hints = (*hints, *(("custom / 自定义",) * (players - len(hints))))
     return hints[:players]
+
+
+def _safe_text_tuple(value: Any) -> tuple[str, ...]:
+    values = list(value) if isinstance(value, list | tuple) else [value]
+    return tuple(item for item in (_safe_text(value) for value in values) if item)[:12]
 
 
 def _safe_text(value: Any) -> str:

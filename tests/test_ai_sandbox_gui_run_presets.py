@@ -14,6 +14,7 @@ from coc_runner.application.ai_sandbox_gui_run_presets import (
     preset_with_local_scenario_pack,
     preset_without_local_scenario_pack,
     public_safe_player_archetype_hints,
+    render_preset_local_scenario_pack_editor_summary,
     save_gui_run_preset,
     validate_gui_run_preset,
 )
@@ -97,8 +98,66 @@ def test_preset_can_store_local_scenario_pack_path_and_id(tmp_path: Path) -> Non
 
     assert preset.local_scenario_pack_path == str(pack_path)
     assert preset.local_scenario_pack_id == "fog-library-demo"
-    assert "图书馆" in preset.local_scenario_pack_title
+    assert preset.local_scenario_pack_title == "Fog Library Demo"
+    assert "图书馆" in preset.local_scenario_pack_title_zh
+    assert preset.local_scenario_pack_location_label == "Old Library"
+    assert preset.local_scenario_pack_location_label_zh == "旧图书馆"
+    assert "图书管理员" in preset.local_scenario_pack_npc_public_labels
+    assert "失踪借书卡" in preset.local_scenario_pack_clue_public_labels
     assert validate_gui_run_preset(preset) is None
+
+
+def test_preset_local_scenario_pack_editor_summary_displays_public_fields(
+    tmp_path: Path,
+) -> None:
+    pack_path = tmp_path / "fog-library-demo.json"
+    write_local_scenario_pack(build_sample_local_scenario_pack(), pack_path)
+    preset = preset_with_local_scenario_pack(build_default_gui_run_preset(), pack_path)
+
+    summary = render_preset_local_scenario_pack_editor_summary(preset)
+
+    assert "Local scenario pack editor / 本地团本公开字段编辑" in summary
+    assert "scenario_pack_path=" in summary
+    assert "scenario_id=fog-library-demo" in summary
+    assert "scenario_title=Fog Library Demo" in summary
+    assert "scenario_title_zh=雾中图书馆 Demo" in summary
+    assert "location_label=Old Library" in summary
+    assert "location_label_zh=旧图书馆" in summary
+    assert "npc_public_labels=图书管理员, 夜班保安" in summary
+    assert "clue_public_labels=失踪借书卡, 潮湿脚印, 撕裂索引条" in summary
+    assert "public_safe=true" in summary
+    assert "raw_provider_body" not in summary
+
+
+def test_preset_serializes_editable_scenario_pack_public_fields(
+    tmp_path: Path,
+) -> None:
+    pack_path = tmp_path / "fog-library-demo.json"
+    preset_path = tmp_path / "preset.json"
+    write_local_scenario_pack(build_sample_local_scenario_pack(), pack_path)
+    preset = preset_with_local_scenario_pack(build_default_gui_run_preset(), pack_path)
+
+    save_gui_run_preset(preset, preset_path)
+    loaded = load_gui_run_preset(preset_path)
+
+    assert loaded.local_scenario_pack_path == str(pack_path)
+    assert loaded.local_scenario_pack_id == "fog-library-demo"
+    assert loaded.local_scenario_pack_title == "Fog Library Demo"
+    assert loaded.local_scenario_pack_title_zh == "雾中图书馆 Demo"
+    assert "图书管理员" in loaded.local_scenario_pack_npc_public_labels
+    assert "失踪借书卡" in loaded.local_scenario_pack_clue_public_labels
+
+
+def test_preset_with_local_scenario_pack_does_not_overwrite_original_pack(
+    tmp_path: Path,
+) -> None:
+    pack_path = tmp_path / "fog-library-demo.json"
+    write_local_scenario_pack(build_sample_local_scenario_pack(), pack_path)
+    before = pack_path.read_text(encoding="utf-8")
+
+    _ = preset_with_local_scenario_pack(build_default_gui_run_preset(), pack_path)
+
+    assert pack_path.read_text(encoding="utf-8") == before
 
 
 def test_preset_can_clear_local_scenario_pack(tmp_path: Path) -> None:
@@ -110,6 +169,9 @@ def test_preset_can_clear_local_scenario_pack(tmp_path: Path) -> None:
 
     assert cleared.local_scenario_pack_path == ""
     assert cleared.local_scenario_pack_id == ""
+    assert cleared.local_scenario_pack_title == ""
+    assert cleared.local_scenario_pack_npc_public_labels == ()
+    assert cleared.local_scenario_pack_clue_public_labels == ()
     assert validate_gui_run_preset(cleared) is None
 
 

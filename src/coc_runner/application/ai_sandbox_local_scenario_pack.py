@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,33 @@ FORBIDDEN_SCENARIO_PACK_MARKERS = (
 
 REMOTE_URL_PATTERN = re.compile(r"https?://", re.IGNORECASE)
 ABSOLUTE_PATH_PATTERN = re.compile(r"(^|[\s\"'])(([a-zA-Z]:\\)|(/[^/\s]+))")
+
+
+@dataclass(frozen=True)
+class EditableScenarioPackPublicMetadata:
+    scenario_pack_path: str
+    scenario_id: str
+    scenario_title: str
+    scenario_title_zh: str
+    location_label: str
+    location_label_zh: str
+    premise_public: str
+    premise_public_zh: str
+    npc_public_labels: tuple[str, ...]
+    clue_public_labels: tuple[str, ...]
+    player_archetype_hints: tuple[str, ...]
+    max_rounds_hint: int
+    public_safety_notes: str
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def to_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["npc_public_labels"] = list(self.npc_public_labels)
+        payload["clue_public_labels"] = list(self.clue_public_labels)
+        payload["player_archetype_hints"] = list(self.player_archetype_hints)
+        return payload
 
 
 def build_sample_local_scenario_pack() -> JsonObject:
@@ -370,6 +398,132 @@ def scenario_pack_metadata(payload: Mapping[str, Any]) -> JsonObject:
     }
 
 
+def editable_scenario_pack_public_metadata(
+    payload: Mapping[str, Any],
+    *,
+    scenario_pack_path: Path | str = "",
+    overrides: Mapping[str, Any] | None = None,
+) -> EditableScenarioPackPublicMetadata:
+    invalid = validate_local_scenario_pack(payload)
+    if invalid is not None:
+        raise ValueError(invalid)
+    override_payload = dict(overrides or {})
+    if _contains_forbidden_marker(override_payload):
+        raise ValueError("forbidden_marker_in_editable_metadata")
+
+    location_label = _first_label(payload.get("locations"), "name")
+    location_label_zh = _first_label(payload.get("locations"), "name_zh")
+    npc_labels = _labels_from_rows(
+        payload.get("public_npcs"),
+        primary="public_role_zh",
+        fallback="display_name_zh",
+    )
+    clue_labels = _labels_from_rows(
+        payload.get("clue_seeds"),
+        primary="clue_label_zh",
+        fallback="clue_label",
+    )
+    archetypes = tuple(
+        _safe_text(item)
+        for item in _list(payload.get("recommended_investigator_archetypes"))
+        if _safe_text(item)
+    )[:4]
+
+    metadata = EditableScenarioPackPublicMetadata(
+        scenario_pack_path=_safe_path_text(scenario_pack_path),
+        scenario_id=_safe_text(payload.get("scenario_id")),
+        scenario_title=_safe_text(
+            override_payload.get("scenario_title") or payload.get("title")
+        ),
+        scenario_title_zh=_safe_text(
+            override_payload.get("scenario_title_zh") or payload.get("title_zh")
+        ),
+        location_label=_safe_text(
+            override_payload.get("location_label") or location_label
+        ),
+        location_label_zh=_safe_text(
+            override_payload.get("location_label_zh") or location_label_zh
+        ),
+        premise_public=_safe_text(
+            override_payload.get("premise_public") or payload.get("summary")
+        ),
+        premise_public_zh=_safe_text(
+            override_payload.get("premise_public_zh") or payload.get("summary_zh")
+        ),
+        npc_public_labels=_safe_label_tuple(
+            override_payload.get("npc_public_labels") or npc_labels
+        ),
+        clue_public_labels=_safe_label_tuple(
+            override_payload.get("clue_public_labels") or clue_labels
+        ),
+        player_archetype_hints=_safe_label_tuple(
+            override_payload.get("player_archetype_hints") or archetypes
+        ),
+        max_rounds_hint=_safe_round_hint(
+            override_payload.get("max_rounds_hint")
+            or payload.get("max_rounds_hint")
+            or 3
+        ),
+        public_safety_notes=_safe_text(
+            override_payload.get("public_safety_notes") or payload.get("safety_notes")
+        ),
+    )
+    if _contains_forbidden_marker(metadata.to_payload()):
+        raise ValueError("forbidden_marker_in_editable_metadata")
+    return metadata
+
+
+def render_editable_scenario_pack_public_summary(
+    metadata: EditableScenarioPackPublicMetadata,
+) -> str:
+    labels = metadata.to_payload()
+    if _contains_forbidden_marker(labels):
+        return ""
+    npc_text = ", ".join(metadata.npc_public_labels) or "not_available"
+    clue_text = ", ".join(metadata.clue_public_labels) or "not_available"
+    archetype_text = ", ".join(metadata.player_archetype_hints) or "not_available"
+    return "\n".join(
+        (
+            "Local scenario pack editor / 本地团本公开字段编辑",
+            f"scenario_pack_path={metadata.scenario_pack_path or 'not_selected'}",
+            f"scenario_id={metadata.scenario_id}",
+            f"scenario_title={metadata.scenario_title}",
+            f"scenario_title_zh={metadata.scenario_title_zh}",
+            f"location_label={metadata.location_label}",
+            f"location_label_zh={metadata.location_label_zh}",
+            f"premise_public={metadata.premise_public}",
+            f"premise_public_zh={metadata.premise_public_zh}",
+            f"npc_public_labels={npc_text}",
+            f"clue_public_labels={clue_text}",
+            f"player_archetype_hints={archetype_text}",
+            f"max_rounds_hint={metadata.max_rounds_hint}",
+            f"public_safety_notes={metadata.public_safety_notes}",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+        )
+    )
+
+
+def write_editable_scenario_pack_public_metadata(
+    metadata: EditableScenarioPackPublicMetadata,
+    path: Path,
+) -> None:
+    if _path_mentions_production_db(path):
+        raise ValueError("production_db_path_forbidden")
+    normalized = path.resolve()
+    if "build-artifacts" not in normalized.parts:
+        raise ValueError("editable_metadata_export_must_target_build_artifacts")
+    payload = metadata.to_payload()
+    if _contains_forbidden_marker(payload):
+        raise ValueError("forbidden_marker_in_editable_metadata")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2),
+        encoding="utf-8",
+    )
+
+
 def scenario_pack_context_json(payload: Mapping[str, Any]) -> str:
     return json.dumps(
         compact_scenario_pack_context(payload),
@@ -418,6 +572,46 @@ def _safe_text(value: Any) -> str:
     if _contains_forbidden_marker(text) or REMOTE_URL_PATTERN.search(text):
         return ""
     return text[:MAX_TEXT_LENGTH]
+
+
+def _safe_path_text(value: Any) -> str:
+    text = str(value or "").strip().replace("\r", " ").replace("\n", " ")
+    text = " ".join(text.split())
+    if _contains_forbidden_marker(text):
+        return ""
+    if REMOTE_URL_PATTERN.search(text):
+        return ""
+    return text[:MAX_TEXT_LENGTH]
+
+
+def _safe_label_tuple(value: Any) -> tuple[str, ...]:
+    values = list(value) if isinstance(value, list | tuple) else [value]
+    return tuple(_safe_text(item) for item in values if _safe_text(item))[:MAX_ITEMS]
+
+
+def _safe_round_hint(value: Any) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return 3
+    return max(1, min(number, 5))
+
+
+def _first_label(rows: Any, key: str) -> str:
+    for row in (_mapping(item) for item in _list(rows)):
+        label = _safe_text(row.get(key))
+        if label:
+            return label
+    return ""
+
+
+def _labels_from_rows(rows: Any, *, primary: str, fallback: str) -> tuple[str, ...]:
+    labels = []
+    for row in (_mapping(item) for item in _list(rows)):
+        label = _safe_text(row.get(primary) or row.get(fallback))
+        if label:
+            labels.append(label)
+    return tuple(labels[:MAX_ITEMS])
 
 
 def _join_labels(values: Any) -> str:

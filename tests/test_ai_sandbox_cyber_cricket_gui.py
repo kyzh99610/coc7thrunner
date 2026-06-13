@@ -165,13 +165,22 @@ def test_gui_source_includes_observer_playback_controls() -> None:
 
 
 def test_gui_copy_exposes_local_scenario_pack_controls() -> None:
-    labels = gui_ux_copy()["scenario_pack_labels"]
+    copy = gui_ux_copy()
+    labels = copy["scenario_pack_labels"]
 
     assert labels["section"] == "Local scenario pack / 本地团本 JSON"
+    assert labels["editor_section"] == "Local scenario pack editor / 本地团本公开字段编辑"
     assert labels["demo_scenarios"] == "Demo scenarios / Demo 团本"
     assert labels["load"] == "Load Scenario Pack / 读取团本 JSON"
     assert labels["clear"] == "Clear Scenario Pack / 清除团本"
+    assert labels["title_zh"] == "Chinese scenario title / 中文团本标题"
+    assert labels["location_label_zh"] == "Chinese location label / 中文地点标签"
+    assert labels["npc_public_labels"] == "NPC public labels"
+    assert labels["clue_public_labels"] == "Clue public labels"
     assert labels["clue_seeds"] == "Clue seeds"
+    assert "scenario_pack_path" in copy["scenario_pack_editor_fields"]
+    assert "scenario_title_zh" in copy["scenario_pack_editor_fields"]
+    assert "clue_public_labels" in copy["scenario_pack_editor_fields"]
 
 
 def test_gui_config_rejects_remote_provider_url(tmp_path: Path) -> None:
@@ -257,6 +266,44 @@ def test_gui_command_builder_includes_local_scenario_pack_path(tmp_path: Path) -
     assert validate_gui_config(
         _config(tmp_path, local_scenario_pack_path=str(pack_path))
     ) == ""
+
+
+def test_headless_smoke_includes_local_scenario_pack_editor_fields(
+    tmp_path: Path,
+) -> None:
+    pack_path = tmp_path / "fog-library-demo-scenario-pack.json"
+    write_local_scenario_pack(build_sample_local_scenario_pack(), pack_path)
+
+    payload = run_headless_smoke(_config(tmp_path, local_scenario_pack_path=str(pack_path)))
+    markdown = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
+    summary = str(payload["scenario_pack_editor_summary"])
+    command_text = " ".join(payload["command"])
+
+    assert payload["ok"] is True
+    assert payload["local_scenario_pack_used"] is True
+    assert payload["local_scenario_pack_path"] == str(pack_path)
+    assert "--local-scenario-pack" in command_text
+    assert str(pack_path) in command_text
+    assert "Local scenario pack editor / 本地团本公开字段编辑" in summary
+    assert "scenario_title=Fog Library Demo" in summary
+    assert "scenario_title_zh=雾中图书馆 Demo" in summary
+    assert "location_label=Old Library" in summary
+    assert "location_label_zh=旧图书馆" in summary
+    assert "npc_public_labels=图书管理员, 夜班保安" in summary
+    assert "clue_public_labels=失踪借书卡, 潮湿脚印, 撕裂索引条" in summary
+    assert "Local scenario pack editor UI smoke" in markdown
+    assert "本地场景包编辑 UI smoke" in markdown
+    assert "launcher command includes local scenario pack" in markdown
+    assert "public_safe=true" in markdown
+    assert "No production DB" in markdown
+    assert "No canonical mutation" in markdown
+    assert "No review enqueue" in markdown
+    assert "No table-loop" in markdown
+    assert "No behavior memory update" in markdown
+    assert "raw_provider_body" not in summary
+    assert "raw_model_output" not in summary
+    assert "private_notes" not in summary
+    assert "secret_state_refs" not in summary
 
 
 def test_gui_rejects_invalid_local_scenario_pack(tmp_path: Path) -> None:
