@@ -8,11 +8,17 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_replay_filter_options,
     build_observer_replay_category_counts,
     build_observer_replay_search_results,
+    build_observer_outline_group_counts,
+    build_observer_outline_groups,
+    build_observer_session_outline,
     filter_observer_replay_items,
     render_observer_playback_text,
     render_observer_replay_filter_search_text,
     render_observer_replay_search_navigation_text,
+    render_observer_session_outline_text,
+    resolve_outline_group_timeline_indices,
     resolve_search_result_timeline_index,
+    select_observer_outline_group,
     select_observer_replay_search_result,
     summarize_observer_replay_search,
 )
@@ -153,6 +159,8 @@ def test_playback_render_contains_required_gui_labels(tmp_path: Path) -> None:
     assert "Search Results / 搜索结果" in text
     assert "Jump to Match / 跳转到命中" in text
     assert "Category Counts / 分类计数" in text
+    assert "Session Outline / 跑团章节目录" in text
+    assert "Outline Groups / 目录分组" in text
     assert "Matches / 命中" in text
     assert "public_safe=true" in text
     assert "not_authoritative=true" in text
@@ -450,6 +458,157 @@ def test_replay_search_navigation_uses_only_safe_text(tmp_path: Path) -> None:
     assert navigation.behavior_memory_updated is False
 
 
+def test_session_outline_exists_for_safe_playback_summary(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback(tmp_path))
+
+    assert outline.groups
+    assert outline.public_safe is True
+    assert outline.dev_only is True
+    assert outline.not_authoritative is True
+
+
+def test_session_outline_render_contains_required_label(tmp_path: Path) -> None:
+    text = render_observer_session_outline_text(
+        build_observer_session_outline(_playback(tmp_path))
+    )
+
+    assert "Session Outline / 跑团章节目录" in text
+    assert "Outline Groups / 目录分组" in text
+
+
+def test_session_outline_group_kinds_include_expected_categories(
+    tmp_path: Path,
+) -> None:
+    groups = build_observer_outline_groups(_playback(tmp_path))
+
+    kinds = {group.group_kind for group in groups}
+    assert "scenario" in kinds
+    assert "round" in kinds
+    assert "investigator_action" in kinds
+    assert "npc_claim" in kinds
+    assert "clue" in kinds
+    assert "narration" in kinds
+    assert "artifact" in kinds
+
+
+def test_session_outline_groups_have_stable_ids_and_counts(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback(tmp_path))
+
+    for group in outline.groups:
+        assert group.group_id
+        assert group.group_kind
+        assert isinstance(group.count, int)
+
+
+def test_session_outline_groups_have_representative_excerpts_when_data_exists(
+    tmp_path: Path,
+) -> None:
+    outline = build_observer_session_outline(_playback(tmp_path))
+
+    assert any(group.representative_excerpt for group in outline.groups)
+    for group in outline.groups:
+        if group.count:
+            assert group.representative_excerpt
+
+
+def test_session_outline_groups_have_timeline_indices_list(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback(tmp_path))
+
+    for group in outline.groups:
+        assert isinstance(group.timeline_indices, tuple)
+
+
+def test_session_outline_selected_group_resolves_timeline_index(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    outline = build_observer_session_outline(playback, selected_group_id="round-01")
+
+    assert outline.selected_group is not None
+    assert outline.selected_group.selected_timeline_index == 0
+    assert resolve_outline_group_timeline_indices(outline.selected_group, playback) == (0,)
+
+
+def test_session_outline_group_counts_are_deterministic(tmp_path: Path) -> None:
+    playback = _playback(tmp_path)
+    outline_a = build_observer_session_outline(playback)
+    outline_b = build_observer_session_outline(playback)
+
+    assert outline_a.group_counts == outline_b.group_counts
+    assert build_observer_outline_group_counts(outline_a) == outline_a.group_counts
+
+
+def test_session_outline_round_group_links_to_timeline_index(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback(tmp_path))
+    round_group = select_observer_outline_group(outline, "round-01")
+
+    assert round_group is not None
+    assert round_group.timeline_indices
+    assert round_group.timeline_indices[0] == 0
+
+
+def test_session_outline_npc_group_includes_human_label(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    npc_group = select_observer_outline_group(outline, "npc-claim")
+
+    assert npc_group is not None
+    assert "夜班柜员" in npc_group.representative_excerpt
+
+
+def test_session_outline_clue_group_includes_human_clue_label(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    clue_group = select_observer_outline_group(outline, "clue")
+
+    assert clue_group is not None
+    assert "潮湿脚印" in clue_group.representative_excerpt
+
+
+def test_session_outline_artifact_group_uses_safe_artifact_links_only(
+    tmp_path: Path,
+) -> None:
+    outline = build_observer_session_outline(_playback(tmp_path))
+    artifact_group = select_observer_outline_group(outline, "artifact")
+
+    assert artifact_group is not None
+    assert artifact_group.count >= 1
+    assert "build-artifacts" in artifact_group.representative_excerpt
+    assert "https://" not in artifact_group.representative_excerpt
+
+
+def test_session_outline_uses_only_safe_observer_text(tmp_path: Path) -> None:
+    output_dir = _completed_output(tmp_path)
+    run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
+    payload = json.loads(run_path.read_text(encoding="utf-8"))
+    payload["observer_narration"]["round_observer_beats"] = [
+        {"summary": "raw_provider_body secret"},
+        {"summary": "公开安全回合摘要。"},
+    ]
+    payload["observer_narration"]["highlighted_npc_claim_moments"] = [
+        {"summary": "raw_model_output 夜班柜员"},
+        {"summary": "夜班柜员公开证词。"},
+    ]
+    payload["private_notes"] = "secret_state_refs canonical_progression"
+    run_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+
+    outline = build_observer_session_outline(playback)
+    rendered = json.dumps(outline.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert "公开安全回合摘要" in rendered
+    assert "夜班柜员公开证词" in rendered
+    assert "raw_provider_body" not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+    assert "canonical_progression" not in rendered
+    assert "production_db" not in rendered
+    assert outline.canonical_state_mutated is False
+    assert outline.review_enqueued is False
+    assert outline.table_loop_used is False
+    assert outline.behavior_memory_updated is False
+
+
 def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:
     output_dir = _completed_output(tmp_path)
     run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
@@ -620,8 +779,12 @@ def test_playback_render_prefers_human_labels_and_keeps_machine_clue_ids(
     assert "潮湿脚印" in text
     assert "wet-footprint 的" not in text
     assert "wet-footprint" in payload_text
-    assert text.count("下一轮") == 1
-    assert "下一幕" not in text
+    narration_section = text.split("Narration / 观战叙事:", 1)[1].split(
+        "Replay Filters / 回放筛选:",
+        1,
+    )[0]
+    assert narration_section.count("下一轮") == 1
+    assert "下一幕" not in narration_section
     assert "\n\n" in text
 
 

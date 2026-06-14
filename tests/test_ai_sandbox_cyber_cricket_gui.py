@@ -130,6 +130,16 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
         "Target Timeline Index / 目标时间线索引"
     )
     assert labels["result_source"] == "Result Source / 命中来源"
+    assert labels["session_outline"] == "Session Outline / 跑团章节目录"
+    assert labels["outline_groups"] == "Outline Groups / 目录分组"
+    assert labels["scenario"] == "Scenario / 场景"
+    assert labels["rounds"] == "Rounds / 回合"
+    assert labels["group_count"] == "Group Count / 分组数量"
+    assert labels["representative_excerpt"] == (
+        "Representative Excerpt / 代表摘录"
+    )
+    assert labels["timeline_indices"] == "Timeline Indices / 时间线索引"
+    assert labels["selected_group"] == "Selected Group / 当前分组"
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -181,6 +191,10 @@ def test_gui_source_includes_observer_playback_controls() -> None:
     assert "Selected Result / 当前命中" in source
     assert "Category Counts / 分类计数" in source
     assert "Target Timeline Index / 目标时间线索引" in source
+    assert "Session Outline / 跑团章节目录" in source
+    assert "Outline Groups / 目录分组" in source
+    assert "Representative Excerpt / 代表摘录" in source
+    assert "Selected Group / 当前分组" in source
     assert "Live Progress / 实时进度" in source
     assert "Observer Timeline / 观战时间线" in source
     assert "Quality Summary / 调查质量摘要" in source
@@ -619,6 +633,13 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert payload["replay_search_navigation_summary"]["public_safe"] is True
     assert payload["replay_search_navigation_summary"]["canonical_state_mutated"] is False
     assert "category_counts" in payload["replay_search_navigation_summary"]
+    assert payload["session_outline_summary"]["public_safe"] is True
+    assert payload["session_outline_summary"]["canonical_state_mutated"] is False
+    assert payload["session_outline_summary"]["review_enqueued"] is False
+    assert payload["session_outline_summary"]["table_loop_used"] is False
+    assert payload["session_outline_summary"]["behavior_memory_updated"] is False
+    assert payload["session_outline_summary"]["groups"]
+    assert "group_counts" in payload["session_outline_summary"]
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -632,6 +653,14 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "Selected Result / 当前命中" in smoke_md
     assert "Category Counts / 分类计数" in smoke_md
     assert "Target Timeline Index / 目标时间线索引" in smoke_md
+    assert "Session outline smoke" in smoke_md
+    assert "跑团章节目录 smoke" in smoke_md
+    assert "Session Outline / 跑团章节目录" in smoke_md
+    assert "Outline Groups / 目录分组" in smoke_md
+    assert "Group Count / 分组数量" in smoke_md
+    assert "Representative Excerpt / 代表摘录" in smoke_md
+    assert "Timeline Indices / 时间线索引" in smoke_md
+    assert "Selected Group / 当前分组" in smoke_md
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

@@ -147,6 +147,57 @@ class ObserverReplaySearchNavigationSummary:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverSessionOutlineGroup:
+    group_id: str
+    group_kind: str
+    label: str
+    label_zh: str
+    count: int
+    representative_excerpt: str
+    member_excerpts: tuple[str, ...] = field(default_factory=tuple)
+    timeline_indices: tuple[int, ...] = field(default_factory=tuple)
+    selected_timeline_index: int | None = None
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["member_excerpts"] = list(self.member_excerpts)
+        payload["timeline_indices"] = list(self.timeline_indices)
+        return payload
+
+
+@dataclass(frozen=True)
+class ObserverSessionOutline:
+    title: str = "Session Outline / 跑团章节目录"
+    groups: tuple[ObserverSessionOutlineGroup, ...] = field(default_factory=tuple)
+    selected_group_id: str = ""
+    selected_group: ObserverSessionOutlineGroup | None = None
+    group_counts: Mapping[str, int] = field(default_factory=dict)
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["groups"] = [item.as_payload() for item in self.groups]
+        payload["selected_group"] = (
+            self.selected_group.as_payload() if self.selected_group else None
+        )
+        payload["group_counts"] = dict(self.group_counts)
+        return payload
+
+
 REPLAY_FILTER_OPTIONS: tuple[ObserverReplayFilterOption, ...] = (
     ObserverReplayFilterOption("all", "All", "全部"),
     ObserverReplayFilterOption(
@@ -314,6 +365,9 @@ def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
             render_observer_replay_search_navigation_text(
                 build_observer_replay_search_results(summary, "")
             ),
+            render_observer_session_outline_text(
+                build_observer_session_outline(summary)
+            ),
             f"spectator_readability_label={summary.spectator_readability_label or 'not_available'}",
             f"spectator_prose_quality_label={summary.spectator_prose_quality_label or SPECTATOR_TOO_TEMPLATE}",
             f"safe_artifact_links={links}",
@@ -329,6 +383,169 @@ def build_observer_replay_filter_options(
 ) -> tuple[ObserverReplayFilterOption, ...]:
     del playback_summary
     return REPLAY_FILTER_OPTIONS
+
+
+def build_observer_session_outline(
+    playback_summary: ObserverPlaybackSummary,
+    *,
+    selected_group_id: str = "",
+) -> ObserverSessionOutline:
+    groups = build_observer_outline_groups(playback_summary)
+    selected = select_observer_outline_group(
+        ObserverSessionOutline(groups=groups),
+        selected_group_id or (groups[0].group_id if groups else ""),
+    )
+    return ObserverSessionOutline(
+        groups=groups,
+        selected_group_id=selected.group_id if selected else "",
+        selected_group=selected,
+        group_counts=build_observer_outline_group_counts(groups),
+    )
+
+
+def build_observer_outline_groups(
+    playback_summary: ObserverPlaybackSummary,
+) -> tuple[ObserverSessionOutlineGroup, ...]:
+    timeline_count = len(playback_summary.timeline_items)
+    rows: list[ObserverSessionOutlineGroup] = []
+    rows.append(
+        _outline_group(
+            group_id="scenario",
+            group_kind="scenario",
+            label="Scenario / 场景",
+            label_zh="场景",
+            values=(
+                playback_summary.current_milestone,
+                playback_summary.selected_timeline_detail,
+                playback_summary.observer_prose_summary_zh,
+                playback_summary.observer_prose_summary,
+            ),
+            timeline_indices=(0,) if timeline_count else (),
+        )
+    )
+    for index, beat in enumerate(playback_summary.round_beats):
+        rows.append(
+            _outline_group(
+                group_id=f"round-{index + 1:02d}",
+                group_kind="round",
+                label=f"Round {index + 1} / 第 {index + 1} 轮",
+                label_zh=f"第 {index + 1} 轮",
+                values=(beat,),
+                timeline_indices=(
+                    min(index, timeline_count - 1),
+                )
+                if timeline_count
+                else (),
+            )
+        )
+    rows.extend(
+        (
+            _outline_group(
+                group_id="investigator-action",
+                group_kind="investigator_action",
+                label="Investigator Actions / 调查员行动",
+                label_zh="调查员行动",
+                values=playback_summary.investigator_action_highlights,
+                timeline_indices=_outline_indices(
+                    len(playback_summary.investigator_action_highlights),
+                    timeline_count,
+                ),
+            ),
+            _outline_group(
+                group_id="npc-claim",
+                group_kind="npc_claim",
+                label="NPC Claims / NPC 证词",
+                label_zh="NPC 证词",
+                values=playback_summary.npc_claim_highlights,
+                timeline_indices=_outline_indices(
+                    len(playback_summary.npc_claim_highlights),
+                    timeline_count,
+                ),
+            ),
+            _outline_group(
+                group_id="clue",
+                group_kind="clue",
+                label="Clues / 线索",
+                label_zh="线索",
+                values=playback_summary.clue_graph_highlights,
+                timeline_indices=_outline_indices(
+                    len(playback_summary.clue_graph_highlights),
+                    timeline_count,
+                ),
+            ),
+            _outline_group(
+                group_id="narration",
+                group_kind="narration",
+                label="Narration / 观战叙事",
+                label_zh="观战叙事",
+                values=(
+                    *playback_summary.round_beats,
+                    playback_summary.observer_narration_summary_zh,
+                    playback_summary.observer_narration_summary,
+                    playback_summary.observer_prose_summary_zh,
+                    playback_summary.observer_prose_summary,
+                ),
+                timeline_indices=_outline_indices(
+                    len(playback_summary.round_beats) + 4,
+                    timeline_count,
+                ),
+            ),
+            _outline_group(
+                group_id="artifact",
+                group_kind="artifact",
+                label="Artifacts / 产物",
+                label_zh="产物",
+                values=tuple(
+                    f"{key}: {value}"
+                    for key, value in sorted(playback_summary.safe_artifact_links.items())
+                ),
+                timeline_indices=(),
+            ),
+        )
+    )
+    return tuple(rows)
+
+
+def build_observer_outline_group_counts(
+    outline: ObserverSessionOutline
+    | Sequence[ObserverSessionOutlineGroup],
+) -> dict[str, int]:
+    groups = outline.groups if isinstance(outline, ObserverSessionOutline) else outline
+    counts = {
+        "scenario": 0,
+        "round": 0,
+        "investigator_action": 0,
+        "npc_claim": 0,
+        "clue": 0,
+        "narration": 0,
+        "artifact": 0,
+    }
+    for group in groups:
+        counts[group.group_kind] = counts.get(group.group_kind, 0) + group.count
+    return counts
+
+
+def select_observer_outline_group(
+    outline: ObserverSessionOutline,
+    group_id: str,
+) -> ObserverSessionOutlineGroup | None:
+    requested = _safe_text(group_id)
+    for group in outline.groups:
+        if group.group_id == requested:
+            return group
+    return outline.groups[0] if outline.groups else None
+
+
+def resolve_outline_group_timeline_indices(
+    group: ObserverSessionOutlineGroup,
+    playback_summary: ObserverPlaybackSummary,
+) -> tuple[int, ...]:
+    if not playback_summary.timeline_items:
+        return ()
+    last_index = len(playback_summary.timeline_items) - 1
+    return tuple(
+        max(0, min(index, last_index)) for index in group.timeline_indices
+    )
 
 
 def filter_observer_replay_items(
@@ -463,6 +680,59 @@ def render_observer_replay_search_navigation_text(
                 f"result_id={summary.selected_result.result_id}",
                 f"Result Source / 命中来源: {summary.selected_result.source_kind}",
                 summary.selected_result_detail,
+            )
+        )
+    lines.extend(
+        (
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+        )
+    )
+    return "\n".join(lines)
+
+
+def render_observer_session_outline_text(outline: ObserverSessionOutline) -> str:
+    counts_text = ", ".join(
+        f"{key}={value}" for key, value in sorted(outline.group_counts.items())
+    )
+    lines = [
+        "Session Outline / 跑团章节目录",
+        "Outline Groups / 目录分组:",
+        "Scenario / 场景",
+        "Rounds / 回合",
+        "Investigator Actions / 调查员行动",
+        "NPC Claims / NPC 证词",
+        "Clues / 线索",
+        "Narration / 观战叙事",
+        "Artifacts / 产物",
+        f"Group Count / 分组数量: {len(outline.groups)}",
+        f"category_counts={counts_text or 'none'}",
+    ]
+    for group in outline.groups:
+        indices = ", ".join(str(item) for item in group.timeline_indices) or "none"
+        lines.extend(
+            (
+                f"- {group.group_id} [{group.group_kind}] {group.label}",
+                f"  Representative Excerpt / 代表摘录: {group.representative_excerpt or FALLBACK_DETAIL}",
+                f"  Member Excerpts / 条目摘录: {_render_member_excerpts(group.member_excerpts)}",
+                f"  Timeline Indices / 时间线索引: {indices}",
+            )
+        )
+    lines.append("Selected Group / 当前分组:")
+    if outline.selected_group is None:
+        lines.append(FALLBACK_DETAIL)
+    else:
+        selected_indices = ", ".join(
+            str(item) for item in outline.selected_group.timeline_indices
+        ) or "none"
+        lines.extend(
+            (
+                f"selected_group_id={outline.selected_group.group_id}",
+                f"selected_group_kind={outline.selected_group.group_kind}",
+                f"selected_timeline_index={outline.selected_group.selected_timeline_index if outline.selected_group.selected_timeline_index is not None else 'not_available'}",
+                f"selected_timeline_indices={selected_indices}",
+                f"selected_excerpt={outline.selected_group.representative_excerpt or FALLBACK_DETAIL}",
             )
         )
     lines.extend(
@@ -689,6 +959,40 @@ def _render_filter_options(options: Sequence[ObserverReplayFilterOption]) -> str
         f"- {option.label} / {option.label_zh} ({option.filter_kind})"
         for option in options
     )
+
+
+def _render_member_excerpts(items: Sequence[str]) -> str:
+    return " | ".join(_safe_text(item) for item in items[:5] if _safe_text(item)) or "none"
+
+
+def _outline_group(
+    *,
+    group_id: str,
+    group_kind: str,
+    label: str,
+    label_zh: str,
+    values: Sequence[str],
+    timeline_indices: Sequence[int],
+) -> ObserverSessionOutlineGroup:
+    safe_values = tuple(_safe_text(value) for value in values if _safe_text(value))
+    indices = tuple(dict.fromkeys(int(index) for index in timeline_indices if index >= 0))
+    return ObserverSessionOutlineGroup(
+        group_id=_safe_text(group_id),
+        group_kind=_safe_text(group_kind),
+        label=_safe_text(label),
+        label_zh=_safe_text(label_zh),
+        count=len(safe_values),
+        representative_excerpt=_excerpt(safe_values[0]) if safe_values else "",
+        member_excerpts=tuple(_excerpt(value) for value in safe_values[:8]),
+        timeline_indices=indices,
+        selected_timeline_index=indices[0] if indices else None,
+    )
+
+
+def _outline_indices(count: int, timeline_count: int) -> tuple[int, ...]:
+    if count <= 0 or timeline_count <= 0:
+        return ()
+    return tuple(min(index, timeline_count - 1) for index in range(count))
 
 
 def _normal_filter_kind(value: str) -> str:

@@ -76,10 +76,12 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_playback_summary,
     build_observer_replay_filter_options,
     build_observer_replay_search_results,
+    build_observer_session_outline,
     filter_observer_replay_items,
     render_observer_playback_text,
     render_observer_replay_filter_search_text,
     render_observer_replay_search_navigation_text,
+    render_observer_session_outline_text,
 )
 from coc_runner.application.ai_sandbox_gui_run_presets import (
     AiSandboxGuiRunPreset,
@@ -217,6 +219,14 @@ PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "category_counts": "Category Counts / 分类计数",
     "target_timeline_index": "Target Timeline Index / 目标时间线索引",
     "result_source": "Result Source / 命中来源",
+    "session_outline": "Session Outline / 跑团章节目录",
+    "outline_groups": "Outline Groups / 目录分组",
+    "scenario": "Scenario / 场景",
+    "rounds": "Rounds / 回合",
+    "group_count": "Group Count / 分组数量",
+    "representative_excerpt": "Representative Excerpt / 代表摘录",
+    "timeline_indices": "Timeline Indices / 时间线索引",
+    "selected_group": "Selected Group / 当前分组",
     "fallback": (
         "Run completed, but playback details are not available yet. / "
         "跑团已完成，但观战回放细节暂不可用。"
@@ -759,6 +769,7 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         playback,
         replay_search.search_query,
     )
+    session_outline = build_observer_session_outline(playback)
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -788,6 +799,8 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "replay_search_navigation_text": render_observer_replay_search_navigation_text(
             replay_navigation
         ),
+        "session_outline_summary": session_outline.as_payload(),
+        "session_outline_text": render_observer_session_outline_text(session_outline),
         "command": command,
         "raw_provider_body_persisted": False,
         "db_written": False,
@@ -1606,6 +1619,7 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     scenario_pack_editor_summary = _text(payload.get("scenario_pack_editor_summary"))
     replay_search_text = _text(payload.get("replay_filter_search_text"))
     replay_navigation_text = _text(payload.get("replay_search_navigation_text"))
+    session_outline_text = _text(payload.get("session_outline_text"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -1653,6 +1667,34 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- Category Counts / 分类计数",
             "- Target Timeline Index / 目标时间线索引",
             replay_navigation_text,
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+            "## Session outline smoke",
+            "",
+            "## 跑团章节目录 smoke",
+            "",
+            "- Session Outline / 跑团章节目录",
+            "- Outline Groups / 目录分组",
+            "- Scenario / 场景",
+            "- Rounds / 回合",
+            "- Investigator Actions / 调查员行动",
+            "- NPC Claims / NPC 证词",
+            "- Clues / 线索",
+            "- Narration / 观战叙事",
+            "- Artifacts / 产物",
+            "- Group Count / 分组数量",
+            "- Representative Excerpt / 代表摘录",
+            "- Timeline Indices / 时间线索引",
+            "- Selected Group / 当前分组",
+            session_outline_text,
             "- public_safe=true",
             "- dev_only=true",
             "- not_authoritative=true",
