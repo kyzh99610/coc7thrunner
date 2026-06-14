@@ -75,9 +75,11 @@ from coc_runner.application.ai_sandbox_gui_progress_summary import (
 from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_playback_summary,
     build_observer_replay_filter_options,
+    build_observer_replay_search_results,
     filter_observer_replay_items,
     render_observer_playback_text,
     render_observer_replay_filter_search_text,
+    render_observer_replay_search_navigation_text,
 )
 from coc_runner.application.ai_sandbox_gui_run_presets import (
     AiSandboxGuiRunPreset,
@@ -209,6 +211,12 @@ PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "artifacts": "Artifacts / 产物",
     "matches": "Matches / 命中",
     "no_matches": "No matches / 无命中",
+    "search_results": "Search Results / 搜索结果",
+    "jump_to_match": "Jump to Match / 跳转到命中",
+    "selected_result": "Selected Result / 当前命中",
+    "category_counts": "Category Counts / 分类计数",
+    "target_timeline_index": "Target Timeline Index / 目标时间线索引",
+    "result_source": "Result Source / 命中来源",
     "fallback": (
         "Run completed, but playback details are not available yet. / "
         "跑团已完成，但观战回放细节暂不可用。"
@@ -747,6 +755,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         filter_kind="all",
         search_query=_default_replay_search_query(playback),
     )
+    replay_navigation = build_observer_replay_search_results(
+        playback,
+        replay_search.search_query,
+    )
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -771,6 +783,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "replay_filter_search_summary": replay_search.as_payload(),
         "replay_filter_search_text": render_observer_replay_filter_search_text(
             replay_search
+        ),
+        "replay_search_navigation_summary": replay_navigation.as_payload(),
+        "replay_search_navigation_text": render_observer_replay_search_navigation_text(
+            replay_navigation
         ),
         "command": command,
         "raw_provider_body_persisted": False,
@@ -1433,12 +1449,18 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             filter_kind=_filter_kind_from_label(playback_filter_var.get()),
             search_query=playback_search_var.get(),
         )
+        navigation = build_observer_replay_search_results(
+            playback,
+            playback_search_var.get(),
+        )
         playback_var.set(
             "\n".join(
                 (
                     render_observer_playback_text(playback),
                     "",
                     render_observer_replay_filter_search_text(filter_result),
+                    "",
+                    render_observer_replay_search_navigation_text(navigation),
                 )
             )
         )
@@ -1583,6 +1605,7 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     command_text = " ".join(str(item) for item in _list(payload.get("command")))
     scenario_pack_editor_summary = _text(payload.get("scenario_pack_editor_summary"))
     replay_search_text = _text(payload.get("replay_filter_search_text"))
+    replay_navigation_text = _text(payload.get("replay_search_navigation_text"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -1620,6 +1643,16 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- Replay Filters / 回放筛选",
             "- Search / 搜索",
             replay_search_text,
+            "## Replay search navigation smoke",
+            "",
+            "## 观战回放搜索跳转 smoke",
+            "",
+            "- Search Results / 搜索结果",
+            "- Jump to Match / 跳转到命中",
+            "- Selected Result / 当前命中",
+            "- Category Counts / 分类计数",
+            "- Target Timeline Index / 目标时间线索引",
+            replay_navigation_text,
             "- public_safe=true",
             "- dev_only=true",
             "- not_authoritative=true",

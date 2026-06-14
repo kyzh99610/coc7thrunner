@@ -122,6 +122,14 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     assert labels["artifacts"] == "Artifacts / 产物"
     assert labels["matches"] == "Matches / 命中"
     assert labels["no_matches"] == "No matches / 无命中"
+    assert labels["search_results"] == "Search Results / 搜索结果"
+    assert labels["jump_to_match"] == "Jump to Match / 跳转到命中"
+    assert labels["selected_result"] == "Selected Result / 当前命中"
+    assert labels["category_counts"] == "Category Counts / 分类计数"
+    assert labels["target_timeline_index"] == (
+        "Target Timeline Index / 目标时间线索引"
+    )
+    assert labels["result_source"] == "Result Source / 命中来源"
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -168,6 +176,11 @@ def test_gui_source_includes_observer_playback_controls() -> None:
     assert "Search / 搜索" in source
     assert "Matches / 命中" in source
     assert "No matches / 无命中" in source
+    assert "Search Results / 搜索结果" in source
+    assert "Jump to Match / 跳转到命中" in source
+    assert "Selected Result / 当前命中" in source
+    assert "Category Counts / 分类计数" in source
+    assert "Target Timeline Index / 目标时间线索引" in source
     assert "Live Progress / 实时进度" in source
     assert "Observer Timeline / 观战时间线" in source
     assert "Quality Summary / 调查质量摘要" in source
@@ -603,12 +616,22 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert payload["replay_filter_search_summary"]["review_enqueued"] is False
     assert payload["replay_filter_search_summary"]["table_loop_used"] is False
     assert payload["replay_filter_search_summary"]["behavior_memory_updated"] is False
+    assert payload["replay_search_navigation_summary"]["public_safe"] is True
+    assert payload["replay_search_navigation_summary"]["canonical_state_mutated"] is False
+    assert "category_counts" in payload["replay_search_navigation_summary"]
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
     assert "Replay Filters / 回放筛选" in smoke_md
     assert "Search / 搜索" in smoke_md
     assert "Matches / 命中" in smoke_md
+    assert "Replay search navigation smoke" in smoke_md
+    assert "观战回放搜索跳转 smoke" in smoke_md
+    assert "Search Results / 搜索结果" in smoke_md
+    assert "Jump to Match / 跳转到命中" in smoke_md
+    assert "Selected Result / 当前命中" in smoke_md
+    assert "Category Counts / 分类计数" in smoke_md
+    assert "Target Timeline Index / 目标时间线索引" in smoke_md
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

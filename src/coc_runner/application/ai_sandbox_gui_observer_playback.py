@@ -85,6 +85,11 @@ class ObserverReplaySearchMatch:
     filter_kind: str
     label: str
     text: str
+    result_id: str = ""
+    source_kind: str = ""
+    category_label: str = ""
+    matched_excerpt: str = ""
+    target_timeline_index: int | None = None
 
     def as_payload(self) -> JsonObject:
         return asdict(self)
@@ -110,6 +115,35 @@ class ObserverReplayFilterSearchResult:
     def as_payload(self) -> JsonObject:
         payload = asdict(self)
         payload["matches"] = [item.as_payload() for item in self.matches]
+        return payload
+
+
+@dataclass(frozen=True)
+class ObserverReplaySearchNavigationSummary:
+    search_query: str
+    total_matches: int
+    category_counts: Mapping[str, int]
+    results: tuple[ObserverReplaySearchMatch, ...] = field(default_factory=tuple)
+    selected_result_index: int = 0
+    selected_result: ObserverReplaySearchMatch | None = None
+    selected_result_detail: str = ""
+    selected_result_target_timeline_index: int | None = None
+    no_matches_label: str = "No matches / 无命中"
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["results"] = [item.as_payload() for item in self.results]
+        payload["selected_result"] = (
+            self.selected_result.as_payload() if self.selected_result else None
+        )
+        payload["category_counts"] = dict(self.category_counts)
         return payload
 
 
@@ -277,6 +311,9 @@ def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
             render_observer_replay_filter_search_text(
                 filter_observer_replay_items(summary, filter_kind="all")
             ),
+            render_observer_replay_search_navigation_text(
+                build_observer_replay_search_results(summary, "")
+            ),
             f"spectator_readability_label={summary.spectator_readability_label or 'not_available'}",
             f"spectator_prose_quality_label={summary.spectator_prose_quality_label or SPECTATOR_TOO_TEMPLATE}",
             f"safe_artifact_links={links}",
@@ -331,6 +368,113 @@ def summarize_observer_replay_search(
     )
 
 
+def build_observer_replay_search_results(
+    playback_summary: ObserverPlaybackSummary,
+    search_query: str,
+    *,
+    selected_result_index: int = 0,
+) -> ObserverReplaySearchNavigationSummary:
+    query = _safe_text(search_query)
+    filtered = filter_observer_replay_items(
+        playback_summary,
+        filter_kind="all",
+        search_query=query,
+    )
+    selected = select_observer_replay_search_result(
+        filtered.matches,
+        selected_result_index,
+    )
+    selected_index = _selected_result_index(
+        selected_result_index,
+        filtered.matches,
+    )
+    return ObserverReplaySearchNavigationSummary(
+        search_query=query,
+        total_matches=filtered.match_count,
+        category_counts=build_observer_replay_category_counts(filtered.matches),
+        results=filtered.matches,
+        selected_result_index=selected_index,
+        selected_result=selected,
+        selected_result_detail=_search_result_detail(selected),
+        selected_result_target_timeline_index=resolve_search_result_timeline_index(
+            selected,
+            playback_summary,
+        ),
+    )
+
+
+def select_observer_replay_search_result(
+    results: Sequence[ObserverReplaySearchMatch],
+    selected_index: int,
+) -> ObserverReplaySearchMatch | None:
+    if not results:
+        return None
+    return results[_selected_result_index(selected_index, results)]
+
+
+def build_observer_replay_category_counts(
+    results: Sequence[ObserverReplaySearchMatch],
+) -> dict[str, int]:
+    counts = {option.filter_kind: 0 for option in REPLAY_FILTER_OPTIONS}
+    for result in results:
+        key = _normal_filter_kind(result.filter_kind)
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def resolve_search_result_timeline_index(
+    result: ObserverReplaySearchMatch | None,
+    playback_summary: ObserverPlaybackSummary,
+) -> int | None:
+    if result is None:
+        return None
+    if result.target_timeline_index is None:
+        return None
+    if not playback_summary.timeline_items:
+        return None
+    return max(
+        0,
+        min(result.target_timeline_index, len(playback_summary.timeline_items) - 1),
+    )
+
+
+def render_observer_replay_search_navigation_text(
+    summary: ObserverReplaySearchNavigationSummary,
+) -> str:
+    counts_text = ", ".join(
+        f"{key}={value}" for key, value in sorted(summary.category_counts.items())
+    )
+    lines = [
+        "Search Results / 搜索结果",
+        f"Search / 搜索: {summary.search_query or 'not_set'}",
+        f"Matches / 命中: {summary.total_matches}",
+        "Category Counts / 分类计数:",
+        counts_text or "none",
+        "Jump to Match / 跳转到命中:",
+        f"selected_result_index={summary.selected_result_index}",
+        f"Target Timeline Index / 目标时间线索引: {summary.selected_result_target_timeline_index if summary.selected_result_target_timeline_index is not None else 'not_available'}",
+        "Selected Result / 当前命中:",
+    ]
+    if summary.selected_result is None:
+        lines.append(summary.no_matches_label)
+    else:
+        lines.extend(
+            (
+                f"result_id={summary.selected_result.result_id}",
+                f"Result Source / 命中来源: {summary.selected_result.source_kind}",
+                summary.selected_result_detail,
+            )
+        )
+    lines.extend(
+        (
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+        )
+    )
+    return "\n".join(lines)
+
+
 def render_observer_replay_filter_search_text(
     result: ObserverReplayFilterSearchResult,
 ) -> str:
@@ -343,7 +487,7 @@ def render_observer_replay_filter_search_text(
         lines.append(result.no_matches_label)
     else:
         lines.extend(
-            f"- [{item.label}] {item.text}" for item in result.matches[:8]
+            f"- [{item.label}] {item.matched_excerpt or item.text}" for item in result.matches[:8]
         )
     lines.extend(
         (
@@ -557,21 +701,34 @@ def _replay_candidates(
     summary: ObserverPlaybackSummary,
     filter_kind: str,
 ) -> tuple[ObserverReplaySearchMatch, ...]:
+    timeline_count = len(summary.timeline_items)
     groups: dict[str, tuple[ObserverReplaySearchMatch, ...]] = {
         "investigator_action": _matches(
             "investigator_action",
             "Investigator Actions / 调查员行动",
             summary.investigator_action_highlights,
+            target_indices=_target_indices(
+                len(summary.investigator_action_highlights),
+                timeline_count,
+            ),
         ),
         "npc_claim": _matches(
             "npc_claim",
             "NPC Claims / NPC 证词",
             summary.npc_claim_highlights,
+            target_indices=_target_indices(
+                len(summary.npc_claim_highlights),
+                timeline_count,
+            ),
         ),
         "clue": _matches(
             "clue",
             "Clues / 线索",
             summary.clue_graph_highlights,
+            target_indices=_target_indices(
+                len(summary.clue_graph_highlights),
+                timeline_count,
+            ),
         ),
         "narration": _matches(
             "narration",
@@ -583,16 +740,26 @@ def _replay_candidates(
                 summary.observer_prose_summary_zh,
                 summary.observer_prose_summary,
             ),
+            target_indices=_target_indices(
+                len(summary.round_beats) + 4,
+                timeline_count,
+            ),
         ),
         "artifact": _artifact_matches(summary.safe_artifact_links),
     }
     if filter_kind != "all":
         return groups.get(filter_kind, ())
-    timeline = _matches("all", "Timeline / 时间线", summary.timeline_items)
+    timeline = _matches(
+        "all",
+        "Timeline / 时间线",
+        summary.timeline_items,
+        target_indices=tuple(range(len(summary.timeline_items))),
+    )
     selected = _matches(
         "all",
         "Selected Beat / 当前片段",
         (summary.selected_timeline_detail,),
+        target_indices=(summary.selected_timeline_index,),
     )
     rows: list[ObserverReplaySearchMatch] = [*timeline, *selected]
     for key in (
@@ -606,13 +773,23 @@ def _replay_candidates(
     return tuple(_dedupe_matches(rows))
 
 
+def _target_indices(count: int, timeline_count: int) -> tuple[int | None, ...]:
+    if count <= 0:
+        return ()
+    if timeline_count <= 0:
+        return tuple(None for _ in range(count))
+    return tuple(min(index, timeline_count - 1) for index in range(count))
+
+
 def _matches(
     filter_kind: str,
     label: str,
     values: Sequence[str],
+    *,
+    target_indices: Sequence[int | None] | None = None,
 ) -> tuple[ObserverReplaySearchMatch, ...]:
     rows = []
-    for value in values:
+    for index, value in enumerate(values):
         text = _safe_text(value)
         if text:
             rows.append(
@@ -620,6 +797,15 @@ def _matches(
                     filter_kind=filter_kind,
                     label=label,
                     text=text,
+                    result_id=_result_id(filter_kind, index, text),
+                    source_kind=filter_kind,
+                    category_label=label,
+                    matched_excerpt=_excerpt(text),
+                    target_timeline_index=(
+                        target_indices[index]
+                        if target_indices is not None and index < len(target_indices)
+                        else None
+                    ),
                 )
             )
     return tuple(rows)
@@ -629,7 +815,7 @@ def _artifact_matches(
     safe_artifact_links: Mapping[str, str],
 ) -> tuple[ObserverReplaySearchMatch, ...]:
     rows = []
-    for key, value in sorted(safe_artifact_links.items()):
+    for index, (key, value) in enumerate(sorted(safe_artifact_links.items())):
         text = _safe_text(f"{key}: {value}")
         if text:
             rows.append(
@@ -637,6 +823,10 @@ def _artifact_matches(
                     filter_kind="artifact",
                     label="Artifacts / 产物",
                     text=text,
+                    result_id=_result_id("artifact", index, text),
+                    source_kind="artifact",
+                    category_label="Artifacts / 产物",
+                    matched_excerpt=_excerpt(text),
                 )
             )
     return tuple(rows)
@@ -654,6 +844,41 @@ def _dedupe_matches(
         seen.add(key)
         result.append(row)
     return tuple(result)
+
+
+def _selected_result_index(
+    value: int,
+    results: Sequence[ObserverReplaySearchMatch],
+) -> int:
+    if not results:
+        return 0
+    return max(0, min(int(value), len(results) - 1))
+
+
+def _search_result_detail(result: ObserverReplaySearchMatch | None) -> str:
+    if result is None:
+        return "No matches / 无命中"
+    return "\n".join(
+        (
+            f"result_id={result.result_id}",
+            f"Result Source / 命中来源: {result.source_kind}",
+            f"Category / 分类: {result.category_label}",
+            f"Matched Text / 命中文本: {result.matched_excerpt or result.text}",
+            f"Target Timeline Index / 目标时间线索引: {result.target_timeline_index if result.target_timeline_index is not None else 'not_available'}",
+        )
+    )
+
+
+def _result_id(filter_kind: str, index: int, text: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", text.casefold())[:32].strip("-")
+    return f"{filter_kind}-{index:02d}-{slug or 'match'}"
+
+
+def _excerpt(text: str, *, limit: int = 180) -> str:
+    clean = _safe_text(text)
+    if len(clean) <= limit:
+        return clean
+    return f"{clean[: limit - 1]}..."
 
 
 def _format_narration_paragraphs(text: str) -> str:

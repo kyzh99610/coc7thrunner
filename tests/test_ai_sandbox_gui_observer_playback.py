@@ -6,9 +6,14 @@ from pathlib import Path
 from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_playback_summary,
     build_observer_replay_filter_options,
+    build_observer_replay_category_counts,
+    build_observer_replay_search_results,
     filter_observer_replay_items,
     render_observer_playback_text,
     render_observer_replay_filter_search_text,
+    render_observer_replay_search_navigation_text,
+    resolve_search_result_timeline_index,
+    select_observer_replay_search_result,
     summarize_observer_replay_search,
 )
 from coc_runner.application.ai_sandbox_gui_progress_summary import (
@@ -145,6 +150,9 @@ def test_playback_render_contains_required_gui_labels(tmp_path: Path) -> None:
     assert "Narration / 观战叙事" in text
     assert "Replay Filters / 回放筛选" in text
     assert "Search / 搜索" in text
+    assert "Search Results / 搜索结果" in text
+    assert "Jump to Match / 跳转到命中" in text
+    assert "Category Counts / 分类计数" in text
     assert "Matches / 命中" in text
     assert "public_safe=true" in text
     assert "not_authoritative=true" in text
@@ -267,6 +275,179 @@ def test_replay_search_filter_uses_only_safe_text(tmp_path: Path) -> None:
     assert result.review_enqueued is False
     assert result.table_loop_used is False
     assert result.behavior_memory_updated is False
+
+
+def test_replay_search_results_have_stable_result_ids(tmp_path: Path) -> None:
+    navigation = build_observer_replay_search_results(
+        _playback_with_human_labels(tmp_path),
+        "夜班柜员",
+    )
+
+    assert navigation.results
+    assert navigation.results[0].result_id
+    assert navigation.results[0].result_id == navigation.results[0].result_id
+
+
+def test_replay_search_results_include_source_and_category_labels(
+    tmp_path: Path,
+) -> None:
+    navigation = build_observer_replay_search_results(
+        _playback_with_human_labels(tmp_path),
+        "夜班柜员",
+    )
+
+    assert navigation.results[0].source_kind in {"npc_claim", "narration", "all"}
+    assert navigation.results[0].category_label
+    category_labels = {item.category_label for item in navigation.results}
+    assert any(
+        ("证词" in label or "观战叙事" in label or "当前片段" in label)
+        for label in category_labels
+    )
+
+
+def test_replay_search_results_include_matched_text_excerpts(tmp_path: Path) -> None:
+    navigation = build_observer_replay_search_results(
+        _playback_with_human_labels(tmp_path),
+        "潮湿脚印",
+    )
+
+    assert navigation.results
+    assert "潮湿脚印" in navigation.results[0].matched_excerpt
+
+
+def test_replay_search_results_include_target_timeline_index_when_available(
+    tmp_path: Path,
+) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    navigation = build_observer_replay_search_results(playback, "夜班柜员")
+
+    assert navigation.results[0].target_timeline_index is not None
+    assert resolve_search_result_timeline_index(navigation.results[0], playback) == 0
+
+
+def test_replay_search_navigation_for_npc_label_is_navigable(
+    tmp_path: Path,
+) -> None:
+    navigation = build_observer_replay_search_results(
+        _playback_with_human_labels(tmp_path),
+        "夜班柜员",
+    )
+    text = render_observer_replay_search_navigation_text(navigation)
+
+    assert navigation.total_matches >= 1
+    assert navigation.selected_result is not None
+    assert navigation.selected_result_target_timeline_index == 0
+    assert "Selected Result / 当前命中" in text
+    assert "Jump to Match / 跳转到命中" in text
+
+
+def test_replay_search_navigation_for_clue_metadata_is_navigable(
+    tmp_path: Path,
+) -> None:
+    navigation = build_observer_replay_search_results(
+        _playback_with_human_labels(tmp_path),
+        "潮湿脚印",
+    )
+
+    assert navigation.total_matches >= 1
+    assert navigation.selected_result is not None
+    assert "潮湿脚印" in navigation.selected_result_detail
+    assert navigation.category_counts["clue"] >= 1
+
+
+def test_replay_category_counts_are_computed_for_mixed_results(
+    tmp_path: Path,
+) -> None:
+    navigation = build_observer_replay_search_results(
+        _playback_with_human_labels(tmp_path),
+        "夜班柜员",
+    )
+    counts = build_observer_replay_category_counts(navigation.results)
+
+    assert counts["npc_claim"] >= 1
+    assert counts["narration"] >= 1
+    assert sum(counts.values()) == navigation.total_matches
+
+
+def test_replay_selecting_first_result_returns_detail(tmp_path: Path) -> None:
+    navigation = build_observer_replay_search_results(
+        _playback_with_human_labels(tmp_path),
+        "夜班柜员",
+    )
+    selected = select_observer_replay_search_result(navigation.results, 0)
+
+    assert selected is not None
+    assert selected.result_id in navigation.selected_result_detail
+    assert "Result Source / 命中来源" in navigation.selected_result_detail
+
+
+def test_replay_selected_result_preserves_public_safety_flags(
+    tmp_path: Path,
+) -> None:
+    navigation = build_observer_replay_search_results(
+        _playback_with_human_labels(tmp_path),
+        "夜班柜员",
+    )
+
+    assert navigation.public_safe is True
+    assert navigation.dev_only is True
+    assert navigation.not_authoritative is True
+    assert navigation.canonical_state_mutated is False
+    assert navigation.review_enqueued is False
+    assert navigation.table_loop_used is False
+    assert navigation.behavior_memory_updated is False
+
+
+def test_replay_no_hit_search_returns_empty_navigation_results(
+    tmp_path: Path,
+) -> None:
+    navigation = build_observer_replay_search_results(
+        _playback_with_human_labels(tmp_path),
+        "不存在的公开线索",
+    )
+    text = render_observer_replay_search_navigation_text(navigation)
+
+    assert navigation.total_matches == 0
+    assert navigation.results == ()
+    assert navigation.selected_result is None
+    assert "No matches / 无命中" in text
+
+
+def test_replay_selected_timeline_index_stable_without_explicit_jump(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path, selected_timeline_index=1)
+    navigation = build_observer_replay_search_results(playback, "wet footprint")
+
+    assert playback.selected_timeline_index == 1
+    assert navigation.selected_result_index == 0
+
+
+def test_replay_search_navigation_uses_only_safe_text(tmp_path: Path) -> None:
+    output_dir = _completed_output(tmp_path)
+    run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
+    payload = json.loads(run_path.read_text(encoding="utf-8"))
+    payload["observer_narration"]["highlighted_clue_graph_moments"] = [
+        {"summary": "raw_provider_body 潮湿脚印 raw_model_output"},
+        {"summary": "潮湿脚印公开线索仍需核对。"},
+    ]
+    payload["private_notes"] = "secret_state_refs"
+    run_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+
+    navigation = build_observer_replay_search_results(playback, "潮湿脚印")
+    rendered = json.dumps(navigation.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert "潮湿脚印公开线索" in rendered
+    assert "raw_provider_body" not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+    assert navigation.canonical_state_mutated is False
+    assert navigation.review_enqueued is False
+    assert navigation.table_loop_used is False
+    assert navigation.behavior_memory_updated is False
 
 
 def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:
