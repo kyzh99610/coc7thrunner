@@ -5,7 +5,11 @@ from pathlib import Path
 
 from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_playback_summary,
+    build_observer_replay_filter_options,
+    filter_observer_replay_items,
     render_observer_playback_text,
+    render_observer_replay_filter_search_text,
+    summarize_observer_replay_search,
 )
 from coc_runner.application.ai_sandbox_gui_progress_summary import (
     GAMEPLAY_EVAL_JSON_NAME,
@@ -139,9 +143,130 @@ def test_playback_render_contains_required_gui_labels(tmp_path: Path) -> None:
     assert "NPC Claim Highlights / NPC 证词高光" in text
     assert "Clue Highlights / 线索高光" in text
     assert "Narration / 观战叙事" in text
+    assert "Replay Filters / 回放筛选" in text
+    assert "Search / 搜索" in text
+    assert "Matches / 命中" in text
     assert "public_safe=true" in text
     assert "not_authoritative=true" in text
     assert "spectator_prose_quality_label=" in text
+
+
+def test_replay_filter_options_include_expected_categories(tmp_path: Path) -> None:
+    options = build_observer_replay_filter_options(_playback(tmp_path))
+
+    assert [option.filter_kind for option in options] == [
+        "all",
+        "investigator_action",
+        "npc_claim",
+        "clue",
+        "narration",
+        "artifact",
+    ]
+    assert "All" in options[0].label
+    assert "全部" in options[0].label_zh
+
+
+def test_replay_clue_filter_returns_clue_highlight_items(tmp_path: Path) -> None:
+    result = filter_observer_replay_items(_playback(tmp_path), filter_kind="clue")
+
+    assert result.match_count == 1
+    assert "wet footprint links to archive desk" in result.matches[0].text
+
+
+def test_replay_npc_claim_filter_returns_npc_claim_items(tmp_path: Path) -> None:
+    result = filter_observer_replay_items(_playback(tmp_path), filter_kind="npc_claim")
+
+    assert result.match_count == 1
+    assert "librarian contradicted the guard" in result.matches[0].text
+
+
+def test_replay_investigator_filter_returns_investigator_actions(
+    tmp_path: Path,
+) -> None:
+    result = filter_observer_replay_items(
+        _playback(tmp_path),
+        filter_kind="investigator_action",
+    )
+
+    assert result.match_count == 1
+    assert "journalist compared the ledger" in result.matches[0].text
+
+
+def test_replay_narration_filter_returns_narration_items(tmp_path: Path) -> None:
+    result = filter_observer_replay_items(_playback(tmp_path), filter_kind="narration")
+
+    assert result.match_count >= 1
+    assert any("Round 1 witness pressure" in item.text for item in result.matches)
+
+
+def test_replay_artifact_filter_returns_safe_artifact_labels(tmp_path: Path) -> None:
+    result = filter_observer_replay_items(_playback(tmp_path), filter_kind="artifact")
+
+    assert result.match_count >= 1
+    assert any("preview_md" in item.text for item in result.matches)
+
+
+def test_replay_search_for_npc_label_returns_public_matches(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    result = summarize_observer_replay_search(playback, "夜班柜员")
+
+    assert result.match_count >= 1
+    assert any("夜班柜员" in item.text for item in result.matches)
+
+
+def test_replay_search_for_clue_label_returns_public_matches(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    result = summarize_observer_replay_search(playback, "潮湿脚印")
+
+    assert result.match_count >= 1
+    assert any("潮湿脚印" in item.text for item in result.matches)
+
+
+def test_replay_search_reports_no_matches_label(tmp_path: Path) -> None:
+    result = summarize_observer_replay_search(_playback(tmp_path), "不存在的公开线索")
+    text = render_observer_replay_filter_search_text(result)
+
+    assert result.match_count == 0
+    assert "No matches / 无命中" in text
+
+
+def test_replay_search_preserves_selected_beat_after_filter(tmp_path: Path) -> None:
+    playback = _playback(tmp_path, selected_timeline_index=1)
+    result = filter_observer_replay_items(
+        playback,
+        filter_kind="clue",
+        search_query="wet footprint",
+    )
+
+    assert result.selected_timeline_index == 1
+    assert result.selected_timeline_detail == playback.selected_timeline_detail
+
+
+def test_replay_search_filter_uses_only_safe_text(tmp_path: Path) -> None:
+    output_dir = _completed_output(tmp_path)
+    run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
+    payload = json.loads(run_path.read_text(encoding="utf-8"))
+    payload["observer_narration"]["highlighted_npc_claim_moments"] = [
+        {"summary": "raw_provider_body 夜班柜员 raw_model_output"},
+        {"summary": "private_notes secret_state_refs"},
+        {"summary": "夜班柜员公开证词仍需核对。"},
+    ]
+    run_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+
+    result = summarize_observer_replay_search(playback, "夜班柜员")
+    rendered = json.dumps(result.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert "夜班柜员公开证词" in rendered
+    assert "raw_provider_body" not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+    assert result.canonical_state_mutated is False
+    assert result.review_enqueued is False
+    assert result.table_loop_used is False
+    assert result.behavior_memory_updated is False
 
 
 def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:
@@ -333,6 +458,41 @@ def _playback(
         selected_timeline_index=selected_timeline_index,
         project_root=tmp_path,
     )
+
+
+def _playback_with_human_labels(tmp_path: Path):
+    output_dir = _completed_output(tmp_path)
+    run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
+    payload = json.loads(run_path.read_text(encoding="utf-8"))
+    payload["observer_narration"] = {
+        "spectator_readability_label": "spectator-readable",
+        "round_observer_beats": [
+            {
+                "beat_zh": "夜班柜员的说法和潮湿脚印需要继续核对。",
+                "key_actions": ["ask_npc"],
+            }
+        ],
+        "highlighted_npc_claim_moments": [
+            {
+                "npc_display_name": "夜班柜员",
+                "claim_status_zh": "待核实",
+                "related_clue": "wet-footprint",
+                "summary": "夜班柜员的证词出现可追问的时间矛盾。",
+            }
+        ],
+        "highlighted_clue_graph_moments": [
+            {
+                "relation_type": "challenges",
+                "from_clue_id": "wet-footprint",
+                "clue_label_zh": "潮湿脚印",
+                "summary": "潮湿脚印挑战 NPC 说法。",
+            }
+        ],
+        "observer_prose_summary_zh": "夜班柜员与潮湿脚印构成公开矛盾。",
+    }
+    run_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    return build_observer_playback_summary(progress, project_root=tmp_path)
 
 
 def _forbidden_rendered(tmp_path: Path) -> str:

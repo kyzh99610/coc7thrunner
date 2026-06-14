@@ -74,7 +74,10 @@ from coc_runner.application.ai_sandbox_gui_progress_summary import (
 )
 from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_playback_summary,
+    build_observer_replay_filter_options,
+    filter_observer_replay_items,
     render_observer_playback_text,
+    render_observer_replay_filter_search_text,
 )
 from coc_runner.application.ai_sandbox_gui_run_presets import (
     AiSandboxGuiRunPreset,
@@ -197,6 +200,15 @@ PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "npc_claim_highlights": "NPC Claim Highlights / NPC 证词高光",
     "clue_highlights": "Clue Highlights / 线索高光",
     "narration": "Narration / 观战叙事",
+    "replay_filters": "Replay Filters / 回放筛选",
+    "search": "Search / 搜索",
+    "all": "All / 全部",
+    "investigator_actions": "Investigator Actions / 调查员行动",
+    "npc_claims": "NPC Claims / NPC 证词",
+    "clues": "Clues / 线索",
+    "artifacts": "Artifacts / 产物",
+    "matches": "Matches / 命中",
+    "no_matches": "No matches / 无命中",
     "fallback": (
         "Run completed, but playback details are not available yet. / "
         "跑团已完成，但观战回放细节暂不可用。"
@@ -412,6 +424,9 @@ def gui_ux_copy() -> JsonObject:
         ),
         "investigator_role_options": list(INVESTIGATOR_ROLE_OPTIONS),
         "progress_panel_labels": dict(PROGRESS_PANEL_LABELS),
+        "replay_filter_options": [
+            option.as_payload() for option in build_observer_replay_filter_options()
+        ],
         "section_labels": list(SECTION_LABELS),
         "start_button_label": "Start Cyber-cricket Run / 开始塞博斗蛐蛐",
     }
@@ -717,6 +732,21 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     invalid = validate_gui_config(config)
     command = [] if invalid else build_launcher_command(config)
     scenario_pack_editor_summary = _scenario_pack_editor_summary_for_config(config)
+    progress_summary = build_gui_progress_summary(
+        config.output_dir,
+        provider_preset=config.provider_preset,
+        provider_model=config.provider_model,
+        players=config.players,
+        max_rounds=config.max_rounds,
+        variant_choice=config.variant_choice,
+        project_root=PROJECT_ROOT,
+    )
+    playback = build_observer_playback_summary(progress_summary, project_root=PROJECT_ROOT)
+    replay_search = filter_observer_replay_items(
+        playback,
+        filter_kind="all",
+        search_query=_default_replay_search_query(playback),
+    )
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -735,6 +765,13 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "local_scenario_pack_used": bool(config.local_scenario_pack_path),
         "local_scenario_pack_path": config.local_scenario_pack_path,
         "scenario_pack_editor_summary": scenario_pack_editor_summary,
+        "replay_filter_options": [
+            option.as_payload() for option in build_observer_replay_filter_options(playback)
+        ],
+        "replay_filter_search_summary": replay_search.as_payload(),
+        "replay_filter_search_text": render_observer_replay_filter_search_text(
+            replay_search
+        ),
         "command": command,
         "raw_provider_body_persisted": False,
         "db_written": False,
@@ -834,6 +871,18 @@ def _scenario_pack_editor_summary_for_config(config: CyberCricketGuiConfig) -> s
     return render_preset_local_scenario_pack_editor_summary(preset)
 
 
+def _default_replay_search_query(playback: Any) -> str:
+    for candidate in ("夜班柜员", "潮湿脚印", "图书管理员", "失踪借书卡"):
+        result = filter_observer_replay_items(
+            playback,
+            filter_kind="all",
+            search_query=candidate,
+        )
+        if result.match_count:
+            return candidate
+    return ""
+
+
 def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
     try:
         import tkinter as tk
@@ -852,6 +901,8 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
     timeline_var = tk.StringVar(value="")
     quality_var = tk.StringVar(value="")
     playback_var = tk.StringVar(value="")
+    playback_filter_var = tk.StringVar(value=PROGRESS_PANEL_LABELS["all"])
+    playback_search_var = tk.StringVar(value="")
     provider_preset_var = tk.StringVar(value=initial_config.provider_preset)
     provider_model_var = tk.StringVar(value=initial_config.provider_model)
     base_url_var = tk.StringVar(value=initial_config.base_url)
@@ -1146,6 +1197,31 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         padding=10,
     )
     playback_frame.pack(fill="x", pady=(10, 0))
+    playback_control_frame = ttk.Frame(playback_frame)
+    playback_control_frame.pack(fill="x", pady=(0, 6))
+    ttk.Label(
+        playback_control_frame,
+        text=PROGRESS_PANEL_LABELS["replay_filters"],
+    ).grid(row=0, column=0, sticky="w")
+    playback_filter_box = ttk.Combobox(
+        playback_control_frame,
+        textvariable=playback_filter_var,
+        values=tuple(_filter_label_for_kind(option.filter_kind) for option in build_observer_replay_filter_options()),
+        state="readonly",
+        width=32,
+    )
+    playback_filter_box.grid(row=0, column=1, sticky="w", padx=(8, 16))
+    ttk.Label(playback_control_frame, text=PROGRESS_PANEL_LABELS["search"]).grid(
+        row=0,
+        column=2,
+        sticky="w",
+    )
+    playback_search_entry = ttk.Entry(
+        playback_control_frame,
+        textvariable=playback_search_var,
+        width=28,
+    )
+    playback_search_entry.grid(row=0, column=3, sticky="w", padx=(8, 0))
     ttk.Label(playback_frame, textvariable=playback_var, wraplength=860).pack(
         anchor="w"
     )
@@ -1352,7 +1428,23 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             summary,
             project_root=PROJECT_ROOT,
         )
-        playback_var.set(render_observer_playback_text(playback))
+        filter_result = filter_observer_replay_items(
+            playback,
+            filter_kind=_filter_kind_from_label(playback_filter_var.get()),
+            search_query=playback_search_var.get(),
+        )
+        playback_var.set(
+            "\n".join(
+                (
+                    render_observer_playback_text(playback),
+                    "",
+                    render_observer_replay_filter_search_text(filter_result),
+                )
+            )
+        )
+
+    playback_filter_box.bind("<<ComboboxSelected>>", lambda _event: _refresh_progress_summary())
+    playback_search_entry.bind("<KeyRelease>", lambda _event: _refresh_progress_summary())
 
     def _start_run() -> None:
         config = _current_config()
@@ -1490,6 +1582,7 @@ def _status_from_payload(payload: Mapping[str, Any]) -> CyberCricketGuiStatus:
 def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     command_text = " ".join(str(item) for item in _list(payload.get("command")))
     scenario_pack_editor_summary = _text(payload.get("scenario_pack_editor_summary"))
+    replay_search_text = _text(payload.get("replay_filter_search_text"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -1510,6 +1603,23 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "",
             scenario_pack_editor_summary,
             f"- launcher command includes local scenario pack: `{('--local-scenario-pack' in command_text)}`",
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+            "## Replay filter/search smoke",
+            "",
+            "## 观战回放筛选搜索 smoke",
+            "",
+            "- Replay Filters / 回放筛选",
+            "- Search / 搜索",
+            replay_search_text,
             "- public_safe=true",
             "- dev_only=true",
             "- not_authoritative=true",
@@ -1568,6 +1678,33 @@ def _default_local_opener(path: str) -> bool:
 def _safe_hint(value: Any) -> str:
     text = str(value or "").strip()
     return "".join(char for char in text if char.isalnum() or char in " -_/")[:48] or "custom"
+
+
+def _filter_label_for_kind(filter_kind: str) -> str:
+    labels = {
+        "all": PROGRESS_PANEL_LABELS["all"],
+        "investigator_action": PROGRESS_PANEL_LABELS["investigator_actions"],
+        "npc_claim": PROGRESS_PANEL_LABELS["npc_claims"],
+        "clue": PROGRESS_PANEL_LABELS["clues"],
+        "narration": PROGRESS_PANEL_LABELS["narration"],
+        "artifact": PROGRESS_PANEL_LABELS["artifacts"],
+    }
+    return labels.get(filter_kind, PROGRESS_PANEL_LABELS["all"])
+
+
+def _filter_kind_from_label(label: str) -> str:
+    normalized = str(label or "").strip()
+    for filter_kind in (
+        "all",
+        "investigator_action",
+        "npc_claim",
+        "clue",
+        "narration",
+        "artifact",
+    ):
+        if normalized == _filter_label_for_kind(filter_kind):
+            return filter_kind
+    return "all"
 
 
 def _split_public_label_entry(value: Any) -> tuple[str, ...]:

@@ -70,6 +70,63 @@ class ObserverPlaybackSummary:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class ObserverReplayFilterOption:
+    filter_kind: str
+    label: str
+    label_zh: str
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObserverReplaySearchMatch:
+    filter_kind: str
+    label: str
+    text: str
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObserverReplayFilterSearchResult:
+    filter_kind: str
+    search_query: str
+    match_count: int
+    matches: tuple[ObserverReplaySearchMatch, ...] = field(default_factory=tuple)
+    selected_timeline_index: int = 0
+    selected_timeline_detail: str = ""
+    no_matches_label: str = "No matches / 无命中"
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["matches"] = [item.as_payload() for item in self.matches]
+        return payload
+
+
+REPLAY_FILTER_OPTIONS: tuple[ObserverReplayFilterOption, ...] = (
+    ObserverReplayFilterOption("all", "All", "全部"),
+    ObserverReplayFilterOption(
+        "investigator_action",
+        "Investigator Actions",
+        "调查员行动",
+    ),
+    ObserverReplayFilterOption("npc_claim", "NPC Claims", "NPC 证词"),
+    ObserverReplayFilterOption("clue", "Clues", "线索"),
+    ObserverReplayFilterOption("narration", "Narration", "观战叙事"),
+    ObserverReplayFilterOption("artifact", "Artifacts", "产物"),
+)
+
+
 def build_observer_playback_summary(
     progress_summary: GuiProgressSummary,
     *,
@@ -96,10 +153,31 @@ def build_observer_playback_summary(
         or run_payload.get("highlighted_npc_claim_moments")
         or run_payload.get("npc_claim_threads")
     )
+    npc_highlights = (
+        *npc_highlights,
+        *_metadata_label_lines(
+            run_payload,
+            keys=("scenario_pack_npc_labels_zh", "scenario_pack_npc_labels"),
+            prefix="NPC public labels / NPC 公开标签",
+        ),
+    )
     clue_highlights = _highlight_lines(
         observer.get("highlighted_clue_graph_moments")
         or run_payload.get("highlighted_clue_graph_moments")
         or run_payload.get("clue_nodes")
+    )
+    clue_highlights = (
+        *clue_highlights,
+        *_metadata_label_lines(
+            run_payload,
+            keys=(
+                "scenario_pack_clue_seed_labels_zh",
+                "scenario_pack_clue_seed_labels",
+                "scenario_pack_location_labels_zh",
+                "scenario_pack_location_labels",
+            ),
+            prefix="Clue/scenario public labels / 线索与场景公开标签",
+        ),
     )
     detail = _selected_detail(
         timeline=timeline,
@@ -193,6 +271,12 @@ def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
             _render_items(summary.clue_graph_highlights),
             "Narration / 观战叙事:",
             _format_narration_paragraphs(narration),
+            "Replay Filters / 回放筛选:",
+            _render_filter_options(build_observer_replay_filter_options(summary)),
+            "Search / 搜索:",
+            render_observer_replay_filter_search_text(
+                filter_observer_replay_items(summary, filter_kind="all")
+            ),
             f"spectator_readability_label={summary.spectator_readability_label or 'not_available'}",
             f"spectator_prose_quality_label={summary.spectator_prose_quality_label or SPECTATOR_TOO_TEMPLATE}",
             f"safe_artifact_links={links}",
@@ -201,6 +285,76 @@ def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
             "not_authoritative=true",
         )
     )
+
+
+def build_observer_replay_filter_options(
+    playback_summary: ObserverPlaybackSummary | None = None,
+) -> tuple[ObserverReplayFilterOption, ...]:
+    del playback_summary
+    return REPLAY_FILTER_OPTIONS
+
+
+def filter_observer_replay_items(
+    playback_summary: ObserverPlaybackSummary,
+    *,
+    filter_kind: str = "all",
+    search_query: str = "",
+) -> ObserverReplayFilterSearchResult:
+    normalized_filter = _normal_filter_kind(filter_kind)
+    query = _safe_text(search_query)
+    candidates = _replay_candidates(playback_summary, normalized_filter)
+    if query:
+        query_folded = query.casefold()
+        matches = tuple(
+            item for item in candidates if query_folded in item.text.casefold()
+        )
+    else:
+        matches = candidates
+    return ObserverReplayFilterSearchResult(
+        filter_kind=normalized_filter,
+        search_query=query,
+        match_count=len(matches),
+        matches=matches,
+        selected_timeline_index=playback_summary.selected_timeline_index,
+        selected_timeline_detail=playback_summary.selected_timeline_detail,
+    )
+
+
+def summarize_observer_replay_search(
+    playback_summary: ObserverPlaybackSummary,
+    search_query: str,
+) -> ObserverReplayFilterSearchResult:
+    return filter_observer_replay_items(
+        playback_summary,
+        filter_kind="all",
+        search_query=search_query,
+    )
+
+
+def render_observer_replay_filter_search_text(
+    result: ObserverReplayFilterSearchResult,
+) -> str:
+    lines = [
+        f"filter_kind={result.filter_kind}",
+        f"Search / 搜索: {result.search_query or 'not_set'}",
+        f"Matches / 命中: {result.match_count}",
+    ]
+    if not result.matches:
+        lines.append(result.no_matches_label)
+    else:
+        lines.extend(
+            f"- [{item.label}] {item.text}" for item in result.matches[:8]
+        )
+    lines.extend(
+        (
+            f"selected_timeline_index={result.selected_timeline_index}",
+            f"selected_timeline_detail={result.selected_timeline_detail or FALLBACK_DETAIL}",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+        )
+    )
+    return "\n".join(lines)
 
 
 def _safe_artifact_links(paths: Mapping[str, str], *, root: Path) -> dict[str, str]:
@@ -259,6 +413,20 @@ def _highlight_lines(value: Any) -> tuple[str, ...]:
         if line:
             lines.append(line)
     return tuple(lines[:8])
+
+
+def _metadata_label_lines(
+    payload: Mapping[str, Any],
+    *,
+    keys: Sequence[str],
+    prefix: str,
+) -> tuple[str, ...]:
+    rows = []
+    for key in keys:
+        value = _safe_text(payload.get(key))
+        if value:
+            rows.append(f"{prefix}: {value}")
+    return tuple(rows)
 
 
 def _highlight_line_from_mapping(mapping: Mapping[str, Any]) -> str:
@@ -370,6 +538,122 @@ def _render_items(items: Sequence[str]) -> str:
     if not items:
         return f"- {FALLBACK_DETAIL}"
     return "\n".join(f"- {item}" for item in items)
+
+
+def _render_filter_options(options: Sequence[ObserverReplayFilterOption]) -> str:
+    return "\n".join(
+        f"- {option.label} / {option.label_zh} ({option.filter_kind})"
+        for option in options
+    )
+
+
+def _normal_filter_kind(value: str) -> str:
+    requested = _safe_text(value).casefold().replace("-", "_")
+    allowed = {option.filter_kind for option in REPLAY_FILTER_OPTIONS}
+    return requested if requested in allowed else "all"
+
+
+def _replay_candidates(
+    summary: ObserverPlaybackSummary,
+    filter_kind: str,
+) -> tuple[ObserverReplaySearchMatch, ...]:
+    groups: dict[str, tuple[ObserverReplaySearchMatch, ...]] = {
+        "investigator_action": _matches(
+            "investigator_action",
+            "Investigator Actions / 调查员行动",
+            summary.investigator_action_highlights,
+        ),
+        "npc_claim": _matches(
+            "npc_claim",
+            "NPC Claims / NPC 证词",
+            summary.npc_claim_highlights,
+        ),
+        "clue": _matches(
+            "clue",
+            "Clues / 线索",
+            summary.clue_graph_highlights,
+        ),
+        "narration": _matches(
+            "narration",
+            "Narration / 观战叙事",
+            (
+                *summary.round_beats,
+                summary.observer_narration_summary_zh,
+                summary.observer_narration_summary,
+                summary.observer_prose_summary_zh,
+                summary.observer_prose_summary,
+            ),
+        ),
+        "artifact": _artifact_matches(summary.safe_artifact_links),
+    }
+    if filter_kind != "all":
+        return groups.get(filter_kind, ())
+    timeline = _matches("all", "Timeline / 时间线", summary.timeline_items)
+    selected = _matches(
+        "all",
+        "Selected Beat / 当前片段",
+        (summary.selected_timeline_detail,),
+    )
+    rows: list[ObserverReplaySearchMatch] = [*timeline, *selected]
+    for key in (
+        "investigator_action",
+        "npc_claim",
+        "clue",
+        "narration",
+        "artifact",
+    ):
+        rows.extend(groups[key])
+    return tuple(_dedupe_matches(rows))
+
+
+def _matches(
+    filter_kind: str,
+    label: str,
+    values: Sequence[str],
+) -> tuple[ObserverReplaySearchMatch, ...]:
+    rows = []
+    for value in values:
+        text = _safe_text(value)
+        if text:
+            rows.append(
+                ObserverReplaySearchMatch(
+                    filter_kind=filter_kind,
+                    label=label,
+                    text=text,
+                )
+            )
+    return tuple(rows)
+
+
+def _artifact_matches(
+    safe_artifact_links: Mapping[str, str],
+) -> tuple[ObserverReplaySearchMatch, ...]:
+    rows = []
+    for key, value in sorted(safe_artifact_links.items()):
+        text = _safe_text(f"{key}: {value}")
+        if text:
+            rows.append(
+                ObserverReplaySearchMatch(
+                    filter_kind="artifact",
+                    label="Artifacts / 产物",
+                    text=text,
+                )
+            )
+    return tuple(rows)
+
+
+def _dedupe_matches(
+    rows: Sequence[ObserverReplaySearchMatch],
+) -> tuple[ObserverReplaySearchMatch, ...]:
+    seen: set[tuple[str, str, str]] = set()
+    result = []
+    for row in rows:
+        key = (row.filter_kind, row.label, row.text)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(row)
+    return tuple(result)
 
 
 def _format_narration_paragraphs(text: str) -> str:

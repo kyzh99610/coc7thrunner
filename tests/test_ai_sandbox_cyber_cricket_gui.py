@@ -113,6 +113,15 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     assert labels["npc_claim_highlights"] == "NPC Claim Highlights / NPC 证词高光"
     assert labels["clue_highlights"] == "Clue Highlights / 线索高光"
     assert labels["narration"] == "Narration / 观战叙事"
+    assert labels["replay_filters"] == "Replay Filters / 回放筛选"
+    assert labels["search"] == "Search / 搜索"
+    assert labels["all"] == "All / 全部"
+    assert labels["investigator_actions"] == "Investigator Actions / 调查员行动"
+    assert labels["npc_claims"] == "NPC Claims / NPC 证词"
+    assert labels["clues"] == "Clues / 线索"
+    assert labels["artifacts"] == "Artifacts / 产物"
+    assert labels["matches"] == "Matches / 命中"
+    assert labels["no_matches"] == "No matches / 无命中"
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -155,6 +164,10 @@ def test_gui_source_includes_observer_playback_controls() -> None:
     assert "NPC Claim Highlights / NPC 证词高光" in source
     assert "Clue Highlights / 线索高光" in source
     assert "Narration / 观战叙事" in source
+    assert "Replay Filters / 回放筛选" in source
+    assert "Search / 搜索" in source
+    assert "Matches / 命中" in source
+    assert "No matches / 无命中" in source
     assert "Live Progress / 实时进度" in source
     assert "Observer Timeline / 观战时间线" in source
     assert "Quality Summary / 调查质量摘要" in source
@@ -581,6 +594,25 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         payload["ux_copy"]["progress_panel_labels"]["live_progress"]
         == "Live Progress / 实时进度"
     )
+    assert payload["ux_copy"]["progress_panel_labels"]["replay_filters"] == (
+        "Replay Filters / 回放筛选"
+    )
+    assert payload["replay_filter_options"][0]["filter_kind"] == "all"
+    assert payload["replay_filter_search_summary"]["public_safe"] is True
+    assert payload["replay_filter_search_summary"]["canonical_state_mutated"] is False
+    assert payload["replay_filter_search_summary"]["review_enqueued"] is False
+    assert payload["replay_filter_search_summary"]["table_loop_used"] is False
+    assert payload["replay_filter_search_summary"]["behavior_memory_updated"] is False
+    smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
+    assert "Replay filter/search smoke" in smoke_md
+    assert "观战回放筛选搜索 smoke" in smoke_md
+    assert "Replay Filters / 回放筛选" in smoke_md
+    assert "Search / 搜索" in smoke_md
+    assert "Matches / 命中" in smoke_md
+    assert "raw_provider_body_persisted=false" in smoke_md
+    assert "raw_model_output" not in smoke_md
+    assert "private_notes" not in smoke_md
+    assert "secret_state_refs" not in smoke_md
 
 
 def test_exe_real_run_smoke_writes_status_with_artifact_checks(
