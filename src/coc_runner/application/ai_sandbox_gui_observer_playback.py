@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from html import escape
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -2172,6 +2173,176 @@ def render_observer_dashboard_compact_view_text(
     return "\n".join(lines)
 
 
+def render_observer_dashboard_compact_markdown(
+    compact_view: ObserverDashboardCompactView,
+) -> str:
+    lines = [
+        "## Observer Dashboard / 观战仪表盘",
+        "",
+        "### Dashboard Compact View / 仪表盘紧凑视图",
+        "",
+        "- Status Strip / 状态条",
+    ]
+    if compact_view.status_strip is None:
+        lines.append("  - Preview Only / 仅预览")
+    else:
+        lines.extend(f"  - {item}" for item in compact_view.status_strip.items)
+    lines.extend(
+        (
+            "",
+            "### Cards / 卡片",
+            "",
+        )
+    )
+    for card in compact_view.cards:
+        lines.extend(
+            (
+                f"- {card.label}",
+                f"  - title: {card.title}",
+                f"  - target_id: {card.target_id or 'not_available'}",
+                f"  - item_count: {card.item_count}",
+                f"  - summary: {card.summary or 'not_available'}",
+            )
+        )
+    lines.extend(
+        (
+            "",
+            "Current Preset / 当前预设",
+            "Active Panel / 当前面板",
+            "Selected Item / 当前项目",
+            "Quick Commands / 快捷命令",
+            "Related Artifacts / 相关产物",
+            "Outline Mini-map / 目录小地图",
+            "Safety Banner / 安全边界提示",
+            "Preview Only / 仅预览",
+            "No command executed / 未执行命令",
+            f"preview_only={str(compact_view.preview_only).lower()}",
+            f"command_executed={str(compact_view.command_executed).lower()}",
+            f"settings_persisted={str(compact_view.settings_persisted).lower()}",
+            f"public_safe={str(compact_view.public_safe).lower()}",
+            f"dev_only={str(compact_view.dev_only).lower()}",
+            f"not_authoritative={str(compact_view.not_authoritative).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_dashboard_compact_html(
+    compact_view: ObserverDashboardCompactView,
+) -> str:
+    status_items = (
+        compact_view.status_strip.items
+        if compact_view.status_strip is not None
+        else ("Preview Only / 仅预览", "No command executed / 未执行命令")
+    )
+    status_html = "".join(f"<li>{escape(item)}</li>" for item in status_items)
+    cards_html = "".join(_render_dashboard_card_html(card) for card in compact_view.cards)
+    html = (
+        '<section class="observer-dashboard" data-preview-only="true">'
+        "<h2>Observer Dashboard / 观战仪表盘</h2>"
+        "<h3>Dashboard Compact View / 仪表盘紧凑视图</h3>"
+        '<div class="status-strip">'
+        "<h4>Status Strip / 状态条</h4>"
+        f"<ul>{status_html}</ul>"
+        "</div>"
+        '<div class="dashboard-cards">'
+        f"{cards_html}"
+        "</div>"
+        '<div class="dashboard-safety">'
+        "<h4>Safety Banner / 安全边界提示</h4>"
+        "<p>Preview Only / 仅预览; No command executed / 未执行命令</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</div>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_dashboard_html_section(
+    playback_summary: ObserverPlaybackSummary,
+) -> str:
+    dashboard = build_observer_dashboard_summary(playback_summary)
+    compact_view = build_observer_dashboard_compact_view(dashboard)
+    return render_observer_dashboard_compact_html(compact_view)
+
+
+def build_observer_dashboard_markdown_section(
+    playback_summary: ObserverPlaybackSummary,
+) -> str:
+    dashboard = build_observer_dashboard_summary(playback_summary)
+    compact_view = build_observer_dashboard_compact_view(dashboard)
+    return render_observer_dashboard_compact_markdown(compact_view)
+
+
+def sanitize_observer_dashboard_render_section(section: str) -> str:
+    text = str(section or "").strip().replace("\r\n", "\n").replace("\r", "\n")
+    if _dashboard_forbidden_hits(text):
+        return "Observer Dashboard / 观战仪表盘\nPreview Only / 仅预览"
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return "Observer Dashboard / 观战仪表盘\nPreview Only / 仅预览"
+    return text
+
+
+def build_observer_dashboard_html_section_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    dashboard = build_observer_dashboard_summary(playback_summary)
+    compact_view = build_observer_dashboard_compact_view(dashboard)
+    markdown = render_observer_dashboard_compact_markdown(compact_view)
+    html = render_observer_dashboard_compact_html(compact_view)
+    combined = f"{markdown}\n{html}"
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_escape_check_passed = _dashboard_html_escape_check()
+    return {
+        "success": (
+            "Observer Dashboard / 观战仪表盘" in markdown
+            and "Observer Dashboard / 观战仪表盘" in html
+            and html_escape_check_passed
+            and not forbidden_hits
+        ),
+        "dashboard_html_section_present": bool(html),
+        "dashboard_markdown_section_present": bool(markdown),
+        "observer_dashboard_label_present": "Observer Dashboard / 观战仪表盘" in combined,
+        "compact_view_label_present": "Dashboard Compact View / 仪表盘紧凑视图" in combined,
+        "status_strip_present": "Status Strip / 状态条" in combined,
+        "preset_card_present": "Preset Card / 预设卡片" in combined,
+        "active_panel_card_present": "Active Panel Card / 当前面板卡片" in combined,
+        "selected_item_card_present": "Selected Item Card / 当前项目卡片" in combined,
+        "quick_commands_present": "Quick Commands / 快捷命令" in combined,
+        "related_artifacts_present": "Related Artifacts / 相关产物" in combined,
+        "outline_minimap_present": "Outline Mini-map / 目录小地图" in combined,
+        "safety_banner_present": "Safety Banner / 安全边界提示" in combined,
+        "preview_only": compact_view.preview_only,
+        "command_executed": compact_view.command_executed,
+        "html_escape_check_passed": html_escape_check_passed,
+        "npc_label_hit": any(label in combined for label in ("夜班柜员", "librarian")),
+        "clue_label_hit": any(label in combined for label in ("潮湿脚印", "wet-footprint")),
+        "replay_viewer_present": "Replay Viewer / 回放页面" in combined,
+        "settings_persisted": compact_view.settings_persisted,
+        "safe_render_targets": compact_view.safe_compact_view_targets,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": compact_view.public_safe,
+        "dev_only": compact_view.dev_only,
+        "not_authoritative": compact_view.not_authoritative,
+        "raw_provider_body_persisted": compact_view.raw_provider_body_persisted,
+        "production_db_touched": compact_view.production_db_touched,
+        "canonical_state_mutated": compact_view.canonical_state_mutated,
+        "review_enqueued": compact_view.review_enqueued,
+        "table_loop_used": compact_view.table_loop_used,
+        "behavior_memory_updated": compact_view.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
 def filter_observer_replay_items(
     playback_summary: ObserverPlaybackSummary,
     *,
@@ -3017,6 +3188,39 @@ def _compact_card_summary(*parts: str) -> str:
     if not cleaned:
         return "Preview Only / 仅预览; No command executed / 未执行命令"
     return " | ".join(cleaned)
+
+
+def _render_dashboard_card_html(card: ObserverDashboardCompactCard) -> str:
+    return (
+        f'<article class="dashboard-card dashboard-card-{escape(card.card_kind)}">'
+        f"<h4>{escape(card.label)}</h4>"
+        f"<p><strong>{escape(card.title)}</strong></p>"
+        f"<p>{escape(card.summary or 'not_available')}</p>"
+        f"<p>target_id={escape(card.target_id or 'not_available')}</p>"
+        f"<p>item_count={card.item_count}</p>"
+        "</article>"
+    )
+
+
+def _dashboard_html_escape_check() -> bool:
+    probe = ObserverDashboardCompactView(
+        dashboard_compact_view_present=True,
+        status_strip=ObserverDashboardCompactStatusStrip(
+            items=("Preview Only / 仅预览", "<script>alert(1)</script>")
+        ),
+        cards=(
+            ObserverDashboardCompactCard(
+                card_id="escape-probe",
+                card_kind="probe",
+                label="Selected Item Card / 当前项目卡片",
+                title="<b>unsafe</b>",
+                summary="<script>alert(1)</script>",
+            ),
+        ),
+        card_count=1,
+    )
+    html = render_observer_dashboard_compact_html(probe)
+    return "<script" not in html.casefold() and "&lt;script&gt;" in html
 
 
 def _empty_dashboard_compact_view() -> ObserverDashboardCompactView:

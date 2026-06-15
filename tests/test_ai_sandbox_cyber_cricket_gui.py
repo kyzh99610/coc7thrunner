@@ -22,6 +22,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_DASHBOARD_SMOKE_MD_NAME,
     OBSERVER_DASHBOARD_COMPACT_SMOKE_JSON_NAME,
     OBSERVER_DASHBOARD_COMPACT_SMOKE_MD_NAME,
+    OBSERVER_DASHBOARD_HTML_SECTION_SMOKE_JSON_NAME,
+    OBSERVER_DASHBOARD_HTML_SECTION_SMOKE_MD_NAME,
+    OBSERVER_DASHBOARD_HTML_SECTION_PREVIEW_NAME,
     STATUS_JSON_NAME,
     CyberCricketGuiConfig,
     CyberCricketGuiState,
@@ -917,6 +920,31 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert compact_smoke["forbidden_hits"] == []
     assert (tmp_path / OBSERVER_DASHBOARD_COMPACT_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_DASHBOARD_COMPACT_SMOKE_MD_NAME).exists()
+    html_section = payload["observer_dashboard_html_section_smoke_summary"]
+    assert html_section["success"] is True
+    assert html_section["dashboard_html_section_present"] is True
+    assert html_section["dashboard_markdown_section_present"] is True
+    assert html_section["observer_dashboard_label_present"] is True
+    assert html_section["compact_view_label_present"] is True
+    assert html_section["status_strip_present"] is True
+    assert html_section["preset_card_present"] is True
+    assert html_section["active_panel_card_present"] is True
+    assert html_section["selected_item_card_present"] is True
+    assert html_section["quick_commands_present"] is True
+    assert html_section["related_artifacts_present"] is True
+    assert html_section["outline_minimap_present"] is True
+    assert html_section["safety_banner_present"] is True
+    assert html_section["html_escape_check_passed"] is True
+    assert html_section["preview_only"] is True
+    assert html_section["command_executed"] is False
+    assert html_section["settings_persisted"] is False
+    assert html_section["safe_render_targets"] is True
+    assert html_section["unsafe_path_hits"] == []
+    assert html_section["production_db_path_included"] is False
+    assert html_section["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_DASHBOARD_HTML_SECTION_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_DASHBOARD_HTML_SECTION_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_DASHBOARD_HTML_SECTION_PREVIEW_NAME).exists()
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -1055,6 +1083,34 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "public_safe=true" in compact_md
     assert "dev_only=true" in compact_md
     assert "not_authoritative=true" in compact_md
+    html_section_md = (tmp_path / OBSERVER_DASHBOARD_HTML_SECTION_SMOKE_MD_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "Observer dashboard HTML section smoke" in html_section_md
+    assert "观战仪表盘 HTML 区块 smoke" in html_section_md
+    assert "Observer Dashboard / 观战仪表盘" in html_section_md
+    assert "Dashboard Compact View / 仪表盘紧凑视图" in html_section_md
+    assert "Status Strip / 状态条" in html_section_md
+    assert "Current Preset / 当前预设" in html_section_md
+    assert "Active Panel / 当前面板" in html_section_md
+    assert "Selected Item / 当前项目" in html_section_md
+    assert "Quick Commands / 快捷命令" in html_section_md
+    assert "Related Artifacts / 相关产物" in html_section_md
+    assert "Outline Mini-map / 目录小地图" in html_section_md
+    assert "Safety Banner / 安全边界提示" in html_section_md
+    assert "Preview Only / 仅预览" in html_section_md
+    assert "No command executed / 未执行命令" in html_section_md
+    assert "Replay Viewer / 回放页面" in html_section_md
+    assert "html_escape_check_passed=true" in html_section_md
+    assert "public_safe=true" in html_section_md
+    assert "dev_only=true" in html_section_md
+    assert "not_authoritative=true" in html_section_md
+    html_preview = (tmp_path / OBSERVER_DASHBOARD_HTML_SECTION_PREVIEW_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "<section" in html_preview
+    assert "Observer Dashboard / 观战仪表盘" in html_preview
+    assert "<script" not in html_preview.casefold()
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

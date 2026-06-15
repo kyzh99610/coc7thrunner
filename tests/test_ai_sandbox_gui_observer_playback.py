@@ -18,6 +18,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_dashboard_summary,
     build_observer_dashboard_compact_view,
     build_dashboard_compact_view_smoke_summary,
+    build_observer_dashboard_html_section,
+    build_observer_dashboard_html_section_smoke_summary,
+    build_observer_dashboard_markdown_section,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_outline_group_counts,
@@ -33,6 +36,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_command_palette_text,
     render_observer_dashboard_summary_text,
     render_observer_dashboard_compact_view_text,
+    render_observer_dashboard_compact_html,
+    render_observer_dashboard_compact_markdown,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
     render_observer_playback_text,
@@ -54,6 +59,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     select_observer_outline_group_for_navigation,
     select_observer_replay_search_result,
     summarize_observer_replay_search,
+    ObserverDashboardCompactCard,
+    ObserverDashboardCompactStatusStrip,
+    ObserverDashboardCompactView,
 )
 from coc_runner.application.ai_sandbox_gui_progress_summary import (
     GAMEPLAY_EVAL_JSON_NAME,
@@ -1946,6 +1954,128 @@ def test_dashboard_compact_smoke_summary_contains_status_fields(
     assert smoke["command_executed"] is False
     assert smoke["settings_persisted"] is False
     assert smoke["safe_compact_view_targets"] is True
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_dashboard_compact_markdown_section_renders(tmp_path: Path) -> None:
+    dashboard = build_observer_dashboard_summary(_playback_with_human_labels(tmp_path))
+    compact = build_observer_dashboard_compact_view(dashboard)
+    markdown = render_observer_dashboard_compact_markdown(compact)
+
+    assert "Observer Dashboard / 观战仪表盘" in markdown
+    assert "Dashboard Compact View / 仪表盘紧凑视图" in markdown
+    assert "Status Strip / 状态条" in markdown
+    assert "Current Preset / 当前预设" in markdown
+    assert "Active Panel / 当前面板" in markdown
+    assert "Selected Item / 当前项目" in markdown
+    assert "Quick Commands / 快捷命令" in markdown
+    assert "Related Artifacts / 相关产物" in markdown
+    assert "Outline Mini-map / 目录小地图" in markdown
+    assert "Safety Banner / 安全边界提示" in markdown
+    assert "Preview Only / 仅预览" in markdown
+    assert "No command executed / 未执行命令" in markdown
+    assert "夜班柜员" in markdown
+    assert "潮湿脚印" in markdown
+    assert "Replay Viewer / 回放页面" in markdown
+
+
+def test_dashboard_compact_html_section_renders_and_escapes(
+    tmp_path: Path,
+) -> None:
+    dashboard = build_observer_dashboard_summary(_playback_with_human_labels(tmp_path))
+    compact = build_observer_dashboard_compact_view(dashboard)
+    html = render_observer_dashboard_compact_html(compact)
+
+    assert "Observer Dashboard / 观战仪表盘" in html
+    assert "Dashboard Compact View / 仪表盘紧凑视图" in html
+    assert "Status Strip / 状态条" in html
+    assert "Preset Card / 预设卡片" in html
+    assert "Active Panel Card / 当前面板卡片" in html
+    assert "Selected Item Card / 当前项目卡片" in html
+    assert "Quick Commands / 快捷命令" in html
+    assert "Related Artifacts Card / 相关产物卡片" in html
+    assert "Outline Mini-map / 目录小地图" in html
+    assert "Safety Banner / 安全边界提示" in html
+    assert "Preview Only / 仅预览" in html
+    assert "No command executed / 未执行命令" in html
+    assert "夜班柜员" in html
+    assert "潮湿脚印" in html
+    assert "Replay Viewer / 回放页面" in html
+    assert "data/coc_runner.db" not in html
+
+
+def test_dashboard_compact_html_escapes_unsafe_markup() -> None:
+    compact = ObserverDashboardCompactView(
+        dashboard_compact_view_present=True,
+        status_strip=ObserverDashboardCompactStatusStrip(
+            items=("Preview Only / 仅预览", "<script>alert(1)</script>")
+        ),
+        cards=(
+            ObserverDashboardCompactCard(
+                card_id="escape-probe",
+                card_kind="probe",
+                label="Selected Item Card / 当前项目卡片",
+                title="<b>unsafe</b>",
+                summary="<script>alert(1)</script>",
+            ),
+        ),
+        card_count=1,
+    )
+
+    html = render_observer_dashboard_compact_html(compact)
+
+    assert "<script" not in html.casefold()
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "&lt;b&gt;unsafe&lt;/b&gt;" in html
+
+
+def test_dashboard_section_builders_use_safe_compact_view(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    markdown = build_observer_dashboard_markdown_section(playback)
+    html = build_observer_dashboard_html_section(playback)
+
+    assert "Observer Dashboard / 观战仪表盘" in markdown
+    assert "Observer Dashboard / 观战仪表盘" in html
+    assert "raw_provider_body" not in markdown
+    assert "raw_provider_body" not in html
+    assert "private_notes" not in markdown
+    assert "private_notes" not in html
+    assert "secret_state_refs" not in markdown
+    assert "secret_state_refs" not in html
+    assert "canonical_progression" not in markdown
+    assert "canonical_progression" not in html
+
+
+def test_dashboard_html_section_smoke_summary_contains_status_fields(
+    tmp_path: Path,
+) -> None:
+    smoke = build_observer_dashboard_html_section_smoke_summary(
+        _playback_with_human_labels(tmp_path)
+    )
+
+    assert smoke["success"] is True
+    assert smoke["dashboard_html_section_present"] is True
+    assert smoke["dashboard_markdown_section_present"] is True
+    assert smoke["observer_dashboard_label_present"] is True
+    assert smoke["compact_view_label_present"] is True
+    assert smoke["status_strip_present"] is True
+    assert smoke["preset_card_present"] is True
+    assert smoke["active_panel_card_present"] is True
+    assert smoke["selected_item_card_present"] is True
+    assert smoke["quick_commands_present"] is True
+    assert smoke["related_artifacts_present"] is True
+    assert smoke["outline_minimap_present"] is True
+    assert smoke["safety_banner_present"] is True
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["npc_label_hit"] is True
+    assert smoke["clue_label_hit"] is True
+    assert smoke["replay_viewer_present"] is True
+    assert smoke["preview_only"] is True
+    assert smoke["command_executed"] is False
+    assert smoke["settings_persisted"] is False
+    assert smoke["safe_render_targets"] is True
     assert smoke["unsafe_path_hits"] == []
     assert smoke["production_db_path_included"] is False
     assert smoke["forbidden_hits"] == []
