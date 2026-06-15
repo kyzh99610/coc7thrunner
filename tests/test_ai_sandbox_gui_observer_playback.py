@@ -14,6 +14,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_artifact_kind_counts,
     build_observer_command_groups,
     build_observer_command_palette,
+    build_observer_workspace_preview,
     build_observer_outline_group_counts,
     build_observer_outline_groups,
     build_observer_session_outline,
@@ -25,6 +26,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     move_observer_outline_selection,
     render_observer_outline_navigation_text,
     render_observer_command_palette_text,
+    render_observer_workspace_preview_text,
     render_observer_playback_text,
     render_related_artifacts_text,
     render_observer_replay_filter_search_text,
@@ -34,6 +36,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     sanitize_safe_artifact_links,
     preview_observer_command_result,
     sanitize_observer_command_target,
+    sanitize_workspace_preview_state,
     select_observer_command,
     resolve_outline_group_timeline_indices,
     resolve_search_result_timeline_index,
@@ -1293,6 +1296,204 @@ def test_command_palette_uses_only_safe_text(tmp_path: Path) -> None:
     assert palette.review_enqueued is False
     assert palette.table_loop_used is False
     assert palette.behavior_memory_updated is False
+
+
+def test_workspace_preview_exists_for_selected_command(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+
+    preview = build_observer_workspace_preview(playback, palette.selected_command)
+
+    assert preview.workspace_preview_present is True
+    assert preview.selected_command_id == "search-npc-claim"
+
+
+def test_workspace_preview_is_preview_only_and_not_executed(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+    preview = build_observer_workspace_preview(playback, palette.selected_command)
+
+    assert preview.preview_only is True
+    assert preview.command_executed is False
+    assert "No command executed / 未执行命令" in render_observer_workspace_preview_text(
+        preview
+    )
+
+
+def test_workspace_preview_search_npc_maps_to_search_panel(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+    command = select_observer_command(palette, "search-npc-claim")
+
+    preview = build_observer_workspace_preview(playback, command)
+
+    assert preview.active_panel == "search"
+    assert preview.active_filter_kind == "npc_claim"
+    assert preview.selected_search_query == "夜班柜员"
+
+
+def test_workspace_preview_search_clue_maps_to_search_panel(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+    command = select_observer_command(palette, "search-clue")
+
+    preview = build_observer_workspace_preview(playback, command)
+
+    assert preview.active_panel == "search"
+    assert preview.active_filter_kind == "clue"
+    assert preview.selected_search_query == "潮湿脚印"
+
+
+def test_workspace_preview_jump_command_maps_to_timeline(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+    command = select_observer_command(palette, "jump-selected-timeline-beat")
+
+    preview = build_observer_workspace_preview(playback, command)
+
+    assert preview.active_panel == "timeline"
+    assert preview.selected_timeline_index == 0
+
+
+def test_workspace_preview_outline_command_maps_to_outline(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+    command = select_observer_command(palette, "open-outline-group")
+
+    preview = build_observer_workspace_preview(playback, command)
+
+    assert preview.active_panel == "outline"
+    assert preview.selected_outline_group_id == "npc-claim"
+
+
+def test_workspace_preview_replay_viewer_command_maps_to_artifacts(
+    tmp_path: Path,
+) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+    command = select_observer_command(palette, "open-related-replay-viewer")
+
+    preview = build_observer_workspace_preview(playback, command)
+
+    assert preview.active_panel == "artifacts"
+    assert preview.selected_artifact_id == "replay_viewer_html"
+
+
+def test_workspace_preview_filter_npc_claims_maps_to_filters(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+    command = select_observer_command(palette, "filter-npc-claims")
+
+    preview = build_observer_workspace_preview(playback, command)
+
+    assert preview.active_panel == "filters"
+    assert preview.active_filter_kind == "npc_claim"
+
+
+def test_workspace_preview_filter_clues_maps_to_filters(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+    command = select_observer_command(palette, "filter-clues")
+
+    preview = build_observer_workspace_preview(playback, command)
+
+    assert preview.active_panel == "filters"
+    assert preview.active_filter_kind == "clue"
+
+
+def test_workspace_preview_visible_sections_and_text_present(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+    preview = build_observer_workspace_preview(playback, palette.selected_command)
+    text = render_observer_workspace_preview_text(preview)
+
+    assert preview.visible_sections
+    assert preview.preview_text
+    assert "Observer Workspace / 观战工作区" in text
+    assert "Workspace Preview / 工作区预览" in text
+    assert "Preview Only / 仅预览" in text
+
+
+def test_workspace_preview_sanitize_rejects_forbidden_state(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+    command = select_observer_command(palette, "search-npc-claim")
+    assert command is not None
+    unsafe_command = command.__class__(
+        command_id="search-npc-claim",
+        command_kind="search",
+        label="Search NPC Claims / 搜索 NPC 证词",
+        target="raw_provider_body",
+    )
+
+    preview = build_observer_workspace_preview(playback, unsafe_command)
+    sanitized = sanitize_workspace_preview_state(preview)
+
+    assert sanitized.workspace_preview_present is False
+    assert sanitized.command_executed is False
+
+
+def test_workspace_preview_does_not_mark_arbitrary_path_safe(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+    command = select_observer_command(palette, "open-related-replay-viewer")
+    assert command is not None
+    unsafe_command = command.__class__(
+        command_id="open-related-replay-viewer",
+        command_kind="artifact",
+        label="Open related replay viewer / 打开相关回放页面",
+        target="https://example.com/replay.html",
+    )
+
+    preview = build_observer_workspace_preview(playback, unsafe_command)
+
+    assert preview.workspace_preview_present is False
+    assert preview.selected_artifact_id is None
+    assert sanitize_observer_command_target(unsafe_command) == ""
+
+
+def test_workspace_preview_excludes_production_db_path(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(playback)
+    command = select_observer_command(palette, "search-npc-claim")
+    assert command is not None
+    unsafe_command = command.__class__(
+        command_id="search-npc-claim",
+        command_kind="search",
+        label="Search NPC Claims / 搜索 NPC 证词",
+        target="data/coc_runner.db",
+    )
+
+    preview = build_observer_workspace_preview(playback, unsafe_command)
+
+    assert preview.workspace_preview_present is False
+
+
+def test_workspace_preview_uses_only_safe_text(tmp_path: Path) -> None:
+    output_dir = _completed_output(tmp_path)
+    run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
+    payload = json.loads(run_path.read_text(encoding="utf-8"))
+    payload["observer_narration"]["highlighted_npc_claim_moments"] = [
+        {"summary": "raw_provider_body 夜班柜员 raw_model_output"},
+        {"summary": "夜班柜员公开证词。"},
+    ]
+    payload["private_notes"] = "secret_state_refs canonical_progression"
+    run_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    palette = build_observer_command_palette(playback)
+
+    preview = build_observer_workspace_preview(playback, palette.selected_command)
+    rendered = json.dumps(preview.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert "raw_provider_body" not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+    assert "canonical_progression" not in rendered
+    assert preview.review_enqueued is False
+    assert preview.table_loop_used is False
+    assert preview.behavior_memory_updated is False
 
 
 def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:

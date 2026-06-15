@@ -78,6 +78,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_replay_search_results,
     build_observer_outline_navigation,
     build_observer_command_palette,
+    build_observer_workspace_preview,
     build_observer_session_outline,
     build_related_artifacts_for_outline_group,
     build_related_artifacts_for_search_result,
@@ -85,6 +86,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     filter_observer_replay_items,
     render_observer_outline_navigation_text,
     render_observer_command_palette_text,
+    render_observer_workspace_preview_text,
     render_observer_playback_text,
     render_related_artifacts_text,
     render_observer_replay_filter_search_text,
@@ -265,6 +267,17 @@ PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "artifact_commands": "Artifact Commands / 产物命令",
     "filter_commands": "Filter Commands / 筛选命令",
     "no_command_executed": "No command executed / 未执行命令",
+    "observer_workspace": "Observer Workspace / 观战工作区",
+    "workspace_preview": "Workspace Preview / 工作区预览",
+    "active_panel": "Active Panel / 当前面板",
+    "previewed_command": "Previewed Command / 预览命令",
+    "previewed_result": "Previewed Result / 预览结果",
+    "selected_timeline_beat": "Selected Timeline Beat / 当前时间线节拍",
+    "selected_search_result": "Selected Search Result / 当前搜索结果",
+    "selected_outline_group": "Selected Outline Group / 当前目录分组",
+    "selected_artifact": "Selected Artifact / 当前产物",
+    "active_filter": "Active Filter / 当前筛选",
+    "preview_only": "Preview Only / 仅预览",
     "fallback": (
         "Run completed, but playback details are not available yet. / "
         "跑团已完成，但观战回放细节暂不可用。"
@@ -831,6 +844,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         selected_context_id="npc-claim",
         selected_command_id="search-npc-claim",
     )
+    workspace_preview = build_observer_workspace_preview(
+        playback,
+        command_palette.selected_command,
+    )
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -885,6 +902,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "observer_command_palette_summary": command_palette.as_payload(),
         "observer_command_palette_text": render_observer_command_palette_text(
             command_palette
+        ),
+        "observer_workspace_preview_summary": workspace_preview.as_payload(),
+        "observer_workspace_preview_text": render_observer_workspace_preview_text(
+            workspace_preview
         ),
         "command": command,
         "raw_provider_body_persisted": False,
@@ -1710,6 +1731,7 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     search_artifacts_text = _text(payload.get("search_result_related_artifacts_text"))
     outline_artifacts_text = _text(payload.get("outline_group_related_artifacts_text"))
     command_palette_text = _text(payload.get("observer_command_palette_text"))
+    workspace_preview_text = _text(payload.get("observer_workspace_preview_text"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -1865,6 +1887,33 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- Command Target / 命令目标",
             "- Selected Command / 当前命令",
             command_palette_text,
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+            "## Observer workspace preview smoke",
+            "",
+            "## 观战工作区预览 smoke",
+            "",
+            "- Observer Workspace / 观战工作区",
+            "- Workspace Preview / 工作区预览",
+            "- Active Panel / 当前面板",
+            "- Previewed Command / 预览命令",
+            "- Previewed Result / 预览结果",
+            "- Selected Timeline Beat / 当前时间线节拍",
+            "- Selected Search Result / 当前搜索结果",
+            "- Selected Outline Group / 当前目录分组",
+            "- Selected Artifact / 当前产物",
+            "- Active Filter / 当前筛选",
+            "- Preview Only / 仅预览",
+            "- No command executed / 未执行命令",
+            workspace_preview_text,
             "- public_safe=true",
             "- dev_only=true",
             "- not_authoritative=true",

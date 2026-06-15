@@ -346,6 +346,35 @@ class ObserverCommandPalette:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverWorkspacePreview:
+    workspace_preview_present: bool
+    preview_only: bool
+    command_executed: bool
+    selected_command_id: str
+    active_panel: str
+    active_filter_kind: str = ""
+    selected_search_query: str = ""
+    selected_search_result_id: str = ""
+    selected_timeline_index: int | None = None
+    selected_outline_group_id: str = ""
+    selected_artifact_id: str | None = None
+    visible_sections: tuple[str, ...] = field(default_factory=tuple)
+    preview_text: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["visible_sections"] = list(self.visible_sections)
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
@@ -555,6 +584,12 @@ def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
             ),
             render_observer_command_palette_text(
                 build_observer_command_palette(summary)
+            ),
+            render_observer_workspace_preview_text(
+                build_observer_workspace_preview(
+                    summary,
+                    build_observer_command_palette(summary).selected_command,
+                )
             ),
             f"spectator_readability_label={summary.spectator_readability_label or 'not_available'}",
             f"spectator_prose_quality_label={summary.spectator_prose_quality_label or SPECTATOR_TOO_TEMPLATE}",
@@ -1086,6 +1121,223 @@ def sanitize_observer_command_target(
     if any(marker in target.casefold() for marker in FORBIDDEN_PLAYBACK_MARKERS):
         return ""
     return target
+
+
+def build_observer_workspace_preview(
+    playback_summary: ObserverPlaybackSummary,
+    selected_command: ObserverCommandPaletteCommand | None,
+) -> ObserverWorkspacePreview:
+    return sanitize_workspace_preview_state(
+        build_workspace_state_from_command(playback_summary, selected_command)
+    )
+
+
+def build_workspace_state_from_command(
+    playback_summary: ObserverPlaybackSummary,
+    command: ObserverCommandPaletteCommand | None,
+) -> ObserverWorkspacePreview:
+    if command is None:
+        return ObserverWorkspacePreview(
+            workspace_preview_present=False,
+            preview_only=True,
+            command_executed=False,
+            selected_command_id="",
+            active_panel="none",
+            visible_sections=("No command executed / 未执行命令",),
+            preview_text="No command executed / 未执行命令",
+        )
+    target = sanitize_observer_command_target(command)
+    if not target:
+        return ObserverWorkspacePreview(
+            workspace_preview_present=False,
+            preview_only=True,
+            command_executed=False,
+            selected_command_id=command.command_id,
+            active_panel="none",
+            visible_sections=("No command executed / 未执行命令",),
+            preview_text="No command executed / 未执行命令",
+        )
+    if command.command_kind == "search":
+        filter_kind = _command_search_filter_kind(command)
+        navigation = build_observer_replay_search_results(playback_summary, target)
+        selected = navigation.selected_result
+        timeline_index = navigation.selected_result_target_timeline_index
+        return ObserverWorkspacePreview(
+            workspace_preview_present=True,
+            preview_only=True,
+            command_executed=False,
+            selected_command_id=command.command_id,
+            active_panel="search",
+            active_filter_kind=filter_kind,
+            selected_search_query=target,
+            selected_search_result_id=selected.result_id if selected else "",
+            selected_timeline_index=timeline_index,
+            selected_outline_group_id=_outline_group_for_filter(filter_kind),
+            visible_sections=build_workspace_visible_sections("search", filter_kind),
+            preview_text=(
+                f"Previewed Result / 预览结果: would show {target} matches "
+                f"for {filter_kind}. / 将显示 {target} 的公开命中。"
+            ),
+        )
+    if command.command_kind == "navigation":
+        if command.command_id == "open-outline-group":
+            return ObserverWorkspacePreview(
+                workspace_preview_present=True,
+                preview_only=True,
+                command_executed=False,
+                selected_command_id=command.command_id,
+                active_panel="outline",
+                selected_outline_group_id=target,
+                visible_sections=build_workspace_visible_sections("outline", target),
+                preview_text=(
+                    "Previewed Result / 预览结果: would select outline group "
+                    f"{target}. / 将选中目录分组 {target}。"
+                ),
+            )
+        timeline_index = _safe_int(target)
+        return ObserverWorkspacePreview(
+            workspace_preview_present=True,
+            preview_only=True,
+            command_executed=False,
+            selected_command_id=command.command_id,
+            active_panel="timeline",
+            selected_timeline_index=timeline_index,
+            visible_sections=build_workspace_visible_sections("timeline", target),
+            preview_text=(
+                "Previewed Result / 预览结果: would select timeline beat "
+                f"{timeline_index}. / 将选中时间线节拍 {timeline_index}。"
+            ),
+        )
+    if command.command_kind == "artifact":
+        artifact_id = _artifact_id_for_command(command)
+        return ObserverWorkspacePreview(
+            workspace_preview_present=True,
+            preview_only=True,
+            command_executed=False,
+            selected_command_id=command.command_id,
+            active_panel="artifacts",
+            selected_artifact_id=artifact_id,
+            visible_sections=build_workspace_visible_sections("artifacts", artifact_id),
+            preview_text=(
+                "Previewed Result / 预览结果: would expose the safe artifact link "
+                f"{artifact_id or 'not_available'}, not open it. / "
+                "只会展示安全产物链接，不会打开文件。"
+            ),
+        )
+    if command.command_kind == "filter":
+        filter_kind = _normal_filter_kind(target)
+        return ObserverWorkspacePreview(
+            workspace_preview_present=True,
+            preview_only=True,
+            command_executed=False,
+            selected_command_id=command.command_id,
+            active_panel="filters",
+            active_filter_kind=filter_kind,
+            selected_outline_group_id=_outline_group_for_filter(filter_kind),
+            visible_sections=build_workspace_visible_sections("filters", filter_kind),
+            preview_text=(
+                f"Previewed Result / 预览结果: would show {filter_kind} entries. / "
+                f"将显示 {filter_kind} 条目。"
+            ),
+        )
+    return ObserverWorkspacePreview(
+        workspace_preview_present=True,
+        preview_only=True,
+        command_executed=False,
+        selected_command_id=command.command_id,
+        active_panel="none",
+        visible_sections=("No command executed / 未执行命令",),
+        preview_text="No command executed / 未执行命令",
+    )
+
+
+def sanitize_workspace_preview_state(
+    workspace_state: ObserverWorkspacePreview,
+) -> ObserverWorkspacePreview:
+    payload_text = json.dumps(workspace_state.as_payload(), ensure_ascii=False)
+    if any(marker in payload_text.casefold() for marker in FORBIDDEN_PLAYBACK_MARKERS):
+        return ObserverWorkspacePreview(
+            workspace_preview_present=False,
+            preview_only=True,
+            command_executed=False,
+            selected_command_id="",
+            active_panel="none",
+            visible_sections=("No command executed / 未执行命令",),
+            preview_text="No command executed / 未执行命令",
+        )
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return ObserverWorkspacePreview(
+            workspace_preview_present=False,
+            preview_only=True,
+            command_executed=False,
+            selected_command_id="",
+            active_panel="none",
+            visible_sections=("No command executed / 未执行命令",),
+            preview_text="No command executed / 未执行命令",
+        )
+    return workspace_state
+
+
+def build_workspace_visible_sections(
+    active_panel: str,
+    active_filter_kind: str = "",
+) -> tuple[str, ...]:
+    del active_filter_kind
+    sections = {
+        "timeline": (
+            "Timeline / 时间线",
+            "Selected Timeline Beat / 当前时间线节拍",
+        ),
+        "search": (
+            "Search Results / 搜索结果",
+            "Selected Search Result / 当前搜索结果",
+        ),
+        "outline": (
+            "Session Outline / 跑团章节目录",
+            "Selected Outline Group / 当前目录分组",
+        ),
+        "artifacts": (
+            "Related Artifacts / 相关产物",
+            "Selected Artifact / 当前产物",
+        ),
+        "filters": (
+            "Replay Filters / 回放筛选",
+            "Active Filter / 当前筛选",
+        ),
+    }
+    return sections.get(active_panel, ("No command executed / 未执行命令",))
+
+
+def build_workspace_preview_text(workspace_state: ObserverWorkspacePreview) -> str:
+    return render_observer_workspace_preview_text(workspace_state)
+
+
+def render_observer_workspace_preview_text(
+    workspace_state: ObserverWorkspacePreview,
+) -> str:
+    sections = " | ".join(workspace_state.visible_sections) or "none"
+    return "\n".join(
+        (
+            "Observer Workspace / 观战工作区",
+            "Workspace Preview / 工作区预览",
+            f"Preview Only / 仅预览: {str(workspace_state.preview_only).lower()}",
+            f"command_executed={str(workspace_state.command_executed).lower()}",
+            f"Previewed Command / 预览命令: {workspace_state.selected_command_id or 'not_available'}",
+            f"Active Panel / 当前面板: {workspace_state.active_panel}",
+            f"Active Filter / 当前筛选: {workspace_state.active_filter_kind or 'not_available'}",
+            f"Selected Timeline Beat / 当前时间线节拍: {workspace_state.selected_timeline_index if workspace_state.selected_timeline_index is not None else 'not_available'}",
+            f"Selected Search Result / 当前搜索结果: {workspace_state.selected_search_result_id or 'not_available'}",
+            f"Selected Outline Group / 当前目录分组: {workspace_state.selected_outline_group_id or 'not_available'}",
+            f"Selected Artifact / 当前产物: {workspace_state.selected_artifact_id or 'not_available'}",
+            f"visible_sections={sections}",
+            workspace_state.preview_text or "No command executed / 未执行命令",
+            "Previewed Result / 预览结果",
+            "No command executed / 未执行命令",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+        )
+    )
 
 
 def filter_observer_replay_items(
@@ -1840,6 +2092,48 @@ def _preferred_public_label(
         if text:
             return _search_context_query(text, fallback=fallback)
     return fallback
+
+
+def _command_search_filter_kind(command: ObserverCommandPaletteCommand) -> str:
+    if command.command_id == "search-npc-claim":
+        return "npc_claim"
+    if command.command_id == "search-clue":
+        return "clue"
+    return "all"
+
+
+def _outline_group_for_filter(filter_kind: str) -> str:
+    normalized = _normal_filter_kind(filter_kind)
+    if normalized == "npc_claim":
+        return "npc-claim"
+    if normalized == "clue":
+        return "clue"
+    if normalized == "narration":
+        return "narration"
+    if normalized == "artifact":
+        return "artifact"
+    return ""
+
+
+def _artifact_id_for_command(command: ObserverCommandPaletteCommand) -> str | None:
+    if command.command_id == "open-related-replay-viewer":
+        return "replay_viewer_html"
+    if command.command_id == "open-related-html-report":
+        return "html_report"
+    if command.command_id == "open-preview-markdown":
+        return "preview_md"
+    target = sanitize_observer_command_target(command)
+    for artifact_id in ARTIFACT_LINK_ORDER:
+        if artifact_id in target:
+            return artifact_id
+    return None
+
+
+def _safe_int(value: Any) -> int:
+    try:
+        return max(0, int(str(value).strip()))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _safe_artifact_path_text(value: Any) -> str:

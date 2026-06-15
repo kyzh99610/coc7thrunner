@@ -172,6 +172,19 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     assert labels["artifact_commands"] == "Artifact Commands / 产物命令"
     assert labels["filter_commands"] == "Filter Commands / 筛选命令"
     assert labels["no_command_executed"] == "No command executed / 未执行命令"
+    assert labels["observer_workspace"] == "Observer Workspace / 观战工作区"
+    assert labels["workspace_preview"] == "Workspace Preview / 工作区预览"
+    assert labels["active_panel"] == "Active Panel / 当前面板"
+    assert labels["previewed_command"] == "Previewed Command / 预览命令"
+    assert labels["previewed_result"] == "Previewed Result / 预览结果"
+    assert labels["selected_timeline_beat"] == (
+        "Selected Timeline Beat / 当前时间线节拍"
+    )
+    assert labels["selected_search_result"] == "Selected Search Result / 当前搜索结果"
+    assert labels["selected_outline_group"] == "Selected Outline Group / 当前目录分组"
+    assert labels["selected_artifact"] == "Selected Artifact / 当前产物"
+    assert labels["active_filter"] == "Active Filter / 当前筛选"
+    assert labels["preview_only"] == "Preview Only / 仅预览"
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -255,6 +268,17 @@ def test_gui_source_includes_observer_playback_controls() -> None:
     assert "Artifact Commands / 产物命令" in source
     assert "Filter Commands / 筛选命令" in source
     assert "No command executed / 未执行命令" in source
+    assert "Observer Workspace / 观战工作区" in source
+    assert "Workspace Preview / 工作区预览" in source
+    assert "Active Panel / 当前面板" in source
+    assert "Previewed Command / 预览命令" in source
+    assert "Previewed Result / 预览结果" in source
+    assert "Selected Timeline Beat / 当前时间线节拍" in source
+    assert "Selected Search Result / 当前搜索结果" in source
+    assert "Selected Outline Group / 当前目录分组" in source
+    assert "Selected Artifact / 当前产物" in source
+    assert "Active Filter / 当前筛选" in source
+    assert "Preview Only / 仅预览" in source
     assert "Live Progress / 实时进度" in source
     assert "Observer Timeline / 观战时间线" in source
     assert "Quality Summary / 调查质量摘要" in source
@@ -746,6 +770,19 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert palette["review_enqueued"] is False
     assert palette["table_loop_used"] is False
     assert palette["behavior_memory_updated"] is False
+    workspace = payload["observer_workspace_preview_summary"]
+    assert workspace["workspace_preview_present"] is True
+    assert workspace["preview_only"] is True
+    assert workspace["command_executed"] is False
+    assert workspace["selected_command_id"] == "search-npc-claim"
+    assert workspace["active_panel"] == "search"
+    assert workspace["active_filter_kind"] == "npc_claim"
+    assert workspace["visible_sections"]
+    assert workspace["preview_text"]
+    assert workspace["canonical_state_mutated"] is False
+    assert workspace["review_enqueued"] is False
+    assert workspace["table_loop_used"] is False
+    assert workspace["behavior_memory_updated"] is False
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -804,6 +841,19 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "Command Label / 命令名称" in smoke_md
     assert "Command Target / 命令目标" in smoke_md
     assert "Selected Command / 当前命令" in smoke_md
+    assert "Observer workspace preview smoke" in smoke_md
+    assert "观战工作区预览 smoke" in smoke_md
+    assert "Observer Workspace / 观战工作区" in smoke_md
+    assert "Workspace Preview / 工作区预览" in smoke_md
+    assert "Active Panel / 当前面板" in smoke_md
+    assert "Previewed Command / 预览命令" in smoke_md
+    assert "Previewed Result / 预览结果" in smoke_md
+    assert "Selected Timeline Beat / 当前时间线节拍" in smoke_md
+    assert "Selected Search Result / 当前搜索结果" in smoke_md
+    assert "Selected Outline Group / 当前目录分组" in smoke_md
+    assert "Selected Artifact / 当前产物" in smoke_md
+    assert "Active Filter / 当前筛选" in smoke_md
+    assert "Preview Only / 仅预览" in smoke_md
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md
