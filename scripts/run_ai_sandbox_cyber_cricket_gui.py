@@ -87,6 +87,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_landing_index,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
+    build_observer_start_here_page,
+    build_observer_start_here_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_session_outline,
@@ -104,6 +106,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_index_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
+    render_observer_start_here_html,
+    render_observer_start_here_markdown,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
     render_observer_playback_text,
@@ -171,6 +175,9 @@ OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME = (
 OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME = (
     "observer-run-bundle-manifest-preview.html"
 )
+OBSERVER_START_HERE_SMOKE_JSON_NAME = "observer-start-here-smoke.json"
+OBSERVER_START_HERE_SMOKE_MD_NAME = "observer-start-here-smoke.md"
+OBSERVER_START_HERE_PREVIEW_NAME = "observer-start-here-preview.html"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -960,6 +967,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     run_bundle_manifest_smoke = build_observer_run_bundle_manifest_smoke_summary(
         playback
     )
+    start_here_page = build_observer_start_here_page(playback)
+    start_here_markdown = render_observer_start_here_markdown(start_here_page)
+    start_here_html = render_observer_start_here_html(start_here_page)
+    start_here_smoke = build_observer_start_here_smoke_summary(playback)
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -1042,6 +1053,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "observer_run_bundle_manifest_markdown": run_bundle_manifest_markdown,
         "observer_run_bundle_manifest_html": run_bundle_manifest_html,
         "observer_run_bundle_manifest_smoke_summary": run_bundle_manifest_smoke,
+        "observer_start_here_summary": start_here_page.as_payload(),
+        "observer_start_here_markdown": start_here_markdown,
+        "observer_start_here_html": start_here_html,
+        "observer_start_here_smoke_summary": start_here_smoke,
         "command": command,
         "raw_provider_body_persisted": False,
         "db_written": False,
@@ -1071,6 +1086,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     bundle_manifest_md_path = output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     bundle_manifest_preview_path = output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME
+    start_here_json_path = output_dir / OBSERVER_START_HERE_SMOKE_JSON_NAME
+    start_here_md_path = output_dir / OBSERVER_START_HERE_SMOKE_MD_NAME
+    start_here_preview_path = output_dir / OBSERVER_START_HERE_PREVIEW_NAME
     report_payload = dict(payload)
     report_payload["gui_smoke_json_path"] = str(json_path)
     report_payload["gui_smoke_md_path"] = str(md_path)
@@ -1107,6 +1125,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["observer_run_bundle_manifest_preview_path"] = str(
         bundle_manifest_preview_path
     )
+    report_payload["observer_start_here_smoke_json_path"] = str(start_here_json_path)
+    report_payload["observer_start_here_smoke_md_path"] = str(start_here_md_path)
+    report_payload["observer_start_here_preview_path"] = str(start_here_preview_path)
     json_path.write_text(
         json.dumps(report_payload, ensure_ascii=False, sort_keys=True, indent=2),
         encoding="utf-8",
@@ -1172,6 +1193,20 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         encoding="utf-8",
     )
     bundle_manifest_preview_path.write_text(run_bundle_manifest_html, encoding="utf-8")
+    start_here_json_path.write_text(
+        json.dumps(
+            _public_observer_start_here_smoke_payload(start_here_smoke),
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    start_here_md_path.write_text(
+        _render_observer_start_here_smoke_md(start_here_smoke),
+        encoding="utf-8",
+    )
+    start_here_preview_path.write_text(start_here_html, encoding="utf-8")
     return report_payload
 
 
@@ -1994,6 +2029,8 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
         payload.get("observer_run_bundle_manifest_markdown")
     )
     bundle_manifest_html = _text(payload.get("observer_run_bundle_manifest_html"))
+    start_here_markdown = _text(payload.get("observer_start_here_markdown"))
+    start_here_html = _text(payload.get("observer_start_here_html"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -2355,6 +2392,36 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- No table-loop",
             "- No behavior memory update",
             "",
+            "## Observer start-here smoke",
+            "",
+            "## 观战入口页 smoke",
+            "",
+            "- Observer Start Here / 观战入口页",
+            "- Start Here / 从这里开始",
+            "- Open First / 优先打开",
+            "- Recommended First Step / 推荐第一步",
+            "- What This Bundle Contains / 这个运行包包含什么",
+            "- Required Artifacts / 必需产物",
+            "- Optional Artifacts / 可选产物",
+            "- Safe Local Artifacts / 安全本地产物",
+            "- Preview Only / 仅预览",
+            "- No command executed / 未执行命令",
+            "- No files copied / 未复制文件",
+            "- No archive created / 未创建压缩包",
+            "- No upload attempted / 未尝试上传",
+            start_here_markdown,
+            start_here_html,
+            "- html_escape_check_passed=true",
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
         )
     )
 
@@ -2666,6 +2733,72 @@ def _render_observer_run_bundle_manifest_smoke_md(
             "Replay Viewer / 回放页面",
             "HTML Report / HTML 报告",
             "Preview Markdown / 预览 Markdown",
+            f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
+            f"public_safe={str(payload.get('public_safe')).lower()}",
+            f"dev_only={str(payload.get('dev_only')).lower()}",
+            f"not_authoritative={str(payload.get('not_authoritative')).lower()}",
+            f"raw_provider_body_persisted={str(payload.get('raw_provider_body_persisted')).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def _public_observer_start_here_smoke_payload(
+    payload: Mapping[str, Any],
+) -> JsonObject:
+    return {
+        key: value
+        for key, value in payload.items()
+        if key not in {"markdown_section", "html_section"}
+    }
+
+
+def _render_observer_start_here_smoke_md(payload: Mapping[str, Any]) -> str:
+    forbidden_hits = ", ".join(str(item) for item in _list(payload.get("forbidden_hits")))
+    forbidden_hits = forbidden_hits or "none"
+    return "\n".join(
+        (
+            "# Observer start-here smoke",
+            "",
+            "## 观战入口页 smoke",
+            "",
+            f"- success: `{payload.get('success')}`",
+            f"- observer_start_here_present: `{payload.get('observer_start_here_present')}`",
+            f"- recommended_first_step_present: `{payload.get('recommended_first_step_present')}`",
+            f"- recommended_artifact_id: `{payload.get('recommended_artifact_id')}`",
+            f"- artifact_index_summary_present: `{payload.get('artifact_index_summary_present')}`",
+            f"- bundle_manifest_summary_present: `{payload.get('bundle_manifest_summary_present')}`",
+            f"- required_artifacts_present: `{payload.get('required_artifacts_present')}`",
+            f"- optional_artifacts_present: `{payload.get('optional_artifacts_present')}`",
+            f"- safe_local_artifacts_banner_present: `{payload.get('safe_local_artifacts_banner_present')}`",
+            f"- preview_only: `{payload.get('preview_only')}`",
+            f"- command_executed: `{payload.get('command_executed')}`",
+            f"- markdown_render_present: `{payload.get('markdown_render_present')}`",
+            f"- html_render_present: `{payload.get('html_render_present')}`",
+            f"- html_escape_check_passed: `{payload.get('html_escape_check_passed')}`",
+            f"- files_copied: `{payload.get('files_copied')}`",
+            f"- archive_created: `{payload.get('archive_created')}`",
+            f"- upload_attempted: `{payload.get('upload_attempted')}`",
+            f"- forbidden_hits: `{forbidden_hits}`",
+            "",
+            "Observer Start Here / 观战入口页",
+            "Start Here / 从这里开始",
+            "Open First / 优先打开",
+            "Recommended First Step / 推荐第一步",
+            "Replay Viewer / 回放页面",
+            "What This Bundle Contains / 这个运行包包含什么",
+            "Required Artifacts / 必需产物",
+            "Optional Artifacts / 可选产物",
+            "Safe Local Artifacts / 安全本地产物",
+            "Preview Only / 仅预览",
+            "No command executed / 未执行命令",
+            "No files copied / 未复制文件",
+            "No archive created / 未创建压缩包",
+            "No upload attempted / 未尝试上传",
             f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
             f"public_safe={str(payload.get('public_safe')).lower()}",
             f"dev_only={str(payload.get('dev_only')).lower()}",

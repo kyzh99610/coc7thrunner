@@ -632,6 +632,40 @@ class ObserverRunBundleManifest:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverStartHerePage:
+    observer_start_here_present: bool
+    recommended_artifact_id: str = ""
+    recommended_label: str = ""
+    recommended_path: str = ""
+    start_here_sections: tuple[str, ...] = field(default_factory=tuple)
+    required_artifact_count: int = 0
+    optional_artifact_count: int = 0
+    included_artifact_count: int = 0
+    artifact_index_summary_present: bool = False
+    bundle_manifest_summary_present: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    preview_only: bool = True
+    command_executed: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["start_here_sections"] = list(self.start_here_sections)
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
@@ -2890,6 +2924,223 @@ def build_observer_run_bundle_manifest_smoke_summary(
     }
 
 
+def build_observer_start_here_page(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverStartHerePage:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    bundle_manifest = build_observer_run_bundle_manifest(playback_summary)
+    recommended = select_observer_bundle_recommended_target(bundle_manifest)
+    if recommended is None:
+        recommended = select_recommended_observer_artifact(artifact_index)
+    page = ObserverStartHerePage(
+        observer_start_here_present=(
+            artifact_index.artifact_index_present
+            and bundle_manifest.run_bundle_manifest_present
+        ),
+        recommended_artifact_id=recommended.artifact_id if recommended else "",
+        recommended_label=recommended.label if recommended else "",
+        recommended_path=recommended.path if recommended else "",
+        start_here_sections=(
+            "Open First / 优先打开",
+            "What This Bundle Contains / 这个运行包包含什么",
+            "Safe Local Artifacts / 安全本地产物",
+            "Preview Only / 仅预览",
+        ),
+        required_artifact_count=len(bundle_manifest.required_artifact_ids),
+        optional_artifact_count=len(bundle_manifest.optional_artifact_ids),
+        included_artifact_count=bundle_manifest.included_artifact_count,
+        artifact_index_summary_present=artifact_index.artifact_index_present,
+        bundle_manifest_summary_present=bundle_manifest.run_bundle_manifest_present,
+        files_copied=bundle_manifest.files_copied,
+        archive_created=bundle_manifest.archive_created,
+        upload_attempted=bundle_manifest.upload_attempted,
+        public_safe=artifact_index.public_safe and bundle_manifest.public_safe,
+        dev_only=artifact_index.dev_only and bundle_manifest.dev_only,
+        not_authoritative=(
+            artifact_index.not_authoritative and bundle_manifest.not_authoritative
+        ),
+        raw_provider_body_persisted=(
+            artifact_index.raw_provider_body_persisted
+            or bundle_manifest.raw_provider_body_persisted
+        ),
+        production_db_touched=(
+            artifact_index.production_db_touched
+            or bundle_manifest.production_db_touched
+        ),
+        canonical_state_mutated=(
+            artifact_index.canonical_state_mutated
+            or bundle_manifest.canonical_state_mutated
+        ),
+        review_enqueued=artifact_index.review_enqueued or bundle_manifest.review_enqueued,
+        table_loop_used=artifact_index.table_loop_used or bundle_manifest.table_loop_used,
+        behavior_memory_updated=(
+            artifact_index.behavior_memory_updated
+            or bundle_manifest.behavior_memory_updated
+        ),
+    )
+    return sanitize_observer_start_here_page(page)
+
+
+def sanitize_observer_start_here_page(
+    start_here_page: ObserverStartHerePage,
+) -> ObserverStartHerePage:
+    payload_text = json.dumps(start_here_page.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_observer_start_here_page()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_observer_start_here_page()
+    if (
+        _safe_artifact_path_text(start_here_page.recommended_path)
+        != start_here_page.recommended_path
+    ):
+        return _empty_observer_start_here_page()
+    if (
+        start_here_page.files_copied
+        or start_here_page.archive_created
+        or start_here_page.upload_attempted
+        or start_here_page.command_executed
+        or start_here_page.settings_persisted
+    ):
+        return _empty_observer_start_here_page()
+    return start_here_page
+
+
+def render_observer_start_here_markdown(
+    start_here_page: ObserverStartHerePage,
+) -> str:
+    lines = [
+        "## Observer Start Here / 观战入口页",
+        "",
+        "Start Here / 从这里开始",
+        "Open First / 优先打开",
+        (
+            "Recommended First Step / 推荐第一步: "
+            f"{start_here_page.recommended_label or 'not_available'}"
+        ),
+        f"recommended_artifact_id={start_here_page.recommended_artifact_id or 'not_available'}",
+        f"path={start_here_page.recommended_path or 'not_available'}",
+        "What This Bundle Contains / 这个运行包包含什么",
+        f"Included Artifacts / 包含产物: {start_here_page.included_artifact_count}",
+        f"Required Artifacts / 必需产物: {start_here_page.required_artifact_count}",
+        f"Optional Artifacts / 可选产物: {start_here_page.optional_artifact_count}",
+        "Safe Local Artifacts / 安全本地产物",
+        "Preview Only / 仅预览",
+        "No command executed / 未执行命令",
+        "No files copied / 未复制文件",
+        "No archive created / 未创建压缩包",
+        "No upload attempted / 未尝试上传",
+        "Replay Viewer / 回放页面",
+        "Dashboard Report / 仪表盘报告",
+        "Preview Markdown / 预览 Markdown",
+        f"artifact_index_summary_present={str(start_here_page.artifact_index_summary_present).lower()}",
+        f"bundle_manifest_summary_present={str(start_here_page.bundle_manifest_summary_present).lower()}",
+        f"files_copied={str(start_here_page.files_copied).lower()}",
+        f"archive_created={str(start_here_page.archive_created).lower()}",
+        f"upload_attempted={str(start_here_page.upload_attempted).lower()}",
+        f"public_safe={str(start_here_page.public_safe).lower()}",
+        f"dev_only={str(start_here_page.dev_only).lower()}",
+        f"not_authoritative={str(start_here_page.not_authoritative).lower()}",
+        f"raw_provider_body_persisted={str(start_here_page.raw_provider_body_persisted).lower()}",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ]
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_start_here_html(
+    start_here_page: ObserverStartHerePage,
+) -> str:
+    sections = "".join(
+        f"<li>{escape(section)}</li>" for section in start_here_page.start_here_sections
+    )
+    html = (
+        '<section class="observer-start-here" data-preview-only="true">'
+        "<h2>Observer Start Here / 观战入口页</h2>"
+        "<h3>Start Here / 从这里开始</h3>"
+        "<p>Open First / 优先打开</p>"
+        "<p>Recommended First Step / 推荐第一步: "
+        f"{escape(start_here_page.recommended_label or 'not_available')}</p>"
+        f"<code>{escape(start_here_page.recommended_path or 'not_available')}</code>"
+        "<h3>What This Bundle Contains / 这个运行包包含什么</h3>"
+        f"<p>Required Artifacts / 必需产物: {start_here_page.required_artifact_count}</p>"
+        f"<p>Optional Artifacts / 可选产物: {start_here_page.optional_artifact_count}</p>"
+        f"<p>Included Artifacts / 包含产物: {start_here_page.included_artifact_count}</p>"
+        f"<ul>{sections}</ul>"
+        "<p>Safe Local Artifacts / 安全本地产物; Preview Only / 仅预览; "
+        "No command executed / 未执行命令</p>"
+        "<p>No files copied / 未复制文件; No archive created / 未创建压缩包; "
+        "No upload attempted / 未尝试上传</p>"
+        "<p>Replay Viewer / 回放页面; Dashboard Report / 仪表盘报告; "
+        "Preview Markdown / 预览 Markdown</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_start_here_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    start_here_page = build_observer_start_here_page(playback_summary)
+    markdown = render_observer_start_here_markdown(start_here_page)
+    html = render_observer_start_here_html(start_here_page)
+    combined = f"{markdown}\n{html}"
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_escape_check_passed = _observer_start_here_html_escape_check()
+    return {
+        "success": (
+            start_here_page.observer_start_here_present
+            and bool(start_here_page.recommended_artifact_id)
+            and start_here_page.artifact_index_summary_present
+            and start_here_page.bundle_manifest_summary_present
+            and html_escape_check_passed
+            and not forbidden_hits
+        ),
+        "observer_start_here_present": start_here_page.observer_start_here_present,
+        "recommended_first_step_present": bool(
+            start_here_page.recommended_artifact_id
+        ),
+        "recommended_artifact_id": start_here_page.recommended_artifact_id,
+        "artifact_index_summary_present": (
+            start_here_page.artifact_index_summary_present
+        ),
+        "bundle_manifest_summary_present": (
+            start_here_page.bundle_manifest_summary_present
+        ),
+        "required_artifacts_present": start_here_page.required_artifact_count > 0,
+        "optional_artifacts_present": start_here_page.optional_artifact_count > 0,
+        "safe_local_artifacts_banner_present": (
+            "Safe Local Artifacts / 安全本地产物" in markdown
+        ),
+        "preview_only": start_here_page.preview_only,
+        "command_executed": start_here_page.command_executed,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "files_copied": start_here_page.files_copied,
+        "archive_created": start_here_page.archive_created,
+        "upload_attempted": start_here_page.upload_attempted,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": start_here_page.public_safe,
+        "dev_only": start_here_page.dev_only,
+        "not_authoritative": start_here_page.not_authoritative,
+        "raw_provider_body_persisted": start_here_page.raw_provider_body_persisted,
+        "production_db_touched": start_here_page.production_db_touched,
+        "canonical_state_mutated": start_here_page.canonical_state_mutated,
+        "review_enqueued": start_here_page.review_enqueued,
+        "table_loop_used": start_here_page.table_loop_used,
+        "behavior_memory_updated": start_here_page.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
 def filter_observer_replay_items(
     playback_summary: ObserverPlaybackSummary,
     *,
@@ -3724,6 +3975,35 @@ def _observer_bundle_manifest_html_escape_check() -> bool:
         ),
     )
     html = render_observer_bundle_manifest_html(manifest)
+    return "<script" not in html.casefold() and "&lt;script&gt;" in html
+
+
+def _empty_observer_start_here_page() -> ObserverStartHerePage:
+    return ObserverStartHerePage(
+        observer_start_here_present=False,
+        recommended_artifact_id="",
+        recommended_label="",
+        recommended_path="",
+        start_here_sections=(),
+        artifact_index_summary_present=False,
+        bundle_manifest_summary_present=False,
+    )
+
+
+def _observer_start_here_html_escape_check() -> bool:
+    page = ObserverStartHerePage(
+        observer_start_here_present=True,
+        recommended_artifact_id="replay_viewer_html",
+        recommended_label="<script>alert(1)</script>",
+        recommended_path="build-artifacts/local-model-baseline/demo/<script>.html",
+        start_here_sections=("Open First / 优先打开",),
+        required_artifact_count=1,
+        optional_artifact_count=1,
+        included_artifact_count=2,
+        artifact_index_summary_present=True,
+        bundle_manifest_summary_present=True,
+    )
+    html = render_observer_start_here_html(page)
     return "<script" not in html.casefold() and "&lt;script&gt;" in html
 
 

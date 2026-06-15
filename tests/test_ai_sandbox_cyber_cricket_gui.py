@@ -31,6 +31,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
+    OBSERVER_START_HERE_SMOKE_JSON_NAME,
+    OBSERVER_START_HERE_SMOKE_MD_NAME,
+    OBSERVER_START_HERE_PREVIEW_NAME,
     STATUS_JSON_NAME,
     CyberCricketGuiConfig,
     CyberCricketGuiState,
@@ -1022,6 +1025,40 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME).exists()
     assert (tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME).exists()
+    start_here = payload["observer_start_here_summary"]
+    assert start_here["observer_start_here_present"] is True
+    assert start_here["recommended_artifact_id"]
+    assert start_here["artifact_index_summary_present"] is True
+    assert start_here["bundle_manifest_summary_present"] is True
+    assert start_here["preview_only"] is True
+    assert start_here["command_executed"] is False
+    assert start_here["files_copied"] is False
+    assert start_here["archive_created"] is False
+    assert start_here["upload_attempted"] is False
+    start_here_smoke = payload["observer_start_here_smoke_summary"]
+    assert start_here_smoke["success"] is True
+    assert start_here_smoke["observer_start_here_present"] is True
+    assert start_here_smoke["recommended_first_step_present"] is True
+    assert start_here_smoke["recommended_artifact_id"]
+    assert start_here_smoke["artifact_index_summary_present"] is True
+    assert start_here_smoke["bundle_manifest_summary_present"] is True
+    assert start_here_smoke["required_artifacts_present"] in {True, False}
+    assert start_here_smoke["optional_artifacts_present"] in {True, False}
+    assert start_here_smoke["safe_local_artifacts_banner_present"] is True
+    assert start_here_smoke["preview_only"] is True
+    assert start_here_smoke["command_executed"] is False
+    assert start_here_smoke["markdown_render_present"] is True
+    assert start_here_smoke["html_render_present"] is True
+    assert start_here_smoke["html_escape_check_passed"] is True
+    assert start_here_smoke["files_copied"] is False
+    assert start_here_smoke["archive_created"] is False
+    assert start_here_smoke["upload_attempted"] is False
+    assert start_here_smoke["unsafe_path_hits"] == []
+    assert start_here_smoke["production_db_path_included"] is False
+    assert start_here_smoke["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_START_HERE_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_START_HERE_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_START_HERE_PREVIEW_NAME).exists()
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -1143,6 +1180,14 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "Safe Local Bundle / 安全本地运行包" in smoke_md
     assert "No files copied / 未复制文件" in smoke_md
     assert "No archive created / 未创建压缩包" in smoke_md
+    assert "Observer start-here smoke" in smoke_md
+    assert "观战入口页 smoke" in smoke_md
+    assert "Observer Start Here / 观战入口页" in smoke_md
+    assert "Start Here / 从这里开始" in smoke_md
+    assert "Recommended First Step / 推荐第一步" in smoke_md
+    assert "What This Bundle Contains / 这个运行包包含什么" in smoke_md
+    assert "Safe Local Artifacts / 安全本地产物" in smoke_md
+    assert "No upload attempted / 未尝试上传" in smoke_md
     dashboard_md = (tmp_path / OBSERVER_DASHBOARD_SMOKE_MD_NAME).read_text(
         encoding="utf-8"
     )
@@ -1259,6 +1304,35 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "<section" in bundle_manifest_html
     assert "Observer Run Bundle / 观战运行包" in bundle_manifest_html
     assert "<script" not in bundle_manifest_html.casefold()
+    start_here_md = (tmp_path / OBSERVER_START_HERE_SMOKE_MD_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "Observer start-here smoke" in start_here_md
+    assert "观战入口页 smoke" in start_here_md
+    assert "Observer Start Here / 观战入口页" in start_here_md
+    assert "Start Here / 从这里开始" in start_here_md
+    assert "Open First / 优先打开" in start_here_md
+    assert "Recommended First Step / 推荐第一步" in start_here_md
+    assert "Replay Viewer / 回放页面" in start_here_md
+    assert "What This Bundle Contains / 这个运行包包含什么" in start_here_md
+    assert "Required Artifacts / 必需产物" in start_here_md
+    assert "Optional Artifacts / 可选产物" in start_here_md
+    assert "Safe Local Artifacts / 安全本地产物" in start_here_md
+    assert "Preview Only / 仅预览" in start_here_md
+    assert "No command executed / 未执行命令" in start_here_md
+    assert "No files copied / 未复制文件" in start_here_md
+    assert "No archive created / 未创建压缩包" in start_here_md
+    assert "No upload attempted / 未尝试上传" in start_here_md
+    assert "html_escape_check_passed=true" in start_here_md
+    assert "public_safe=true" in start_here_md
+    assert "dev_only=true" in start_here_md
+    assert "not_authoritative=true" in start_here_md
+    start_here_html = (tmp_path / OBSERVER_START_HERE_PREVIEW_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "<section" in start_here_html
+    assert "Observer Start Here / 观战入口页" in start_here_html
+    assert "<script" not in start_here_html.casefold()
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

@@ -25,6 +25,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_landing_index,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
+    build_observer_start_here_page,
+    build_observer_start_here_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_outline_group_counts,
@@ -46,6 +48,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_index_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
+    render_observer_start_here_html,
+    render_observer_start_here_markdown,
     select_observer_bundle_recommended_target,
     select_recommended_observer_artifact,
     render_observer_workspace_preview_text,
@@ -2326,6 +2330,107 @@ def test_observer_run_bundle_manifest_smoke_summary_contains_status_fields(
     assert smoke["missing_artifacts_present"] is True
     assert smoke["missing_artifact_ids"] == []
     assert smoke["artifact_kind_counts"]
+    assert smoke["markdown_render_present"] is True
+    assert smoke["html_render_present"] is True
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["public_safe"] is True
+    assert smoke["dev_only"] is True
+    assert smoke["not_authoritative"] is True
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["production_db_touched"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_observer_start_here_page_exists(tmp_path: Path) -> None:
+    page = build_observer_start_here_page(_playback_with_human_labels(tmp_path))
+
+    assert page.observer_start_here_present is True
+    assert page.recommended_artifact_id == "replay_viewer_html"
+    assert page.recommended_label == "Replay Viewer / 回放页面"
+    assert page.recommended_path
+    assert "Open First / 优先打开" in page.start_here_sections
+    assert "What This Bundle Contains / 这个运行包包含什么" in page.start_here_sections
+    assert page.artifact_index_summary_present is True
+    assert page.bundle_manifest_summary_present is True
+    assert page.required_artifact_count == 3
+    assert page.optional_artifact_count >= 1
+    assert page.included_artifact_count > 0
+
+
+def test_observer_start_here_page_is_preview_only_and_safe(
+    tmp_path: Path,
+) -> None:
+    page = build_observer_start_here_page(_playback_with_human_labels(tmp_path))
+    rendered = json.dumps(page.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert page.preview_only is True
+    assert page.command_executed is False
+    assert page.files_copied is False
+    assert page.archive_created is False
+    assert page.upload_attempted is False
+    assert page.settings_persisted is False
+    assert page.public_safe is True
+    assert page.dev_only is True
+    assert page.not_authoritative is True
+    assert "data/coc_runner.db" not in rendered
+    assert '"raw_provider_body":' not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+    assert "canonical_progression" not in rendered
+
+
+def test_observer_start_here_markdown_and_html_render(tmp_path: Path) -> None:
+    page = build_observer_start_here_page(_playback_with_human_labels(tmp_path))
+    markdown = render_observer_start_here_markdown(page)
+    html = render_observer_start_here_html(page)
+
+    for text in (markdown, html):
+        assert "Observer Start Here / 观战入口页" in text
+        assert "Start Here / 从这里开始" in text
+        assert "Open First / 优先打开" in text
+        assert "Recommended First Step / 推荐第一步" in text
+        assert "Replay Viewer / 回放页面" in text
+        assert "What This Bundle Contains / 这个运行包包含什么" in text
+        assert "Required Artifacts / 必需产物" in text
+        assert "Optional Artifacts / 可选产物" in text
+        assert "Safe Local Artifacts / 安全本地产物" in text
+        assert "Preview Only / 仅预览" in text
+        assert "No command executed / 未执行命令" in text
+        assert "No files copied / 未复制文件" in text
+        assert "No archive created / 未创建压缩包" in text
+        assert "No upload attempted / 未尝试上传" in text
+        assert "data/coc_runner.db" not in text
+    assert "<script" not in html.casefold()
+
+
+def test_observer_start_here_smoke_summary_contains_status_fields(
+    tmp_path: Path,
+) -> None:
+    smoke = build_observer_start_here_smoke_summary(
+        _playback_with_human_labels(tmp_path)
+    )
+
+    assert smoke["success"] is True
+    assert smoke["observer_start_here_present"] is True
+    assert smoke["recommended_first_step_present"] is True
+    assert smoke["recommended_artifact_id"] == "replay_viewer_html"
+    assert smoke["artifact_index_summary_present"] is True
+    assert smoke["bundle_manifest_summary_present"] is True
+    assert smoke["required_artifacts_present"] is True
+    assert smoke["optional_artifacts_present"] is True
+    assert smoke["safe_local_artifacts_banner_present"] is True
+    assert smoke["preview_only"] is True
+    assert smoke["command_executed"] is False
     assert smoke["markdown_render_present"] is True
     assert smoke["html_render_present"] is True
     assert smoke["html_escape_check_passed"] is True
