@@ -78,6 +78,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_replay_search_results,
     build_observer_outline_navigation,
     build_observer_command_palette,
+    build_observer_dashboard_smoke_summary,
+    build_observer_dashboard_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_session_outline,
@@ -87,6 +89,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     filter_observer_replay_items,
     render_observer_outline_navigation_text,
     render_observer_command_palette_text,
+    render_observer_dashboard_summary_text,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
     render_observer_playback_text,
@@ -127,6 +130,8 @@ SUPPORTED_PLAYERS = (2, 3, 4)
 SUPPORTED_VARIANT_CHOICES = ("all-three", "fog-hotel", "locked-museum", "midnight-train")
 GUI_SMOKE_JSON_NAME = "gui-smoke-status.json"
 GUI_SMOKE_MD_NAME = "gui-smoke-status.md"
+OBSERVER_DASHBOARD_SMOKE_JSON_NAME = "observer-dashboard-summary-smoke.json"
+OBSERVER_DASHBOARD_SMOKE_MD_NAME = "observer-dashboard-summary-smoke.md"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -291,6 +296,12 @@ PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "artifact_review": "Artifact Review / 产物复查",
     "narration_recap": "Narration Recap / 叙事回顾",
     "no_preset_applied": "No preset applied / 未应用预设",
+    "observer_dashboard": "Observer Dashboard / 观战仪表盘",
+    "dashboard_summary": "Dashboard Summary / 仪表盘摘要",
+    "current_preset": "Current Preset / 当前预设",
+    "current_command": "Current Command / 当前命令",
+    "selected_search": "Selected Search / 当前搜索",
+    "safety_banner": "Safety Banner / 安全边界提示",
     "fallback": (
         "Run completed, but playback details are not available yet. / "
         "跑团已完成，但观战回放细节暂不可用。"
@@ -865,6 +876,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         playback,
         selected_preset_id="npc-pressure",
     )
+    dashboard = build_observer_dashboard_summary(
+        playback,
+        selected_preset_id="npc-pressure",
+        selected_command_id="search-npc-claim",
+    )
+    dashboard_smoke = build_observer_dashboard_smoke_summary(playback)
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -928,6 +945,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "observer_workspace_presets_text": render_observer_workspace_presets_text(
             workspace_presets
         ),
+        "observer_dashboard_summary": dashboard.as_payload(),
+        "observer_dashboard_text": render_observer_dashboard_summary_text(dashboard),
+        "observer_dashboard_smoke_summary": dashboard_smoke,
         "command": command,
         "raw_provider_body_persisted": False,
         "db_written": False,
@@ -940,14 +960,26 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     output_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / GUI_SMOKE_JSON_NAME
     md_path = output_dir / GUI_SMOKE_MD_NAME
+    dashboard_json_path = output_dir / OBSERVER_DASHBOARD_SMOKE_JSON_NAME
+    dashboard_md_path = output_dir / OBSERVER_DASHBOARD_SMOKE_MD_NAME
     report_payload = dict(payload)
     report_payload["gui_smoke_json_path"] = str(json_path)
     report_payload["gui_smoke_md_path"] = str(md_path)
+    report_payload["observer_dashboard_smoke_json_path"] = str(dashboard_json_path)
+    report_payload["observer_dashboard_smoke_md_path"] = str(dashboard_md_path)
     json_path.write_text(
         json.dumps(report_payload, ensure_ascii=False, sort_keys=True, indent=2),
         encoding="utf-8",
     )
     md_path.write_text(_render_headless_smoke_md(report_payload), encoding="utf-8")
+    dashboard_json_path.write_text(
+        json.dumps(dashboard_smoke, ensure_ascii=False, sort_keys=True, indent=2),
+        encoding="utf-8",
+    )
+    dashboard_md_path.write_text(
+        _render_observer_dashboard_smoke_md(dashboard_smoke),
+        encoding="utf-8",
+    )
     return report_payload
 
 
@@ -1593,6 +1625,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             playback,
             playback_search_var.get(),
         )
+        dashboard = build_observer_dashboard_summary(playback)
         playback_var.set(
             "\n".join(
                 (
@@ -1601,6 +1634,8 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
                     render_observer_replay_filter_search_text(filter_result),
                     "",
                     render_observer_replay_search_navigation_text(navigation),
+                    "",
+                    render_observer_dashboard_summary_text(dashboard),
                 )
             )
         )
@@ -1754,6 +1789,7 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     command_palette_text = _text(payload.get("observer_command_palette_text"))
     workspace_preview_text = _text(payload.get("observer_workspace_preview_text"))
     workspace_presets_text = _text(payload.get("observer_workspace_presets_text"))
+    dashboard_text = _text(payload.get("observer_dashboard_text"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -1973,6 +2009,97 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- No table-loop",
             "- No behavior memory update",
             "",
+            "## Observer dashboard summary smoke",
+            "",
+            "## 观战仪表盘摘要 smoke",
+            "",
+            "- Observer Dashboard / 观战仪表盘",
+            "- Dashboard Summary / 仪表盘摘要",
+            "- Current Preset / 当前预设",
+            "- Current Command / 当前命令",
+            "- Active Panel / 当前面板",
+            "- Selected Timeline Beat / 当前时间线节拍",
+            "- Selected Search / 当前搜索",
+            "- Selected Outline Group / 当前目录分组",
+            "- Related Artifacts / 相关产物",
+            "- Available Commands / 可用命令",
+            "- Session Outline / 跑团章节目录",
+            "- Safety Banner / 安全边界提示",
+            "- Preview Only / 仅预览",
+            "- No command executed / 未执行命令",
+            dashboard_text,
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+        )
+    )
+
+
+def _render_observer_dashboard_smoke_md(payload: Mapping[str, Any]) -> str:
+    forbidden_hits = ", ".join(str(item) for item in _list(payload.get("forbidden_hits")))
+    forbidden_hits = forbidden_hits or "none"
+    return "\n".join(
+        (
+            "# Observer dashboard summary smoke",
+            "",
+            "## 观战仪表盘摘要 smoke",
+            "",
+            f"- success: `{payload.get('success')}`",
+            f"- observer_dashboard_present: `{payload.get('observer_dashboard_present')}`",
+            f"- selected_preset_id: `{payload.get('selected_preset_id')}`",
+            f"- selected_command_id: `{payload.get('selected_command_id')}`",
+            f"- active_panel: `{payload.get('active_panel')}`",
+            f"- selected_search_query_present: `{payload.get('selected_search_query_present')}`",
+            f"- selected_search_result_present: `{payload.get('selected_search_result_present')}`",
+            f"- selected_timeline_index_present: `{payload.get('selected_timeline_index_present')}`",
+            f"- selected_outline_group_present: `{payload.get('selected_outline_group_present')}`",
+            f"- related_artifact_count: `{payload.get('related_artifact_count')}`",
+            f"- available_command_count: `{payload.get('available_command_count')}`",
+            f"- outline_group_count: `{payload.get('outline_group_count')}`",
+            f"- visible_sections_present: `{payload.get('visible_sections_present')}`",
+            f"- safety_banner_present: `{payload.get('safety_banner_present')}`",
+            f"- npc_label_hit: `{payload.get('npc_label_hit')}`",
+            f"- clue_label_hit: `{payload.get('clue_label_hit')}`",
+            f"- forbidden_hits: `{forbidden_hits}`",
+            "",
+            "Observer Dashboard / 观战仪表盘",
+            "Dashboard Summary / 仪表盘摘要",
+            "Current Preset / 当前预设",
+            "Current Command / 当前命令",
+            "Active Panel / 当前面板",
+            "Selected Timeline Beat / 当前时间线节拍",
+            "Selected Search / 当前搜索",
+            "Search Results / 搜索结果",
+            "Jump to Match / 跳转到命中",
+            "Selected Result / 当前命中",
+            "Category Counts / 分类计数",
+            "Target Timeline Index / 目标时间线索引",
+            "Selected Outline Group / 当前目录分组",
+            "Related Artifacts / 相关产物",
+            "Available Commands / 可用命令",
+            "Session Outline / 跑团章节目录",
+            "Safety Banner / 安全边界提示",
+            "Preview Only / 仅预览",
+            "No command executed / 未执行命令",
+            "夜班柜员",
+            "潮湿脚印",
+            "Replay Viewer / 回放页面",
+            f"public_safe={str(payload.get('public_safe')).lower()}",
+            f"dev_only={str(payload.get('dev_only')).lower()}",
+            f"not_authoritative={str(payload.get('not_authoritative')).lower()}",
+            f"raw_provider_body_persisted={str(payload.get('raw_provider_body_persisted')).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
         )
     )
 

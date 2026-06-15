@@ -18,6 +18,8 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     DEFAULT_PROVIDER_PRESET,
     GUI_SMOKE_JSON_NAME,
     GUI_SMOKE_MD_NAME,
+    OBSERVER_DASHBOARD_SMOKE_JSON_NAME,
+    OBSERVER_DASHBOARD_SMOKE_MD_NAME,
     STATUS_JSON_NAME,
     CyberCricketGuiConfig,
     CyberCricketGuiState,
@@ -196,6 +198,12 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     assert labels["artifact_review"] == "Artifact Review / 产物复查"
     assert labels["narration_recap"] == "Narration Recap / 叙事回顾"
     assert labels["no_preset_applied"] == "No preset applied / 未应用预设"
+    assert labels["observer_dashboard"] == "Observer Dashboard / 观战仪表盘"
+    assert labels["dashboard_summary"] == "Dashboard Summary / 仪表盘摘要"
+    assert labels["current_preset"] == "Current Preset / 当前预设"
+    assert labels["current_command"] == "Current Command / 当前命令"
+    assert labels["selected_search"] == "Selected Search / 当前搜索"
+    assert labels["safety_banner"] == "Safety Banner / 安全边界提示"
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -823,6 +831,42 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert presets["review_enqueued"] is False
     assert presets["table_loop_used"] is False
     assert presets["behavior_memory_updated"] is False
+    dashboard = payload["observer_dashboard_summary"]
+    assert dashboard["observer_dashboard_present"] is True
+    assert dashboard["selected_preset_id"] == "npc-pressure"
+    assert dashboard["selected_command_id"] == "search-npc-claim"
+    assert dashboard["active_panel"] == "search"
+    assert dashboard["selected_search_query"]
+    assert dashboard["selected_search_result_id"]
+    assert dashboard["selected_timeline_index"] is not None
+    assert dashboard["selected_outline_group_id"] == "npc-claim"
+    assert dashboard["related_artifact_count"] > 0
+    assert dashboard["available_command_count"] >= 8
+    assert dashboard["outline_group_count"] >= 1
+    assert dashboard["visible_sections"]
+    assert dashboard["preview_only"] is True
+    assert dashboard["command_executed"] is False
+    assert dashboard["settings_persisted"] is False
+    assert dashboard["safe_dashboard_targets"] is True
+    assert dashboard["canonical_state_mutated"] is False
+    assert dashboard["review_enqueued"] is False
+    assert dashboard["table_loop_used"] is False
+    assert dashboard["behavior_memory_updated"] is False
+    dashboard_smoke = payload["observer_dashboard_smoke_summary"]
+    assert dashboard_smoke["success"] is True
+    assert dashboard_smoke["selected_search_query_present"] is True
+    assert dashboard_smoke["selected_search_result_present"] is True
+    assert dashboard_smoke["selected_timeline_index_present"] is True
+    assert dashboard_smoke["selected_outline_group_present"] is True
+    assert dashboard_smoke["visible_sections_present"] is True
+    assert dashboard_smoke["safety_banner_present"] is True
+    assert "npc_label_hit" in dashboard_smoke
+    assert "clue_label_hit" in dashboard_smoke
+    assert dashboard_smoke["unsafe_path_hits"] == []
+    assert dashboard_smoke["production_db_path_included"] is False
+    assert dashboard_smoke["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_DASHBOARD_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_DASHBOARD_SMOKE_MD_NAME).exists()
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -907,6 +951,29 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "Artifact Review / 产物复查" in smoke_md
     assert "Narration Recap / 叙事回顾" in smoke_md
     assert "No preset applied / 未应用预设" in smoke_md
+    assert "Observer dashboard summary smoke" in smoke_md
+    assert "观战仪表盘摘要 smoke" in smoke_md
+    assert "Observer Dashboard / 观战仪表盘" in smoke_md
+    assert "Dashboard Summary / 仪表盘摘要" in smoke_md
+    assert "Current Preset / 当前预设" in smoke_md
+    assert "Current Command / 当前命令" in smoke_md
+    assert "Active Panel / 当前面板" in smoke_md
+    assert "Selected Timeline Beat / 当前时间线节拍" in smoke_md
+    assert "Selected Search / 当前搜索" in smoke_md
+    assert "Selected Outline Group / 当前目录分组" in smoke_md
+    assert "Safety Banner / 安全边界提示" in smoke_md
+    assert "No command executed / 未执行命令" in smoke_md
+    dashboard_md = (tmp_path / OBSERVER_DASHBOARD_SMOKE_MD_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "Observer dashboard summary smoke" in dashboard_md
+    assert "观战仪表盘摘要 smoke" in dashboard_md
+    assert "Search Results / 搜索结果" in dashboard_md
+    assert "Jump to Match / 跳转到命中" in dashboard_md
+    assert "Replay Viewer / 回放页面" in dashboard_md
+    assert "public_safe=true" in dashboard_md
+    assert "dev_only=true" in dashboard_md
+    assert "not_authoritative=true" in dashboard_md
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

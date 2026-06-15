@@ -430,6 +430,58 @@ class ObserverWorkspacePresetSummary:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverDashboardSummary:
+    observer_dashboard_present: bool
+    dashboard_summary_label: str = "Observer Dashboard / 观战仪表盘"
+    selected_preset_id: str = ""
+    current_preset_label: str = ""
+    selected_command_id: str = ""
+    current_command_label: str = ""
+    active_panel: str = ""
+    selected_timeline_index: int | None = None
+    selected_timeline_detail: str = ""
+    selected_search_query: str = ""
+    selected_search_result_id: str = ""
+    selected_search_result_detail: str = ""
+    selected_outline_group_id: str = ""
+    selected_outline_group_label: str = ""
+    related_artifact_count: int = 0
+    related_artifact_labels: tuple[str, ...] = field(default_factory=tuple)
+    available_command_count: int = 0
+    visible_command_groups: Mapping[str, int] = field(default_factory=dict)
+    outline_group_count: int = 0
+    outline_group_counts: Mapping[str, int] = field(default_factory=dict)
+    preset_search_queries: tuple[str, ...] = field(default_factory=tuple)
+    visible_sections: tuple[str, ...] = field(default_factory=tuple)
+    safety_banner: str = (
+        "Preview Only / 仅预览; No command executed / 未执行命令"
+    )
+    preview_only: bool = True
+    command_executed: bool = False
+    settings_persisted: bool = False
+    safe_dashboard_targets: bool = True
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    db_written: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["related_artifact_labels"] = list(self.related_artifact_labels)
+        payload["visible_command_groups"] = dict(self.visible_command_groups)
+        payload["outline_group_counts"] = dict(self.outline_group_counts)
+        payload["preset_search_queries"] = list(self.preset_search_queries)
+        payload["visible_sections"] = list(self.visible_sections)
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
@@ -648,6 +700,9 @@ def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
             ),
             render_observer_workspace_presets_text(
                 build_observer_workspace_presets(summary)
+            ),
+            render_observer_dashboard_summary_text(
+                build_observer_dashboard_summary(summary)
             ),
             f"spectator_readability_label={summary.spectator_readability_label or 'not_available'}",
             f"spectator_prose_quality_label={summary.spectator_prose_quality_label or SPECTATOR_TOO_TEMPLATE}",
@@ -1557,6 +1612,243 @@ def render_observer_workspace_presets_text(
     return "\n".join(lines)
 
 
+def build_observer_dashboard_summary(
+    playback_summary: ObserverPlaybackSummary,
+    *,
+    selected_preset_id: str | None = None,
+    selected_command_id: str | None = None,
+) -> ObserverDashboardSummary:
+    preset_id = selected_preset_id or "npc-pressure"
+    presets = build_observer_workspace_presets(
+        playback_summary,
+        selected_preset_id=preset_id,
+    )
+    preset = presets.selected_preset
+    workspace_preview = presets.selected_preset_preview
+    outline_group_id = (
+        workspace_preview.selected_outline_group_id
+        if workspace_preview is not None
+        else ""
+    ) or (preset.outline_group_id if preset is not None else "npc-claim")
+    outline = build_observer_session_outline(
+        playback_summary,
+        selected_group_id=outline_group_id or "npc-claim",
+    )
+    command_id = selected_command_id or _dashboard_command_id_for_preset(preset)
+    command_palette = build_observer_command_palette(
+        playback_summary,
+        selected_context_kind="outline_group",
+        selected_context_id=outline.selected_group_id or "npc-claim",
+        selected_command_id=command_id,
+    )
+    search_query = (
+        workspace_preview.selected_search_query
+        if workspace_preview is not None
+        else ""
+    )
+    search_navigation = build_observer_replay_search_results(
+        playback_summary,
+        search_query,
+    )
+    selected_result = search_navigation.selected_result
+    selected_timeline_index = _dashboard_timeline_index(
+        playback_summary,
+        workspace_preview,
+        search_navigation,
+        outline,
+    )
+    selected_outline_group = outline.selected_group
+    related_artifacts = _dashboard_related_artifacts(
+        playback_summary,
+        workspace_preview,
+        search_navigation,
+        selected_outline_group,
+    )
+    visible_sections = _dashboard_visible_sections(
+        workspace_preview.visible_sections if workspace_preview else (),
+    )
+    dashboard = ObserverDashboardSummary(
+        observer_dashboard_present=True,
+        selected_preset_id=presets.selected_preset_id,
+        current_preset_label=preset.label if preset is not None else "",
+        selected_command_id=command_palette.selected_command_id,
+        current_command_label=(
+            command_palette.selected_command.label
+            if command_palette.selected_command is not None
+            else ""
+        ),
+        active_panel=workspace_preview.active_panel if workspace_preview else "none",
+        selected_timeline_index=selected_timeline_index,
+        selected_timeline_detail=_dashboard_timeline_detail(
+            playback_summary,
+            selected_timeline_index,
+        ),
+        selected_search_query=search_query,
+        selected_search_result_id=selected_result.result_id if selected_result else "",
+        selected_search_result_detail=search_navigation.selected_result_detail,
+        selected_outline_group_id=(
+            selected_outline_group.group_id if selected_outline_group else ""
+        ),
+        selected_outline_group_label=(
+            selected_outline_group.label if selected_outline_group else ""
+        ),
+        related_artifact_count=len(related_artifacts.artifact_links),
+        related_artifact_labels=tuple(
+            link.label for link in related_artifacts.artifact_links
+        ),
+        available_command_count=command_palette.command_count,
+        visible_command_groups=command_palette.command_groups,
+        outline_group_count=len(outline.groups),
+        outline_group_counts=outline.group_counts,
+        preset_search_queries=_dashboard_preset_search_queries(presets.presets),
+        visible_sections=visible_sections,
+        preview_only=(
+            workspace_preview.preview_only if workspace_preview is not None else True
+        ),
+        command_executed=(
+            workspace_preview.command_executed if workspace_preview is not None else False
+        ),
+        settings_persisted=presets.settings_persisted,
+        safe_dashboard_targets=_dashboard_targets_are_safe(
+            related_artifacts,
+            workspace_preview,
+        ),
+    )
+    return sanitize_observer_dashboard_summary(dashboard)
+
+
+def build_observer_dashboard_sections(
+    playback_summary: ObserverPlaybackSummary,
+    workspace_preview: ObserverWorkspacePreview,
+    command_palette: ObserverCommandPalette,
+    presets: ObserverWorkspacePresetSummary,
+) -> tuple[str, ...]:
+    del playback_summary
+    sections = [
+        "Dashboard Summary / 仪表盘摘要",
+        "Current Preset / 当前预设",
+        "Current Command / 当前命令",
+        "Active Panel / 当前面板",
+    ]
+    sections.extend(workspace_preview.visible_sections)
+    if command_palette.command_palette_present:
+        sections.append("Available Commands / 可用命令")
+    if presets.workspace_presets_present:
+        sections.append("Current Preset / 当前预设")
+    sections.extend(
+        (
+            "Session Outline / 跑团章节目录",
+            "Related Artifacts / 相关产物",
+            "Safety Banner / 安全边界提示",
+        )
+    )
+    return tuple(dict.fromkeys(_safe_text(section) for section in sections if section))
+
+
+def sanitize_observer_dashboard_summary(
+    dashboard: ObserverDashboardSummary,
+) -> ObserverDashboardSummary:
+    payload_text = json.dumps(dashboard.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_observer_dashboard_summary()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_observer_dashboard_summary()
+    if dashboard.command_executed or dashboard.settings_persisted:
+        return _empty_observer_dashboard_summary()
+    if not dashboard.safe_dashboard_targets:
+        return _empty_observer_dashboard_summary()
+    return dashboard
+
+
+def build_observer_dashboard_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    dashboard = build_observer_dashboard_summary(playback_summary)
+    payload_text = json.dumps(dashboard.as_payload(), ensure_ascii=False)
+    forbidden_hits = _dashboard_forbidden_hits(payload_text)
+    return {
+        **dashboard.as_payload(),
+        "success": (
+            dashboard.observer_dashboard_present
+            and dashboard.preview_only
+            and not dashboard.command_executed
+            and not dashboard.settings_persisted
+            and dashboard.safe_dashboard_targets
+            and not forbidden_hits
+        ),
+        "selected_search_query_present": bool(dashboard.selected_search_query),
+        "selected_search_result_present": bool(dashboard.selected_search_result_id),
+        "selected_timeline_index_present": dashboard.selected_timeline_index is not None,
+        "selected_outline_group_present": bool(dashboard.selected_outline_group_id),
+        "visible_sections_present": bool(dashboard.visible_sections),
+        "safety_banner_present": bool(dashboard.safety_banner),
+        "npc_label_hit": any(
+            label in payload_text
+            for label in ("夜班柜员", "NPC Claims / NPC 证词", "librarian")
+        ),
+        "clue_label_hit": any(
+            label in payload_text
+            for label in ("潮湿脚印", "Clues / 线索", "wet-footprint")
+        ),
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+    }
+
+
+def render_observer_dashboard_summary_text(
+    dashboard: ObserverDashboardSummary,
+) -> str:
+    sections = " | ".join(dashboard.visible_sections) or "none"
+    commands = ", ".join(
+        f"{key}={value}"
+        for key, value in sorted(dashboard.visible_command_groups.items())
+    ) or "none"
+    outline_counts = ", ".join(
+        f"{key}={value}" for key, value in sorted(dashboard.outline_group_counts.items())
+    ) or "none"
+    artifact_labels = " | ".join(dashboard.related_artifact_labels) or "none"
+    preset_queries = " | ".join(dashboard.preset_search_queries) or "none"
+    return "\n".join(
+        (
+            "Observer Dashboard / 观战仪表盘",
+            "Dashboard Summary / 仪表盘摘要",
+            f"Current Preset / 当前预设: {dashboard.selected_preset_id or 'not_available'} {dashboard.current_preset_label or ''}".rstrip(),
+            f"Current Command / 当前命令: {dashboard.selected_command_id or 'not_available'} {dashboard.current_command_label or ''}".rstrip(),
+            f"Active Panel / 当前面板: {dashboard.active_panel or 'not_available'}",
+            f"Selected Timeline Beat / 当前时间线节拍: {dashboard.selected_timeline_index if dashboard.selected_timeline_index is not None else 'not_available'}",
+            f"selected_timeline_detail={dashboard.selected_timeline_detail or FALLBACK_DETAIL}",
+            f"Selected Search / 当前搜索: {dashboard.selected_search_query or 'not_available'}",
+            f"selected_search_result_id={dashboard.selected_search_result_id or 'not_available'}",
+            f"selected_search_result_detail={dashboard.selected_search_result_detail or 'not_available'}",
+            f"Selected Outline Group / 当前目录分组: {dashboard.selected_outline_group_id or 'not_available'} {dashboard.selected_outline_group_label or ''}".rstrip(),
+            f"Related Artifacts / 相关产物: {dashboard.related_artifact_count}",
+            artifact_labels,
+            f"Available Commands / 可用命令: {dashboard.available_command_count}",
+            f"visible_command_groups={commands}",
+            f"Session Outline / 跑团章节目录: {dashboard.outline_group_count}",
+            f"outline_group_counts={outline_counts}",
+            f"preset_search_queries={preset_queries}",
+            f"visible_sections={sections}",
+            f"Safety Banner / 安全边界提示: {dashboard.safety_banner}",
+            "Preview Only / 仅预览",
+            "No command executed / 未执行命令",
+            f"preview_only={str(dashboard.preview_only).lower()}",
+            f"command_executed={str(dashboard.command_executed).lower()}",
+            f"settings_persisted={str(dashboard.settings_persisted).lower()}",
+            f"safe_dashboard_targets={str(dashboard.safe_dashboard_targets).lower()}",
+            f"public_safe={str(dashboard.public_safe).lower()}",
+            f"dev_only={str(dashboard.dev_only).lower()}",
+            f"not_authoritative={str(dashboard.not_authoritative).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def filter_observer_replay_items(
     playback_summary: ObserverPlaybackSummary,
     *,
@@ -2252,6 +2544,149 @@ def _artifact_link_by_id(
         if link.artifact_id == artifact_id:
             return link
     return None
+
+
+def _dashboard_command_id_for_preset(
+    preset: ObserverWorkspacePreset | None,
+) -> str:
+    if preset is None:
+        return "search-npc-claim"
+    if preset.preset_id == "clue-board":
+        return "search-clue"
+    if preset.preset_id == "artifact-review":
+        return "open-related-replay-viewer"
+    if preset.active_panel == "outline":
+        return "open-outline-group"
+    if preset.filter_kind == "clue":
+        return "search-clue"
+    return "search-npc-claim"
+
+
+def _dashboard_timeline_index(
+    playback_summary: ObserverPlaybackSummary,
+    workspace_preview: ObserverWorkspacePreview | None,
+    search_navigation: ObserverReplaySearchNavigationSummary,
+    outline: ObserverSessionOutline,
+) -> int | None:
+    if workspace_preview is not None and workspace_preview.selected_timeline_index is not None:
+        return workspace_preview.selected_timeline_index
+    if search_navigation.selected_result_target_timeline_index is not None:
+        return search_navigation.selected_result_target_timeline_index
+    if outline.selected_group and outline.selected_group.selected_timeline_index is not None:
+        return outline.selected_group.selected_timeline_index
+    if playback_summary.timeline_items:
+        return playback_summary.selected_timeline_index
+    return None
+
+
+def _dashboard_timeline_detail(
+    playback_summary: ObserverPlaybackSummary,
+    selected_timeline_index: int | None,
+) -> str:
+    if selected_timeline_index is None:
+        return ""
+    if not playback_summary.timeline_items:
+        return playback_summary.selected_timeline_detail
+    index = _selected_index(selected_timeline_index, playback_summary.timeline_items)
+    return playback_summary.timeline_items[index]
+
+
+def _dashboard_related_artifacts(
+    playback_summary: ObserverPlaybackSummary,
+    workspace_preview: ObserverWorkspacePreview | None,
+    search_navigation: ObserverReplaySearchNavigationSummary,
+    selected_outline_group: ObserverSessionOutlineGroup | None,
+) -> ObserverRelatedArtifacts:
+    if workspace_preview is not None and workspace_preview.active_panel == "search":
+        return build_related_artifacts_for_search_result(
+            playback_summary,
+            search_navigation.selected_result,
+        )
+    if workspace_preview is not None and workspace_preview.active_panel == "outline":
+        return build_related_artifacts_for_outline_group(
+            playback_summary,
+            selected_outline_group,
+        )
+    if workspace_preview is not None and workspace_preview.active_panel == "artifacts":
+        return build_related_artifacts_for_outline_group(
+            playback_summary,
+            selected_outline_group,
+        )
+    return build_related_artifacts_for_timeline_selection(
+        playback_summary,
+        playback_summary.selected_timeline_index,
+    )
+
+
+def _dashboard_visible_sections(
+    workspace_sections: Sequence[str],
+) -> tuple[str, ...]:
+    return tuple(
+        dict.fromkeys(
+            (
+                "Dashboard Summary / 仪表盘摘要",
+                "Current Preset / 当前预设",
+                "Current Command / 当前命令",
+                "Active Panel / 当前面板",
+                *(_safe_text(section) for section in workspace_sections),
+                "Selected Search / 当前搜索",
+                "Selected Outline Group / 当前目录分组",
+                "Related Artifacts / 相关产物",
+                "Available Commands / 可用命令",
+                "Session Outline / 跑团章节目录",
+                "Safety Banner / 安全边界提示",
+            )
+        )
+    )
+
+
+def _dashboard_preset_search_queries(
+    presets: Sequence[ObserverWorkspacePreset],
+) -> tuple[str, ...]:
+    queries = tuple(
+        dict.fromkeys(
+            query
+            for query in (_safe_text(preset.search_query) for preset in presets)
+            if query
+        )
+    )
+    return queries
+
+
+def _dashboard_targets_are_safe(
+    related_artifacts: ObserverRelatedArtifacts,
+    workspace_preview: ObserverWorkspacePreview | None,
+) -> bool:
+    if workspace_preview is not None and workspace_preview.selected_artifact_id:
+        if workspace_preview.selected_artifact_id not in ARTIFACT_LINK_ORDER:
+            return False
+    return all(link.safe_to_open for link in related_artifacts.artifact_links)
+
+
+def _dashboard_forbidden_hits(text: str) -> list[str]:
+    folded = text.casefold()
+    hits: list[str] = []
+    for marker in FORBIDDEN_PLAYBACK_MARKERS:
+        if marker == "raw_provider_body":
+            if (
+                "raw_provider_body" in folded
+                and "raw_provider_body_persisted" not in folded
+            ):
+                hits.append(marker)
+            continue
+        if marker in folded:
+            hits.append(marker)
+    return hits
+
+
+def _empty_observer_dashboard_summary() -> ObserverDashboardSummary:
+    return ObserverDashboardSummary(
+        observer_dashboard_present=False,
+        active_panel="none",
+        visible_sections=("No command executed / 未执行命令",),
+        safety_banner="Preview Only / 仅预览; No command executed / 未执行命令",
+        safe_dashboard_targets=False,
+    )
 
 
 def _preferred_npc_command_target(

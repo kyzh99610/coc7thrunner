@@ -14,6 +14,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_artifact_kind_counts,
     build_observer_command_groups,
     build_observer_command_palette,
+    build_observer_dashboard_smoke_summary,
+    build_observer_dashboard_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_outline_group_counts,
@@ -27,6 +29,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     move_observer_outline_selection,
     render_observer_outline_navigation_text,
     render_observer_command_palette_text,
+    render_observer_dashboard_summary_text,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
     render_observer_playback_text,
@@ -1683,6 +1686,126 @@ def test_workspace_presets_render_contains_required_labels(tmp_path: Path) -> No
     assert "Artifact Review / 产物复查" in text
     assert "Narration Recap / 叙事回顾" in text
     assert "No preset applied / 未应用预设" in text
+
+
+def test_observer_dashboard_summary_exists(tmp_path: Path) -> None:
+    dashboard = build_observer_dashboard_summary(_playback_with_human_labels(tmp_path))
+
+    assert dashboard.observer_dashboard_present is True
+    assert dashboard.dashboard_summary_label == "Observer Dashboard / 观战仪表盘"
+    assert dashboard.selected_preset_id == "npc-pressure"
+    assert dashboard.selected_command_id == "search-npc-claim"
+    assert dashboard.active_panel == "search"
+    assert dashboard.selected_timeline_index is not None
+    assert dashboard.selected_search_query == "夜班柜员"
+    assert dashboard.selected_search_result_id
+    assert dashboard.selected_outline_group_id == "npc-claim"
+    assert dashboard.related_artifact_count > 0
+    assert dashboard.available_command_count >= 8
+    assert dashboard.outline_group_count >= 1
+    assert dashboard.visible_sections
+    assert dashboard.safety_banner == (
+        "Preview Only / 仅预览; No command executed / 未执行命令"
+    )
+
+
+def test_observer_dashboard_is_preview_only_and_safe(tmp_path: Path) -> None:
+    dashboard = build_observer_dashboard_summary(_playback_with_human_labels(tmp_path))
+    payload = dashboard.as_payload()
+
+    assert payload["preview_only"] is True
+    assert payload["command_executed"] is False
+    assert payload["settings_persisted"] is False
+    assert payload["safe_dashboard_targets"] is True
+    assert payload["public_safe"] is True
+    assert payload["dev_only"] is True
+    assert payload["not_authoritative"] is True
+    assert payload["raw_provider_body_persisted"] is False
+    assert payload["production_db_touched"] is False
+    assert payload["db_written"] is False
+    assert payload["canonical_state_mutated"] is False
+    assert payload["review_enqueued"] is False
+    assert payload["table_loop_used"] is False
+    assert payload["behavior_memory_updated"] is False
+
+
+def test_observer_dashboard_clue_board_uses_clue_search(tmp_path: Path) -> None:
+    dashboard = build_observer_dashboard_summary(
+        _playback_with_human_labels(tmp_path),
+        selected_preset_id="clue-board",
+    )
+
+    assert dashboard.selected_preset_id == "clue-board"
+    assert dashboard.selected_command_id == "search-clue"
+    assert dashboard.active_panel == "search"
+    assert dashboard.selected_search_query == "潮湿脚印"
+    assert dashboard.selected_search_result_id
+
+
+def test_observer_dashboard_artifact_review_uses_allowlisted_artifact(
+    tmp_path: Path,
+) -> None:
+    dashboard = build_observer_dashboard_summary(
+        _playback_with_human_labels(tmp_path),
+        selected_preset_id="artifact-review",
+    )
+
+    assert dashboard.selected_preset_id == "artifact-review"
+    assert dashboard.selected_command_id == "open-related-replay-viewer"
+    assert dashboard.active_panel == "artifacts"
+    assert dashboard.related_artifact_count > 0
+    assert dashboard.safe_dashboard_targets is True
+    assert any(
+        "Replay Viewer / 回放页面" in label
+        for label in dashboard.related_artifact_labels
+    )
+
+
+def test_observer_dashboard_render_contains_required_labels(tmp_path: Path) -> None:
+    dashboard = build_observer_dashboard_summary(_playback_with_human_labels(tmp_path))
+    text = render_observer_dashboard_summary_text(dashboard)
+
+    assert "Observer Dashboard / 观战仪表盘" in text
+    assert "Dashboard Summary / 仪表盘摘要" in text
+    assert "Current Preset / 当前预设" in text
+    assert "Current Command / 当前命令" in text
+    assert "Active Panel / 当前面板" in text
+    assert "Selected Timeline Beat / 当前时间线节拍" in text
+    assert "Selected Search / 当前搜索" in text
+    assert "Selected Outline Group / 当前目录分组" in text
+    assert "Related Artifacts / 相关产物" in text
+    assert "Available Commands / 可用命令" in text
+    assert "Session Outline / 跑团章节目录" in text
+    assert "Safety Banner / 安全边界提示" in text
+    assert "Preview Only / 仅预览" in text
+    assert "No command executed / 未执行命令" in text
+    assert "夜班柜员" in text
+    assert "潮湿脚印" in text
+    assert "data/coc_runner.db" not in text
+
+
+def test_observer_dashboard_smoke_summary_contains_status_fields(
+    tmp_path: Path,
+) -> None:
+    smoke = build_observer_dashboard_smoke_summary(_playback_with_human_labels(tmp_path))
+
+    assert smoke["success"] is True
+    assert smoke["observer_dashboard_present"] is True
+    assert smoke["selected_search_query_present"] is True
+    assert smoke["selected_search_result_present"] is True
+    assert smoke["selected_timeline_index_present"] is True
+    assert smoke["selected_outline_group_present"] is True
+    assert smoke["visible_sections_present"] is True
+    assert smoke["safety_banner_present"] is True
+    assert smoke["npc_label_hit"] is True
+    assert smoke["clue_label_hit"] is True
+    assert smoke["preview_only"] is True
+    assert smoke["command_executed"] is False
+    assert smoke["settings_persisted"] is False
+    assert smoke["safe_dashboard_targets"] is True
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
 
 
 def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:
