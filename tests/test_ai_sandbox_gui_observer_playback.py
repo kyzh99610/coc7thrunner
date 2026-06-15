@@ -23,6 +23,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_dashboard_markdown_section,
     build_observer_artifact_index_smoke_summary,
     build_observer_artifact_landing_index,
+    build_observer_run_bundle_manifest,
+    build_observer_run_bundle_manifest_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_outline_group_counts,
@@ -42,6 +44,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_dashboard_compact_markdown,
     render_observer_artifact_index_html,
     render_observer_artifact_index_markdown,
+    render_observer_bundle_manifest_html,
+    render_observer_bundle_manifest_markdown,
+    select_observer_bundle_recommended_target,
     select_recommended_observer_artifact,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
@@ -2195,6 +2200,138 @@ def test_observer_artifact_index_smoke_summary_contains_status_fields(
     assert smoke["open_priorities_present"] is True
     assert smoke["html_escape_check_passed"] is True
     assert smoke["safe_to_open_count"] == smoke["artifact_count"]
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["public_safe"] is True
+    assert smoke["dev_only"] is True
+    assert smoke["not_authoritative"] is True
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["production_db_touched"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_observer_run_bundle_manifest_exists(tmp_path: Path) -> None:
+    manifest = build_observer_run_bundle_manifest(_playback_with_human_labels(tmp_path))
+
+    assert manifest.run_bundle_manifest_present is True
+    assert manifest.bundle_id == "observer-run-bundle-fog-hotel"
+    assert manifest.recommended_artifact_id == "replay_viewer_html"
+    assert manifest.run_folder
+    assert manifest.included_artifact_count == len(manifest.artifacts)
+    assert manifest.public_safe is True
+    assert manifest.dev_only is True
+    assert manifest.not_authoritative is True
+
+
+def test_observer_run_bundle_manifest_classifies_artifacts(
+    tmp_path: Path,
+) -> None:
+    manifest = build_observer_run_bundle_manifest(_playback_with_human_labels(tmp_path))
+
+    assert manifest.required_artifact_ids == (
+        "replay_viewer_html",
+        "html_report",
+        "preview_md",
+    )
+    assert "gameplay_eval_json" in manifest.optional_artifact_ids
+    assert "gameplay_eval_md" in manifest.optional_artifact_ids
+    assert "launcher_status_json" in manifest.optional_artifact_ids
+    assert "launcher_status_md" in manifest.optional_artifact_ids
+    assert "variant_run_json" in manifest.optional_artifact_ids
+    assert "output_folder" in manifest.optional_artifact_ids
+    assert manifest.missing_artifact_ids == ()
+    assert manifest.artifact_kind_counts["html"] >= 2
+    assert manifest.artifact_kind_counts["markdown"] >= 3
+    assert manifest.artifact_kind_counts["json"] >= 3
+    assert manifest.artifact_kind_counts["folder"] >= 1
+
+
+def test_observer_run_bundle_manifest_recommended_target(
+    tmp_path: Path,
+) -> None:
+    manifest = build_observer_run_bundle_manifest(_playback_with_human_labels(tmp_path))
+    target = select_observer_bundle_recommended_target(manifest)
+
+    assert target is not None
+    assert target.artifact_id == "replay_viewer_html"
+    assert target.safe_to_open is True
+
+
+def test_observer_run_bundle_manifest_is_safe_local_only(
+    tmp_path: Path,
+) -> None:
+    manifest = build_observer_run_bundle_manifest(_playback_with_human_labels(tmp_path))
+    rendered = json.dumps(manifest.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert all(artifact.safe_to_open for artifact in manifest.artifacts)
+    assert manifest.files_copied is False
+    assert manifest.archive_created is False
+    assert manifest.upload_attempted is False
+    assert manifest.settings_persisted is False
+    assert "data/coc_runner.db" not in rendered
+    assert '"raw_provider_body":' not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+    assert "canonical_progression" not in rendered
+
+
+def test_observer_run_bundle_manifest_markdown_and_html_render(
+    tmp_path: Path,
+) -> None:
+    manifest = build_observer_run_bundle_manifest(_playback_with_human_labels(tmp_path))
+    markdown = render_observer_bundle_manifest_markdown(manifest)
+    html = render_observer_bundle_manifest_html(manifest)
+
+    for text in (markdown, html):
+        assert "Observer Run Bundle / 观战运行包" in text
+        assert "Bundle Manifest / 运行包清单" in text
+        assert "Bundle ID / 运行包 ID" in text
+        assert "Included Artifacts / 包含产物" in text
+        assert "Required Artifacts / 必需产物" in text
+        assert "Optional Artifacts / 可选产物" in text
+        assert "Missing Artifacts / 缺失产物" in text
+        assert "Recommended Open Target / 推荐打开目标" in text
+        assert "Run Folder / 运行目录" in text
+        assert "Safe Local Bundle / 安全本地运行包" in text
+        assert "No files copied / 未复制文件" in text
+        assert "No archive created / 未创建压缩包" in text
+        assert "Replay Viewer / 回放页面" in text
+        assert "HTML Report / HTML 报告" in text
+        assert "Preview Markdown / 预览 Markdown" in text
+        assert "data/coc_runner.db" not in text
+    assert "<script" not in html.casefold()
+
+
+def test_observer_run_bundle_manifest_smoke_summary_contains_status_fields(
+    tmp_path: Path,
+) -> None:
+    smoke = build_observer_run_bundle_manifest_smoke_summary(
+        _playback_with_human_labels(tmp_path)
+    )
+
+    assert smoke["success"] is True
+    assert smoke["run_bundle_manifest_present"] is True
+    assert smoke["bundle_id_present"] is True
+    assert smoke["recommended_artifact_present"] is True
+    assert smoke["recommended_artifact_id"] == "replay_viewer_html"
+    assert smoke["run_folder_present"] is True
+    assert smoke["included_artifact_count"] > 0
+    assert smoke["required_artifacts_present"] is True
+    assert smoke["optional_artifacts_present"] is True
+    assert smoke["missing_artifacts_present"] is True
+    assert smoke["missing_artifact_ids"] == []
+    assert smoke["artifact_kind_counts"]
+    assert smoke["markdown_render_present"] is True
+    assert smoke["html_render_present"] is True
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
     assert smoke["unsafe_path_hits"] == []
     assert smoke["production_db_path_included"] is False
     assert smoke["public_safe"] is True

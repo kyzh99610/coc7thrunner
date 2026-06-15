@@ -85,6 +85,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_dashboard_html_section_smoke_summary,
     build_observer_artifact_index_smoke_summary,
     build_observer_artifact_landing_index,
+    build_observer_run_bundle_manifest,
+    build_observer_run_bundle_manifest_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_session_outline,
@@ -100,6 +102,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_dashboard_summary_text,
     render_observer_artifact_index_html,
     render_observer_artifact_index_markdown,
+    render_observer_bundle_manifest_html,
+    render_observer_bundle_manifest_markdown,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
     render_observer_playback_text,
@@ -158,6 +162,15 @@ OBSERVER_DASHBOARD_HTML_SECTION_PREVIEW_NAME = (
 OBSERVER_ARTIFACT_INDEX_SMOKE_JSON_NAME = "observer-artifact-index-smoke.json"
 OBSERVER_ARTIFACT_INDEX_SMOKE_MD_NAME = "observer-artifact-index-smoke.md"
 OBSERVER_ARTIFACT_INDEX_PREVIEW_NAME = "observer-artifact-index-preview.html"
+OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME = (
+    "observer-run-bundle-manifest-smoke.json"
+)
+OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME = (
+    "observer-run-bundle-manifest-smoke.md"
+)
+OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME = (
+    "observer-run-bundle-manifest-preview.html"
+)
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -937,6 +950,16 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     artifact_index_markdown = render_observer_artifact_index_markdown(artifact_index)
     artifact_index_html = render_observer_artifact_index_html(artifact_index)
     artifact_index_smoke = build_observer_artifact_index_smoke_summary(playback)
+    run_bundle_manifest = build_observer_run_bundle_manifest(playback)
+    run_bundle_manifest_markdown = render_observer_bundle_manifest_markdown(
+        run_bundle_manifest
+    )
+    run_bundle_manifest_html = render_observer_bundle_manifest_html(
+        run_bundle_manifest
+    )
+    run_bundle_manifest_smoke = build_observer_run_bundle_manifest_smoke_summary(
+        playback
+    )
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -1015,6 +1038,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "observer_artifact_index_markdown": artifact_index_markdown,
         "observer_artifact_index_html": artifact_index_html,
         "observer_artifact_index_smoke_summary": artifact_index_smoke,
+        "observer_run_bundle_manifest_summary": run_bundle_manifest.as_payload(),
+        "observer_run_bundle_manifest_markdown": run_bundle_manifest_markdown,
+        "observer_run_bundle_manifest_html": run_bundle_manifest_html,
+        "observer_run_bundle_manifest_smoke_summary": run_bundle_manifest_smoke,
         "command": command,
         "raw_provider_body_persisted": False,
         "db_written": False,
@@ -1039,6 +1066,11 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     artifact_index_json_path = output_dir / OBSERVER_ARTIFACT_INDEX_SMOKE_JSON_NAME
     artifact_index_md_path = output_dir / OBSERVER_ARTIFACT_INDEX_SMOKE_MD_NAME
     artifact_index_preview_path = output_dir / OBSERVER_ARTIFACT_INDEX_PREVIEW_NAME
+    bundle_manifest_json_path = (
+        output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME
+    )
+    bundle_manifest_md_path = output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
+    bundle_manifest_preview_path = output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME
     report_payload = dict(payload)
     report_payload["gui_smoke_json_path"] = str(json_path)
     report_payload["gui_smoke_md_path"] = str(md_path)
@@ -1065,6 +1097,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     report_payload["observer_artifact_index_preview_path"] = str(
         artifact_index_preview_path
+    )
+    report_payload["observer_run_bundle_manifest_smoke_json_path"] = str(
+        bundle_manifest_json_path
+    )
+    report_payload["observer_run_bundle_manifest_smoke_md_path"] = str(
+        bundle_manifest_md_path
+    )
+    report_payload["observer_run_bundle_manifest_preview_path"] = str(
+        bundle_manifest_preview_path
     )
     json_path.write_text(
         json.dumps(report_payload, ensure_ascii=False, sort_keys=True, indent=2),
@@ -1115,6 +1156,22 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         encoding="utf-8",
     )
     artifact_index_preview_path.write_text(artifact_index_html, encoding="utf-8")
+    bundle_manifest_json_path.write_text(
+        json.dumps(
+            _public_observer_run_bundle_manifest_smoke_payload(
+                run_bundle_manifest_smoke
+            ),
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    bundle_manifest_md_path.write_text(
+        _render_observer_run_bundle_manifest_smoke_md(run_bundle_manifest_smoke),
+        encoding="utf-8",
+    )
+    bundle_manifest_preview_path.write_text(run_bundle_manifest_html, encoding="utf-8")
     return report_payload
 
 
@@ -1933,6 +1990,10 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     dashboard_html_section = _text(payload.get("observer_dashboard_html_section"))
     artifact_index_markdown = _text(payload.get("observer_artifact_index_markdown"))
     artifact_index_html = _text(payload.get("observer_artifact_index_html"))
+    bundle_manifest_markdown = _text(
+        payload.get("observer_run_bundle_manifest_markdown")
+    )
+    bundle_manifest_html = _text(payload.get("observer_run_bundle_manifest_html"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -2265,6 +2326,35 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- No table-loop",
             "- No behavior memory update",
             "",
+            "## Observer run bundle manifest smoke",
+            "",
+            "## 观战运行包清单 smoke",
+            "",
+            "- Observer Run Bundle / 观战运行包",
+            "- Bundle Manifest / 运行包清单",
+            "- Bundle ID / 运行包 ID",
+            "- Included Artifacts / 包含产物",
+            "- Required Artifacts / 必需产物",
+            "- Optional Artifacts / 可选产物",
+            "- Missing Artifacts / 缺失产物",
+            "- Recommended Open Target / 推荐打开目标",
+            "- Run Folder / 运行目录",
+            "- Safe Local Bundle / 安全本地运行包",
+            "- No files copied / 未复制文件",
+            "- No archive created / 未创建压缩包",
+            bundle_manifest_markdown,
+            bundle_manifest_html,
+            "- html_escape_check_passed=true",
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
         )
     )
 
@@ -2504,6 +2594,78 @@ def _render_observer_artifact_index_smoke_md(payload: Mapping[str, Any]) -> str:
             "Output Folder / 输出目录",
             "Artifact Count / 产物数量",
             "Safe Local Artifact / 安全本地产物",
+            f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
+            f"public_safe={str(payload.get('public_safe')).lower()}",
+            f"dev_only={str(payload.get('dev_only')).lower()}",
+            f"not_authoritative={str(payload.get('not_authoritative')).lower()}",
+            f"raw_provider_body_persisted={str(payload.get('raw_provider_body_persisted')).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def _public_observer_run_bundle_manifest_smoke_payload(
+    payload: Mapping[str, Any],
+) -> JsonObject:
+    return {
+        key: value
+        for key, value in payload.items()
+        if key not in {"markdown_section", "html_section"}
+    }
+
+
+def _render_observer_run_bundle_manifest_smoke_md(
+    payload: Mapping[str, Any],
+) -> str:
+    forbidden_hits = ", ".join(str(item) for item in _list(payload.get("forbidden_hits")))
+    forbidden_hits = forbidden_hits or "none"
+    kind_counts = _mapping(payload.get("artifact_kind_counts"))
+    kind_text = ", ".join(f"{key}={value}" for key, value in sorted(kind_counts.items()))
+    return "\n".join(
+        (
+            "# Observer run bundle manifest smoke",
+            "",
+            "## 观战运行包清单 smoke",
+            "",
+            f"- success: `{payload.get('success')}`",
+            f"- run_bundle_manifest_present: `{payload.get('run_bundle_manifest_present')}`",
+            f"- bundle_id_present: `{payload.get('bundle_id_present')}`",
+            f"- bundle_id: `{payload.get('bundle_id')}`",
+            f"- recommended_artifact_present: `{payload.get('recommended_artifact_present')}`",
+            f"- recommended_artifact_id: `{payload.get('recommended_artifact_id')}`",
+            f"- run_folder_present: `{payload.get('run_folder_present')}`",
+            f"- included_artifact_count: `{payload.get('included_artifact_count')}`",
+            f"- required_artifacts_present: `{payload.get('required_artifacts_present')}`",
+            f"- optional_artifacts_present: `{payload.get('optional_artifacts_present')}`",
+            f"- missing_artifacts_present: `{payload.get('missing_artifacts_present')}`",
+            f"- artifact_kind_counts: `{kind_text or 'none'}`",
+            f"- markdown_render_present: `{payload.get('markdown_render_present')}`",
+            f"- html_render_present: `{payload.get('html_render_present')}`",
+            f"- html_escape_check_passed: `{payload.get('html_escape_check_passed')}`",
+            f"- files_copied: `{payload.get('files_copied')}`",
+            f"- archive_created: `{payload.get('archive_created')}`",
+            f"- upload_attempted: `{payload.get('upload_attempted')}`",
+            f"- forbidden_hits: `{forbidden_hits}`",
+            "",
+            "Observer Run Bundle / 观战运行包",
+            "Bundle Manifest / 运行包清单",
+            "Bundle ID / 运行包 ID",
+            "Included Artifacts / 包含产物",
+            "Required Artifacts / 必需产物",
+            "Optional Artifacts / 可选产物",
+            "Missing Artifacts / 缺失产物",
+            "Recommended Open Target / 推荐打开目标",
+            "Run Folder / 运行目录",
+            "Safe Local Bundle / 安全本地运行包",
+            "No files copied / 未复制文件",
+            "No archive created / 未创建压缩包",
+            "Replay Viewer / 回放页面",
+            "HTML Report / HTML 报告",
+            "Preview Markdown / 预览 Markdown",
             f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
             f"public_safe={str(payload.get('public_safe')).lower()}",
             f"dev_only={str(payload.get('dev_only')).lower()}",

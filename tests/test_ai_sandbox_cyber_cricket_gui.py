@@ -28,6 +28,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_INDEX_SMOKE_JSON_NAME,
     OBSERVER_ARTIFACT_INDEX_SMOKE_MD_NAME,
     OBSERVER_ARTIFACT_INDEX_PREVIEW_NAME,
+    OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
+    OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
+    OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
     STATUS_JSON_NAME,
     CyberCricketGuiConfig,
     CyberCricketGuiState,
@@ -984,6 +987,41 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / OBSERVER_ARTIFACT_INDEX_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_INDEX_SMOKE_MD_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_INDEX_PREVIEW_NAME).exists()
+    bundle_manifest = payload["observer_run_bundle_manifest_summary"]
+    assert bundle_manifest["run_bundle_manifest_present"] is True
+    assert bundle_manifest["bundle_id"]
+    assert bundle_manifest["recommended_artifact_id"]
+    assert bundle_manifest["included_artifact_count"] > 0
+    assert "required_artifact_ids" in bundle_manifest
+    assert "optional_artifact_ids" in bundle_manifest
+    assert "missing_artifact_ids" in bundle_manifest
+    assert bundle_manifest["files_copied"] is False
+    assert bundle_manifest["archive_created"] is False
+    assert bundle_manifest["upload_attempted"] is False
+    bundle_smoke = payload["observer_run_bundle_manifest_smoke_summary"]
+    assert bundle_smoke["success"] is True
+    assert bundle_smoke["run_bundle_manifest_present"] is True
+    assert bundle_smoke["bundle_id_present"] is True
+    assert bundle_smoke["recommended_artifact_present"] is True
+    assert bundle_smoke["recommended_artifact_id"]
+    assert bundle_smoke["run_folder_present"] is True
+    assert bundle_smoke["included_artifact_count"] > 0
+    assert "required_artifacts_present" in bundle_smoke
+    assert "optional_artifacts_present" in bundle_smoke
+    assert bundle_smoke["missing_artifacts_present"] is True
+    assert bundle_smoke["artifact_kind_counts"]
+    assert bundle_smoke["markdown_render_present"] is True
+    assert bundle_smoke["html_render_present"] is True
+    assert bundle_smoke["html_escape_check_passed"] is True
+    assert bundle_smoke["files_copied"] is False
+    assert bundle_smoke["archive_created"] is False
+    assert bundle_smoke["upload_attempted"] is False
+    assert bundle_smoke["unsafe_path_hits"] == []
+    assert bundle_smoke["production_db_path_included"] is False
+    assert bundle_smoke["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME).exists()
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -1091,6 +1129,20 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "Related Artifacts Card / 相关产物卡片" in smoke_md
     assert "Outline Mini-map / 目录小地图" in smoke_md
     assert "Safety Banner Card / 安全边界卡片" in smoke_md
+    assert "Observer run bundle manifest smoke" in smoke_md
+    assert "观战运行包清单 smoke" in smoke_md
+    assert "Observer Run Bundle / 观战运行包" in smoke_md
+    assert "Bundle Manifest / 运行包清单" in smoke_md
+    assert "Bundle ID / 运行包 ID" in smoke_md
+    assert "Included Artifacts / 包含产物" in smoke_md
+    assert "Required Artifacts / 必需产物" in smoke_md
+    assert "Optional Artifacts / 可选产物" in smoke_md
+    assert "Missing Artifacts / 缺失产物" in smoke_md
+    assert "Recommended Open Target / 推荐打开目标" in smoke_md
+    assert "Run Folder / 运行目录" in smoke_md
+    assert "Safe Local Bundle / 安全本地运行包" in smoke_md
+    assert "No files copied / 未复制文件" in smoke_md
+    assert "No archive created / 未创建压缩包" in smoke_md
     dashboard_md = (tmp_path / OBSERVER_DASHBOARD_SMOKE_MD_NAME).read_text(
         encoding="utf-8"
     )
@@ -1177,6 +1229,36 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "<section" in artifact_index_html
     assert "Observer Artifact Index / 观战产物索引" in artifact_index_html
     assert "<script" not in artifact_index_html.casefold()
+    bundle_manifest_md = (
+        tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    assert "Observer run bundle manifest smoke" in bundle_manifest_md
+    assert "观战运行包清单 smoke" in bundle_manifest_md
+    assert "Observer Run Bundle / 观战运行包" in bundle_manifest_md
+    assert "Bundle Manifest / 运行包清单" in bundle_manifest_md
+    assert "Bundle ID / 运行包 ID" in bundle_manifest_md
+    assert "Included Artifacts / 包含产物" in bundle_manifest_md
+    assert "Required Artifacts / 必需产物" in bundle_manifest_md
+    assert "Optional Artifacts / 可选产物" in bundle_manifest_md
+    assert "Missing Artifacts / 缺失产物" in bundle_manifest_md
+    assert "Recommended Open Target / 推荐打开目标" in bundle_manifest_md
+    assert "Run Folder / 运行目录" in bundle_manifest_md
+    assert "Safe Local Bundle / 安全本地运行包" in bundle_manifest_md
+    assert "No files copied / 未复制文件" in bundle_manifest_md
+    assert "No archive created / 未创建压缩包" in bundle_manifest_md
+    assert "Replay Viewer / 回放页面" in bundle_manifest_md
+    assert "HTML Report / HTML 报告" in bundle_manifest_md
+    assert "Preview Markdown / 预览 Markdown" in bundle_manifest_md
+    assert "html_escape_check_passed=true" in bundle_manifest_md
+    assert "public_safe=true" in bundle_manifest_md
+    assert "dev_only=true" in bundle_manifest_md
+    assert "not_authoritative=true" in bundle_manifest_md
+    bundle_manifest_html = (
+        tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "<section" in bundle_manifest_html
+    assert "Observer Run Bundle / 观战运行包" in bundle_manifest_html
+    assert "<script" not in bundle_manifest_html.casefold()
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

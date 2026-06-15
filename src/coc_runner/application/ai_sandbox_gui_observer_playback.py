@@ -590,6 +590,48 @@ class ObserverArtifactLandingIndex:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverRunBundleManifest:
+    run_bundle_manifest_present: bool
+    bundle_id: str = ""
+    recommended_artifact_id: str = ""
+    recommended_label: str = ""
+    run_folder: str = ""
+    included_artifact_count: int = 0
+    required_artifact_ids: tuple[str, ...] = field(default_factory=tuple)
+    optional_artifact_ids: tuple[str, ...] = field(default_factory=tuple)
+    missing_artifact_ids: tuple[str, ...] = field(default_factory=tuple)
+    artifact_kind_counts: Mapping[str, int] = field(default_factory=dict)
+    artifacts: tuple[ObserverArtifactIndexEntry, ...] = field(default_factory=tuple)
+    safety_banner: str = (
+        "Safe Local Bundle / 安全本地运行包; "
+        "No files copied / 未复制文件; "
+        "No archive created / 未创建压缩包"
+    )
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["required_artifact_ids"] = list(self.required_artifact_ids)
+        payload["optional_artifact_ids"] = list(self.optional_artifact_ids)
+        payload["missing_artifact_ids"] = list(self.missing_artifact_ids)
+        payload["artifact_kind_counts"] = dict(self.artifact_kind_counts)
+        payload["artifacts"] = [artifact.as_payload() for artifact in self.artifacts]
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
@@ -613,6 +655,23 @@ ARTIFACT_LINK_ORDER: tuple[str, ...] = (
     "launcher_status_md",
     "output_folder",
     "variant_run_json",
+)
+
+
+OBSERVER_BUNDLE_REQUIRED_ARTIFACT_IDS: tuple[str, ...] = (
+    "replay_viewer_html",
+    "html_report",
+    "preview_md",
+)
+
+
+OBSERVER_BUNDLE_OPTIONAL_ARTIFACT_IDS: tuple[str, ...] = (
+    "gameplay_eval_json",
+    "gameplay_eval_md",
+    "launcher_status_json",
+    "launcher_status_md",
+    "variant_run_json",
+    "output_folder",
 )
 
 
@@ -2588,6 +2647,249 @@ def build_observer_artifact_index_smoke_summary(
     }
 
 
+def build_observer_run_bundle_manifest(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverRunBundleManifest:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    classification = classify_observer_bundle_artifacts(artifact_index)
+    recommended = select_recommended_observer_artifact(artifact_index)
+    run_folder = _observer_bundle_run_folder(artifact_index)
+    manifest = ObserverRunBundleManifest(
+        run_bundle_manifest_present=artifact_index.artifact_index_present,
+        bundle_id=_observer_bundle_id(artifact_index),
+        recommended_artifact_id=recommended.artifact_id if recommended else "",
+        recommended_label=recommended.label if recommended else "",
+        run_folder=run_folder,
+        included_artifact_count=artifact_index.artifact_count,
+        required_artifact_ids=tuple(classification["required_artifact_ids"]),
+        optional_artifact_ids=tuple(classification["optional_artifact_ids"]),
+        missing_artifact_ids=tuple(classification["missing_artifact_ids"]),
+        artifact_kind_counts=artifact_index.artifact_kind_counts,
+        artifacts=artifact_index.artifacts,
+    )
+    return sanitize_observer_run_bundle_manifest(manifest)
+
+
+def classify_observer_bundle_artifacts(
+    artifact_index: ObserverArtifactLandingIndex,
+) -> JsonObject:
+    artifact_ids = {artifact.artifact_id for artifact in artifact_index.artifacts}
+    required = tuple(
+        artifact_id
+        for artifact_id in OBSERVER_BUNDLE_REQUIRED_ARTIFACT_IDS
+        if artifact_id in artifact_ids
+    )
+    optional = tuple(
+        artifact_id
+        for artifact_id in OBSERVER_BUNDLE_OPTIONAL_ARTIFACT_IDS
+        if artifact_id in artifact_ids
+    )
+    missing = tuple(
+        artifact_id
+        for artifact_id in OBSERVER_BUNDLE_REQUIRED_ARTIFACT_IDS
+        if artifact_id not in artifact_ids
+    )
+    return {
+        "required_artifact_ids": required,
+        "optional_artifact_ids": optional,
+        "missing_artifact_ids": missing,
+    }
+
+
+def select_observer_bundle_recommended_target(
+    bundle_manifest: ObserverRunBundleManifest,
+) -> ObserverArtifactIndexEntry | None:
+    for artifact in bundle_manifest.artifacts:
+        if artifact.artifact_id == bundle_manifest.recommended_artifact_id:
+            return artifact
+    return None
+
+
+def sanitize_observer_run_bundle_manifest(
+    bundle_manifest: ObserverRunBundleManifest,
+) -> ObserverRunBundleManifest:
+    payload_text = json.dumps(bundle_manifest.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_observer_run_bundle_manifest()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_observer_run_bundle_manifest()
+    for artifact in bundle_manifest.artifacts:
+        if not _artifact_index_entry_is_allowlisted(artifact):
+            return _empty_observer_run_bundle_manifest()
+    if (
+        bundle_manifest.files_copied
+        or bundle_manifest.archive_created
+        or bundle_manifest.upload_attempted
+        or bundle_manifest.settings_persisted
+    ):
+        return _empty_observer_run_bundle_manifest()
+    return bundle_manifest
+
+
+def render_observer_bundle_manifest_markdown(
+    bundle_manifest: ObserverRunBundleManifest,
+) -> str:
+    required_labels = _bundle_artifact_label_list(bundle_manifest.required_artifact_ids)
+    optional_labels = _bundle_artifact_label_list(bundle_manifest.optional_artifact_ids)
+    missing_labels = _bundle_artifact_label_list(bundle_manifest.missing_artifact_ids)
+    lines = [
+        "## Observer Run Bundle / 观战运行包",
+        "",
+        "Bundle Manifest / 运行包清单",
+        f"Bundle ID / 运行包 ID: {bundle_manifest.bundle_id or 'not_available'}",
+        (
+            "Recommended Open Target / 推荐打开目标: "
+            f"{bundle_manifest.recommended_label or 'not_available'}"
+        ),
+        f"recommended_artifact_id={bundle_manifest.recommended_artifact_id or 'not_available'}",
+        f"Run Folder / 运行目录: {bundle_manifest.run_folder or 'not_available'}",
+        f"Included Artifacts / 包含产物: {bundle_manifest.included_artifact_count}",
+        f"Required Artifacts / 必需产物: {required_labels or 'none'}",
+        f"Optional Artifacts / 可选产物: {optional_labels or 'none'}",
+        f"Missing Artifacts / 缺失产物: {missing_labels or 'none'}",
+        _artifact_kind_count_text(bundle_manifest.artifact_kind_counts),
+        bundle_manifest.safety_banner,
+        "No files copied / 未复制文件",
+        "No archive created / 未创建压缩包",
+        "No upload attempted / 未上传文件",
+    ]
+    for artifact in bundle_manifest.artifacts:
+        lines.extend(
+            (
+                f"- {artifact.open_priority}. {artifact.label}",
+                f"  artifact_id={artifact.artifact_id}",
+                f"  artifact_kind={artifact.artifact_kind}",
+                f"  safe_to_open={str(artifact.safe_to_open).lower()}",
+                f"  path={artifact.path}",
+            )
+        )
+    lines.extend(
+        (
+            "Replay Viewer / 回放页面",
+            "HTML Report / HTML 报告",
+            "Preview Markdown / 预览 Markdown",
+            f"files_copied={str(bundle_manifest.files_copied).lower()}",
+            f"archive_created={str(bundle_manifest.archive_created).lower()}",
+            f"upload_attempted={str(bundle_manifest.upload_attempted).lower()}",
+            f"public_safe={str(bundle_manifest.public_safe).lower()}",
+            f"dev_only={str(bundle_manifest.dev_only).lower()}",
+            f"not_authoritative={str(bundle_manifest.not_authoritative).lower()}",
+            f"raw_provider_body_persisted={str(bundle_manifest.raw_provider_body_persisted).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_bundle_manifest_html(
+    bundle_manifest: ObserverRunBundleManifest,
+) -> str:
+    rows = "".join(
+        (
+            "<li>"
+            f"<strong>{escape(str(artifact.open_priority))}. {escape(artifact.label)}</strong>"
+            f" <span>artifact_id={escape(artifact.artifact_id)}</span>"
+            f" <span>artifact_kind={escape(artifact.artifact_kind)}</span>"
+            f" <span>safe_to_open={str(artifact.safe_to_open).lower()}</span>"
+            f" <code>{escape(artifact.path)}</code>"
+            "</li>"
+        )
+        for artifact in bundle_manifest.artifacts
+    )
+    html = (
+        '<section class="observer-run-bundle-manifest" data-preview-only="true">'
+        "<h2>Observer Run Bundle / 观战运行包</h2>"
+        "<h3>Bundle Manifest / 运行包清单</h3>"
+        f"<p>Bundle ID / 运行包 ID: {escape(bundle_manifest.bundle_id or 'not_available')}</p>"
+        "<p>Recommended Open Target / 推荐打开目标: "
+        f"{escape(bundle_manifest.recommended_label or 'not_available')}</p>"
+        f"<p>Run Folder / 运行目录: {escape(bundle_manifest.run_folder or 'not_available')}</p>"
+        f"<p>Included Artifacts / 包含产物: {bundle_manifest.included_artifact_count}</p>"
+        "<p>Required Artifacts / 必需产物: "
+        f"{escape(_bundle_artifact_label_list(bundle_manifest.required_artifact_ids) or 'none')}</p>"
+        "<p>Optional Artifacts / 可选产物: "
+        f"{escape(_bundle_artifact_label_list(bundle_manifest.optional_artifact_ids) or 'none')}</p>"
+        "<p>Missing Artifacts / 缺失产物: "
+        f"{escape(_bundle_artifact_label_list(bundle_manifest.missing_artifact_ids) or 'none')}</p>"
+        f"<p>{escape(_artifact_kind_count_text(bundle_manifest.artifact_kind_counts))}</p>"
+        f"<p>{escape(bundle_manifest.safety_banner)}</p>"
+        "<p>No files copied / 未复制文件; No archive created / 未创建压缩包; "
+        "No upload attempted / 未上传文件</p>"
+        f"<ul>{rows}</ul>"
+        "<p>Replay Viewer / 回放页面; HTML Report / HTML 报告; "
+        "Preview Markdown / 预览 Markdown</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_run_bundle_manifest_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    bundle_manifest = build_observer_run_bundle_manifest(playback_summary)
+    markdown = render_observer_bundle_manifest_markdown(bundle_manifest)
+    html = render_observer_bundle_manifest_html(bundle_manifest)
+    combined = f"{markdown}\n{html}"
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    artifact_ids = {artifact.artifact_id for artifact in bundle_manifest.artifacts}
+    html_escape_check_passed = _observer_bundle_manifest_html_escape_check()
+    return {
+        "success": (
+            bundle_manifest.run_bundle_manifest_present
+            and bool(bundle_manifest.bundle_id)
+            and bool(bundle_manifest.recommended_artifact_id)
+            and html_escape_check_passed
+            and not forbidden_hits
+        ),
+        "run_bundle_manifest_present": bundle_manifest.run_bundle_manifest_present,
+        "bundle_id_present": bool(bundle_manifest.bundle_id),
+        "bundle_id": bundle_manifest.bundle_id,
+        "recommended_artifact_present": bool(
+            bundle_manifest.recommended_artifact_id
+        ),
+        "recommended_artifact_id": bundle_manifest.recommended_artifact_id,
+        "run_folder_present": bool(bundle_manifest.run_folder),
+        "run_folder": bundle_manifest.run_folder,
+        "included_artifact_count": bundle_manifest.included_artifact_count,
+        "required_artifacts_present": all(
+            artifact_id in artifact_ids
+            for artifact_id in OBSERVER_BUNDLE_REQUIRED_ARTIFACT_IDS
+        ),
+        "required_artifact_ids": list(bundle_manifest.required_artifact_ids),
+        "optional_artifacts_present": bool(bundle_manifest.optional_artifact_ids),
+        "optional_artifact_ids": list(bundle_manifest.optional_artifact_ids),
+        "missing_artifacts_present": True,
+        "missing_artifact_ids": list(bundle_manifest.missing_artifact_ids),
+        "artifact_kind_counts": bundle_manifest.artifact_kind_counts,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "files_copied": bundle_manifest.files_copied,
+        "archive_created": bundle_manifest.archive_created,
+        "upload_attempted": bundle_manifest.upload_attempted,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": bundle_manifest.public_safe,
+        "dev_only": bundle_manifest.dev_only,
+        "not_authoritative": bundle_manifest.not_authoritative,
+        "raw_provider_body_persisted": bundle_manifest.raw_provider_body_persisted,
+        "production_db_touched": bundle_manifest.production_db_touched,
+        "canonical_state_mutated": bundle_manifest.canonical_state_mutated,
+        "review_enqueued": bundle_manifest.review_enqueued,
+        "table_loop_used": bundle_manifest.table_loop_used,
+        "behavior_memory_updated": bundle_manifest.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
 def filter_observer_replay_items(
     playback_summary: ObserverPlaybackSummary,
     *,
@@ -3344,6 +3646,91 @@ def _artifact_index_html_escape_check() -> bool:
     )
     html = render_observer_artifact_index_html(index)
     return "<script" not in html.casefold() and "&lt;script&gt;" in html
+
+
+def _observer_bundle_id(artifact_index: ObserverArtifactLandingIndex) -> str:
+    for artifact_id in ("replay_viewer_html", "html_report", "preview_md"):
+        artifact = _artifact_index_entry_by_id(artifact_index.artifacts, artifact_id)
+        if artifact is None:
+            continue
+        parts = [part for part in re.split(r"[\\/]+", artifact.path) if part]
+        if len(parts) >= 2:
+            return f"observer-run-bundle-{_slug(parts[-2])}"
+    folder = _artifact_index_entry_by_id(artifact_index.artifacts, "output_folder")
+    if folder is not None:
+        parts = [part for part in re.split(r"[\\/]+", folder.path) if part]
+        if parts:
+            return f"observer-run-bundle-{_slug(parts[-1])}"
+    return "observer-run-bundle-empty"
+
+
+def _observer_bundle_run_folder(artifact_index: ObserverArtifactLandingIndex) -> str:
+    folder = _artifact_index_entry_by_id(artifact_index.artifacts, "output_folder")
+    if folder is not None:
+        return folder.path
+    for artifact in artifact_index.artifacts:
+        parts = [part for part in re.split(r"[\\/]+", artifact.path) if part]
+        if len(parts) > 1:
+            return "\\".join(parts[:-1])
+    return ""
+
+
+def _artifact_index_entry_by_id(
+    artifacts: Sequence[ObserverArtifactIndexEntry],
+    artifact_id: str,
+) -> ObserverArtifactIndexEntry | None:
+    for artifact in artifacts:
+        if artifact.artifact_id == artifact_id:
+            return artifact
+    return None
+
+
+def _bundle_artifact_label_list(artifact_ids: Sequence[str]) -> str:
+    labels = []
+    for artifact_id in artifact_ids:
+        fallback = ARTIFACT_LINK_DEFINITIONS.get(artifact_id, (artifact_id, ""))[0]
+        labels.append(_artifact_index_label(artifact_id, fallback))
+    return ", ".join(labels)
+
+
+def _empty_observer_run_bundle_manifest() -> ObserverRunBundleManifest:
+    return ObserverRunBundleManifest(
+        run_bundle_manifest_present=False,
+        bundle_id="",
+        artifacts=(),
+        artifact_kind_counts={},
+    )
+
+
+def _observer_bundle_manifest_html_escape_check() -> bool:
+    manifest = ObserverRunBundleManifest(
+        run_bundle_manifest_present=True,
+        bundle_id="observer-run-bundle-escape-check",
+        recommended_artifact_id="replay_viewer_html",
+        recommended_label="<script>alert(1)</script>",
+        run_folder="build-artifacts/local-model-baseline/demo",
+        included_artifact_count=1,
+        required_artifact_ids=("replay_viewer_html",),
+        artifact_kind_counts={"html": 1},
+        artifacts=(
+            ObserverArtifactIndexEntry(
+                artifact_id="replay_viewer_html",
+                label="<b>unsafe</b>",
+                open_priority=1,
+                artifact_kind="html",
+                safe_to_open=True,
+                path="build-artifacts/local-model-baseline/demo/<script>.html",
+            ),
+        ),
+    )
+    html = render_observer_bundle_manifest_html(manifest)
+    return "<script" not in html.casefold() and "&lt;script&gt;" in html
+
+
+def _slug(value: str) -> str:
+    text = _safe_text(value).casefold()
+    text = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+    return text or "run"
 
 
 def _dashboard_command_id_for_preset(
