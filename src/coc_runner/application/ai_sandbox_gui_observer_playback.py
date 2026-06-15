@@ -707,6 +707,46 @@ class ObserverHandoffSummary:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverRunReadme:
+    observer_run_readme_present: bool
+    title: str = "Observer Run README / 观战运行说明"
+    open_first_artifact_id: str = ""
+    open_first_label: str = ""
+    open_first_path: str = ""
+    recommended_viewer_artifact_id: str = ""
+    recommended_viewer_label: str = ""
+    recommended_viewer_path: str = ""
+    sections: tuple[str, ...] = field(default_factory=tuple)
+    artifact_count: int = 0
+    artifact_kind_counts: Mapping[str, int] = field(default_factory=dict)
+    artifact_guide: tuple[str, ...] = field(default_factory=tuple)
+    local_only: bool = True
+    preview_only: bool = True
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["sections"] = list(self.sections)
+        payload["artifact_kind_counts"] = dict(self.artifact_kind_counts)
+        payload["artifact_guide"] = list(self.artifact_guide)
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "start_here_html": ("Start Here HTML / 入口页 HTML", "html"),
     "start_here_md": ("Start Here Markdown / 入口页 Markdown", "markdown"),
@@ -3612,6 +3652,287 @@ def build_observer_handoff_summary_smoke_summary(
     }
 
 
+def build_observer_run_readme(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverRunReadme:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    bundle_manifest = build_observer_run_bundle_manifest(playback_summary)
+    handoff_summary = build_observer_handoff_summary(playback_summary)
+    dashboard = build_observer_dashboard_summary(playback_summary)
+    entrypoint = select_observer_entrypoint_artifact(artifact_index)
+    recommended_viewer = select_recommended_observer_artifact(artifact_index)
+    if entrypoint is None:
+        entrypoint = recommended_viewer
+    readme = ObserverRunReadme(
+        observer_run_readme_present=(
+            artifact_index.artifact_index_present
+            and bundle_manifest.run_bundle_manifest_present
+            and handoff_summary.observer_handoff_present
+            and entrypoint is not None
+            and recommended_viewer is not None
+        ),
+        open_first_artifact_id=entrypoint.artifact_id if entrypoint else "",
+        open_first_label=entrypoint.label if entrypoint else "",
+        open_first_path=entrypoint.path if entrypoint else "",
+        recommended_viewer_artifact_id=(
+            recommended_viewer.artifact_id if recommended_viewer else ""
+        ),
+        recommended_viewer_label=recommended_viewer.label if recommended_viewer else "",
+        recommended_viewer_path=recommended_viewer.path if recommended_viewer else "",
+        sections=(
+            "What this is / 这是什么",
+            "Open first / 优先打开",
+            "How to navigate / 如何浏览",
+            "Artifact guide / 产物说明",
+            "Safety notes / 安全说明",
+        ),
+        artifact_count=artifact_index.artifact_count,
+        artifact_kind_counts=artifact_index.artifact_kind_counts,
+        artifact_guide=_observer_run_readme_artifact_guide(artifact_index),
+        files_copied=bundle_manifest.files_copied or handoff_summary.files_copied,
+        archive_created=(
+            bundle_manifest.archive_created or handoff_summary.archive_created
+        ),
+        upload_attempted=(
+            bundle_manifest.upload_attempted or handoff_summary.upload_attempted
+        ),
+        email_sent=handoff_summary.email_sent,
+        command_executed=(
+            handoff_summary.command_executed or dashboard.command_executed
+        ),
+        settings_persisted=(
+            bundle_manifest.settings_persisted
+            or handoff_summary.settings_persisted
+            or dashboard.settings_persisted
+        ),
+        public_safe=(
+            artifact_index.public_safe
+            and bundle_manifest.public_safe
+            and handoff_summary.public_safe
+            and dashboard.public_safe
+        ),
+        dev_only=(
+            artifact_index.dev_only
+            and bundle_manifest.dev_only
+            and handoff_summary.dev_only
+            and dashboard.dev_only
+        ),
+        not_authoritative=(
+            artifact_index.not_authoritative
+            and bundle_manifest.not_authoritative
+            and handoff_summary.not_authoritative
+            and dashboard.not_authoritative
+        ),
+        raw_provider_body_persisted=(
+            artifact_index.raw_provider_body_persisted
+            or bundle_manifest.raw_provider_body_persisted
+            or handoff_summary.raw_provider_body_persisted
+            or dashboard.raw_provider_body_persisted
+        ),
+        production_db_touched=(
+            artifact_index.production_db_touched
+            or bundle_manifest.production_db_touched
+            or handoff_summary.production_db_touched
+            or dashboard.production_db_touched
+        ),
+        canonical_state_mutated=(
+            artifact_index.canonical_state_mutated
+            or bundle_manifest.canonical_state_mutated
+            or handoff_summary.canonical_state_mutated
+            or dashboard.canonical_state_mutated
+        ),
+        review_enqueued=(
+            artifact_index.review_enqueued
+            or bundle_manifest.review_enqueued
+            or handoff_summary.review_enqueued
+            or dashboard.review_enqueued
+        ),
+        table_loop_used=(
+            artifact_index.table_loop_used
+            or bundle_manifest.table_loop_used
+            or handoff_summary.table_loop_used
+            or dashboard.table_loop_used
+        ),
+        behavior_memory_updated=(
+            artifact_index.behavior_memory_updated
+            or bundle_manifest.behavior_memory_updated
+            or handoff_summary.behavior_memory_updated
+            or dashboard.behavior_memory_updated
+        ),
+    )
+    return sanitize_observer_run_readme(readme)
+
+
+def sanitize_observer_run_readme(readme: ObserverRunReadme) -> ObserverRunReadme:
+    payload_text = json.dumps(readme.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_observer_run_readme()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_observer_run_readme()
+    for path in (readme.open_first_path, readme.recommended_viewer_path):
+        if path and _safe_artifact_path_text(path) != path:
+            return _empty_observer_run_readme()
+    if (
+        readme.files_copied
+        or readme.archive_created
+        or readme.upload_attempted
+        or readme.email_sent
+        or readme.command_executed
+        or readme.settings_persisted
+    ):
+        return _empty_observer_run_readme()
+    return readme
+
+
+def render_observer_run_readme_markdown(readme: ObserverRunReadme) -> str:
+    lines = [
+        f"## {readme.title}",
+        "",
+        "What this is / 这是什么",
+        (
+            "This is a local observer guide for a generated AI Sandbox run. / "
+            "这是一个本地生成跑团的观战说明。"
+        ),
+        "Open first / 优先打开",
+        f"open_first_artifact_id={readme.open_first_artifact_id or 'not_available'}",
+        f"Open First Artifact / 优先打开产物: {readme.open_first_label or 'not_available'}",
+        f"path={readme.open_first_path or 'not_available'}",
+        f"recommended_viewer_artifact_id={readme.recommended_viewer_artifact_id or 'not_available'}",
+        f"Recommended Viewer / 推荐回放页面: {readme.recommended_viewer_label or 'not_available'}",
+        "How to navigate / 如何浏览",
+        "Start at Observer Start Here, then use Replay Viewer and Observer Dashboard. / 从观战入口页开始，再使用回放页面和观战仪表盘。",
+        "Artifact guide / 产物说明",
+        f"Artifact Count / 产物数量: {readme.artifact_count}",
+        _artifact_kind_count_text(readme.artifact_kind_counts),
+        "Observer Start Here / 观战入口页",
+        "Replay Viewer / 回放页面",
+        "Observer Dashboard / 观战仪表盘",
+        "Bundle Manifest / 运行包清单",
+        "Observer Handoff Summary / 观战交接摘要",
+    ]
+    lines.extend(f"- {item}" for item in readme.artifact_guide)
+    lines.extend(
+        (
+            "Safety notes / 安全说明",
+            "Local only / 仅本地",
+            "Preview only / 仅预览",
+            "No command executed / 未执行命令",
+            "No files copied / 未复制文件",
+            "No archive created / 未创建压缩包",
+            "No upload attempted / 未尝试上传",
+            "No email sent / 未发送邮件",
+            f"observer_run_readme_present={str(readme.observer_run_readme_present).lower()}",
+            f"local_only={str(readme.local_only).lower()}",
+            f"preview_only={str(readme.preview_only).lower()}",
+            f"files_copied={str(readme.files_copied).lower()}",
+            f"archive_created={str(readme.archive_created).lower()}",
+            f"upload_attempted={str(readme.upload_attempted).lower()}",
+            f"email_sent={str(readme.email_sent).lower()}",
+            f"command_executed={str(readme.command_executed).lower()}",
+            f"public_safe={str(readme.public_safe).lower()}",
+            f"dev_only={str(readme.dev_only).lower()}",
+            f"not_authoritative={str(readme.not_authoritative).lower()}",
+            f"raw_provider_body_persisted={str(readme.raw_provider_body_persisted).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_run_readme_html(readme: ObserverRunReadme) -> str:
+    sections = "".join(f"<li>{escape(section)}</li>" for section in readme.sections)
+    guide = "".join(f"<li>{escape(item)}</li>" for item in readme.artifact_guide)
+    html = (
+        '<section class="observer-run-readme" data-preview-only="true">'
+        f"<h2>{escape(readme.title)}</h2>"
+        "<h3>What this is / 这是什么</h3>"
+        "<p>This is a local observer guide for a generated AI Sandbox run. / "
+        "这是一个本地生成跑团的观战说明。</p>"
+        "<h3>Open first / 优先打开</h3>"
+        f"<p>open_first_artifact_id={escape(readme.open_first_artifact_id or 'not_available')}</p>"
+        f"<p>{escape(readme.open_first_label or 'not_available')}</p>"
+        f"<code>{escape(readme.open_first_path or 'not_available')}</code>"
+        f"<p>Recommended Viewer / 推荐回放页面: {escape(readme.recommended_viewer_label or 'not_available')}</p>"
+        "<h3>How to navigate / 如何浏览</h3>"
+        "<p>Observer Start Here / 观战入口页; Replay Viewer / 回放页面; "
+        "Observer Dashboard / 观战仪表盘</p>"
+        "<h3>Artifact guide / 产物说明</h3>"
+        f"<p>Artifact Count / 产物数量: {readme.artifact_count}</p>"
+        f"<p>{escape(_artifact_kind_count_text(readme.artifact_kind_counts))}</p>"
+        f"<ul>{guide}</ul>"
+        "<p>Bundle Manifest / 运行包清单; Observer Handoff Summary / 观战交接摘要</p>"
+        "<h3>Safety notes / 安全说明</h3>"
+        f"<ul>{sections}</ul>"
+        "<p>Local only / 仅本地; Preview only / 仅预览; "
+        "No command executed / 未执行命令</p>"
+        "<p>No files copied / 未复制文件; No archive created / 未创建压缩包; "
+        "No upload attempted / 未尝试上传; No email sent / 未发送邮件</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_run_readme_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    readme = build_observer_run_readme(playback_summary)
+    markdown = render_observer_run_readme_markdown(readme)
+    html = render_observer_run_readme_html(readme)
+    combined = f"{json.dumps(readme.as_payload(), ensure_ascii=False)}\n{markdown}\n{html}"
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    sections_present = all(section in markdown for section in readme.sections)
+    html_escape_check_passed = _observer_run_readme_html_escape_check()
+    return {
+        "success": (
+            readme.observer_run_readme_present
+            and bool(readme.title)
+            and bool(readme.open_first_artifact_id)
+            and bool(readme.recommended_viewer_artifact_id)
+            and sections_present
+            and readme.artifact_count > 0
+            and html_escape_check_passed
+            and not forbidden_hits
+        ),
+        "observer_run_readme_present": readme.observer_run_readme_present,
+        "title_present": bool(readme.title),
+        "open_first_artifact_id": readme.open_first_artifact_id,
+        "recommended_viewer_artifact_id": readme.recommended_viewer_artifact_id,
+        "sections_present": sections_present,
+        "artifact_count": readme.artifact_count,
+        "artifact_kind_counts": readme.artifact_kind_counts,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "local_only": readme.local_only,
+        "preview_only": readme.preview_only,
+        "files_copied": readme.files_copied,
+        "archive_created": readme.archive_created,
+        "upload_attempted": readme.upload_attempted,
+        "email_sent": readme.email_sent,
+        "command_executed": readme.command_executed,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": readme.public_safe,
+        "dev_only": readme.dev_only,
+        "not_authoritative": readme.not_authoritative,
+        "raw_provider_body_persisted": readme.raw_provider_body_persisted,
+        "production_db_touched": readme.production_db_touched,
+        "canonical_state_mutated": readme.canonical_state_mutated,
+        "review_enqueued": readme.review_enqueued,
+        "table_loop_used": readme.table_loop_used,
+        "behavior_memory_updated": readme.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
 def filter_observer_replay_items(
     playback_summary: ObserverPlaybackSummary,
     *,
@@ -4525,6 +4846,46 @@ def _observer_handoff_html_escape_check() -> bool:
         dashboard_summary_present=True,
     )
     html = render_observer_handoff_html(summary)
+    return "<script" not in html.casefold() and "&lt;script&gt;" in html
+
+
+def _observer_run_readme_artifact_guide(
+    artifact_index: ObserverArtifactLandingIndex,
+) -> tuple[str, ...]:
+    rows = []
+    for artifact in artifact_index.artifacts:
+        rows.append(f"{artifact.label}: {artifact.artifact_kind}")
+    return tuple(rows)
+
+
+def _empty_observer_run_readme() -> ObserverRunReadme:
+    return ObserverRunReadme(
+        observer_run_readme_present=False,
+        open_first_artifact_id="",
+        recommended_viewer_artifact_id="",
+        sections=(),
+        artifact_count=0,
+        artifact_kind_counts={},
+        artifact_guide=(),
+    )
+
+
+def _observer_run_readme_html_escape_check() -> bool:
+    readme = ObserverRunReadme(
+        observer_run_readme_present=True,
+        title="<script>alert(1)</script>",
+        open_first_artifact_id="start_here_html",
+        open_first_label="<b>unsafe</b>",
+        open_first_path="build-artifacts/local-model-baseline/demo/<script>.html",
+        recommended_viewer_artifact_id="replay_viewer_html",
+        recommended_viewer_label="<i>unsafe</i>",
+        recommended_viewer_path="build-artifacts/local-model-baseline/demo/replay.html",
+        sections=("What this is / 这是什么",),
+        artifact_count=2,
+        artifact_kind_counts={"html": 2},
+        artifact_guide=("<u>unsafe</u>",),
+    )
+    html = render_observer_run_readme_html(readme)
     return "<script" not in html.casefold() and "&lt;script&gt;" in html
 
 

@@ -40,6 +40,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_HANDOFF_SUMMARY_SMOKE_JSON_NAME,
     OBSERVER_HANDOFF_SUMMARY_SMOKE_MD_NAME,
     OBSERVER_HANDOFF_SUMMARY_PREVIEW_NAME,
+    OBSERVER_RUN_README_SMOKE_JSON_NAME,
+    OBSERVER_RUN_README_SMOKE_MD_NAME,
+    OBSERVER_RUN_README_PREVIEW_NAME,
     STATUS_JSON_NAME,
     CyberCricketGuiConfig,
     CyberCricketGuiState,
@@ -1124,6 +1127,52 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / OBSERVER_HANDOFF_SUMMARY_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_HANDOFF_SUMMARY_SMOKE_MD_NAME).exists()
     assert (tmp_path / OBSERVER_HANDOFF_SUMMARY_PREVIEW_NAME).exists()
+    run_readme = payload["observer_run_readme_summary"]
+    assert run_readme["observer_run_readme_present"] is True
+    assert run_readme["title"] == "Observer Run README / 观战运行说明"
+    assert run_readme["open_first_artifact_id"] == "start_here_html"
+    assert run_readme["recommended_viewer_artifact_id"]
+    assert "What this is / 这是什么" in run_readme["sections"]
+    assert "Open first / 优先打开" in run_readme["sections"]
+    assert "How to navigate / 如何浏览" in run_readme["sections"]
+    assert "Artifact guide / 产物说明" in run_readme["sections"]
+    assert "Safety notes / 安全说明" in run_readme["sections"]
+    assert run_readme["artifact_count"] >= 3
+    assert run_readme["local_only"] is True
+    assert run_readme["preview_only"] is True
+    assert run_readme["files_copied"] is False
+    assert run_readme["archive_created"] is False
+    assert run_readme["upload_attempted"] is False
+    assert run_readme["email_sent"] is False
+    assert run_readme["command_executed"] is False
+    assert run_readme["canonical_state_mutated"] is False
+    assert run_readme["review_enqueued"] is False
+    assert run_readme["table_loop_used"] is False
+    assert run_readme["behavior_memory_updated"] is False
+    readme_smoke = payload["observer_run_readme_smoke_summary"]
+    assert readme_smoke["success"] is True
+    assert readme_smoke["observer_run_readme_present"] is True
+    assert readme_smoke["title_present"] is True
+    assert readme_smoke["open_first_artifact_id"] == "start_here_html"
+    assert readme_smoke["recommended_viewer_artifact_id"]
+    assert readme_smoke["sections_present"] is True
+    assert readme_smoke["artifact_count"] >= 3
+    assert readme_smoke["markdown_render_present"] is True
+    assert readme_smoke["html_render_present"] is True
+    assert readme_smoke["html_escape_check_passed"] is True
+    assert readme_smoke["local_only"] is True
+    assert readme_smoke["preview_only"] is True
+    assert readme_smoke["files_copied"] is False
+    assert readme_smoke["archive_created"] is False
+    assert readme_smoke["upload_attempted"] is False
+    assert readme_smoke["email_sent"] is False
+    assert readme_smoke["command_executed"] is False
+    assert readme_smoke["unsafe_path_hits"] == []
+    assert readme_smoke["production_db_path_included"] is False
+    assert readme_smoke["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_RUN_README_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_RUN_README_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_RUN_README_PREVIEW_NAME).exists()
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -1266,6 +1315,16 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "Open First / 优先打开" in smoke_md
     assert "Run Bundle Manifest / 运行包清单" in smoke_md
     assert "No email sent / 未发送邮件" in smoke_md
+    assert "Observer run README smoke" in smoke_md
+    assert "观战运行说明 smoke" in smoke_md
+    assert "Observer Run README / 观战运行说明" in smoke_md
+    assert "What this is / 这是什么" in smoke_md
+    assert "Open first / 优先打开" in smoke_md
+    assert "How to navigate / 如何浏览" in smoke_md
+    assert "Artifact guide / 产物说明" in smoke_md
+    assert "Safety notes / 安全说明" in smoke_md
+    assert "Local only / 仅本地" in smoke_md
+    assert "Preview only / 仅预览" in smoke_md
     dashboard_md = (tmp_path / OBSERVER_DASHBOARD_SMOKE_MD_NAME).read_text(
         encoding="utf-8"
     )
@@ -1460,6 +1519,39 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "<section" in handoff_html
     assert "Observer Handoff Summary / 观战交接摘要" in handoff_html
     assert "<script" not in handoff_html.casefold()
+    readme_md = (tmp_path / OBSERVER_RUN_README_SMOKE_MD_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "Observer run README smoke" in readme_md
+    assert "观战运行说明 smoke" in readme_md
+    assert "Observer Run README / 观战运行说明" in readme_md
+    assert "What this is / 这是什么" in readme_md
+    assert "Open first / 优先打开" in readme_md
+    assert "How to navigate / 如何浏览" in readme_md
+    assert "Artifact guide / 产物说明" in readme_md
+    assert "Safety notes / 安全说明" in readme_md
+    assert "Observer Start Here / 观战入口页" in readme_md
+    assert "Replay Viewer / 回放页面" in readme_md
+    assert "Observer Dashboard / 观战仪表盘" in readme_md
+    assert "Bundle Manifest / 运行包清单" in readme_md
+    assert "Observer Handoff Summary / 观战交接摘要" in readme_md
+    assert "Local only / 仅本地" in readme_md
+    assert "Preview only / 仅预览" in readme_md
+    assert "No command executed / 未执行命令" in readme_md
+    assert "No files copied / 未复制文件" in readme_md
+    assert "No archive created / 未创建压缩包" in readme_md
+    assert "No upload attempted / 未尝试上传" in readme_md
+    assert "No email sent / 未发送邮件" in readme_md
+    assert "public_safe=true" in readme_md
+    assert "dev_only=true" in readme_md
+    assert "not_authoritative=true" in readme_md
+    assert "raw_provider_body_persisted=false" in readme_md
+    readme_html = (tmp_path / OBSERVER_RUN_README_PREVIEW_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "<section" in readme_html
+    assert "Observer Run README / 观战运行说明" in readme_html
+    assert "<script" not in readme_html.casefold()
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

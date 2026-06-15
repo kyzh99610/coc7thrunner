@@ -92,6 +92,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_start_here_smoke_summary,
     build_observer_handoff_summary,
     build_observer_handoff_summary_smoke_summary,
+    build_observer_run_readme,
+    build_observer_run_readme_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_session_outline,
@@ -113,6 +115,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_start_here_markdown,
     render_observer_handoff_html,
     render_observer_handoff_markdown,
+    render_observer_run_readme_html,
+    render_observer_run_readme_markdown,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
     render_observer_playback_text,
@@ -193,6 +197,9 @@ OBSERVER_START_HERE_ENTRYPOINT_SMOKE_MD_NAME = (
 OBSERVER_HANDOFF_SUMMARY_SMOKE_JSON_NAME = "observer-handoff-summary-smoke.json"
 OBSERVER_HANDOFF_SUMMARY_SMOKE_MD_NAME = "observer-handoff-summary-smoke.md"
 OBSERVER_HANDOFF_SUMMARY_PREVIEW_NAME = "observer-handoff-summary-preview.html"
+OBSERVER_RUN_README_SMOKE_JSON_NAME = "observer-run-readme-smoke.json"
+OBSERVER_RUN_README_SMOKE_MD_NAME = "observer-run-readme-smoke.md"
+OBSERVER_RUN_README_PREVIEW_NAME = "observer-run-readme-preview.html"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -1122,6 +1129,14 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     payload["observer_handoff_markdown"] = handoff_markdown
     payload["observer_handoff_html"] = handoff_html
     payload["observer_handoff_summary_smoke"] = handoff_smoke
+    run_readme = build_observer_run_readme(playback)
+    run_readme_markdown = render_observer_run_readme_markdown(run_readme)
+    run_readme_html = render_observer_run_readme_html(run_readme)
+    run_readme_smoke = build_observer_run_readme_smoke_summary(playback)
+    payload["observer_run_readme_summary"] = run_readme.as_payload()
+    payload["observer_run_readme_markdown"] = run_readme_markdown
+    payload["observer_run_readme_html"] = run_readme_html
+    payload["observer_run_readme_smoke_summary"] = run_readme_smoke
     report_payload = dict(payload)
     report_payload["gui_smoke_json_path"] = str(json_path)
     report_payload["gui_smoke_md_path"] = str(md_path)
@@ -1175,6 +1190,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     handoff_json_path = output_dir / OBSERVER_HANDOFF_SUMMARY_SMOKE_JSON_NAME
     handoff_md_path = output_dir / OBSERVER_HANDOFF_SUMMARY_SMOKE_MD_NAME
     handoff_preview_path = output_dir / OBSERVER_HANDOFF_SUMMARY_PREVIEW_NAME
+    readme_json_path = output_dir / OBSERVER_RUN_README_SMOKE_JSON_NAME
+    readme_md_path = output_dir / OBSERVER_RUN_README_SMOKE_MD_NAME
+    readme_preview_path = output_dir / OBSERVER_RUN_README_PREVIEW_NAME
     report_payload["observer_handoff_summary_smoke_json_path"] = str(
         handoff_json_path
     )
@@ -1182,6 +1200,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["observer_handoff_summary_preview_path"] = str(
         handoff_preview_path
     )
+    report_payload["observer_run_readme_smoke_json_path"] = str(readme_json_path)
+    report_payload["observer_run_readme_smoke_md_path"] = str(readme_md_path)
+    report_payload["observer_run_readme_preview_path"] = str(readme_preview_path)
     json_path.write_text(
         json.dumps(report_payload, ensure_ascii=False, sort_keys=True, indent=2),
         encoding="utf-8",
@@ -1293,6 +1314,20 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         encoding="utf-8",
     )
     handoff_preview_path.write_text(handoff_html, encoding="utf-8")
+    readme_json_path.write_text(
+        json.dumps(
+            _public_observer_run_readme_smoke_payload(run_readme_smoke),
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    readme_md_path.write_text(
+        _render_observer_run_readme_smoke_md(run_readme_smoke),
+        encoding="utf-8",
+    )
+    readme_preview_path.write_text(run_readme_html, encoding="utf-8")
     return report_payload
 
 
@@ -2123,6 +2158,9 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     handoff_markdown = _text(payload.get("observer_handoff_markdown"))
     handoff_html = _text(payload.get("observer_handoff_html"))
     handoff_smoke = _mapping(payload.get("observer_handoff_summary_smoke"))
+    readme_markdown = _text(payload.get("observer_run_readme_markdown"))
+    readme_html = _text(payload.get("observer_run_readme_html"))
+    readme_smoke = _mapping(payload.get("observer_run_readme_smoke_summary"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -2567,6 +2605,34 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             f"- command_executed: `{handoff_smoke.get('command_executed')}`",
             handoff_markdown,
             handoff_html,
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+            "## Observer run README smoke",
+            "",
+            "## 观战运行说明 smoke",
+            "",
+            "- Observer Run README / 观战运行说明",
+            "- What this is / 这是什么",
+            "- Open first / 优先打开",
+            "- How to navigate / 如何浏览",
+            "- Artifact guide / 产物说明",
+            "- Safety notes / 安全说明",
+            "- Local only / 仅本地",
+            "- Preview only / 仅预览",
+            f"- observer_run_readme_present: `{readme_smoke.get('observer_run_readme_present')}`",
+            f"- open_first_artifact_id: `{readme_smoke.get('open_first_artifact_id')}`",
+            f"- recommended_viewer_artifact_id: `{readme_smoke.get('recommended_viewer_artifact_id')}`",
+            f"- artifact_count: `{readme_smoke.get('artifact_count')}`",
+            readme_markdown,
+            readme_html,
             "- public_safe=true",
             "- dev_only=true",
             "- not_authoritative=true",
@@ -3084,6 +3150,79 @@ def _render_observer_handoff_summary_smoke_md(
             "Observer Dashboard / 观战仪表盘",
             "Safe Local Artifacts / 安全本地产物",
             "Preview Only / 仅预览",
+            "No command executed / 未执行命令",
+            "No files copied / 未复制文件",
+            "No archive created / 未创建压缩包",
+            "No upload attempted / 未尝试上传",
+            "No email sent / 未发送邮件",
+            f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
+            f"public_safe={str(payload.get('public_safe')).lower()}",
+            f"dev_only={str(payload.get('dev_only')).lower()}",
+            f"not_authoritative={str(payload.get('not_authoritative')).lower()}",
+            f"raw_provider_body_persisted={str(payload.get('raw_provider_body_persisted')).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def _public_observer_run_readme_smoke_payload(
+    payload: Mapping[str, Any],
+) -> JsonObject:
+    return {
+        key: value
+        for key, value in payload.items()
+        if key not in {"markdown_section", "html_section"}
+    }
+
+
+def _render_observer_run_readme_smoke_md(payload: Mapping[str, Any]) -> str:
+    forbidden_hits = ", ".join(str(item) for item in _list(payload.get("forbidden_hits")))
+    forbidden_hits = forbidden_hits or "none"
+    kind_counts = _mapping(payload.get("artifact_kind_counts"))
+    kind_text = ", ".join(f"{key}={value}" for key, value in sorted(kind_counts.items()))
+    return "\n".join(
+        (
+            "# Observer run README smoke",
+            "",
+            "## 观战运行说明 smoke",
+            "",
+            f"- success: `{payload.get('success')}`",
+            f"- observer_run_readme_present: `{payload.get('observer_run_readme_present')}`",
+            f"- title_present: `{payload.get('title_present')}`",
+            f"- open_first_artifact_id: `{payload.get('open_first_artifact_id')}`",
+            f"- recommended_viewer_artifact_id: `{payload.get('recommended_viewer_artifact_id')}`",
+            f"- sections_present: `{payload.get('sections_present')}`",
+            f"- artifact_count: `{payload.get('artifact_count')}`",
+            f"- artifact_kind_counts: `{kind_text or 'none'}`",
+            f"- markdown_render_present: `{payload.get('markdown_render_present')}`",
+            f"- html_render_present: `{payload.get('html_render_present')}`",
+            f"- html_escape_check_passed: `{payload.get('html_escape_check_passed')}`",
+            f"- local_only: `{payload.get('local_only')}`",
+            f"- preview_only: `{payload.get('preview_only')}`",
+            f"- files_copied: `{payload.get('files_copied')}`",
+            f"- archive_created: `{payload.get('archive_created')}`",
+            f"- upload_attempted: `{payload.get('upload_attempted')}`",
+            f"- email_sent: `{payload.get('email_sent')}`",
+            f"- command_executed: `{payload.get('command_executed')}`",
+            f"- forbidden_hits: `{forbidden_hits}`",
+            "",
+            "Observer Run README / 观战运行说明",
+            "What this is / 这是什么",
+            "Open first / 优先打开",
+            "How to navigate / 如何浏览",
+            "Artifact guide / 产物说明",
+            "Safety notes / 安全说明",
+            "Observer Start Here / 观战入口页",
+            "Replay Viewer / 回放页面",
+            "Observer Dashboard / 观战仪表盘",
+            "Bundle Manifest / 运行包清单",
+            "Observer Handoff Summary / 观战交接摘要",
+            "Local only / 仅本地",
+            "Preview only / 仅预览",
             "No command executed / 未执行命令",
             "No files copied / 未复制文件",
             "No archive created / 未创建压缩包",

@@ -31,6 +31,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_start_here_smoke_summary,
     build_observer_handoff_summary,
     build_observer_handoff_summary_smoke_summary,
+    build_observer_run_readme,
+    build_observer_run_readme_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_outline_group_counts,
@@ -56,6 +58,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_start_here_markdown,
     render_observer_handoff_html,
     render_observer_handoff_markdown,
+    render_observer_run_readme_html,
+    render_observer_run_readme_markdown,
     select_observer_bundle_recommended_target,
     select_observer_entrypoint_artifact,
     select_recommended_observer_artifact,
@@ -2651,6 +2655,131 @@ def test_observer_handoff_summary_smoke_contains_status_fields(
     assert smoke["markdown_render_present"] is True
     assert smoke["html_render_present"] is True
     assert smoke["html_escape_check_passed"] is True
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["public_safe"] is True
+    assert smoke["dev_only"] is True
+    assert smoke["not_authoritative"] is True
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["production_db_touched"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_observer_run_readme_exists(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    readme = build_observer_run_readme(playback)
+
+    assert readme.observer_run_readme_present is True
+    assert readme.title == "Observer Run README / 观战运行说明"
+    assert readme.open_first_artifact_id == "start_here_html"
+    assert readme.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert "What this is / 这是什么" in readme.sections
+    assert "Open first / 优先打开" in readme.sections
+    assert "How to navigate / 如何浏览" in readme.sections
+    assert "Artifact guide / 产物说明" in readme.sections
+    assert "Safety notes / 安全说明" in readme.sections
+    assert readme.artifact_count >= 11
+    assert readme.artifact_kind_counts["html"] >= 3
+    assert readme.artifact_kind_counts["markdown"] >= 4
+    assert readme.artifact_guide
+
+
+def test_observer_run_readme_is_local_preview_only(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    readme = build_observer_run_readme(playback)
+    rendered = json.dumps(readme.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert readme.local_only is True
+    assert readme.preview_only is True
+    assert readme.files_copied is False
+    assert readme.archive_created is False
+    assert readme.upload_attempted is False
+    assert readme.email_sent is False
+    assert readme.command_executed is False
+    assert readme.settings_persisted is False
+    assert readme.public_safe is True
+    assert readme.dev_only is True
+    assert readme.not_authoritative is True
+    assert readme.raw_provider_body_persisted is False
+    assert readme.production_db_touched is False
+    assert readme.canonical_state_mutated is False
+    assert readme.review_enqueued is False
+    assert readme.table_loop_used is False
+    assert readme.behavior_memory_updated is False
+    assert "data/coc_runner.db" not in rendered
+    assert '"raw_provider_body":' not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+    assert "canonical_progression" not in rendered
+
+
+def test_observer_run_readme_markdown_and_html_render(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    readme = build_observer_run_readme(playback)
+    markdown = render_observer_run_readme_markdown(readme)
+    html = render_observer_run_readme_html(readme)
+
+    for text in (markdown, html):
+        assert "Observer Run README / 观战运行说明" in text
+        assert "What this is / 这是什么" in text
+        assert "Open first / 优先打开" in text
+        assert "How to navigate / 如何浏览" in text
+        assert "Artifact guide / 产物说明" in text
+        assert "Safety notes / 安全说明" in text
+        assert "Observer Start Here / 观战入口页" in text
+        assert "Replay Viewer / 回放页面" in text
+        assert "Observer Dashboard / 观战仪表盘" in text
+        assert "Bundle Manifest / 运行包清单" in text
+        assert "Observer Handoff Summary / 观战交接摘要" in text
+        assert "Local only / 仅本地" in text
+        assert "Preview only / 仅预览" in text
+        assert "No command executed / 未执行命令" in text
+        assert "No files copied / 未复制文件" in text
+        assert "No archive created / 未创建压缩包" in text
+        assert "No upload attempted / 未尝试上传" in text
+        assert "No email sent / 未发送邮件" in text
+        assert "data/coc_runner.db" not in text
+    assert "<script" not in html.casefold()
+
+
+def test_observer_run_readme_smoke_contains_status_fields(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    smoke = build_observer_run_readme_smoke_summary(playback)
+
+    assert smoke["success"] is True
+    assert smoke["observer_run_readme_present"] is True
+    assert smoke["title_present"] is True
+    assert smoke["open_first_artifact_id"] == "start_here_html"
+    assert smoke["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert smoke["sections_present"] is True
+    assert smoke["artifact_count"] >= 11
+    assert smoke["artifact_kind_counts"]["html"] >= 3
+    assert smoke["artifact_kind_counts"]["markdown"] >= 4
+    assert smoke["markdown_render_present"] is True
+    assert smoke["html_render_present"] is True
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["local_only"] is True
+    assert smoke["preview_only"] is True
     assert smoke["files_copied"] is False
     assert smoke["archive_created"] is False
     assert smoke["upload_attempted"] is False
