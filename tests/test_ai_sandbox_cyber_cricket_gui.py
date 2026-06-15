@@ -42,7 +42,10 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_HANDOFF_SUMMARY_PREVIEW_NAME,
     OBSERVER_RUN_README_SMOKE_JSON_NAME,
     OBSERVER_RUN_README_SMOKE_MD_NAME,
+    OBSERVER_RUN_README_PREVIEW_MD_NAME,
     OBSERVER_RUN_README_PREVIEW_NAME,
+    OBSERVER_README_ENTRYPOINT_SMOKE_JSON_NAME,
+    OBSERVER_README_ENTRYPOINT_SMOKE_MD_NAME,
     STATUS_JSON_NAME,
     CyberCricketGuiConfig,
     CyberCricketGuiState,
@@ -1172,7 +1175,32 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert readme_smoke["forbidden_hits"] == []
     assert (tmp_path / OBSERVER_RUN_README_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_RUN_README_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_RUN_README_PREVIEW_MD_NAME).exists()
     assert (tmp_path / OBSERVER_RUN_README_PREVIEW_NAME).exists()
+    readme_entrypoint = payload["observer_readme_entrypoint_smoke_summary"]
+    assert readme_entrypoint["success"] is True
+    assert readme_entrypoint["observer_readme_entrypoint_present"] is True
+    assert readme_entrypoint["observer_readme_html_present"] is True
+    assert readme_entrypoint["observer_readme_md_present"] is True
+    assert readme_entrypoint["guide_artifact_id"] == "observer_readme_html"
+    assert readme_entrypoint["entrypoint_artifact_id"] == "start_here_html"
+    assert readme_entrypoint["recommended_viewer_artifact_id"]
+    assert readme_entrypoint["artifact_index_includes_readme"] is True
+    assert readme_entrypoint["bundle_manifest_includes_readme"] is True
+    assert readme_entrypoint["related_artifacts_include_readme"] is True
+    assert readme_entrypoint["handoff_summary_includes_readme"] is True
+    assert readme_entrypoint["start_here_includes_readme"] is True
+    assert readme_entrypoint["safe_to_open_count"] >= 5
+    assert readme_entrypoint["files_copied"] is False
+    assert readme_entrypoint["archive_created"] is False
+    assert readme_entrypoint["upload_attempted"] is False
+    assert readme_entrypoint["email_sent"] is False
+    assert readme_entrypoint["command_executed"] is False
+    assert readme_entrypoint["unsafe_path_hits"] == []
+    assert readme_entrypoint["production_db_path_included"] is False
+    assert readme_entrypoint["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_README_ENTRYPOINT_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_README_ENTRYPOINT_SMOKE_MD_NAME).exists()
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -1325,6 +1353,12 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "Safety notes / 安全说明" in smoke_md
     assert "Local only / 仅本地" in smoke_md
     assert "Preview only / 仅预览" in smoke_md
+    assert "Observer README entrypoint smoke" in smoke_md
+    assert "观战运行说明入口产物 smoke" in smoke_md
+    assert "README HTML / README HTML" in smoke_md
+    assert "README Markdown / README Markdown" in smoke_md
+    assert "Guide Artifact / 说明产物" in smoke_md
+    assert "Observer Guide / 观战说明" in smoke_md
     dashboard_md = (tmp_path / OBSERVER_DASHBOARD_SMOKE_MD_NAME).read_text(
         encoding="utf-8"
     )
@@ -1552,6 +1586,39 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "<section" in readme_html
     assert "Observer Run README / 观战运行说明" in readme_html
     assert "<script" not in readme_html.casefold()
+    readme_entrypoint_md = (
+        tmp_path / OBSERVER_README_ENTRYPOINT_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    assert "Observer README entrypoint smoke" in readme_entrypoint_md
+    assert "观战 README 入口 smoke" in readme_entrypoint_md
+    assert "观战运行说明入口产物 smoke" in readme_entrypoint_md
+    assert "Observer Run README / 观战运行说明" in readme_entrypoint_md
+    assert "README HTML / README HTML" in readme_entrypoint_md
+    assert "README Markdown / README Markdown" in readme_entrypoint_md
+    assert "Guide Artifact / 说明产物" in readme_entrypoint_md
+    assert "Observer Guide / 观战说明" in readme_entrypoint_md
+    assert "Start Here / 从这里开始" in readme_entrypoint_md
+    assert "Start Here Page / 入口页" in readme_entrypoint_md
+    assert "Recommended Viewer / 推荐回放页面" in readme_entrypoint_md
+    assert "Replay / Observer Viewer" in readme_entrypoint_md
+    assert "Replay Viewer / 回放页面" in readme_entrypoint_md
+    assert "Safe Local Artifact / 安全本地产物" in readme_entrypoint_md
+    assert "entrypoint_artifact_id=start_here_html" in readme_entrypoint_md
+    assert "guide_artifact_id=observer_readme_html" in readme_entrypoint_md
+    assert "recommended_viewer_artifact_id=" in readme_entrypoint_md
+    assert "No files copied / 未复制文件" in readme_entrypoint_md
+    assert "No archive created / 未创建压缩包" in readme_entrypoint_md
+    assert "No upload attempted / 未尝试上传" in readme_entrypoint_md
+    assert "No email sent / 未发送邮件" in readme_entrypoint_md
+    assert "files_copied=false" in readme_entrypoint_md
+    assert "archive_created=false" in readme_entrypoint_md
+    assert "upload_attempted=false" in readme_entrypoint_md
+    assert "email_sent=false" in readme_entrypoint_md
+    assert "command_executed=false" in readme_entrypoint_md
+    assert "public_safe=true" in readme_entrypoint_md
+    assert "dev_only=true" in readme_entrypoint_md
+    assert "not_authoritative=true" in readme_entrypoint_md
+    assert "raw_provider_body_persisted=false" in readme_entrypoint_md
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

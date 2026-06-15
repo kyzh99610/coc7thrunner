@@ -93,6 +93,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_handoff_summary,
     build_observer_handoff_summary_smoke_summary,
     build_observer_run_readme,
+    build_observer_readme_entrypoint_smoke_summary,
     build_observer_run_readme_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
@@ -199,7 +200,10 @@ OBSERVER_HANDOFF_SUMMARY_SMOKE_MD_NAME = "observer-handoff-summary-smoke.md"
 OBSERVER_HANDOFF_SUMMARY_PREVIEW_NAME = "observer-handoff-summary-preview.html"
 OBSERVER_RUN_README_SMOKE_JSON_NAME = "observer-run-readme-smoke.json"
 OBSERVER_RUN_README_SMOKE_MD_NAME = "observer-run-readme-smoke.md"
+OBSERVER_RUN_README_PREVIEW_MD_NAME = "observer-run-readme-preview.md"
 OBSERVER_RUN_README_PREVIEW_NAME = "observer-run-readme-preview.html"
+OBSERVER_README_ENTRYPOINT_SMOKE_JSON_NAME = "observer-readme-entrypoint-smoke.json"
+OBSERVER_README_ENTRYPOINT_SMOKE_MD_NAME = "observer-readme-entrypoint-smoke.md"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -1192,7 +1196,17 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     handoff_preview_path = output_dir / OBSERVER_HANDOFF_SUMMARY_PREVIEW_NAME
     readme_json_path = output_dir / OBSERVER_RUN_README_SMOKE_JSON_NAME
     readme_md_path = output_dir / OBSERVER_RUN_README_SMOKE_MD_NAME
+    readme_preview_md_path = output_dir / OBSERVER_RUN_README_PREVIEW_MD_NAME
     readme_preview_path = output_dir / OBSERVER_RUN_README_PREVIEW_NAME
+    readme_preview_md_path.write_text(run_readme_markdown, encoding="utf-8")
+    readme_preview_path.write_text(run_readme_html, encoding="utf-8")
+    readme_entrypoint_smoke = build_observer_readme_entrypoint_smoke_summary(
+        playback
+    )
+    payload["observer_readme_entrypoint_smoke_summary"] = readme_entrypoint_smoke
+    report_payload["observer_readme_entrypoint_smoke_summary"] = (
+        readme_entrypoint_smoke
+    )
     report_payload["observer_handoff_summary_smoke_json_path"] = str(
         handoff_json_path
     )
@@ -1202,7 +1216,20 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     report_payload["observer_run_readme_smoke_json_path"] = str(readme_json_path)
     report_payload["observer_run_readme_smoke_md_path"] = str(readme_md_path)
+    report_payload["observer_run_readme_preview_md_path"] = str(
+        readme_preview_md_path
+    )
     report_payload["observer_run_readme_preview_path"] = str(readme_preview_path)
+    readme_entrypoint_json_path = (
+        output_dir / OBSERVER_README_ENTRYPOINT_SMOKE_JSON_NAME
+    )
+    readme_entrypoint_md_path = output_dir / OBSERVER_README_ENTRYPOINT_SMOKE_MD_NAME
+    report_payload["observer_readme_entrypoint_smoke_json_path"] = str(
+        readme_entrypoint_json_path
+    )
+    report_payload["observer_readme_entrypoint_smoke_md_path"] = str(
+        readme_entrypoint_md_path
+    )
     json_path.write_text(
         json.dumps(report_payload, ensure_ascii=False, sort_keys=True, indent=2),
         encoding="utf-8",
@@ -1327,7 +1354,23 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         _render_observer_run_readme_smoke_md(run_readme_smoke),
         encoding="utf-8",
     )
+    readme_preview_md_path.write_text(run_readme_markdown, encoding="utf-8")
     readme_preview_path.write_text(run_readme_html, encoding="utf-8")
+    readme_entrypoint_json_path.write_text(
+        json.dumps(
+            _public_observer_readme_entrypoint_smoke_payload(
+                readme_entrypoint_smoke
+            ),
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    readme_entrypoint_md_path.write_text(
+        _render_observer_readme_entrypoint_smoke_md(readme_entrypoint_smoke),
+        encoding="utf-8",
+    )
     return report_payload
 
 
@@ -2161,6 +2204,9 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     readme_markdown = _text(payload.get("observer_run_readme_markdown"))
     readme_html = _text(payload.get("observer_run_readme_html"))
     readme_smoke = _mapping(payload.get("observer_run_readme_smoke_summary"))
+    readme_entrypoint = _mapping(
+        payload.get("observer_readme_entrypoint_smoke_summary")
+    )
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -2633,6 +2679,38 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             f"- artifact_count: `{readme_smoke.get('artifact_count')}`",
             readme_markdown,
             readme_html,
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+            "## Observer README entrypoint smoke",
+            "",
+            "## 观战运行说明入口产物 smoke",
+            "",
+            "- Observer Run README / 观战运行说明",
+            "- README HTML / README HTML",
+            "- README Markdown / README Markdown",
+            "- Guide Artifact / 说明产物",
+            "- Observer Guide / 观战说明",
+            "- Start Here Page / 入口页",
+            "- Recommended Viewer / 推荐回放页面",
+            "- Replay Viewer / 回放页面",
+            "- Safe Local Artifact / 安全本地产物",
+            f"- observer_readme_entrypoint_present: `{readme_entrypoint.get('observer_readme_entrypoint_present')}`",
+            f"- guide_artifact_id: `{readme_entrypoint.get('guide_artifact_id')}`",
+            f"- entrypoint_artifact_id: `{readme_entrypoint.get('entrypoint_artifact_id')}`",
+            f"- recommended_viewer_artifact_id: `{readme_entrypoint.get('recommended_viewer_artifact_id')}`",
+            f"- safe_to_open_count: `{readme_entrypoint.get('safe_to_open_count')}`",
+            "- No files copied / 未复制文件",
+            "- No archive created / 未创建压缩包",
+            "- No upload attempted / 未尝试上传",
+            "- No email sent / 未发送邮件",
             "- public_safe=true",
             "- dev_only=true",
             "- not_authoritative=true",
@@ -3229,6 +3307,83 @@ def _render_observer_run_readme_smoke_md(payload: Mapping[str, Any]) -> str:
             "No upload attempted / 未尝试上传",
             "No email sent / 未发送邮件",
             f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
+            f"public_safe={str(payload.get('public_safe')).lower()}",
+            f"dev_only={str(payload.get('dev_only')).lower()}",
+            f"not_authoritative={str(payload.get('not_authoritative')).lower()}",
+            f"raw_provider_body_persisted={str(payload.get('raw_provider_body_persisted')).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def _public_observer_readme_entrypoint_smoke_payload(
+    payload: Mapping[str, Any],
+) -> JsonObject:
+    return dict(payload)
+
+
+def _render_observer_readme_entrypoint_smoke_md(
+    payload: Mapping[str, Any],
+) -> str:
+    forbidden_hits = ", ".join(str(item) for item in _list(payload.get("forbidden_hits")))
+    forbidden_hits = forbidden_hits or "none"
+    kind_counts = _mapping(payload.get("artifact_kind_counts"))
+    kind_text = ", ".join(f"{key}={value}" for key, value in sorted(kind_counts.items()))
+    return "\n".join(
+        (
+            "# Observer README entrypoint smoke",
+            "",
+            "## 观战 README 入口 smoke",
+            "## 观战运行说明入口产物 smoke",
+            "",
+            f"- success: `{payload.get('success')}`",
+            f"- observer_readme_entrypoint_present: `{payload.get('observer_readme_entrypoint_present')}`",
+            f"- observer_readme_html_present: `{payload.get('observer_readme_html_present')}`",
+            f"- observer_readme_md_present: `{payload.get('observer_readme_md_present')}`",
+            f"- guide_artifact_id: `{payload.get('guide_artifact_id')}`",
+            f"- guide_artifact_id={payload.get('guide_artifact_id')}",
+            f"- entrypoint_artifact_id: `{payload.get('entrypoint_artifact_id')}`",
+            f"- entrypoint_artifact_id={payload.get('entrypoint_artifact_id')}",
+            f"- recommended_viewer_artifact_id: `{payload.get('recommended_viewer_artifact_id')}`",
+            f"- recommended_viewer_artifact_id={payload.get('recommended_viewer_artifact_id')}",
+            f"- artifact_index_includes_readme: `{payload.get('artifact_index_includes_readme')}`",
+            f"- bundle_manifest_includes_readme: `{payload.get('bundle_manifest_includes_readme')}`",
+            f"- related_artifacts_include_readme: `{payload.get('related_artifacts_include_readme')}`",
+            f"- handoff_summary_includes_readme: `{payload.get('handoff_summary_includes_readme')}`",
+            f"- start_here_includes_readme: `{payload.get('start_here_includes_readme')}`",
+            f"- artifact_kind_counts: `{kind_text or 'none'}`",
+            f"- safe_to_open_count: `{payload.get('safe_to_open_count')}`",
+            f"- files_copied: `{payload.get('files_copied')}`",
+            f"- files_copied={str(payload.get('files_copied')).lower()}",
+            f"- archive_created: `{payload.get('archive_created')}`",
+            f"- archive_created={str(payload.get('archive_created')).lower()}",
+            f"- upload_attempted: `{payload.get('upload_attempted')}`",
+            f"- upload_attempted={str(payload.get('upload_attempted')).lower()}",
+            f"- email_sent: `{payload.get('email_sent')}`",
+            f"- email_sent={str(payload.get('email_sent')).lower()}",
+            f"- command_executed: `{payload.get('command_executed')}`",
+            f"- command_executed={str(payload.get('command_executed')).lower()}",
+            f"- forbidden_hits: `{forbidden_hits}`",
+            "",
+            "Observer Run README / 观战运行说明",
+            "README HTML / README HTML",
+            "README Markdown / README Markdown",
+            "Guide Artifact / 说明产物",
+            "Observer Guide / 观战说明",
+            "Start Here / 从这里开始",
+            "Start Here Page / 入口页",
+            "Recommended Viewer / 推荐回放页面",
+            "Replay / Observer Viewer",
+            "Replay Viewer / 回放页面",
+            "Safe Local Artifact / 安全本地产物",
+            "No files copied / 未复制文件",
+            "No archive created / 未创建压缩包",
+            "No upload attempted / 未尝试上传",
+            "No email sent / 未发送邮件",
             f"public_safe={str(payload.get('public_safe')).lower()}",
             f"dev_only={str(payload.get('dev_only')).lower()}",
             f"not_authoritative={str(payload.get('not_authoritative')).lower()}",

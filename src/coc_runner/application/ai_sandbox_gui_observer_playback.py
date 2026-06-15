@@ -750,6 +750,8 @@ class ObserverRunReadme:
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "start_here_html": ("Start Here HTML / 入口页 HTML", "html"),
     "start_here_md": ("Start Here Markdown / 入口页 Markdown", "markdown"),
+    "observer_readme_html": ("README HTML / README HTML", "html"),
+    "observer_readme_md": ("README Markdown / README Markdown", "markdown"),
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
     "preview_md": ("Preview Markdown / 预览 Markdown", "markdown"),
@@ -765,6 +767,8 @@ ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
 ARTIFACT_LINK_ORDER: tuple[str, ...] = (
     "start_here_html",
     "start_here_md",
+    "observer_readme_html",
+    "observer_readme_md",
     "replay_viewer_html",
     "html_report",
     "preview_md",
@@ -787,6 +791,8 @@ OBSERVER_BUNDLE_REQUIRED_ARTIFACT_IDS: tuple[str, ...] = (
 OBSERVER_BUNDLE_OPTIONAL_ARTIFACT_IDS: tuple[str, ...] = (
     "start_here_html",
     "start_here_md",
+    "observer_readme_html",
+    "observer_readme_md",
     "gameplay_eval_json",
     "gameplay_eval_md",
     "launcher_status_json",
@@ -801,6 +807,12 @@ OBSERVER_START_HERE_MD_NAMES: tuple[str, ...] = (
     "observer-start-here-preview.md",
     "observer-start-here-smoke.md",
     "observer-start-here-real-smoke.md",
+)
+OBSERVER_RUN_README_HTML_NAME = "observer-run-readme-preview.html"
+OBSERVER_RUN_README_MD_NAMES: tuple[str, ...] = (
+    "observer-run-readme-preview.md",
+    "observer-run-readme-smoke.md",
+    "observer-run-readme-real-smoke.md",
 )
 
 
@@ -1352,6 +1364,7 @@ def build_safe_artifact_link_index(
 ) -> tuple[ObserverSafeArtifactLink, ...]:
     safe_links = sanitize_safe_artifact_links(playback_summary.safe_artifact_links)
     safe_links.update(build_observer_start_here_artifact_links(playback_summary))
+    safe_links.update(build_observer_readme_artifact_links(playback_summary))
     rows = []
     for artifact_id in ARTIFACT_LINK_ORDER:
         path = safe_links.get(artifact_id)
@@ -1395,6 +1408,35 @@ def build_observer_start_here_artifact_links(
         md_text = str(md_path)
         if _safe_artifact_path_text(md_text) == md_text:
             rows["start_here_md"] = md_text
+            break
+    return rows
+
+
+def build_observer_readme_artifact_links(
+    playback_summary: ObserverPlaybackSummary,
+) -> dict[str, str]:
+    safe_links = sanitize_safe_artifact_links(playback_summary.safe_artifact_links)
+    rows: dict[str, str] = {}
+    for artifact_id in ("observer_readme_html", "observer_readme_md"):
+        existing = safe_links.get(artifact_id)
+        if existing:
+            rows[artifact_id] = existing
+    output_folder = safe_links.get("output_folder")
+    if not output_folder:
+        return rows
+    folder = Path(output_folder)
+    html_path = folder / OBSERVER_RUN_README_HTML_NAME
+    if html_path.exists():
+        html_text = str(html_path)
+        if _safe_artifact_path_text(html_text) == html_text:
+            rows["observer_readme_html"] = html_text
+    for md_name in OBSERVER_RUN_README_MD_NAMES:
+        md_path = folder / md_name
+        if not md_path.exists():
+            continue
+        md_text = str(md_path)
+        if _safe_artifact_path_text(md_text) == md_text:
+            rows["observer_readme_md"] = md_text
             break
     return rows
 
@@ -2707,6 +2749,11 @@ def render_observer_artifact_index_markdown(
             "Start Here Page / 入口页",
             "Start Here HTML / 入口页 HTML",
             "Start Here Markdown / 入口页 Markdown",
+            "Observer Run README / 观战运行说明",
+            "README HTML / README HTML",
+            "README Markdown / README Markdown",
+            "Guide Artifact / 说明产物",
+            "Observer Guide / 观战说明",
             "Replay Viewer / 回放页面",
             "Dashboard Report / 仪表盘报告",
             "Preview Markdown / 预览 Markdown",
@@ -2755,7 +2802,10 @@ def render_observer_artifact_index_html(
         "Preview Markdown / 预览 Markdown; Gameplay Eval / 跑团评估; "
         "Launcher Status / 启动器状态; Run JSON / 运行 JSON; "
         "Output Folder / 输出目录; Start Here Page / 入口页; "
-        "Start Here HTML / 入口页 HTML; Start Here Markdown / 入口页 Markdown</p>"
+        "Start Here HTML / 入口页 HTML; Start Here Markdown / 入口页 Markdown; "
+        "Observer Run README / 观战运行说明; README HTML / README HTML; "
+        "README Markdown / README Markdown; Guide Artifact / 说明产物; "
+        "Observer Guide / 观战说明</p>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
         "No table-loop; No behavior memory update</p>"
         "</section>"
@@ -2940,6 +2990,11 @@ def render_observer_bundle_manifest_markdown(
             "Start Here Page / 入口页",
             "Start Here HTML / 入口页 HTML",
             "Start Here Markdown / 入口页 Markdown",
+            "Observer Run README / 观战运行说明",
+            "README HTML / README HTML",
+            "README Markdown / README Markdown",
+            "Guide Artifact / 说明产物",
+            "Observer Guide / 观战说明",
             "Replay Viewer / 回放页面",
             "HTML Report / HTML 报告",
             "Preview Markdown / 预览 Markdown",
@@ -2997,7 +3052,10 @@ def render_observer_bundle_manifest_html(
         f"<ul>{rows}</ul>"
         "<p>Replay Viewer / 回放页面; HTML Report / HTML 报告; "
         "Preview Markdown / 预览 Markdown; Start Here Page / 入口页; "
-        "Start Here HTML / 入口页 HTML; Start Here Markdown / 入口页 Markdown</p>"
+        "Start Here HTML / 入口页 HTML; Start Here Markdown / 入口页 Markdown; "
+        "Observer Run README / 观战运行说明; README HTML / README HTML; "
+        "README Markdown / README Markdown; Guide Artifact / 说明产物; "
+        "Observer Guide / 观战说明</p>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
         "No table-loop; No behavior memory update</p>"
         "</section>"
@@ -3174,6 +3232,11 @@ def render_observer_start_here_markdown(
         "Replay Viewer / 回放页面",
         "Dashboard Report / 仪表盘报告",
         "Preview Markdown / 预览 Markdown",
+        "Observer Run README / 观战运行说明",
+        "README HTML / README HTML",
+        "README Markdown / README Markdown",
+        "Guide Artifact / 说明产物",
+        "Observer Guide / 观战说明",
         f"artifact_index_summary_present={str(start_here_page.artifact_index_summary_present).lower()}",
         f"bundle_manifest_summary_present={str(start_here_page.bundle_manifest_summary_present).lower()}",
         f"files_copied={str(start_here_page.files_copied).lower()}",
@@ -3216,7 +3279,10 @@ def render_observer_start_here_html(
         "<p>No files copied / 未复制文件; No archive created / 未创建压缩包; "
         "No upload attempted / 未尝试上传</p>"
         "<p>Replay Viewer / 回放页面; Dashboard Report / 仪表盘报告; "
-        "Preview Markdown / 预览 Markdown</p>"
+        "Preview Markdown / 预览 Markdown; "
+        "Observer Run README / 观战运行说明; README HTML / README HTML; "
+        "README Markdown / README Markdown; Guide Artifact / 说明产物; "
+        "Observer Guide / 观战说明</p>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
         "No table-loop; No behavior memory update</p>"
         "</section>"
@@ -3534,6 +3600,11 @@ def render_observer_handoff_markdown(
         "Artifact Index / 产物索引",
         "Run Bundle Manifest / 运行包清单",
         "Observer Dashboard / 观战仪表盘",
+        "Observer Run README / 观战运行说明",
+        "README HTML / README HTML",
+        "README Markdown / README Markdown",
+        "Guide Artifact / 说明产物",
+        "Observer Guide / 观战说明",
     ]
     lines.extend(handoff_summary.safety_summary)
     lines.extend(
@@ -3580,7 +3651,9 @@ def render_observer_handoff_html(
         f"<p>Included Artifacts / 包含产物: {handoff_summary.included_artifact_count}</p>"
         f"<p>{escape(_artifact_kind_count_text(handoff_summary.artifact_kind_counts))}</p>"
         "<p>Artifact Index / 产物索引; Run Bundle Manifest / 运行包清单; "
-        "Observer Dashboard / 观战仪表盘</p>"
+        "Observer Dashboard / 观战仪表盘; Observer Run README / 观战运行说明; "
+        "README HTML / README HTML; README Markdown / README Markdown; "
+        "Guide Artifact / 说明产物; Observer Guide / 观战说明</p>"
         f"<ul>{safety_rows}</ul>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
         "No table-loop; No behavior memory update</p>"
@@ -3930,6 +4003,163 @@ def build_observer_run_readme_smoke_summary(
         "forbidden_hits": forbidden_hits,
         "markdown_section": markdown,
         "html_section": html,
+    }
+
+
+def build_observer_readme_entrypoint_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    bundle_manifest = build_observer_run_bundle_manifest(playback_summary)
+    related_artifacts = build_related_artifacts_for_timeline_selection(
+        playback_summary,
+        playback_summary.selected_timeline_index,
+    )
+    handoff_summary = build_observer_handoff_summary(playback_summary)
+    start_here_page = build_observer_start_here_page(playback_summary)
+    start_here_text = (
+        render_observer_start_here_markdown(start_here_page)
+        + "\n"
+        + render_observer_start_here_html(start_here_page)
+    )
+    artifact_ids = {artifact.artifact_id for artifact in artifact_index.artifacts}
+    bundle_ids = {artifact.artifact_id for artifact in bundle_manifest.artifacts}
+    related_ids = {artifact.artifact_id for artifact in related_artifacts.artifact_links}
+    handoff_text = (
+        json.dumps(handoff_summary.as_payload(), ensure_ascii=False, sort_keys=True)
+        + "\n"
+        + render_observer_handoff_markdown(handoff_summary)
+        + "\n"
+        + render_observer_handoff_html(handoff_summary)
+    )
+    readme_ids = {"observer_readme_html", "observer_readme_md"}
+    combined = json.dumps(
+        {
+            "artifact_ids": sorted(artifact_ids),
+            "bundle_ids": sorted(bundle_ids),
+            "related_ids": sorted(related_ids),
+            "handoff": handoff_summary.as_payload(),
+            "start_here": start_here_page.as_payload(),
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    combined = f"{combined}\n{handoff_text}\n{start_here_text}"
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    artifact_index_includes_readme = readme_ids.issubset(artifact_ids)
+    bundle_manifest_includes_readme = readme_ids.issubset(bundle_ids)
+    related_artifacts_include_readme = readme_ids.issubset(related_ids)
+    handoff_summary_includes_readme = (
+        "Observer Run README / 观战运行说明" in handoff_text
+        and "README HTML / README HTML" in handoff_text
+        and "README Markdown / README Markdown" in handoff_text
+    )
+    start_here_includes_readme = (
+        "Observer Run README / 观战运行说明" in start_here_text
+        and "README HTML / README HTML" in start_here_text
+        and "README Markdown / README Markdown" in start_here_text
+    )
+    entrypoint = select_observer_entrypoint_artifact(artifact_index)
+    recommended = select_recommended_observer_artifact(artifact_index)
+    return {
+        "success": (
+            artifact_index_includes_readme
+            and bundle_manifest_includes_readme
+            and related_artifacts_include_readme
+            and handoff_summary_includes_readme
+            and start_here_includes_readme
+            and entrypoint is not None
+            and recommended is not None
+            and not forbidden_hits
+        ),
+        "observer_readme_entrypoint_present": artifact_index_includes_readme,
+        "observer_readme_html_present": "observer_readme_html" in artifact_ids,
+        "observer_readme_md_present": "observer_readme_md" in artifact_ids,
+        "guide_artifact_id": (
+            "observer_readme_html" if "observer_readme_html" in artifact_ids else ""
+        ),
+        "entrypoint_artifact_id": entrypoint.artifact_id if entrypoint else "",
+        "recommended_viewer_artifact_id": (
+            recommended.artifact_id if recommended else ""
+        ),
+        "artifact_index_includes_readme": artifact_index_includes_readme,
+        "bundle_manifest_includes_readme": bundle_manifest_includes_readme,
+        "related_artifacts_include_readme": related_artifacts_include_readme,
+        "handoff_summary_includes_readme": handoff_summary_includes_readme,
+        "start_here_includes_readme": start_here_includes_readme,
+        "artifact_kind_counts": artifact_index.artifact_kind_counts,
+        "safe_to_open_count": sum(
+            1 for artifact in artifact_index.artifacts if artifact.safe_to_open
+        ),
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "command_executed": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": (
+            artifact_index.public_safe
+            and bundle_manifest.public_safe
+            and related_artifacts.public_safe
+            and handoff_summary.public_safe
+            and start_here_page.public_safe
+        ),
+        "dev_only": (
+            artifact_index.dev_only
+            and bundle_manifest.dev_only
+            and related_artifacts.dev_only
+            and handoff_summary.dev_only
+            and start_here_page.dev_only
+        ),
+        "not_authoritative": (
+            artifact_index.not_authoritative
+            and bundle_manifest.not_authoritative
+            and related_artifacts.not_authoritative
+            and handoff_summary.not_authoritative
+            and start_here_page.not_authoritative
+        ),
+        "raw_provider_body_persisted": (
+            artifact_index.raw_provider_body_persisted
+            or bundle_manifest.raw_provider_body_persisted
+            or handoff_summary.raw_provider_body_persisted
+            or start_here_page.raw_provider_body_persisted
+        ),
+        "production_db_touched": (
+            artifact_index.production_db_touched
+            or bundle_manifest.production_db_touched
+            or handoff_summary.production_db_touched
+            or start_here_page.production_db_touched
+        ),
+        "canonical_state_mutated": (
+            artifact_index.canonical_state_mutated
+            or bundle_manifest.canonical_state_mutated
+            or related_artifacts.canonical_state_mutated
+            or handoff_summary.canonical_state_mutated
+            or start_here_page.canonical_state_mutated
+        ),
+        "review_enqueued": (
+            artifact_index.review_enqueued
+            or bundle_manifest.review_enqueued
+            or related_artifacts.review_enqueued
+            or handoff_summary.review_enqueued
+            or start_here_page.review_enqueued
+        ),
+        "table_loop_used": (
+            artifact_index.table_loop_used
+            or bundle_manifest.table_loop_used
+            or related_artifacts.table_loop_used
+            or handoff_summary.table_loop_used
+            or start_here_page.table_loop_used
+        ),
+        "behavior_memory_updated": (
+            artifact_index.behavior_memory_updated
+            or bundle_manifest.behavior_memory_updated
+            or related_artifacts.behavior_memory_updated
+            or handoff_summary.behavior_memory_updated
+            or start_here_page.behavior_memory_updated
+        ),
+        "forbidden_hits": forbidden_hits,
     }
 
 
@@ -4634,6 +4864,8 @@ def _artifact_index_label(artifact_id: str, fallback: str) -> str:
     labels = {
         "start_here_html": "Start Here HTML / 入口页 HTML",
         "start_here_md": "Start Here Markdown / 入口页 Markdown",
+        "observer_readme_html": "README HTML / README HTML",
+        "observer_readme_md": "README Markdown / README Markdown",
         "replay_viewer_html": "Replay Viewer / 回放页面",
         "html_report": "Dashboard Report / 仪表盘报告",
         "preview_md": "Preview Markdown / 预览 Markdown",

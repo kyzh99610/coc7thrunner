@@ -31,6 +31,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_start_here_smoke_summary,
     build_observer_handoff_summary,
     build_observer_handoff_summary_smoke_summary,
+    build_observer_readme_artifact_links,
+    build_observer_readme_entrypoint_smoke_summary,
     build_observer_run_readme,
     build_observer_run_readme_smoke_summary,
     build_observer_workspace_preview,
@@ -2799,6 +2801,115 @@ def test_observer_run_readme_smoke_contains_status_fields(
     assert smoke["forbidden_hits"] == []
 
 
+def test_readme_artifact_links_are_known_safe_artifacts(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    links = build_observer_readme_artifact_links(playback)
+
+    assert "observer_readme_html" in links
+    assert "observer_readme_md" in links
+    assert links["observer_readme_html"].endswith("observer-run-readme-preview.html")
+    assert links["observer_readme_md"].endswith("observer-run-readme-preview.md")
+    assert "data/coc_runner.db" not in json.dumps(links, sort_keys=True)
+
+
+def test_readme_artifacts_are_in_artifact_index_and_bundle(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    artifact_index = build_observer_artifact_landing_index(playback)
+    bundle_manifest = build_observer_run_bundle_manifest(playback)
+    artifact_ids = {artifact.artifact_id for artifact in artifact_index.artifacts}
+    bundle_ids = {artifact.artifact_id for artifact in bundle_manifest.artifacts}
+
+    assert "observer_readme_html" in artifact_ids
+    assert "observer_readme_md" in artifact_ids
+    assert "observer_readme_html" in bundle_ids
+    assert "observer_readme_md" in bundle_ids
+    assert bundle_manifest.recommended_artifact_id == "replay_viewer_html"
+    assert bundle_manifest.artifact_kind_counts["html"] >= 4
+    assert bundle_manifest.artifact_kind_counts["markdown"] >= 5
+
+
+def test_readme_artifacts_are_in_related_artifacts(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    related = build_related_artifacts_for_timeline_selection(playback, 0)
+    related_ids = {artifact.artifact_id for artifact in related.artifact_links}
+
+    assert "observer_readme_html" in related_ids
+    assert "observer_readme_md" in related_ids
+    assert related.artifact_kind_counts["html"] >= 4
+    assert related.artifact_kind_counts["markdown"] >= 5
+    assert related.public_safe is True
+    assert related.dev_only is True
+    assert related.not_authoritative is True
+
+
+def test_handoff_and_start_here_include_readme_labels(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    handoff = build_observer_handoff_summary(playback)
+    start_here = build_observer_start_here_page(playback)
+    handoff_text = render_observer_handoff_markdown(handoff)
+    start_here_text = render_observer_start_here_markdown(start_here)
+
+    for text in (handoff_text, start_here_text):
+        assert "Observer Run README / 观战运行说明" in text
+        assert "README HTML / README HTML" in text
+        assert "README Markdown / README Markdown" in text
+        assert "Guide Artifact / 说明产物" in text
+        assert "Observer Guide / 观战说明" in text
+        assert "data/coc_runner.db" not in text
+
+
+def test_readme_entrypoint_smoke_summary_contains_status_fields(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    smoke = build_observer_readme_entrypoint_smoke_summary(playback)
+
+    assert smoke["success"] is True
+    assert smoke["observer_readme_entrypoint_present"] is True
+    assert smoke["observer_readme_html_present"] is True
+    assert smoke["observer_readme_md_present"] is True
+    assert smoke["guide_artifact_id"] == "observer_readme_html"
+    assert smoke["entrypoint_artifact_id"] == "start_here_html"
+    assert smoke["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert smoke["artifact_index_includes_readme"] is True
+    assert smoke["bundle_manifest_includes_readme"] is True
+    assert smoke["related_artifacts_include_readme"] is True
+    assert smoke["handoff_summary_includes_readme"] is True
+    assert smoke["start_here_includes_readme"] is True
+    assert smoke["safe_to_open_count"] >= 13
+    assert smoke["artifact_kind_counts"]["html"] >= 4
+    assert smoke["artifact_kind_counts"]["markdown"] >= 5
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["public_safe"] is True
+    assert smoke["dev_only"] is True
+    assert smoke["not_authoritative"] is True
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["production_db_touched"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
+    assert smoke["forbidden_hits"] == []
+
+
 def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:
     output_dir = _completed_output(tmp_path)
     run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
@@ -3145,6 +3256,19 @@ def _completed_output_with_start_here(tmp_path: Path) -> Path:
     )
     (output_dir / "observer-start-here-preview.md").write_text(
         "Observer Start Here / 观战入口页",
+        encoding="utf-8",
+    )
+    return output_dir
+
+
+def _completed_output_with_readme(tmp_path: Path) -> Path:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    (output_dir / "observer-run-readme-preview.html").write_text(
+        "<section>Observer Run README / 观战运行说明</section>",
+        encoding="utf-8",
+    )
+    (output_dir / "observer-run-readme-preview.md").write_text(
+        "Observer Run README / 观战运行说明",
         encoding="utf-8",
     )
     return output_dir
