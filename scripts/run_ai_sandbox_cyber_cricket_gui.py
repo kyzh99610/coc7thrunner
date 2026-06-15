@@ -78,9 +78,13 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_replay_search_results,
     build_observer_outline_navigation,
     build_observer_session_outline,
+    build_related_artifacts_for_outline_group,
+    build_related_artifacts_for_search_result,
+    build_related_artifacts_for_timeline_selection,
     filter_observer_replay_items,
     render_observer_outline_navigation_text,
     render_observer_playback_text,
+    render_related_artifacts_text,
     render_observer_replay_filter_search_text,
     render_observer_replay_search_navigation_text,
     render_observer_session_outline_text,
@@ -237,6 +241,17 @@ PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "collapsed_groups": "Collapsed Groups / 折叠分组",
     "member_preview": "Member Preview / 条目预览",
     "group_search_context": "Group Search Context / 分组搜索上下文",
+    "related_artifacts": "Related Artifacts / 相关产物",
+    "open_safe_artifact": "Open Safe Artifact / 打开安全产物",
+    "artifact_links": "Artifact Links / 产物链接",
+    "replay_viewer": "Replay Viewer / 回放页面",
+    "html_report": "HTML Report / HTML 报告",
+    "preview_markdown": "Preview Markdown / 预览 Markdown",
+    "gameplay_eval": "Gameplay Eval / 跑团评估",
+    "launcher_status": "Launcher Status / 启动器状态",
+    "output_folder": "Output Folder / 输出目录",
+    "variant_run_json": "Variant Run JSON / 变体运行 JSON",
+    "no_related_artifacts": "No related artifacts / 无相关产物",
     "fallback": (
         "Run completed, but playback details are not available yet. / "
         "跑团已完成，但观战回放细节暂不可用。"
@@ -785,6 +800,18 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         selected_group_id="npc-claim",
         expanded_group_ids=("npc-claim", "clue"),
     )
+    timeline_related_artifacts = build_related_artifacts_for_timeline_selection(
+        playback,
+        playback.selected_timeline_index,
+    )
+    search_result_related_artifacts = build_related_artifacts_for_search_result(
+        playback,
+        replay_navigation.selected_result,
+    )
+    outline_group_related_artifacts = build_related_artifacts_for_outline_group(
+        playback,
+        session_outline.selected_group,
+    )
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -819,6 +846,22 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "session_outline_navigation_summary": outline_navigation.as_payload(),
         "session_outline_navigation_text": render_observer_outline_navigation_text(
             outline_navigation
+        ),
+        "timeline_related_artifacts_summary": timeline_related_artifacts.as_payload(),
+        "timeline_related_artifacts_text": render_related_artifacts_text(
+            timeline_related_artifacts
+        ),
+        "search_result_related_artifacts_summary": (
+            search_result_related_artifacts.as_payload()
+        ),
+        "search_result_related_artifacts_text": render_related_artifacts_text(
+            search_result_related_artifacts
+        ),
+        "outline_group_related_artifacts_summary": (
+            outline_group_related_artifacts.as_payload()
+        ),
+        "outline_group_related_artifacts_text": render_related_artifacts_text(
+            outline_group_related_artifacts
         ),
         "command": command,
         "raw_provider_body_persisted": False,
@@ -1640,6 +1683,9 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     replay_navigation_text = _text(payload.get("replay_search_navigation_text"))
     session_outline_text = _text(payload.get("session_outline_text"))
     outline_navigation_text = _text(payload.get("session_outline_navigation_text"))
+    timeline_artifacts_text = _text(payload.get("timeline_related_artifacts_text"))
+    search_artifacts_text = _text(payload.get("search_result_related_artifacts_text"))
+    outline_artifacts_text = _text(payload.get("outline_group_related_artifacts_text"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -1740,6 +1786,36 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- Member Preview / 条目预览",
             "- Group Search Context / 分组搜索上下文",
             outline_navigation_text,
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+            "## Related artifact links smoke",
+            "",
+            "## 相关产物链接 smoke",
+            "",
+            "- Related Artifacts / 相关产物",
+            "- Open Safe Artifact / 打开安全产物",
+            "- Artifact Links / 产物链接",
+            "- Replay Viewer / 回放页面",
+            "- HTML Report / HTML 报告",
+            "- Preview Markdown / 预览 Markdown",
+            "- Gameplay Eval / 跑团评估",
+            "- Launcher Status / 启动器状态",
+            "- Output Folder / 输出目录",
+            "- Variant Run JSON / 变体运行 JSON",
+            "selected timeline related artifacts",
+            timeline_artifacts_text,
+            "selected search result related artifacts",
+            search_artifacts_text,
+            "selected outline group related artifacts",
+            outline_artifacts_text,
             "- public_safe=true",
             "- dev_only=true",
             "- not_authoritative=true",

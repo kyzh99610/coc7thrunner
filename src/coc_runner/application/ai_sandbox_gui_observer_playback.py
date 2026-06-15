@@ -261,6 +261,69 @@ class ObserverSessionOutlineNavigation:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverSafeArtifactLink:
+    artifact_id: str
+    label: str
+    path: str
+    artifact_kind: str
+    safe_to_open: bool = True
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObserverRelatedArtifacts:
+    related_artifacts_present: bool
+    selected_context_kind: str
+    selected_context_id: str
+    artifact_links: tuple[ObserverSafeArtifactLink, ...] = field(default_factory=tuple)
+    artifact_kind_counts: Mapping[str, int] = field(default_factory=dict)
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["artifact_links"] = [item.as_payload() for item in self.artifact_links]
+        payload["artifact_kind_counts"] = dict(self.artifact_kind_counts)
+        return payload
+
+
+ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
+    "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
+    "html_report": ("HTML Report / HTML 报告", "html"),
+    "preview_md": ("Preview Markdown / 预览 Markdown", "markdown"),
+    "gameplay_eval_json": ("Gameplay Eval / 跑团评估", "json"),
+    "gameplay_eval_md": ("Gameplay Eval / 跑团评估", "markdown"),
+    "launcher_status_json": ("Launcher Status / 启动器状态", "json"),
+    "launcher_status_md": ("Launcher Status / 启动器状态", "markdown"),
+    "output_folder": ("Output Folder / 输出目录", "folder"),
+    "variant_run_json": ("Variant Run JSON / 变体运行 JSON", "json"),
+}
+
+
+ARTIFACT_LINK_ORDER: tuple[str, ...] = (
+    "replay_viewer_html",
+    "html_report",
+    "preview_md",
+    "gameplay_eval_json",
+    "gameplay_eval_md",
+    "launcher_status_json",
+    "launcher_status_md",
+    "output_folder",
+    "variant_run_json",
+)
+
+
 REPLAY_FILTER_OPTIONS: tuple[ObserverReplayFilterOption, ...] = (
     ObserverReplayFilterOption("all", "All", "全部"),
     ObserverReplayFilterOption(
@@ -434,6 +497,12 @@ def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
             render_observer_outline_navigation_text(
                 build_observer_outline_navigation(
                     build_observer_session_outline(summary)
+                )
+            ),
+            render_related_artifacts_text(
+                build_related_artifacts_for_timeline_selection(
+                    summary,
+                    summary.selected_timeline_index,
                 )
             ),
             f"spectator_readability_label={summary.spectator_readability_label or 'not_available'}",
@@ -772,6 +841,87 @@ def build_outline_search_context_for_group(
     }
 
 
+def sanitize_safe_artifact_links(
+    artifact_links: Mapping[str, str],
+) -> dict[str, str]:
+    return {
+        artifact_id: path
+        for artifact_id in ARTIFACT_LINK_ORDER
+        for path in (_safe_artifact_path_text(artifact_links.get(artifact_id)),)
+        if path
+    }
+
+
+def build_safe_artifact_link_index(
+    playback_summary: ObserverPlaybackSummary,
+) -> tuple[ObserverSafeArtifactLink, ...]:
+    safe_links = sanitize_safe_artifact_links(playback_summary.safe_artifact_links)
+    rows = []
+    for artifact_id in ARTIFACT_LINK_ORDER:
+        path = safe_links.get(artifact_id)
+        if not path:
+            continue
+        label, artifact_kind = ARTIFACT_LINK_DEFINITIONS[artifact_id]
+        rows.append(
+            ObserverSafeArtifactLink(
+                artifact_id=artifact_id,
+                label=label,
+                path=path,
+                artifact_kind=artifact_kind,
+                safe_to_open=True,
+            )
+        )
+    return tuple(rows)
+
+
+def build_related_artifacts_for_timeline_selection(
+    playback_summary: ObserverPlaybackSummary,
+    selected_timeline_index: int,
+) -> ObserverRelatedArtifacts:
+    if playback_summary.timeline_items:
+        index = _selected_index(selected_timeline_index, playback_summary.timeline_items)
+    else:
+        index = 0
+    return _related_artifacts(
+        playback_summary,
+        selected_context_kind="timeline_beat",
+        selected_context_id=f"timeline-{index:02d}",
+    )
+
+
+def build_related_artifacts_for_search_result(
+    playback_summary: ObserverPlaybackSummary,
+    selected_result: ObserverReplaySearchMatch | None,
+) -> ObserverRelatedArtifacts:
+    return _related_artifacts(
+        playback_summary,
+        selected_context_kind="search_result",
+        selected_context_id=(
+            selected_result.result_id if selected_result else "search-result-none"
+        ),
+    )
+
+
+def build_related_artifacts_for_outline_group(
+    playback_summary: ObserverPlaybackSummary,
+    selected_group: ObserverSessionOutlineGroup | None,
+) -> ObserverRelatedArtifacts:
+    return _related_artifacts(
+        playback_summary,
+        selected_context_kind="outline_group",
+        selected_context_id=selected_group.group_id if selected_group else "outline-none",
+    )
+
+
+def build_artifact_kind_counts(
+    links: Sequence[ObserverSafeArtifactLink],
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for link in links:
+        counts[link.artifact_kind] = counts.get(link.artifact_kind, 0) + 1
+    return {key: counts[key] for key in sorted(counts)}
+
+
 def filter_observer_replay_items(
     playback_summary: ObserverPlaybackSummary,
     *,
@@ -1025,6 +1175,46 @@ def render_observer_outline_navigation_text(
     return "\n".join(lines)
 
 
+def render_related_artifacts_text(summary: ObserverRelatedArtifacts) -> str:
+    counts_text = ", ".join(
+        f"{key}={value}" for key, value in sorted(summary.artifact_kind_counts.items())
+    ) or "none"
+    lines = [
+        "Related Artifacts / 相关产物",
+        "Open Safe Artifact / 打开安全产物",
+        "Artifact Links / 产物链接",
+        f"selected_context_kind={summary.selected_context_kind or 'not_available'}",
+        f"selected_context_id={summary.selected_context_id or 'not_available'}",
+        f"artifact_kind_counts={counts_text}",
+    ]
+    if not summary.artifact_links:
+        lines.append("No related artifacts / 无相关产物")
+    for link in summary.artifact_links:
+        lines.extend(
+            (
+                f"- {link.artifact_id}: {link.label}",
+                f"  artifact_kind={link.artifact_kind}",
+                f"  safe_to_open={str(link.safe_to_open).lower()}",
+                f"  path={link.path}",
+            )
+        )
+    lines.extend(
+        (
+            "Replay Viewer / 回放页面",
+            "HTML Report / HTML 报告",
+            "Preview Markdown / 预览 Markdown",
+            "Gameplay Eval / 跑团评估",
+            "Launcher Status / 启动器状态",
+            "Output Folder / 输出目录",
+            "Variant Run JSON / 变体运行 JSON",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+        )
+    )
+    return "\n".join(lines)
+
+
 def render_observer_replay_filter_search_text(
     result: ObserverReplayFilterSearchResult,
 ) -> str:
@@ -1254,6 +1444,40 @@ def _normalize_group_ids(values: Sequence[str] | None) -> tuple[str, ...]:
         if text and text not in rows:
             rows.append(text)
     return tuple(rows)
+
+
+def _related_artifacts(
+    playback_summary: ObserverPlaybackSummary,
+    *,
+    selected_context_kind: str,
+    selected_context_id: str,
+) -> ObserverRelatedArtifacts:
+    links = build_safe_artifact_link_index(playback_summary)
+    return ObserverRelatedArtifacts(
+        related_artifacts_present=bool(links),
+        selected_context_kind=_safe_text(selected_context_kind),
+        selected_context_id=_safe_text(selected_context_id),
+        artifact_links=links,
+        artifact_kind_counts=build_artifact_kind_counts(links),
+    )
+
+
+def _safe_artifact_path_text(value: Any) -> str:
+    text = _safe_text(value)
+    if not text:
+        return ""
+    url_lowered = text.casefold()
+    if url_lowered.startswith(("http://", "https://", "file://")):
+        return ""
+    lowered = url_lowered.replace("/", "\\")
+    if "data\\coc_runner.db" in lowered or lowered.endswith("\\coc_runner.db"):
+        return ""
+    if any(marker in lowered for marker in FORBIDDEN_PLAYBACK_MARKERS):
+        return ""
+    parts = [part for part in re.split(r"[\\/]+", lowered) if part]
+    if ".." in parts:
+        return ""
+    return text
 
 
 def _outline_navigation_state(

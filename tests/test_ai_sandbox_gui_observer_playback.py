@@ -11,17 +11,24 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_replay_search_results,
     build_outline_group_member_preview,
     build_outline_search_context_for_group,
+    build_artifact_kind_counts,
     build_observer_outline_group_counts,
     build_observer_outline_groups,
     build_observer_session_outline,
+    build_related_artifacts_for_outline_group,
+    build_related_artifacts_for_search_result,
+    build_related_artifacts_for_timeline_selection,
+    build_safe_artifact_link_index,
     filter_observer_replay_items,
     move_observer_outline_selection,
     render_observer_outline_navigation_text,
     render_observer_playback_text,
+    render_related_artifacts_text,
     render_observer_replay_filter_search_text,
     render_observer_replay_search_navigation_text,
     render_observer_session_outline_text,
     resolve_outline_jump_target,
+    sanitize_safe_artifact_links,
     resolve_outline_group_timeline_indices,
     resolve_search_result_timeline_index,
     select_observer_outline_group,
@@ -31,8 +38,10 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
 )
 from coc_runner.application.ai_sandbox_gui_progress_summary import (
     GAMEPLAY_EVAL_JSON_NAME,
+    GAMEPLAY_EVAL_MD_NAME,
     HTML_REPORT_NAME,
     LAUNCHER_STATUS_JSON_NAME,
+    LAUNCHER_STATUS_MD_NAME,
     PREVIEW_MD_NAME,
     REPLAY_VIEWER_HTML_NAME,
     RUN_JSON_NAME,
@@ -873,6 +882,205 @@ def test_outline_navigation_uses_only_safe_text(tmp_path: Path) -> None:
     assert navigation.behavior_memory_updated is False
 
 
+def test_safe_artifact_link_index_exists_for_playback_summary(tmp_path: Path) -> None:
+    links = build_safe_artifact_link_index(_playback(tmp_path))
+
+    assert links
+    assert all(link.safe_to_open is True for link in links)
+
+
+def test_artifact_link_index_includes_replay_viewer_html(tmp_path: Path) -> None:
+    ids = {link.artifact_id for link in build_safe_artifact_link_index(_playback(tmp_path))}
+
+    assert "replay_viewer_html" in ids
+
+
+def test_artifact_link_index_includes_html_report(tmp_path: Path) -> None:
+    ids = {link.artifact_id for link in build_safe_artifact_link_index(_playback(tmp_path))}
+
+    assert "html_report" in ids
+
+
+def test_artifact_link_index_includes_preview_markdown(tmp_path: Path) -> None:
+    ids = {link.artifact_id for link in build_safe_artifact_link_index(_playback(tmp_path))}
+
+    assert "preview_md" in ids
+
+
+def test_artifact_link_index_includes_gameplay_eval_artifacts(tmp_path: Path) -> None:
+    ids = {link.artifact_id for link in build_safe_artifact_link_index(_playback(tmp_path))}
+
+    assert "gameplay_eval_json" in ids
+    assert "gameplay_eval_md" in ids
+
+
+def test_artifact_link_index_includes_launcher_status_artifacts(tmp_path: Path) -> None:
+    ids = {link.artifact_id for link in build_safe_artifact_link_index(_playback(tmp_path))}
+
+    assert "launcher_status_json" in ids
+    assert "launcher_status_md" in ids
+
+
+def test_artifact_link_index_includes_output_folder(tmp_path: Path) -> None:
+    ids = {link.artifact_id for link in build_safe_artifact_link_index(_playback(tmp_path))}
+
+    assert "output_folder" in ids
+
+
+def test_artifact_link_index_includes_variant_run_json(tmp_path: Path) -> None:
+    ids = {link.artifact_id for link in build_safe_artifact_link_index(_playback(tmp_path))}
+
+    assert "variant_run_json" in ids
+
+
+def test_related_artifacts_exist_for_selected_timeline_beat(tmp_path: Path) -> None:
+    playback = _playback(tmp_path)
+
+    related = build_related_artifacts_for_timeline_selection(playback, 0)
+
+    assert related.related_artifacts_present is True
+    assert related.selected_context_kind == "timeline_beat"
+    assert related.selected_context_id == "timeline-00"
+
+
+def test_related_artifacts_exist_for_selected_search_result(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    navigation = build_observer_replay_search_results(playback, "夜班柜员")
+
+    related = build_related_artifacts_for_search_result(
+        playback,
+        navigation.selected_result,
+    )
+
+    assert related.related_artifacts_present is True
+    assert related.selected_context_kind == "search_result"
+    assert related.selected_context_id
+
+
+def test_related_artifacts_exist_for_selected_outline_group(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    outline = build_observer_session_outline(playback, selected_group_id="npc-claim")
+
+    related = build_related_artifacts_for_outline_group(
+        playback,
+        outline.selected_group,
+    )
+
+    assert related.related_artifacts_present is True
+    assert related.selected_context_kind == "outline_group"
+    assert related.selected_context_id == "npc-claim"
+
+
+def test_artifact_links_have_stable_ids_and_safe_labels(tmp_path: Path) -> None:
+    links = build_safe_artifact_link_index(_playback(tmp_path))
+
+    assert [link.artifact_id for link in links] == sorted(
+        [link.artifact_id for link in links],
+        key=(
+            "replay_viewer_html",
+            "html_report",
+            "preview_md",
+            "gameplay_eval_json",
+            "gameplay_eval_md",
+            "launcher_status_json",
+            "launcher_status_md",
+            "output_folder",
+            "variant_run_json",
+        ).index,
+    )
+    assert all(" / " in link.label for link in links)
+
+
+def test_artifact_links_mark_safe_only_for_known_safe_artifacts(tmp_path: Path) -> None:
+    playback = _playback(tmp_path)
+    unsafe = {
+        **playback.safe_artifact_links,
+        "unknown": str(tmp_path / "unknown.txt"),
+        "preview_md": "https://example.com/preview.md",
+    }
+
+    sanitized = sanitize_safe_artifact_links(unsafe)
+
+    assert "unknown" not in sanitized
+    assert "preview_md" not in sanitized
+
+
+def test_artifact_kind_counts_are_deterministic(tmp_path: Path) -> None:
+    playback = _playback(tmp_path)
+    links_a = build_safe_artifact_link_index(playback)
+    links_b = build_safe_artifact_link_index(playback)
+
+    assert build_artifact_kind_counts(links_a) == build_artifact_kind_counts(links_b)
+    assert build_artifact_kind_counts(links_a)["html"] >= 1
+    assert build_artifact_kind_counts(links_a)["json"] >= 1
+
+
+def test_related_artifacts_do_not_include_arbitrary_paths(tmp_path: Path) -> None:
+    unsafe = {
+        "replay_viewer_html": str(tmp_path / ".." / "outside.html"),
+        "html_report": "file:///tmp/report.html",
+        "preview_md": "https://example.com/report.md",
+    }
+
+    assert sanitize_safe_artifact_links(unsafe) == {}
+
+
+def test_related_artifacts_do_not_include_production_db_path(tmp_path: Path) -> None:
+    unsafe = {
+        "variant_run_json": "data/coc_runner.db",
+        "launcher_status_json": str(Path("data") / "coc_runner.db"),
+    }
+
+    assert sanitize_safe_artifact_links(unsafe) == {}
+
+
+def test_related_artifacts_render_contains_required_labels(tmp_path: Path) -> None:
+    playback = _playback(tmp_path)
+    related = build_related_artifacts_for_timeline_selection(playback, 0)
+    text = render_related_artifacts_text(related)
+
+    assert "Related Artifacts / 相关产物" in text
+    assert "Open Safe Artifact / 打开安全产物" in text
+    assert "Artifact Links / 产物链接" in text
+    assert "Replay Viewer / 回放页面" in text
+    assert "HTML Report / HTML 报告" in text
+    assert "Preview Markdown / 预览 Markdown" in text
+    assert "Gameplay Eval / 跑团评估" in text
+    assert "Launcher Status / 启动器状态" in text
+    assert "Output Folder / 输出目录" in text
+    assert "Variant Run JSON / 变体运行 JSON" in text
+
+
+def test_related_artifacts_use_only_safe_text(tmp_path: Path) -> None:
+    playback = _playback(tmp_path)
+    unsafe = {
+        **playback.safe_artifact_links,
+        "preview_md": "raw_provider_body.md",
+        "html_report": "raw_model_output.html",
+        "launcher_status_json": "private_notes.json",
+    }
+    sanitized = sanitize_safe_artifact_links(unsafe)
+    rendered = json.dumps(sanitized, ensure_ascii=False, sort_keys=True)
+
+    assert "raw_provider_body" not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+    assert "canonical_progression" not in rendered
+
+
+def test_related_artifacts_preserve_safety_flags(tmp_path: Path) -> None:
+    related = build_related_artifacts_for_timeline_selection(_playback(tmp_path), 0)
+
+    assert related.public_safe is True
+    assert related.dev_only is True
+    assert related.not_authoritative is True
+    assert related.canonical_state_mutated is False
+    assert related.review_enqueued is False
+    assert related.table_loop_used is False
+    assert related.behavior_memory_updated is False
+
+
 def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:
     output_dir = _completed_output(tmp_path)
     run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
@@ -1202,8 +1410,10 @@ def _completed_output(tmp_path: Path) -> Path:
         json.dumps(launcher_payload),
         encoding="utf-8",
     )
+    (output_dir / LAUNCHER_STATUS_MD_NAME).write_text("safe", encoding="utf-8")
     (output_dir / GAMEPLAY_EVAL_JSON_NAME).write_text(
         json.dumps(eval_payload),
         encoding="utf-8",
     )
+    (output_dir / GAMEPLAY_EVAL_MD_NAME).write_text("safe", encoding="utf-8")
     return output_dir

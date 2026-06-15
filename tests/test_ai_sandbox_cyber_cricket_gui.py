@@ -150,6 +150,17 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     assert labels["group_search_context"] == (
         "Group Search Context / 分组搜索上下文"
     )
+    assert labels["related_artifacts"] == "Related Artifacts / 相关产物"
+    assert labels["open_safe_artifact"] == "Open Safe Artifact / 打开安全产物"
+    assert labels["artifact_links"] == "Artifact Links / 产物链接"
+    assert labels["replay_viewer"] == "Replay Viewer / 回放页面"
+    assert labels["html_report"] == "HTML Report / HTML 报告"
+    assert labels["preview_markdown"] == "Preview Markdown / 预览 Markdown"
+    assert labels["gameplay_eval"] == "Gameplay Eval / 跑团评估"
+    assert labels["launcher_status"] == "Launcher Status / 启动器状态"
+    assert labels["output_folder"] == "Output Folder / 输出目录"
+    assert labels["variant_run_json"] == "Variant Run JSON / 变体运行 JSON"
+    assert labels["no_related_artifacts"] == "No related artifacts / 无相关产物"
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -213,6 +224,16 @@ def test_gui_source_includes_observer_playback_controls() -> None:
     assert "Collapsed Groups / 折叠分组" in source
     assert "Member Preview / 条目预览" in source
     assert "Group Search Context / 分组搜索上下文" in source
+    assert "Related Artifacts / 相关产物" in source
+    assert "Open Safe Artifact / 打开安全产物" in source
+    assert "Artifact Links / 产物链接" in source
+    assert "Replay Viewer / 回放页面" in source
+    assert "HTML Report / HTML 报告" in source
+    assert "Preview Markdown / 预览 Markdown" in source
+    assert "Gameplay Eval / 跑团评估" in source
+    assert "Launcher Status / 启动器状态" in source
+    assert "Output Folder / 输出目录" in source
+    assert "Variant Run JSON / 变体运行 JSON" in source
     assert "Live Progress / 实时进度" in source
     assert "Observer Timeline / 观战时间线" in source
     assert "Quality Summary / 调查质量摘要" in source
@@ -674,6 +695,21 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert navigation["review_enqueued"] is False
     assert navigation["table_loop_used"] is False
     assert navigation["behavior_memory_updated"] is False
+    timeline_artifacts = payload["timeline_related_artifacts_summary"]
+    search_artifacts = payload["search_result_related_artifacts_summary"]
+    outline_artifacts = payload["outline_group_related_artifacts_summary"]
+    assert timeline_artifacts["public_safe"] is True
+    assert search_artifacts["public_safe"] is True
+    assert outline_artifacts["public_safe"] is True
+    assert timeline_artifacts["selected_context_kind"] == "timeline_beat"
+    assert search_artifacts["selected_context_kind"] == "search_result"
+    assert outline_artifacts["selected_context_kind"] == "outline_group"
+    assert "artifact_kind_counts" in timeline_artifacts
+    assert "artifact_links" in outline_artifacts
+    assert outline_artifacts["canonical_state_mutated"] is False
+    assert outline_artifacts["review_enqueued"] is False
+    assert outline_artifacts["table_loop_used"] is False
+    assert outline_artifacts["behavior_memory_updated"] is False
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -705,6 +741,21 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "Collapsed Groups / 折叠分组" in smoke_md
     assert "Member Preview / 条目预览" in smoke_md
     assert "Group Search Context / 分组搜索上下文" in smoke_md
+    assert "Related artifact links smoke" in smoke_md
+    assert "相关产物链接 smoke" in smoke_md
+    assert "Related Artifacts / 相关产物" in smoke_md
+    assert "Open Safe Artifact / 打开安全产物" in smoke_md
+    assert "Artifact Links / 产物链接" in smoke_md
+    assert "Replay Viewer / 回放页面" in smoke_md
+    assert "HTML Report / HTML 报告" in smoke_md
+    assert "Preview Markdown / 预览 Markdown" in smoke_md
+    assert "Gameplay Eval / 跑团评估" in smoke_md
+    assert "Launcher Status / 启动器状态" in smoke_md
+    assert "Output Folder / 输出目录" in smoke_md
+    assert "Variant Run JSON / 变体运行 JSON" in smoke_md
+    assert "selected timeline related artifacts" in smoke_md
+    assert "selected search result related artifacts" in smoke_md
+    assert "selected outline group related artifacts" in smoke_md
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md
