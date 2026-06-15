@@ -20,6 +20,8 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     GUI_SMOKE_MD_NAME,
     OBSERVER_DASHBOARD_SMOKE_JSON_NAME,
     OBSERVER_DASHBOARD_SMOKE_MD_NAME,
+    OBSERVER_DASHBOARD_COMPACT_SMOKE_JSON_NAME,
+    OBSERVER_DASHBOARD_COMPACT_SMOKE_MD_NAME,
     STATUS_JSON_NAME,
     CyberCricketGuiConfig,
     CyberCricketGuiState,
@@ -204,6 +206,19 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     assert labels["current_command"] == "Current Command / 当前命令"
     assert labels["selected_search"] == "Selected Search / 当前搜索"
     assert labels["safety_banner"] == "Safety Banner / 安全边界提示"
+    assert labels["dashboard_compact_view"] == (
+        "Dashboard Compact View / 仪表盘紧凑视图"
+    )
+    assert labels["status_strip"] == "Status Strip / 状态条"
+    assert labels["preset_card"] == "Preset Card / 预设卡片"
+    assert labels["active_panel_card"] == "Active Panel Card / 当前面板卡片"
+    assert labels["selected_item_card"] == "Selected Item Card / 当前项目卡片"
+    assert labels["quick_commands"] == "Quick Commands / 快捷命令"
+    assert labels["related_artifacts_card"] == (
+        "Related Artifacts Card / 相关产物卡片"
+    )
+    assert labels["outline_minimap"] == "Outline Mini-map / 目录小地图"
+    assert labels["safety_banner_card"] == "Safety Banner Card / 安全边界卡片"
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -867,6 +882,41 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert dashboard_smoke["forbidden_hits"] == []
     assert (tmp_path / OBSERVER_DASHBOARD_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_DASHBOARD_SMOKE_MD_NAME).exists()
+    compact = payload["observer_dashboard_compact_view_summary"]
+    assert compact["dashboard_compact_view_present"] is True
+    assert compact["layout_kind"] == "compact_observer_dashboard"
+    assert compact["status_strip"]
+    assert compact["cards"]
+    assert compact["card_count"] == 7
+    assert compact["quick_command_count"] == 3
+    assert compact["related_artifact_count"] > 0
+    assert compact["outline_group_count"] > 0
+    assert compact["preview_only"] is True
+    assert compact["command_executed"] is False
+    assert compact["settings_persisted"] is False
+    assert compact["safe_compact_view_targets"] is True
+    assert compact["canonical_state_mutated"] is False
+    assert compact["review_enqueued"] is False
+    assert compact["table_loop_used"] is False
+    assert compact["behavior_memory_updated"] is False
+    compact_smoke = payload["observer_dashboard_compact_view_smoke_summary"]
+    assert compact_smoke["success"] is True
+    assert compact_smoke["dashboard_compact_view_present"] is True
+    assert compact_smoke["status_strip_present"] is True
+    assert compact_smoke["cards_present"] is True
+    assert compact_smoke["preset_card_present"] is True
+    assert compact_smoke["active_panel_card_present"] is True
+    assert compact_smoke["selected_item_card_present"] is True
+    assert compact_smoke["quick_commands_card_present"] is True
+    assert compact_smoke["related_artifacts_card_present"] is True
+    assert compact_smoke["outline_minimap_card_present"] is True
+    assert compact_smoke["safety_banner_card_present"] is True
+    assert "replay_viewer_present" in compact_smoke
+    assert compact_smoke["unsafe_path_hits"] == []
+    assert compact_smoke["production_db_path_included"] is False
+    assert compact_smoke["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_DASHBOARD_COMPACT_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_DASHBOARD_COMPACT_SMOKE_MD_NAME).exists()
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -963,6 +1013,17 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "Selected Outline Group / 当前目录分组" in smoke_md
     assert "Safety Banner / 安全边界提示" in smoke_md
     assert "No command executed / 未执行命令" in smoke_md
+    assert "Observer dashboard compact view smoke" in smoke_md
+    assert "观战仪表盘紧凑视图 smoke" in smoke_md
+    assert "Dashboard Compact View / 仪表盘紧凑视图" in smoke_md
+    assert "Status Strip / 状态条" in smoke_md
+    assert "Preset Card / 预设卡片" in smoke_md
+    assert "Active Panel Card / 当前面板卡片" in smoke_md
+    assert "Selected Item Card / 当前项目卡片" in smoke_md
+    assert "Quick Commands / 快捷命令" in smoke_md
+    assert "Related Artifacts Card / 相关产物卡片" in smoke_md
+    assert "Outline Mini-map / 目录小地图" in smoke_md
+    assert "Safety Banner Card / 安全边界卡片" in smoke_md
     dashboard_md = (tmp_path / OBSERVER_DASHBOARD_SMOKE_MD_NAME).read_text(
         encoding="utf-8"
     )
@@ -974,6 +1035,26 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "public_safe=true" in dashboard_md
     assert "dev_only=true" in dashboard_md
     assert "not_authoritative=true" in dashboard_md
+    compact_md = (tmp_path / OBSERVER_DASHBOARD_COMPACT_SMOKE_MD_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "Observer dashboard compact view smoke" in compact_md
+    assert "观战仪表盘紧凑视图 smoke" in compact_md
+    assert "Dashboard Compact View / 仪表盘紧凑视图" in compact_md
+    assert "Status Strip / 状态条" in compact_md
+    assert "Preset Card / 预设卡片" in compact_md
+    assert "Active Panel Card / 当前面板卡片" in compact_md
+    assert "Selected Item Card / 当前项目卡片" in compact_md
+    assert "Quick Commands / 快捷命令" in compact_md
+    assert "Related Artifacts Card / 相关产物卡片" in compact_md
+    assert "Outline Mini-map / 目录小地图" in compact_md
+    assert "Safety Banner Card / 安全边界卡片" in compact_md
+    assert "Preview Only / 仅预览" in compact_md
+    assert "No command executed / 未执行命令" in compact_md
+    assert "Replay Viewer / 回放页面" in compact_md
+    assert "public_safe=true" in compact_md
+    assert "dev_only=true" in compact_md
+    assert "not_authoritative=true" in compact_md
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

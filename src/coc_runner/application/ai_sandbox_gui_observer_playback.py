@@ -482,6 +482,71 @@ class ObserverDashboardSummary:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverDashboardCompactStatusStrip:
+    label: str = "Status Strip / 状态条"
+    items: tuple[str, ...] = field(default_factory=tuple)
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["items"] = list(self.items)
+        return payload
+
+
+@dataclass(frozen=True)
+class ObserverDashboardCompactCard:
+    card_id: str
+    card_kind: str
+    label: str
+    title: str
+    summary: str
+    target_id: str = ""
+    item_count: int = 0
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObserverDashboardCompactView:
+    dashboard_compact_view_present: bool
+    layout_kind: str = "compact_observer_dashboard"
+    status_strip: ObserverDashboardCompactStatusStrip | None = None
+    cards: tuple[ObserverDashboardCompactCard, ...] = field(default_factory=tuple)
+    card_count: int = 0
+    quick_command_count: int = 0
+    related_artifact_count: int = 0
+    outline_group_count: int = 0
+    preview_only: bool = True
+    command_executed: bool = False
+    settings_persisted: bool = False
+    safe_compact_view_targets: bool = True
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    db_written: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["status_strip"] = (
+            self.status_strip.as_payload() if self.status_strip else None
+        )
+        payload["cards"] = [card.as_payload() for card in self.cards]
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
@@ -1849,6 +1914,264 @@ def render_observer_dashboard_summary_text(
     )
 
 
+def build_observer_dashboard_compact_view(
+    dashboard_summary: ObserverDashboardSummary,
+) -> ObserverDashboardCompactView:
+    status_strip = build_dashboard_status_strip(dashboard_summary)
+    cards = build_dashboard_compact_cards(dashboard_summary)
+    compact_view = ObserverDashboardCompactView(
+        dashboard_compact_view_present=True,
+        status_strip=status_strip,
+        cards=cards,
+        card_count=len(cards),
+        quick_command_count=min(3, max(0, dashboard_summary.available_command_count)),
+        related_artifact_count=dashboard_summary.related_artifact_count,
+        outline_group_count=dashboard_summary.outline_group_count,
+        preview_only=dashboard_summary.preview_only,
+        command_executed=dashboard_summary.command_executed,
+        settings_persisted=dashboard_summary.settings_persisted,
+        safe_compact_view_targets=dashboard_summary.safe_dashboard_targets,
+        public_safe=dashboard_summary.public_safe,
+        dev_only=dashboard_summary.dev_only,
+        not_authoritative=dashboard_summary.not_authoritative,
+        raw_provider_body_persisted=dashboard_summary.raw_provider_body_persisted,
+        production_db_touched=dashboard_summary.production_db_touched,
+        db_written=dashboard_summary.db_written,
+        canonical_state_mutated=dashboard_summary.canonical_state_mutated,
+        review_enqueued=dashboard_summary.review_enqueued,
+        table_loop_used=dashboard_summary.table_loop_used,
+        behavior_memory_updated=dashboard_summary.behavior_memory_updated,
+    )
+    return sanitize_dashboard_compact_view(compact_view)
+
+
+def build_dashboard_status_strip(
+    dashboard_summary: ObserverDashboardSummary,
+) -> ObserverDashboardCompactStatusStrip:
+    return ObserverDashboardCompactStatusStrip(
+        items=(
+            "Preview Only / 仅预览",
+            "No command executed / 未执行命令",
+            f"public_safe={str(dashboard_summary.public_safe).lower()}",
+            f"dev_only={str(dashboard_summary.dev_only).lower()}",
+            f"not_authoritative={str(dashboard_summary.not_authoritative).lower()}",
+        )
+    )
+
+
+def build_dashboard_compact_cards(
+    dashboard_summary: ObserverDashboardSummary,
+) -> tuple[ObserverDashboardCompactCard, ...]:
+    return (
+        ObserverDashboardCompactCard(
+            card_id="current-preset",
+            card_kind="preset",
+            label="Preset Card / 预设卡片",
+            title=dashboard_summary.current_preset_label or "Current Preset / 当前预设",
+            summary=_compact_card_summary(
+                dashboard_summary.selected_preset_id,
+                *dashboard_summary.preset_search_queries,
+            ),
+            target_id=dashboard_summary.selected_preset_id,
+            item_count=1 if dashboard_summary.selected_preset_id else 0,
+        ),
+        ObserverDashboardCompactCard(
+            card_id="active-panel",
+            card_kind="panel",
+            label="Active Panel Card / 当前面板卡片",
+            title=dashboard_summary.active_panel or "Active Panel / 当前面板",
+            summary=_compact_card_summary(*dashboard_summary.visible_sections),
+            target_id=dashboard_summary.active_panel,
+            item_count=len(dashboard_summary.visible_sections),
+        ),
+        ObserverDashboardCompactCard(
+            card_id="selected-item",
+            card_kind="selection",
+            label="Selected Item Card / 当前项目卡片",
+            title="Selected Item / 当前项目",
+            summary=_compact_card_summary(
+                dashboard_summary.selected_search_query,
+                dashboard_summary.selected_search_result_id,
+                dashboard_summary.selected_outline_group_id,
+                dashboard_summary.selected_timeline_detail,
+            ),
+            target_id=dashboard_summary.selected_search_result_id
+            or dashboard_summary.selected_outline_group_id,
+            item_count=1 if dashboard_summary.selected_search_result_id else 0,
+        ),
+        ObserverDashboardCompactCard(
+            card_id="quick-commands",
+            card_kind="command",
+            label="Quick Commands / 快捷命令",
+            title=dashboard_summary.current_command_label
+            or "Available Commands / 可用命令",
+            summary=_compact_card_summary(
+                dashboard_summary.selected_command_id,
+                *(
+                    f"{key}={value}"
+                    for key, value in sorted(
+                        dashboard_summary.visible_command_groups.items()
+                    )
+                ),
+            ),
+            target_id=dashboard_summary.selected_command_id,
+            item_count=min(3, max(0, dashboard_summary.available_command_count)),
+        ),
+        ObserverDashboardCompactCard(
+            card_id="related-artifacts",
+            card_kind="artifact",
+            label="Related Artifacts Card / 相关产物卡片",
+            title="Related Artifacts / 相关产物",
+            summary=_compact_card_summary(*dashboard_summary.related_artifact_labels),
+            target_id="safe-artifacts",
+            item_count=dashboard_summary.related_artifact_count,
+        ),
+        ObserverDashboardCompactCard(
+            card_id="outline-minimap",
+            card_kind="outline",
+            label="Outline Mini-map / 目录小地图",
+            title="Session Outline / 跑团章节目录",
+            summary=_compact_card_summary(
+                dashboard_summary.selected_outline_group_id,
+                *(
+                    f"{key}={value}"
+                    for key, value in sorted(dashboard_summary.outline_group_counts.items())
+                ),
+            ),
+            target_id=dashboard_summary.selected_outline_group_id,
+            item_count=dashboard_summary.outline_group_count,
+        ),
+        ObserverDashboardCompactCard(
+            card_id="safety-banner",
+            card_kind="safety",
+            label="Safety Banner Card / 安全边界卡片",
+            title="Safety Banner / 安全边界提示",
+            summary=dashboard_summary.safety_banner,
+            target_id="preview-only",
+            item_count=1,
+        ),
+    )
+
+
+def sanitize_dashboard_compact_view(
+    compact_view: ObserverDashboardCompactView,
+) -> ObserverDashboardCompactView:
+    payload_text = json.dumps(compact_view.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_dashboard_compact_view()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_dashboard_compact_view()
+    if (
+        compact_view.command_executed
+        or compact_view.settings_persisted
+        or not compact_view.safe_compact_view_targets
+    ):
+        return _empty_dashboard_compact_view()
+    return compact_view
+
+
+def build_dashboard_compact_view_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    dashboard = build_observer_dashboard_summary(playback_summary)
+    compact_view = build_observer_dashboard_compact_view(dashboard)
+    payload_text = json.dumps(compact_view.as_payload(), ensure_ascii=False)
+    forbidden_hits = _dashboard_forbidden_hits(payload_text)
+    card_ids = [card.card_id for card in compact_view.cards]
+    return {
+        **compact_view.as_payload(),
+        "success": (
+            compact_view.dashboard_compact_view_present
+            and compact_view.layout_kind == "compact_observer_dashboard"
+            and compact_view.status_strip is not None
+            and bool(compact_view.cards)
+            and not forbidden_hits
+            and compact_view.preview_only
+            and not compact_view.command_executed
+            and not compact_view.settings_persisted
+            and compact_view.safe_compact_view_targets
+        ),
+        "status_strip_present": compact_view.status_strip is not None,
+        "cards_present": bool(compact_view.cards),
+        "preset_card_present": "current-preset" in card_ids,
+        "active_panel_card_present": "active-panel" in card_ids,
+        "selected_item_card_present": "selected-item" in card_ids,
+        "quick_commands_card_present": "quick-commands" in card_ids,
+        "related_artifacts_card_present": "related-artifacts" in card_ids,
+        "outline_minimap_card_present": "outline-minimap" in card_ids,
+        "safety_banner_card_present": "safety-banner" in card_ids,
+        "npc_label_hit": any(
+            label in payload_text
+            for label in ("夜班柜员", "NPC Claims / NPC 证词", "librarian")
+        ),
+        "clue_label_hit": any(
+            label in payload_text
+            for label in ("潮湿脚印", "Clues / 线索", "wet-footprint")
+        ),
+        "replay_viewer_present": "Replay Viewer / 回放页面" in payload_text,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+    }
+
+
+def render_observer_dashboard_compact_view_text(
+    compact_view: ObserverDashboardCompactView,
+) -> str:
+    status_items = (
+        " | ".join(compact_view.status_strip.items)
+        if compact_view.status_strip
+        else "none"
+    )
+    lines = [
+        "Dashboard Compact View / 仪表盘紧凑视图",
+        "Status Strip / 状态条",
+        status_items,
+        f"layout_kind={compact_view.layout_kind}",
+        f"card_count={compact_view.card_count}",
+        f"quick_command_count={compact_view.quick_command_count}",
+        f"related_artifact_count={compact_view.related_artifact_count}",
+        f"outline_group_count={compact_view.outline_group_count}",
+    ]
+    for card in compact_view.cards:
+        lines.extend(
+            (
+                f"- {card.card_id}: {card.label}",
+                f"  card_kind={card.card_kind}",
+                f"  title={card.title}",
+                f"  target_id={card.target_id or 'not_available'}",
+                f"  item_count={card.item_count}",
+                f"  summary={card.summary or 'not_available'}",
+            )
+        )
+    lines.extend(
+        (
+            "Preset Card / 预设卡片",
+            "Active Panel Card / 当前面板卡片",
+            "Selected Item Card / 当前项目卡片",
+            "Quick Commands / 快捷命令",
+            "Related Artifacts Card / 相关产物卡片",
+            "Outline Mini-map / 目录小地图",
+            "Safety Banner Card / 安全边界卡片",
+            "Preview Only / 仅预览",
+            "No command executed / 未执行命令",
+            f"preview_only={str(compact_view.preview_only).lower()}",
+            f"command_executed={str(compact_view.command_executed).lower()}",
+            f"settings_persisted={str(compact_view.settings_persisted).lower()}",
+            f"safe_compact_view_targets={str(compact_view.safe_compact_view_targets).lower()}",
+            f"public_safe={str(compact_view.public_safe).lower()}",
+            f"dev_only={str(compact_view.dev_only).lower()}",
+            f"not_authoritative={str(compact_view.not_authoritative).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return "\n".join(lines)
+
+
 def filter_observer_replay_items(
     playback_summary: ObserverPlaybackSummary,
     *,
@@ -2686,6 +3009,31 @@ def _empty_observer_dashboard_summary() -> ObserverDashboardSummary:
         visible_sections=("No command executed / 未执行命令",),
         safety_banner="Preview Only / 仅预览; No command executed / 未执行命令",
         safe_dashboard_targets=False,
+    )
+
+
+def _compact_card_summary(*parts: str) -> str:
+    cleaned = tuple(_safe_text(part) for part in parts if _safe_text(part))
+    if not cleaned:
+        return "Preview Only / 仅预览; No command executed / 未执行命令"
+    return " | ".join(cleaned)
+
+
+def _empty_dashboard_compact_view() -> ObserverDashboardCompactView:
+    return ObserverDashboardCompactView(
+        dashboard_compact_view_present=False,
+        status_strip=ObserverDashboardCompactStatusStrip(
+            items=(
+                "Preview Only / 仅预览",
+                "No command executed / 未执行命令",
+            )
+        ),
+        cards=(),
+        card_count=0,
+        quick_command_count=0,
+        related_artifact_count=0,
+        outline_group_count=0,
+        safe_compact_view_targets=False,
     )
 
 

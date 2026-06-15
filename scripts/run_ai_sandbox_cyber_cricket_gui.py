@@ -80,6 +80,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_command_palette,
     build_observer_dashboard_smoke_summary,
     build_observer_dashboard_summary,
+    build_observer_dashboard_compact_view,
+    build_dashboard_compact_view_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_session_outline,
@@ -89,6 +91,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     filter_observer_replay_items,
     render_observer_outline_navigation_text,
     render_observer_command_palette_text,
+    render_observer_dashboard_compact_view_text,
     render_observer_dashboard_summary_text,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
@@ -132,6 +135,10 @@ GUI_SMOKE_JSON_NAME = "gui-smoke-status.json"
 GUI_SMOKE_MD_NAME = "gui-smoke-status.md"
 OBSERVER_DASHBOARD_SMOKE_JSON_NAME = "observer-dashboard-summary-smoke.json"
 OBSERVER_DASHBOARD_SMOKE_MD_NAME = "observer-dashboard-summary-smoke.md"
+OBSERVER_DASHBOARD_COMPACT_SMOKE_JSON_NAME = (
+    "observer-dashboard-compact-view-smoke.json"
+)
+OBSERVER_DASHBOARD_COMPACT_SMOKE_MD_NAME = "observer-dashboard-compact-view-smoke.md"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -302,6 +309,15 @@ PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "current_command": "Current Command / 当前命令",
     "selected_search": "Selected Search / 当前搜索",
     "safety_banner": "Safety Banner / 安全边界提示",
+    "dashboard_compact_view": "Dashboard Compact View / 仪表盘紧凑视图",
+    "status_strip": "Status Strip / 状态条",
+    "preset_card": "Preset Card / 预设卡片",
+    "active_panel_card": "Active Panel Card / 当前面板卡片",
+    "selected_item_card": "Selected Item Card / 当前项目卡片",
+    "quick_commands": "Quick Commands / 快捷命令",
+    "related_artifacts_card": "Related Artifacts Card / 相关产物卡片",
+    "outline_minimap": "Outline Mini-map / 目录小地图",
+    "safety_banner_card": "Safety Banner Card / 安全边界卡片",
     "fallback": (
         "Run completed, but playback details are not available yet. / "
         "跑团已完成，但观战回放细节暂不可用。"
@@ -882,6 +898,8 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         selected_command_id="search-npc-claim",
     )
     dashboard_smoke = build_observer_dashboard_smoke_summary(playback)
+    compact_view = build_observer_dashboard_compact_view(dashboard)
+    compact_view_smoke = build_dashboard_compact_view_smoke_summary(playback)
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -948,6 +966,11 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "observer_dashboard_summary": dashboard.as_payload(),
         "observer_dashboard_text": render_observer_dashboard_summary_text(dashboard),
         "observer_dashboard_smoke_summary": dashboard_smoke,
+        "observer_dashboard_compact_view_summary": compact_view.as_payload(),
+        "observer_dashboard_compact_view_text": (
+            render_observer_dashboard_compact_view_text(compact_view)
+        ),
+        "observer_dashboard_compact_view_smoke_summary": compact_view_smoke,
         "command": command,
         "raw_provider_body_persisted": False,
         "db_written": False,
@@ -962,11 +985,17 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     md_path = output_dir / GUI_SMOKE_MD_NAME
     dashboard_json_path = output_dir / OBSERVER_DASHBOARD_SMOKE_JSON_NAME
     dashboard_md_path = output_dir / OBSERVER_DASHBOARD_SMOKE_MD_NAME
+    compact_json_path = output_dir / OBSERVER_DASHBOARD_COMPACT_SMOKE_JSON_NAME
+    compact_md_path = output_dir / OBSERVER_DASHBOARD_COMPACT_SMOKE_MD_NAME
     report_payload = dict(payload)
     report_payload["gui_smoke_json_path"] = str(json_path)
     report_payload["gui_smoke_md_path"] = str(md_path)
     report_payload["observer_dashboard_smoke_json_path"] = str(dashboard_json_path)
     report_payload["observer_dashboard_smoke_md_path"] = str(dashboard_md_path)
+    report_payload["observer_dashboard_compact_smoke_json_path"] = str(
+        compact_json_path
+    )
+    report_payload["observer_dashboard_compact_smoke_md_path"] = str(compact_md_path)
     json_path.write_text(
         json.dumps(report_payload, ensure_ascii=False, sort_keys=True, indent=2),
         encoding="utf-8",
@@ -978,6 +1007,14 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     dashboard_md_path.write_text(
         _render_observer_dashboard_smoke_md(dashboard_smoke),
+        encoding="utf-8",
+    )
+    compact_json_path.write_text(
+        json.dumps(compact_view_smoke, ensure_ascii=False, sort_keys=True, indent=2),
+        encoding="utf-8",
+    )
+    compact_md_path.write_text(
+        _render_dashboard_compact_view_smoke_md(compact_view_smoke),
         encoding="utf-8",
     )
     return report_payload
@@ -1626,6 +1663,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             playback_search_var.get(),
         )
         dashboard = build_observer_dashboard_summary(playback)
+        compact_view = build_observer_dashboard_compact_view(dashboard)
         playback_var.set(
             "\n".join(
                 (
@@ -1636,6 +1674,8 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
                     render_observer_replay_search_navigation_text(navigation),
                     "",
                     render_observer_dashboard_summary_text(dashboard),
+                    "",
+                    render_observer_dashboard_compact_view_text(compact_view),
                 )
             )
         )
@@ -1790,6 +1830,7 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     workspace_preview_text = _text(payload.get("observer_workspace_preview_text"))
     workspace_presets_text = _text(payload.get("observer_workspace_presets_text"))
     dashboard_text = _text(payload.get("observer_dashboard_text"))
+    compact_view_text = _text(payload.get("observer_dashboard_compact_view_text"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -2038,6 +2079,32 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- No table-loop",
             "- No behavior memory update",
             "",
+            "## Observer dashboard compact view smoke",
+            "",
+            "## 观战仪表盘紧凑视图 smoke",
+            "",
+            "- Dashboard Compact View / 仪表盘紧凑视图",
+            "- Status Strip / 状态条",
+            "- Preset Card / 预设卡片",
+            "- Active Panel Card / 当前面板卡片",
+            "- Selected Item Card / 当前项目卡片",
+            "- Quick Commands / 快捷命令",
+            "- Related Artifacts Card / 相关产物卡片",
+            "- Outline Mini-map / 目录小地图",
+            "- Safety Banner Card / 安全边界卡片",
+            "- Preview Only / 仅预览",
+            "- No command executed / 未执行命令",
+            compact_view_text,
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
         )
     )
 
@@ -2086,6 +2153,63 @@ def _render_observer_dashboard_smoke_md(payload: Mapping[str, Any]) -> str:
             "Available Commands / 可用命令",
             "Session Outline / 跑团章节目录",
             "Safety Banner / 安全边界提示",
+            "Preview Only / 仅预览",
+            "No command executed / 未执行命令",
+            "夜班柜员",
+            "潮湿脚印",
+            "Replay Viewer / 回放页面",
+            f"public_safe={str(payload.get('public_safe')).lower()}",
+            f"dev_only={str(payload.get('dev_only')).lower()}",
+            f"not_authoritative={str(payload.get('not_authoritative')).lower()}",
+            f"raw_provider_body_persisted={str(payload.get('raw_provider_body_persisted')).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def _render_dashboard_compact_view_smoke_md(payload: Mapping[str, Any]) -> str:
+    forbidden_hits = ", ".join(str(item) for item in _list(payload.get("forbidden_hits")))
+    forbidden_hits = forbidden_hits or "none"
+    return "\n".join(
+        (
+            "# Observer dashboard compact view smoke",
+            "",
+            "## 观战仪表盘紧凑视图 smoke",
+            "",
+            f"- success: `{payload.get('success')}`",
+            f"- dashboard_compact_view_present: `{payload.get('dashboard_compact_view_present')}`",
+            f"- layout_kind: `{payload.get('layout_kind')}`",
+            f"- status_strip_present: `{payload.get('status_strip_present')}`",
+            f"- cards_present: `{payload.get('cards_present')}`",
+            f"- card_count: `{payload.get('card_count')}`",
+            f"- preset_card_present: `{payload.get('preset_card_present')}`",
+            f"- active_panel_card_present: `{payload.get('active_panel_card_present')}`",
+            f"- selected_item_card_present: `{payload.get('selected_item_card_present')}`",
+            f"- quick_commands_card_present: `{payload.get('quick_commands_card_present')}`",
+            f"- related_artifacts_card_present: `{payload.get('related_artifacts_card_present')}`",
+            f"- outline_minimap_card_present: `{payload.get('outline_minimap_card_present')}`",
+            f"- safety_banner_card_present: `{payload.get('safety_banner_card_present')}`",
+            f"- quick_command_count: `{payload.get('quick_command_count')}`",
+            f"- related_artifact_count: `{payload.get('related_artifact_count')}`",
+            f"- outline_group_count: `{payload.get('outline_group_count')}`",
+            f"- npc_label_hit: `{payload.get('npc_label_hit')}`",
+            f"- clue_label_hit: `{payload.get('clue_label_hit')}`",
+            f"- replay_viewer_present: `{payload.get('replay_viewer_present')}`",
+            f"- forbidden_hits: `{forbidden_hits}`",
+            "",
+            "Dashboard Compact View / 仪表盘紧凑视图",
+            "Status Strip / 状态条",
+            "Preset Card / 预设卡片",
+            "Active Panel Card / 当前面板卡片",
+            "Selected Item Card / 当前项目卡片",
+            "Quick Commands / 快捷命令",
+            "Related Artifacts Card / 相关产物卡片",
+            "Outline Mini-map / 目录小地图",
+            "Safety Banner Card / 安全边界卡片",
             "Preview Only / 仅预览",
             "No command executed / 未执行命令",
             "夜班柜员",

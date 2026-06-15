@@ -16,6 +16,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_command_palette,
     build_observer_dashboard_smoke_summary,
     build_observer_dashboard_summary,
+    build_observer_dashboard_compact_view,
+    build_dashboard_compact_view_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_outline_group_counts,
@@ -30,6 +32,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_outline_navigation_text,
     render_observer_command_palette_text,
     render_observer_dashboard_summary_text,
+    render_observer_dashboard_compact_view_text,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
     render_observer_playback_text,
@@ -1803,6 +1806,146 @@ def test_observer_dashboard_smoke_summary_contains_status_fields(
     assert smoke["command_executed"] is False
     assert smoke["settings_persisted"] is False
     assert smoke["safe_dashboard_targets"] is True
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_dashboard_compact_view_exists(tmp_path: Path) -> None:
+    dashboard = build_observer_dashboard_summary(_playback_with_human_labels(tmp_path))
+    compact = build_observer_dashboard_compact_view(dashboard)
+
+    assert compact.dashboard_compact_view_present is True
+    assert compact.layout_kind == "compact_observer_dashboard"
+    assert compact.status_strip is not None
+    assert compact.cards
+    assert compact.card_count == 7
+    assert compact.quick_command_count == 3
+    assert compact.related_artifact_count > 0
+    assert compact.outline_group_count > 0
+
+
+def test_dashboard_compact_status_strip_is_preview_only(tmp_path: Path) -> None:
+    dashboard = build_observer_dashboard_summary(_playback_with_human_labels(tmp_path))
+    compact = build_observer_dashboard_compact_view(dashboard)
+
+    assert compact.status_strip is not None
+    assert "Preview Only / 仅预览" in compact.status_strip.items
+    assert "No command executed / 未执行命令" in compact.status_strip.items
+    assert "public_safe=true" in compact.status_strip.items
+    assert compact.preview_only is True
+    assert compact.command_executed is False
+    assert compact.settings_persisted is False
+
+
+def test_dashboard_compact_cards_have_stable_order(tmp_path: Path) -> None:
+    dashboard = build_observer_dashboard_summary(_playback_with_human_labels(tmp_path))
+    compact = build_observer_dashboard_compact_view(dashboard)
+
+    assert [card.card_id for card in compact.cards] == [
+        "current-preset",
+        "active-panel",
+        "selected-item",
+        "quick-commands",
+        "related-artifacts",
+        "outline-minimap",
+        "safety-banner",
+    ]
+    assert [card.label for card in compact.cards] == [
+        "Preset Card / 预设卡片",
+        "Active Panel Card / 当前面板卡片",
+        "Selected Item Card / 当前项目卡片",
+        "Quick Commands / 快捷命令",
+        "Related Artifacts Card / 相关产物卡片",
+        "Outline Mini-map / 目录小地图",
+        "Safety Banner Card / 安全边界卡片",
+    ]
+
+
+def test_dashboard_compact_view_contains_public_context(tmp_path: Path) -> None:
+    dashboard = build_observer_dashboard_summary(_playback_with_human_labels(tmp_path))
+    compact = build_observer_dashboard_compact_view(dashboard)
+    rendered = json.dumps(compact.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert "夜班柜员" in rendered
+    assert "潮湿脚印" in rendered
+    assert "Replay Viewer / 回放页面" in rendered
+    assert "data/coc_runner.db" not in rendered
+
+
+def test_dashboard_compact_view_is_safe_and_non_mutating(tmp_path: Path) -> None:
+    dashboard = build_observer_dashboard_summary(_playback_with_human_labels(tmp_path))
+    compact = build_observer_dashboard_compact_view(dashboard)
+    payload = compact.as_payload()
+
+    assert payload["preview_only"] is True
+    assert payload["command_executed"] is False
+    assert payload["settings_persisted"] is False
+    assert payload["safe_compact_view_targets"] is True
+    assert payload["public_safe"] is True
+    assert payload["dev_only"] is True
+    assert payload["not_authoritative"] is True
+    assert payload["raw_provider_body_persisted"] is False
+    assert payload["production_db_touched"] is False
+    assert payload["db_written"] is False
+    assert payload["canonical_state_mutated"] is False
+    assert payload["review_enqueued"] is False
+    assert payload["table_loop_used"] is False
+    assert payload["behavior_memory_updated"] is False
+
+
+def test_dashboard_compact_render_contains_required_labels(tmp_path: Path) -> None:
+    dashboard = build_observer_dashboard_summary(_playback_with_human_labels(tmp_path))
+    compact = build_observer_dashboard_compact_view(dashboard)
+    text = render_observer_dashboard_compact_view_text(compact)
+
+    assert "Dashboard Compact View / 仪表盘紧凑视图" in text
+    assert "Status Strip / 状态条" in text
+    assert "Preset Card / 预设卡片" in text
+    assert "Active Panel Card / 当前面板卡片" in text
+    assert "Selected Item Card / 当前项目卡片" in text
+    assert "Quick Commands / 快捷命令" in text
+    assert "Related Artifacts Card / 相关产物卡片" in text
+    assert "Outline Mini-map / 目录小地图" in text
+    assert "Safety Banner Card / 安全边界卡片" in text
+    assert "Preview Only / 仅预览" in text
+    assert "No command executed / 未执行命令" in text
+    assert "夜班柜员" in text
+    assert "潮湿脚印" in text
+    assert "Replay Viewer / 回放页面" in text
+    assert "raw_provider_body" not in text
+
+
+def test_dashboard_compact_smoke_summary_contains_status_fields(
+    tmp_path: Path,
+) -> None:
+    smoke = build_dashboard_compact_view_smoke_summary(
+        _playback_with_human_labels(tmp_path)
+    )
+
+    assert smoke["success"] is True
+    assert smoke["dashboard_compact_view_present"] is True
+    assert smoke["layout_kind"] == "compact_observer_dashboard"
+    assert smoke["status_strip_present"] is True
+    assert smoke["cards_present"] is True
+    assert smoke["card_count"] == 7
+    assert smoke["preset_card_present"] is True
+    assert smoke["active_panel_card_present"] is True
+    assert smoke["selected_item_card_present"] is True
+    assert smoke["quick_commands_card_present"] is True
+    assert smoke["related_artifacts_card_present"] is True
+    assert smoke["outline_minimap_card_present"] is True
+    assert smoke["safety_banner_card_present"] is True
+    assert smoke["quick_command_count"] == 3
+    assert smoke["related_artifact_count"] > 0
+    assert smoke["outline_group_count"] > 0
+    assert smoke["npc_label_hit"] is True
+    assert smoke["clue_label_hit"] is True
+    assert smoke["replay_viewer_present"] is True
+    assert smoke["preview_only"] is True
+    assert smoke["command_executed"] is False
+    assert smoke["settings_persisted"] is False
+    assert smoke["safe_compact_view_targets"] is True
     assert smoke["unsafe_path_hits"] == []
     assert smoke["production_db_path_included"] is False
     assert smoke["forbidden_hits"] == []
