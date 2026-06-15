@@ -83,6 +83,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_dashboard_compact_view,
     build_dashboard_compact_view_smoke_summary,
     build_observer_dashboard_html_section_smoke_summary,
+    build_observer_artifact_index_smoke_summary,
+    build_observer_artifact_landing_index,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_session_outline,
@@ -96,6 +98,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_dashboard_compact_html,
     render_observer_dashboard_compact_markdown,
     render_observer_dashboard_summary_text,
+    render_observer_artifact_index_html,
+    render_observer_artifact_index_markdown,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
     render_observer_playback_text,
@@ -151,6 +155,9 @@ OBSERVER_DASHBOARD_HTML_SECTION_SMOKE_MD_NAME = (
 OBSERVER_DASHBOARD_HTML_SECTION_PREVIEW_NAME = (
     "observer-dashboard-html-section-preview.html"
 )
+OBSERVER_ARTIFACT_INDEX_SMOKE_JSON_NAME = "observer-artifact-index-smoke.json"
+OBSERVER_ARTIFACT_INDEX_SMOKE_MD_NAME = "observer-artifact-index-smoke.md"
+OBSERVER_ARTIFACT_INDEX_PREVIEW_NAME = "observer-artifact-index-preview.html"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -330,6 +337,13 @@ PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "related_artifacts_card": "Related Artifacts Card / 相关产物卡片",
     "outline_minimap": "Outline Mini-map / 目录小地图",
     "safety_banner_card": "Safety Banner Card / 安全边界卡片",
+    "observer_artifact_index": "Observer Artifact Index / 观战产物索引",
+    "open_first": "Open First / 优先打开",
+    "recommended_artifact": "Recommended Artifact / 推荐产物",
+    "dashboard_report": "Dashboard Report / 仪表盘报告",
+    "run_json": "Run JSON / 运行 JSON",
+    "artifact_count": "Artifact Count / 产物数量",
+    "safe_local_artifact": "Safe Local Artifact / 安全本地产物",
     "fallback": (
         "Run completed, but playback details are not available yet. / "
         "跑团已完成，但观战回放细节暂不可用。"
@@ -919,6 +933,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     dashboard_html_section_smoke = (
         build_observer_dashboard_html_section_smoke_summary(playback)
     )
+    artifact_index = build_observer_artifact_landing_index(playback)
+    artifact_index_markdown = render_observer_artifact_index_markdown(artifact_index)
+    artifact_index_html = render_observer_artifact_index_html(artifact_index)
+    artifact_index_smoke = build_observer_artifact_index_smoke_summary(playback)
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -993,6 +1011,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "observer_dashboard_markdown_section": dashboard_markdown_section,
         "observer_dashboard_html_section": dashboard_html_section,
         "observer_dashboard_html_section_smoke_summary": dashboard_html_section_smoke,
+        "observer_artifact_index_summary": artifact_index.as_payload(),
+        "observer_artifact_index_markdown": artifact_index_markdown,
+        "observer_artifact_index_html": artifact_index_html,
+        "observer_artifact_index_smoke_summary": artifact_index_smoke,
         "command": command,
         "raw_provider_body_persisted": False,
         "db_written": False,
@@ -1014,6 +1036,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     html_section_md_path = output_dir / OBSERVER_DASHBOARD_HTML_SECTION_SMOKE_MD_NAME
     html_section_preview_path = output_dir / OBSERVER_DASHBOARD_HTML_SECTION_PREVIEW_NAME
+    artifact_index_json_path = output_dir / OBSERVER_ARTIFACT_INDEX_SMOKE_JSON_NAME
+    artifact_index_md_path = output_dir / OBSERVER_ARTIFACT_INDEX_SMOKE_MD_NAME
+    artifact_index_preview_path = output_dir / OBSERVER_ARTIFACT_INDEX_PREVIEW_NAME
     report_payload = dict(payload)
     report_payload["gui_smoke_json_path"] = str(json_path)
     report_payload["gui_smoke_md_path"] = str(md_path)
@@ -1031,6 +1056,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     report_payload["observer_dashboard_html_section_preview_path"] = str(
         html_section_preview_path
+    )
+    report_payload["observer_artifact_index_smoke_json_path"] = str(
+        artifact_index_json_path
+    )
+    report_payload["observer_artifact_index_smoke_md_path"] = str(
+        artifact_index_md_path
+    )
+    report_payload["observer_artifact_index_preview_path"] = str(
+        artifact_index_preview_path
     )
     json_path.write_text(
         json.dumps(report_payload, ensure_ascii=False, sort_keys=True, indent=2),
@@ -1067,6 +1101,20 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         encoding="utf-8",
     )
     html_section_preview_path.write_text(dashboard_html_section, encoding="utf-8")
+    artifact_index_json_path.write_text(
+        json.dumps(
+            _public_observer_artifact_index_smoke_payload(artifact_index_smoke),
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    artifact_index_md_path.write_text(
+        _render_observer_artifact_index_smoke_md(artifact_index_smoke),
+        encoding="utf-8",
+    )
+    artifact_index_preview_path.write_text(artifact_index_html, encoding="utf-8")
     return report_payload
 
 
@@ -1883,6 +1931,8 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     compact_view_text = _text(payload.get("observer_dashboard_compact_view_text"))
     dashboard_markdown_section = _text(payload.get("observer_dashboard_markdown_section"))
     dashboard_html_section = _text(payload.get("observer_dashboard_html_section"))
+    artifact_index_markdown = _text(payload.get("observer_artifact_index_markdown"))
+    artifact_index_html = _text(payload.get("observer_artifact_index_html"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -2186,6 +2236,35 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- No table-loop",
             "- No behavior memory update",
             "",
+            "## Observer artifact index smoke",
+            "",
+            "## 观战产物索引 smoke",
+            "",
+            "- Observer Artifact Index / 观战产物索引",
+            "- Open First / 优先打开",
+            "- Recommended Artifact / 推荐产物",
+            "- Replay Viewer / 回放页面",
+            "- Dashboard Report / 仪表盘报告",
+            "- Preview Markdown / 预览 Markdown",
+            "- Gameplay Eval / 跑团评估",
+            "- Launcher Status / 启动器状态",
+            "- Run JSON / 运行 JSON",
+            "- Output Folder / 输出目录",
+            "- Artifact Count / 产物数量",
+            "- Safe Local Artifact / 安全本地产物",
+            artifact_index_markdown,
+            artifact_index_html,
+            "- html_escape_check_passed=true",
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
         )
     )
 
@@ -2360,6 +2439,71 @@ def _render_dashboard_html_section_smoke_md(payload: Mapping[str, Any]) -> str:
             "夜班柜员",
             "潮湿脚印",
             "Replay Viewer / 回放页面",
+            f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
+            f"public_safe={str(payload.get('public_safe')).lower()}",
+            f"dev_only={str(payload.get('dev_only')).lower()}",
+            f"not_authoritative={str(payload.get('not_authoritative')).lower()}",
+            f"raw_provider_body_persisted={str(payload.get('raw_provider_body_persisted')).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def _public_observer_artifact_index_smoke_payload(
+    payload: Mapping[str, Any],
+) -> JsonObject:
+    return {
+        key: value
+        for key, value in payload.items()
+        if key not in {"markdown_section", "html_section"}
+    }
+
+
+def _render_observer_artifact_index_smoke_md(payload: Mapping[str, Any]) -> str:
+    forbidden_hits = ", ".join(str(item) for item in _list(payload.get("forbidden_hits")))
+    forbidden_hits = forbidden_hits or "none"
+    kind_counts = _mapping(payload.get("artifact_kind_counts"))
+    kind_text = ", ".join(f"{key}={value}" for key, value in sorted(kind_counts.items()))
+    return "\n".join(
+        (
+            "# Observer artifact index smoke",
+            "",
+            "## 观战产物索引 smoke",
+            "",
+            f"- success: `{payload.get('success')}`",
+            f"- artifact_index_present: `{payload.get('artifact_index_present')}`",
+            f"- recommended_artifact_present: `{payload.get('recommended_artifact_present')}`",
+            f"- recommended_artifact_id: `{payload.get('recommended_artifact_id')}`",
+            f"- replay_viewer_present: `{payload.get('replay_viewer_present')}`",
+            f"- dashboard_report_present: `{payload.get('dashboard_report_present')}`",
+            f"- preview_markdown_present: `{payload.get('preview_markdown_present')}`",
+            f"- gameplay_eval_present: `{payload.get('gameplay_eval_present')}`",
+            f"- launcher_status_present: `{payload.get('launcher_status_present')}`",
+            f"- run_json_present: `{payload.get('run_json_present')}`",
+            f"- output_folder_present: `{payload.get('output_folder_present')}`",
+            f"- artifact_count: `{payload.get('artifact_count')}`",
+            f"- artifact_kind_counts: `{kind_text or 'none'}`",
+            f"- open_priorities_present: `{payload.get('open_priorities_present')}`",
+            f"- html_escape_check_passed: `{payload.get('html_escape_check_passed')}`",
+            f"- safe_to_open_count: `{payload.get('safe_to_open_count')}`",
+            f"- forbidden_hits: `{forbidden_hits}`",
+            "",
+            "Observer Artifact Index / 观战产物索引",
+            "Open First / 优先打开",
+            "Recommended Artifact / 推荐产物",
+            "Replay Viewer / 回放页面",
+            "Dashboard Report / 仪表盘报告",
+            "Preview Markdown / 预览 Markdown",
+            "Gameplay Eval / 跑团评估",
+            "Launcher Status / 启动器状态",
+            "Run JSON / 运行 JSON",
+            "Output Folder / 输出目录",
+            "Artifact Count / 产物数量",
+            "Safe Local Artifact / 安全本地产物",
             f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
             f"public_safe={str(payload.get('public_safe')).lower()}",
             f"dev_only={str(payload.get('dev_only')).lower()}",

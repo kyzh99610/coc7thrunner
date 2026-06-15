@@ -25,6 +25,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_DASHBOARD_HTML_SECTION_SMOKE_JSON_NAME,
     OBSERVER_DASHBOARD_HTML_SECTION_SMOKE_MD_NAME,
     OBSERVER_DASHBOARD_HTML_SECTION_PREVIEW_NAME,
+    OBSERVER_ARTIFACT_INDEX_SMOKE_JSON_NAME,
+    OBSERVER_ARTIFACT_INDEX_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_INDEX_PREVIEW_NAME,
     STATUS_JSON_NAME,
     CyberCricketGuiConfig,
     CyberCricketGuiState,
@@ -222,6 +225,13 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     )
     assert labels["outline_minimap"] == "Outline Mini-map / 目录小地图"
     assert labels["safety_banner_card"] == "Safety Banner Card / 安全边界卡片"
+    assert labels["observer_artifact_index"] == "Observer Artifact Index / 观战产物索引"
+    assert labels["open_first"] == "Open First / 优先打开"
+    assert labels["recommended_artifact"] == "Recommended Artifact / 推荐产物"
+    assert labels["dashboard_report"] == "Dashboard Report / 仪表盘报告"
+    assert labels["run_json"] == "Run JSON / 运行 JSON"
+    assert labels["artifact_count"] == "Artifact Count / 产物数量"
+    assert labels["safe_local_artifact"] == "Safe Local Artifact / 安全本地产物"
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -945,6 +955,35 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / OBSERVER_DASHBOARD_HTML_SECTION_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_DASHBOARD_HTML_SECTION_SMOKE_MD_NAME).exists()
     assert (tmp_path / OBSERVER_DASHBOARD_HTML_SECTION_PREVIEW_NAME).exists()
+    artifact_index = payload["observer_artifact_index_summary"]
+    assert artifact_index["artifact_index_present"] is True
+    assert artifact_index["recommended_artifact_id"]
+    assert artifact_index["artifact_count"] > 0
+    assert artifact_index["artifact_kind_counts"]
+    assert artifact_index["artifacts"]
+    artifact_index_smoke = payload["observer_artifact_index_smoke_summary"]
+    assert artifact_index_smoke["success"] is True
+    assert artifact_index_smoke["artifact_index_present"] is True
+    assert artifact_index_smoke["recommended_artifact_present"] is True
+    assert artifact_index_smoke["recommended_artifact_id"]
+    assert "replay_viewer_present" in artifact_index_smoke
+    assert "dashboard_report_present" in artifact_index_smoke
+    assert "preview_markdown_present" in artifact_index_smoke
+    assert "gameplay_eval_present" in artifact_index_smoke
+    assert "launcher_status_present" in artifact_index_smoke
+    assert "run_json_present" in artifact_index_smoke
+    assert artifact_index_smoke["output_folder_present"] is True
+    assert artifact_index_smoke["artifact_count"] > 0
+    assert artifact_index_smoke["artifact_kind_counts"]
+    assert artifact_index_smoke["open_priorities_present"] is True
+    assert artifact_index_smoke["html_escape_check_passed"] is True
+    assert artifact_index_smoke["safe_to_open_count"] == artifact_index_smoke["artifact_count"]
+    assert artifact_index_smoke["unsafe_path_hits"] == []
+    assert artifact_index_smoke["production_db_path_included"] is False
+    assert artifact_index_smoke["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_ARTIFACT_INDEX_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_INDEX_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_INDEX_PREVIEW_NAME).exists()
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -1111,6 +1150,33 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "<section" in html_preview
     assert "Observer Dashboard / 观战仪表盘" in html_preview
     assert "<script" not in html_preview.casefold()
+    artifact_index_md = (tmp_path / OBSERVER_ARTIFACT_INDEX_SMOKE_MD_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "Observer artifact index smoke" in artifact_index_md
+    assert "观战产物索引 smoke" in artifact_index_md
+    assert "Observer Artifact Index / 观战产物索引" in artifact_index_md
+    assert "Open First / 优先打开" in artifact_index_md
+    assert "Recommended Artifact / 推荐产物" in artifact_index_md
+    assert "Replay Viewer / 回放页面" in artifact_index_md
+    assert "Dashboard Report / 仪表盘报告" in artifact_index_md
+    assert "Preview Markdown / 预览 Markdown" in artifact_index_md
+    assert "Gameplay Eval / 跑团评估" in artifact_index_md
+    assert "Launcher Status / 启动器状态" in artifact_index_md
+    assert "Run JSON / 运行 JSON" in artifact_index_md
+    assert "Output Folder / 输出目录" in artifact_index_md
+    assert "Artifact Count / 产物数量" in artifact_index_md
+    assert "Safe Local Artifact / 安全本地产物" in artifact_index_md
+    assert "html_escape_check_passed=true" in artifact_index_md
+    assert "public_safe=true" in artifact_index_md
+    assert "dev_only=true" in artifact_index_md
+    assert "not_authoritative=true" in artifact_index_md
+    artifact_index_html = (tmp_path / OBSERVER_ARTIFACT_INDEX_PREVIEW_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "<section" in artifact_index_html
+    assert "Observer Artifact Index / 观战产物索引" in artifact_index_html
+    assert "<script" not in artifact_index_html.casefold()
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

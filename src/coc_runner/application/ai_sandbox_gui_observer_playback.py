@@ -548,6 +548,48 @@ class ObserverDashboardCompactView:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverArtifactIndexEntry:
+    artifact_id: str
+    label: str
+    open_priority: int
+    artifact_kind: str
+    safe_to_open: bool
+    path: str
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObserverArtifactLandingIndex:
+    artifact_index_present: bool
+    recommended_artifact_id: str = ""
+    recommended_label: str = ""
+    artifact_count: int = 0
+    artifact_kind_counts: Mapping[str, int] = field(default_factory=dict)
+    artifacts: tuple[ObserverArtifactIndexEntry, ...] = field(default_factory=tuple)
+    safety_banner: str = "Safe Local Artifact / 安全本地产物"
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["artifact_kind_counts"] = dict(self.artifact_kind_counts)
+        payload["artifacts"] = [artifact.as_payload() for artifact in self.artifacts]
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
@@ -2343,6 +2385,209 @@ def build_observer_dashboard_html_section_smoke_summary(
     }
 
 
+def build_observer_artifact_landing_index(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverArtifactLandingIndex:
+    safe_links = build_safe_artifact_link_index(playback_summary)
+    entries = tuple(
+        ObserverArtifactIndexEntry(
+            artifact_id=link.artifact_id,
+            label=_artifact_index_label(link.artifact_id, link.label),
+            open_priority=index + 1,
+            artifact_kind=link.artifact_kind,
+            safe_to_open=link.safe_to_open,
+            path=link.path,
+        )
+        for index, link in enumerate(safe_links)
+    )
+    recommended = select_recommended_observer_artifact(
+        ObserverArtifactLandingIndex(
+            artifact_index_present=bool(entries),
+            artifacts=entries,
+        )
+    )
+    index = ObserverArtifactLandingIndex(
+        artifact_index_present=bool(entries),
+        recommended_artifact_id=recommended.artifact_id if recommended else "",
+        recommended_label=recommended.label if recommended else "",
+        artifact_count=len(entries),
+        artifact_kind_counts=build_artifact_index_kind_counts(entries),
+        artifacts=entries,
+    )
+    return sanitize_observer_artifact_index(index)
+
+
+def select_recommended_observer_artifact(
+    artifact_index: ObserverArtifactLandingIndex,
+) -> ObserverArtifactIndexEntry | None:
+    for artifact in artifact_index.artifacts:
+        if artifact.artifact_id == "replay_viewer_html" and artifact.safe_to_open:
+            return artifact
+    for artifact in artifact_index.artifacts:
+        if artifact.safe_to_open:
+            return artifact
+    return None
+
+
+def build_artifact_index_kind_counts(
+    artifacts: Sequence[ObserverArtifactIndexEntry],
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for artifact in artifacts:
+        counts[artifact.artifact_kind] = counts.get(artifact.artifact_kind, 0) + 1
+    return {key: counts[key] for key in sorted(counts)}
+
+
+def sanitize_observer_artifact_index(
+    artifact_index: ObserverArtifactLandingIndex,
+) -> ObserverArtifactLandingIndex:
+    payload_text = json.dumps(artifact_index.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_artifact_landing_index()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_artifact_landing_index()
+    for artifact in artifact_index.artifacts:
+        if not _artifact_index_entry_is_allowlisted(artifact):
+            return _empty_artifact_landing_index()
+    return artifact_index
+
+
+def render_observer_artifact_index_markdown(
+    artifact_index: ObserverArtifactLandingIndex,
+) -> str:
+    lines = [
+        "## Observer Artifact Index / 观战产物索引",
+        "",
+        "Open First / 优先打开",
+        f"Recommended Artifact / 推荐产物: {artifact_index.recommended_label or 'not_available'}",
+        f"recommended_artifact_id={artifact_index.recommended_artifact_id or 'not_available'}",
+        f"Artifact Count / 产物数量: {artifact_index.artifact_count}",
+        _artifact_kind_count_text(artifact_index.artifact_kind_counts),
+        "Safe Local Artifact / 安全本地产物",
+    ]
+    for artifact in artifact_index.artifacts:
+        lines.extend(
+            (
+                f"- {artifact.open_priority}. {artifact.label}",
+                f"  artifact_id={artifact.artifact_id}",
+                f"  artifact_kind={artifact.artifact_kind}",
+                f"  safe_to_open={str(artifact.safe_to_open).lower()}",
+                f"  path={artifact.path}",
+            )
+        )
+    lines.extend(
+        (
+            "Replay Viewer / 回放页面",
+            "Dashboard Report / 仪表盘报告",
+            "Preview Markdown / 预览 Markdown",
+            "Gameplay Eval / 跑团评估",
+            "Launcher Status / 启动器状态",
+            "Run JSON / 运行 JSON",
+            "Output Folder / 输出目录",
+            f"public_safe={str(artifact_index.public_safe).lower()}",
+            f"dev_only={str(artifact_index.dev_only).lower()}",
+            f"not_authoritative={str(artifact_index.not_authoritative).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_artifact_index_html(
+    artifact_index: ObserverArtifactLandingIndex,
+) -> str:
+    rows = "".join(
+        (
+            "<li>"
+            f"<strong>{escape(str(artifact.open_priority))}. {escape(artifact.label)}</strong>"
+            f" <span>artifact_id={escape(artifact.artifact_id)}</span>"
+            f" <span>artifact_kind={escape(artifact.artifact_kind)}</span>"
+            f" <span>safe_to_open={str(artifact.safe_to_open).lower()}</span>"
+            f" <code>{escape(artifact.path)}</code>"
+            "</li>"
+        )
+        for artifact in artifact_index.artifacts
+    )
+    html = (
+        '<section class="observer-artifact-index" data-preview-only="true">'
+        "<h2>Observer Artifact Index / 观战产物索引</h2>"
+        "<h3>Open First / 优先打开</h3>"
+        f"<p>Recommended Artifact / 推荐产物: {escape(artifact_index.recommended_label or 'not_available')}</p>"
+        "<p>Safe Local Artifact / 安全本地产物</p>"
+        f"<p>Artifact Count / 产物数量: {artifact_index.artifact_count}</p>"
+        f"<p>{escape(_artifact_kind_count_text(artifact_index.artifact_kind_counts))}</p>"
+        f"<ul>{rows}</ul>"
+        "<p>Replay Viewer / 回放页面; Dashboard Report / 仪表盘报告; "
+        "Preview Markdown / 预览 Markdown; Gameplay Eval / 跑团评估; "
+        "Launcher Status / 启动器状态; Run JSON / 运行 JSON; "
+        "Output Folder / 输出目录</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_artifact_index_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    markdown = render_observer_artifact_index_markdown(artifact_index)
+    html = render_observer_artifact_index_html(artifact_index)
+    combined = f"{markdown}\n{html}"
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    artifact_ids = {artifact.artifact_id for artifact in artifact_index.artifacts}
+    return {
+        "success": (
+            artifact_index.artifact_index_present
+            and bool(artifact_index.recommended_artifact_id)
+            and _artifact_index_html_escape_check()
+            and not forbidden_hits
+        ),
+        "artifact_index_present": artifact_index.artifact_index_present,
+        "recommended_artifact_present": bool(artifact_index.recommended_artifact_id),
+        "recommended_artifact_id": artifact_index.recommended_artifact_id,
+        "replay_viewer_present": "replay_viewer_html" in artifact_ids,
+        "dashboard_report_present": "html_report" in artifact_ids,
+        "preview_markdown_present": "preview_md" in artifact_ids,
+        "gameplay_eval_present": bool(
+            {"gameplay_eval_json", "gameplay_eval_md"} & artifact_ids
+        ),
+        "launcher_status_present": bool(
+            {"launcher_status_json", "launcher_status_md"} & artifact_ids
+        ),
+        "run_json_present": "variant_run_json" in artifact_ids,
+        "output_folder_present": "output_folder" in artifact_ids,
+        "artifact_count": artifact_index.artifact_count,
+        "artifact_kind_counts": artifact_index.artifact_kind_counts,
+        "open_priorities_present": all(
+            artifact.open_priority > 0 for artifact in artifact_index.artifacts
+        ),
+        "html_escape_check_passed": _artifact_index_html_escape_check(),
+        "safe_to_open_count": sum(
+            1 for artifact in artifact_index.artifacts if artifact.safe_to_open
+        ),
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": artifact_index.public_safe,
+        "dev_only": artifact_index.dev_only,
+        "not_authoritative": artifact_index.not_authoritative,
+        "raw_provider_body_persisted": artifact_index.raw_provider_body_persisted,
+        "production_db_touched": artifact_index.production_db_touched,
+        "canonical_state_mutated": artifact_index.canonical_state_mutated,
+        "review_enqueued": artifact_index.review_enqueued,
+        "table_loop_used": artifact_index.table_loop_used,
+        "behavior_memory_updated": artifact_index.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
 def filter_observer_replay_items(
     playback_summary: ObserverPlaybackSummary,
     *,
@@ -3038,6 +3283,67 @@ def _artifact_link_by_id(
         if link.artifact_id == artifact_id:
             return link
     return None
+
+
+def _artifact_index_label(artifact_id: str, fallback: str) -> str:
+    labels = {
+        "replay_viewer_html": "Replay Viewer / 回放页面",
+        "html_report": "Dashboard Report / 仪表盘报告",
+        "preview_md": "Preview Markdown / 预览 Markdown",
+        "gameplay_eval_json": "Gameplay Eval / 跑团评估",
+        "gameplay_eval_md": "Gameplay Eval / 跑团评估",
+        "launcher_status_json": "Launcher Status / 启动器状态",
+        "launcher_status_md": "Launcher Status / 启动器状态",
+        "output_folder": "Output Folder / 输出目录",
+        "variant_run_json": "Run JSON / 运行 JSON",
+    }
+    return labels.get(artifact_id, fallback)
+
+
+def _artifact_index_entry_is_allowlisted(
+    artifact: ObserverArtifactIndexEntry,
+) -> bool:
+    if artifact.artifact_id not in ARTIFACT_LINK_ORDER:
+        return False
+    if not artifact.safe_to_open:
+        return False
+    return _safe_artifact_path_text(artifact.path) == artifact.path
+
+
+def _artifact_kind_count_text(counts: Mapping[str, int]) -> str:
+    text = ", ".join(f"{key}={value}" for key, value in sorted(counts.items()))
+    return f"artifact_kind_counts={text or 'none'}"
+
+
+def _empty_artifact_landing_index() -> ObserverArtifactLandingIndex:
+    return ObserverArtifactLandingIndex(
+        artifact_index_present=False,
+        artifact_count=0,
+        artifacts=(),
+        artifact_kind_counts={},
+    )
+
+
+def _artifact_index_html_escape_check() -> bool:
+    index = ObserverArtifactLandingIndex(
+        artifact_index_present=True,
+        recommended_artifact_id="replay_viewer_html",
+        recommended_label="<script>alert(1)</script>",
+        artifact_count=1,
+        artifact_kind_counts={"html": 1},
+        artifacts=(
+            ObserverArtifactIndexEntry(
+                artifact_id="replay_viewer_html",
+                label="<b>unsafe</b>",
+                open_priority=1,
+                artifact_kind="html",
+                safe_to_open=True,
+                path="build-artifacts/local-model-baseline/demo/<script>.html",
+            ),
+        ),
+    )
+    html = render_observer_artifact_index_html(index)
+    return "<script" not in html.casefold() and "&lt;script&gt;" in html
 
 
 def _dashboard_command_id_for_preset(

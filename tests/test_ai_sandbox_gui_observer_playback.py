@@ -21,6 +21,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_dashboard_html_section,
     build_observer_dashboard_html_section_smoke_summary,
     build_observer_dashboard_markdown_section,
+    build_observer_artifact_index_smoke_summary,
+    build_observer_artifact_landing_index,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_outline_group_counts,
@@ -38,6 +40,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_dashboard_compact_view_text,
     render_observer_dashboard_compact_html,
     render_observer_dashboard_compact_markdown,
+    render_observer_artifact_index_html,
+    render_observer_artifact_index_markdown,
+    select_recommended_observer_artifact,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
     render_observer_playback_text,
@@ -2078,6 +2083,129 @@ def test_dashboard_html_section_smoke_summary_contains_status_fields(
     assert smoke["safe_render_targets"] is True
     assert smoke["unsafe_path_hits"] == []
     assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_observer_artifact_landing_index_exists(tmp_path: Path) -> None:
+    index = build_observer_artifact_landing_index(_playback_with_human_labels(tmp_path))
+
+    assert index.artifact_index_present is True
+    assert index.recommended_artifact_id == "replay_viewer_html"
+    assert index.recommended_label == "Replay Viewer / 回放页面"
+    assert index.artifact_count > 0
+    assert index.artifact_kind_counts
+    assert index.public_safe is True
+    assert index.dev_only is True
+    assert index.not_authoritative is True
+
+
+def test_observer_artifact_landing_index_entries_are_deterministic(
+    tmp_path: Path,
+) -> None:
+    index = build_observer_artifact_landing_index(_playback_with_human_labels(tmp_path))
+    ids = [artifact.artifact_id for artifact in index.artifacts]
+
+    assert ids[:3] == ["replay_viewer_html", "html_report", "preview_md"]
+    assert "gameplay_eval_json" in ids
+    assert "gameplay_eval_md" in ids
+    assert "launcher_status_json" in ids
+    assert "launcher_status_md" in ids
+    assert "variant_run_json" in ids
+    assert "output_folder" in ids
+    assert [artifact.open_priority for artifact in index.artifacts] == list(
+        range(1, len(index.artifacts) + 1)
+    )
+
+
+def test_observer_artifact_landing_index_has_kind_counts(tmp_path: Path) -> None:
+    index = build_observer_artifact_landing_index(_playback_with_human_labels(tmp_path))
+
+    assert index.artifact_kind_counts["html"] >= 2
+    assert index.artifact_kind_counts["markdown"] >= 3
+    assert index.artifact_kind_counts["json"] >= 3
+    assert index.artifact_kind_counts["folder"] >= 1
+
+
+def test_observer_artifact_landing_index_recommendation_falls_back(
+    tmp_path: Path,
+) -> None:
+    index = build_observer_artifact_landing_index(_playback_with_human_labels(tmp_path))
+
+    assert select_recommended_observer_artifact(index) == index.artifacts[0]
+
+
+def test_observer_artifact_landing_index_uses_only_safe_paths(
+    tmp_path: Path,
+) -> None:
+    index = build_observer_artifact_landing_index(_playback_with_human_labels(tmp_path))
+    rendered = json.dumps(index.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert all(artifact.safe_to_open for artifact in index.artifacts)
+    assert "data/coc_runner.db" not in rendered
+    assert '"raw_provider_body":' not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+
+
+def test_observer_artifact_index_markdown_and_html_render(
+    tmp_path: Path,
+) -> None:
+    index = build_observer_artifact_landing_index(_playback_with_human_labels(tmp_path))
+    markdown = render_observer_artifact_index_markdown(index)
+    html = render_observer_artifact_index_html(index)
+
+    for text in (markdown, html):
+        assert "Observer Artifact Index / 观战产物索引" in text
+        assert "Open First / 优先打开" in text
+        assert "Recommended Artifact / 推荐产物" in text
+        assert "Replay Viewer / 回放页面" in text
+        assert "Dashboard Report / 仪表盘报告" in text
+        assert "Preview Markdown / 预览 Markdown" in text
+        assert "Gameplay Eval / 跑团评估" in text
+        assert "Launcher Status / 启动器状态" in text
+        assert "Run JSON / 运行 JSON" in text
+        assert "Output Folder / 输出目录" in text
+        assert "Artifact Count / 产物数量" in text
+        assert "Safe Local Artifact / 安全本地产物" in text
+        assert "data/coc_runner.db" not in text
+    assert "<script" not in html.casefold()
+
+
+def test_observer_artifact_index_smoke_summary_contains_status_fields(
+    tmp_path: Path,
+) -> None:
+    smoke = build_observer_artifact_index_smoke_summary(
+        _playback_with_human_labels(tmp_path)
+    )
+
+    assert smoke["success"] is True
+    assert smoke["artifact_index_present"] is True
+    assert smoke["recommended_artifact_present"] is True
+    assert smoke["recommended_artifact_id"] == "replay_viewer_html"
+    assert smoke["replay_viewer_present"] is True
+    assert smoke["dashboard_report_present"] is True
+    assert smoke["preview_markdown_present"] is True
+    assert smoke["gameplay_eval_present"] is True
+    assert smoke["launcher_status_present"] is True
+    assert smoke["run_json_present"] is True
+    assert smoke["output_folder_present"] is True
+    assert smoke["artifact_count"] > 0
+    assert smoke["artifact_kind_counts"]
+    assert smoke["open_priorities_present"] is True
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["safe_to_open_count"] == smoke["artifact_count"]
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["public_safe"] is True
+    assert smoke["dev_only"] is True
+    assert smoke["not_authoritative"] is True
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["production_db_touched"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
     assert smoke["forbidden_hits"] == []
 
 
