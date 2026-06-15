@@ -88,6 +88,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
     build_observer_start_here_page,
+    build_observer_start_here_entrypoint_smoke_summary,
     build_observer_start_here_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
@@ -177,7 +178,14 @@ OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME = (
 )
 OBSERVER_START_HERE_SMOKE_JSON_NAME = "observer-start-here-smoke.json"
 OBSERVER_START_HERE_SMOKE_MD_NAME = "observer-start-here-smoke.md"
+OBSERVER_START_HERE_PREVIEW_MD_NAME = "observer-start-here-preview.md"
 OBSERVER_START_HERE_PREVIEW_NAME = "observer-start-here-preview.html"
+OBSERVER_START_HERE_ENTRYPOINT_SMOKE_JSON_NAME = (
+    "observer-start-here-entrypoint-smoke.json"
+)
+OBSERVER_START_HERE_ENTRYPOINT_SMOKE_MD_NAME = (
+    "observer-start-here-entrypoint-smoke.md"
+)
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -886,6 +894,7 @@ def run_launcher_subprocess(
 def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     invalid = validate_gui_config(config)
     command = [] if invalid else build_launcher_command(config)
+    config.output_dir.mkdir(parents=True, exist_ok=True)
     scenario_pack_editor_summary = _scenario_pack_editor_summary_for_config(config)
     progress_summary = build_gui_progress_summary(
         config.output_dir,
@@ -1088,7 +1097,16 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     bundle_manifest_preview_path = output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME
     start_here_json_path = output_dir / OBSERVER_START_HERE_SMOKE_JSON_NAME
     start_here_md_path = output_dir / OBSERVER_START_HERE_SMOKE_MD_NAME
+    start_here_preview_md_path = output_dir / OBSERVER_START_HERE_PREVIEW_MD_NAME
     start_here_preview_path = output_dir / OBSERVER_START_HERE_PREVIEW_NAME
+    start_here_preview_md_path.write_text(start_here_markdown, encoding="utf-8")
+    start_here_preview_path.write_text(start_here_html, encoding="utf-8")
+    start_here_entrypoint_smoke = build_observer_start_here_entrypoint_smoke_summary(
+        playback
+    )
+    payload["observer_start_here_entrypoint_smoke_summary"] = (
+        start_here_entrypoint_smoke
+    )
     report_payload = dict(payload)
     report_payload["gui_smoke_json_path"] = str(json_path)
     report_payload["gui_smoke_md_path"] = str(md_path)
@@ -1127,7 +1145,18 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     report_payload["observer_start_here_smoke_json_path"] = str(start_here_json_path)
     report_payload["observer_start_here_smoke_md_path"] = str(start_here_md_path)
+    report_payload["observer_start_here_preview_md_path"] = str(
+        start_here_preview_md_path
+    )
     report_payload["observer_start_here_preview_path"] = str(start_here_preview_path)
+    entrypoint_json_path = output_dir / OBSERVER_START_HERE_ENTRYPOINT_SMOKE_JSON_NAME
+    entrypoint_md_path = output_dir / OBSERVER_START_HERE_ENTRYPOINT_SMOKE_MD_NAME
+    report_payload["observer_start_here_entrypoint_smoke_json_path"] = str(
+        entrypoint_json_path
+    )
+    report_payload["observer_start_here_entrypoint_smoke_md_path"] = str(
+        entrypoint_md_path
+    )
     json_path.write_text(
         json.dumps(report_payload, ensure_ascii=False, sort_keys=True, indent=2),
         encoding="utf-8",
@@ -1206,7 +1235,25 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         _render_observer_start_here_smoke_md(start_here_smoke),
         encoding="utf-8",
     )
+    start_here_preview_md_path.write_text(start_here_markdown, encoding="utf-8")
     start_here_preview_path.write_text(start_here_html, encoding="utf-8")
+    entrypoint_json_path.write_text(
+        json.dumps(
+            _public_observer_start_here_entrypoint_smoke_payload(
+                start_here_entrypoint_smoke
+            ),
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    entrypoint_md_path.write_text(
+        _render_observer_start_here_entrypoint_smoke_md(
+            start_here_entrypoint_smoke
+        ),
+        encoding="utf-8",
+    )
     return report_payload
 
 
@@ -2031,6 +2078,9 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     bundle_manifest_html = _text(payload.get("observer_run_bundle_manifest_html"))
     start_here_markdown = _text(payload.get("observer_start_here_markdown"))
     start_here_html = _text(payload.get("observer_start_here_html"))
+    start_here_entrypoint = _mapping(
+        payload.get("observer_start_here_entrypoint_smoke_summary")
+    )
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -2422,6 +2472,39 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- No table-loop",
             "- No behavior memory update",
             "",
+            "## Observer start-here entrypoint smoke",
+            "",
+            "## 观战入口页入口产物 smoke",
+            "",
+            "- Observer Start Here / 观战入口页",
+            "- Start Here Page / 入口页",
+            "- Start Here HTML / 入口页 HTML",
+            "- Start Here Markdown / 入口页 Markdown",
+            "- Entrypoint Artifact / 入口产物",
+            "- Recommended Viewer / 推荐回放页面",
+            "- Replay Viewer / 回放页面",
+            "- Safe Local Artifact / 安全本地产物",
+            (
+                "- entrypoint_artifact_id="
+                f"{_text(start_here_entrypoint.get('entrypoint_artifact_id')) or 'not_available'}"
+            ),
+            (
+                "- recommended_viewer_artifact_id="
+                f"{_text(start_here_entrypoint.get('recommended_viewer_artifact_id')) or 'not_available'}"
+            ),
+            "- No files copied / 未复制文件",
+            "- No archive created / 未创建压缩包",
+            "- No upload attempted / 未尝试上传",
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
         )
     )
 
@@ -2800,6 +2883,66 @@ def _render_observer_start_here_smoke_md(payload: Mapping[str, Any]) -> str:
             "No archive created / 未创建压缩包",
             "No upload attempted / 未尝试上传",
             f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
+            f"public_safe={str(payload.get('public_safe')).lower()}",
+            f"dev_only={str(payload.get('dev_only')).lower()}",
+            f"not_authoritative={str(payload.get('not_authoritative')).lower()}",
+            f"raw_provider_body_persisted={str(payload.get('raw_provider_body_persisted')).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def _public_observer_start_here_entrypoint_smoke_payload(
+    payload: Mapping[str, Any],
+) -> JsonObject:
+    return dict(payload)
+
+
+def _render_observer_start_here_entrypoint_smoke_md(
+    payload: Mapping[str, Any],
+) -> str:
+    forbidden_hits = ", ".join(str(item) for item in _list(payload.get("forbidden_hits")))
+    forbidden_hits = forbidden_hits or "none"
+    kind_counts = _mapping(payload.get("artifact_kind_counts"))
+    kind_text = ", ".join(f"{key}={value}" for key, value in sorted(kind_counts.items()))
+    return "\n".join(
+        (
+            "# Observer start-here entrypoint smoke",
+            "",
+            "## 观战入口页入口产物 smoke",
+            "",
+            f"- success: `{payload.get('success')}`",
+            f"- start_here_entrypoint_present: `{payload.get('start_here_entrypoint_present')}`",
+            f"- entrypoint_artifact_id: `{payload.get('entrypoint_artifact_id')}`",
+            f"- recommended_viewer_artifact_id: `{payload.get('recommended_viewer_artifact_id')}`",
+            f"- start_here_html_present: `{payload.get('start_here_html_present')}`",
+            f"- start_here_md_present: `{payload.get('start_here_md_present')}`",
+            f"- artifact_index_includes_start_here: `{payload.get('artifact_index_includes_start_here')}`",
+            f"- bundle_manifest_includes_start_here: `{payload.get('bundle_manifest_includes_start_here')}`",
+            f"- related_artifacts_include_start_here: `{payload.get('related_artifacts_include_start_here')}`",
+            f"- artifact_kind_counts: `{kind_text or 'none'}`",
+            f"- safe_to_open_count: `{payload.get('safe_to_open_count')}`",
+            f"- files_copied: `{payload.get('files_copied')}`",
+            f"- archive_created: `{payload.get('archive_created')}`",
+            f"- upload_attempted: `{payload.get('upload_attempted')}`",
+            f"- command_executed: `{payload.get('command_executed')}`",
+            f"- forbidden_hits: `{forbidden_hits}`",
+            "",
+            "Observer Start Here / 观战入口页",
+            "Start Here Page / 入口页",
+            "Start Here HTML / 入口页 HTML",
+            "Start Here Markdown / 入口页 Markdown",
+            "Entrypoint Artifact / 入口产物",
+            "Recommended Viewer / 推荐回放页面",
+            "Replay Viewer / 回放页面",
+            "Safe Local Artifact / 安全本地产物",
+            "No files copied / 未复制文件",
+            "No archive created / 未创建压缩包",
+            "No upload attempted / 未尝试上传",
             f"public_safe={str(payload.get('public_safe')).lower()}",
             f"dev_only={str(payload.get('dev_only')).lower()}",
             f"not_authoritative={str(payload.get('not_authoritative')).lower()}",

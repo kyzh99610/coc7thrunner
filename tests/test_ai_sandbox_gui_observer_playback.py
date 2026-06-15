@@ -26,6 +26,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
     build_observer_start_here_page,
+    build_observer_start_here_artifact_links,
+    build_observer_start_here_entrypoint_smoke_summary,
     build_observer_start_here_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
@@ -51,6 +53,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_start_here_html,
     render_observer_start_here_markdown,
     select_observer_bundle_recommended_target,
+    select_observer_entrypoint_artifact,
     select_recommended_observer_artifact,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
@@ -2451,6 +2454,97 @@ def test_observer_start_here_smoke_summary_contains_status_fields(
     assert smoke["forbidden_hits"] == []
 
 
+def test_start_here_artifact_links_are_known_safe_artifacts(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    links = build_observer_start_here_artifact_links(playback)
+
+    assert "start_here_html" in links
+    assert "start_here_md" in links
+    assert links["start_here_html"].endswith("observer-start-here-preview.html")
+    assert links["start_here_md"].endswith("observer-start-here-preview.md")
+    assert "data/coc_runner.db" not in json.dumps(links, sort_keys=True)
+
+
+def test_start_here_entrypoint_in_artifact_index_and_bundle(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    artifact_index = build_observer_artifact_landing_index(playback)
+    bundle_manifest = build_observer_run_bundle_manifest(playback)
+    entrypoint = select_observer_entrypoint_artifact(artifact_index)
+    recommended = select_recommended_observer_artifact(artifact_index)
+    artifact_ids = {artifact.artifact_id for artifact in artifact_index.artifacts}
+    bundle_ids = {artifact.artifact_id for artifact in bundle_manifest.artifacts}
+
+    assert entrypoint is not None
+    assert entrypoint.artifact_id == "start_here_html"
+    assert recommended is not None
+    assert recommended.artifact_id == "replay_viewer_html"
+    assert "start_here_html" in artifact_ids
+    assert "start_here_md" in artifact_ids
+    assert "start_here_html" in bundle_ids
+    assert "start_here_md" in bundle_ids
+    assert bundle_manifest.included_artifact_count == len(bundle_manifest.artifacts)
+    assert bundle_manifest.artifact_kind_counts["html"] >= 3
+    assert bundle_manifest.artifact_kind_counts["markdown"] >= 4
+
+
+def test_start_here_entrypoint_in_related_artifacts(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    related = build_related_artifacts_for_timeline_selection(playback, 0)
+    related_ids = {artifact.artifact_id for artifact in related.artifact_links}
+
+    assert "start_here_html" in related_ids
+    assert "start_here_md" in related_ids
+    assert related.artifact_kind_counts["html"] >= 3
+    assert related.artifact_kind_counts["markdown"] >= 4
+    assert related.public_safe is True
+    assert related.dev_only is True
+    assert related.not_authoritative is True
+
+
+def test_start_here_entrypoint_smoke_summary_contains_status_fields(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    smoke = build_observer_start_here_entrypoint_smoke_summary(playback)
+
+    assert smoke["success"] is True
+    assert smoke["start_here_entrypoint_present"] is True
+    assert smoke["entrypoint_artifact_id"] == "start_here_html"
+    assert smoke["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert smoke["start_here_html_present"] is True
+    assert smoke["start_here_md_present"] is True
+    assert smoke["artifact_index_includes_start_here"] is True
+    assert smoke["bundle_manifest_includes_start_here"] is True
+    assert smoke["related_artifacts_include_start_here"] is True
+    assert smoke["safe_to_open_count"] >= 11
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["public_safe"] is True
+    assert smoke["dev_only"] is True
+    assert smoke["not_authoritative"] is True
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["production_db_touched"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
+    assert smoke["forbidden_hits"] == []
+
+
 def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:
     output_dir = _completed_output(tmp_path)
     run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
@@ -2786,4 +2880,17 @@ def _completed_output(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (output_dir / GAMEPLAY_EVAL_MD_NAME).write_text("safe", encoding="utf-8")
+    return output_dir
+
+
+def _completed_output_with_start_here(tmp_path: Path) -> Path:
+    output_dir = _completed_output(tmp_path)
+    (output_dir / "observer-start-here-preview.html").write_text(
+        "<section>Observer Start Here / 观战入口页</section>",
+        encoding="utf-8",
+    )
+    (output_dir / "observer-start-here-preview.md").write_text(
+        "Observer Start Here / 观战入口页",
+        encoding="utf-8",
+    )
     return output_dir

@@ -33,6 +33,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
     OBSERVER_START_HERE_SMOKE_JSON_NAME,
     OBSERVER_START_HERE_SMOKE_MD_NAME,
+    OBSERVER_START_HERE_ENTRYPOINT_SMOKE_JSON_NAME,
+    OBSERVER_START_HERE_ENTRYPOINT_SMOKE_MD_NAME,
+    OBSERVER_START_HERE_PREVIEW_MD_NAME,
     OBSERVER_START_HERE_PREVIEW_NAME,
     STATUS_JSON_NAME,
     CyberCricketGuiConfig,
@@ -1058,7 +1061,28 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert start_here_smoke["forbidden_hits"] == []
     assert (tmp_path / OBSERVER_START_HERE_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_START_HERE_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_START_HERE_PREVIEW_MD_NAME).exists()
     assert (tmp_path / OBSERVER_START_HERE_PREVIEW_NAME).exists()
+    entrypoint_smoke = payload["observer_start_here_entrypoint_smoke_summary"]
+    assert entrypoint_smoke["success"] is True
+    assert entrypoint_smoke["start_here_entrypoint_present"] is True
+    assert entrypoint_smoke["entrypoint_artifact_id"] == "start_here_html"
+    assert entrypoint_smoke["recommended_viewer_artifact_id"]
+    assert entrypoint_smoke["start_here_html_present"] is True
+    assert entrypoint_smoke["start_here_md_present"] is True
+    assert entrypoint_smoke["artifact_index_includes_start_here"] is True
+    assert entrypoint_smoke["bundle_manifest_includes_start_here"] is True
+    assert entrypoint_smoke["related_artifacts_include_start_here"] is True
+    assert entrypoint_smoke["safe_to_open_count"] >= 3
+    assert entrypoint_smoke["files_copied"] is False
+    assert entrypoint_smoke["archive_created"] is False
+    assert entrypoint_smoke["upload_attempted"] is False
+    assert entrypoint_smoke["command_executed"] is False
+    assert entrypoint_smoke["unsafe_path_hits"] == []
+    assert entrypoint_smoke["production_db_path_included"] is False
+    assert entrypoint_smoke["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_START_HERE_ENTRYPOINT_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_START_HERE_ENTRYPOINT_SMOKE_MD_NAME).exists()
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -1188,6 +1212,13 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "What This Bundle Contains / 这个运行包包含什么" in smoke_md
     assert "Safe Local Artifacts / 安全本地产物" in smoke_md
     assert "No upload attempted / 未尝试上传" in smoke_md
+    assert "Observer start-here entrypoint smoke" in smoke_md
+    assert "观战入口页入口产物 smoke" in smoke_md
+    assert "Start Here Page / 入口页" in smoke_md
+    assert "Start Here HTML / 入口页 HTML" in smoke_md
+    assert "Start Here Markdown / 入口页 Markdown" in smoke_md
+    assert "Entrypoint Artifact / 入口产物" in smoke_md
+    assert "Recommended Viewer / 推荐回放页面" in smoke_md
     dashboard_md = (tmp_path / OBSERVER_DASHBOARD_SMOKE_MD_NAME).read_text(
         encoding="utf-8"
     )
@@ -1333,6 +1364,26 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "<section" in start_here_html
     assert "Observer Start Here / 观战入口页" in start_here_html
     assert "<script" not in start_here_html.casefold()
+    entrypoint_md = (
+        tmp_path / OBSERVER_START_HERE_ENTRYPOINT_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    assert "Observer start-here entrypoint smoke" in entrypoint_md
+    assert "观战入口页入口产物 smoke" in entrypoint_md
+    assert "Observer Start Here / 观战入口页" in entrypoint_md
+    assert "Start Here Page / 入口页" in entrypoint_md
+    assert "Start Here HTML / 入口页 HTML" in entrypoint_md
+    assert "Start Here Markdown / 入口页 Markdown" in entrypoint_md
+    assert "Entrypoint Artifact / 入口产物" in entrypoint_md
+    assert "Recommended Viewer / 推荐回放页面" in entrypoint_md
+    assert "Replay Viewer / 回放页面" in entrypoint_md
+    assert "Safe Local Artifact / 安全本地产物" in entrypoint_md
+    assert "No files copied / 未复制文件" in entrypoint_md
+    assert "No archive created / 未创建压缩包" in entrypoint_md
+    assert "No upload attempted / 未尝试上传" in entrypoint_md
+    assert "public_safe=true" in entrypoint_md
+    assert "dev_only=true" in entrypoint_md
+    assert "not_authoritative=true" in entrypoint_md
+    assert "raw_provider_body_persisted=false" in entrypoint_md
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

@@ -667,6 +667,8 @@ class ObserverStartHerePage:
 
 
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
+    "start_here_html": ("Start Here HTML / 入口页 HTML", "html"),
+    "start_here_md": ("Start Here Markdown / 入口页 Markdown", "markdown"),
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
     "preview_md": ("Preview Markdown / 预览 Markdown", "markdown"),
@@ -680,6 +682,8 @@ ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
 
 
 ARTIFACT_LINK_ORDER: tuple[str, ...] = (
+    "start_here_html",
+    "start_here_md",
     "replay_viewer_html",
     "html_report",
     "preview_md",
@@ -700,12 +704,22 @@ OBSERVER_BUNDLE_REQUIRED_ARTIFACT_IDS: tuple[str, ...] = (
 
 
 OBSERVER_BUNDLE_OPTIONAL_ARTIFACT_IDS: tuple[str, ...] = (
+    "start_here_html",
+    "start_here_md",
     "gameplay_eval_json",
     "gameplay_eval_md",
     "launcher_status_json",
     "launcher_status_md",
     "variant_run_json",
     "output_folder",
+)
+
+
+OBSERVER_START_HERE_HTML_NAME = "observer-start-here-preview.html"
+OBSERVER_START_HERE_MD_NAMES: tuple[str, ...] = (
+    "observer-start-here-preview.md",
+    "observer-start-here-smoke.md",
+    "observer-start-here-real-smoke.md",
 )
 
 
@@ -1256,6 +1270,7 @@ def build_safe_artifact_link_index(
     playback_summary: ObserverPlaybackSummary,
 ) -> tuple[ObserverSafeArtifactLink, ...]:
     safe_links = sanitize_safe_artifact_links(playback_summary.safe_artifact_links)
+    safe_links.update(build_observer_start_here_artifact_links(playback_summary))
     rows = []
     for artifact_id in ARTIFACT_LINK_ORDER:
         path = safe_links.get(artifact_id)
@@ -1272,6 +1287,35 @@ def build_safe_artifact_link_index(
             )
         )
     return tuple(rows)
+
+
+def build_observer_start_here_artifact_links(
+    playback_summary: ObserverPlaybackSummary,
+) -> dict[str, str]:
+    safe_links = sanitize_safe_artifact_links(playback_summary.safe_artifact_links)
+    rows: dict[str, str] = {}
+    for artifact_id in ("start_here_html", "start_here_md"):
+        existing = safe_links.get(artifact_id)
+        if existing:
+            rows[artifact_id] = existing
+    output_folder = safe_links.get("output_folder")
+    if not output_folder:
+        return rows
+    folder = Path(output_folder)
+    html_path = folder / OBSERVER_START_HERE_HTML_NAME
+    if html_path.exists():
+        html_text = str(html_path)
+        if _safe_artifact_path_text(html_text) == html_text:
+            rows["start_here_html"] = html_text
+    for md_name in OBSERVER_START_HERE_MD_NAMES:
+        md_path = folder / md_name
+        if not md_path.exists():
+            continue
+        md_text = str(md_path)
+        if _safe_artifact_path_text(md_text) == md_text:
+            rows["start_here_md"] = md_text
+            break
+    return rows
 
 
 def build_related_artifacts_for_timeline_selection(
@@ -2522,6 +2566,15 @@ def select_recommended_observer_artifact(
     return None
 
 
+def select_observer_entrypoint_artifact(
+    artifact_index: ObserverArtifactLandingIndex,
+) -> ObserverArtifactIndexEntry | None:
+    for artifact in artifact_index.artifacts:
+        if artifact.artifact_id == "start_here_html" and artifact.safe_to_open:
+            return artifact
+    return None
+
+
 def build_artifact_index_kind_counts(
     artifacts: Sequence[ObserverArtifactIndexEntry],
 ) -> dict[str, int]:
@@ -2570,6 +2623,9 @@ def render_observer_artifact_index_markdown(
         )
     lines.extend(
         (
+            "Start Here Page / 入口页",
+            "Start Here HTML / 入口页 HTML",
+            "Start Here Markdown / 入口页 Markdown",
             "Replay Viewer / 回放页面",
             "Dashboard Report / 仪表盘报告",
             "Preview Markdown / 预览 Markdown",
@@ -2617,7 +2673,8 @@ def render_observer_artifact_index_html(
         "<p>Replay Viewer / 回放页面; Dashboard Report / 仪表盘报告; "
         "Preview Markdown / 预览 Markdown; Gameplay Eval / 跑团评估; "
         "Launcher Status / 启动器状态; Run JSON / 运行 JSON; "
-        "Output Folder / 输出目录</p>"
+        "Output Folder / 输出目录; Start Here Page / 入口页; "
+        "Start Here HTML / 入口页 HTML; Start Here Markdown / 入口页 Markdown</p>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
         "No table-loop; No behavior memory update</p>"
         "</section>"
@@ -2799,6 +2856,9 @@ def render_observer_bundle_manifest_markdown(
         )
     lines.extend(
         (
+            "Start Here Page / 入口页",
+            "Start Here HTML / 入口页 HTML",
+            "Start Here Markdown / 入口页 Markdown",
             "Replay Viewer / 回放页面",
             "HTML Report / HTML 报告",
             "Preview Markdown / 预览 Markdown",
@@ -2855,7 +2915,8 @@ def render_observer_bundle_manifest_html(
         "No upload attempted / 未上传文件</p>"
         f"<ul>{rows}</ul>"
         "<p>Replay Viewer / 回放页面; HTML Report / HTML 报告; "
-        "Preview Markdown / 预览 Markdown</p>"
+        "Preview Markdown / 预览 Markdown; Start Here Page / 入口页; "
+        "Start Here HTML / 入口页 HTML; Start Here Markdown / 入口页 Markdown</p>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
         "No table-loop; No behavior memory update</p>"
         "</section>"
@@ -3138,6 +3199,116 @@ def build_observer_start_here_smoke_summary(
         "forbidden_hits": forbidden_hits,
         "markdown_section": markdown,
         "html_section": html,
+    }
+
+
+def build_observer_start_here_entrypoint_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    bundle_manifest = build_observer_run_bundle_manifest(playback_summary)
+    related_artifacts = build_related_artifacts_for_timeline_selection(
+        playback_summary,
+        playback_summary.selected_timeline_index,
+    )
+    entrypoint = select_observer_entrypoint_artifact(artifact_index)
+    recommended_viewer = select_recommended_observer_artifact(artifact_index)
+    artifact_ids = {artifact.artifact_id for artifact in artifact_index.artifacts}
+    bundle_ids = {artifact.artifact_id for artifact in bundle_manifest.artifacts}
+    related_ids = {artifact.artifact_id for artifact in related_artifacts.artifact_links}
+    summary_text = json.dumps(
+        {
+            "artifact_ids": sorted(artifact_ids),
+            "bundle_ids": sorted(bundle_ids),
+            "related_ids": sorted(related_ids),
+            "entrypoint": entrypoint.as_payload() if entrypoint else {},
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    forbidden_hits = _dashboard_forbidden_hits(summary_text)
+    start_here_html_present = "start_here_html" in artifact_ids
+    start_here_md_present = "start_here_md" in artifact_ids
+    return {
+        "success": (
+            start_here_html_present
+            and start_here_md_present
+            and entrypoint is not None
+            and recommended_viewer is not None
+            and "start_here_html" in bundle_ids
+            and "start_here_md" in bundle_ids
+            and "start_here_html" in related_ids
+            and "start_here_md" in related_ids
+            and not forbidden_hits
+        ),
+        "start_here_entrypoint_present": entrypoint is not None,
+        "entrypoint_artifact_id": entrypoint.artifact_id if entrypoint else "",
+        "recommended_viewer_artifact_id": (
+            recommended_viewer.artifact_id if recommended_viewer else ""
+        ),
+        "start_here_html_present": start_here_html_present,
+        "start_here_md_present": start_here_md_present,
+        "artifact_index_includes_start_here": (
+            "start_here_html" in artifact_ids and "start_here_md" in artifact_ids
+        ),
+        "bundle_manifest_includes_start_here": (
+            "start_here_html" in bundle_ids and "start_here_md" in bundle_ids
+        ),
+        "related_artifacts_include_start_here": (
+            "start_here_html" in related_ids and "start_here_md" in related_ids
+        ),
+        "artifact_kind_counts": artifact_index.artifact_kind_counts,
+        "safe_to_open_count": sum(
+            1 for artifact in artifact_index.artifacts if artifact.safe_to_open
+        ),
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "command_executed": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": (
+            artifact_index.public_safe
+            and bundle_manifest.public_safe
+            and related_artifacts.public_safe
+        ),
+        "dev_only": (
+            artifact_index.dev_only and bundle_manifest.dev_only and related_artifacts.dev_only
+        ),
+        "not_authoritative": (
+            artifact_index.not_authoritative
+            and bundle_manifest.not_authoritative
+            and related_artifacts.not_authoritative
+        ),
+        "raw_provider_body_persisted": (
+            artifact_index.raw_provider_body_persisted
+            or bundle_manifest.raw_provider_body_persisted
+        ),
+        "production_db_touched": (
+            artifact_index.production_db_touched
+            or bundle_manifest.production_db_touched
+        ),
+        "canonical_state_mutated": (
+            artifact_index.canonical_state_mutated
+            or bundle_manifest.canonical_state_mutated
+            or related_artifacts.canonical_state_mutated
+        ),
+        "review_enqueued": (
+            artifact_index.review_enqueued
+            or bundle_manifest.review_enqueued
+            or related_artifacts.review_enqueued
+        ),
+        "table_loop_used": (
+            artifact_index.table_loop_used
+            or bundle_manifest.table_loop_used
+            or related_artifacts.table_loop_used
+        ),
+        "behavior_memory_updated": (
+            artifact_index.behavior_memory_updated
+            or bundle_manifest.behavior_memory_updated
+            or related_artifacts.behavior_memory_updated
+        ),
+        "forbidden_hits": forbidden_hits,
     }
 
 
@@ -3840,6 +4011,8 @@ def _artifact_link_by_id(
 
 def _artifact_index_label(artifact_id: str, fallback: str) -> str:
     labels = {
+        "start_here_html": "Start Here HTML / 入口页 HTML",
+        "start_here_md": "Start Here Markdown / 入口页 Markdown",
         "replay_viewer_html": "Replay Viewer / 回放页面",
         "html_report": "Dashboard Report / 仪表盘报告",
         "preview_md": "Preview Markdown / 预览 Markdown",
