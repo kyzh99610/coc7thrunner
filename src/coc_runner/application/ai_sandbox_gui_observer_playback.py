@@ -666,6 +666,47 @@ class ObserverStartHerePage:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverHandoffSummary:
+    observer_handoff_present: bool
+    run_summary: str = ""
+    entrypoint_artifact_id: str = ""
+    entrypoint_label: str = ""
+    entrypoint_path: str = ""
+    recommended_viewer_artifact_id: str = ""
+    recommended_viewer_label: str = ""
+    recommended_viewer_path: str = ""
+    open_first_label: str = "Observer Start Here / 观战入口页"
+    included_artifact_count: int = 0
+    artifact_kind_counts: Mapping[str, int] = field(default_factory=dict)
+    safety_summary: tuple[str, ...] = field(default_factory=tuple)
+    start_here_entrypoint_present: bool = False
+    artifact_index_summary_present: bool = False
+    bundle_manifest_summary_present: bool = False
+    dashboard_summary_present: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["artifact_kind_counts"] = dict(self.artifact_kind_counts)
+        payload["safety_summary"] = list(self.safety_summary)
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "start_here_html": ("Start Here HTML / 入口页 HTML", "html"),
     "start_here_md": ("Start Here Markdown / 入口页 Markdown", "markdown"),
@@ -3312,6 +3353,265 @@ def build_observer_start_here_entrypoint_smoke_summary(
     }
 
 
+def build_observer_handoff_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverHandoffSummary:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    bundle_manifest = build_observer_run_bundle_manifest(playback_summary)
+    dashboard = build_observer_dashboard_summary(playback_summary)
+    entrypoint = select_observer_entrypoint_artifact(artifact_index)
+    recommended_viewer = select_recommended_observer_artifact(artifact_index)
+    summary = ObserverHandoffSummary(
+        observer_handoff_present=(
+            artifact_index.artifact_index_present
+            and bundle_manifest.run_bundle_manifest_present
+            and entrypoint is not None
+            and recommended_viewer is not None
+        ),
+        run_summary=_observer_handoff_run_summary(
+            bundle_manifest,
+            entrypoint,
+            recommended_viewer,
+        ),
+        entrypoint_artifact_id=entrypoint.artifact_id if entrypoint else "",
+        entrypoint_label=entrypoint.label if entrypoint else "",
+        entrypoint_path=entrypoint.path if entrypoint else "",
+        recommended_viewer_artifact_id=(
+            recommended_viewer.artifact_id if recommended_viewer else ""
+        ),
+        recommended_viewer_label=recommended_viewer.label if recommended_viewer else "",
+        recommended_viewer_path=recommended_viewer.path if recommended_viewer else "",
+        included_artifact_count=artifact_index.artifact_count,
+        artifact_kind_counts=artifact_index.artifact_kind_counts,
+        safety_summary=(
+            "Safe Local Artifacts / 安全本地产物",
+            "Preview Only / 仅预览",
+            "No command executed / 未执行命令",
+            "No files copied / 未复制文件",
+            "No archive created / 未创建压缩包",
+            "No upload attempted / 未尝试上传",
+            "No email sent / 未发送邮件",
+        ),
+        start_here_entrypoint_present=entrypoint is not None,
+        artifact_index_summary_present=artifact_index.artifact_index_present,
+        bundle_manifest_summary_present=bundle_manifest.run_bundle_manifest_present,
+        dashboard_summary_present=dashboard.observer_dashboard_present,
+        files_copied=bundle_manifest.files_copied,
+        archive_created=bundle_manifest.archive_created,
+        upload_attempted=bundle_manifest.upload_attempted,
+        command_executed=dashboard.command_executed,
+        settings_persisted=(
+            bundle_manifest.settings_persisted or dashboard.settings_persisted
+        ),
+        public_safe=(
+            artifact_index.public_safe
+            and bundle_manifest.public_safe
+            and dashboard.public_safe
+        ),
+        dev_only=artifact_index.dev_only and bundle_manifest.dev_only and dashboard.dev_only,
+        not_authoritative=(
+            artifact_index.not_authoritative
+            and bundle_manifest.not_authoritative
+            and dashboard.not_authoritative
+        ),
+        raw_provider_body_persisted=(
+            artifact_index.raw_provider_body_persisted
+            or bundle_manifest.raw_provider_body_persisted
+            or dashboard.raw_provider_body_persisted
+        ),
+        production_db_touched=(
+            artifact_index.production_db_touched
+            or bundle_manifest.production_db_touched
+            or dashboard.production_db_touched
+        ),
+        canonical_state_mutated=(
+            artifact_index.canonical_state_mutated
+            or bundle_manifest.canonical_state_mutated
+            or dashboard.canonical_state_mutated
+        ),
+        review_enqueued=(
+            artifact_index.review_enqueued
+            or bundle_manifest.review_enqueued
+            or dashboard.review_enqueued
+        ),
+        table_loop_used=(
+            artifact_index.table_loop_used
+            or bundle_manifest.table_loop_used
+            or dashboard.table_loop_used
+        ),
+        behavior_memory_updated=(
+            artifact_index.behavior_memory_updated
+            or bundle_manifest.behavior_memory_updated
+            or dashboard.behavior_memory_updated
+        ),
+    )
+    return sanitize_observer_handoff_summary(summary)
+
+
+def sanitize_observer_handoff_summary(
+    handoff_summary: ObserverHandoffSummary,
+) -> ObserverHandoffSummary:
+    payload_text = json.dumps(handoff_summary.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_observer_handoff_summary()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_observer_handoff_summary()
+    for path in (
+        handoff_summary.entrypoint_path,
+        handoff_summary.recommended_viewer_path,
+    ):
+        if path and _safe_artifact_path_text(path) != path:
+            return _empty_observer_handoff_summary()
+    if (
+        handoff_summary.files_copied
+        or handoff_summary.archive_created
+        or handoff_summary.upload_attempted
+        or handoff_summary.email_sent
+        or handoff_summary.command_executed
+        or handoff_summary.settings_persisted
+    ):
+        return _empty_observer_handoff_summary()
+    return handoff_summary
+
+
+def render_observer_handoff_markdown(
+    handoff_summary: ObserverHandoffSummary,
+) -> str:
+    lines = [
+        "## Observer Handoff Summary / 观战交接摘要",
+        "",
+        "Open First / 优先打开",
+        f"{handoff_summary.open_first_label}",
+        f"Entrypoint Artifact / 入口产物: {handoff_summary.entrypoint_label or 'not_available'}",
+        f"entrypoint_artifact_id={handoff_summary.entrypoint_artifact_id or 'not_available'}",
+        f"entrypoint_path={handoff_summary.entrypoint_path or 'not_available'}",
+        f"Recommended Viewer / 推荐回放页面: {handoff_summary.recommended_viewer_label or 'not_available'}",
+        f"recommended_viewer_artifact_id={handoff_summary.recommended_viewer_artifact_id or 'not_available'}",
+        f"recommended_viewer_path={handoff_summary.recommended_viewer_path or 'not_available'}",
+        f"Run Summary / 运行摘要: {handoff_summary.run_summary or 'not_available'}",
+        f"Included Artifacts / 包含产物: {handoff_summary.included_artifact_count}",
+        _artifact_kind_count_text(handoff_summary.artifact_kind_counts),
+        "Artifact Index / 产物索引",
+        "Run Bundle Manifest / 运行包清单",
+        "Observer Dashboard / 观战仪表盘",
+    ]
+    lines.extend(handoff_summary.safety_summary)
+    lines.extend(
+        (
+            f"observer_handoff_present={str(handoff_summary.observer_handoff_present).lower()}",
+            f"start_here_entrypoint_present={str(handoff_summary.start_here_entrypoint_present).lower()}",
+            f"artifact_index_summary_present={str(handoff_summary.artifact_index_summary_present).lower()}",
+            f"bundle_manifest_summary_present={str(handoff_summary.bundle_manifest_summary_present).lower()}",
+            f"dashboard_summary_present={str(handoff_summary.dashboard_summary_present).lower()}",
+            f"files_copied={str(handoff_summary.files_copied).lower()}",
+            f"archive_created={str(handoff_summary.archive_created).lower()}",
+            f"upload_attempted={str(handoff_summary.upload_attempted).lower()}",
+            f"email_sent={str(handoff_summary.email_sent).lower()}",
+            f"command_executed={str(handoff_summary.command_executed).lower()}",
+            f"public_safe={str(handoff_summary.public_safe).lower()}",
+            f"dev_only={str(handoff_summary.dev_only).lower()}",
+            f"not_authoritative={str(handoff_summary.not_authoritative).lower()}",
+            f"raw_provider_body_persisted={str(handoff_summary.raw_provider_body_persisted).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_handoff_html(
+    handoff_summary: ObserverHandoffSummary,
+) -> str:
+    safety_rows = "".join(
+        f"<li>{escape(item)}</li>" for item in handoff_summary.safety_summary
+    )
+    html = (
+        '<section class="observer-handoff-summary" data-preview-only="true">'
+        "<h2>Observer Handoff Summary / 观战交接摘要</h2>"
+        "<h3>Open First / 优先打开</h3>"
+        f"<p>{escape(handoff_summary.open_first_label)}</p>"
+        f"<p>Entrypoint Artifact / 入口产物: {escape(handoff_summary.entrypoint_label or 'not_available')}</p>"
+        f"<code>{escape(handoff_summary.entrypoint_path or 'not_available')}</code>"
+        f"<p>Recommended Viewer / 推荐回放页面: {escape(handoff_summary.recommended_viewer_label or 'not_available')}</p>"
+        f"<p>Run Summary / 运行摘要: {escape(handoff_summary.run_summary or 'not_available')}</p>"
+        f"<p>Included Artifacts / 包含产物: {handoff_summary.included_artifact_count}</p>"
+        f"<p>{escape(_artifact_kind_count_text(handoff_summary.artifact_kind_counts))}</p>"
+        "<p>Artifact Index / 产物索引; Run Bundle Manifest / 运行包清单; "
+        "Observer Dashboard / 观战仪表盘</p>"
+        f"<ul>{safety_rows}</ul>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_handoff_summary_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    handoff_summary = build_observer_handoff_summary(playback_summary)
+    markdown = render_observer_handoff_markdown(handoff_summary)
+    html = render_observer_handoff_html(handoff_summary)
+    combined = f"{json.dumps(handoff_summary.as_payload(), ensure_ascii=False)}\n{markdown}\n{html}"
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_escape_check_passed = _observer_handoff_html_escape_check()
+    return {
+        "success": (
+            handoff_summary.observer_handoff_present
+            and handoff_summary.start_here_entrypoint_present
+            and handoff_summary.entrypoint_artifact_id == "start_here_html"
+            and bool(handoff_summary.recommended_viewer_artifact_id)
+            and handoff_summary.included_artifact_count > 0
+            and html_escape_check_passed
+            and not forbidden_hits
+        ),
+        "observer_handoff_present": handoff_summary.observer_handoff_present,
+        "entrypoint_artifact_id": handoff_summary.entrypoint_artifact_id,
+        "recommended_viewer_artifact_id": (
+            handoff_summary.recommended_viewer_artifact_id
+        ),
+        "open_first_label": handoff_summary.open_first_label,
+        "run_summary_present": bool(handoff_summary.run_summary),
+        "included_artifact_count": handoff_summary.included_artifact_count,
+        "artifact_kind_counts": handoff_summary.artifact_kind_counts,
+        "start_here_entrypoint_present": (
+            handoff_summary.start_here_entrypoint_present
+        ),
+        "artifact_index_summary_present": (
+            handoff_summary.artifact_index_summary_present
+        ),
+        "bundle_manifest_summary_present": (
+            handoff_summary.bundle_manifest_summary_present
+        ),
+        "dashboard_summary_present": handoff_summary.dashboard_summary_present,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "files_copied": handoff_summary.files_copied,
+        "archive_created": handoff_summary.archive_created,
+        "upload_attempted": handoff_summary.upload_attempted,
+        "email_sent": handoff_summary.email_sent,
+        "command_executed": handoff_summary.command_executed,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": handoff_summary.public_safe,
+        "dev_only": handoff_summary.dev_only,
+        "not_authoritative": handoff_summary.not_authoritative,
+        "raw_provider_body_persisted": handoff_summary.raw_provider_body_persisted,
+        "production_db_touched": handoff_summary.production_db_touched,
+        "canonical_state_mutated": handoff_summary.canonical_state_mutated,
+        "review_enqueued": handoff_summary.review_enqueued,
+        "table_loop_used": handoff_summary.table_loop_used,
+        "behavior_memory_updated": handoff_summary.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
 def filter_observer_replay_items(
     playback_summary: ObserverPlaybackSummary,
     *,
@@ -4177,6 +4477,54 @@ def _observer_start_here_html_escape_check() -> bool:
         bundle_manifest_summary_present=True,
     )
     html = render_observer_start_here_html(page)
+    return "<script" not in html.casefold() and "&lt;script&gt;" in html
+
+
+def _observer_handoff_run_summary(
+    bundle_manifest: ObserverRunBundleManifest,
+    entrypoint: ObserverArtifactIndexEntry | None,
+    recommended_viewer: ObserverArtifactIndexEntry | None,
+) -> str:
+    bundle_id = bundle_manifest.bundle_id or "observer-run-bundle"
+    entrypoint_label = entrypoint.label if entrypoint else "not_available"
+    viewer_label = recommended_viewer.label if recommended_viewer else "not_available"
+    return (
+        f"{bundle_id}; open_first={entrypoint_label}; "
+        f"recommended_viewer={viewer_label}"
+    )
+
+
+def _empty_observer_handoff_summary() -> ObserverHandoffSummary:
+    return ObserverHandoffSummary(
+        observer_handoff_present=False,
+        run_summary="",
+        entrypoint_artifact_id="",
+        recommended_viewer_artifact_id="",
+        included_artifact_count=0,
+        artifact_kind_counts={},
+        safety_summary=("Preview Only / 仅预览", "No command executed / 未执行命令"),
+    )
+
+
+def _observer_handoff_html_escape_check() -> bool:
+    summary = ObserverHandoffSummary(
+        observer_handoff_present=True,
+        run_summary="<script>alert(1)</script>",
+        entrypoint_artifact_id="start_here_html",
+        entrypoint_label="<b>unsafe</b>",
+        entrypoint_path="build-artifacts/local-model-baseline/demo/<script>.html",
+        recommended_viewer_artifact_id="replay_viewer_html",
+        recommended_viewer_label="<i>unsafe</i>",
+        recommended_viewer_path="build-artifacts/local-model-baseline/demo/replay.html",
+        included_artifact_count=2,
+        artifact_kind_counts={"html": 2},
+        safety_summary=("Safe Local Artifacts / 安全本地产物",),
+        start_here_entrypoint_present=True,
+        artifact_index_summary_present=True,
+        bundle_manifest_summary_present=True,
+        dashboard_summary_present=True,
+    )
+    html = render_observer_handoff_html(summary)
     return "<script" not in html.casefold() and "&lt;script&gt;" in html
 
 

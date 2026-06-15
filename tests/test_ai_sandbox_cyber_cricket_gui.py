@@ -37,6 +37,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_START_HERE_ENTRYPOINT_SMOKE_MD_NAME,
     OBSERVER_START_HERE_PREVIEW_MD_NAME,
     OBSERVER_START_HERE_PREVIEW_NAME,
+    OBSERVER_HANDOFF_SUMMARY_SMOKE_JSON_NAME,
+    OBSERVER_HANDOFF_SUMMARY_SMOKE_MD_NAME,
+    OBSERVER_HANDOFF_SUMMARY_PREVIEW_NAME,
     STATUS_JSON_NAME,
     CyberCricketGuiConfig,
     CyberCricketGuiState,
@@ -1083,6 +1086,44 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert entrypoint_smoke["forbidden_hits"] == []
     assert (tmp_path / OBSERVER_START_HERE_ENTRYPOINT_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_START_HERE_ENTRYPOINT_SMOKE_MD_NAME).exists()
+    handoff = payload["observer_handoff_summary"]
+    assert handoff["observer_handoff_present"] is True
+    assert handoff["entrypoint_artifact_id"] == "start_here_html"
+    assert handoff["recommended_viewer_artifact_id"]
+    assert handoff["open_first_label"] == "Observer Start Here / 观战入口页"
+    assert handoff["included_artifact_count"] >= 3
+    assert handoff["artifact_kind_counts"]["html"] >= 1
+    assert handoff["artifact_kind_counts"]["markdown"] >= 1
+    assert handoff["files_copied"] is False
+    assert handoff["archive_created"] is False
+    assert handoff["upload_attempted"] is False
+    assert handoff["email_sent"] is False
+    assert handoff["command_executed"] is False
+    assert handoff["canonical_state_mutated"] is False
+    assert handoff["review_enqueued"] is False
+    assert handoff["table_loop_used"] is False
+    assert handoff["behavior_memory_updated"] is False
+    handoff_smoke = payload["observer_handoff_summary_smoke"]
+    assert handoff_smoke["success"] is True
+    assert handoff_smoke["observer_handoff_present"] is True
+    assert handoff_smoke["entrypoint_artifact_id"] == "start_here_html"
+    assert handoff_smoke["recommended_viewer_artifact_id"]
+    assert handoff_smoke["run_summary_present"] is True
+    assert handoff_smoke["included_artifact_count"] >= 3
+    assert handoff_smoke["markdown_render_present"] is True
+    assert handoff_smoke["html_render_present"] is True
+    assert handoff_smoke["html_escape_check_passed"] is True
+    assert handoff_smoke["files_copied"] is False
+    assert handoff_smoke["archive_created"] is False
+    assert handoff_smoke["upload_attempted"] is False
+    assert handoff_smoke["email_sent"] is False
+    assert handoff_smoke["command_executed"] is False
+    assert handoff_smoke["unsafe_path_hits"] == []
+    assert handoff_smoke["production_db_path_included"] is False
+    assert handoff_smoke["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_HANDOFF_SUMMARY_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_HANDOFF_SUMMARY_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_HANDOFF_SUMMARY_PREVIEW_NAME).exists()
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -1219,6 +1260,12 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "Start Here Markdown / 入口页 Markdown" in smoke_md
     assert "Entrypoint Artifact / 入口产物" in smoke_md
     assert "Recommended Viewer / 推荐回放页面" in smoke_md
+    assert "Observer handoff summary smoke" in smoke_md
+    assert "观战交接摘要 smoke" in smoke_md
+    assert "Observer Handoff Summary / 观战交接摘要" in smoke_md
+    assert "Open First / 优先打开" in smoke_md
+    assert "Run Bundle Manifest / 运行包清单" in smoke_md
+    assert "No email sent / 未发送邮件" in smoke_md
     dashboard_md = (tmp_path / OBSERVER_DASHBOARD_SMOKE_MD_NAME).read_text(
         encoding="utf-8"
     )
@@ -1384,6 +1431,35 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "dev_only=true" in entrypoint_md
     assert "not_authoritative=true" in entrypoint_md
     assert "raw_provider_body_persisted=false" in entrypoint_md
+    handoff_md = (tmp_path / OBSERVER_HANDOFF_SUMMARY_SMOKE_MD_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "Observer handoff summary smoke" in handoff_md
+    assert "观战交接摘要 smoke" in handoff_md
+    assert "Observer Handoff Summary / 观战交接摘要" in handoff_md
+    assert "Open First / 优先打开" in handoff_md
+    assert "Entrypoint Artifact / 入口产物" in handoff_md
+    assert "Recommended Viewer / 推荐回放页面" in handoff_md
+    assert "Observer Start Here / 观战入口页" in handoff_md
+    assert "Replay Viewer / 回放页面" in handoff_md
+    assert "Artifact Index / 产物索引" in handoff_md
+    assert "Run Bundle Manifest / 运行包清单" in handoff_md
+    assert "Observer Dashboard / 观战仪表盘" in handoff_md
+    assert "Safe Local Artifacts / 安全本地产物" in handoff_md
+    assert "No files copied / 未复制文件" in handoff_md
+    assert "No archive created / 未创建压缩包" in handoff_md
+    assert "No upload attempted / 未尝试上传" in handoff_md
+    assert "No email sent / 未发送邮件" in handoff_md
+    assert "public_safe=true" in handoff_md
+    assert "dev_only=true" in handoff_md
+    assert "not_authoritative=true" in handoff_md
+    assert "raw_provider_body_persisted=false" in handoff_md
+    handoff_html = (tmp_path / OBSERVER_HANDOFF_SUMMARY_PREVIEW_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "<section" in handoff_html
+    assert "Observer Handoff Summary / 观战交接摘要" in handoff_html
+    assert "<script" not in handoff_html.casefold()
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

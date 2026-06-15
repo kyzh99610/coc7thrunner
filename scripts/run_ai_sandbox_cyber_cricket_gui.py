@@ -90,6 +90,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_start_here_page,
     build_observer_start_here_entrypoint_smoke_summary,
     build_observer_start_here_smoke_summary,
+    build_observer_handoff_summary,
+    build_observer_handoff_summary_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_session_outline,
@@ -109,6 +111,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_bundle_manifest_markdown,
     render_observer_start_here_html,
     render_observer_start_here_markdown,
+    render_observer_handoff_html,
+    render_observer_handoff_markdown,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
     render_observer_playback_text,
@@ -186,6 +190,9 @@ OBSERVER_START_HERE_ENTRYPOINT_SMOKE_JSON_NAME = (
 OBSERVER_START_HERE_ENTRYPOINT_SMOKE_MD_NAME = (
     "observer-start-here-entrypoint-smoke.md"
 )
+OBSERVER_HANDOFF_SUMMARY_SMOKE_JSON_NAME = "observer-handoff-summary-smoke.json"
+OBSERVER_HANDOFF_SUMMARY_SMOKE_MD_NAME = "observer-handoff-summary-smoke.md"
+OBSERVER_HANDOFF_SUMMARY_PREVIEW_NAME = "observer-handoff-summary-preview.html"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -1107,6 +1114,14 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     payload["observer_start_here_entrypoint_smoke_summary"] = (
         start_here_entrypoint_smoke
     )
+    handoff_summary = build_observer_handoff_summary(playback)
+    handoff_markdown = render_observer_handoff_markdown(handoff_summary)
+    handoff_html = render_observer_handoff_html(handoff_summary)
+    handoff_smoke = build_observer_handoff_summary_smoke_summary(playback)
+    payload["observer_handoff_summary"] = handoff_summary.as_payload()
+    payload["observer_handoff_markdown"] = handoff_markdown
+    payload["observer_handoff_html"] = handoff_html
+    payload["observer_handoff_summary_smoke"] = handoff_smoke
     report_payload = dict(payload)
     report_payload["gui_smoke_json_path"] = str(json_path)
     report_payload["gui_smoke_md_path"] = str(md_path)
@@ -1156,6 +1171,16 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     report_payload["observer_start_here_entrypoint_smoke_md_path"] = str(
         entrypoint_md_path
+    )
+    handoff_json_path = output_dir / OBSERVER_HANDOFF_SUMMARY_SMOKE_JSON_NAME
+    handoff_md_path = output_dir / OBSERVER_HANDOFF_SUMMARY_SMOKE_MD_NAME
+    handoff_preview_path = output_dir / OBSERVER_HANDOFF_SUMMARY_PREVIEW_NAME
+    report_payload["observer_handoff_summary_smoke_json_path"] = str(
+        handoff_json_path
+    )
+    report_payload["observer_handoff_summary_smoke_md_path"] = str(handoff_md_path)
+    report_payload["observer_handoff_summary_preview_path"] = str(
+        handoff_preview_path
     )
     json_path.write_text(
         json.dumps(report_payload, ensure_ascii=False, sort_keys=True, indent=2),
@@ -1254,6 +1279,20 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         ),
         encoding="utf-8",
     )
+    handoff_json_path.write_text(
+        json.dumps(
+            _public_observer_handoff_summary_smoke_payload(handoff_smoke),
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    handoff_md_path.write_text(
+        _render_observer_handoff_summary_smoke_md(handoff_smoke),
+        encoding="utf-8",
+    )
+    handoff_preview_path.write_text(handoff_html, encoding="utf-8")
     return report_payload
 
 
@@ -2081,6 +2120,9 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     start_here_entrypoint = _mapping(
         payload.get("observer_start_here_entrypoint_smoke_summary")
     )
+    handoff_markdown = _text(payload.get("observer_handoff_markdown"))
+    handoff_html = _text(payload.get("observer_handoff_html"))
+    handoff_smoke = _mapping(payload.get("observer_handoff_summary_smoke"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -2495,6 +2537,36 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- No files copied / 未复制文件",
             "- No archive created / 未创建压缩包",
             "- No upload attempted / 未尝试上传",
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+            "## Observer handoff summary smoke",
+            "",
+            "## 观战交接摘要 smoke",
+            "",
+            "- Observer Handoff Summary / 观战交接摘要",
+            "- Open First / 优先打开",
+            "- Entrypoint Artifact / 入口产物",
+            "- Recommended Viewer / 推荐回放页面",
+            "- Safe Local Artifacts / 安全本地产物",
+            f"- observer_handoff_present: `{handoff_smoke.get('observer_handoff_present')}`",
+            f"- entrypoint_artifact_id: `{handoff_smoke.get('entrypoint_artifact_id')}`",
+            f"- recommended_viewer_artifact_id: `{handoff_smoke.get('recommended_viewer_artifact_id')}`",
+            f"- included_artifact_count: `{handoff_smoke.get('included_artifact_count')}`",
+            f"- files_copied: `{handoff_smoke.get('files_copied')}`",
+            f"- archive_created: `{handoff_smoke.get('archive_created')}`",
+            f"- upload_attempted: `{handoff_smoke.get('upload_attempted')}`",
+            f"- email_sent: `{handoff_smoke.get('email_sent')}`",
+            f"- command_executed: `{handoff_smoke.get('command_executed')}`",
+            handoff_markdown,
+            handoff_html,
             "- public_safe=true",
             "- dev_only=true",
             "- not_authoritative=true",
@@ -2943,6 +3015,81 @@ def _render_observer_start_here_entrypoint_smoke_md(
             "No files copied / 未复制文件",
             "No archive created / 未创建压缩包",
             "No upload attempted / 未尝试上传",
+            f"public_safe={str(payload.get('public_safe')).lower()}",
+            f"dev_only={str(payload.get('dev_only')).lower()}",
+            f"not_authoritative={str(payload.get('not_authoritative')).lower()}",
+            f"raw_provider_body_persisted={str(payload.get('raw_provider_body_persisted')).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def _public_observer_handoff_summary_smoke_payload(
+    payload: Mapping[str, Any],
+) -> JsonObject:
+    return {
+        key: value
+        for key, value in payload.items()
+        if key not in {"markdown_section", "html_section"}
+    }
+
+
+def _render_observer_handoff_summary_smoke_md(
+    payload: Mapping[str, Any],
+) -> str:
+    forbidden_hits = ", ".join(str(item) for item in _list(payload.get("forbidden_hits")))
+    forbidden_hits = forbidden_hits or "none"
+    kind_counts = _mapping(payload.get("artifact_kind_counts"))
+    kind_text = ", ".join(f"{key}={value}" for key, value in sorted(kind_counts.items()))
+    return "\n".join(
+        (
+            "# Observer handoff summary smoke",
+            "",
+            "## 观战交接摘要 smoke",
+            "",
+            f"- success: `{payload.get('success')}`",
+            f"- observer_handoff_present: `{payload.get('observer_handoff_present')}`",
+            f"- entrypoint_artifact_id: `{payload.get('entrypoint_artifact_id')}`",
+            f"- recommended_viewer_artifact_id: `{payload.get('recommended_viewer_artifact_id')}`",
+            f"- open_first_label: `{payload.get('open_first_label')}`",
+            f"- run_summary_present: `{payload.get('run_summary_present')}`",
+            f"- included_artifact_count: `{payload.get('included_artifact_count')}`",
+            f"- artifact_kind_counts: `{kind_text or 'none'}`",
+            f"- start_here_entrypoint_present: `{payload.get('start_here_entrypoint_present')}`",
+            f"- artifact_index_summary_present: `{payload.get('artifact_index_summary_present')}`",
+            f"- bundle_manifest_summary_present: `{payload.get('bundle_manifest_summary_present')}`",
+            f"- dashboard_summary_present: `{payload.get('dashboard_summary_present')}`",
+            f"- markdown_render_present: `{payload.get('markdown_render_present')}`",
+            f"- html_render_present: `{payload.get('html_render_present')}`",
+            f"- html_escape_check_passed: `{payload.get('html_escape_check_passed')}`",
+            f"- files_copied: `{payload.get('files_copied')}`",
+            f"- archive_created: `{payload.get('archive_created')}`",
+            f"- upload_attempted: `{payload.get('upload_attempted')}`",
+            f"- email_sent: `{payload.get('email_sent')}`",
+            f"- command_executed: `{payload.get('command_executed')}`",
+            f"- forbidden_hits: `{forbidden_hits}`",
+            "",
+            "Observer Handoff Summary / 观战交接摘要",
+            "Open First / 优先打开",
+            "Entrypoint Artifact / 入口产物",
+            "Recommended Viewer / 推荐回放页面",
+            "Observer Start Here / 观战入口页",
+            "Replay Viewer / 回放页面",
+            "Artifact Index / 产物索引",
+            "Run Bundle Manifest / 运行包清单",
+            "Observer Dashboard / 观战仪表盘",
+            "Safe Local Artifacts / 安全本地产物",
+            "Preview Only / 仅预览",
+            "No command executed / 未执行命令",
+            "No files copied / 未复制文件",
+            "No archive created / 未创建压缩包",
+            "No upload attempted / 未尝试上传",
+            "No email sent / 未发送邮件",
+            f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
             f"public_safe={str(payload.get('public_safe')).lower()}",
             f"dev_only={str(payload.get('dev_only')).lower()}",
             f"not_authoritative={str(payload.get('not_authoritative')).lower()}",

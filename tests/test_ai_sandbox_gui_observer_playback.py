@@ -29,6 +29,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_start_here_artifact_links,
     build_observer_start_here_entrypoint_smoke_summary,
     build_observer_start_here_smoke_summary,
+    build_observer_handoff_summary,
+    build_observer_handoff_summary_smoke_summary,
     build_observer_workspace_preview,
     build_observer_workspace_presets,
     build_observer_outline_group_counts,
@@ -52,6 +54,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_bundle_manifest_markdown,
     render_observer_start_here_html,
     render_observer_start_here_markdown,
+    render_observer_handoff_html,
+    render_observer_handoff_markdown,
     select_observer_bundle_recommended_target,
     select_observer_entrypoint_artifact,
     select_recommended_observer_artifact,
@@ -2530,6 +2534,127 @@ def test_start_here_entrypoint_smoke_summary_contains_status_fields(
     assert smoke["files_copied"] is False
     assert smoke["archive_created"] is False
     assert smoke["upload_attempted"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["public_safe"] is True
+    assert smoke["dev_only"] is True
+    assert smoke["not_authoritative"] is True
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["production_db_touched"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_observer_handoff_summary_exists(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    handoff = build_observer_handoff_summary(playback)
+
+    assert handoff.observer_handoff_present is True
+    assert handoff.entrypoint_artifact_id == "start_here_html"
+    assert handoff.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert handoff.open_first_label == "Observer Start Here / 观战入口页"
+    assert handoff.included_artifact_count >= 11
+    assert handoff.artifact_kind_counts["html"] >= 3
+    assert handoff.artifact_kind_counts["markdown"] >= 4
+    assert handoff.start_here_entrypoint_present is True
+    assert handoff.artifact_index_summary_present is True
+    assert handoff.bundle_manifest_summary_present is True
+    assert handoff.dashboard_summary_present is True
+    assert "Safe Local Artifacts / 安全本地产物" in handoff.safety_summary
+
+
+def test_observer_handoff_summary_is_safe_local_only(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    handoff = build_observer_handoff_summary(playback)
+    rendered = json.dumps(handoff.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert handoff.files_copied is False
+    assert handoff.archive_created is False
+    assert handoff.upload_attempted is False
+    assert handoff.email_sent is False
+    assert handoff.command_executed is False
+    assert handoff.settings_persisted is False
+    assert handoff.public_safe is True
+    assert handoff.dev_only is True
+    assert handoff.not_authoritative is True
+    assert handoff.raw_provider_body_persisted is False
+    assert handoff.production_db_touched is False
+    assert handoff.canonical_state_mutated is False
+    assert handoff.review_enqueued is False
+    assert handoff.table_loop_used is False
+    assert handoff.behavior_memory_updated is False
+    assert "data/coc_runner.db" not in rendered
+    assert '"raw_provider_body":' not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+    assert "canonical_progression" not in rendered
+
+
+def test_observer_handoff_markdown_and_html_render(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    handoff = build_observer_handoff_summary(playback)
+    markdown = render_observer_handoff_markdown(handoff)
+    html = render_observer_handoff_html(handoff)
+
+    for text in (markdown, html):
+        assert "Observer Handoff Summary / 观战交接摘要" in text
+        assert "Open First / 优先打开" in text
+        assert "Entrypoint Artifact / 入口产物" in text
+        assert "Recommended Viewer / 推荐回放页面" in text
+        assert "Observer Start Here / 观战入口页" in text
+        assert "Replay Viewer / 回放页面" in text
+        assert "Artifact Index / 产物索引" in text
+        assert "Run Bundle Manifest / 运行包清单" in text
+        assert "Observer Dashboard / 观战仪表盘" in text
+        assert "Safe Local Artifacts / 安全本地产物" in text
+        assert "No command executed / 未执行命令" in text
+        assert "No files copied / 未复制文件" in text
+        assert "No archive created / 未创建压缩包" in text
+        assert "No upload attempted / 未尝试上传" in text
+        assert "No email sent / 未发送邮件" in text
+        assert "data/coc_runner.db" not in text
+    assert "<script" not in html.casefold()
+
+
+def test_observer_handoff_summary_smoke_contains_status_fields(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_start_here(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    smoke = build_observer_handoff_summary_smoke_summary(playback)
+
+    assert smoke["success"] is True
+    assert smoke["observer_handoff_present"] is True
+    assert smoke["entrypoint_artifact_id"] == "start_here_html"
+    assert smoke["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert smoke["open_first_label"] == "Observer Start Here / 观战入口页"
+    assert smoke["run_summary_present"] is True
+    assert smoke["included_artifact_count"] >= 11
+    assert smoke["artifact_kind_counts"]["html"] >= 3
+    assert smoke["artifact_kind_counts"]["markdown"] >= 4
+    assert smoke["start_here_entrypoint_present"] is True
+    assert smoke["artifact_index_summary_present"] is True
+    assert smoke["bundle_manifest_summary_present"] is True
+    assert smoke["dashboard_summary_present"] is True
+    assert smoke["markdown_render_present"] is True
+    assert smoke["html_render_present"] is True
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
     assert smoke["command_executed"] is False
     assert smoke["unsafe_path_hits"] == []
     assert smoke["production_db_path_included"] is False
