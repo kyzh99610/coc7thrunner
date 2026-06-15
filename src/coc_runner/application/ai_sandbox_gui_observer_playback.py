@@ -375,6 +375,61 @@ class ObserverWorkspacePreview:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverWorkspacePreset:
+    preset_id: str
+    label: str
+    label_zh: str
+    active_panel: str
+    search_query: str = ""
+    filter_kind: str = "all"
+    outline_group_id: str = ""
+    selected_artifact_id: str | None = None
+    description: str = ""
+    preview_only: bool = True
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObserverWorkspacePresetSummary:
+    workspace_presets_present: bool
+    preset_count: int
+    presets: tuple[ObserverWorkspacePreset, ...] = field(default_factory=tuple)
+    selected_preset_id: str = ""
+    selected_preset: ObserverWorkspacePreset | None = None
+    selected_preset_preview: ObserverWorkspacePreview | None = None
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["presets"] = [preset.as_payload() for preset in self.presets]
+        payload["selected_preset"] = (
+            self.selected_preset.as_payload() if self.selected_preset else None
+        )
+        payload["selected_preset_preview"] = (
+            self.selected_preset_preview.as_payload()
+            if self.selected_preset_preview
+            else None
+        )
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
@@ -590,6 +645,9 @@ def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
                     summary,
                     build_observer_command_palette(summary).selected_command,
                 )
+            ),
+            render_observer_workspace_presets_text(
+                build_observer_workspace_presets(summary)
             ),
             f"spectator_readability_label={summary.spectator_readability_label or 'not_available'}",
             f"spectator_prose_quality_label={summary.spectator_prose_quality_label or SPECTATOR_TOO_TEMPLATE}",
@@ -1338,6 +1396,165 @@ def render_observer_workspace_preview_text(
             "not_authoritative=true",
         )
     )
+
+
+def build_observer_workspace_presets(
+    playback_summary: ObserverPlaybackSummary,
+    *,
+    selected_preset_id: str = "npc-pressure",
+) -> ObserverWorkspacePresetSummary:
+    presets = tuple(
+        sanitize_workspace_preset(preset)
+        for preset in _workspace_presets(playback_summary)
+    )
+    selected = select_observer_workspace_preset(presets, selected_preset_id)
+    preview = build_workspace_preset_preview(playback_summary, selected)
+    return ObserverWorkspacePresetSummary(
+        workspace_presets_present=bool(presets),
+        preset_count=len(presets),
+        presets=presets,
+        selected_preset_id=selected.preset_id if selected else "",
+        selected_preset=selected,
+        selected_preset_preview=preview,
+    )
+
+
+def build_workspace_preset_preview(
+    playback_summary: ObserverPlaybackSummary,
+    preset: ObserverWorkspacePreset | str | None,
+) -> ObserverWorkspacePreview:
+    if isinstance(preset, str):
+        selected = select_observer_workspace_preset(
+            _workspace_presets(playback_summary),
+            preset,
+        )
+    else:
+        selected = preset
+    if selected is None:
+        return ObserverWorkspacePreview(
+            workspace_preview_present=False,
+            preview_only=True,
+            command_executed=False,
+            selected_command_id="",
+            active_panel="none",
+            visible_sections=("No preset applied / 未应用预设",),
+            preview_text="No preset applied / 未应用预设",
+        )
+    return sanitize_workspace_preview_state(
+        ObserverWorkspacePreview(
+            workspace_preview_present=True,
+            preview_only=True,
+            command_executed=False,
+            selected_command_id=f"preset:{selected.preset_id}",
+            active_panel=selected.active_panel,
+            active_filter_kind=selected.filter_kind,
+            selected_search_query=selected.search_query,
+            selected_search_result_id=_preset_search_result_id(
+                playback_summary,
+                selected,
+            ),
+            selected_timeline_index=_preset_timeline_index(selected),
+            selected_outline_group_id=selected.outline_group_id,
+            selected_artifact_id=selected.selected_artifact_id,
+            visible_sections=build_workspace_visible_sections(
+                selected.active_panel,
+                selected.filter_kind,
+            ),
+            preview_text=(
+                "Preset Preview / 预设预览: "
+                f"{selected.label} -> {selected.description}. "
+                "Preview Only / 仅预览; No preset applied / 未应用预设."
+            ),
+        )
+    )
+
+
+def select_observer_workspace_preset(
+    presets: Sequence[ObserverWorkspacePreset],
+    preset_id: str,
+) -> ObserverWorkspacePreset | None:
+    requested = _safe_text(preset_id)
+    for preset in presets:
+        if preset.preset_id == requested:
+            return preset
+    return presets[0] if presets else None
+
+
+def sanitize_workspace_preset(
+    preset: ObserverWorkspacePreset,
+) -> ObserverWorkspacePreset:
+    payload = json.dumps(preset.as_payload(), ensure_ascii=False)
+    if any(marker in payload.casefold() for marker in FORBIDDEN_PLAYBACK_MARKERS):
+        return _empty_workspace_preset()
+    if "data\\coc_runner.db" in payload.casefold().replace("/", "\\"):
+        return _empty_workspace_preset()
+    if preset.selected_artifact_id and preset.selected_artifact_id not in ARTIFACT_LINK_ORDER:
+        return ObserverWorkspacePreset(
+            **{
+                **preset.as_payload(),
+                "selected_artifact_id": None,
+            }
+        )
+    return preset
+
+
+def build_workspace_preset_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    summary = build_observer_workspace_presets(playback_summary)
+    return summary.as_payload()
+
+
+def render_observer_workspace_presets_text(
+    summary: ObserverWorkspacePresetSummary,
+) -> str:
+    lines = [
+        "Workspace Presets / 工作区预设",
+        "Recommended Presets / 推荐预设",
+        f"preset_count={summary.preset_count}",
+        "Preset ID / 预设 ID",
+        "Preset Label / 预设名称",
+        "Preset Preview / 预设预览",
+    ]
+    if not summary.presets:
+        lines.append("No preset applied / 未应用预设")
+    for preset in summary.presets:
+        lines.extend(
+            (
+                f"- Preset ID / 预设 ID: {preset.preset_id}",
+                f"  Preset Label / 预设名称: {preset.label}",
+                f"  label_zh={preset.label_zh}",
+                f"  active_panel={preset.active_panel}",
+                f"  search_query={preset.search_query or 'not_available'}",
+                f"  filter_kind={preset.filter_kind}",
+                f"  outline_group_id={preset.outline_group_id or 'not_available'}",
+                f"  selected_artifact_id={preset.selected_artifact_id or 'not_available'}",
+                f"  description={preset.description}",
+                f"  preview_only={str(preset.preview_only).lower()}",
+            )
+        )
+    lines.append("Selected Preset / 当前预设")
+    if summary.selected_preset is None:
+        lines.append("No preset applied / 未应用预设")
+    else:
+        lines.append(f"selected_preset_id={summary.selected_preset_id}")
+        if summary.selected_preset_preview is not None:
+            lines.append(render_observer_workspace_preview_text(summary.selected_preset_preview))
+    lines.extend(
+        (
+            "Investigation Overview / 调查总览",
+            "NPC Pressure / NPC 压力线",
+            "Clue Board / 线索板",
+            "Artifact Review / 产物复查",
+            "Narration Recap / 叙事回顾",
+            "Preview Only / 仅预览",
+            "No preset applied / 未应用预设",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+        )
+    )
+    return "\n".join(lines)
 
 
 def filter_observer_replay_items(
@@ -2127,6 +2344,111 @@ def _artifact_id_for_command(command: ObserverCommandPaletteCommand) -> str | No
         if artifact_id in target:
             return artifact_id
     return None
+
+
+def _workspace_presets(
+    playback_summary: ObserverPlaybackSummary,
+) -> tuple[ObserverWorkspacePreset, ...]:
+    outline = build_observer_session_outline(playback_summary)
+    scenario_group = select_observer_outline_group(outline, "scenario")
+    npc_target = _preferred_npc_command_target(
+        playback_summary,
+        select_observer_outline_group(outline, "npc-claim"),
+    )
+    clue_target = _preferred_clue_command_target(
+        playback_summary,
+        select_observer_outline_group(outline, "clue"),
+    )
+    artifact_id = _preferred_artifact_preset_id(playback_summary)
+    return (
+        ObserverWorkspacePreset(
+            preset_id="investigation-overview",
+            label="Investigation Overview / 调查总览",
+            label_zh="调查总览",
+            active_panel="outline",
+            filter_kind="all",
+            outline_group_id=scenario_group.group_id if scenario_group else "scenario",
+            description="Shows the public scenario and first investigation outline.",
+        ),
+        ObserverWorkspacePreset(
+            preset_id="npc-pressure",
+            label="NPC Pressure / NPC 压力线",
+            label_zh="NPC 压力线",
+            active_panel="search",
+            search_query=npc_target,
+            filter_kind="npc_claim",
+            outline_group_id="npc-claim",
+            description="Focuses on public NPC testimony pressure.",
+        ),
+        ObserverWorkspacePreset(
+            preset_id="clue-board",
+            label="Clue Board / 线索板",
+            label_zh="线索板",
+            active_panel="search",
+            search_query=clue_target,
+            filter_kind="clue",
+            outline_group_id="clue",
+            description="Focuses on public clue links and clue pressure.",
+        ),
+        ObserverWorkspacePreset(
+            preset_id="artifact-review",
+            label="Artifact Review / 产物复查",
+            label_zh="产物复查",
+            active_panel="artifacts",
+            filter_kind="artifact",
+            outline_group_id="artifact",
+            selected_artifact_id=artifact_id,
+            description="Reviews known safe local artifacts without opening them.",
+        ),
+        ObserverWorkspacePreset(
+            preset_id="narration-recap",
+            label="Narration Recap / 叙事回顾",
+            label_zh="叙事回顾",
+            active_panel="outline",
+            filter_kind="narration",
+            outline_group_id="narration",
+            description="Recaps public observer narration and round beats.",
+        ),
+    )
+
+
+def _preferred_artifact_preset_id(
+    playback_summary: ObserverPlaybackSummary,
+) -> str | None:
+    artifact_ids = {
+        link.artifact_id for link in build_safe_artifact_link_index(playback_summary)
+    }
+    for artifact_id in ("replay_viewer_html", "html_report", "preview_md"):
+        if artifact_id in artifact_ids:
+            return artifact_id
+    return None
+
+
+def _preset_search_result_id(
+    playback_summary: ObserverPlaybackSummary,
+    preset: ObserverWorkspacePreset,
+) -> str:
+    if not preset.search_query:
+        return ""
+    result = build_observer_replay_search_results(
+        playback_summary,
+        preset.search_query,
+    )
+    return result.selected_result.result_id if result.selected_result else ""
+
+
+def _preset_timeline_index(preset: ObserverWorkspacePreset) -> int | None:
+    return 0 if preset.active_panel in {"timeline", "outline", "search"} else None
+
+
+def _empty_workspace_preset() -> ObserverWorkspacePreset:
+    return ObserverWorkspacePreset(
+        preset_id="invalid-preset",
+        label="No preset applied / 未应用预设",
+        label_zh="未应用预设",
+        active_panel="none",
+        description="Preset was rejected by safety sanitization.",
+    )
 
 
 def _safe_int(value: Any) -> int:

@@ -15,6 +15,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_command_groups,
     build_observer_command_palette,
     build_observer_workspace_preview,
+    build_observer_workspace_presets,
     build_observer_outline_group_counts,
     build_observer_outline_groups,
     build_observer_session_outline,
@@ -27,6 +28,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_outline_navigation_text,
     render_observer_command_palette_text,
     render_observer_workspace_preview_text,
+    render_observer_workspace_presets_text,
     render_observer_playback_text,
     render_related_artifacts_text,
     render_observer_replay_filter_search_text,
@@ -37,6 +39,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     preview_observer_command_result,
     sanitize_observer_command_target,
     sanitize_workspace_preview_state,
+    sanitize_workspace_preset,
+    select_observer_workspace_preset,
     select_observer_command,
     resolve_outline_group_timeline_indices,
     resolve_search_result_timeline_index,
@@ -1494,6 +1498,191 @@ def test_workspace_preview_uses_only_safe_text(tmp_path: Path) -> None:
     assert preview.review_enqueued is False
     assert preview.table_loop_used is False
     assert preview.behavior_memory_updated is False
+
+
+def test_workspace_presets_exist(tmp_path: Path) -> None:
+    summary = build_observer_workspace_presets(_playback_with_human_labels(tmp_path))
+
+    assert summary.workspace_presets_present is True
+    assert summary.preset_count == 5
+
+
+def test_workspace_preset_ids_are_stable(tmp_path: Path) -> None:
+    summary = build_observer_workspace_presets(_playback_with_human_labels(tmp_path))
+
+    assert [preset.preset_id for preset in summary.presets] == [
+        "investigation-overview",
+        "npc-pressure",
+        "clue-board",
+        "artifact-review",
+        "narration-recap",
+    ]
+
+
+def test_workspace_presets_include_expected_presets(tmp_path: Path) -> None:
+    summary = build_observer_workspace_presets(_playback_with_human_labels(tmp_path))
+    ids = {preset.preset_id for preset in summary.presets}
+
+    assert "investigation-overview" in ids
+    assert "npc-pressure" in ids
+    assert "clue-board" in ids
+    assert "artifact-review" in ids
+    assert "narration-recap" in ids
+
+
+def test_workspace_presets_have_labels_and_descriptions(tmp_path: Path) -> None:
+    summary = build_observer_workspace_presets(_playback_with_human_labels(tmp_path))
+
+    for preset in summary.presets:
+        assert preset.label
+        assert preset.label_zh
+        assert preset.active_panel
+        assert preset.description
+        assert preset.preview_only is True
+
+
+def test_workspace_selected_preset_resolves_deterministically(tmp_path: Path) -> None:
+    summary = build_observer_workspace_presets(
+        _playback_with_human_labels(tmp_path),
+        selected_preset_id="clue-board",
+    )
+
+    assert summary.selected_preset is not None
+    assert summary.selected_preset_id == "clue-board"
+    assert select_observer_workspace_preset(summary.presets, "clue-board") == (
+        summary.selected_preset
+    )
+
+
+def test_workspace_npc_pressure_preset_uses_npc_label(tmp_path: Path) -> None:
+    summary = build_observer_workspace_presets(_playback_with_human_labels(tmp_path))
+    preset = select_observer_workspace_preset(summary.presets, "npc-pressure")
+
+    assert preset is not None
+    assert preset.search_query == "夜班柜员"
+    assert preset.filter_kind == "npc_claim"
+
+
+def test_workspace_clue_board_preset_uses_clue_label(tmp_path: Path) -> None:
+    summary = build_observer_workspace_presets(_playback_with_human_labels(tmp_path))
+    preset = select_observer_workspace_preset(summary.presets, "clue-board")
+
+    assert preset is not None
+    assert preset.search_query == "潮湿脚印"
+    assert preset.filter_kind == "clue"
+
+
+def test_workspace_artifact_review_uses_allowlisted_artifact_id(
+    tmp_path: Path,
+) -> None:
+    summary = build_observer_workspace_presets(_playback_with_human_labels(tmp_path))
+    preset = select_observer_workspace_preset(summary.presets, "artifact-review")
+
+    assert preset is not None
+    assert preset.selected_artifact_id == "replay_viewer_html"
+
+
+def test_workspace_selected_preset_preview_maps_to_workspace_state(
+    tmp_path: Path,
+) -> None:
+    summary = build_observer_workspace_presets(
+        _playback_with_human_labels(tmp_path),
+        selected_preset_id="npc-pressure",
+    )
+
+    assert summary.selected_preset_preview is not None
+    assert summary.selected_preset_preview.active_panel == "search"
+    assert summary.selected_preset_preview.selected_search_query == "夜班柜员"
+
+
+def test_workspace_preset_preview_does_not_execute_command(tmp_path: Path) -> None:
+    summary = build_observer_workspace_presets(_playback_with_human_labels(tmp_path))
+
+    assert summary.selected_preset_preview is not None
+    assert summary.selected_preset_preview.preview_only is True
+    assert summary.selected_preset_preview.command_executed is False
+    assert summary.settings_persisted is False
+
+
+def test_workspace_preset_sanitize_clears_unsafe_artifact_id() -> None:
+    from coc_runner.application.ai_sandbox_gui_observer_playback import (
+        ObserverWorkspacePreset,
+    )
+
+    preset = ObserverWorkspacePreset(
+        preset_id="artifact-review",
+        label="Artifact Review / 产物复查",
+        label_zh="产物复查",
+        active_panel="artifacts",
+        selected_artifact_id="data/coc_runner.db",
+        description="unsafe",
+    )
+
+    sanitized = sanitize_workspace_preset(preset)
+
+    assert sanitized.selected_artifact_id is None
+
+
+def test_workspace_preset_excludes_production_db_path() -> None:
+    from coc_runner.application.ai_sandbox_gui_observer_playback import (
+        ObserverWorkspacePreset,
+    )
+
+    preset = ObserverWorkspacePreset(
+        preset_id="npc-pressure",
+        label="NPC Pressure / NPC 压力线",
+        label_zh="NPC 压力线",
+        active_panel="search",
+        search_query="data/coc_runner.db",
+        description="unsafe",
+    )
+
+    sanitized = sanitize_workspace_preset(preset)
+
+    assert sanitized.preset_id == "invalid-preset"
+
+
+def test_workspace_presets_use_only_safe_text(tmp_path: Path) -> None:
+    output_dir = _completed_output(tmp_path)
+    run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
+    payload = json.loads(run_path.read_text(encoding="utf-8"))
+    payload["observer_narration"]["highlighted_npc_claim_moments"] = [
+        {"summary": "raw_provider_body 夜班柜员 raw_model_output"},
+        {"summary": "夜班柜员公开证词。"},
+    ]
+    payload["private_notes"] = "secret_state_refs canonical_progression"
+    run_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+
+    summary = build_observer_workspace_presets(playback)
+    rendered = json.dumps(summary.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert "raw_provider_body" not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+    assert "canonical_progression" not in rendered
+    assert summary.review_enqueued is False
+    assert summary.table_loop_used is False
+    assert summary.behavior_memory_updated is False
+
+
+def test_workspace_presets_render_contains_required_labels(tmp_path: Path) -> None:
+    summary = build_observer_workspace_presets(_playback_with_human_labels(tmp_path))
+    text = render_observer_workspace_presets_text(summary)
+
+    assert "Workspace Presets / 工作区预设" in text
+    assert "Recommended Presets / 推荐预设" in text
+    assert "Preset ID / 预设 ID" in text
+    assert "Preset Label / 预设名称" in text
+    assert "Preset Preview / 预设预览" in text
+    assert "Investigation Overview / 调查总览" in text
+    assert "NPC Pressure / NPC 压力线" in text
+    assert "Clue Board / 线索板" in text
+    assert "Artifact Review / 产物复查" in text
+    assert "Narration Recap / 叙事回顾" in text
+    assert "No preset applied / 未应用预设" in text
 
 
 def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:

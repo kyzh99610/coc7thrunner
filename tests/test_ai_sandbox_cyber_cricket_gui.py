@@ -185,6 +185,17 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     assert labels["selected_artifact"] == "Selected Artifact / 当前产物"
     assert labels["active_filter"] == "Active Filter / 当前筛选"
     assert labels["preview_only"] == "Preview Only / 仅预览"
+    assert labels["workspace_presets"] == "Workspace Presets / 工作区预设"
+    assert labels["recommended_presets"] == "Recommended Presets / 推荐预设"
+    assert labels["preset_id"] == "Preset ID / 预设 ID"
+    assert labels["preset_label"] == "Preset Label / 预设名称"
+    assert labels["preset_preview"] == "Preset Preview / 预设预览"
+    assert labels["investigation_overview"] == "Investigation Overview / 调查总览"
+    assert labels["npc_pressure"] == "NPC Pressure / NPC 压力线"
+    assert labels["clue_board"] == "Clue Board / 线索板"
+    assert labels["artifact_review"] == "Artifact Review / 产物复查"
+    assert labels["narration_recap"] == "Narration Recap / 叙事回顾"
+    assert labels["no_preset_applied"] == "No preset applied / 未应用预设"
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -279,6 +290,17 @@ def test_gui_source_includes_observer_playback_controls() -> None:
     assert "Selected Artifact / 当前产物" in source
     assert "Active Filter / 当前筛选" in source
     assert "Preview Only / 仅预览" in source
+    assert "Workspace Presets / 工作区预设" in source
+    assert "Recommended Presets / 推荐预设" in source
+    assert "Preset ID / 预设 ID" in source
+    assert "Preset Label / 预设名称" in source
+    assert "Preset Preview / 预设预览" in source
+    assert "Investigation Overview / 调查总览" in source
+    assert "NPC Pressure / NPC 压力线" in source
+    assert "Clue Board / 线索板" in source
+    assert "Artifact Review / 产物复查" in source
+    assert "Narration Recap / 叙事回顾" in source
+    assert "No preset applied / 未应用预设" in source
     assert "Live Progress / 实时进度" in source
     assert "Observer Timeline / 观战时间线" in source
     assert "Quality Summary / 调查质量摘要" in source
@@ -783,6 +805,24 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert workspace["review_enqueued"] is False
     assert workspace["table_loop_used"] is False
     assert workspace["behavior_memory_updated"] is False
+    presets = payload["observer_workspace_presets_summary"]
+    assert presets["workspace_presets_present"] is True
+    assert presets["preset_count"] == 5
+    assert [item["preset_id"] for item in presets["presets"]] == [
+        "investigation-overview",
+        "npc-pressure",
+        "clue-board",
+        "artifact-review",
+        "narration-recap",
+    ]
+    assert presets["selected_preset_id"] == "npc-pressure"
+    assert presets["selected_preset_preview"]["preview_only"] is True
+    assert presets["selected_preset_preview"]["command_executed"] is False
+    assert presets["settings_persisted"] is False
+    assert presets["canonical_state_mutated"] is False
+    assert presets["review_enqueued"] is False
+    assert presets["table_loop_used"] is False
+    assert presets["behavior_memory_updated"] is False
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -854,6 +894,19 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "Selected Artifact / 当前产物" in smoke_md
     assert "Active Filter / 当前筛选" in smoke_md
     assert "Preview Only / 仅预览" in smoke_md
+    assert "Observer workspace presets smoke" in smoke_md
+    assert "观战工作区预设 smoke" in smoke_md
+    assert "Workspace Presets / 工作区预设" in smoke_md
+    assert "Recommended Presets / 推荐预设" in smoke_md
+    assert "Preset ID / 预设 ID" in smoke_md
+    assert "Preset Label / 预设名称" in smoke_md
+    assert "Preset Preview / 预设预览" in smoke_md
+    assert "Investigation Overview / 调查总览" in smoke_md
+    assert "NPC Pressure / NPC 压力线" in smoke_md
+    assert "Clue Board / 线索板" in smoke_md
+    assert "Artifact Review / 产物复查" in smoke_md
+    assert "Narration Recap / 叙事回顾" in smoke_md
+    assert "No preset applied / 未应用预设" in smoke_md
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

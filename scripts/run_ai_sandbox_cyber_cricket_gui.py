@@ -79,6 +79,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_outline_navigation,
     build_observer_command_palette,
     build_observer_workspace_preview,
+    build_observer_workspace_presets,
     build_observer_session_outline,
     build_related_artifacts_for_outline_group,
     build_related_artifacts_for_search_result,
@@ -87,6 +88,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_outline_navigation_text,
     render_observer_command_palette_text,
     render_observer_workspace_preview_text,
+    render_observer_workspace_presets_text,
     render_observer_playback_text,
     render_related_artifacts_text,
     render_observer_replay_filter_search_text,
@@ -278,6 +280,17 @@ PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "selected_artifact": "Selected Artifact / 当前产物",
     "active_filter": "Active Filter / 当前筛选",
     "preview_only": "Preview Only / 仅预览",
+    "workspace_presets": "Workspace Presets / 工作区预设",
+    "recommended_presets": "Recommended Presets / 推荐预设",
+    "preset_id": "Preset ID / 预设 ID",
+    "preset_label": "Preset Label / 预设名称",
+    "preset_preview": "Preset Preview / 预设预览",
+    "investigation_overview": "Investigation Overview / 调查总览",
+    "npc_pressure": "NPC Pressure / NPC 压力线",
+    "clue_board": "Clue Board / 线索板",
+    "artifact_review": "Artifact Review / 产物复查",
+    "narration_recap": "Narration Recap / 叙事回顾",
+    "no_preset_applied": "No preset applied / 未应用预设",
     "fallback": (
         "Run completed, but playback details are not available yet. / "
         "跑团已完成，但观战回放细节暂不可用。"
@@ -848,6 +861,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         playback,
         command_palette.selected_command,
     )
+    workspace_presets = build_observer_workspace_presets(
+        playback,
+        selected_preset_id="npc-pressure",
+    )
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -906,6 +923,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "observer_workspace_preview_summary": workspace_preview.as_payload(),
         "observer_workspace_preview_text": render_observer_workspace_preview_text(
             workspace_preview
+        ),
+        "observer_workspace_presets_summary": workspace_presets.as_payload(),
+        "observer_workspace_presets_text": render_observer_workspace_presets_text(
+            workspace_presets
         ),
         "command": command,
         "raw_provider_body_persisted": False,
@@ -1732,6 +1753,7 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     outline_artifacts_text = _text(payload.get("outline_group_related_artifacts_text"))
     command_palette_text = _text(payload.get("observer_command_palette_text"))
     workspace_preview_text = _text(payload.get("observer_workspace_preview_text"))
+    workspace_presets_text = _text(payload.get("observer_workspace_presets_text"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -1914,6 +1936,33 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- Preview Only / 仅预览",
             "- No command executed / 未执行命令",
             workspace_preview_text,
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+            "## Observer workspace presets smoke",
+            "",
+            "## 观战工作区预设 smoke",
+            "",
+            "- Workspace Presets / 工作区预设",
+            "- Recommended Presets / 推荐预设",
+            "- Preset ID / 预设 ID",
+            "- Preset Label / 预设名称",
+            "- Preset Preview / 预设预览",
+            "- Investigation Overview / 调查总览",
+            "- NPC Pressure / NPC 压力线",
+            "- Clue Board / 线索板",
+            "- Artifact Review / 产物复查",
+            "- Narration Recap / 叙事回顾",
+            "- Preview Only / 仅预览",
+            "- No preset applied / 未应用预设",
+            workspace_presets_text,
             "- public_safe=true",
             "- dev_only=true",
             "- not_authoritative=true",
