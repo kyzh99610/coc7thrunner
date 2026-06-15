@@ -12,6 +12,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_outline_group_member_preview,
     build_outline_search_context_for_group,
     build_artifact_kind_counts,
+    build_observer_command_groups,
+    build_observer_command_palette,
     build_observer_outline_group_counts,
     build_observer_outline_groups,
     build_observer_session_outline,
@@ -22,6 +24,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     filter_observer_replay_items,
     move_observer_outline_selection,
     render_observer_outline_navigation_text,
+    render_observer_command_palette_text,
     render_observer_playback_text,
     render_related_artifacts_text,
     render_observer_replay_filter_search_text,
@@ -29,6 +32,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_session_outline_text,
     resolve_outline_jump_target,
     sanitize_safe_artifact_links,
+    preview_observer_command_result,
+    sanitize_observer_command_target,
+    select_observer_command,
     resolve_outline_group_timeline_indices,
     resolve_search_result_timeline_index,
     select_observer_outline_group,
@@ -1079,6 +1085,214 @@ def test_related_artifacts_preserve_safety_flags(tmp_path: Path) -> None:
     assert related.review_enqueued is False
     assert related.table_loop_used is False
     assert related.behavior_memory_updated is False
+
+
+def test_command_palette_exists_for_selected_outline_group(tmp_path: Path) -> None:
+    palette = build_observer_command_palette(_playback_with_human_labels(tmp_path))
+
+    assert palette.command_palette_present is True
+    assert palette.selected_context_kind == "outline_group"
+    assert palette.selected_context_id == "npc-claim"
+
+
+def test_command_palette_has_stable_command_ids(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette_a = build_observer_command_palette(playback)
+    palette_b = build_observer_command_palette(playback)
+
+    assert [item.command_id for item in palette_a.commands] == [
+        item.command_id for item in palette_b.commands
+    ]
+    assert palette_a.commands[0].command_id == "search-npc-claim"
+
+
+def test_command_palette_includes_search_command_for_npc_label(
+    tmp_path: Path,
+) -> None:
+    palette = build_observer_command_palette(_playback_with_human_labels(tmp_path))
+    command = select_observer_command(palette, "search-npc-claim")
+
+    assert command is not None
+    assert command.command_kind == "search"
+    assert "夜班柜员" in command.target
+
+
+def test_command_palette_includes_search_command_for_clue_label(
+    tmp_path: Path,
+) -> None:
+    palette = build_observer_command_palette(_playback_with_human_labels(tmp_path))
+    command = select_observer_command(palette, "search-clue")
+
+    assert command is not None
+    assert command.command_kind == "search"
+    assert "潮湿脚印" in command.target
+
+
+def test_command_palette_includes_navigation_to_selected_timeline_beat(
+    tmp_path: Path,
+) -> None:
+    palette = build_observer_command_palette(_playback_with_human_labels(tmp_path))
+    command = select_observer_command(palette, "jump-selected-timeline-beat")
+
+    assert command is not None
+    assert command.command_kind == "navigation"
+    assert command.target == "0"
+
+
+def test_command_palette_includes_outline_group_navigation_command(
+    tmp_path: Path,
+) -> None:
+    palette = build_observer_command_palette(_playback_with_human_labels(tmp_path))
+    command = select_observer_command(palette, "open-outline-group")
+
+    assert command is not None
+    assert command.command_kind == "navigation"
+    assert command.target == "npc-claim"
+
+
+def test_command_palette_includes_replay_viewer_artifact_command(
+    tmp_path: Path,
+) -> None:
+    palette = build_observer_command_palette(_playback_with_human_labels(tmp_path))
+    command = select_observer_command(palette, "open-related-replay-viewer")
+
+    assert command is not None
+    assert command.command_kind == "artifact"
+    assert "replay-viewer.html" in command.target
+
+
+def test_command_palette_includes_html_report_artifact_command(
+    tmp_path: Path,
+) -> None:
+    palette = build_observer_command_palette(_playback_with_human_labels(tmp_path))
+    command = select_observer_command(palette, "open-related-html-report")
+
+    assert command is not None
+    assert command.command_kind == "artifact"
+    assert "report.html" in command.target
+
+
+def test_command_palette_includes_filter_commands(tmp_path: Path) -> None:
+    palette = build_observer_command_palette(_playback_with_human_labels(tmp_path))
+
+    assert select_observer_command(palette, "filter-npc-claims") is not None
+    assert select_observer_command(palette, "filter-clues") is not None
+
+
+def test_command_palette_group_counts_are_deterministic(tmp_path: Path) -> None:
+    palette = build_observer_command_palette(_playback_with_human_labels(tmp_path))
+
+    assert build_observer_command_groups(palette) == palette.command_groups
+    assert palette.command_groups["search"] >= 2
+    assert palette.command_groups["navigation"] >= 2
+    assert palette.command_groups["artifact"] >= 2
+    assert palette.command_groups["filter"] >= 2
+
+
+def test_selecting_command_returns_detail_and_preview(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    palette = build_observer_command_palette(
+        playback,
+        selected_command_id="search-npc-claim",
+    )
+
+    assert palette.selected_command is not None
+    assert palette.selected_command.command_id == "search-npc-claim"
+    assert "Command ID / 命令 ID" in palette.selected_command_preview
+    assert "No command executed / 未执行命令" in palette.selected_command_preview
+    assert preview_observer_command_result(playback, palette.selected_command)
+
+
+def test_command_target_is_safe_and_public(tmp_path: Path) -> None:
+    palette = build_observer_command_palette(_playback_with_human_labels(tmp_path))
+
+    for command in palette.commands:
+        assert command.safe_to_execute is True
+        assert sanitize_observer_command_target(command)
+        assert command.public_safe is True
+        assert command.dev_only is True
+        assert command.not_authoritative is True
+
+
+def test_artifact_command_target_comes_from_safe_allowlist(tmp_path: Path) -> None:
+    playback = _playback_with_human_labels(tmp_path)
+    safe_paths = set(playback.safe_artifact_links.values())
+    palette = build_observer_command_palette(playback)
+
+    for command in palette.commands:
+        if command.command_kind == "artifact":
+            assert command.target in safe_paths
+
+
+def test_command_palette_rejects_arbitrary_artifact_path(tmp_path: Path) -> None:
+    command = select_observer_command(
+        build_observer_command_palette(_playback_with_human_labels(tmp_path)),
+        "open-related-replay-viewer",
+    )
+    assert command is not None
+    unsafe_command = command.__class__(
+        command_id="open-related-replay-viewer",
+        command_kind="artifact",
+        label="Open related replay viewer / 打开相关回放页面",
+        target="https://example.com/replay.html",
+    )
+
+    assert sanitize_observer_command_target(unsafe_command) == ""
+
+
+def test_command_palette_excludes_production_db_path(tmp_path: Path) -> None:
+    command = select_observer_command(
+        build_observer_command_palette(_playback_with_human_labels(tmp_path)),
+        "open-related-replay-viewer",
+    )
+    assert command is not None
+    unsafe_command = command.__class__(
+        command_id="open-db",
+        command_kind="artifact",
+        label="Open unsafe DB",
+        target="data/coc_runner.db",
+    )
+
+    assert sanitize_observer_command_target(unsafe_command) == ""
+
+
+def test_command_palette_preview_does_not_execute_mutation(tmp_path: Path) -> None:
+    palette = build_observer_command_palette(_playback_with_human_labels(tmp_path))
+    text = render_observer_command_palette_text(palette)
+
+    assert "No command executed / 未执行命令" in text
+    assert palette.canonical_state_mutated is False
+    assert palette.review_enqueued is False
+    assert palette.table_loop_used is False
+    assert palette.behavior_memory_updated is False
+
+
+def test_command_palette_uses_only_safe_text(tmp_path: Path) -> None:
+    output_dir = _completed_output(tmp_path)
+    run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
+    payload = json.loads(run_path.read_text(encoding="utf-8"))
+    payload["observer_narration"]["highlighted_npc_claim_moments"] = [
+        {"summary": "raw_provider_body 夜班柜员 raw_model_output"},
+        {"summary": "夜班柜员公开证词。"},
+    ]
+    payload["private_notes"] = "secret_state_refs canonical_progression"
+    run_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+
+    palette = build_observer_command_palette(playback)
+    rendered = json.dumps(palette.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert "夜班柜员公开证词" in rendered or "夜班柜员" in rendered
+    assert "raw_provider_body" not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+    assert "canonical_progression" not in rendered
+    assert palette.canonical_state_mutated is False
+    assert palette.review_enqueued is False
+    assert palette.table_loop_used is False
+    assert palette.behavior_memory_updated is False
 
 
 def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:

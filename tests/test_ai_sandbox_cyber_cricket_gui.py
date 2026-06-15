@@ -161,6 +161,17 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     assert labels["output_folder"] == "Output Folder / 输出目录"
     assert labels["variant_run_json"] == "Variant Run JSON / 变体运行 JSON"
     assert labels["no_related_artifacts"] == "No related artifacts / 无相关产物"
+    assert labels["command_palette"] == "Command Palette / 命令面板"
+    assert labels["available_commands"] == "Available Commands / 可用命令"
+    assert labels["command_id"] == "Command ID / 命令 ID"
+    assert labels["command_label"] == "Command Label / 命令名称"
+    assert labels["command_target"] == "Command Target / 命令目标"
+    assert labels["command_kind"] == "Command Kind / 命令类型"
+    assert labels["search_commands"] == "Search Commands / 搜索命令"
+    assert labels["navigation_commands"] == "Navigation Commands / 导航命令"
+    assert labels["artifact_commands"] == "Artifact Commands / 产物命令"
+    assert labels["filter_commands"] == "Filter Commands / 筛选命令"
+    assert labels["no_command_executed"] == "No command executed / 未执行命令"
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -234,6 +245,16 @@ def test_gui_source_includes_observer_playback_controls() -> None:
     assert "Launcher Status / 启动器状态" in source
     assert "Output Folder / 输出目录" in source
     assert "Variant Run JSON / 变体运行 JSON" in source
+    assert "Command Palette / 命令面板" in source
+    assert "Available Commands / 可用命令" in source
+    assert "Command ID / 命令 ID" in source
+    assert "Command Label / 命令名称" in source
+    assert "Command Target / 命令目标" in source
+    assert "Search Commands / 搜索命令" in source
+    assert "Navigation Commands / 导航命令" in source
+    assert "Artifact Commands / 产物命令" in source
+    assert "Filter Commands / 筛选命令" in source
+    assert "No command executed / 未执行命令" in source
     assert "Live Progress / 实时进度" in source
     assert "Observer Timeline / 观战时间线" in source
     assert "Quality Summary / 调查质量摘要" in source
@@ -710,6 +731,21 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert outline_artifacts["review_enqueued"] is False
     assert outline_artifacts["table_loop_used"] is False
     assert outline_artifacts["behavior_memory_updated"] is False
+    palette = payload["observer_command_palette_summary"]
+    assert palette["command_palette_present"] is True
+    assert palette["selected_context_kind"] == "outline_group"
+    assert palette["selected_context_id"] == "npc-claim"
+    assert palette["command_count"] >= 8
+    assert palette["command_groups"]["search"] >= 2
+    assert palette["command_groups"]["navigation"] >= 2
+    assert "artifact" in palette["command_groups"]
+    assert palette["command_groups"]["filter"] >= 2
+    assert palette["selected_command_id"] == "search-npc-claim"
+    assert palette["selected_command_preview"]
+    assert palette["canonical_state_mutated"] is False
+    assert palette["review_enqueued"] is False
+    assert palette["table_loop_used"] is False
+    assert palette["behavior_memory_updated"] is False
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -756,6 +792,18 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "selected timeline related artifacts" in smoke_md
     assert "selected search result related artifacts" in smoke_md
     assert "selected outline group related artifacts" in smoke_md
+    assert "Observer command palette smoke" in smoke_md
+    assert "观战命令面板 smoke" in smoke_md
+    assert "Command Palette / 命令面板" in smoke_md
+    assert "Available Commands / 可用命令" in smoke_md
+    assert "Search Commands / 搜索命令" in smoke_md
+    assert "Navigation Commands / 导航命令" in smoke_md
+    assert "Artifact Commands / 产物命令" in smoke_md
+    assert "Filter Commands / 筛选命令" in smoke_md
+    assert "Command ID / 命令 ID" in smoke_md
+    assert "Command Label / 命令名称" in smoke_md
+    assert "Command Target / 命令目标" in smoke_md
+    assert "Selected Command / 当前命令" in smoke_md
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

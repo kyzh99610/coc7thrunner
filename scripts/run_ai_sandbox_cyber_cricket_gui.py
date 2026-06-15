@@ -77,12 +77,14 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_replay_filter_options,
     build_observer_replay_search_results,
     build_observer_outline_navigation,
+    build_observer_command_palette,
     build_observer_session_outline,
     build_related_artifacts_for_outline_group,
     build_related_artifacts_for_search_result,
     build_related_artifacts_for_timeline_selection,
     filter_observer_replay_items,
     render_observer_outline_navigation_text,
+    render_observer_command_palette_text,
     render_observer_playback_text,
     render_related_artifacts_text,
     render_observer_replay_filter_search_text,
@@ -252,6 +254,17 @@ PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "output_folder": "Output Folder / 输出目录",
     "variant_run_json": "Variant Run JSON / 变体运行 JSON",
     "no_related_artifacts": "No related artifacts / 无相关产物",
+    "command_palette": "Command Palette / 命令面板",
+    "available_commands": "Available Commands / 可用命令",
+    "command_id": "Command ID / 命令 ID",
+    "command_label": "Command Label / 命令名称",
+    "command_target": "Command Target / 命令目标",
+    "command_kind": "Command Kind / 命令类型",
+    "search_commands": "Search Commands / 搜索命令",
+    "navigation_commands": "Navigation Commands / 导航命令",
+    "artifact_commands": "Artifact Commands / 产物命令",
+    "filter_commands": "Filter Commands / 筛选命令",
+    "no_command_executed": "No command executed / 未执行命令",
     "fallback": (
         "Run completed, but playback details are not available yet. / "
         "跑团已完成，但观战回放细节暂不可用。"
@@ -812,6 +825,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         playback,
         session_outline.selected_group,
     )
+    command_palette = build_observer_command_palette(
+        playback,
+        selected_context_kind="outline_group",
+        selected_context_id="npc-claim",
+        selected_command_id="search-npc-claim",
+    )
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -862,6 +881,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         ),
         "outline_group_related_artifacts_text": render_related_artifacts_text(
             outline_group_related_artifacts
+        ),
+        "observer_command_palette_summary": command_palette.as_payload(),
+        "observer_command_palette_text": render_observer_command_palette_text(
+            command_palette
         ),
         "command": command,
         "raw_provider_body_persisted": False,
@@ -1686,6 +1709,7 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     timeline_artifacts_text = _text(payload.get("timeline_related_artifacts_text"))
     search_artifacts_text = _text(payload.get("search_result_related_artifacts_text"))
     outline_artifacts_text = _text(payload.get("outline_group_related_artifacts_text"))
+    command_palette_text = _text(payload.get("observer_command_palette_text"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -1816,6 +1840,31 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             search_artifacts_text,
             "selected outline group related artifacts",
             outline_artifacts_text,
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+            "## Observer command palette smoke",
+            "",
+            "## 观战命令面板 smoke",
+            "",
+            "- Command Palette / 命令面板",
+            "- Available Commands / 可用命令",
+            "- Search Commands / 搜索命令",
+            "- Navigation Commands / 导航命令",
+            "- Artifact Commands / 产物命令",
+            "- Filter Commands / 筛选命令",
+            "- Command ID / 命令 ID",
+            "- Command Label / 命令名称",
+            "- Command Target / 命令目标",
+            "- Selected Command / 当前命令",
+            command_palette_text,
             "- public_safe=true",
             "- dev_only=true",
             "- not_authoritative=true",

@@ -298,6 +298,54 @@ class ObserverRelatedArtifacts:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverCommandPaletteCommand:
+    command_id: str
+    command_kind: str
+    label: str
+    target: str
+    safe_to_execute: bool = True
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObserverCommandPalette:
+    command_palette_present: bool
+    selected_context_kind: str
+    selected_context_id: str
+    command_count: int
+    command_groups: Mapping[str, int]
+    commands: tuple[ObserverCommandPaletteCommand, ...] = field(default_factory=tuple)
+    selected_command_id: str = ""
+    selected_command: ObserverCommandPaletteCommand | None = None
+    selected_command_preview: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["command_groups"] = dict(self.command_groups)
+        payload["commands"] = [command.as_payload() for command in self.commands]
+        payload["selected_command"] = (
+            self.selected_command.as_payload() if self.selected_command else None
+        )
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
@@ -504,6 +552,9 @@ def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
                     summary,
                     summary.selected_timeline_index,
                 )
+            ),
+            render_observer_command_palette_text(
+                build_observer_command_palette(summary)
             ),
             f"spectator_readability_label={summary.spectator_readability_label or 'not_available'}",
             f"spectator_prose_quality_label={summary.spectator_prose_quality_label or SPECTATOR_TOO_TEMPLATE}",
@@ -922,6 +973,121 @@ def build_artifact_kind_counts(
     return {key: counts[key] for key in sorted(counts)}
 
 
+def build_observer_command_palette(
+    playback_summary: ObserverPlaybackSummary,
+    *,
+    selected_context_kind: str = "outline_group",
+    selected_context_id: str = "npc-claim",
+    selected_command_id: str = "search-npc-claim",
+) -> ObserverCommandPalette:
+    context_kind = _safe_text(selected_context_kind) or "outline_group"
+    context_id = _safe_text(selected_context_id) or "npc-claim"
+    outline = build_observer_session_outline(
+        playback_summary,
+        selected_group_id=context_id if context_kind == "outline_group" else "",
+    )
+    selected_group = outline.selected_group
+    replay_search = build_observer_replay_search_results(
+        playback_summary,
+        _preferred_npc_command_target(playback_summary, selected_group),
+    )
+    related_artifacts = build_related_artifacts_for_outline_group(
+        playback_summary,
+        selected_group,
+    )
+    commands = _observer_palette_commands(
+        playback_summary=playback_summary,
+        selected_group=selected_group,
+        selected_result=replay_search.selected_result,
+        related_artifacts=related_artifacts,
+    )
+    selected = select_observer_command(
+        ObserverCommandPalette(
+            command_palette_present=bool(commands),
+            selected_context_kind=context_kind,
+            selected_context_id=context_id,
+            command_count=len(commands),
+            command_groups=build_observer_command_groups(commands),
+            commands=commands,
+        ),
+        selected_command_id,
+    )
+    return ObserverCommandPalette(
+        command_palette_present=bool(commands),
+        selected_context_kind=context_kind,
+        selected_context_id=context_id,
+        command_count=len(commands),
+        command_groups=build_observer_command_groups(commands),
+        commands=commands,
+        selected_command_id=selected.command_id if selected else "",
+        selected_command=selected,
+        selected_command_preview=preview_observer_command_result(
+            playback_summary,
+            selected,
+        ),
+    )
+
+
+def build_observer_command_groups(
+    command_palette: ObserverCommandPalette
+    | Sequence[ObserverCommandPaletteCommand],
+) -> dict[str, int]:
+    commands = (
+        command_palette.commands
+        if isinstance(command_palette, ObserverCommandPalette)
+        else command_palette
+    )
+    counts = {"search": 0, "navigation": 0, "artifact": 0, "filter": 0}
+    for command in commands:
+        counts[command.command_kind] = counts.get(command.command_kind, 0) + 1
+    return counts
+
+
+def select_observer_command(
+    command_palette: ObserverCommandPalette,
+    command_id: str,
+) -> ObserverCommandPaletteCommand | None:
+    requested = _safe_text(command_id)
+    for command in command_palette.commands:
+        if command.command_id == requested:
+            return command
+    return command_palette.commands[0] if command_palette.commands else None
+
+
+def preview_observer_command_result(
+    playback_summary: ObserverPlaybackSummary,
+    command: ObserverCommandPaletteCommand | None,
+) -> str:
+    del playback_summary
+    if command is None:
+        return "No command executed / 未执行命令"
+    safe_target = sanitize_observer_command_target(command)
+    if not safe_target:
+        return "No command executed / 未执行命令"
+    return (
+        f"Command ID / 命令 ID: {command.command_id}\n"
+        f"Command Label / 命令名称: {command.label}\n"
+        f"Command Kind / 命令类型: {command.command_kind}\n"
+        f"Command Target / 命令目标: {safe_target}\n"
+        "No command executed / 未执行命令"
+    )
+
+
+def sanitize_observer_command_target(
+    command: ObserverCommandPaletteCommand,
+) -> str:
+    target = _safe_text(command.target)
+    if not target:
+        return ""
+    if command.command_kind == "artifact":
+        return _safe_artifact_path_text(target)
+    if "data\\coc_runner.db" in target.casefold().replace("/", "\\"):
+        return ""
+    if any(marker in target.casefold() for marker in FORBIDDEN_PLAYBACK_MARKERS):
+        return ""
+    return target
+
+
 def filter_observer_replay_items(
     playback_summary: ObserverPlaybackSummary,
     *,
@@ -1215,6 +1381,47 @@ def render_related_artifacts_text(summary: ObserverRelatedArtifacts) -> str:
     return "\n".join(lines)
 
 
+def render_observer_command_palette_text(
+    palette: ObserverCommandPalette,
+) -> str:
+    group_counts = ", ".join(
+        f"{key}={value}" for key, value in sorted(palette.command_groups.items())
+    ) or "none"
+    lines = [
+        "Command Palette / 命令面板",
+        "Available Commands / 可用命令",
+        "Search Commands / 搜索命令",
+        "Navigation Commands / 导航命令",
+        "Artifact Commands / 产物命令",
+        "Filter Commands / 筛选命令",
+        f"selected_context_kind={palette.selected_context_kind}",
+        f"selected_context_id={palette.selected_context_id}",
+        f"command_count={palette.command_count}",
+        f"command_groups={group_counts}",
+    ]
+    for command in palette.commands:
+        lines.extend(
+            (
+                f"- Command ID / 命令 ID: {command.command_id}",
+                f"  Command Label / 命令名称: {command.label}",
+                f"  Command Kind / 命令类型: {command.command_kind}",
+                f"  Command Target / 命令目标: {sanitize_observer_command_target(command)}",
+                f"  safe_to_execute={str(command.safe_to_execute).lower()}",
+            )
+        )
+    lines.append("Selected Command / 当前命令")
+    lines.append(palette.selected_command_preview or "No command executed / 未执行命令")
+    lines.extend(
+        (
+            "No command executed / 未执行命令",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+        )
+    )
+    return "\n".join(lines)
+
+
 def render_observer_replay_filter_search_text(
     result: ObserverReplayFilterSearchResult,
 ) -> str:
@@ -1460,6 +1667,179 @@ def _related_artifacts(
         artifact_links=links,
         artifact_kind_counts=build_artifact_kind_counts(links),
     )
+
+
+def _observer_palette_commands(
+    *,
+    playback_summary: ObserverPlaybackSummary,
+    selected_group: ObserverSessionOutlineGroup | None,
+    selected_result: ObserverReplaySearchMatch | None,
+    related_artifacts: ObserverRelatedArtifacts,
+) -> tuple[ObserverCommandPaletteCommand, ...]:
+    del selected_result
+    npc_target = _preferred_npc_command_target(playback_summary, selected_group)
+    clue_target = _preferred_clue_command_target(playback_summary, selected_group)
+    rows: list[ObserverCommandPaletteCommand] = []
+    if npc_target:
+        rows.append(
+            _command(
+                "search-npc-claim",
+                "search",
+                "Search NPC Claims / 搜索 NPC 证词",
+                npc_target,
+            )
+        )
+    if clue_target:
+        rows.append(
+            _command(
+                "search-clue",
+                "search",
+                "Search Clues / 搜索线索",
+                clue_target,
+            )
+        )
+    jump_target = (
+        selected_group.selected_timeline_index
+        if selected_group and selected_group.selected_timeline_index is not None
+        else playback_summary.selected_timeline_index
+    )
+    rows.append(
+        _command(
+            "jump-selected-timeline-beat",
+            "navigation",
+            "Jump to selected timeline beat / 跳转到当前时间线节拍",
+            str(jump_target),
+        )
+    )
+    if selected_group is not None:
+        rows.append(
+            _command(
+                "open-outline-group",
+                "navigation",
+                "Open selected outline group / 打开当前目录分组",
+                selected_group.group_id,
+            )
+        )
+    for artifact_id, command_id, label in (
+        (
+            "replay_viewer_html",
+            "open-related-replay-viewer",
+            "Open related replay viewer / 打开相关回放页面",
+        ),
+        (
+            "html_report",
+            "open-related-html-report",
+            "Open related HTML report / 打开相关 HTML 报告",
+        ),
+        (
+            "preview_md",
+            "open-preview-markdown",
+            "Open preview markdown / 打开预览 Markdown",
+        ),
+    ):
+        link = _artifact_link_by_id(related_artifacts.artifact_links, artifact_id)
+        if link is not None:
+            rows.append(_command(command_id, "artifact", label, link.path))
+    rows.extend(
+        (
+            _command(
+                "filter-npc-claims",
+                "filter",
+                "Show NPC Claims / 显示 NPC 证词",
+                "npc_claim",
+            ),
+            _command("filter-clues", "filter", "Show Clues / 显示线索", "clue"),
+            _command("reset-filters", "filter", "Reset filters / 重置筛选", "all"),
+            _command(
+                "show-all-artifacts",
+                "filter",
+                "Show all artifacts / 显示全部产物",
+                "all",
+            ),
+        )
+    )
+    return tuple(rows)
+
+
+def _command(
+    command_id: str,
+    command_kind: str,
+    label: str,
+    target: str,
+) -> ObserverCommandPaletteCommand:
+    return ObserverCommandPaletteCommand(
+        command_id=_safe_text(command_id),
+        command_kind=_safe_text(command_kind),
+        label=_safe_text(label),
+        target=_safe_text(target),
+    )
+
+
+def _artifact_link_by_id(
+    links: Sequence[ObserverSafeArtifactLink],
+    artifact_id: str,
+) -> ObserverSafeArtifactLink | None:
+    for link in links:
+        if link.artifact_id == artifact_id:
+            return link
+    return None
+
+
+def _preferred_npc_command_target(
+    playback_summary: ObserverPlaybackSummary,
+    selected_group: ObserverSessionOutlineGroup | None,
+) -> str:
+    return _preferred_public_label(
+        _command_text_sources(playback_summary, selected_group),
+        ("夜班柜员", "夜班保安", "图书管理员", "librarian", "night guard"),
+        fallback="NPC Claims / NPC 证词",
+    )
+
+
+def _preferred_clue_command_target(
+    playback_summary: ObserverPlaybackSummary,
+    selected_group: ObserverSessionOutlineGroup | None,
+) -> str:
+    return _preferred_public_label(
+        _command_text_sources(playback_summary, selected_group),
+        ("潮湿脚印", "失踪借书卡", "撕裂索引条", "wet-footprint"),
+        fallback="Clues / 线索",
+    )
+
+
+def _command_text_sources(
+    playback_summary: ObserverPlaybackSummary,
+    selected_group: ObserverSessionOutlineGroup | None,
+) -> tuple[str, ...]:
+    selected_items = (
+        selected_group.representative_excerpt,
+        *selected_group.member_excerpts,
+    ) if selected_group else ()
+    return (
+        *selected_items,
+        *playback_summary.npc_claim_highlights,
+        *playback_summary.clue_graph_highlights,
+        playback_summary.selected_timeline_detail,
+        playback_summary.observer_prose_summary_zh,
+        playback_summary.observer_narration_summary_zh,
+    )
+
+
+def _preferred_public_label(
+    values: Sequence[str],
+    candidates: Sequence[str],
+    *,
+    fallback: str,
+) -> str:
+    joined = "\n".join(_safe_text(value) for value in values if _safe_text(value))
+    for candidate in candidates:
+        if candidate and candidate in joined:
+            return candidate
+    for value in values:
+        text = _safe_text(value)
+        if text:
+            return _search_context_query(text, fallback=fallback)
+    return fallback
 
 
 def _safe_artifact_path_text(value: Any) -> str:
