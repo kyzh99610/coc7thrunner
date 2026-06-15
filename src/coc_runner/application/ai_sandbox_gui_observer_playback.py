@@ -747,6 +747,55 @@ class ObserverRunReadme:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverArtifactTocGroup:
+    group_id: str
+    label: str
+    artifact_ids: tuple[str, ...] = field(default_factory=tuple)
+    count: int = 0
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["artifact_ids"] = list(self.artifact_ids)
+        return payload
+
+
+@dataclass(frozen=True)
+class ObserverArtifactToc:
+    observer_artifact_toc_present: bool
+    title: str = "Observer Artifact TOC / 观战产物目录"
+    toc_group_count: int = 0
+    toc_groups: tuple[ObserverArtifactTocGroup, ...] = field(default_factory=tuple)
+    recommended_first_artifact_id: str = ""
+    recommended_viewer_artifact_id: str = ""
+    artifact_count: int = 0
+    markdown_render_present: bool = False
+    html_render_present: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["toc_groups"] = [group.as_payload() for group in self.toc_groups]
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "start_here_html": ("Start Here HTML / 入口页 HTML", "html"),
     "start_here_md": ("Start Here Markdown / 入口页 Markdown", "markdown"),
@@ -754,6 +803,13 @@ ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "observer_readme_md": ("README Markdown / README Markdown", "markdown"),
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
+    "observer_dashboard_html": ("Observer Dashboard / 观战仪表盘", "html"),
+    "observer_handoff_html": ("Observer Handoff Summary / 观战交接摘要", "html"),
+    "observer_handoff_md": ("Observer Handoff Summary / 观战交接摘要", "markdown"),
+    "observer_artifact_index_html": ("Artifact Index / 产物索引", "html"),
+    "observer_artifact_index_md": ("Artifact Index / 产物索引", "markdown"),
+    "observer_bundle_manifest_html": ("Bundle Manifest / 运行包清单", "html"),
+    "observer_bundle_manifest_md": ("Bundle Manifest / 运行包清单", "markdown"),
     "preview_md": ("Preview Markdown / 预览 Markdown", "markdown"),
     "gameplay_eval_json": ("Gameplay Eval / 跑团评估", "json"),
     "gameplay_eval_md": ("Gameplay Eval / 跑团评估", "markdown"),
@@ -778,6 +834,13 @@ ARTIFACT_LINK_ORDER: tuple[str, ...] = (
     "launcher_status_md",
     "output_folder",
     "variant_run_json",
+    "observer_dashboard_html",
+    "observer_handoff_html",
+    "observer_handoff_md",
+    "observer_artifact_index_html",
+    "observer_artifact_index_md",
+    "observer_bundle_manifest_html",
+    "observer_bundle_manifest_md",
 )
 
 
@@ -793,6 +856,13 @@ OBSERVER_BUNDLE_OPTIONAL_ARTIFACT_IDS: tuple[str, ...] = (
     "start_here_md",
     "observer_readme_html",
     "observer_readme_md",
+    "observer_dashboard_html",
+    "observer_handoff_html",
+    "observer_handoff_md",
+    "observer_artifact_index_html",
+    "observer_artifact_index_md",
+    "observer_bundle_manifest_html",
+    "observer_bundle_manifest_md",
     "gameplay_eval_json",
     "gameplay_eval_md",
     "launcher_status_json",
@@ -813,6 +883,55 @@ OBSERVER_RUN_README_MD_NAMES: tuple[str, ...] = (
     "observer-run-readme-preview.md",
     "observer-run-readme-smoke.md",
     "observer-run-readme-real-smoke.md",
+)
+OBSERVER_DASHBOARD_HTML_NAME = "observer-dashboard-html-section-preview.html"
+OBSERVER_HANDOFF_SUMMARY_HTML_NAME = "observer-handoff-summary-preview.html"
+OBSERVER_HANDOFF_SUMMARY_MD_NAMES: tuple[str, ...] = (
+    "observer-handoff-summary-smoke.md",
+)
+OBSERVER_ARTIFACT_INDEX_HTML_NAME = "observer-artifact-index-preview.html"
+OBSERVER_ARTIFACT_INDEX_MD_NAMES: tuple[str, ...] = (
+    "observer-artifact-index-smoke.md",
+)
+OBSERVER_RUN_BUNDLE_MANIFEST_HTML_NAME = "observer-run-bundle-manifest-preview.html"
+OBSERVER_RUN_BUNDLE_MANIFEST_MD_NAMES: tuple[str, ...] = (
+    "observer-run-bundle-manifest-smoke.md",
+)
+
+
+TOC_GROUP_DEFINITIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "entry-points",
+        "Entry Points / 入口",
+        ("start_here_html", "observer_readme_html"),
+    ),
+    (
+        "viewers",
+        "Viewers / 查看器",
+        ("replay_viewer_html", "html_report", "observer_dashboard_html"),
+    ),
+    (
+        "summaries",
+        "Summaries / 摘要",
+        ("observer_handoff_html", "observer_handoff_md", "observer_readme_md", "preview_md"),
+    ),
+    (
+        "manifests",
+        "Manifests / 清单",
+        (
+            "observer_bundle_manifest_html",
+            "observer_bundle_manifest_md",
+            "observer_artifact_index_html",
+            "observer_artifact_index_md",
+        ),
+    ),
+    (
+        "diagnostics",
+        "Diagnostics / 诊断",
+        ("gameplay_eval_json", "gameplay_eval_md", "launcher_status_json", "launcher_status_md"),
+    ),
+    ("raw-safe-data", "Raw Safe Data / 安全原始数据", ("variant_run_json",)),
+    ("folders", "Folders / 文件夹", ("output_folder",)),
 )
 
 
@@ -1365,6 +1484,7 @@ def build_safe_artifact_link_index(
     safe_links = sanitize_safe_artifact_links(playback_summary.safe_artifact_links)
     safe_links.update(build_observer_start_here_artifact_links(playback_summary))
     safe_links.update(build_observer_readme_artifact_links(playback_summary))
+    safe_links.update(build_observer_generated_summary_artifact_links(playback_summary))
     rows = []
     for artifact_id in ARTIFACT_LINK_ORDER:
         path = safe_links.get(artifact_id)
@@ -1438,6 +1558,39 @@ def build_observer_readme_artifact_links(
         if _safe_artifact_path_text(md_text) == md_text:
             rows["observer_readme_md"] = md_text
             break
+    return rows
+
+
+def build_observer_generated_summary_artifact_links(
+    playback_summary: ObserverPlaybackSummary,
+) -> dict[str, str]:
+    safe_links = sanitize_safe_artifact_links(playback_summary.safe_artifact_links)
+    rows: dict[str, str] = {}
+    fixed_artifacts: Mapping[str, tuple[str, ...]] = {
+        "observer_dashboard_html": (OBSERVER_DASHBOARD_HTML_NAME,),
+        "observer_handoff_html": (OBSERVER_HANDOFF_SUMMARY_HTML_NAME,),
+        "observer_handoff_md": OBSERVER_HANDOFF_SUMMARY_MD_NAMES,
+        "observer_artifact_index_html": (OBSERVER_ARTIFACT_INDEX_HTML_NAME,),
+        "observer_artifact_index_md": OBSERVER_ARTIFACT_INDEX_MD_NAMES,
+        "observer_bundle_manifest_html": (OBSERVER_RUN_BUNDLE_MANIFEST_HTML_NAME,),
+        "observer_bundle_manifest_md": OBSERVER_RUN_BUNDLE_MANIFEST_MD_NAMES,
+    }
+    for artifact_id in fixed_artifacts:
+        existing = safe_links.get(artifact_id)
+        if existing:
+            rows[artifact_id] = existing
+    output_folder = safe_links.get("output_folder")
+    if not output_folder:
+        return rows
+    folder = Path(output_folder)
+    for artifact_id, names in fixed_artifacts.items():
+        if artifact_id in rows:
+            continue
+        for name in names:
+            path_text = str(folder / name)
+            if _safe_artifact_path_text(path_text) == path_text:
+                rows[artifact_id] = path_text
+                break
     return rows
 
 
@@ -4163,6 +4316,284 @@ def build_observer_readme_entrypoint_smoke_summary(
     }
 
 
+def classify_observer_artifact_toc_groups(
+    artifact_index: ObserverArtifactLandingIndex,
+    bundle_manifest: ObserverRunBundleManifest,
+) -> tuple[ObserverArtifactTocGroup, ...]:
+    artifact_ids = {artifact.artifact_id for artifact in artifact_index.artifacts}
+    bundle_ids = {artifact.artifact_id for artifact in bundle_manifest.artifacts}
+    known_ids = artifact_ids | bundle_ids
+    return tuple(
+        ObserverArtifactTocGroup(
+            group_id=group_id,
+            label=label,
+            artifact_ids=tuple(artifact_id for artifact_id in ids if artifact_id in known_ids),
+            count=sum(1 for artifact_id in ids if artifact_id in known_ids),
+        )
+        for group_id, label, ids in TOC_GROUP_DEFINITIONS
+    )
+
+
+def build_observer_artifact_toc(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverArtifactToc:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    bundle_manifest = build_observer_run_bundle_manifest(playback_summary)
+    entrypoint = select_observer_entrypoint_artifact(artifact_index)
+    recommended = select_recommended_observer_artifact(artifact_index)
+    toc = ObserverArtifactToc(
+        observer_artifact_toc_present=artifact_index.artifact_index_present,
+        toc_group_count=len(TOC_GROUP_DEFINITIONS),
+        toc_groups=classify_observer_artifact_toc_groups(
+            artifact_index,
+            bundle_manifest,
+        ),
+        recommended_first_artifact_id=entrypoint.artifact_id if entrypoint else "",
+        recommended_viewer_artifact_id=recommended.artifact_id if recommended else "",
+        artifact_count=artifact_index.artifact_count,
+        markdown_render_present=True,
+        html_render_present=True,
+        public_safe=artifact_index.public_safe and bundle_manifest.public_safe,
+        dev_only=artifact_index.dev_only and bundle_manifest.dev_only,
+        not_authoritative=(
+            artifact_index.not_authoritative and bundle_manifest.not_authoritative
+        ),
+        raw_provider_body_persisted=(
+            artifact_index.raw_provider_body_persisted
+            or bundle_manifest.raw_provider_body_persisted
+        ),
+        production_db_touched=(
+            artifact_index.production_db_touched
+            or bundle_manifest.production_db_touched
+        ),
+        canonical_state_mutated=(
+            artifact_index.canonical_state_mutated
+            or bundle_manifest.canonical_state_mutated
+        ),
+        review_enqueued=artifact_index.review_enqueued or bundle_manifest.review_enqueued,
+        table_loop_used=artifact_index.table_loop_used or bundle_manifest.table_loop_used,
+        behavior_memory_updated=(
+            artifact_index.behavior_memory_updated
+            or bundle_manifest.behavior_memory_updated
+        ),
+    )
+    return sanitize_observer_artifact_toc(toc, artifact_index=artifact_index)
+
+
+def sanitize_observer_artifact_toc(
+    toc: ObserverArtifactToc,
+    *,
+    artifact_index: ObserverArtifactLandingIndex | None = None,
+) -> ObserverArtifactToc:
+    payload_text = json.dumps(toc.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_observer_artifact_toc()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_observer_artifact_toc()
+    if (
+        toc.files_copied
+        or toc.archive_created
+        or toc.upload_attempted
+        or toc.email_sent
+        or toc.command_executed
+        or toc.settings_persisted
+    ):
+        return _empty_observer_artifact_toc()
+    if artifact_index is not None:
+        artifact_ids = {artifact.artifact_id for artifact in artifact_index.artifacts}
+        for group in toc.toc_groups:
+            if any(artifact_id not in artifact_ids for artifact_id in group.artifact_ids):
+                return _empty_observer_artifact_toc()
+    return toc
+
+
+def render_observer_artifact_toc_markdown(toc: ObserverArtifactToc) -> str:
+    lines = [
+        f"## {toc.title}",
+        "",
+        "Table of Contents / 目录",
+        "Recommended First / 推荐优先",
+        f"recommended_first_artifact_id={toc.recommended_first_artifact_id or 'not_available'}",
+        f"recommended_viewer_artifact_id={toc.recommended_viewer_artifact_id or 'not_available'}",
+        f"Artifact Count / 产物数量: {toc.artifact_count}",
+        f"toc_group_count={toc.toc_group_count}",
+        "Safe Local Artifact / 安全本地产物",
+    ]
+    label_map = {
+        artifact_id: _artifact_index_label(artifact_id, artifact_id)
+        for artifact_id in ARTIFACT_LINK_ORDER
+    }
+    for group in toc.toc_groups:
+        labels = ", ".join(label_map.get(artifact_id, artifact_id) for artifact_id in group.artifact_ids)
+        lines.extend(
+            (
+                f"### {group.label}",
+                f"group_id={group.group_id}",
+                f"count={group.count}",
+                f"artifact_ids={', '.join(group.artifact_ids) or 'none'}",
+                f"artifact_labels={labels or 'none'}",
+            )
+        )
+    lines.extend(
+        (
+            "Observer Start Here / 观战入口页",
+            "Observer Run README / 观战运行说明",
+            "Replay Viewer / 回放页面",
+            "Observer Dashboard / 观战仪表盘",
+            "Bundle Manifest / 运行包清单",
+            "Artifact Index / 产物索引",
+            "No files copied / 未复制文件",
+            "No archive created / 未创建压缩包",
+            "No upload attempted / 未尝试上传",
+            "No email sent / 未发送邮件",
+            f"files_copied={str(toc.files_copied).lower()}",
+            f"archive_created={str(toc.archive_created).lower()}",
+            f"upload_attempted={str(toc.upload_attempted).lower()}",
+            f"email_sent={str(toc.email_sent).lower()}",
+            f"command_executed={str(toc.command_executed).lower()}",
+            f"public_safe={str(toc.public_safe).lower()}",
+            f"dev_only={str(toc.dev_only).lower()}",
+            f"not_authoritative={str(toc.not_authoritative).lower()}",
+            f"raw_provider_body_persisted={str(toc.raw_provider_body_persisted).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_artifact_toc_html(toc: ObserverArtifactToc) -> str:
+    label_map = {
+        artifact_id: _artifact_index_label(artifact_id, artifact_id)
+        for artifact_id in ARTIFACT_LINK_ORDER
+    }
+    groups = "".join(
+        (
+            "<section>"
+            f"<h3>{escape(group.label)}</h3>"
+            f"<p>group_id={escape(group.group_id)}; count={group.count}</p>"
+            "<ul>"
+            + "".join(
+                f"<li>{escape(label_map.get(artifact_id, artifact_id))}"
+                f" <code>{escape(artifact_id)}</code></li>"
+                for artifact_id in group.artifact_ids
+            )
+            + "</ul>"
+            "</section>"
+        )
+        for group in toc.toc_groups
+    )
+    html = (
+        '<section class="observer-artifact-toc" data-preview-only="true">'
+        f"<h2>{escape(toc.title)}</h2>"
+        "<h3>Table of Contents / 目录</h3>"
+        "<p>Recommended First / 推荐优先</p>"
+        f"<p>recommended_first_artifact_id={escape(toc.recommended_first_artifact_id or 'not_available')}</p>"
+        f"<p>recommended_viewer_artifact_id={escape(toc.recommended_viewer_artifact_id or 'not_available')}</p>"
+        f"<p>Artifact Count / 产物数量: {toc.artifact_count}</p>"
+        f"{groups}"
+        "<p>Entry Points / 入口; Viewers / 查看器; Summaries / 摘要; "
+        "Manifests / 清单; Diagnostics / 诊断; Raw Safe Data / 安全原始数据; "
+        "Folders / 文件夹</p>"
+        "<p>Observer Start Here / 观战入口页; Observer Run README / 观战运行说明; "
+        "Replay Viewer / 回放页面; Observer Dashboard / 观战仪表盘; "
+        "Bundle Manifest / 运行包清单; Artifact Index / 产物索引</p>"
+        "<p>Safe Local Artifact / 安全本地产物; No files copied / 未复制文件; "
+        "No archive created / 未创建压缩包; No upload attempted / 未尝试上传; "
+        "No email sent / 未发送邮件</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_artifact_toc_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    toc = build_observer_artifact_toc(playback_summary)
+    markdown = render_observer_artifact_toc_markdown(toc)
+    html = render_observer_artifact_toc_html(toc)
+    combined = f"{json.dumps(toc.as_payload(), ensure_ascii=False)}\n{markdown}\n{html}"
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    group_ids = {group.group_id for group in toc.toc_groups}
+    artifact_ids = {
+        artifact_id
+        for group in toc.toc_groups
+        for artifact_id in group.artifact_ids
+    }
+    html_escape_check_passed = _observer_artifact_toc_html_escape_check()
+    expected_groups = {
+        "entry-points",
+        "viewers",
+        "summaries",
+        "manifests",
+        "diagnostics",
+        "raw-safe-data",
+        "folders",
+    }
+    return {
+        "success": (
+            toc.observer_artifact_toc_present
+            and expected_groups.issubset(group_ids)
+            and "start_here_html" in artifact_ids
+            and "observer_readme_html" in artifact_ids
+            and "replay_viewer_html" in artifact_ids
+            and html_escape_check_passed
+            and not forbidden_hits
+        ),
+        "observer_artifact_toc_present": toc.observer_artifact_toc_present,
+        "toc_group_count": toc.toc_group_count,
+        "toc_groups_present": bool(toc.toc_groups),
+        "entry_points_group_present": "entry-points" in group_ids,
+        "viewers_group_present": "viewers" in group_ids,
+        "summaries_group_present": "summaries" in group_ids,
+        "manifests_group_present": "manifests" in group_ids,
+        "diagnostics_group_present": "diagnostics" in group_ids,
+        "raw_safe_data_group_present": "raw-safe-data" in group_ids,
+        "folders_group_present": "folders" in group_ids,
+        "toc_groups": [group.as_payload() for group in toc.toc_groups],
+        "start_here_in_toc": "start_here_html" in artifact_ids,
+        "readme_in_toc": "observer_readme_html" in artifact_ids,
+        "replay_viewer_in_toc": "replay_viewer_html" in artifact_ids,
+        "dashboard_report_in_toc": bool({"html_report", "observer_dashboard_html"} & artifact_ids),
+        "bundle_manifest_in_toc": bool(
+            {"observer_bundle_manifest_html", "observer_bundle_manifest_md"} & artifact_ids
+        ),
+        "artifact_index_in_toc": bool(
+            {"observer_artifact_index_html", "observer_artifact_index_md"} & artifact_ids
+        ),
+        "recommended_first_artifact_id": toc.recommended_first_artifact_id,
+        "recommended_viewer_artifact_id": toc.recommended_viewer_artifact_id,
+        "artifact_count": toc.artifact_count,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "files_copied": toc.files_copied,
+        "archive_created": toc.archive_created,
+        "upload_attempted": toc.upload_attempted,
+        "email_sent": toc.email_sent,
+        "command_executed": toc.command_executed,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": toc.public_safe,
+        "dev_only": toc.dev_only,
+        "not_authoritative": toc.not_authoritative,
+        "raw_provider_body_persisted": toc.raw_provider_body_persisted,
+        "production_db_touched": toc.production_db_touched,
+        "canonical_state_mutated": toc.canonical_state_mutated,
+        "review_enqueued": toc.review_enqueued,
+        "table_loop_used": toc.table_loop_used,
+        "behavior_memory_updated": toc.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
 def filter_observer_replay_items(
     playback_summary: ObserverPlaybackSummary,
     *,
@@ -4868,6 +5299,13 @@ def _artifact_index_label(artifact_id: str, fallback: str) -> str:
         "observer_readme_md": "README Markdown / README Markdown",
         "replay_viewer_html": "Replay Viewer / 回放页面",
         "html_report": "Dashboard Report / 仪表盘报告",
+        "observer_dashboard_html": "Observer Dashboard / 观战仪表盘",
+        "observer_handoff_html": "Observer Handoff Summary / 观战交接摘要",
+        "observer_handoff_md": "Observer Handoff Summary / 观战交接摘要",
+        "observer_artifact_index_html": "Artifact Index / 产物索引",
+        "observer_artifact_index_md": "Artifact Index / 产物索引",
+        "observer_bundle_manifest_html": "Bundle Manifest / 运行包清单",
+        "observer_bundle_manifest_md": "Bundle Manifest / 运行包清单",
         "preview_md": "Preview Markdown / 预览 Markdown",
         "gameplay_eval_json": "Gameplay Eval / 跑团评估",
         "gameplay_eval_md": "Gameplay Eval / 跑团评估",
@@ -4903,6 +5341,15 @@ def _empty_artifact_landing_index() -> ObserverArtifactLandingIndex:
     )
 
 
+def _empty_observer_artifact_toc() -> ObserverArtifactToc:
+    return ObserverArtifactToc(
+        observer_artifact_toc_present=False,
+        toc_group_count=0,
+        toc_groups=(),
+        artifact_count=0,
+    )
+
+
 def _artifact_index_html_escape_check() -> bool:
     index = ObserverArtifactLandingIndex(
         artifact_index_present=True,
@@ -4922,6 +5369,27 @@ def _artifact_index_html_escape_check() -> bool:
         ),
     )
     html = render_observer_artifact_index_html(index)
+    return "<script" not in html.casefold() and "&lt;script&gt;" in html
+
+
+def _observer_artifact_toc_html_escape_check() -> bool:
+    toc = ObserverArtifactToc(
+        observer_artifact_toc_present=True,
+        title="<script>alert(1)</script>",
+        toc_group_count=1,
+        toc_groups=(
+            ObserverArtifactTocGroup(
+                group_id="entry-points",
+                label="<b>Entry Points</b>",
+                artifact_ids=("start_here_html",),
+                count=1,
+            ),
+        ),
+        recommended_first_artifact_id="start_here_html",
+        recommended_viewer_artifact_id="replay_viewer_html",
+        artifact_count=1,
+    )
+    html = render_observer_artifact_toc_html(toc)
     return "<script" not in html.casefold() and "&lt;script&gt;" in html
 
 

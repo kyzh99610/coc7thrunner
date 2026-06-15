@@ -28,6 +28,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_INDEX_SMOKE_JSON_NAME,
     OBSERVER_ARTIFACT_INDEX_SMOKE_MD_NAME,
     OBSERVER_ARTIFACT_INDEX_PREVIEW_NAME,
+    OBSERVER_ARTIFACT_TOC_SMOKE_JSON_NAME,
+    OBSERVER_ARTIFACT_TOC_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_TOC_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1002,6 +1005,42 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / OBSERVER_ARTIFACT_INDEX_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_INDEX_SMOKE_MD_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_INDEX_PREVIEW_NAME).exists()
+    artifact_toc = payload["observer_artifact_toc_summary"]
+    assert artifact_toc["observer_artifact_toc_present"] is True
+    assert artifact_toc["toc_group_count"] == 7
+    assert artifact_toc["recommended_first_artifact_id"] == "start_here_html"
+    assert artifact_toc["recommended_viewer_artifact_id"]
+    assert artifact_toc["files_copied"] is False
+    assert artifact_toc["archive_created"] is False
+    assert artifact_toc["upload_attempted"] is False
+    artifact_toc_smoke = payload["observer_artifact_toc_smoke_summary"]
+    assert artifact_toc_smoke["success"] is True
+    assert artifact_toc_smoke["observer_artifact_toc_present"] is True
+    assert artifact_toc_smoke["entry_points_group_present"] is True
+    assert artifact_toc_smoke["viewers_group_present"] is True
+    assert artifact_toc_smoke["summaries_group_present"] is True
+    assert artifact_toc_smoke["manifests_group_present"] is True
+    assert artifact_toc_smoke["diagnostics_group_present"] is True
+    assert artifact_toc_smoke["raw_safe_data_group_present"] is True
+    assert artifact_toc_smoke["folders_group_present"] is True
+    assert artifact_toc_smoke["start_here_in_toc"] is True
+    assert artifact_toc_smoke["readme_in_toc"] is True
+    assert artifact_toc_smoke["replay_viewer_in_toc"] is True
+    assert artifact_toc_smoke["dashboard_report_in_toc"] is True
+    assert artifact_toc_smoke["bundle_manifest_in_toc"] is True
+    assert artifact_toc_smoke["artifact_index_in_toc"] is True
+    assert artifact_toc_smoke["html_escape_check_passed"] is True
+    assert artifact_toc_smoke["files_copied"] is False
+    assert artifact_toc_smoke["archive_created"] is False
+    assert artifact_toc_smoke["upload_attempted"] is False
+    assert artifact_toc_smoke["email_sent"] is False
+    assert artifact_toc_smoke["command_executed"] is False
+    assert artifact_toc_smoke["unsafe_path_hits"] == []
+    assert artifact_toc_smoke["production_db_path_included"] is False
+    assert artifact_toc_smoke["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_ARTIFACT_TOC_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_TOC_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_TOC_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -1445,6 +1484,39 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "<section" in artifact_index_html
     assert "Observer Artifact Index / 观战产物索引" in artifact_index_html
     assert "<script" not in artifact_index_html.casefold()
+    artifact_toc_md = (tmp_path / OBSERVER_ARTIFACT_TOC_SMOKE_MD_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "Observer artifact TOC smoke" in artifact_toc_md
+    assert "观战产物目录 smoke" in artifact_toc_md
+    assert "Observer Artifact TOC / 观战产物目录" in artifact_toc_md
+    assert "Table of Contents / 目录" in artifact_toc_md
+    assert "Entry Points / 入口" in artifact_toc_md
+    assert "Viewers / 查看器" in artifact_toc_md
+    assert "Summaries / 摘要" in artifact_toc_md
+    assert "Manifests / 清单" in artifact_toc_md
+    assert "Diagnostics / 诊断" in artifact_toc_md
+    assert "Raw Safe Data / 安全原始数据" in artifact_toc_md
+    assert "Folders / 文件夹" in artifact_toc_md
+    assert "Observer Start Here / 观战入口页" in artifact_toc_md
+    assert "Observer Run README / 观战运行说明" in artifact_toc_md
+    assert "Replay Viewer / 回放页面" in artifact_toc_md
+    assert "Observer Dashboard / 观战仪表盘" in artifact_toc_md
+    assert "Bundle Manifest / 运行包清单" in artifact_toc_md
+    assert "Artifact Index / 产物索引" in artifact_toc_md
+    assert "Safe Local Artifact / 安全本地产物" in artifact_toc_md
+    assert "Recommended First / 推荐优先" in artifact_toc_md
+    assert "html_escape_check_passed=true" in artifact_toc_md
+    assert "public_safe=true" in artifact_toc_md
+    assert "dev_only=true" in artifact_toc_md
+    assert "not_authoritative=true" in artifact_toc_md
+    assert "raw_provider_body_persisted=false" in artifact_toc_md
+    artifact_toc_html = (tmp_path / OBSERVER_ARTIFACT_TOC_PREVIEW_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "<section" in artifact_toc_html
+    assert "Observer Artifact TOC / 观战产物目录" in artifact_toc_html
+    assert "<script" not in artifact_toc_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

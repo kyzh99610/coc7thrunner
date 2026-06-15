@@ -23,6 +23,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_dashboard_markdown_section,
     build_observer_artifact_index_smoke_summary,
     build_observer_artifact_landing_index,
+    build_observer_artifact_toc,
+    build_observer_artifact_toc_smoke_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
     build_observer_start_here_page,
@@ -44,6 +46,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_related_artifacts_for_search_result,
     build_related_artifacts_for_timeline_selection,
     build_safe_artifact_link_index,
+    classify_observer_artifact_toc_groups,
     filter_observer_replay_items,
     move_observer_outline_selection,
     render_observer_outline_navigation_text,
@@ -54,6 +57,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_dashboard_compact_markdown,
     render_observer_artifact_index_html,
     render_observer_artifact_index_markdown,
+    render_observer_artifact_toc_html,
+    render_observer_artifact_toc_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
     render_observer_start_here_html,
@@ -1040,6 +1045,13 @@ def test_artifact_links_have_stable_ids_and_safe_labels(tmp_path: Path) -> None:
             "launcher_status_md",
             "output_folder",
             "variant_run_json",
+            "observer_dashboard_html",
+            "observer_handoff_html",
+            "observer_handoff_md",
+            "observer_artifact_index_html",
+            "observer_artifact_index_md",
+            "observer_bundle_manifest_html",
+            "observer_bundle_manifest_md",
         ).index,
     )
     assert all(" / " in link.label for link in links)
@@ -2134,6 +2146,10 @@ def test_observer_artifact_landing_index_entries_are_deterministic(
     assert "launcher_status_md" in ids
     assert "variant_run_json" in ids
     assert "output_folder" in ids
+    assert "observer_dashboard_html" in ids
+    assert "observer_handoff_html" in ids
+    assert "observer_artifact_index_html" in ids
+    assert "observer_bundle_manifest_html" in ids
     assert [artifact.open_priority for artifact in index.artifacts] == list(
         range(1, len(index.artifacts) + 1)
     )
@@ -2907,7 +2923,151 @@ def test_readme_entrypoint_smoke_summary_contains_status_fields(
     assert smoke["review_enqueued"] is False
     assert smoke["table_loop_used"] is False
     assert smoke["behavior_memory_updated"] is False
+
+
+def test_observer_artifact_toc_groups_safe_artifacts(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    artifact_index = build_observer_artifact_landing_index(playback)
+    bundle_manifest = build_observer_run_bundle_manifest(playback)
+    toc = build_observer_artifact_toc(playback)
+    groups = {group.group_id: group for group in toc.toc_groups}
+    classified = classify_observer_artifact_toc_groups(
+        artifact_index,
+        bundle_manifest,
+    )
+
+    assert toc.observer_artifact_toc_present is True
+    assert toc.toc_group_count == 7
+    assert tuple(group.group_id for group in classified) == tuple(groups)
+    assert groups["entry-points"].artifact_ids == (
+        "start_here_html",
+        "observer_readme_html",
+    )
+    assert "replay_viewer_html" in groups["viewers"].artifact_ids
+    assert "html_report" in groups["viewers"].artifact_ids
+    assert "observer_dashboard_html" in groups["viewers"].artifact_ids
+    assert "observer_handoff_html" in groups["summaries"].artifact_ids
+    assert "observer_readme_md" in groups["summaries"].artifact_ids
+    assert "preview_md" in groups["summaries"].artifact_ids
+    assert "observer_bundle_manifest_html" in groups["manifests"].artifact_ids
+    assert "observer_artifact_index_html" in groups["manifests"].artifact_ids
+    assert "gameplay_eval_md" in groups["diagnostics"].artifact_ids
+    assert "launcher_status_md" in groups["diagnostics"].artifact_ids
+    assert groups["raw-safe-data"].artifact_ids == ("variant_run_json",)
+    assert groups["folders"].artifact_ids == ("output_folder",)
+    assert toc.recommended_first_artifact_id == "start_here_html"
+    assert toc.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert toc.artifact_count == len(artifact_index.artifacts)
+    assert toc.public_safe is True
+    assert toc.dev_only is True
+    assert toc.not_authoritative is True
+
+
+def test_observer_artifact_toc_renders_markdown_and_html(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    toc = build_observer_artifact_toc(playback)
+    markdown = render_observer_artifact_toc_markdown(toc)
+    html = render_observer_artifact_toc_html(toc)
+
+    for text in (markdown, html):
+        assert "Observer Artifact TOC / 观战产物目录" in text
+        assert "Table of Contents / 目录" in text
+        assert "Entry Points / 入口" in text
+        assert "Viewers / 查看器" in text
+        assert "Summaries / 摘要" in text
+        assert "Manifests / 清单" in text
+        assert "Diagnostics / 诊断" in text
+        assert "Raw Safe Data / 安全原始数据" in text
+        assert "Folders / 文件夹" in text
+        assert "Observer Start Here / 观战入口页" in text
+        assert "Observer Run README / 观战运行说明" in text
+        assert "Replay Viewer / 回放页面" in text
+        assert "Observer Dashboard / 观战仪表盘" in text
+        assert "Bundle Manifest / 运行包清单" in text
+        assert "Artifact Index / 产物索引" in text
+        assert "Safe Local Artifact / 安全本地产物" in text
+        assert "Recommended First / 推荐优先" in text
+        assert "data/coc_runner.db" not in text
+    assert "<script" not in html.casefold()
+
+
+def test_observer_artifact_toc_smoke_summary_is_public_safe(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    smoke = build_observer_artifact_toc_smoke_summary(playback)
+
+    assert smoke["success"] is True
+    assert smoke["observer_artifact_toc_present"] is True
+    assert smoke["toc_group_count"] == 7
+    assert smoke["toc_groups_present"] is True
+    assert smoke["entry_points_group_present"] is True
+    assert smoke["viewers_group_present"] is True
+    assert smoke["summaries_group_present"] is True
+    assert smoke["manifests_group_present"] is True
+    assert smoke["diagnostics_group_present"] is True
+    assert smoke["raw_safe_data_group_present"] is True
+    assert smoke["folders_group_present"] is True
+    assert smoke["start_here_in_toc"] is True
+    assert smoke["readme_in_toc"] is True
+    assert smoke["replay_viewer_in_toc"] is True
+    assert smoke["dashboard_report_in_toc"] is True
+    assert smoke["bundle_manifest_in_toc"] is True
+    assert smoke["artifact_index_in_toc"] is True
+    assert smoke["recommended_first_artifact_id"] == "start_here_html"
+    assert smoke["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert smoke["artifact_count"] >= 18
+    assert smoke["markdown_render_present"] is True
+    assert smoke["html_render_present"] is True
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["public_safe"] is True
+    assert smoke["dev_only"] is True
+    assert smoke["not_authoritative"] is True
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["production_db_touched"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
     assert smoke["forbidden_hits"] == []
+
+
+def test_observer_artifact_toc_rejects_unsafe_extra_paths(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    unsafe_progress = GuiProgressSummary(
+        run_state=progress.run_state,
+        elapsed_seconds=progress.elapsed_seconds,
+        current_milestone=progress.current_milestone,
+        timeline_items=progress.timeline_items,
+        quality_summary=progress.quality_summary,
+        artifact_availability=progress.artifact_availability,
+        safe_to_open_paths={
+            **progress.safe_to_open_paths,
+            "unknown": str(tmp_path / "unknown.txt"),
+            "observer_dashboard_html": "https://example.com/dashboard.html",
+        },
+    )
+    playback = build_observer_playback_summary(unsafe_progress, project_root=tmp_path)
+    toc = build_observer_artifact_toc(playback)
+    markdown = render_observer_artifact_toc_markdown(toc)
+
+    assert "unknown" not in json.dumps(toc.as_payload(), sort_keys=True)
+    assert "https://example.com" not in markdown
+    assert "data/coc_runner.db" not in markdown
 
 
 def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:
