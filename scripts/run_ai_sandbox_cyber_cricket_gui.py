@@ -76,8 +76,10 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_playback_summary,
     build_observer_replay_filter_options,
     build_observer_replay_search_results,
+    build_observer_outline_navigation,
     build_observer_session_outline,
     filter_observer_replay_items,
+    render_observer_outline_navigation_text,
     render_observer_playback_text,
     render_observer_replay_filter_search_text,
     render_observer_replay_search_navigation_text,
@@ -227,6 +229,14 @@ PROGRESS_PANEL_LABELS: Mapping[str, str] = {
     "representative_excerpt": "Representative Excerpt / 代表摘录",
     "timeline_indices": "Timeline Indices / 时间线索引",
     "selected_group": "Selected Group / 当前分组",
+    "outline_navigation": "Outline Navigation / 目录导航",
+    "jump_to_group_beat": "Jump to Group Beat / 跳转到分组节拍",
+    "previous_group": "Previous Group / 上一分组",
+    "next_group": "Next Group / 下一分组",
+    "expanded_groups": "Expanded Groups / 展开分组",
+    "collapsed_groups": "Collapsed Groups / 折叠分组",
+    "member_preview": "Member Preview / 条目预览",
+    "group_search_context": "Group Search Context / 分组搜索上下文",
     "fallback": (
         "Run completed, but playback details are not available yet. / "
         "跑团已完成，但观战回放细节暂不可用。"
@@ -770,6 +780,11 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         replay_search.search_query,
     )
     session_outline = build_observer_session_outline(playback)
+    outline_navigation = build_observer_outline_navigation(
+        session_outline,
+        selected_group_id="npc-claim",
+        expanded_group_ids=("npc-claim", "clue"),
+    )
     payload = {
         "ok": invalid == "",
         "mode": "phase60a-cyber-cricket-gui-headless-smoke",
@@ -801,6 +816,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         ),
         "session_outline_summary": session_outline.as_payload(),
         "session_outline_text": render_observer_session_outline_text(session_outline),
+        "session_outline_navigation_summary": outline_navigation.as_payload(),
+        "session_outline_navigation_text": render_observer_outline_navigation_text(
+            outline_navigation
+        ),
         "command": command,
         "raw_provider_body_persisted": False,
         "db_written": False,
@@ -1620,6 +1639,7 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     replay_search_text = _text(payload.get("replay_filter_search_text"))
     replay_navigation_text = _text(payload.get("replay_search_navigation_text"))
     session_outline_text = _text(payload.get("session_outline_text"))
+    outline_navigation_text = _text(payload.get("session_outline_navigation_text"))
     return "\n".join(
         (
             "# AI Sandbox Cyber-cricket GUI Smoke",
@@ -1695,6 +1715,31 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- Timeline Indices / 时间线索引",
             "- Selected Group / 当前分组",
             session_outline_text,
+            "- public_safe=true",
+            "- dev_only=true",
+            "- not_authoritative=true",
+            "- raw_provider_body_persisted=false",
+            "- No production DB",
+            "- No canonical mutation",
+            "- No review enqueue",
+            "- No table-loop",
+            "- No behavior memory update",
+            "",
+            "## Session outline navigation smoke",
+            "",
+            "## 跑团章节目录导航 smoke",
+            "",
+            "- Session Outline / 跑团章节目录",
+            "- Outline Navigation / 目录导航",
+            "- Selected Group / 当前分组",
+            "- Jump to Group Beat / 跳转到分组节拍",
+            "- Previous Group / 上一分组",
+            "- Next Group / 下一分组",
+            "- Expanded Groups / 展开分组",
+            "- Collapsed Groups / 折叠分组",
+            "- Member Preview / 条目预览",
+            "- Group Search Context / 分组搜索上下文",
+            outline_navigation_text,
             "- public_safe=true",
             "- dev_only=true",
             "- not_authoritative=true",

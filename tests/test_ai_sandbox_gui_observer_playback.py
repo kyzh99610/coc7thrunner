@@ -4,21 +4,28 @@ import json
 from pathlib import Path
 
 from coc_runner.application.ai_sandbox_gui_observer_playback import (
+    build_observer_outline_navigation,
     build_observer_playback_summary,
     build_observer_replay_filter_options,
     build_observer_replay_category_counts,
     build_observer_replay_search_results,
+    build_outline_group_member_preview,
+    build_outline_search_context_for_group,
     build_observer_outline_group_counts,
     build_observer_outline_groups,
     build_observer_session_outline,
     filter_observer_replay_items,
+    move_observer_outline_selection,
+    render_observer_outline_navigation_text,
     render_observer_playback_text,
     render_observer_replay_filter_search_text,
     render_observer_replay_search_navigation_text,
     render_observer_session_outline_text,
+    resolve_outline_jump_target,
     resolve_outline_group_timeline_indices,
     resolve_search_result_timeline_index,
     select_observer_outline_group,
+    select_observer_outline_group_for_navigation,
     select_observer_replay_search_result,
     summarize_observer_replay_search,
 )
@@ -161,6 +168,8 @@ def test_playback_render_contains_required_gui_labels(tmp_path: Path) -> None:
     assert "Category Counts / 分类计数" in text
     assert "Session Outline / 跑团章节目录" in text
     assert "Outline Groups / 目录分组" in text
+    assert "Outline Navigation / 目录导航" in text
+    assert "Jump to Group Beat / 跳转到分组节拍" in text
     assert "Matches / 命中" in text
     assert "public_safe=true" in text
     assert "not_authoritative=true" in text
@@ -607,6 +616,261 @@ def test_session_outline_uses_only_safe_observer_text(tmp_path: Path) -> None:
     assert outline.review_enqueued is False
     assert outline.table_loop_used is False
     assert outline.behavior_memory_updated is False
+
+
+def test_outline_navigation_exists_for_safe_session_outline(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback(tmp_path))
+
+    navigation = build_observer_outline_navigation(outline)
+
+    assert navigation.outline_navigation_present is True
+    assert navigation.public_safe is True
+    assert navigation.dev_only is True
+    assert navigation.not_authoritative is True
+
+
+def test_outline_navigation_defaults_to_first_group(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback(tmp_path))
+
+    navigation = build_observer_outline_navigation(outline)
+
+    assert navigation.selected_group_id == outline.groups[0].group_id
+    assert select_observer_outline_group_for_navigation(outline, None) == outline.groups[0]
+
+
+def test_outline_navigation_selects_npc_claim_group(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+
+    navigation = build_observer_outline_navigation(
+        outline,
+        selected_group_id="npc-claim",
+    )
+
+    assert navigation.selected_group_id == "npc-claim"
+    assert navigation.selected_group_kind == "npc_claim"
+    assert navigation.selected_group_label == "NPC Claims / NPC 证词"
+
+
+def test_outline_navigation_selected_group_has_representative_excerpt(
+    tmp_path: Path,
+) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    navigation = build_observer_outline_navigation(outline, selected_group_id="npc-claim")
+
+    assert navigation.selected_group_representative_excerpt
+    assert "夜班柜员" in navigation.selected_group_representative_excerpt
+
+
+def test_outline_navigation_selected_group_has_member_preview(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    navigation = build_observer_outline_navigation(outline, selected_group_id="npc-claim")
+
+    assert navigation.member_preview
+    assert any("夜班柜员" in item for item in navigation.member_preview)
+
+
+def test_outline_navigation_selected_group_has_timeline_indices(
+    tmp_path: Path,
+) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    navigation = build_observer_outline_navigation(outline, selected_group_id="npc-claim")
+
+    assert navigation.selected_group_timeline_indices
+    assert navigation.selected_group_timeline_indices[0] == 0
+
+
+def test_outline_navigation_jump_target_resolves_for_selected_group(
+    tmp_path: Path,
+) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    selected = select_observer_outline_group(outline, "npc-claim")
+    navigation = build_observer_outline_navigation(outline, selected_group_id="npc-claim")
+
+    assert resolve_outline_jump_target(selected) == 0
+    assert navigation.jump_target_timeline_index == 0
+
+
+def test_outline_navigation_previous_group_is_deterministic(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    previous = move_observer_outline_selection(
+        outline,
+        "npc-claim",
+        direction="previous",
+    )
+    navigation = build_observer_outline_navigation(outline, selected_group_id="npc-claim")
+
+    assert previous is not None
+    assert previous.group_id == "investigator-action"
+    assert navigation.previous_group_id == "investigator-action"
+
+
+def test_outline_navigation_next_group_is_deterministic(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    next_group = move_observer_outline_selection(
+        outline,
+        "npc-claim",
+        direction="next",
+    )
+    navigation = build_observer_outline_navigation(outline, selected_group_id="npc-claim")
+
+    assert next_group is not None
+    assert next_group.group_id == "clue"
+    assert navigation.next_group_id == "clue"
+
+
+def test_outline_navigation_preserves_expanded_group_ids(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+
+    navigation = build_observer_outline_navigation(
+        outline,
+        selected_group_id="npc-claim",
+        expanded_group_ids=("npc-claim", "clue"),
+    )
+
+    assert navigation.expanded_group_ids == ("npc-claim", "clue")
+
+
+def test_outline_navigation_derives_collapsed_group_ids(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+
+    navigation = build_observer_outline_navigation(
+        outline,
+        selected_group_id="npc-claim",
+        expanded_group_ids=("npc-claim", "clue"),
+    )
+
+    assert "scenario" in navigation.collapsed_group_ids
+    assert "npc-claim" not in navigation.collapsed_group_ids
+    assert "clue" not in navigation.collapsed_group_ids
+
+
+def test_outline_navigation_collapsed_groups_keep_counts_and_excerpts(
+    tmp_path: Path,
+) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    navigation = build_observer_outline_navigation(
+        outline,
+        selected_group_id="npc-claim",
+        expanded_group_ids=("npc-claim",),
+    )
+    collapsed = next(state for state in navigation.group_states if state.group_id == "clue")
+
+    assert collapsed.expanded is False
+    assert collapsed.count > 0
+    assert collapsed.representative_excerpt
+    assert collapsed.member_preview == ()
+
+
+def test_outline_navigation_expanded_groups_include_member_preview(
+    tmp_path: Path,
+) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    navigation = build_observer_outline_navigation(
+        outline,
+        selected_group_id="npc-claim",
+        expanded_group_ids=("npc-claim", "clue"),
+    )
+    expanded = next(
+        state for state in navigation.group_states if state.group_id == "clue"
+    )
+
+    assert expanded.expanded is True
+    assert expanded.member_preview
+    assert any("潮湿脚印" in item for item in expanded.member_preview)
+
+
+def test_outline_navigation_npc_group_includes_human_label(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    navigation = build_observer_outline_navigation(outline, selected_group_id="npc-claim")
+    rendered = json.dumps(navigation.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert "夜班柜员" in rendered
+
+
+def test_outline_navigation_clue_group_includes_human_label(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    navigation = build_observer_outline_navigation(
+        outline,
+        selected_group_id="clue",
+        expanded_group_ids=("clue",),
+    )
+    rendered = json.dumps(navigation.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert "潮湿脚印" in rendered
+
+
+def test_outline_navigation_group_search_context_is_public_safe(
+    tmp_path: Path,
+) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    group = select_observer_outline_group(outline, "npc-claim")
+
+    context = build_outline_search_context_for_group(group)
+
+    assert context["group_search_context_present"] is True
+    assert context["filter_kind"] == "npc_claim"
+    assert context["public_safe"] is True
+    assert context["dev_only"] is True
+    assert context["not_authoritative"] is True
+
+
+def test_outline_navigation_member_preview_is_limited(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    group = select_observer_outline_group(outline, "clue")
+
+    preview = build_outline_group_member_preview(group, max_items=1)
+
+    assert len(preview) == 1
+
+
+def test_outline_navigation_render_contains_required_labels(tmp_path: Path) -> None:
+    outline = build_observer_session_outline(_playback_with_human_labels(tmp_path))
+    navigation = build_observer_outline_navigation(
+        outline,
+        selected_group_id="npc-claim",
+        expanded_group_ids=("npc-claim", "clue"),
+    )
+    text = render_observer_outline_navigation_text(navigation)
+
+    assert "Outline Navigation / 目录导航" in text
+    assert "Selected Group / 当前分组" in text
+    assert "Jump to Group Beat / 跳转到分组节拍" in text
+    assert "Previous Group / 上一分组" in text
+    assert "Next Group / 下一分组" in text
+    assert "Expanded Groups / 展开分组" in text
+    assert "Collapsed Groups / 折叠分组" in text
+    assert "Member Preview / 条目预览" in text
+    assert "Group Search Context / 分组搜索上下文" in text
+
+
+def test_outline_navigation_uses_only_safe_text(tmp_path: Path) -> None:
+    output_dir = _completed_output(tmp_path)
+    run_path = output_dir / "fog-hotel" / RUN_JSON_NAME
+    payload = json.loads(run_path.read_text(encoding="utf-8"))
+    payload["observer_narration"]["highlighted_npc_claim_moments"] = [
+        {"summary": "raw_provider_body 夜班柜员 raw_model_output"},
+        {"summary": "夜班柜员公开证词。"},
+    ]
+    payload["private_notes"] = "secret_state_refs canonical_progression"
+    run_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    outline = build_observer_session_outline(playback)
+
+    navigation = build_observer_outline_navigation(outline, selected_group_id="npc-claim")
+    rendered = json.dumps(navigation.as_payload(), ensure_ascii=False, sort_keys=True)
+
+    assert "夜班柜员公开证词" in rendered
+    assert "raw_provider_body" not in rendered
+    assert "raw_model_output" not in rendered
+    assert "private_notes" not in rendered
+    assert "secret_state_refs" not in rendered
+    assert "canonical_progression" not in rendered
+    assert "production_db" not in rendered
+    assert navigation.canonical_state_mutated is False
+    assert navigation.review_enqueued is False
+    assert navigation.table_loop_used is False
+    assert navigation.behavior_memory_updated is False
 
 
 def test_playback_render_uses_polished_observer_prose(tmp_path: Path) -> None:

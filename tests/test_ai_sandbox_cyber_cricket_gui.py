@@ -140,6 +140,16 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     )
     assert labels["timeline_indices"] == "Timeline Indices / 时间线索引"
     assert labels["selected_group"] == "Selected Group / 当前分组"
+    assert labels["outline_navigation"] == "Outline Navigation / 目录导航"
+    assert labels["jump_to_group_beat"] == "Jump to Group Beat / 跳转到分组节拍"
+    assert labels["previous_group"] == "Previous Group / 上一分组"
+    assert labels["next_group"] == "Next Group / 下一分组"
+    assert labels["expanded_groups"] == "Expanded Groups / 展开分组"
+    assert labels["collapsed_groups"] == "Collapsed Groups / 折叠分组"
+    assert labels["member_preview"] == "Member Preview / 条目预览"
+    assert labels["group_search_context"] == (
+        "Group Search Context / 分组搜索上下文"
+    )
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -195,6 +205,14 @@ def test_gui_source_includes_observer_playback_controls() -> None:
     assert "Outline Groups / 目录分组" in source
     assert "Representative Excerpt / 代表摘录" in source
     assert "Selected Group / 当前分组" in source
+    assert "Outline Navigation / 目录导航" in source
+    assert "Jump to Group Beat / 跳转到分组节拍" in source
+    assert "Previous Group / 上一分组" in source
+    assert "Next Group / 下一分组" in source
+    assert "Expanded Groups / 展开分组" in source
+    assert "Collapsed Groups / 折叠分组" in source
+    assert "Member Preview / 条目预览" in source
+    assert "Group Search Context / 分组搜索上下文" in source
     assert "Live Progress / 实时进度" in source
     assert "Observer Timeline / 观战时间线" in source
     assert "Quality Summary / 调查质量摘要" in source
@@ -640,6 +658,22 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert payload["session_outline_summary"]["behavior_memory_updated"] is False
     assert payload["session_outline_summary"]["groups"]
     assert "group_counts" in payload["session_outline_summary"]
+    navigation = payload["session_outline_navigation_summary"]
+    assert navigation["outline_navigation_present"] is True
+    assert navigation["selected_group_id"] == "npc-claim"
+    assert navigation["selected_group_kind"] == "npc_claim"
+    assert navigation["selected_group_label"] == "NPC Claims / NPC 证词"
+    assert "member_preview" in navigation
+    assert "jump_target_timeline_index" in navigation
+    assert navigation["previous_group_id"]
+    assert navigation["next_group_id"]
+    assert navigation["expanded_group_ids"] == ["npc-claim", "clue"]
+    assert navigation["collapsed_group_ids"]
+    assert navigation["group_search_context"]["public_safe"] is True
+    assert navigation["canonical_state_mutated"] is False
+    assert navigation["review_enqueued"] is False
+    assert navigation["table_loop_used"] is False
+    assert navigation["behavior_memory_updated"] is False
     smoke_md = (tmp_path / GUI_SMOKE_MD_NAME).read_text(encoding="utf-8")
     assert "Replay filter/search smoke" in smoke_md
     assert "观战回放筛选搜索 smoke" in smoke_md
@@ -661,6 +695,16 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "Representative Excerpt / 代表摘录" in smoke_md
     assert "Timeline Indices / 时间线索引" in smoke_md
     assert "Selected Group / 当前分组" in smoke_md
+    assert "Session outline navigation smoke" in smoke_md
+    assert "跑团章节目录导航 smoke" in smoke_md
+    assert "Outline Navigation / 目录导航" in smoke_md
+    assert "Jump to Group Beat / 跳转到分组节拍" in smoke_md
+    assert "Previous Group / 上一分组" in smoke_md
+    assert "Next Group / 下一分组" in smoke_md
+    assert "Expanded Groups / 展开分组" in smoke_md
+    assert "Collapsed Groups / 折叠分组" in smoke_md
+    assert "Member Preview / 条目预览" in smoke_md
+    assert "Group Search Context / 分组搜索上下文" in smoke_md
     assert "raw_provider_body_persisted=false" in smoke_md
     assert "raw_model_output" not in smoke_md
     assert "private_notes" not in smoke_md

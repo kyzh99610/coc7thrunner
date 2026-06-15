@@ -198,6 +198,69 @@ class ObserverSessionOutline:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverOutlineGroupNavigationState:
+    group_id: str
+    group_kind: str
+    label: str
+    count: int
+    representative_excerpt: str
+    expanded: bool
+    member_preview: tuple[str, ...] = field(default_factory=tuple)
+    timeline_indices: tuple[int, ...] = field(default_factory=tuple)
+    jump_target_timeline_index: int | None = None
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["member_preview"] = list(self.member_preview)
+        payload["timeline_indices"] = list(self.timeline_indices)
+        return payload
+
+
+@dataclass(frozen=True)
+class ObserverSessionOutlineNavigation:
+    title: str = "Outline Navigation / 目录导航"
+    outline_navigation_present: bool = True
+    selected_group_id: str = ""
+    selected_group_kind: str = ""
+    selected_group_label: str = ""
+    selected_group_count: int = 0
+    selected_group_representative_excerpt: str = ""
+    selected_group_timeline_indices: tuple[int, ...] = field(default_factory=tuple)
+    jump_target_timeline_index: int | None = None
+    previous_group_id: str | None = None
+    next_group_id: str | None = None
+    expanded_group_ids: tuple[str, ...] = field(default_factory=tuple)
+    collapsed_group_ids: tuple[str, ...] = field(default_factory=tuple)
+    member_preview: tuple[str, ...] = field(default_factory=tuple)
+    group_search_context: Mapping[str, Any] = field(default_factory=dict)
+    group_states: tuple[ObserverOutlineGroupNavigationState, ...] = field(
+        default_factory=tuple
+    )
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["selected_group_timeline_indices"] = list(
+            self.selected_group_timeline_indices
+        )
+        payload["expanded_group_ids"] = list(self.expanded_group_ids)
+        payload["collapsed_group_ids"] = list(self.collapsed_group_ids)
+        payload["member_preview"] = list(self.member_preview)
+        payload["group_search_context"] = dict(self.group_search_context)
+        payload["group_states"] = [state.as_payload() for state in self.group_states]
+        return payload
+
+
 REPLAY_FILTER_OPTIONS: tuple[ObserverReplayFilterOption, ...] = (
     ObserverReplayFilterOption("all", "All", "全部"),
     ObserverReplayFilterOption(
@@ -367,6 +430,11 @@ def render_observer_playback_text(summary: ObserverPlaybackSummary) -> str:
             ),
             render_observer_session_outline_text(
                 build_observer_session_outline(summary)
+            ),
+            render_observer_outline_navigation_text(
+                build_observer_outline_navigation(
+                    build_observer_session_outline(summary)
+                )
             ),
             f"spectator_readability_label={summary.spectator_readability_label or 'not_available'}",
             f"spectator_prose_quality_label={summary.spectator_prose_quality_label or SPECTATOR_TOO_TEMPLATE}",
@@ -546,6 +614,162 @@ def resolve_outline_group_timeline_indices(
     return tuple(
         max(0, min(index, last_index)) for index in group.timeline_indices
     )
+
+
+def build_observer_outline_navigation(
+    outline: ObserverSessionOutline,
+    *,
+    selected_group_id: str | None = None,
+    expanded_group_ids: Sequence[str] | None = None,
+) -> ObserverSessionOutlineNavigation:
+    selected = select_observer_outline_group_for_navigation(
+        outline,
+        selected_group_id or outline.selected_group_id,
+    )
+    selected_id = selected.group_id if selected else ""
+    requested_expanded = _normalize_group_ids(expanded_group_ids)
+    expanded_ids = requested_expanded or ((selected_id,) if selected_id else ())
+    collapsed_ids = tuple(
+        group.group_id for group in outline.groups if group.group_id not in expanded_ids
+    )
+    group_states = tuple(
+        _outline_navigation_state(
+            group,
+            expanded=group.group_id in expanded_ids,
+        )
+        for group in outline.groups
+    )
+    previous_group = move_observer_outline_selection(
+        outline,
+        selected_id,
+        direction="previous",
+    )
+    next_group = move_observer_outline_selection(
+        outline,
+        selected_id,
+        direction="next",
+    )
+    return ObserverSessionOutlineNavigation(
+        selected_group_id=selected_id,
+        selected_group_kind=selected.group_kind if selected else "",
+        selected_group_label=selected.label if selected else "",
+        selected_group_count=selected.count if selected else 0,
+        selected_group_representative_excerpt=(
+            selected.representative_excerpt if selected else ""
+        ),
+        selected_group_timeline_indices=(
+            selected.timeline_indices if selected else ()
+        ),
+        jump_target_timeline_index=resolve_outline_jump_target(selected),
+        previous_group_id=previous_group.group_id if previous_group else None,
+        next_group_id=next_group.group_id if next_group else None,
+        expanded_group_ids=expanded_ids,
+        collapsed_group_ids=collapsed_ids,
+        member_preview=build_outline_group_member_preview(selected),
+        group_search_context=build_outline_search_context_for_group(selected),
+        group_states=group_states,
+    )
+
+
+def select_observer_outline_group_for_navigation(
+    outline: ObserverSessionOutline,
+    selected_group_id: str | None,
+) -> ObserverSessionOutlineGroup | None:
+    requested = _safe_text(selected_group_id or "")
+    if requested:
+        return select_observer_outline_group(outline, requested)
+    if outline.selected_group is not None:
+        return outline.selected_group
+    return outline.groups[0] if outline.groups else None
+
+
+def resolve_outline_jump_target(
+    selected_group: ObserverSessionOutlineGroup | None,
+) -> int | None:
+    if selected_group is None:
+        return None
+    if selected_group.selected_timeline_index is not None:
+        return selected_group.selected_timeline_index
+    return selected_group.timeline_indices[0] if selected_group.timeline_indices else None
+
+
+def move_observer_outline_selection(
+    outline: ObserverSessionOutline,
+    selected_group_id: str | None,
+    *,
+    direction: str,
+) -> ObserverSessionOutlineGroup | None:
+    if not outline.groups:
+        return None
+    selected = select_observer_outline_group_for_navigation(outline, selected_group_id)
+    if selected is None:
+        return None
+    selected_index = next(
+        (
+            index
+            for index, group in enumerate(outline.groups)
+            if group.group_id == selected.group_id
+        ),
+        0,
+    )
+    normalized = _safe_text(direction).casefold()
+    if normalized in {"previous", "prev", "上一分组"}:
+        target_index = max(0, selected_index - 1)
+    elif normalized in {"next", "下一分组"}:
+        target_index = min(len(outline.groups) - 1, selected_index + 1)
+    else:
+        target_index = selected_index
+    if target_index == selected_index:
+        return None
+    return outline.groups[target_index]
+
+
+def build_outline_group_member_preview(
+    group: ObserverSessionOutlineGroup | None,
+    *,
+    max_items: int = 5,
+) -> tuple[str, ...]:
+    if group is None:
+        return ()
+    limit = max(0, int(max_items))
+    if limit <= 0:
+        return ()
+    return tuple(
+        _safe_text(item)
+        for item in group.member_excerpts[:limit]
+        if _safe_text(item)
+    )
+
+
+def build_outline_search_context_for_group(
+    group: ObserverSessionOutlineGroup | None,
+) -> JsonObject:
+    if group is None:
+        return {
+            "group_search_context_present": False,
+            "public_safe": True,
+            "dev_only": True,
+            "not_authoritative": True,
+        }
+    filter_kind = _outline_group_filter_kind(group.group_kind)
+    query = _safe_text(group.label_zh or group.label)
+    if group.member_excerpts:
+        query = _search_context_query(group.member_excerpts[0], fallback=query)
+    return {
+        "group_search_context_present": True,
+        "source_group_id": group.group_id,
+        "source_group_kind": group.group_kind,
+        "filter_kind": filter_kind,
+        "search_query": query,
+        "label": group.label,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+    }
 
 
 def filter_observer_replay_items(
@@ -733,6 +957,62 @@ def render_observer_session_outline_text(outline: ObserverSessionOutline) -> str
                 f"selected_timeline_index={outline.selected_group.selected_timeline_index if outline.selected_group.selected_timeline_index is not None else 'not_available'}",
                 f"selected_timeline_indices={selected_indices}",
                 f"selected_excerpt={outline.selected_group.representative_excerpt or FALLBACK_DETAIL}",
+            )
+        )
+    lines.extend(
+        (
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+        )
+    )
+    return "\n".join(lines)
+
+
+def render_observer_outline_navigation_text(
+    navigation: ObserverSessionOutlineNavigation,
+) -> str:
+    expanded = ", ".join(navigation.expanded_group_ids) or "none"
+    collapsed = ", ".join(navigation.collapsed_group_ids) or "none"
+    indices = ", ".join(
+        str(item) for item in navigation.selected_group_timeline_indices
+    ) or "none"
+    member_preview = _render_member_excerpts(navigation.member_preview)
+    search_context = dict(navigation.group_search_context)
+    lines = [
+        "Outline Navigation / 目录导航",
+        "Selected Group / 当前分组",
+        f"selected_group_id={navigation.selected_group_id or 'not_available'}",
+        f"selected_group_kind={navigation.selected_group_kind or 'not_available'}",
+        f"selected_group_label={navigation.selected_group_label or FALLBACK_DETAIL}",
+        f"selected_group_count={navigation.selected_group_count}",
+        f"selected_group_representative_excerpt={navigation.selected_group_representative_excerpt or FALLBACK_DETAIL}",
+        f"selected_group_timeline_indices={indices}",
+        "Jump to Group Beat / 跳转到分组节拍",
+        f"jump_target_timeline_index={navigation.jump_target_timeline_index if navigation.jump_target_timeline_index is not None else 'not_available'}",
+        "Previous Group / 上一分组",
+        f"previous_group_id={navigation.previous_group_id or 'not_available'}",
+        "Next Group / 下一分组",
+        f"next_group_id={navigation.next_group_id or 'not_available'}",
+        "Expanded Groups / 展开分组",
+        f"expanded_group_ids={expanded}",
+        "Collapsed Groups / 折叠分组",
+        f"collapsed_group_ids={collapsed}",
+        "Member Preview / 条目预览",
+        member_preview,
+        "Group Search Context / 分组搜索上下文",
+        f"filter_kind={search_context.get('filter_kind', 'not_available')}",
+        f"search_query={search_context.get('search_query', 'not_available')}",
+    ]
+    for state in navigation.group_states:
+        state_preview = _render_member_excerpts(state.member_preview)
+        lines.extend(
+            (
+                f"- {state.group_id} [{state.group_kind}] {state.label}",
+                f"  expanded={str(state.expanded).lower()}",
+                f"  count={state.count}",
+                f"  Representative Excerpt / 代表摘录: {state.representative_excerpt or FALLBACK_DETAIL}",
+                f"  Member Preview / 条目预览: {state_preview}",
             )
         )
     lines.extend(
@@ -963,6 +1243,56 @@ def _render_filter_options(options: Sequence[ObserverReplayFilterOption]) -> str
 
 def _render_member_excerpts(items: Sequence[str]) -> str:
     return " | ".join(_safe_text(item) for item in items[:5] if _safe_text(item)) or "none"
+
+
+def _normalize_group_ids(values: Sequence[str] | None) -> tuple[str, ...]:
+    if values is None:
+        return ()
+    rows = []
+    for value in values:
+        text = _safe_text(value)
+        if text and text not in rows:
+            rows.append(text)
+    return tuple(rows)
+
+
+def _outline_navigation_state(
+    group: ObserverSessionOutlineGroup,
+    *,
+    expanded: bool,
+) -> ObserverOutlineGroupNavigationState:
+    return ObserverOutlineGroupNavigationState(
+        group_id=group.group_id,
+        group_kind=group.group_kind,
+        label=group.label,
+        count=group.count,
+        representative_excerpt=group.representative_excerpt,
+        expanded=expanded,
+        member_preview=build_outline_group_member_preview(group) if expanded else (),
+        timeline_indices=group.timeline_indices,
+        jump_target_timeline_index=resolve_outline_jump_target(group),
+    )
+
+
+def _outline_group_filter_kind(group_kind: str) -> str:
+    normalized = _safe_text(group_kind).casefold()
+    if normalized in {"investigator_action", "npc_claim", "clue", "narration", "artifact"}:
+        return normalized
+    if normalized == "round":
+        return "narration"
+    return "all"
+
+
+def _search_context_query(value: str, *, fallback: str) -> str:
+    text = _safe_text(value)
+    if not text:
+        return fallback
+    for delimiter in ("：", ":", "，", ",", "。", "."):
+        if delimiter in text:
+            text = text.split(delimiter, 1)[0]
+            break
+    text = text.strip()
+    return _excerpt(text, limit=48) if text else fallback
 
 
 def _outline_group(
