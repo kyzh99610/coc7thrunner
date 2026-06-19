@@ -33,6 +33,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_map_smoke_summary,
     build_observer_artifact_quick_find_index,
     build_observer_artifact_quick_find_smoke_summary,
+    build_observer_quick_find_entrypoint_smoke_summary,
+    build_observer_quick_find_entrypoint_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
     build_observer_start_here_page,
@@ -73,6 +75,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_map_markdown,
     render_observer_artifact_quick_find_html,
     render_observer_artifact_quick_find_markdown,
+    render_observer_quick_find_entrypoint_smoke_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
     render_observer_start_here_html,
@@ -1058,6 +1061,8 @@ def test_artifact_links_have_stable_ids_and_safe_labels(tmp_path: Path) -> None:
                 "artifact_toc_md",
                 "artifact_map_html",
                 "artifact_map_md",
+                "artifact_quick_find_html",
+                "artifact_quick_find_md",
                 "gameplay_eval_json",
             "gameplay_eval_md",
             "launcher_status_json",
@@ -2965,6 +2970,8 @@ def test_observer_artifact_toc_groups_safe_artifacts(tmp_path: Path) -> None:
         "observer_readme_html",
         "artifact_toc_html",
         "artifact_map_html",
+        "artifact_quick_find_html",
+        "artifact_quick_find_md",
     )
     assert "replay_viewer_html" in groups["viewers"].artifact_ids
     assert "html_report" in groups["viewers"].artifact_ids
@@ -3394,6 +3401,8 @@ def test_observer_artifact_quick_find_index_searches_known_safe_artifacts(
     assert "observer_readme_html" in entry_ids
     assert "artifact_toc_html" in entry_ids
     assert "artifact_map_html" in entry_ids
+    assert "artifact_quick_find_html" in entry_ids
+    assert "artifact_quick_find_md" in entry_ids
     assert "replay_viewer_html" in entry_ids
     assert "observer_dashboard_html" in entry_ids
     assert "observer_bundle_manifest_html" in entry_ids
@@ -3409,6 +3418,7 @@ def test_observer_artifact_quick_find_index_searches_known_safe_artifacts(
         "toc": "artifact_toc_html",
         "关系图": "artifact_map_html",
         "map": "artifact_map_html",
+        "快速查找": "artifact_quick_find_html",
         "回放": "replay_viewer_html",
         "dashboard": "observer_dashboard_html",
         "仪表盘": "observer_dashboard_html",
@@ -3492,6 +3502,91 @@ def test_observer_artifact_quick_find_renders_public_safe_smoke(
     assert smoke["unsafe_path_hits"] == []
     assert smoke["production_db_path_included"] is False
     assert smoke["forbidden_hits"] == []
+
+
+def test_observer_quick_find_entrypoint_integrates_safe_navigation(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    summary = build_observer_quick_find_entrypoint_summary(playback)
+
+    assert summary.quick_find_entrypoint_present is True
+    assert summary.artifact_quick_find_html_present is True
+    assert summary.artifact_quick_find_md_present is True
+    assert summary.search_artifact_id == "artifact_quick_find_html"
+    assert summary.entrypoint_artifact_id == "start_here_html"
+    assert summary.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert summary.guide_artifact_id == "observer_readme_html"
+    assert summary.navigation_artifact_id == "artifact_toc_html"
+    assert summary.map_artifact_id == "artifact_map_html"
+    assert summary.artifact_index_includes_quick_find is True
+    assert summary.bundle_manifest_includes_quick_find is True
+    assert summary.related_artifacts_include_quick_find is True
+    assert summary.start_here_includes_quick_find is True
+    assert summary.readme_includes_quick_find is True
+    assert summary.handoff_summary_includes_quick_find is True
+    assert summary.toc_includes_quick_find is True
+    assert summary.artifact_map_includes_quick_find is True
+    assert summary.safe_to_open_count >= 26
+    assert summary.artifact_kind_counts["html"] >= 11
+    assert summary.artifact_kind_counts["markdown"] >= 11
+    assert summary.filesystem_search_used is False
+    assert summary.public_safe is True
+    assert summary.dev_only is True
+    assert summary.not_authoritative is True
+
+
+def test_observer_quick_find_entrypoint_smoke_is_public_safe(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    smoke = build_observer_quick_find_entrypoint_smoke_summary(playback)
+    markdown = render_observer_quick_find_entrypoint_smoke_markdown(smoke)
+
+    assert smoke["success"] is True
+    assert smoke["quick_find_entrypoint_present"] is True
+    assert smoke["artifact_quick_find_html_present"] is True
+    assert smoke["artifact_quick_find_md_present"] is True
+    assert smoke["search_artifact_id"] == "artifact_quick_find_html"
+    assert smoke["entrypoint_artifact_id"] == "start_here_html"
+    assert smoke["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert smoke["guide_artifact_id"] == "observer_readme_html"
+    assert smoke["navigation_artifact_id"] == "artifact_toc_html"
+    assert smoke["map_artifact_id"] == "artifact_map_html"
+    assert smoke["artifact_index_includes_quick_find"] is True
+    assert smoke["bundle_manifest_includes_quick_find"] is True
+    assert smoke["related_artifacts_include_quick_find"] is True
+    assert smoke["start_here_includes_quick_find"] is True
+    assert smoke["readme_includes_quick_find"] is True
+    assert smoke["handoff_summary_includes_quick_find"] is True
+    assert smoke["toc_includes_quick_find"] is True
+    assert smoke["artifact_map_includes_quick_find"] is True
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["file_opened"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Observer quick-find entrypoint smoke",
+        "观战快速查找入口产物 smoke",
+        "Observer Artifact Quick Find / 观战产物快速查找",
+        "Quick Find HTML / 快速查找 HTML",
+        "Quick Find Markdown / 快速查找 Markdown",
+        "Search Artifact / 搜索产物",
+        "filesystem_search_used=false",
+        "raw_provider_body_persisted=false",
+    ):
+        assert text in markdown
+    assert "data/coc_runner.db" not in markdown
 
 
 def test_observer_artifact_quick_find_excludes_arbitrary_paths(
