@@ -31,6 +31,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_map_entrypoint_smoke_summary,
     build_observer_artifact_map_entrypoint_summary,
     build_observer_artifact_map_smoke_summary,
+    build_observer_artifact_quick_find_index,
+    build_observer_artifact_quick_find_smoke_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
     build_observer_start_here_page,
@@ -69,6 +71,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_map_html,
     render_observer_artifact_map_entrypoint_smoke_markdown,
     render_observer_artifact_map_markdown,
+    render_observer_artifact_quick_find_html,
+    render_observer_artifact_quick_find_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
     render_observer_start_here_html,
@@ -80,6 +84,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     select_observer_bundle_recommended_target,
     select_observer_entrypoint_artifact,
     select_recommended_observer_artifact,
+    search_observer_artifact_quick_find,
     render_observer_workspace_preview_text,
     render_observer_workspace_presets_text,
     render_observer_playback_text,
@@ -3369,6 +3374,152 @@ def test_observer_artifact_map_entrypoint_smoke_summary_is_public_safe(
     assert "No files copied / 未复制文件" in markdown
     assert "raw_provider_body_persisted=false" in markdown
     assert "data/coc_runner.db" not in markdown
+
+
+def test_observer_artifact_quick_find_index_searches_known_safe_artifacts(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    first = build_observer_artifact_quick_find_index(playback)
+    second = build_observer_artifact_quick_find_index(playback)
+    entry_ids = {entry.artifact_id for entry in first.entries}
+
+    assert first.as_payload() == second.as_payload()
+    assert first.observer_artifact_quick_find_present is True
+    assert first.quick_find_entry_count == len(first.entries)
+    assert first.quick_find_entry_count >= 24
+    assert "start_here_html" in entry_ids
+    assert "observer_readme_html" in entry_ids
+    assert "artifact_toc_html" in entry_ids
+    assert "artifact_map_html" in entry_ids
+    assert "replay_viewer_html" in entry_ids
+    assert "observer_dashboard_html" in entry_ids
+    assert "observer_bundle_manifest_html" in entry_ids
+    assert "observer_artifact_index_html" in entry_ids
+    assert "observer_handoff_html" in entry_ids
+    assert "gameplay_eval_json" in entry_ids
+    queries = {
+        "入口": "start_here_html",
+        "start here": "start_here_html",
+        "readme": "observer_readme_html",
+        "说明": "observer_readme_html",
+        "目录": "artifact_toc_html",
+        "toc": "artifact_toc_html",
+        "关系图": "artifact_map_html",
+        "map": "artifact_map_html",
+        "回放": "replay_viewer_html",
+        "dashboard": "observer_dashboard_html",
+        "仪表盘": "observer_dashboard_html",
+        "bundle": "observer_bundle_manifest_html",
+        "handoff": "observer_handoff_html",
+        "eval": "gameplay_eval_json",
+        "json": "variant_run_json",
+    }
+    for query, expected in queries.items():
+        results = search_observer_artifact_quick_find(first, query)
+        assert expected in {entry.artifact_id for entry in results}
+    assert search_observer_artifact_quick_find(
+        first,
+        "不存在的安全产物查询",
+    ) == ()
+    assert first.filesystem_search_used is False
+
+
+def test_observer_artifact_quick_find_renders_public_safe_smoke(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    index = build_observer_artifact_quick_find_index(playback)
+    markdown = render_observer_artifact_quick_find_markdown(index)
+    html = render_observer_artifact_quick_find_html(index)
+    smoke = build_observer_artifact_quick_find_smoke_summary(playback)
+
+    for text in (markdown, html):
+        assert "Observer Artifact Quick Find / 观战产物快速查找" in text
+        assert "Quick Find / 快速查找" in text
+        assert "Search Alias / 搜索别名" in text
+        assert "Artifact Role / 产物角色" in text
+        assert "Category / 分类" in text
+        assert "Open Priority / 打开优先级" in text
+        assert "Safe Local Artifact / 安全本地产物" in text
+        assert "No command executed / 未执行命令" in text
+        assert "Observer Start Here / 观战入口页" in text
+        assert "Observer Run README / 观战运行说明" in text
+        assert "Observer Artifact TOC / 观战产物目录" in text
+        assert "Observer Artifact Map / 观战产物关系图" in text
+        assert "Replay Viewer / 回放页面" in text
+        assert "data/coc_runner.db" not in text
+    assert "<script" not in html.casefold()
+    assert smoke["success"] is True
+    assert smoke["observer_artifact_quick_find_present"] is True
+    assert smoke["sample_queries_present"] is True
+    assert smoke["entry_start_here_present"] is True
+    assert smoke["entry_readme_present"] is True
+    assert smoke["entry_toc_present"] is True
+    assert smoke["entry_map_present"] is True
+    assert smoke["entry_replay_viewer_present"] is True
+    assert smoke["entry_dashboard_present"] is True
+    assert smoke["entry_bundle_manifest_present"] is True
+    assert smoke["entry_artifact_index_present"] is True
+    assert smoke["entry_handoff_present"] is True
+    assert smoke["query_入口_returns_start_here"] is True
+    assert smoke["query_start_here_returns_start_here"] is True
+    assert smoke["query_readme_returns_readme"] is True
+    assert smoke["query_目录_returns_toc"] is True
+    assert smoke["query_toc_returns_toc"] is True
+    assert smoke["query_关系图_returns_map"] is True
+    assert smoke["query_map_returns_map"] is True
+    assert smoke["query_回放_returns_replay"] is True
+    assert smoke["query_dashboard_returns_dashboard"] is True
+    assert smoke["query_仪表盘_returns_dashboard"] is True
+    assert smoke["query_bundle_returns_bundle"] is True
+    assert smoke["query_handoff_returns_handoff"] is True
+    assert smoke["query_eval_returns_eval"] is True
+    assert smoke["query_json_returns_safe_json"] is True
+    assert smoke["no_result_query_safe"] is True
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["file_opened"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_observer_artifact_quick_find_excludes_arbitrary_paths(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    unsafe_progress = GuiProgressSummary(
+        run_state=progress.run_state,
+        elapsed_seconds=progress.elapsed_seconds,
+        current_milestone=progress.current_milestone,
+        timeline_items=progress.timeline_items,
+        quality_summary=progress.quality_summary,
+        artifact_availability=progress.artifact_availability,
+        safe_to_open_paths={
+            **progress.safe_to_open_paths,
+            "unknown": str(tmp_path / "unknown.txt"),
+            "artifact_map_html": "https://example.com/map.html",
+        },
+    )
+    playback = build_observer_playback_summary(unsafe_progress, project_root=tmp_path)
+    index = build_observer_artifact_quick_find_index(playback)
+    payload_text = json.dumps(index.as_payload(), sort_keys=True)
+
+    assert "unknown" not in payload_text
+    assert "https://example.com" not in payload_text
+    assert "data/coc_runner.db" not in payload_text
+    assert index.filesystem_search_used is False
 
 
 def test_observer_artifact_toc_rejects_unsafe_extra_paths(tmp_path: Path) -> None:

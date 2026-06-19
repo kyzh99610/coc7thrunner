@@ -4,7 +4,7 @@ import json
 import re
 from html import escape
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -945,6 +945,65 @@ class ObserverArtifactMapEntrypointSummary:
     def as_payload(self) -> JsonObject:
         payload = asdict(self)
         payload["artifact_kind_counts"] = dict(self.artifact_kind_counts)
+        return payload
+
+
+@dataclass(frozen=True)
+class ObserverArtifactQuickFindEntry:
+    artifact_id: str
+    label: str
+    aliases: tuple[str, ...]
+    category: str
+    artifact_role: str
+    artifact_kind: str
+    open_priority: int
+    safe_to_open: bool
+    description: str
+    path: str
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["aliases"] = list(self.aliases)
+        return payload
+
+
+@dataclass(frozen=True)
+class ObserverArtifactQuickFindIndex:
+    observer_artifact_quick_find_present: bool
+    title: str = "Observer Artifact Quick Find / 观战产物快速查找"
+    quick_find_entry_count: int = 0
+    entries: tuple[ObserverArtifactQuickFindEntry, ...] = field(default_factory=tuple)
+    sample_queries: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    markdown_render_present: bool = False
+    html_render_present: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["entries"] = [entry.as_payload() for entry in self.entries]
+        payload["sample_queries"] = {
+            query: list(artifact_ids)
+            for query, artifact_ids in self.sample_queries.items()
+        }
         return payload
 
 
@@ -5530,6 +5589,353 @@ def render_observer_artifact_map_entrypoint_smoke_markdown(
     return sanitize_observer_dashboard_render_section("\n".join(lines))
 
 
+def build_observer_artifact_quick_find_index(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverArtifactQuickFindIndex:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    entries = tuple(
+        ObserverArtifactQuickFindEntry(
+            artifact_id=artifact.artifact_id,
+            label=artifact.label,
+            aliases=_observer_artifact_quick_find_aliases(
+                artifact.artifact_id,
+                artifact.label,
+            ),
+            category=_observer_artifact_quick_find_category(artifact.artifact_id),
+            artifact_role=_observer_artifact_map_node_kind(artifact.artifact_id),
+            artifact_kind=artifact.artifact_kind,
+            open_priority=artifact.open_priority,
+            safe_to_open=artifact.safe_to_open,
+            description=_observer_artifact_quick_find_description(
+                artifact.artifact_id
+            ),
+            path=artifact.path,
+        )
+        for artifact in artifact_index.artifacts
+    )
+    base = ObserverArtifactQuickFindIndex(
+        observer_artifact_quick_find_present=bool(entries),
+        quick_find_entry_count=len(entries),
+        entries=entries,
+        markdown_render_present=True,
+        html_render_present=True,
+        public_safe=artifact_index.public_safe,
+        dev_only=artifact_index.dev_only,
+        not_authoritative=artifact_index.not_authoritative,
+        raw_provider_body_persisted=artifact_index.raw_provider_body_persisted,
+        production_db_touched=artifact_index.production_db_touched,
+        canonical_state_mutated=artifact_index.canonical_state_mutated,
+        review_enqueued=artifact_index.review_enqueued,
+        table_loop_used=artifact_index.table_loop_used,
+        behavior_memory_updated=artifact_index.behavior_memory_updated,
+    )
+    sample_queries = {
+        query: tuple(
+            entry.artifact_id
+            for entry in search_observer_artifact_quick_find(base, query)
+        )
+        for query in (
+            "入口",
+            "start here",
+            "readme",
+            "说明",
+            "目录",
+            "toc",
+            "关系图",
+            "map",
+            "replay",
+            "回放",
+            "dashboard",
+            "仪表盘",
+            "bundle",
+            "manifest",
+            "handoff",
+            "交接",
+            "eval",
+            "diagnostics",
+            "json",
+            "folder",
+        )
+    }
+    return sanitize_observer_artifact_quick_find_index(
+        replace(base, sample_queries=sample_queries)
+    )
+
+
+def search_observer_artifact_quick_find(
+    index: ObserverArtifactQuickFindIndex,
+    query: str,
+) -> tuple[ObserverArtifactQuickFindEntry, ...]:
+    normalized = _safe_text(query).casefold()
+    if not normalized:
+        return ()
+    rows = []
+    for entry in index.entries:
+        haystack = " ".join(
+            (
+                entry.artifact_id,
+                entry.label,
+                entry.category,
+                entry.artifact_role,
+                entry.artifact_kind,
+                entry.description,
+                *entry.aliases,
+            )
+        ).casefold()
+        if normalized in haystack:
+            rows.append(entry)
+    return tuple(rows)
+
+
+def sanitize_observer_artifact_quick_find_index(
+    index: ObserverArtifactQuickFindIndex,
+) -> ObserverArtifactQuickFindIndex:
+    payload_text = json.dumps(index.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_observer_artifact_quick_find_index()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_observer_artifact_quick_find_index()
+    if (
+        index.filesystem_search_used
+        or index.files_copied
+        or index.archive_created
+        or index.upload_attempted
+        or index.email_sent
+        or index.command_executed
+        or index.file_opened
+        or index.settings_persisted
+    ):
+        return _empty_observer_artifact_quick_find_index()
+    for entry in index.entries:
+        if entry.artifact_id not in ARTIFACT_LINK_ORDER:
+            return _empty_observer_artifact_quick_find_index()
+        if not entry.safe_to_open or _safe_artifact_path_text(entry.path) != entry.path:
+            return _empty_observer_artifact_quick_find_index()
+    return index
+
+
+def render_observer_artifact_quick_find_markdown(
+    index: ObserverArtifactQuickFindIndex,
+) -> str:
+    lines = [
+        f"## {index.title}",
+        "",
+        "Quick Find / 快速查找",
+        "Search Alias / 搜索别名",
+        "Artifact Role / 产物角色",
+        "Category / 分类",
+        "Open Priority / 打开优先级",
+        "Safe Local Artifact / 安全本地产物",
+        "No command executed / 未执行命令",
+        f"quick_find_entry_count={index.quick_find_entry_count}",
+    ]
+    for entry in index.entries:
+        lines.extend(
+            (
+                f"- {entry.label}",
+                f"  artifact_id={entry.artifact_id}",
+                f"  aliases={', '.join(entry.aliases)}",
+                f"  category={entry.category}",
+                f"  artifact_role={entry.artifact_role}",
+                f"  artifact_kind={entry.artifact_kind}",
+                f"  open_priority={entry.open_priority}",
+                f"  safe_to_open={str(entry.safe_to_open).lower()}",
+                f"  description={entry.description}",
+            )
+        )
+    for query, artifact_ids in index.sample_queries.items():
+        lines.append(
+            f"query={query}: {', '.join(artifact_ids) or 'no_matches'}"
+        )
+    lines.extend(
+        (
+            "Observer Start Here / 观战入口页",
+            "Observer Run README / 观战运行说明",
+            "Observer Artifact TOC / 观战产物目录",
+            "Observer Artifact Map / 观战产物关系图",
+            "Replay Viewer / 回放页面",
+            "Observer Dashboard / 观战仪表盘",
+            "Bundle Manifest / 运行包清单",
+            "Artifact Index / 产物索引",
+            "Observer Handoff Summary / 观战交接摘要",
+            f"filesystem_search_used={str(index.filesystem_search_used).lower()}",
+            f"public_safe={str(index.public_safe).lower()}",
+            f"dev_only={str(index.dev_only).lower()}",
+            f"not_authoritative={str(index.not_authoritative).lower()}",
+            f"raw_provider_body_persisted={str(index.raw_provider_body_persisted).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_artifact_quick_find_html(
+    index: ObserverArtifactQuickFindIndex,
+) -> str:
+    entries = "".join(
+        (
+            "<li>"
+            f"<strong>{escape(entry.label)}</strong> "
+            f"<code>{escape(entry.artifact_id)}</code> "
+            f"<span>{escape(entry.category)}</span> "
+            f"<span>{escape(entry.artifact_role)}</span> "
+            f"<span>{escape(', '.join(entry.aliases))}</span>"
+            "</li>"
+        )
+        for entry in index.entries
+    )
+    html = (
+        '<section class="observer-artifact-quick-find" data-preview-only="true">'
+        f"<h2>{escape(index.title)}</h2>"
+        "<h3>Quick Find / 快速查找</h3>"
+        "<p>Search Alias / 搜索别名; Artifact Role / 产物角色; "
+        "Category / 分类; Open Priority / 打开优先级</p>"
+        f"<p>quick_find_entry_count={index.quick_find_entry_count}</p>"
+        f"<ul>{entries}</ul>"
+        "<p>Observer Start Here / 观战入口页; Observer Run README / 观战运行说明; "
+        "Observer Artifact TOC / 观战产物目录; Observer Artifact Map / 观战产物关系图; "
+        "Replay Viewer / 回放页面; Observer Dashboard / 观战仪表盘; "
+        "Bundle Manifest / 运行包清单; Artifact Index / 产物索引; "
+        "Observer Handoff Summary / 观战交接摘要</p>"
+        "<p>Safe Local Artifact / 安全本地产物; "
+        "No command executed / 未执行命令</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_artifact_quick_find_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    index = build_observer_artifact_quick_find_index(playback_summary)
+    markdown = render_observer_artifact_quick_find_markdown(index)
+    html = render_observer_artifact_quick_find_html(index)
+    combined = json.dumps(index.as_payload(), ensure_ascii=False) + "\n" + markdown + "\n" + html
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    ids = {entry.artifact_id for entry in index.entries}
+    query_results = {
+        query: {
+            entry.artifact_id
+            for entry in search_observer_artifact_quick_find(index, query)
+        }
+        for query in (
+            "入口",
+            "start here",
+            "readme",
+            "目录",
+            "toc",
+            "关系图",
+            "map",
+            "回放",
+            "dashboard",
+            "仪表盘",
+            "bundle",
+            "handoff",
+            "eval",
+            "json",
+        )
+    }
+    no_result = search_observer_artifact_quick_find(
+        index,
+        "不存在的安全产物查询",
+    )
+    html_escape_check_passed = _observer_artifact_quick_find_html_escape_check()
+    return {
+        "success": (
+            index.observer_artifact_quick_find_present
+            and bool(index.entries)
+            and html_escape_check_passed
+            and not forbidden_hits
+        ),
+        "observer_artifact_quick_find_present": (
+            index.observer_artifact_quick_find_present
+        ),
+        "quick_find_entry_count": index.quick_find_entry_count,
+        "sample_queries_present": bool(index.sample_queries),
+        "entry_start_here_present": "start_here_html" in ids,
+        "entry_readme_present": "observer_readme_html" in ids,
+        "entry_toc_present": "artifact_toc_html" in ids,
+        "entry_map_present": "artifact_map_html" in ids,
+        "entry_replay_viewer_present": "replay_viewer_html" in ids,
+        "entry_dashboard_present": bool(
+            {"observer_dashboard_html", "html_report"} & ids
+        ),
+        "entry_bundle_manifest_present": "observer_bundle_manifest_html" in ids,
+        "entry_artifact_index_present": "observer_artifact_index_html" in ids,
+        "entry_handoff_present": "observer_handoff_html" in ids,
+        "query_入口_returns_start_here": "start_here_html" in query_results["入口"],
+        "query_start_here_returns_start_here": (
+            "start_here_html" in query_results["start here"]
+        ),
+        "query_readme_returns_readme": (
+            "observer_readme_html" in query_results["readme"]
+        ),
+        "query_目录_returns_toc": "artifact_toc_html" in query_results["目录"],
+        "query_toc_returns_toc": "artifact_toc_html" in query_results["toc"],
+        "query_关系图_returns_map": (
+            "artifact_map_html" in query_results["关系图"]
+        ),
+        "query_map_returns_map": "artifact_map_html" in query_results["map"],
+        "query_回放_returns_replay": (
+            "replay_viewer_html" in query_results["回放"]
+        ),
+        "query_dashboard_returns_dashboard": bool(
+            {"observer_dashboard_html", "html_report"}
+            & query_results["dashboard"]
+        ),
+        "query_仪表盘_returns_dashboard": bool(
+            {"observer_dashboard_html", "html_report"}
+            & query_results["仪表盘"]
+        ),
+        "query_bundle_returns_bundle": (
+            "observer_bundle_manifest_html" in query_results["bundle"]
+        ),
+        "query_handoff_returns_handoff": (
+            "observer_handoff_html" in query_results["handoff"]
+        ),
+        "query_eval_returns_eval": bool(
+            {"gameplay_eval_json", "gameplay_eval_md"} & query_results["eval"]
+        ),
+        "query_json_returns_safe_json": "variant_run_json" in query_results["json"],
+        "no_result_query_safe": no_result == (),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "filesystem_search_used": index.filesystem_search_used,
+        "files_copied": index.files_copied,
+        "archive_created": index.archive_created,
+        "upload_attempted": index.upload_attempted,
+        "email_sent": index.email_sent,
+        "command_executed": index.command_executed,
+        "file_opened": index.file_opened,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": index.public_safe,
+        "dev_only": index.dev_only,
+        "not_authoritative": index.not_authoritative,
+        "raw_provider_body_persisted": index.raw_provider_body_persisted,
+        "production_db_touched": index.production_db_touched,
+        "canonical_state_mutated": index.canonical_state_mutated,
+        "review_enqueued": index.review_enqueued,
+        "table_loop_used": index.table_loop_used,
+        "behavior_memory_updated": index.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "entries": [entry.as_payload() for entry in index.entries],
+        "sample_queries": {
+            query: list(artifact_ids)
+            for query, artifact_ids in index.sample_queries.items()
+        },
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
 def classify_observer_artifact_toc_groups(
     artifact_index: ObserverArtifactLandingIndex,
     bundle_manifest: ObserverRunBundleManifest,
@@ -6596,6 +7002,89 @@ def _empty_observer_artifact_map_entrypoint_summary() -> ObserverArtifactMapEntr
     )
 
 
+def _empty_observer_artifact_quick_find_index() -> ObserverArtifactQuickFindIndex:
+    return ObserverArtifactQuickFindIndex(
+        observer_artifact_quick_find_present=False,
+    )
+
+
+def _observer_artifact_quick_find_aliases(
+    artifact_id: str,
+    label: str,
+) -> tuple[str, ...]:
+    common: Mapping[str, tuple[str, ...]] = {
+        "start_here_html": ("start here", "入口", "观战入口页", "open first"),
+        "start_here_md": ("start here", "入口", "观战入口页", "markdown"),
+        "observer_readme_html": ("readme", "说明", "观战运行说明", "guide"),
+        "observer_readme_md": ("readme", "说明", "观战运行说明", "guide"),
+        "artifact_toc_html": ("toc", "目录", "观战产物目录", "navigation"),
+        "artifact_toc_md": ("toc", "目录", "观战产物目录", "navigation"),
+        "artifact_map_html": ("map", "关系图", "观战产物关系图", "relationship"),
+        "artifact_map_md": ("map", "关系图", "观战产物关系图", "relationship"),
+        "replay_viewer_html": ("replay", "回放", "viewer", "观战"),
+        "html_report": ("dashboard", "仪表盘", "report", "报告"),
+        "observer_dashboard_html": ("dashboard", "仪表盘", "observer dashboard"),
+        "observer_bundle_manifest_html": ("bundle", "manifest", "清单", "运行包"),
+        "observer_bundle_manifest_md": ("bundle", "manifest", "清单", "运行包"),
+        "observer_artifact_index_html": ("index", "索引", "artifact index"),
+        "observer_artifact_index_md": ("index", "索引", "artifact index"),
+        "observer_handoff_html": ("handoff", "交接", "summary", "摘要"),
+        "observer_handoff_md": ("handoff", "交接", "summary", "摘要"),
+        "gameplay_eval_json": ("eval", "diagnostics", "评估", "json"),
+        "gameplay_eval_md": ("eval", "diagnostics", "评估", "markdown"),
+        "launcher_status_json": ("launcher", "status", "diagnostics", "json"),
+        "launcher_status_md": ("launcher", "status", "diagnostics", "markdown"),
+        "variant_run_json": ("json", "run json", "safe data", "运行数据"),
+        "output_folder": ("folder", "目录", "输出目录"),
+        "preview_md": ("preview", "预览", "markdown"),
+    }
+    aliases = (
+        artifact_id.replace("_", " "),
+        label,
+        *common.get(artifact_id, ()),
+    )
+    return tuple(dict.fromkeys(_safe_text(alias) for alias in aliases if _safe_text(alias)))
+
+
+def _observer_artifact_quick_find_category(artifact_id: str) -> str:
+    role = _observer_artifact_map_node_kind(artifact_id)
+    categories = {
+        "entrypoint": "Entry Points / 入口",
+        "guide": "Guides / 说明",
+        "navigation": "Navigation / 导航",
+        "viewer": "Viewers / 查看器",
+        "dashboard": "Dashboards / 仪表盘",
+        "summary": "Summaries / 摘要",
+        "manifest": "Manifests / 清单",
+        "diagnostic": "Diagnostics / 诊断",
+        "raw_safe_data": "Raw Safe Data / 安全原始数据",
+        "folder": "Folders / 文件夹",
+    }
+    return categories.get(role, "Summaries / 摘要")
+
+
+def _observer_artifact_quick_find_description(artifact_id: str) -> str:
+    descriptions = {
+        "start_here_html": "Primary local observer entrypoint / 本地观战主入口",
+        "observer_readme_html": "Local observer guide / 本地观战说明",
+        "artifact_toc_html": "Grouped artifact navigation / 分组产物导航",
+        "artifact_map_html": "Artifact relationship map / 产物关系图",
+        "replay_viewer_html": "Recommended gameplay replay / 推荐跑团回放",
+        "observer_dashboard_html": "Compact observer dashboard / 观战仪表盘",
+        "html_report": "Rendered run report / 跑团渲染报告",
+        "observer_bundle_manifest_html": "Run bundle contents / 运行包内容",
+        "observer_artifact_index_html": "Safe open targets / 安全打开目标",
+        "observer_handoff_html": "Local handoff summary / 本地交接摘要",
+        "gameplay_eval_json": "Gameplay diagnostics / 跑团诊断",
+        "variant_run_json": "Public-safe run data / 公开安全运行数据",
+        "output_folder": "Local artifact folder / 本地产物目录",
+    }
+    return descriptions.get(
+        artifact_id,
+        "Safe local observer artifact / 安全本地观战产物",
+    )
+
+
 def _observer_artifact_map_node_kind(artifact_id: str) -> str:
     if artifact_id in {"start_here_html", "start_here_md"}:
         return "entrypoint"
@@ -6737,6 +7226,35 @@ def _observer_artifact_map_html_escape_check() -> bool:
         and "&lt;script&gt;" in html
         and "&lt;b&gt;Start Here&lt;/b&gt;" in html
         and "&lt;i&gt;Open First&lt;/i&gt;" in html
+    )
+
+
+def _observer_artifact_quick_find_html_escape_check() -> bool:
+    index = ObserverArtifactQuickFindIndex(
+        observer_artifact_quick_find_present=True,
+        title="<script>alert(1)</script>",
+        quick_find_entry_count=1,
+        entries=(
+            ObserverArtifactQuickFindEntry(
+                artifact_id="start_here_html",
+                label="<b>Start Here</b>",
+                aliases=("<i>entry</i>",),
+                category="<u>Entry</u>",
+                artifact_role="entrypoint",
+                artifact_kind="html",
+                open_priority=1,
+                safe_to_open=True,
+                description="Safe entry",
+                path="build-artifacts/local-model-baseline/demo/start.html",
+            ),
+        ),
+    )
+    html = render_observer_artifact_quick_find_html(index)
+    return (
+        "<script" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;Start Here&lt;/b&gt;" in html
+        and "&lt;i&gt;entry&lt;/i&gt;" in html
     )
 
 

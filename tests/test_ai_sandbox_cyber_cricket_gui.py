@@ -38,6 +38,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_MAP_PREVIEW_NAME,
     OBSERVER_ARTIFACT_MAP_ENTRYPOINT_SMOKE_JSON_NAME,
     OBSERVER_ARTIFACT_MAP_ENTRYPOINT_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_QUICK_FIND_SMOKE_JSON_NAME,
+    OBSERVER_ARTIFACT_QUICK_FIND_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_QUICK_FIND_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1151,6 +1154,47 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert artifact_map_entrypoint["forbidden_hits"] == []
     assert (tmp_path / OBSERVER_ARTIFACT_MAP_ENTRYPOINT_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_MAP_ENTRYPOINT_SMOKE_MD_NAME).exists()
+    quick_find = payload["observer_artifact_quick_find_smoke_summary"]
+    assert quick_find["success"] is True
+    assert quick_find["observer_artifact_quick_find_present"] is True
+    assert quick_find["quick_find_entry_count"] >= 13
+    assert quick_find["sample_queries_present"] is True
+    assert quick_find["entry_start_here_present"] is True
+    assert quick_find["entry_readme_present"] is True
+    assert quick_find["entry_toc_present"] is True
+    assert quick_find["entry_map_present"] is True
+    assert quick_find["entry_replay_viewer_present"] is True
+    assert quick_find["entry_dashboard_present"] is True
+    assert quick_find["entry_bundle_manifest_present"] is True
+    assert quick_find["entry_artifact_index_present"] is True
+    assert quick_find["entry_handoff_present"] is True
+    assert quick_find["query_入口_returns_start_here"] is True
+    assert quick_find["query_start_here_returns_start_here"] is True
+    assert quick_find["query_readme_returns_readme"] is True
+    assert quick_find["query_目录_returns_toc"] is True
+    assert quick_find["query_toc_returns_toc"] is True
+    assert quick_find["query_关系图_returns_map"] is True
+    assert quick_find["query_map_returns_map"] is True
+    assert quick_find["query_回放_returns_replay"] is True
+    assert quick_find["query_dashboard_returns_dashboard"] is True
+    assert quick_find["query_仪表盘_returns_dashboard"] is True
+    assert quick_find["query_bundle_returns_bundle"] is True
+    assert quick_find["query_handoff_returns_handoff"] is True
+    assert quick_find["no_result_query_safe"] is True
+    assert quick_find["filesystem_search_used"] is False
+    assert quick_find["html_escape_check_passed"] is True
+    assert quick_find["files_copied"] is False
+    assert quick_find["archive_created"] is False
+    assert quick_find["upload_attempted"] is False
+    assert quick_find["email_sent"] is False
+    assert quick_find["command_executed"] is False
+    assert quick_find["file_opened"] is False
+    assert quick_find["unsafe_path_hits"] == []
+    assert quick_find["production_db_path_included"] is False
+    assert quick_find["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_ARTIFACT_QUICK_FIND_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_QUICK_FIND_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_QUICK_FIND_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -1711,6 +1755,42 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "dev_only=true" in artifact_map_entrypoint_md
     assert "not_authoritative=true" in artifact_map_entrypoint_md
     assert "raw_provider_body_persisted=false" in artifact_map_entrypoint_md
+    quick_find_md = (
+        tmp_path / OBSERVER_ARTIFACT_QUICK_FIND_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    assert "Observer artifact quick-find smoke" in quick_find_md
+    assert "观战产物快速查找 smoke" in quick_find_md
+    assert "Observer Artifact Quick Find / 观战产物快速查找" in quick_find_md
+    assert "Quick Find / 快速查找" in quick_find_md
+    assert "Search Alias / 搜索别名" in quick_find_md
+    assert "Artifact Role / 产物角色" in quick_find_md
+    assert "Category / 分类" in quick_find_md
+    assert "Open Priority / 打开优先级" in quick_find_md
+    assert "Safe Local Artifact / 安全本地产物" in quick_find_md
+    assert "No command executed / 未执行命令" in quick_find_md
+    assert "Observer Start Here / 观战入口页" in quick_find_md
+    assert "Observer Run README / 观战运行说明" in quick_find_md
+    assert "Observer Artifact TOC / 观战产物目录" in quick_find_md
+    assert "Observer Artifact Map / 观战产物关系图" in quick_find_md
+    assert "Replay Viewer / 回放页面" in quick_find_md
+    assert "Observer Dashboard / 观战仪表盘" in quick_find_md
+    assert "Bundle Manifest / 运行包清单" in quick_find_md
+    assert "Artifact Index / 产物索引" in quick_find_md
+    assert "Observer Handoff Summary / 观战交接摘要" in quick_find_md
+    assert "query_入口_returns_start_here=true" in quick_find_md
+    assert "query_关系图_returns_map=true" in quick_find_md
+    assert "query_回放_returns_replay=true" in quick_find_md
+    assert "filesystem_search_used=false" in quick_find_md
+    assert "html_escape_check_passed=true" in quick_find_md
+    assert "public_safe=true" in quick_find_md
+    assert "dev_only=true" in quick_find_md
+    assert "not_authoritative=true" in quick_find_md
+    assert "raw_provider_body_persisted=false" in quick_find_md
+    quick_find_html = (
+        tmp_path / OBSERVER_ARTIFACT_QUICK_FIND_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "Observer Artifact Quick Find / 观战产物快速查找" in quick_find_html
+    assert "<script" not in quick_find_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")
