@@ -35,6 +35,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_quick_find_smoke_summary,
     build_observer_quick_find_entrypoint_smoke_summary,
     build_observer_quick_find_entrypoint_summary,
+    build_observer_artifact_navigator_hub,
+    build_observer_artifact_navigator_smoke_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
     build_observer_start_here_page,
@@ -76,6 +78,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_quick_find_html,
     render_observer_artifact_quick_find_markdown,
     render_observer_quick_find_entrypoint_smoke_markdown,
+    render_observer_artifact_navigator_hub_html,
+    render_observer_artifact_navigator_hub_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
     render_observer_start_here_html,
@@ -3587,6 +3591,176 @@ def test_observer_quick_find_entrypoint_smoke_is_public_safe(
     ):
         assert text in markdown
     assert "data/coc_runner.db" not in markdown
+
+
+def test_observer_artifact_navigator_hub_builds_deterministic_cards(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    first = build_observer_artifact_navigator_hub(playback)
+    second = build_observer_artifact_navigator_hub(playback)
+    cards = {card.card_id: card for card in first.cards}
+
+    assert first.as_payload() == second.as_payload()
+    assert first.observer_artifact_navigator_present is True
+    assert first.hub_card_count == 11
+    assert tuple(cards) == (
+        "start-here",
+        "replay-viewer",
+        "dashboard",
+        "quick-find",
+        "toc",
+        "map",
+        "readme",
+        "bundle-manifest",
+        "artifact-index",
+        "handoff",
+        "diagnostics",
+    )
+    assert cards["start-here"].artifact_id == "start_here_html"
+    assert cards["start-here"].use_this_when == "Open the run / 打开运行"
+    assert cards["replay-viewer"].artifact_id == "replay_viewer_html"
+    assert cards["replay-viewer"].use_this_when == "Read the session / 阅读跑团"
+    assert cards["dashboard"].artifact_id in {
+        "observer_dashboard_html",
+        "html_report",
+    }
+    assert cards["dashboard"].use_this_when == "Compact overview / 紧凑概览"
+    assert cards["quick-find"].artifact_id == "artifact_quick_find_html"
+    assert cards["quick-find"].use_this_when == (
+        "Search by keyword / 按关键词查找"
+    )
+    assert cards["toc"].artifact_id == "artifact_toc_html"
+    assert cards["toc"].use_this_when == "Browse by category / 按分类浏览"
+    assert cards["map"].artifact_id == "artifact_map_html"
+    assert cards["map"].use_this_when == (
+        "Understand relationships / 理解关系"
+    )
+    assert cards["readme"].artifact_id == "observer_readme_html"
+    assert cards["readme"].use_this_when == "Instructions / 使用说明"
+    assert cards["bundle-manifest"].artifact_id == (
+        "observer_bundle_manifest_html"
+    )
+    assert cards["bundle-manifest"].use_this_when == "Verify bundle / 校验运行包"
+    assert cards["artifact-index"].artifact_id == "observer_artifact_index_html"
+    assert cards["artifact-index"].use_this_when == (
+        "Safe open targets / 安全打开目标"
+    )
+    assert cards["handoff"].artifact_id == "observer_handoff_html"
+    assert cards["handoff"].use_this_when == "Compact handoff / 简短交接"
+    assert cards["diagnostics"].artifact_id in {
+        "gameplay_eval_json",
+        "gameplay_eval_md",
+    }
+    assert cards["diagnostics"].use_this_when == "Diagnostics / 诊断"
+    assert first.entrypoint_artifact_id == "start_here_html"
+    assert first.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert first.search_artifact_id == "artifact_quick_find_html"
+    assert first.navigation_artifact_id == "artifact_toc_html"
+    assert first.map_artifact_id == "artifact_map_html"
+    assert first.guide_artifact_id == "observer_readme_html"
+    assert first.filesystem_search_used is False
+
+
+def test_observer_artifact_navigator_renders_public_safe_smoke(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    hub = build_observer_artifact_navigator_hub(playback)
+    markdown = render_observer_artifact_navigator_hub_markdown(hub)
+    html = render_observer_artifact_navigator_hub_html(hub)
+    smoke = build_observer_artifact_navigator_smoke_summary(playback)
+
+    required = (
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Navigator Hub / 导航中心",
+        "Use this when / 适用场景",
+        "Open the run / 打开运行",
+        "Read the session / 阅读跑团",
+        "Compact overview / 紧凑概览",
+        "Search by keyword / 按关键词查找",
+        "Browse by category / 按分类浏览",
+        "Understand relationships / 理解关系",
+        "Instructions / 使用说明",
+        "Verify bundle / 校验运行包",
+        "Safe open targets / 安全打开目标",
+        "Compact handoff / 简短交接",
+        "Diagnostics / 诊断",
+        "Observer Artifact Quick Find / 观战产物快速查找",
+    )
+    for text in (markdown, html):
+        for label in required:
+            assert label in text
+        assert "data/coc_runner.db" not in text
+    assert "<script" not in html.casefold()
+    assert smoke["success"] is True
+    assert smoke["observer_artifact_navigator_present"] is True
+    assert smoke["hub_card_count"] == 11
+    for key in (
+        "card_start_here_present",
+        "card_replay_viewer_present",
+        "card_dashboard_present",
+        "card_quick_find_present",
+        "card_toc_present",
+        "card_map_present",
+        "card_readme_present",
+        "card_bundle_manifest_present",
+        "card_artifact_index_present",
+        "card_handoff_present",
+        "card_diagnostics_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["file_opened"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_observer_artifact_navigator_excludes_arbitrary_paths(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    unsafe_progress = GuiProgressSummary(
+        run_state=progress.run_state,
+        elapsed_seconds=progress.elapsed_seconds,
+        current_milestone=progress.current_milestone,
+        timeline_items=progress.timeline_items,
+        quality_summary=progress.quality_summary,
+        artifact_availability=progress.artifact_availability,
+        safe_to_open_paths={
+            **progress.safe_to_open_paths,
+            "unknown": str(tmp_path / "unknown.txt"),
+            "artifact_quick_find_html": "https://example.com/search.html",
+        },
+    )
+    playback = build_observer_playback_summary(
+        unsafe_progress,
+        project_root=tmp_path,
+    )
+    hub = build_observer_artifact_navigator_hub(playback)
+    payload_text = json.dumps(hub.as_payload(), sort_keys=True)
+
+    assert "unknown" not in payload_text
+    assert "https://example.com" not in payload_text
+    assert "data/coc_runner.db" not in payload_text
+    assert hub.filesystem_search_used is False
 
 
 def test_observer_artifact_quick_find_excludes_arbitrary_paths(

@@ -994,6 +994,63 @@ class ObserverQuickFindEntrypointSummary:
 
 
 @dataclass(frozen=True)
+class ObserverArtifactNavigatorCard:
+    card_id: str
+    artifact_id: str
+    label: str
+    use_this_when: str
+    open_priority: int
+    artifact_kind: str
+    path: str
+    safe_to_open: bool = True
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObserverArtifactNavigatorHub:
+    observer_artifact_navigator_present: bool
+    title: str = "Observer Artifact Navigator / 观战产物导航器"
+    subtitle: str = "Navigator Hub / 导航中心"
+    hub_card_count: int = 0
+    cards: tuple[ObserverArtifactNavigatorCard, ...] = field(default_factory=tuple)
+    entrypoint_artifact_id: str = ""
+    recommended_viewer_artifact_id: str = ""
+    search_artifact_id: str = ""
+    navigation_artifact_id: str = ""
+    map_artifact_id: str = ""
+    guide_artifact_id: str = ""
+    markdown_render_present: bool = False
+    html_render_present: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["cards"] = [card.as_payload() for card in self.cards]
+        return payload
+
+
+@dataclass(frozen=True)
 class ObserverArtifactQuickFindEntry:
     artifact_id: str
     label: str
@@ -6372,6 +6429,340 @@ def render_observer_quick_find_entrypoint_smoke_markdown(
     return sanitize_observer_dashboard_render_section("\n".join(lines))
 
 
+def build_observer_artifact_navigator_hub(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverArtifactNavigatorHub:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    artifacts = {
+        artifact.artifact_id: artifact for artifact in artifact_index.artifacts
+    }
+    card_definitions: tuple[tuple[str, tuple[str, ...], str], ...] = (
+        ("start-here", ("start_here_html",), "Open the run / 打开运行"),
+        (
+            "replay-viewer",
+            ("replay_viewer_html",),
+            "Read the session / 阅读跑团",
+        ),
+        (
+            "dashboard",
+            ("observer_dashboard_html", "html_report"),
+            "Compact overview / 紧凑概览",
+        ),
+        (
+            "quick-find",
+            ("artifact_quick_find_html",),
+            "Search by keyword / 按关键词查找",
+        ),
+        (
+            "toc",
+            ("artifact_toc_html",),
+            "Browse by category / 按分类浏览",
+        ),
+        (
+            "map",
+            ("artifact_map_html",),
+            "Understand relationships / 理解关系",
+        ),
+        (
+            "readme",
+            ("observer_readme_html",),
+            "Instructions / 使用说明",
+        ),
+        (
+            "bundle-manifest",
+            ("observer_bundle_manifest_html",),
+            "Verify bundle / 校验运行包",
+        ),
+        (
+            "artifact-index",
+            ("observer_artifact_index_html",),
+            "Safe open targets / 安全打开目标",
+        ),
+        (
+            "handoff",
+            ("observer_handoff_html",),
+            "Compact handoff / 简短交接",
+        ),
+        (
+            "diagnostics",
+            ("gameplay_eval_json", "gameplay_eval_md"),
+            "Diagnostics / 诊断",
+        ),
+    )
+    cards = tuple(
+        card
+        for card_id, candidates, use_this_when in card_definitions
+        for card in (
+            _observer_artifact_navigator_card(
+                card_id,
+                candidates,
+                use_this_when,
+                artifacts,
+            ),
+        )
+        if card is not None
+    )
+    hub = ObserverArtifactNavigatorHub(
+        observer_artifact_navigator_present=bool(cards),
+        hub_card_count=len(cards),
+        cards=cards,
+        entrypoint_artifact_id=(
+            "start_here_html" if "start_here_html" in artifacts else ""
+        ),
+        recommended_viewer_artifact_id=(
+            "replay_viewer_html" if "replay_viewer_html" in artifacts else ""
+        ),
+        search_artifact_id=(
+            "artifact_quick_find_html"
+            if "artifact_quick_find_html" in artifacts
+            else ""
+        ),
+        navigation_artifact_id=(
+            "artifact_toc_html" if "artifact_toc_html" in artifacts else ""
+        ),
+        map_artifact_id=(
+            "artifact_map_html" if "artifact_map_html" in artifacts else ""
+        ),
+        guide_artifact_id=(
+            "observer_readme_html" if "observer_readme_html" in artifacts else ""
+        ),
+        markdown_render_present=True,
+        html_render_present=True,
+        public_safe=artifact_index.public_safe,
+        dev_only=artifact_index.dev_only,
+        not_authoritative=artifact_index.not_authoritative,
+        raw_provider_body_persisted=artifact_index.raw_provider_body_persisted,
+        production_db_touched=artifact_index.production_db_touched,
+        canonical_state_mutated=artifact_index.canonical_state_mutated,
+        review_enqueued=artifact_index.review_enqueued,
+        table_loop_used=artifact_index.table_loop_used,
+        behavior_memory_updated=artifact_index.behavior_memory_updated,
+    )
+    return sanitize_observer_artifact_navigator_hub(hub)
+
+
+def sanitize_observer_artifact_navigator_hub(
+    hub: ObserverArtifactNavigatorHub,
+) -> ObserverArtifactNavigatorHub:
+    payload_text = json.dumps(hub.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_observer_artifact_navigator_hub()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_observer_artifact_navigator_hub()
+    if (
+        hub.filesystem_search_used
+        or hub.files_copied
+        or hub.archive_created
+        or hub.upload_attempted
+        or hub.email_sent
+        or hub.command_executed
+        or hub.file_opened
+        or hub.settings_persisted
+    ):
+        return _empty_observer_artifact_navigator_hub()
+    seen_card_ids: set[str] = set()
+    for card in hub.cards:
+        if card.card_id in seen_card_ids:
+            return _empty_observer_artifact_navigator_hub()
+        seen_card_ids.add(card.card_id)
+        if card.artifact_id not in ARTIFACT_LINK_ORDER:
+            return _empty_observer_artifact_navigator_hub()
+        if not card.safe_to_open:
+            return _empty_observer_artifact_navigator_hub()
+        if _safe_artifact_path_text(card.path) != card.path:
+            return _empty_observer_artifact_navigator_hub()
+    return hub
+
+
+def render_observer_artifact_navigator_hub_markdown(
+    hub: ObserverArtifactNavigatorHub,
+) -> str:
+    lines = [
+        f"## {hub.title}",
+        "",
+        hub.subtitle,
+        "Use this when / 适用场景",
+        f"hub_card_count={hub.hub_card_count}",
+    ]
+    for card in hub.cards:
+        lines.extend(
+            (
+                f"- {card.label}",
+                f"  card_id={card.card_id}",
+                f"  artifact_id={card.artifact_id}",
+                f"  use_this_when={card.use_this_when}",
+                f"  open_priority={card.open_priority}",
+                f"  safe_to_open={str(card.safe_to_open).lower()}",
+                f"  path={card.path}",
+            )
+        )
+    lines.extend(
+        (
+            "Open the run / 打开运行",
+            "Read the session / 阅读跑团",
+            "Compact overview / 紧凑概览",
+            "Search by keyword / 按关键词查找",
+            "Browse by category / 按分类浏览",
+            "Understand relationships / 理解关系",
+            "Instructions / 使用说明",
+            "Verify bundle / 校验运行包",
+            "Safe open targets / 安全打开目标",
+            "Compact handoff / 简短交接",
+            "Diagnostics / 诊断",
+            "Observer Start Here / 观战入口页",
+            "Replay Viewer / 回放页面",
+            "Observer Dashboard / 观战仪表盘",
+            "Observer Artifact Quick Find / 观战产物快速查找",
+            "Observer Artifact TOC / 观战产物目录",
+            "Observer Artifact Map / 观战产物关系图",
+            "Observer Run README / 观战运行说明",
+            "Bundle Manifest / 运行包清单",
+            "Artifact Index / 产物索引",
+            "Observer Handoff Summary / 观战交接摘要",
+            "Safe Local Artifact / 安全本地产物",
+            f"entrypoint_artifact_id={hub.entrypoint_artifact_id}",
+            f"recommended_viewer_artifact_id={hub.recommended_viewer_artifact_id}",
+            f"search_artifact_id={hub.search_artifact_id}",
+            f"navigation_artifact_id={hub.navigation_artifact_id}",
+            f"map_artifact_id={hub.map_artifact_id}",
+            f"guide_artifact_id={hub.guide_artifact_id}",
+            f"filesystem_search_used={str(hub.filesystem_search_used).lower()}",
+            f"public_safe={str(hub.public_safe).lower()}",
+            f"dev_only={str(hub.dev_only).lower()}",
+            f"not_authoritative={str(hub.not_authoritative).lower()}",
+            f"raw_provider_body_persisted={str(hub.raw_provider_body_persisted).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_artifact_navigator_hub_html(
+    hub: ObserverArtifactNavigatorHub,
+) -> str:
+    cards = "".join(
+        (
+            "<article class=\"navigator-card\">"
+            f"<h3>{escape(card.label)}</h3>"
+            f"<p>Use this when / 适用场景: {escape(card.use_this_when)}</p>"
+            f"<p><code>{escape(card.artifact_id)}</code></p>"
+            f"<p>open_priority={card.open_priority}; "
+            f"safe_to_open={str(card.safe_to_open).lower()}</p>"
+            f"<code>{escape(card.path)}</code>"
+            "</article>"
+        )
+        for card in hub.cards
+    )
+    html = (
+        '<section class="observer-artifact-navigator" data-preview-only="true">'
+        f"<h2>{escape(hub.title)}</h2>"
+        f"<h3>{escape(hub.subtitle)}</h3>"
+        "<p>Use this when / 适用场景</p>"
+        f"<p>hub_card_count={hub.hub_card_count}</p>"
+        f"<div>{cards}</div>"
+        "<p>Open the run / 打开运行; Read the session / 阅读跑团; "
+        "Compact overview / 紧凑概览; Search by keyword / 按关键词查找; "
+        "Browse by category / 按分类浏览; Understand relationships / 理解关系; "
+        "Instructions / 使用说明; Verify bundle / 校验运行包; "
+        "Safe open targets / 安全打开目标; Compact handoff / 简短交接; "
+        "Diagnostics / 诊断</p>"
+        "<p>Observer Start Here / 观战入口页; Replay Viewer / 回放页面; "
+        "Observer Dashboard / 观战仪表盘; "
+        "Observer Artifact Quick Find / 观战产物快速查找; "
+        "Observer Artifact TOC / 观战产物目录; "
+        "Observer Artifact Map / 观战产物关系图; "
+        "Observer Run README / 观战运行说明; Bundle Manifest / 运行包清单; "
+        "Artifact Index / 产物索引; Observer Handoff Summary / 观战交接摘要</p>"
+        "<p>Safe Local Artifact / 安全本地产物; No command executed / 未执行命令</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_artifact_navigator_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    hub = build_observer_artifact_navigator_hub(playback_summary)
+    markdown = render_observer_artifact_navigator_hub_markdown(hub)
+    html = render_observer_artifact_navigator_hub_html(hub)
+    combined = (
+        json.dumps(hub.as_payload(), ensure_ascii=False)
+        + "\n"
+        + markdown
+        + "\n"
+        + html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    card_ids = {card.card_id for card in hub.cards}
+    html_escape_check_passed = _observer_artifact_navigator_html_escape_check()
+    return {
+        "success": (
+            hub.observer_artifact_navigator_present
+            and hub.hub_card_count == 11
+            and hub.entrypoint_artifact_id == "start_here_html"
+            and hub.recommended_viewer_artifact_id == "replay_viewer_html"
+            and hub.search_artifact_id == "artifact_quick_find_html"
+            and hub.navigation_artifact_id == "artifact_toc_html"
+            and hub.map_artifact_id == "artifact_map_html"
+            and hub.guide_artifact_id == "observer_readme_html"
+            and html_escape_check_passed
+            and not forbidden_hits
+        ),
+        "observer_artifact_navigator_present": (
+            hub.observer_artifact_navigator_present
+        ),
+        "hub_card_count": hub.hub_card_count,
+        "card_start_here_present": "start-here" in card_ids,
+        "card_replay_viewer_present": "replay-viewer" in card_ids,
+        "card_dashboard_present": "dashboard" in card_ids,
+        "card_quick_find_present": "quick-find" in card_ids,
+        "card_toc_present": "toc" in card_ids,
+        "card_map_present": "map" in card_ids,
+        "card_readme_present": "readme" in card_ids,
+        "card_bundle_manifest_present": "bundle-manifest" in card_ids,
+        "card_artifact_index_present": "artifact-index" in card_ids,
+        "card_handoff_present": "handoff" in card_ids,
+        "card_diagnostics_present": "diagnostics" in card_ids,
+        "entrypoint_artifact_id": hub.entrypoint_artifact_id,
+        "recommended_viewer_artifact_id": hub.recommended_viewer_artifact_id,
+        "search_artifact_id": hub.search_artifact_id,
+        "navigation_artifact_id": hub.navigation_artifact_id,
+        "map_artifact_id": hub.map_artifact_id,
+        "guide_artifact_id": hub.guide_artifact_id,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "filesystem_search_used": hub.filesystem_search_used,
+        "files_copied": hub.files_copied,
+        "archive_created": hub.archive_created,
+        "upload_attempted": hub.upload_attempted,
+        "email_sent": hub.email_sent,
+        "command_executed": hub.command_executed,
+        "file_opened": hub.file_opened,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": hub.public_safe,
+        "dev_only": hub.dev_only,
+        "not_authoritative": hub.not_authoritative,
+        "raw_provider_body_persisted": hub.raw_provider_body_persisted,
+        "production_db_touched": hub.production_db_touched,
+        "canonical_state_mutated": hub.canonical_state_mutated,
+        "review_enqueued": hub.review_enqueued,
+        "table_loop_used": hub.table_loop_used,
+        "behavior_memory_updated": hub.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "cards": [card.as_payload() for card in hub.cards],
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
 def classify_observer_artifact_toc_groups(
     artifact_index: ObserverArtifactLandingIndex,
     bundle_manifest: ObserverRunBundleManifest,
@@ -7455,6 +7846,12 @@ def _empty_observer_quick_find_entrypoint_summary() -> ObserverQuickFindEntrypoi
     )
 
 
+def _empty_observer_artifact_navigator_hub() -> ObserverArtifactNavigatorHub:
+    return ObserverArtifactNavigatorHub(
+        observer_artifact_navigator_present=False,
+    )
+
+
 def _empty_observer_artifact_quick_find_index() -> ObserverArtifactQuickFindIndex:
     return ObserverArtifactQuickFindIndex(
         observer_artifact_quick_find_present=False,
@@ -7511,6 +7908,34 @@ def _observer_artifact_quick_find_aliases(
         *common.get(artifact_id, ()),
     )
     return tuple(dict.fromkeys(_safe_text(alias) for alias in aliases if _safe_text(alias)))
+
+
+def _observer_artifact_navigator_card(
+    card_id: str,
+    candidate_ids: Sequence[str],
+    use_this_when: str,
+    artifacts: Mapping[str, ObserverArtifactIndexEntry],
+) -> ObserverArtifactNavigatorCard | None:
+    artifact = next(
+        (
+            artifacts[artifact_id]
+            for artifact_id in candidate_ids
+            if artifact_id in artifacts
+        ),
+        None,
+    )
+    if artifact is None:
+        return None
+    return ObserverArtifactNavigatorCard(
+        card_id=card_id,
+        artifact_id=artifact.artifact_id,
+        label=artifact.label,
+        use_this_when=use_this_when,
+        open_priority=artifact.open_priority,
+        artifact_kind=artifact.artifact_kind,
+        path=artifact.path,
+        safe_to_open=artifact.safe_to_open,
+    )
 
 
 def _observer_artifact_quick_find_category(artifact_id: str) -> str:
@@ -7624,6 +8049,27 @@ def _quick_find_entrypoint_text_includes_quick_find(text: str) -> bool:
         and "Quick Find / 快速查找" in text
         and "Search Alias / 搜索别名" in text
     )
+
+
+def _observer_artifact_navigator_html_escape_check() -> bool:
+    hub = ObserverArtifactNavigatorHub(
+        observer_artifact_navigator_present=True,
+        hub_card_count=1,
+        cards=(
+            ObserverArtifactNavigatorCard(
+                card_id="unsafe",
+                artifact_id="start_here_html",
+                label="<script>alert(1)</script>",
+                use_this_when="<b>unsafe</b>",
+                open_priority=1,
+                artifact_kind="html",
+                path="build-artifacts/local-model-baseline/demo/<script>.html",
+            ),
+        ),
+        entrypoint_artifact_id="start_here_html",
+    )
+    html = render_observer_artifact_navigator_hub_html(hub)
+    return "<script" not in html.casefold() and "&lt;script&gt;" in html
 
 
 def _artifact_index_html_escape_check() -> bool:

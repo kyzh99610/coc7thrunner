@@ -43,6 +43,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_QUICK_FIND_PREVIEW_NAME,
     OBSERVER_QUICK_FIND_ENTRYPOINT_SMOKE_JSON_NAME,
     OBSERVER_QUICK_FIND_ENTRYPOINT_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_JSON_NAME,
+    OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_NAVIGATOR_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -778,6 +781,16 @@ def test_gui_state_disables_start_while_running() -> None:
 def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     tmp_path: Path,
 ) -> None:
+    (tmp_path / "ai-sandbox-real-provider-gameplay-depth-eval.json").write_text(
+        json.dumps(
+            {
+                "completed_runs": 1,
+                "success_rate": 1.0,
+                "overall_depth_label": "good-demo-investigation",
+            }
+        ),
+        encoding="utf-8",
+    )
     payload = run_headless_smoke(_config(tmp_path))
 
     assert payload["ok"] is True
@@ -1098,7 +1111,7 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert artifact_map["bundle_manifest_node_present"] is True
     assert artifact_map["artifact_index_node_present"] is True
     assert artifact_map["handoff_node_present"] is True
-    assert artifact_map["diagnostics_node_present"] is False
+    assert artifact_map["diagnostics_node_present"] is True
     assert artifact_map["run_json_node_present"] is False
     assert artifact_map["output_folder_node_present"] is True
     assert artifact_map["start_here_to_replay_viewer_edge_present"] is True
@@ -1235,6 +1248,43 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert quick_find_entrypoint["forbidden_hits"] == []
     assert (tmp_path / OBSERVER_QUICK_FIND_ENTRYPOINT_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_QUICK_FIND_ENTRYPOINT_SMOKE_MD_NAME).exists()
+    navigator = payload["observer_artifact_navigator_smoke_summary"]
+    assert navigator["success"] is True
+    assert navigator["observer_artifact_navigator_present"] is True
+    assert navigator["hub_card_count"] == 11
+    assert navigator["card_start_here_present"] is True
+    assert navigator["card_replay_viewer_present"] is True
+    assert navigator["card_dashboard_present"] is True
+    assert navigator["card_quick_find_present"] is True
+    assert navigator["card_toc_present"] is True
+    assert navigator["card_map_present"] is True
+    assert navigator["card_readme_present"] is True
+    assert navigator["card_bundle_manifest_present"] is True
+    assert navigator["card_artifact_index_present"] is True
+    assert navigator["card_handoff_present"] is True
+    assert navigator["card_diagnostics_present"] is True
+    assert navigator["entrypoint_artifact_id"] == "start_here_html"
+    assert navigator["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert navigator["search_artifact_id"] == "artifact_quick_find_html"
+    assert navigator["navigation_artifact_id"] == "artifact_toc_html"
+    assert navigator["map_artifact_id"] == "artifact_map_html"
+    assert navigator["guide_artifact_id"] == "observer_readme_html"
+    assert navigator["markdown_render_present"] is True
+    assert navigator["html_render_present"] is True
+    assert navigator["html_escape_check_passed"] is True
+    assert navigator["filesystem_search_used"] is False
+    assert navigator["files_copied"] is False
+    assert navigator["archive_created"] is False
+    assert navigator["upload_attempted"] is False
+    assert navigator["email_sent"] is False
+    assert navigator["command_executed"] is False
+    assert navigator["file_opened"] is False
+    assert navigator["unsafe_path_hits"] == []
+    assert navigator["production_db_path_included"] is False
+    assert navigator["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_NAVIGATOR_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -1862,6 +1912,40 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "dev_only=true" in quick_find_entrypoint_md
     assert "not_authoritative=true" in quick_find_entrypoint_md
     assert "raw_provider_body_persisted=false" in quick_find_entrypoint_md
+    navigator_md = (
+        tmp_path / OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Observer artifact navigator smoke",
+        "观战产物导航器 smoke",
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Navigator Hub / 导航中心",
+        "Use this when / 适用场景",
+        "Open the run / 打开运行",
+        "Read the session / 阅读跑团",
+        "Compact overview / 紧凑概览",
+        "Search by keyword / 按关键词查找",
+        "Browse by category / 按分类浏览",
+        "Understand relationships / 理解关系",
+        "Instructions / 使用说明",
+        "Verify bundle / 校验运行包",
+        "Safe open targets / 安全打开目标",
+        "Compact handoff / 简短交接",
+        "Diagnostics / 诊断",
+        "Observer Artifact Quick Find / 观战产物快速查找",
+        "filesystem_search_used=false",
+        "html_escape_check_passed=true",
+        "public_safe=true",
+        "dev_only=true",
+        "not_authoritative=true",
+        "raw_provider_body_persisted=false",
+    ):
+        assert text in navigator_md
+    navigator_html = (
+        tmp_path / OBSERVER_ARTIFACT_NAVIGATOR_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "Observer Artifact Navigator / 观战产物导航器" in navigator_html
+    assert "<script" not in navigator_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

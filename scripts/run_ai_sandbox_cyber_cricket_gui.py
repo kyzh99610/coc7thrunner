@@ -93,6 +93,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_quick_find_index,
     build_observer_artifact_quick_find_smoke_summary,
     build_observer_quick_find_entrypoint_smoke_summary,
+    build_observer_artifact_navigator_hub,
+    build_observer_artifact_navigator_smoke_summary,
     build_observer_artifact_index_smoke_summary,
     build_observer_artifact_landing_index,
     build_observer_run_bundle_manifest,
@@ -127,6 +129,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_quick_find_html,
     render_observer_artifact_quick_find_markdown,
     render_observer_quick_find_entrypoint_smoke_markdown,
+    render_observer_artifact_navigator_hub_html,
+    render_observer_artifact_navigator_hub_markdown,
     render_observer_artifact_index_html,
     render_observer_artifact_index_markdown,
     render_observer_bundle_manifest_html,
@@ -255,6 +259,15 @@ OBSERVER_QUICK_FIND_ENTRYPOINT_SMOKE_JSON_NAME = (
 )
 OBSERVER_QUICK_FIND_ENTRYPOINT_SMOKE_MD_NAME = (
     "observer-quick-find-entrypoint-smoke.md"
+)
+OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_JSON_NAME = (
+    "observer-artifact-navigator-smoke.json"
+)
+OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_MD_NAME = (
+    "observer-artifact-navigator-smoke.md"
+)
+OBSERVER_ARTIFACT_NAVIGATOR_PREVIEW_NAME = (
+    "observer-artifact-navigator-preview.html"
 )
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
@@ -1196,6 +1209,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     quick_find_entrypoint_md_path = (
         output_dir / OBSERVER_QUICK_FIND_ENTRYPOINT_SMOKE_MD_NAME
     )
+    navigator_json_path = output_dir / OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_JSON_NAME
+    navigator_md_path = output_dir / OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_MD_NAME
+    navigator_preview_path = output_dir / OBSERVER_ARTIFACT_NAVIGATOR_PREVIEW_NAME
     bundle_manifest_json_path = (
         output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME
     )
@@ -1299,6 +1315,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["observer_quick_find_entrypoint_smoke_md_path"] = str(
         quick_find_entrypoint_md_path
     )
+    report_payload["observer_artifact_navigator_smoke_json_path"] = str(
+        navigator_json_path
+    )
+    report_payload["observer_artifact_navigator_smoke_md_path"] = str(
+        navigator_md_path
+    )
+    report_payload["observer_artifact_navigator_preview_path"] = str(
+        navigator_preview_path
+    )
     report_payload["observer_run_bundle_manifest_smoke_json_path"] = str(
         bundle_manifest_json_path
     )
@@ -1359,6 +1384,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     quick_find_entrypoint_smoke = (
         build_observer_quick_find_entrypoint_smoke_summary(playback)
     )
+    navigator_hub = build_observer_artifact_navigator_hub(playback)
+    navigator_markdown = render_observer_artifact_navigator_hub_markdown(
+        navigator_hub
+    )
+    navigator_html = render_observer_artifact_navigator_hub_html(navigator_hub)
+    navigator_smoke = build_observer_artifact_navigator_smoke_summary(playback)
     for target_payload in (payload, report_payload):
         target_payload["observer_artifact_toc_summary"] = artifact_toc.as_payload()
         target_payload["observer_artifact_toc_markdown"] = artifact_toc_markdown
@@ -1386,6 +1417,16 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         )
         target_payload["observer_quick_find_entrypoint_smoke_summary"] = (
             quick_find_entrypoint_smoke
+        )
+        target_payload["observer_artifact_navigator_summary"] = (
+            navigator_hub.as_payload()
+        )
+        target_payload["observer_artifact_navigator_markdown"] = (
+            navigator_markdown
+        )
+        target_payload["observer_artifact_navigator_html"] = navigator_html
+        target_payload["observer_artifact_navigator_smoke_summary"] = (
+            navigator_smoke
         )
     report_payload["observer_handoff_summary_smoke_json_path"] = str(
         handoff_json_path
@@ -1546,6 +1587,20 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         ),
         encoding="utf-8",
     )
+    navigator_json_path.write_text(
+        json.dumps(
+            navigator_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    navigator_md_path.write_text(
+        _render_observer_artifact_navigator_smoke_md(navigator_smoke),
+        encoding="utf-8",
+    )
+    navigator_preview_path.write_text(navigator_html, encoding="utf-8")
     bundle_manifest_json_path.write_text(
         json.dumps(
             _public_observer_run_bundle_manifest_smoke_payload(
@@ -3604,6 +3659,67 @@ def _render_observer_artifact_quick_find_smoke_md(
             f"query_入口_returns_start_here={str(payload.get('query_入口_returns_start_here')).lower()}",
             f"query_关系图_returns_map={str(payload.get('query_关系图_returns_map')).lower()}",
             f"query_回放_returns_replay={str(payload.get('query_回放_returns_replay')).lower()}",
+            markdown_section,
+            f"filesystem_search_used={str(payload.get('filesystem_search_used')).lower()}",
+            f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
+            f"public_safe={str(payload.get('public_safe')).lower()}",
+            f"dev_only={str(payload.get('dev_only')).lower()}",
+            f"not_authoritative={str(payload.get('not_authoritative')).lower()}",
+            f"raw_provider_body_persisted={str(payload.get('raw_provider_body_persisted')).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def _render_observer_artifact_navigator_smoke_md(
+    payload: Mapping[str, Any],
+) -> str:
+    forbidden_hits = ", ".join(
+        str(item) for item in _list(payload.get("forbidden_hits"))
+    )
+    forbidden_hits = forbidden_hits or "none"
+    markdown_section = _text(payload.get("markdown_section"))
+    return "\n".join(
+        (
+            "# Observer artifact navigator smoke",
+            "",
+            "## 观战产物导航器 smoke",
+            "",
+            f"- success: `{payload.get('success')}`",
+            f"- observer_artifact_navigator_present: `{payload.get('observer_artifact_navigator_present')}`",
+            f"- hub_card_count: `{payload.get('hub_card_count')}`",
+            f"- html_escape_check_passed: `{payload.get('html_escape_check_passed')}`",
+            f"- filesystem_search_used: `{payload.get('filesystem_search_used')}`",
+            f"- forbidden_hits: `{forbidden_hits}`",
+            "",
+            "Observer Artifact Navigator / 观战产物导航器",
+            "Navigator Hub / 导航中心",
+            "Use this when / 适用场景",
+            "Open the run / 打开运行",
+            "Read the session / 阅读跑团",
+            "Compact overview / 紧凑概览",
+            "Search by keyword / 按关键词查找",
+            "Browse by category / 按分类浏览",
+            "Understand relationships / 理解关系",
+            "Instructions / 使用说明",
+            "Verify bundle / 校验运行包",
+            "Safe open targets / 安全打开目标",
+            "Compact handoff / 简短交接",
+            "Diagnostics / 诊断",
+            "Observer Start Here / 观战入口页",
+            "Replay Viewer / 回放页面",
+            "Observer Dashboard / 观战仪表盘",
+            "Observer Artifact Quick Find / 观战产物快速查找",
+            "Observer Artifact TOC / 观战产物目录",
+            "Observer Artifact Map / 观战产物关系图",
+            "Observer Run README / 观战运行说明",
+            "Bundle Manifest / 运行包清单",
+            "Artifact Index / 产物索引",
+            "Observer Handoff Summary / 观战交接摘要",
             markdown_section,
             f"filesystem_search_used={str(payload.get('filesystem_search_used')).lower()}",
             f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
