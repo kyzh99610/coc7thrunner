@@ -27,6 +27,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_toc_entrypoint_smoke_summary,
     build_observer_artifact_toc_entrypoint_summary,
     build_observer_artifact_toc_smoke_summary,
+    build_observer_artifact_relationship_map,
+    build_observer_artifact_map_smoke_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
     build_observer_start_here_page,
@@ -62,6 +64,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_toc_html,
     render_observer_artifact_toc_entrypoint_smoke_markdown,
     render_observer_artifact_toc_markdown,
+    render_observer_artifact_map_html,
+    render_observer_artifact_map_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
     render_observer_start_here_html,
@@ -3128,6 +3132,154 @@ def test_observer_artifact_toc_entrypoint_smoke_summary_is_public_safe(
     assert "No files copied / 未复制文件" in markdown
     assert "raw_provider_body_persisted=false" in markdown
     assert "data/coc_runner.db" not in markdown
+
+
+def test_observer_artifact_relationship_map_is_deterministic(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    first = build_observer_artifact_relationship_map(playback)
+    second = build_observer_artifact_relationship_map(playback)
+    nodes = {node.node_id: node for node in first.nodes}
+    edges = {
+        (edge.source_id, edge.target_id, edge.edge_kind)
+        for edge in first.edges
+    }
+
+    assert first.as_payload() == second.as_payload()
+    assert first.observer_artifact_map_present is True
+    assert first.node_count == len(first.nodes)
+    assert first.edge_count == len(first.edges)
+    assert first.node_count >= 20
+    assert first.edge_count >= 20
+    assert nodes["start_here_html"].node_kind == "entrypoint"
+    assert nodes["observer_readme_html"].node_kind == "guide"
+    assert nodes["artifact_toc_html"].node_kind == "navigation"
+    assert nodes["replay_viewer_html"].node_kind == "viewer"
+    assert nodes["observer_dashboard_html"].node_kind == "dashboard"
+    assert nodes["observer_handoff_html"].node_kind == "summary"
+    assert nodes["observer_bundle_manifest_html"].node_kind == "manifest"
+    assert nodes["gameplay_eval_json"].node_kind == "diagnostic"
+    assert nodes["variant_run_json"].node_kind == "raw_safe_data"
+    assert nodes["output_folder"].node_kind == "folder"
+    assert ("start_here_html", "replay_viewer_html", "opens_first") in edges
+    assert ("start_here_html", "observer_readme_html", "links_to") in edges
+    assert ("start_here_html", "artifact_toc_html", "links_to") in edges
+    assert (
+        "observer_readme_html",
+        "observer_bundle_manifest_html",
+        "explains",
+    ) in edges
+    assert (
+        "artifact_toc_html",
+        "observer_artifact_index_html",
+        "groups",
+    ) in edges
+    assert any(
+        source == "observer_bundle_manifest_html" and edge_kind == "contains"
+        for source, _target, edge_kind in edges
+    )
+    assert first.entrypoint_artifact_id == "start_here_html"
+    assert first.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert first.guide_artifact_id == "observer_readme_html"
+    assert first.navigation_artifact_id == "artifact_toc_html"
+    assert first.public_safe is True
+    assert first.dev_only is True
+    assert first.not_authoritative is True
+
+
+def test_observer_artifact_relationship_map_renders_safe_smoke(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    relationship_map = build_observer_artifact_relationship_map(playback)
+    markdown = render_observer_artifact_map_markdown(relationship_map)
+    html = render_observer_artifact_map_html(relationship_map)
+    smoke = build_observer_artifact_map_smoke_summary(playback)
+
+    for text in (markdown, html):
+        assert "Observer Artifact Map / 观战产物关系图" in text
+        assert "Artifact Relationship Map / 产物关系图" in text
+        assert "Nodes / 节点" in text
+        assert "Edges / 关系" in text
+        assert "Entrypoint / 入口" in text
+        assert "Guide / 说明" in text
+        assert "Navigation / 导航" in text
+        assert "Viewer / 查看器" in text
+        assert "Dashboard / 仪表盘" in text
+        assert "Summary / 摘要" in text
+        assert "Manifest / 清单" in text
+        assert "Diagnostics / 诊断" in text
+        assert "Raw Safe Data / 安全原始数据" in text
+        assert "Observer Start Here / 观战入口页" in text
+        assert "Observer Run README / 观战运行说明" in text
+        assert "Observer Artifact TOC / 观战产物目录" in text
+        assert "Replay Viewer / 回放页面" in text
+        assert "Safe Local Artifact / 安全本地产物" in text
+        assert "data/coc_runner.db" not in text
+    assert "<script" not in html.casefold()
+    assert smoke["success"] is True
+    assert smoke["observer_artifact_map_present"] is True
+    assert smoke["nodes_present"] is True
+    assert smoke["edges_present"] is True
+    assert smoke["start_here_node_present"] is True
+    assert smoke["readme_node_present"] is True
+    assert smoke["toc_node_present"] is True
+    assert smoke["replay_viewer_node_present"] is True
+    assert smoke["dashboard_node_present"] is True
+    assert smoke["bundle_manifest_node_present"] is True
+    assert smoke["artifact_index_node_present"] is True
+    assert smoke["handoff_node_present"] is True
+    assert smoke["diagnostics_node_present"] is True
+    assert smoke["run_json_node_present"] is True
+    assert smoke["output_folder_node_present"] is True
+    assert smoke["start_here_to_replay_viewer_edge_present"] is True
+    assert smoke["start_here_to_readme_edge_present"] is True
+    assert smoke["start_here_to_toc_edge_present"] is True
+    assert smoke["readme_to_bundle_edge_present"] is True
+    assert smoke["toc_to_artifact_index_edge_present"] is True
+    assert smoke["bundle_to_included_artifacts_edges_present"] is True
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["file_opened"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_observer_artifact_relationship_map_excludes_arbitrary_paths(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    unsafe_progress = GuiProgressSummary(
+        run_state=progress.run_state,
+        elapsed_seconds=progress.elapsed_seconds,
+        current_milestone=progress.current_milestone,
+        timeline_items=progress.timeline_items,
+        quality_summary=progress.quality_summary,
+        artifact_availability=progress.artifact_availability,
+        safe_to_open_paths={
+            **progress.safe_to_open_paths,
+            "unknown": str(tmp_path / "unknown.txt"),
+            "artifact_toc_html": "https://example.com/toc.html",
+        },
+    )
+    playback = build_observer_playback_summary(unsafe_progress, project_root=tmp_path)
+    relationship_map = build_observer_artifact_relationship_map(playback)
+    payload_text = json.dumps(relationship_map.as_payload(), sort_keys=True)
+
+    assert "unknown" not in payload_text
+    assert "https://example.com" not in payload_text
+    assert "data/coc_runner.db" not in payload_text
 
 
 def test_observer_artifact_toc_rejects_unsafe_extra_paths(tmp_path: Path) -> None:

@@ -33,6 +33,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_TOC_PREVIEW_NAME,
     OBSERVER_ARTIFACT_TOC_ENTRYPOINT_SMOKE_JSON_NAME,
     OBSERVER_ARTIFACT_TOC_ENTRYPOINT_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_MAP_SMOKE_JSON_NAME,
+    OBSERVER_ARTIFACT_MAP_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_MAP_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1073,6 +1076,47 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert artifact_toc_entrypoint["forbidden_hits"] == []
     assert (tmp_path / OBSERVER_ARTIFACT_TOC_ENTRYPOINT_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_TOC_ENTRYPOINT_SMOKE_MD_NAME).exists()
+    artifact_map = payload["observer_artifact_map_smoke_summary"]
+    assert artifact_map["success"] is True
+    assert artifact_map["observer_artifact_map_present"] is True
+    assert artifact_map["node_count"] >= 13
+    assert artifact_map["edge_count"] >= 20
+    assert artifact_map["nodes_present"] is True
+    assert artifact_map["edges_present"] is True
+    assert artifact_map["start_here_node_present"] is True
+    assert artifact_map["readme_node_present"] is True
+    assert artifact_map["toc_node_present"] is True
+    assert artifact_map["replay_viewer_node_present"] is True
+    assert artifact_map["dashboard_node_present"] is True
+    assert artifact_map["bundle_manifest_node_present"] is True
+    assert artifact_map["artifact_index_node_present"] is True
+    assert artifact_map["handoff_node_present"] is True
+    assert artifact_map["diagnostics_node_present"] is False
+    assert artifact_map["run_json_node_present"] is False
+    assert artifact_map["output_folder_node_present"] is True
+    assert artifact_map["start_here_to_replay_viewer_edge_present"] is True
+    assert artifact_map["start_here_to_readme_edge_present"] is True
+    assert artifact_map["start_here_to_toc_edge_present"] is True
+    assert artifact_map["readme_to_bundle_edge_present"] is True
+    assert artifact_map["toc_to_artifact_index_edge_present"] is True
+    assert artifact_map["bundle_to_included_artifacts_edges_present"] is True
+    assert artifact_map["entrypoint_artifact_id"] == "start_here_html"
+    assert artifact_map["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert artifact_map["guide_artifact_id"] == "observer_readme_html"
+    assert artifact_map["navigation_artifact_id"] == "artifact_toc_html"
+    assert artifact_map["html_escape_check_passed"] is True
+    assert artifact_map["files_copied"] is False
+    assert artifact_map["archive_created"] is False
+    assert artifact_map["upload_attempted"] is False
+    assert artifact_map["email_sent"] is False
+    assert artifact_map["command_executed"] is False
+    assert artifact_map["file_opened"] is False
+    assert artifact_map["unsafe_path_hits"] == []
+    assert artifact_map["production_db_path_included"] is False
+    assert artifact_map["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_ARTIFACT_MAP_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_MAP_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_MAP_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -1572,6 +1616,39 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "dev_only=true" in artifact_toc_entrypoint_md
     assert "not_authoritative=true" in artifact_toc_entrypoint_md
     assert "raw_provider_body_persisted=false" in artifact_toc_entrypoint_md
+    artifact_map_md = (tmp_path / OBSERVER_ARTIFACT_MAP_SMOKE_MD_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "Observer artifact map smoke" in artifact_map_md
+    assert "观战产物关系图 smoke" in artifact_map_md
+    assert "Observer Artifact Map / 观战产物关系图" in artifact_map_md
+    assert "Artifact Relationship Map / 产物关系图" in artifact_map_md
+    assert "Nodes / 节点" in artifact_map_md
+    assert "Edges / 关系" in artifact_map_md
+    assert "Entrypoint / 入口" in artifact_map_md
+    assert "Guide / 说明" in artifact_map_md
+    assert "Navigation / 导航" in artifact_map_md
+    assert "Viewer / 查看器" in artifact_map_md
+    assert "Dashboard / 仪表盘" in artifact_map_md
+    assert "Summary / 摘要" in artifact_map_md
+    assert "Manifest / 清单" in artifact_map_md
+    assert "Diagnostics / 诊断" in artifact_map_md
+    assert "Raw Safe Data / 安全原始数据" in artifact_map_md
+    assert "Observer Start Here / 观战入口页" in artifact_map_md
+    assert "Observer Run README / 观战运行说明" in artifact_map_md
+    assert "Observer Artifact TOC / 观战产物目录" in artifact_map_md
+    assert "Replay Viewer / 回放页面" in artifact_map_md
+    assert "Safe Local Artifact / 安全本地产物" in artifact_map_md
+    assert "html_escape_check_passed=true" in artifact_map_md
+    assert "public_safe=true" in artifact_map_md
+    assert "dev_only=true" in artifact_map_md
+    assert "not_authoritative=true" in artifact_map_md
+    assert "raw_provider_body_persisted=false" in artifact_map_md
+    artifact_map_html = (tmp_path / OBSERVER_ARTIFACT_MAP_PREVIEW_NAME).read_text(
+        encoding="utf-8"
+    )
+    assert "Observer Artifact Map / 观战产物关系图" in artifact_map_html
+    assert "<script" not in artifact_map_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

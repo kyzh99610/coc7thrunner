@@ -836,6 +836,76 @@ class ObserverArtifactTocEntrypointSummary:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverArtifactMapNode:
+    node_id: str
+    node_kind: str
+    label: str
+    artifact_kind: str
+    path: str
+    safe_to_open: bool = True
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObserverArtifactMapEdge:
+    edge_id: str
+    source_id: str
+    target_id: str
+    edge_kind: str
+    label: str
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObserverArtifactRelationshipMap:
+    observer_artifact_map_present: bool
+    title: str = "Observer Artifact Map / 观战产物关系图"
+    subtitle: str = "Artifact Relationship Map / 产物关系图"
+    node_count: int = 0
+    edge_count: int = 0
+    nodes: tuple[ObserverArtifactMapNode, ...] = field(default_factory=tuple)
+    edges: tuple[ObserverArtifactMapEdge, ...] = field(default_factory=tuple)
+    entrypoint_artifact_id: str = ""
+    recommended_viewer_artifact_id: str = ""
+    guide_artifact_id: str = ""
+    navigation_artifact_id: str = ""
+    markdown_render_present: bool = False
+    html_render_present: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["nodes"] = [node.as_payload() for node in self.nodes]
+        payload["edges"] = [edge.as_payload() for edge in self.edges]
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "start_here_html": ("Start Here HTML / 入口页 HTML", "html"),
     "start_here_md": ("Start Here Markdown / 入口页 Markdown", "markdown"),
@@ -4643,6 +4713,463 @@ def render_observer_artifact_toc_entrypoint_smoke_markdown(
     return sanitize_observer_dashboard_render_section("\n".join(lines))
 
 
+def classify_observer_artifact_map_nodes(
+    artifact_index: ObserverArtifactLandingIndex,
+) -> tuple[ObserverArtifactMapNode, ...]:
+    return tuple(
+        ObserverArtifactMapNode(
+            node_id=artifact.artifact_id,
+            node_kind=_observer_artifact_map_node_kind(artifact.artifact_id),
+            label=artifact.label,
+            artifact_kind=artifact.artifact_kind,
+            path=artifact.path,
+            safe_to_open=artifact.safe_to_open,
+        )
+        for artifact in artifact_index.artifacts
+    )
+
+
+def build_observer_artifact_map_edges(
+    nodes: Sequence[ObserverArtifactMapNode],
+    bundle_manifest: ObserverRunBundleManifest,
+) -> tuple[ObserverArtifactMapEdge, ...]:
+    node_ids = {node.node_id for node in nodes}
+    rows: list[ObserverArtifactMapEdge] = []
+
+    def add(
+        source_id: str,
+        target_id: str,
+        edge_kind: str,
+        label: str,
+    ) -> None:
+        if source_id not in node_ids or target_id not in node_ids:
+            return
+        edge_id = f"{source_id}-{edge_kind}-{target_id}"
+        if any(edge.edge_id == edge_id for edge in rows):
+            return
+        rows.append(
+            ObserverArtifactMapEdge(
+                edge_id=edge_id,
+                source_id=source_id,
+                target_id=target_id,
+                edge_kind=edge_kind,
+                label=label,
+            )
+        )
+
+    add("start_here_html", "replay_viewer_html", "opens_first", "Open First / 优先打开")
+    add("start_here_html", "observer_readme_html", "links_to", "Guide / 说明")
+    add("start_here_html", "artifact_toc_html", "links_to", "Navigation / 导航")
+    add(
+        "start_here_html",
+        "observer_dashboard_html",
+        "links_to",
+        "Dashboard / 仪表盘",
+    )
+    for target_id, label in (
+        ("start_here_html", "Entrypoint / 入口"),
+        ("replay_viewer_html", "Viewer / 查看器"),
+        ("observer_dashboard_html", "Dashboard / 仪表盘"),
+        ("observer_bundle_manifest_html", "Manifest / 清单"),
+        ("observer_handoff_html", "Summary / 摘要"),
+    ):
+        add("observer_readme_html", target_id, "explains", label)
+    for node in nodes:
+        if node.node_id != "artifact_toc_html":
+            add(
+                "artifact_toc_html",
+                node.node_id,
+                "groups",
+                "Table of Contents / 目录",
+            )
+    for artifact in bundle_manifest.artifacts:
+        if artifact.artifact_id != "observer_bundle_manifest_html":
+            add(
+                "observer_bundle_manifest_html",
+                artifact.artifact_id,
+                "contains",
+                "Contains / 包含",
+            )
+    add(
+        "observer_artifact_index_html",
+        "replay_viewer_html",
+        "recommends",
+        "Recommended Viewer / 推荐回放页面",
+    )
+    add(
+        "observer_handoff_html",
+        "start_here_html",
+        "links_to",
+        "Entrypoint / 入口",
+    )
+    add(
+        "observer_handoff_html",
+        "replay_viewer_html",
+        "links_to",
+        "Viewer / 查看器",
+    )
+    for diagnostic_id in (
+        "gameplay_eval_json",
+        "gameplay_eval_md",
+        "launcher_status_json",
+        "launcher_status_md",
+    ):
+        add(
+            diagnostic_id,
+            "variant_run_json",
+            "diagnoses",
+            "Diagnostics / 诊断",
+        )
+    for surface_id in (
+        "replay_viewer_html",
+        "html_report",
+        "observer_dashboard_html",
+    ):
+        add(
+            surface_id,
+            "variant_run_json",
+            "generated_from",
+            "Generated From / 生成来源",
+        )
+    return tuple(rows)
+
+
+def build_observer_artifact_relationship_map(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverArtifactRelationshipMap:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    bundle_manifest = build_observer_run_bundle_manifest(playback_summary)
+    toc_entrypoint = build_observer_artifact_toc_entrypoint_summary(playback_summary)
+    nodes = classify_observer_artifact_map_nodes(artifact_index)
+    edges = build_observer_artifact_map_edges(nodes, bundle_manifest)
+    relationship_map = ObserverArtifactRelationshipMap(
+        observer_artifact_map_present=bool(nodes and edges),
+        node_count=len(nodes),
+        edge_count=len(edges),
+        nodes=nodes,
+        edges=edges,
+        entrypoint_artifact_id=toc_entrypoint.entrypoint_artifact_id,
+        recommended_viewer_artifact_id=(
+            toc_entrypoint.recommended_viewer_artifact_id
+        ),
+        guide_artifact_id=toc_entrypoint.guide_artifact_id,
+        navigation_artifact_id=toc_entrypoint.navigation_artifact_id,
+        markdown_render_present=True,
+        html_render_present=True,
+        public_safe=(
+            artifact_index.public_safe
+            and bundle_manifest.public_safe
+            and toc_entrypoint.public_safe
+        ),
+        dev_only=(
+            artifact_index.dev_only
+            and bundle_manifest.dev_only
+            and toc_entrypoint.dev_only
+        ),
+        not_authoritative=(
+            artifact_index.not_authoritative
+            and bundle_manifest.not_authoritative
+            and toc_entrypoint.not_authoritative
+        ),
+        raw_provider_body_persisted=(
+            artifact_index.raw_provider_body_persisted
+            or bundle_manifest.raw_provider_body_persisted
+            or toc_entrypoint.raw_provider_body_persisted
+        ),
+        production_db_touched=(
+            artifact_index.production_db_touched
+            or bundle_manifest.production_db_touched
+            or toc_entrypoint.production_db_touched
+        ),
+        canonical_state_mutated=(
+            artifact_index.canonical_state_mutated
+            or bundle_manifest.canonical_state_mutated
+            or toc_entrypoint.canonical_state_mutated
+        ),
+        review_enqueued=(
+            artifact_index.review_enqueued
+            or bundle_manifest.review_enqueued
+            or toc_entrypoint.review_enqueued
+        ),
+        table_loop_used=(
+            artifact_index.table_loop_used
+            or bundle_manifest.table_loop_used
+            or toc_entrypoint.table_loop_used
+        ),
+        behavior_memory_updated=(
+            artifact_index.behavior_memory_updated
+            or bundle_manifest.behavior_memory_updated
+            or toc_entrypoint.behavior_memory_updated
+        ),
+    )
+    return sanitize_observer_artifact_relationship_map(relationship_map)
+
+
+def sanitize_observer_artifact_relationship_map(
+    relationship_map: ObserverArtifactRelationshipMap,
+) -> ObserverArtifactRelationshipMap:
+    payload_text = json.dumps(relationship_map.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_observer_artifact_relationship_map()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_observer_artifact_relationship_map()
+    if (
+        relationship_map.files_copied
+        or relationship_map.archive_created
+        or relationship_map.upload_attempted
+        or relationship_map.email_sent
+        or relationship_map.command_executed
+        or relationship_map.file_opened
+        or relationship_map.settings_persisted
+    ):
+        return _empty_observer_artifact_relationship_map()
+    node_ids = {node.node_id for node in relationship_map.nodes}
+    for node in relationship_map.nodes:
+        if node.node_id not in ARTIFACT_LINK_ORDER:
+            return _empty_observer_artifact_relationship_map()
+        if not node.safe_to_open or _safe_artifact_path_text(node.path) != node.path:
+            return _empty_observer_artifact_relationship_map()
+    for edge in relationship_map.edges:
+        if edge.source_id not in node_ids or edge.target_id not in node_ids:
+            return _empty_observer_artifact_relationship_map()
+    return relationship_map
+
+
+def render_observer_artifact_map_markdown(
+    relationship_map: ObserverArtifactRelationshipMap,
+) -> str:
+    lines = [
+        f"## {relationship_map.title}",
+        "",
+        relationship_map.subtitle,
+        "Nodes / 节点",
+        "Entrypoint / 入口",
+        "Guide / 说明",
+        "Navigation / 导航",
+        "Viewer / 查看器",
+        "Dashboard / 仪表盘",
+        "Summary / 摘要",
+        "Manifest / 清单",
+        "Diagnostics / 诊断",
+        "Raw Safe Data / 安全原始数据",
+        "Safe Local Artifact / 安全本地产物",
+        f"node_count={relationship_map.node_count}",
+    ]
+    for node in relationship_map.nodes:
+        lines.extend(
+            (
+                f"- {node.label}",
+                f"  node_id={node.node_id}",
+                f"  node_kind={node.node_kind}",
+                f"  artifact_kind={node.artifact_kind}",
+                f"  safe_to_open={str(node.safe_to_open).lower()}",
+            )
+        )
+    lines.extend(("Edges / 关系", f"edge_count={relationship_map.edge_count}"))
+    for edge in relationship_map.edges:
+        lines.append(
+            f"- {edge.source_id} --{edge.edge_kind}--> {edge.target_id}: {edge.label}"
+        )
+    lines.extend(
+        (
+            "Observer Start Here / 观战入口页",
+            "Observer Run README / 观战运行说明",
+            "Observer Artifact TOC / 观战产物目录",
+            "Replay Viewer / 回放页面",
+            f"entrypoint_artifact_id={relationship_map.entrypoint_artifact_id}",
+            f"recommended_viewer_artifact_id={relationship_map.recommended_viewer_artifact_id}",
+            f"guide_artifact_id={relationship_map.guide_artifact_id}",
+            f"navigation_artifact_id={relationship_map.navigation_artifact_id}",
+            f"public_safe={str(relationship_map.public_safe).lower()}",
+            f"dev_only={str(relationship_map.dev_only).lower()}",
+            f"not_authoritative={str(relationship_map.not_authoritative).lower()}",
+            f"raw_provider_body_persisted={str(relationship_map.raw_provider_body_persisted).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_artifact_map_html(
+    relationship_map: ObserverArtifactRelationshipMap,
+) -> str:
+    nodes = "".join(
+        (
+            "<li>"
+            f"<strong>{escape(node.label)}</strong> "
+            f"<code>{escape(node.node_id)}</code> "
+            f"<span>{escape(node.node_kind)}</span>"
+            "</li>"
+        )
+        for node in relationship_map.nodes
+    )
+    edges = "".join(
+        (
+            "<li>"
+            f"<code>{escape(edge.source_id)}</code> "
+            f"<span>{escape(edge.label)}</span> "
+            f"<code>{escape(edge.target_id)}</code>"
+            "</li>"
+        )
+        for edge in relationship_map.edges
+    )
+    html = (
+        '<section class="observer-artifact-map" data-preview-only="true">'
+        f"<h2>{escape(relationship_map.title)}</h2>"
+        f"<h3>{escape(relationship_map.subtitle)}</h3>"
+        "<p>Entrypoint / 入口; Guide / 说明; Navigation / 导航; "
+        "Viewer / 查看器; Dashboard / 仪表盘; Summary / 摘要; "
+        "Manifest / 清单; Diagnostics / 诊断; Raw Safe Data / 安全原始数据</p>"
+        f"<h3>Nodes / 节点</h3><p>node_count={relationship_map.node_count}</p>"
+        f"<ul>{nodes}</ul>"
+        f"<h3>Edges / 关系</h3><p>edge_count={relationship_map.edge_count}</p>"
+        f"<ul>{edges}</ul>"
+        "<p>Observer Start Here / 观战入口页; Observer Run README / 观战运行说明; "
+        "Observer Artifact TOC / 观战产物目录; Replay Viewer / 回放页面; "
+        "Safe Local Artifact / 安全本地产物</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_artifact_map_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    relationship_map = build_observer_artifact_relationship_map(playback_summary)
+    markdown = render_observer_artifact_map_markdown(relationship_map)
+    html = render_observer_artifact_map_html(relationship_map)
+    combined = (
+        json.dumps(relationship_map.as_payload(), ensure_ascii=False)
+        + "\n"
+        + markdown
+        + "\n"
+        + html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    node_ids = {node.node_id for node in relationship_map.nodes}
+    edge_keys = {
+        (edge.source_id, edge.target_id, edge.edge_kind)
+        for edge in relationship_map.edges
+    }
+    bundle_targets = {
+        edge.target_id
+        for edge in relationship_map.edges
+        if edge.source_id == "observer_bundle_manifest_html"
+        and edge.edge_kind == "contains"
+    }
+    html_escape_check_passed = _observer_artifact_map_html_escape_check()
+    return {
+        "success": (
+            relationship_map.observer_artifact_map_present
+            and bool(relationship_map.nodes)
+            and bool(relationship_map.edges)
+            and relationship_map.entrypoint_artifact_id == "start_here_html"
+            and relationship_map.recommended_viewer_artifact_id
+            == "replay_viewer_html"
+            and relationship_map.guide_artifact_id == "observer_readme_html"
+            and relationship_map.navigation_artifact_id == "artifact_toc_html"
+            and html_escape_check_passed
+            and not forbidden_hits
+        ),
+        "observer_artifact_map_present": relationship_map.observer_artifact_map_present,
+        "node_count": relationship_map.node_count,
+        "edge_count": relationship_map.edge_count,
+        "nodes_present": bool(relationship_map.nodes),
+        "edges_present": bool(relationship_map.edges),
+        "start_here_node_present": "start_here_html" in node_ids,
+        "readme_node_present": "observer_readme_html" in node_ids,
+        "toc_node_present": "artifact_toc_html" in node_ids,
+        "replay_viewer_node_present": "replay_viewer_html" in node_ids,
+        "dashboard_node_present": bool(
+            {"observer_dashboard_html", "html_report"} & node_ids
+        ),
+        "bundle_manifest_node_present": "observer_bundle_manifest_html" in node_ids,
+        "artifact_index_node_present": "observer_artifact_index_html" in node_ids,
+        "handoff_node_present": "observer_handoff_html" in node_ids,
+        "diagnostics_node_present": bool(
+            {
+                "gameplay_eval_json",
+                "gameplay_eval_md",
+                "launcher_status_json",
+                "launcher_status_md",
+            }
+            & node_ids
+        ),
+        "run_json_node_present": "variant_run_json" in node_ids,
+        "output_folder_node_present": "output_folder" in node_ids,
+        "start_here_to_replay_viewer_edge_present": (
+            "start_here_html",
+            "replay_viewer_html",
+            "opens_first",
+        )
+        in edge_keys,
+        "start_here_to_readme_edge_present": (
+            "start_here_html",
+            "observer_readme_html",
+            "links_to",
+        )
+        in edge_keys,
+        "start_here_to_toc_edge_present": (
+            "start_here_html",
+            "artifact_toc_html",
+            "links_to",
+        )
+        in edge_keys,
+        "readme_to_bundle_edge_present": (
+            "observer_readme_html",
+            "observer_bundle_manifest_html",
+            "explains",
+        )
+        in edge_keys,
+        "toc_to_artifact_index_edge_present": (
+            "artifact_toc_html",
+            "observer_artifact_index_html",
+            "groups",
+        )
+        in edge_keys,
+        "bundle_to_included_artifacts_edges_present": bool(bundle_targets),
+        "entrypoint_artifact_id": relationship_map.entrypoint_artifact_id,
+        "recommended_viewer_artifact_id": (
+            relationship_map.recommended_viewer_artifact_id
+        ),
+        "guide_artifact_id": relationship_map.guide_artifact_id,
+        "navigation_artifact_id": relationship_map.navigation_artifact_id,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "files_copied": relationship_map.files_copied,
+        "archive_created": relationship_map.archive_created,
+        "upload_attempted": relationship_map.upload_attempted,
+        "email_sent": relationship_map.email_sent,
+        "command_executed": relationship_map.command_executed,
+        "file_opened": relationship_map.file_opened,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": relationship_map.public_safe,
+        "dev_only": relationship_map.dev_only,
+        "not_authoritative": relationship_map.not_authoritative,
+        "raw_provider_body_persisted": (
+            relationship_map.raw_provider_body_persisted
+        ),
+        "production_db_touched": relationship_map.production_db_touched,
+        "canonical_state_mutated": relationship_map.canonical_state_mutated,
+        "review_enqueued": relationship_map.review_enqueued,
+        "table_loop_used": relationship_map.table_loop_used,
+        "behavior_memory_updated": relationship_map.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "nodes": [node.as_payload() for node in relationship_map.nodes],
+        "edges": [edge.as_payload() for edge in relationship_map.edges],
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
 def classify_observer_artifact_toc_groups(
     artifact_index: ObserverArtifactLandingIndex,
     bundle_manifest: ObserverRunBundleManifest,
@@ -5687,6 +6214,50 @@ def _empty_observer_artifact_toc_entrypoint_summary() -> ObserverArtifactTocEntr
     )
 
 
+def _empty_observer_artifact_relationship_map() -> ObserverArtifactRelationshipMap:
+    return ObserverArtifactRelationshipMap(
+        observer_artifact_map_present=False,
+    )
+
+
+def _observer_artifact_map_node_kind(artifact_id: str) -> str:
+    if artifact_id in {"start_here_html", "start_here_md"}:
+        return "entrypoint"
+    if artifact_id in {"observer_readme_html", "observer_readme_md"}:
+        return "guide"
+    if artifact_id in {"artifact_toc_html", "artifact_toc_md"}:
+        return "navigation"
+    if artifact_id == "replay_viewer_html":
+        return "viewer"
+    if artifact_id in {"observer_dashboard_html", "html_report"}:
+        return "dashboard"
+    if artifact_id in {
+        "observer_handoff_html",
+        "observer_handoff_md",
+        "preview_md",
+    }:
+        return "summary"
+    if artifact_id in {
+        "observer_bundle_manifest_html",
+        "observer_bundle_manifest_md",
+        "observer_artifact_index_html",
+        "observer_artifact_index_md",
+    }:
+        return "manifest"
+    if artifact_id in {
+        "gameplay_eval_json",
+        "gameplay_eval_md",
+        "launcher_status_json",
+        "launcher_status_md",
+    }:
+        return "diagnostic"
+    if artifact_id == "variant_run_json":
+        return "raw_safe_data"
+    if artifact_id == "output_folder":
+        return "folder"
+    return "summary"
+
+
 def _toc_entrypoint_text_includes_toc(text: str) -> bool:
     return (
         "Observer Artifact TOC / 观战产物目录" in text
@@ -5738,6 +6309,47 @@ def _observer_artifact_toc_html_escape_check() -> bool:
     )
     html = render_observer_artifact_toc_html(toc)
     return "<script" not in html.casefold() and "&lt;script&gt;" in html
+
+
+def _observer_artifact_map_html_escape_check() -> bool:
+    relationship_map = ObserverArtifactRelationshipMap(
+        observer_artifact_map_present=True,
+        title="<script>alert(1)</script>",
+        node_count=2,
+        edge_count=1,
+        nodes=(
+            ObserverArtifactMapNode(
+                node_id="start_here_html",
+                node_kind="entrypoint",
+                label="<b>Start Here</b>",
+                artifact_kind="html",
+                path="build-artifacts/local-model-baseline/demo/start.html",
+            ),
+            ObserverArtifactMapNode(
+                node_id="replay_viewer_html",
+                node_kind="viewer",
+                label="Replay Viewer",
+                artifact_kind="html",
+                path="build-artifacts/local-model-baseline/demo/replay.html",
+            ),
+        ),
+        edges=(
+            ObserverArtifactMapEdge(
+                edge_id="start-opens-replay",
+                source_id="start_here_html",
+                target_id="replay_viewer_html",
+                edge_kind="opens_first",
+                label="<i>Open First</i>",
+            ),
+        ),
+    )
+    html = render_observer_artifact_map_html(relationship_map)
+    return (
+        "<script" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;Start Here&lt;/b&gt;" in html
+        and "&lt;i&gt;Open First&lt;/i&gt;" in html
+    )
 
 
 def _observer_bundle_id(artifact_index: ObserverArtifactLandingIndex) -> str:
