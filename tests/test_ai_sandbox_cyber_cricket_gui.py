@@ -31,6 +31,8 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_TOC_SMOKE_JSON_NAME,
     OBSERVER_ARTIFACT_TOC_SMOKE_MD_NAME,
     OBSERVER_ARTIFACT_TOC_PREVIEW_NAME,
+    OBSERVER_ARTIFACT_TOC_ENTRYPOINT_SMOKE_JSON_NAME,
+    OBSERVER_ARTIFACT_TOC_ENTRYPOINT_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1041,6 +1043,36 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / OBSERVER_ARTIFACT_TOC_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_TOC_SMOKE_MD_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_TOC_PREVIEW_NAME).exists()
+    artifact_toc_entrypoint = payload[
+        "observer_artifact_toc_entrypoint_smoke_summary"
+    ]
+    assert artifact_toc_entrypoint["success"] is True
+    assert artifact_toc_entrypoint["artifact_toc_entrypoint_present"] is True
+    assert artifact_toc_entrypoint["artifact_toc_html_present"] is True
+    assert artifact_toc_entrypoint["artifact_toc_md_present"] is True
+    assert artifact_toc_entrypoint["navigation_artifact_id"] == "artifact_toc_html"
+    assert artifact_toc_entrypoint["entrypoint_artifact_id"] == "start_here_html"
+    assert (
+        artifact_toc_entrypoint["recommended_viewer_artifact_id"]
+        == "replay_viewer_html"
+    )
+    assert artifact_toc_entrypoint["guide_artifact_id"] == "observer_readme_html"
+    assert artifact_toc_entrypoint["artifact_index_includes_toc"] is True
+    assert artifact_toc_entrypoint["bundle_manifest_includes_toc"] is True
+    assert artifact_toc_entrypoint["related_artifacts_include_toc"] is True
+    assert artifact_toc_entrypoint["start_here_includes_toc"] is True
+    assert artifact_toc_entrypoint["readme_includes_toc"] is True
+    assert artifact_toc_entrypoint["handoff_summary_includes_toc"] is True
+    assert artifact_toc_entrypoint["files_copied"] is False
+    assert artifact_toc_entrypoint["archive_created"] is False
+    assert artifact_toc_entrypoint["upload_attempted"] is False
+    assert artifact_toc_entrypoint["email_sent"] is False
+    assert artifact_toc_entrypoint["command_executed"] is False
+    assert artifact_toc_entrypoint["unsafe_path_hits"] == []
+    assert artifact_toc_entrypoint["production_db_path_included"] is False
+    assert artifact_toc_entrypoint["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_ARTIFACT_TOC_ENTRYPOINT_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_TOC_ENTRYPOINT_SMOKE_MD_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -1517,6 +1549,29 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "<section" in artifact_toc_html
     assert "Observer Artifact TOC / 观战产物目录" in artifact_toc_html
     assert "<script" not in artifact_toc_html.casefold()
+    artifact_toc_entrypoint_md = (
+        tmp_path / OBSERVER_ARTIFACT_TOC_ENTRYPOINT_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    assert "Observer artifact TOC entrypoint smoke" in artifact_toc_entrypoint_md
+    assert "观战产物目录入口产物 smoke" in artifact_toc_entrypoint_md
+    assert "Observer Artifact TOC / 观战产物目录" in artifact_toc_entrypoint_md
+    assert "Artifact TOC HTML / 产物目录 HTML" in artifact_toc_entrypoint_md
+    assert "Artifact TOC Markdown / 产物目录 Markdown" in artifact_toc_entrypoint_md
+    assert "Navigation Artifact / 导航产物" in artifact_toc_entrypoint_md
+    assert "Table of Contents / 目录" in artifact_toc_entrypoint_md
+    assert "Start Here Page / 入口页" in artifact_toc_entrypoint_md
+    assert "Observer Run README / 观战运行说明" in artifact_toc_entrypoint_md
+    assert "Recommended Viewer / 推荐回放页面" in artifact_toc_entrypoint_md
+    assert "Replay Viewer / 回放页面" in artifact_toc_entrypoint_md
+    assert "Safe Local Artifact / 安全本地产物" in artifact_toc_entrypoint_md
+    assert "No files copied / 未复制文件" in artifact_toc_entrypoint_md
+    assert "No archive created / 未创建压缩包" in artifact_toc_entrypoint_md
+    assert "No upload attempted / 未尝试上传" in artifact_toc_entrypoint_md
+    assert "No email sent / 未发送邮件" in artifact_toc_entrypoint_md
+    assert "public_safe=true" in artifact_toc_entrypoint_md
+    assert "dev_only=true" in artifact_toc_entrypoint_md
+    assert "not_authoritative=true" in artifact_toc_entrypoint_md
+    assert "raw_provider_body_persisted=false" in artifact_toc_entrypoint_md
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")
