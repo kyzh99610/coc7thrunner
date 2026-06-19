@@ -906,6 +906,48 @@ class ObserverArtifactRelationshipMap:
         return payload
 
 
+@dataclass(frozen=True)
+class ObserverArtifactMapEntrypointSummary:
+    artifact_map_entrypoint_present: bool
+    artifact_map_html_present: bool = False
+    artifact_map_md_present: bool = False
+    map_artifact_id: str = ""
+    entrypoint_artifact_id: str = ""
+    recommended_viewer_artifact_id: str = ""
+    guide_artifact_id: str = ""
+    navigation_artifact_id: str = ""
+    artifact_index_includes_map: bool = False
+    bundle_manifest_includes_map: bool = False
+    related_artifacts_include_map: bool = False
+    start_here_includes_map: bool = False
+    readme_includes_map: bool = False
+    handoff_summary_includes_map: bool = False
+    toc_includes_map: bool = False
+    artifact_kind_counts: Mapping[str, int] = field(default_factory=dict)
+    safe_to_open_count: int = 0
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["artifact_kind_counts"] = dict(self.artifact_kind_counts)
+        return payload
+
+
 ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "start_here_html": ("Start Here HTML / 入口页 HTML", "html"),
     "start_here_md": ("Start Here Markdown / 入口页 Markdown", "markdown"),
@@ -913,6 +955,8 @@ ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
     "observer_readme_md": ("README Markdown / README Markdown", "markdown"),
     "artifact_toc_html": ("Artifact TOC HTML / 产物目录 HTML", "html"),
     "artifact_toc_md": ("Artifact TOC Markdown / 产物目录 Markdown", "markdown"),
+    "artifact_map_html": ("Artifact Map HTML / 产物关系图 HTML", "html"),
+    "artifact_map_md": ("Artifact Map Markdown / 产物关系图 Markdown", "markdown"),
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
     "observer_dashboard_html": ("Observer Dashboard / 观战仪表盘", "html"),
@@ -942,6 +986,8 @@ ARTIFACT_LINK_ORDER: tuple[str, ...] = (
     "preview_md",
     "artifact_toc_html",
     "artifact_toc_md",
+    "artifact_map_html",
+    "artifact_map_md",
     "gameplay_eval_json",
     "gameplay_eval_md",
     "launcher_status_json",
@@ -972,6 +1018,8 @@ OBSERVER_BUNDLE_OPTIONAL_ARTIFACT_IDS: tuple[str, ...] = (
     "observer_readme_md",
     "artifact_toc_html",
     "artifact_toc_md",
+    "artifact_map_html",
+    "artifact_map_md",
     "observer_dashboard_html",
     "observer_handoff_html",
     "observer_handoff_md",
@@ -1017,13 +1065,22 @@ OBSERVER_ARTIFACT_TOC_HTML_NAME = "observer-artifact-toc-preview.html"
 OBSERVER_ARTIFACT_TOC_MD_NAMES: tuple[str, ...] = (
     "observer-artifact-toc-smoke.md",
 )
+OBSERVER_ARTIFACT_MAP_HTML_NAME = "observer-artifact-map-preview.html"
+OBSERVER_ARTIFACT_MAP_MD_NAMES: tuple[str, ...] = (
+    "observer-artifact-map-smoke.md",
+)
 
 
 TOC_GROUP_DEFINITIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
         "entry-points",
         "Entry Points / 入口",
-        ("start_here_html", "observer_readme_html", "artifact_toc_html"),
+        (
+            "start_here_html",
+            "observer_readme_html",
+            "artifact_toc_html",
+            "artifact_map_html",
+        ),
     ),
     (
         "viewers",
@@ -1044,6 +1101,7 @@ TOC_GROUP_DEFINITIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "observer_artifact_index_html",
             "observer_artifact_index_md",
             "artifact_toc_md",
+            "artifact_map_md",
         ),
     ),
     (
@@ -1697,6 +1755,8 @@ def build_observer_generated_summary_artifact_links(
         "observer_bundle_manifest_md": OBSERVER_RUN_BUNDLE_MANIFEST_MD_NAMES,
         "artifact_toc_html": (OBSERVER_ARTIFACT_TOC_HTML_NAME,),
         "artifact_toc_md": OBSERVER_ARTIFACT_TOC_MD_NAMES,
+        "artifact_map_html": (OBSERVER_ARTIFACT_MAP_HTML_NAME,),
+        "artifact_map_md": OBSERVER_ARTIFACT_MAP_MD_NAMES,
     }
     for artifact_id in fixed_artifacts:
         existing = safe_links.get(artifact_id)
@@ -3031,6 +3091,11 @@ def render_observer_artifact_index_markdown(
             "Observer Artifact TOC / 观战产物目录",
             "Artifact TOC HTML / 产物目录 HTML",
             "Artifact TOC Markdown / 产物目录 Markdown",
+            "Observer Artifact Map / 观战产物关系图",
+            "Artifact Map HTML / 产物关系图 HTML",
+            "Artifact Map Markdown / 产物关系图 Markdown",
+            "Relationship Map / 关系图",
+            "Map Artifact / 关系图产物",
             "Navigation Artifact / 导航产物",
             "Table of Contents / 目录",
             "Guide Artifact / 说明产物",
@@ -3087,6 +3152,9 @@ def render_observer_artifact_index_html(
         "Observer Run README / 观战运行说明; README HTML / README HTML; "
         "README Markdown / README Markdown; Observer Artifact TOC / 观战产物目录; "
         "Artifact TOC HTML / 产物目录 HTML; Artifact TOC Markdown / 产物目录 Markdown; "
+        "Observer Artifact Map / 观战产物关系图; Artifact Map HTML / 产物关系图 HTML; "
+        "Artifact Map Markdown / 产物关系图 Markdown; Relationship Map / 关系图; "
+        "Map Artifact / 关系图产物; "
         "Navigation Artifact / 导航产物; Table of Contents / 目录; Guide Artifact / 说明产物; "
         "Observer Guide / 观战说明</p>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
@@ -3279,6 +3347,11 @@ def render_observer_bundle_manifest_markdown(
             "Observer Artifact TOC / 观战产物目录",
             "Artifact TOC HTML / 产物目录 HTML",
             "Artifact TOC Markdown / 产物目录 Markdown",
+            "Observer Artifact Map / 观战产物关系图",
+            "Artifact Map HTML / 产物关系图 HTML",
+            "Artifact Map Markdown / 产物关系图 Markdown",
+            "Relationship Map / 关系图",
+            "Map Artifact / 关系图产物",
             "Navigation Artifact / 导航产物",
             "Table of Contents / 目录",
             "Guide Artifact / 说明产物",
@@ -3344,6 +3417,9 @@ def render_observer_bundle_manifest_html(
         "Observer Run README / 观战运行说明; README HTML / README HTML; "
         "README Markdown / README Markdown; Observer Artifact TOC / 观战产物目录; "
         "Artifact TOC HTML / 产物目录 HTML; Artifact TOC Markdown / 产物目录 Markdown; "
+        "Observer Artifact Map / 观战产物关系图; Artifact Map HTML / 产物关系图 HTML; "
+        "Artifact Map Markdown / 产物关系图 Markdown; Relationship Map / 关系图; "
+        "Map Artifact / 关系图产物; "
         "Navigation Artifact / 导航产物; Table of Contents / 目录; Guide Artifact / 说明产物; "
         "Observer Guide / 观战说明</p>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
@@ -3528,6 +3604,11 @@ def render_observer_start_here_markdown(
         "Observer Artifact TOC / 观战产物目录",
         "Artifact TOC HTML / 产物目录 HTML",
         "Artifact TOC Markdown / 产物目录 Markdown",
+        "Observer Artifact Map / 观战产物关系图",
+        "Artifact Map HTML / 产物关系图 HTML",
+        "Artifact Map Markdown / 产物关系图 Markdown",
+        "Relationship Map / 关系图",
+        "Map Artifact / 关系图产物",
         "Navigation Artifact / 导航产物",
         "Table of Contents / 目录",
         "Guide Artifact / 说明产物",
@@ -3578,6 +3659,9 @@ def render_observer_start_here_html(
         "Observer Run README / 观战运行说明; README HTML / README HTML; "
         "README Markdown / README Markdown; Observer Artifact TOC / 观战产物目录; "
         "Artifact TOC HTML / 产物目录 HTML; Artifact TOC Markdown / 产物目录 Markdown; "
+        "Observer Artifact Map / 观战产物关系图; Artifact Map HTML / 产物关系图 HTML; "
+        "Artifact Map Markdown / 产物关系图 Markdown; Relationship Map / 关系图; "
+        "Map Artifact / 关系图产物; "
         "Navigation Artifact / 导航产物; Table of Contents / 目录; Guide Artifact / 说明产物; "
         "Observer Guide / 观战说明</p>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
@@ -3903,6 +3987,11 @@ def render_observer_handoff_markdown(
         "Observer Artifact TOC / 观战产物目录",
         "Artifact TOC HTML / 产物目录 HTML",
         "Artifact TOC Markdown / 产物目录 Markdown",
+        "Observer Artifact Map / 观战产物关系图",
+        "Artifact Map HTML / 产物关系图 HTML",
+        "Artifact Map Markdown / 产物关系图 Markdown",
+        "Relationship Map / 关系图",
+        "Map Artifact / 关系图产物",
         "Navigation Artifact / 导航产物",
         "Table of Contents / 目录",
         "Guide Artifact / 说明产物",
@@ -3956,7 +4045,9 @@ def render_observer_handoff_html(
         "Observer Dashboard / 观战仪表盘; Observer Run README / 观战运行说明; "
         "README HTML / README HTML; README Markdown / README Markdown; "
         "Observer Artifact TOC / 观战产物目录; Artifact TOC HTML / 产物目录 HTML; "
-        "Artifact TOC Markdown / 产物目录 Markdown; Navigation Artifact / 导航产物; "
+        "Artifact TOC Markdown / 产物目录 Markdown; Observer Artifact Map / 观战产物关系图; "
+        "Artifact Map HTML / 产物关系图 HTML; Artifact Map Markdown / 产物关系图 Markdown; "
+        "Relationship Map / 关系图; Map Artifact / 关系图产物; Navigation Artifact / 导航产物; "
         "Table of Contents / 目录; Guide Artifact / 说明产物; Observer Guide / 观战说明</p>"
         f"<ul>{safety_rows}</ul>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
@@ -4187,6 +4278,11 @@ def render_observer_run_readme_markdown(readme: ObserverRunReadme) -> str:
         "Observer Artifact TOC / 观战产物目录",
         "Artifact TOC HTML / 产物目录 HTML",
         "Artifact TOC Markdown / 产物目录 Markdown",
+        "Observer Artifact Map / 观战产物关系图",
+        "Artifact Map HTML / 产物关系图 HTML",
+        "Artifact Map Markdown / 产物关系图 Markdown",
+        "Relationship Map / 关系图",
+        "Map Artifact / 关系图产物",
         "Navigation Artifact / 导航产物",
         "Table of Contents / 目录",
         "Bundle Manifest / 运行包清单",
@@ -4242,7 +4338,9 @@ def render_observer_run_readme_html(readme: ObserverRunReadme) -> str:
         "<h3>How to navigate / 如何浏览</h3>"
         "<p>Observer Start Here / 观战入口页; Replay Viewer / 回放页面; "
         "Observer Dashboard / 观战仪表盘; Observer Artifact TOC / 观战产物目录; "
-        "Navigation Artifact / 导航产物; Table of Contents / 目录</p>"
+        "Observer Artifact Map / 观战产物关系图; Relationship Map / 关系图; "
+        "Map Artifact / 关系图产物; Navigation Artifact / 导航产物; "
+        "Table of Contents / 目录</p>"
         "<h3>Artifact guide / 产物说明</h3>"
         f"<p>Artifact Count / 产物数量: {readme.artifact_count}</p>"
         f"<p>{escape(_artifact_kind_count_text(readme.artifact_kind_counts))}</p>"
@@ -5170,6 +5268,268 @@ def build_observer_artifact_map_smoke_summary(
     }
 
 
+def build_observer_artifact_map_entrypoint_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverArtifactMapEntrypointSummary:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    bundle_manifest = build_observer_run_bundle_manifest(playback_summary)
+    related_artifacts = build_related_artifacts_for_timeline_selection(
+        playback_summary,
+        playback_summary.selected_timeline_index,
+    )
+    start_here_page = build_observer_start_here_page(playback_summary)
+    readme = build_observer_run_readme(playback_summary)
+    handoff_summary = build_observer_handoff_summary(playback_summary)
+    toc = build_observer_artifact_toc(playback_summary)
+    entrypoint = select_observer_entrypoint_artifact(artifact_index)
+    recommended = select_recommended_observer_artifact(artifact_index)
+    artifact_ids = {artifact.artifact_id for artifact in artifact_index.artifacts}
+    bundle_ids = {artifact.artifact_id for artifact in bundle_manifest.artifacts}
+    related_ids = {artifact.artifact_id for artifact in related_artifacts.artifact_links}
+    map_ids = {"artifact_map_html", "artifact_map_md"}
+    start_here_text = (
+        render_observer_start_here_markdown(start_here_page)
+        + "\n"
+        + render_observer_start_here_html(start_here_page)
+    )
+    readme_text = (
+        render_observer_run_readme_markdown(readme)
+        + "\n"
+        + render_observer_run_readme_html(readme)
+    )
+    handoff_text = (
+        render_observer_handoff_markdown(handoff_summary)
+        + "\n"
+        + render_observer_handoff_html(handoff_summary)
+    )
+    toc_text = (
+        render_observer_artifact_toc_markdown(toc)
+        + "\n"
+        + render_observer_artifact_toc_html(toc)
+    )
+    summary = ObserverArtifactMapEntrypointSummary(
+        artifact_map_entrypoint_present=(
+            map_ids.issubset(artifact_ids)
+            and map_ids.issubset(bundle_ids)
+            and map_ids.issubset(related_ids)
+        ),
+        artifact_map_html_present="artifact_map_html" in artifact_ids,
+        artifact_map_md_present="artifact_map_md" in artifact_ids,
+        map_artifact_id=(
+            "artifact_map_html" if "artifact_map_html" in artifact_ids else ""
+        ),
+        entrypoint_artifact_id=entrypoint.artifact_id if entrypoint else "",
+        recommended_viewer_artifact_id=recommended.artifact_id if recommended else "",
+        guide_artifact_id=(
+            "observer_readme_html" if "observer_readme_html" in artifact_ids else ""
+        ),
+        navigation_artifact_id=(
+            "artifact_toc_html" if "artifact_toc_html" in artifact_ids else ""
+        ),
+        artifact_index_includes_map=map_ids.issubset(artifact_ids),
+        bundle_manifest_includes_map=map_ids.issubset(bundle_ids),
+        related_artifacts_include_map=map_ids.issubset(related_ids),
+        start_here_includes_map=_map_entrypoint_text_includes_map(start_here_text),
+        readme_includes_map=_map_entrypoint_text_includes_map(readme_text),
+        handoff_summary_includes_map=_map_entrypoint_text_includes_map(handoff_text),
+        toc_includes_map=_map_entrypoint_text_includes_map(toc_text),
+        artifact_kind_counts=artifact_index.artifact_kind_counts,
+        safe_to_open_count=sum(
+            1 for artifact in artifact_index.artifacts if artifact.safe_to_open
+        ),
+        public_safe=(
+            artifact_index.public_safe
+            and bundle_manifest.public_safe
+            and related_artifacts.public_safe
+            and start_here_page.public_safe
+            and readme.public_safe
+            and handoff_summary.public_safe
+            and toc.public_safe
+        ),
+        dev_only=(
+            artifact_index.dev_only
+            and bundle_manifest.dev_only
+            and related_artifacts.dev_only
+            and start_here_page.dev_only
+            and readme.dev_only
+            and handoff_summary.dev_only
+            and toc.dev_only
+        ),
+        not_authoritative=(
+            artifact_index.not_authoritative
+            and bundle_manifest.not_authoritative
+            and related_artifacts.not_authoritative
+            and start_here_page.not_authoritative
+            and readme.not_authoritative
+            and handoff_summary.not_authoritative
+            and toc.not_authoritative
+        ),
+        raw_provider_body_persisted=(
+            artifact_index.raw_provider_body_persisted
+            or bundle_manifest.raw_provider_body_persisted
+            or start_here_page.raw_provider_body_persisted
+            or readme.raw_provider_body_persisted
+            or handoff_summary.raw_provider_body_persisted
+            or toc.raw_provider_body_persisted
+        ),
+        production_db_touched=(
+            artifact_index.production_db_touched
+            or bundle_manifest.production_db_touched
+            or start_here_page.production_db_touched
+            or readme.production_db_touched
+            or handoff_summary.production_db_touched
+            or toc.production_db_touched
+        ),
+        canonical_state_mutated=(
+            artifact_index.canonical_state_mutated
+            or bundle_manifest.canonical_state_mutated
+            or related_artifacts.canonical_state_mutated
+            or start_here_page.canonical_state_mutated
+            or readme.canonical_state_mutated
+            or handoff_summary.canonical_state_mutated
+            or toc.canonical_state_mutated
+        ),
+        review_enqueued=(
+            artifact_index.review_enqueued
+            or bundle_manifest.review_enqueued
+            or related_artifacts.review_enqueued
+            or start_here_page.review_enqueued
+            or readme.review_enqueued
+            or handoff_summary.review_enqueued
+            or toc.review_enqueued
+        ),
+        table_loop_used=(
+            artifact_index.table_loop_used
+            or bundle_manifest.table_loop_used
+            or related_artifacts.table_loop_used
+            or start_here_page.table_loop_used
+            or readme.table_loop_used
+            or handoff_summary.table_loop_used
+            or toc.table_loop_used
+        ),
+        behavior_memory_updated=(
+            artifact_index.behavior_memory_updated
+            or bundle_manifest.behavior_memory_updated
+            or related_artifacts.behavior_memory_updated
+            or start_here_page.behavior_memory_updated
+            or readme.behavior_memory_updated
+            or handoff_summary.behavior_memory_updated
+            or toc.behavior_memory_updated
+        ),
+    )
+    return sanitize_observer_artifact_map_entrypoint_summary(summary)
+
+
+def sanitize_observer_artifact_map_entrypoint_summary(
+    summary: ObserverArtifactMapEntrypointSummary,
+) -> ObserverArtifactMapEntrypointSummary:
+    payload_text = json.dumps(summary.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_observer_artifact_map_entrypoint_summary()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_observer_artifact_map_entrypoint_summary()
+    if (
+        summary.files_copied
+        or summary.archive_created
+        or summary.upload_attempted
+        or summary.email_sent
+        or summary.command_executed
+        or summary.file_opened
+        or summary.settings_persisted
+    ):
+        return _empty_observer_artifact_map_entrypoint_summary()
+    return summary
+
+
+def build_observer_artifact_map_entrypoint_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    summary = build_observer_artifact_map_entrypoint_summary(playback_summary)
+    payload = summary.as_payload()
+    forbidden_hits = _dashboard_forbidden_hits(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    )
+    payload.update(
+        {
+            "success": (
+                summary.artifact_map_entrypoint_present
+                and summary.artifact_map_html_present
+                and summary.artifact_map_md_present
+                and summary.map_artifact_id == "artifact_map_html"
+                and summary.entrypoint_artifact_id == "start_here_html"
+                and summary.recommended_viewer_artifact_id
+                == "replay_viewer_html"
+                and summary.guide_artifact_id == "observer_readme_html"
+                and summary.navigation_artifact_id == "artifact_toc_html"
+                and summary.artifact_index_includes_map
+                and summary.bundle_manifest_includes_map
+                and summary.related_artifacts_include_map
+                and summary.start_here_includes_map
+                and summary.readme_includes_map
+                and summary.handoff_summary_includes_map
+                and summary.toc_includes_map
+                and not forbidden_hits
+            ),
+            "unsafe_path_hits": [],
+            "production_db_path_included": False,
+            "forbidden_hits": forbidden_hits,
+        }
+    )
+    return payload
+
+
+def render_observer_artifact_map_entrypoint_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    lines = [
+        "# Observer artifact map entrypoint smoke",
+        "",
+        "观战产物关系图入口产物 smoke",
+        "",
+        "Observer Artifact Map / 观战产物关系图",
+        "Artifact Map HTML / 产物关系图 HTML",
+        "Artifact Map Markdown / 产物关系图 Markdown",
+        "Relationship Map / 关系图",
+        "Map Artifact / 关系图产物",
+        "Navigation Artifact / 导航产物",
+        "Start Here Page / 入口页",
+        "Observer Run README / 观战运行说明",
+        "Observer Artifact TOC / 观战产物目录",
+        "Recommended Viewer / 推荐回放页面",
+        "Replay Viewer / 回放页面",
+        "Safe Local Artifact / 安全本地产物",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"artifact_map_entrypoint_present={str(bool(payload.get('artifact_map_entrypoint_present'))).lower()}",
+        f"artifact_map_html_present={str(bool(payload.get('artifact_map_html_present'))).lower()}",
+        f"artifact_map_md_present={str(bool(payload.get('artifact_map_md_present'))).lower()}",
+        f"map_artifact_id={_safe_text(payload.get('map_artifact_id')) or 'not_available'}",
+        f"entrypoint_artifact_id={_safe_text(payload.get('entrypoint_artifact_id')) or 'not_available'}",
+        f"recommended_viewer_artifact_id={_safe_text(payload.get('recommended_viewer_artifact_id')) or 'not_available'}",
+        f"guide_artifact_id={_safe_text(payload.get('guide_artifact_id')) or 'not_available'}",
+        f"navigation_artifact_id={_safe_text(payload.get('navigation_artifact_id')) or 'not_available'}",
+        f"safe_to_open_count={int(payload.get('safe_to_open_count') or 0)}",
+        "No files copied / 未复制文件",
+        "No archive created / 未创建压缩包",
+        "No upload attempted / 未尝试上传",
+        "No email sent / 未发送邮件",
+        f"files_copied={str(bool(payload.get('files_copied'))).lower()}",
+        f"archive_created={str(bool(payload.get('archive_created'))).lower()}",
+        f"upload_attempted={str(bool(payload.get('upload_attempted'))).lower()}",
+        f"email_sent={str(bool(payload.get('email_sent'))).lower()}",
+        f"command_executed={str(bool(payload.get('command_executed'))).lower()}",
+        f"public_safe={str(bool(payload.get('public_safe'))).lower()}",
+        f"dev_only={str(bool(payload.get('dev_only'))).lower()}",
+        f"not_authoritative={str(bool(payload.get('not_authoritative'))).lower()}",
+        f"raw_provider_body_persisted={str(bool(payload.get('raw_provider_body_persisted'))).lower()}",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ]
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
 def classify_observer_artifact_toc_groups(
     artifact_index: ObserverArtifactLandingIndex,
     bundle_manifest: ObserverRunBundleManifest,
@@ -5294,6 +5654,11 @@ def render_observer_artifact_toc_markdown(toc: ObserverArtifactToc) -> str:
             "Observer Run README / 观战运行说明",
             "Replay Viewer / 回放页面",
             "Observer Dashboard / 观战仪表盘",
+            "Observer Artifact Map / 观战产物关系图",
+            "Artifact Map HTML / 产物关系图 HTML",
+            "Artifact Map Markdown / 产物关系图 Markdown",
+            "Relationship Map / 关系图",
+            "Map Artifact / 关系图产物",
             "Navigation Artifact / 导航产物",
             "Bundle Manifest / 运行包清单",
             "Artifact Index / 产物索引",
@@ -5355,7 +5720,10 @@ def render_observer_artifact_toc_html(toc: ObserverArtifactToc) -> str:
         "Folders / 文件夹</p>"
         "<p>Observer Start Here / 观战入口页; Observer Run README / 观战运行说明; "
         "Replay Viewer / 回放页面; Observer Dashboard / 观战仪表盘; "
-        "Navigation Artifact / 导航产物; Bundle Manifest / 运行包清单; "
+        "Observer Artifact Map / 观战产物关系图; Artifact Map HTML / 产物关系图 HTML; "
+        "Artifact Map Markdown / 产物关系图 Markdown; Relationship Map / 关系图; "
+        "Map Artifact / 关系图产物; Navigation Artifact / 导航产物; "
+        "Bundle Manifest / 运行包清单; "
         "Artifact Index / 产物索引</p>"
         "<p>Safe Local Artifact / 安全本地产物; No files copied / 未复制文件; "
         "No archive created / 未创建压缩包; No upload attempted / 未尝试上传; "
@@ -6155,6 +6523,8 @@ def _artifact_index_label(artifact_id: str, fallback: str) -> str:
         "observer_readme_md": "README Markdown / README Markdown",
         "artifact_toc_html": "Artifact TOC HTML / 产物目录 HTML",
         "artifact_toc_md": "Artifact TOC Markdown / 产物目录 Markdown",
+        "artifact_map_html": "Artifact Map HTML / 产物关系图 HTML",
+        "artifact_map_md": "Artifact Map Markdown / 产物关系图 Markdown",
         "replay_viewer_html": "Replay Viewer / 回放页面",
         "html_report": "Dashboard Report / 仪表盘报告",
         "observer_dashboard_html": "Observer Dashboard / 观战仪表盘",
@@ -6220,12 +6590,20 @@ def _empty_observer_artifact_relationship_map() -> ObserverArtifactRelationshipM
     )
 
 
+def _empty_observer_artifact_map_entrypoint_summary() -> ObserverArtifactMapEntrypointSummary:
+    return ObserverArtifactMapEntrypointSummary(
+        artifact_map_entrypoint_present=False,
+    )
+
+
 def _observer_artifact_map_node_kind(artifact_id: str) -> str:
     if artifact_id in {"start_here_html", "start_here_md"}:
         return "entrypoint"
     if artifact_id in {"observer_readme_html", "observer_readme_md"}:
         return "guide"
     if artifact_id in {"artifact_toc_html", "artifact_toc_md"}:
+        return "navigation"
+    if artifact_id in {"artifact_map_html", "artifact_map_md"}:
         return "navigation"
     if artifact_id == "replay_viewer_html":
         return "viewer"
@@ -6265,6 +6643,16 @@ def _toc_entrypoint_text_includes_toc(text: str) -> bool:
         and "Artifact TOC Markdown / 产物目录 Markdown" in text
         and "Navigation Artifact / 导航产物" in text
         and "Table of Contents / 目录" in text
+    )
+
+
+def _map_entrypoint_text_includes_map(text: str) -> bool:
+    return (
+        "Observer Artifact Map / 观战产物关系图" in text
+        and "Artifact Map HTML / 产物关系图 HTML" in text
+        and "Artifact Map Markdown / 产物关系图 Markdown" in text
+        and "Relationship Map / 关系图" in text
+        and "Map Artifact / 关系图产物" in text
     )
 
 

@@ -28,6 +28,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_toc_entrypoint_summary,
     build_observer_artifact_toc_smoke_summary,
     build_observer_artifact_relationship_map,
+    build_observer_artifact_map_entrypoint_smoke_summary,
+    build_observer_artifact_map_entrypoint_summary,
     build_observer_artifact_map_smoke_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
@@ -65,6 +67,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_toc_entrypoint_smoke_markdown,
     render_observer_artifact_toc_markdown,
     render_observer_artifact_map_html,
+    render_observer_artifact_map_entrypoint_smoke_markdown,
     render_observer_artifact_map_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
@@ -1048,6 +1051,8 @@ def test_artifact_links_have_stable_ids_and_safe_labels(tmp_path: Path) -> None:
                 "preview_md",
                 "artifact_toc_html",
                 "artifact_toc_md",
+                "artifact_map_html",
+                "artifact_map_md",
                 "gameplay_eval_json",
             "gameplay_eval_md",
             "launcher_status_json",
@@ -2954,6 +2959,7 @@ def test_observer_artifact_toc_groups_safe_artifacts(tmp_path: Path) -> None:
         "start_here_html",
         "observer_readme_html",
         "artifact_toc_html",
+        "artifact_map_html",
     )
     assert "replay_viewer_html" in groups["viewers"].artifact_ids
     assert "html_report" in groups["viewers"].artifact_ids
@@ -2964,6 +2970,7 @@ def test_observer_artifact_toc_groups_safe_artifacts(tmp_path: Path) -> None:
     assert "observer_bundle_manifest_html" in groups["manifests"].artifact_ids
     assert "observer_artifact_index_html" in groups["manifests"].artifact_ids
     assert "artifact_toc_md" in groups["manifests"].artifact_ids
+    assert "artifact_map_md" in groups["manifests"].artifact_ids
     assert "gameplay_eval_md" in groups["diagnostics"].artifact_ids
     assert "launcher_status_md" in groups["diagnostics"].artifact_ids
     assert groups["raw-safe-data"].artifact_ids == ("variant_run_json",)
@@ -3280,6 +3287,88 @@ def test_observer_artifact_relationship_map_excludes_arbitrary_paths(
     assert "unknown" not in payload_text
     assert "https://example.com" not in payload_text
     assert "data/coc_runner.db" not in payload_text
+
+
+def test_observer_artifact_map_entrypoint_summary_integrates_safe_map(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    summary = build_observer_artifact_map_entrypoint_summary(playback)
+
+    assert summary.artifact_map_entrypoint_present is True
+    assert summary.artifact_map_html_present is True
+    assert summary.artifact_map_md_present is True
+    assert summary.map_artifact_id == "artifact_map_html"
+    assert summary.entrypoint_artifact_id == "start_here_html"
+    assert summary.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert summary.guide_artifact_id == "observer_readme_html"
+    assert summary.navigation_artifact_id == "artifact_toc_html"
+    assert summary.artifact_index_includes_map is True
+    assert summary.bundle_manifest_includes_map is True
+    assert summary.related_artifacts_include_map is True
+    assert summary.start_here_includes_map is True
+    assert summary.readme_includes_map is True
+    assert summary.handoff_summary_includes_map is True
+    assert summary.toc_includes_map is True
+    assert summary.safe_to_open_count >= 24
+    assert summary.files_copied is False
+    assert summary.archive_created is False
+    assert summary.upload_attempted is False
+    assert summary.email_sent is False
+    assert summary.command_executed is False
+    assert summary.file_opened is False
+    assert summary.public_safe is True
+    assert summary.dev_only is True
+    assert summary.not_authoritative is True
+    assert summary.raw_provider_body_persisted is False
+    assert summary.production_db_touched is False
+    assert summary.canonical_state_mutated is False
+    assert summary.review_enqueued is False
+    assert summary.table_loop_used is False
+    assert summary.behavior_memory_updated is False
+
+
+def test_observer_artifact_map_entrypoint_smoke_summary_is_public_safe(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    smoke = build_observer_artifact_map_entrypoint_smoke_summary(playback)
+    markdown = render_observer_artifact_map_entrypoint_smoke_markdown(smoke)
+
+    assert smoke["success"] is True
+    assert smoke["artifact_map_entrypoint_present"] is True
+    assert smoke["artifact_map_html_present"] is True
+    assert smoke["artifact_map_md_present"] is True
+    assert smoke["map_artifact_id"] == "artifact_map_html"
+    assert smoke["entrypoint_artifact_id"] == "start_here_html"
+    assert smoke["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert smoke["guide_artifact_id"] == "observer_readme_html"
+    assert smoke["navigation_artifact_id"] == "artifact_toc_html"
+    assert smoke["artifact_index_includes_map"] is True
+    assert smoke["bundle_manifest_includes_map"] is True
+    assert smoke["related_artifacts_include_map"] is True
+    assert smoke["start_here_includes_map"] is True
+    assert smoke["readme_includes_map"] is True
+    assert smoke["handoff_summary_includes_map"] is True
+    assert smoke["toc_includes_map"] is True
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+    assert "Observer artifact map entrypoint smoke" in markdown
+    assert "观战产物关系图入口产物 smoke" in markdown
+    assert "Observer Artifact Map / 观战产物关系图" in markdown
+    assert "Artifact Map HTML / 产物关系图 HTML" in markdown
+    assert "Artifact Map Markdown / 产物关系图 Markdown" in markdown
+    assert "Relationship Map / 关系图" in markdown
+    assert "Map Artifact / 关系图产物" in markdown
+    assert "Navigation Artifact / 导航产物" in markdown
+    assert "No files copied / 未复制文件" in markdown
+    assert "raw_provider_body_persisted=false" in markdown
+    assert "data/coc_runner.db" not in markdown
 
 
 def test_observer_artifact_toc_rejects_unsafe_extra_paths(tmp_path: Path) -> None:
