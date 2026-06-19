@@ -46,6 +46,8 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_JSON_NAME,
     OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_MD_NAME,
     OBSERVER_ARTIFACT_NAVIGATOR_PREVIEW_NAME,
+    OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_JSON_NAME,
+    OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1285,6 +1287,35 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_MD_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_NAVIGATOR_PREVIEW_NAME).exists()
+    navigator_entrypoint = payload[
+        "observer_navigator_entrypoint_smoke_summary"
+    ]
+    assert navigator_entrypoint["success"] is True
+    assert navigator_entrypoint["navigator_entrypoint_present"] is True
+    assert navigator_entrypoint["artifact_navigator_html_present"] is True
+    assert navigator_entrypoint["artifact_navigator_md_present"] is True
+    assert navigator_entrypoint["navigator_artifact_id"] == "artifact_navigator_html"
+    assert navigator_entrypoint["entrypoint_artifact_id"] == "start_here_html"
+    assert navigator_entrypoint["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert navigator_entrypoint["search_artifact_id"] == "artifact_quick_find_html"
+    assert navigator_entrypoint["navigation_artifact_id"] == "artifact_toc_html"
+    assert navigator_entrypoint["map_artifact_id"] == "artifact_map_html"
+    assert navigator_entrypoint["guide_artifact_id"] == "observer_readme_html"
+    assert navigator_entrypoint["artifact_index_includes_navigator"] is True
+    assert navigator_entrypoint["bundle_manifest_includes_navigator"] is True
+    assert navigator_entrypoint["related_artifacts_include_navigator"] is True
+    assert navigator_entrypoint["start_here_includes_navigator"] is True
+    assert navigator_entrypoint["readme_includes_navigator"] is True
+    assert navigator_entrypoint["handoff_summary_includes_navigator"] is True
+    assert navigator_entrypoint["toc_includes_navigator"] is True
+    assert navigator_entrypoint["artifact_map_includes_navigator"] is True
+    assert navigator_entrypoint["quick_find_includes_navigator"] is True
+    assert navigator_entrypoint["query_导航器_returns_navigator"] is True
+    assert navigator_entrypoint["query_navigator_returns_navigator"] is True
+    assert navigator_entrypoint["filesystem_search_used"] is False
+    assert navigator_entrypoint["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_MD_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]

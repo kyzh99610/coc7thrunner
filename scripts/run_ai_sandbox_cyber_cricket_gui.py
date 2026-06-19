@@ -95,6 +95,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_quick_find_entrypoint_smoke_summary,
     build_observer_artifact_navigator_hub,
     build_observer_artifact_navigator_smoke_summary,
+    build_observer_navigator_entrypoint_smoke_summary,
     build_observer_artifact_index_smoke_summary,
     build_observer_artifact_landing_index,
     build_observer_run_bundle_manifest,
@@ -131,6 +132,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_quick_find_entrypoint_smoke_markdown,
     render_observer_artifact_navigator_hub_html,
     render_observer_artifact_navigator_hub_markdown,
+    render_observer_navigator_entrypoint_smoke_markdown,
     render_observer_artifact_index_html,
     render_observer_artifact_index_markdown,
     render_observer_bundle_manifest_html,
@@ -268,6 +270,12 @@ OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_MD_NAME = (
 )
 OBSERVER_ARTIFACT_NAVIGATOR_PREVIEW_NAME = (
     "observer-artifact-navigator-preview.html"
+)
+OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_JSON_NAME = (
+    "observer-artifact-navigator-entrypoint-smoke.json"
+)
+OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_MD_NAME = (
+    "observer-artifact-navigator-entrypoint-smoke.md"
 )
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
@@ -1212,6 +1220,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     navigator_json_path = output_dir / OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_JSON_NAME
     navigator_md_path = output_dir / OBSERVER_ARTIFACT_NAVIGATOR_SMOKE_MD_NAME
     navigator_preview_path = output_dir / OBSERVER_ARTIFACT_NAVIGATOR_PREVIEW_NAME
+    navigator_entrypoint_json_path = (
+        output_dir / OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_JSON_NAME
+    )
+    navigator_entrypoint_md_path = (
+        output_dir / OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_MD_NAME
+    )
     bundle_manifest_json_path = (
         output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME
     )
@@ -1324,6 +1338,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["observer_artifact_navigator_preview_path"] = str(
         navigator_preview_path
     )
+    report_payload["observer_navigator_entrypoint_smoke_json_path"] = str(
+        navigator_entrypoint_json_path
+    )
+    report_payload["observer_navigator_entrypoint_smoke_md_path"] = str(
+        navigator_entrypoint_md_path
+    )
     report_payload["observer_run_bundle_manifest_smoke_json_path"] = str(
         bundle_manifest_json_path
     )
@@ -1390,6 +1410,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     navigator_html = render_observer_artifact_navigator_hub_html(navigator_hub)
     navigator_smoke = build_observer_artifact_navigator_smoke_summary(playback)
+    navigator_entrypoint_smoke = (
+        build_observer_navigator_entrypoint_smoke_summary(playback)
+    )
     for target_payload in (payload, report_payload):
         target_payload["observer_artifact_toc_summary"] = artifact_toc.as_payload()
         target_payload["observer_artifact_toc_markdown"] = artifact_toc_markdown
@@ -1427,6 +1450,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         target_payload["observer_artifact_navigator_html"] = navigator_html
         target_payload["observer_artifact_navigator_smoke_summary"] = (
             navigator_smoke
+        )
+        target_payload["observer_navigator_entrypoint_smoke_summary"] = (
+            navigator_entrypoint_smoke
         )
     report_payload["observer_handoff_summary_smoke_json_path"] = str(
         handoff_json_path
@@ -1601,6 +1627,21 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         encoding="utf-8",
     )
     navigator_preview_path.write_text(navigator_html, encoding="utf-8")
+    navigator_entrypoint_json_path.write_text(
+        json.dumps(
+            navigator_entrypoint_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    navigator_entrypoint_md_path.write_text(
+        render_observer_navigator_entrypoint_smoke_markdown(
+            navigator_entrypoint_smoke
+        ),
+        encoding="utf-8",
+    )
     bundle_manifest_json_path.write_text(
         json.dumps(
             _public_observer_run_bundle_manifest_smoke_payload(

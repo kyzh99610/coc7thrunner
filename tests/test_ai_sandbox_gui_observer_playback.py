@@ -37,6 +37,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_quick_find_entrypoint_summary,
     build_observer_artifact_navigator_hub,
     build_observer_artifact_navigator_smoke_summary,
+    build_observer_navigator_entrypoint_smoke_summary,
+    build_observer_navigator_entrypoint_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
     build_observer_start_here_page,
@@ -80,6 +82,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_quick_find_entrypoint_smoke_markdown,
     render_observer_artifact_navigator_hub_html,
     render_observer_artifact_navigator_hub_markdown,
+    render_observer_navigator_entrypoint_smoke_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
     render_observer_start_here_html,
@@ -1067,6 +1070,8 @@ def test_artifact_links_have_stable_ids_and_safe_labels(tmp_path: Path) -> None:
                 "artifact_map_md",
                 "artifact_quick_find_html",
                 "artifact_quick_find_md",
+                "artifact_navigator_html",
+                "artifact_navigator_md",
                 "gameplay_eval_json",
             "gameplay_eval_md",
             "launcher_status_json",
@@ -2976,6 +2981,8 @@ def test_observer_artifact_toc_groups_safe_artifacts(tmp_path: Path) -> None:
         "artifact_map_html",
         "artifact_quick_find_html",
         "artifact_quick_find_md",
+        "artifact_navigator_html",
+        "artifact_navigator_md",
     )
     assert "replay_viewer_html" in groups["viewers"].artifact_ids
     assert "html_report" in groups["viewers"].artifact_ids
@@ -3407,6 +3414,8 @@ def test_observer_artifact_quick_find_index_searches_known_safe_artifacts(
     assert "artifact_map_html" in entry_ids
     assert "artifact_quick_find_html" in entry_ids
     assert "artifact_quick_find_md" in entry_ids
+    assert "artifact_navigator_html" in entry_ids
+    assert "artifact_navigator_md" in entry_ids
     assert "replay_viewer_html" in entry_ids
     assert "observer_dashboard_html" in entry_ids
     assert "observer_bundle_manifest_html" in entry_ids
@@ -3423,6 +3432,8 @@ def test_observer_artifact_quick_find_index_searches_known_safe_artifacts(
         "关系图": "artifact_map_html",
         "map": "artifact_map_html",
         "快速查找": "artifact_quick_find_html",
+        "导航器": "artifact_navigator_html",
+        "navigator": "artifact_navigator_html",
         "回放": "replay_viewer_html",
         "dashboard": "observer_dashboard_html",
         "仪表盘": "observer_dashboard_html",
@@ -3761,6 +3772,79 @@ def test_observer_artifact_navigator_excludes_arbitrary_paths(
     assert "https://example.com" not in payload_text
     assert "data/coc_runner.db" not in payload_text
     assert hub.filesystem_search_used is False
+
+
+def test_observer_navigator_entrypoint_integrates_known_safe_artifacts(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    summary = build_observer_navigator_entrypoint_summary(playback)
+
+    assert summary.navigator_entrypoint_present is True
+    assert summary.artifact_navigator_html_present is True
+    assert summary.artifact_navigator_md_present is True
+    assert summary.navigator_artifact_id == "artifact_navigator_html"
+    assert summary.entrypoint_artifact_id == "start_here_html"
+    assert summary.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert summary.search_artifact_id == "artifact_quick_find_html"
+    assert summary.navigation_artifact_id == "artifact_toc_html"
+    assert summary.map_artifact_id == "artifact_map_html"
+    assert summary.guide_artifact_id == "observer_readme_html"
+    assert summary.artifact_index_includes_navigator is True
+    assert summary.bundle_manifest_includes_navigator is True
+    assert summary.related_artifacts_include_navigator is True
+    assert summary.start_here_includes_navigator is True
+    assert summary.readme_includes_navigator is True
+    assert summary.handoff_summary_includes_navigator is True
+    assert summary.toc_includes_navigator is True
+    assert summary.artifact_map_includes_navigator is True
+    assert summary.quick_find_includes_navigator is True
+    assert summary.query_导航器_returns_navigator is True
+    assert summary.query_navigator_returns_navigator is True
+    assert summary.safe_to_open_count >= 28
+    assert summary.filesystem_search_used is False
+
+
+def test_observer_navigator_entrypoint_smoke_is_public_safe(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    smoke = build_observer_navigator_entrypoint_smoke_summary(playback)
+    markdown = render_observer_navigator_entrypoint_smoke_markdown(smoke)
+
+    assert smoke["success"] is True
+    assert smoke["navigator_entrypoint_present"] is True
+    assert smoke["artifact_navigator_html_present"] is True
+    assert smoke["artifact_navigator_md_present"] is True
+    assert smoke["navigator_artifact_id"] == "artifact_navigator_html"
+    assert smoke["query_导航器_returns_navigator"] is True
+    assert smoke["query_navigator_returns_navigator"] is True
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Observer navigator entrypoint smoke",
+        "观战导航器入口产物 smoke",
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Navigator HTML / 导航器 HTML",
+        "Navigator Markdown / 导航器 Markdown",
+        "Navigator Hub / 导航中心",
+        "Hub Artifact / 导航中心产物",
+        "query_导航器_returns_navigator=true",
+        "query_navigator_returns_navigator=true",
+        "filesystem_search_used=false",
+    ):
+        assert text in markdown
 
 
 def test_observer_artifact_quick_find_excludes_arbitrary_paths(
