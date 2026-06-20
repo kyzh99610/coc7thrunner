@@ -96,6 +96,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_navigator_hub,
     build_observer_artifact_navigator_smoke_summary,
     build_observer_navigator_entrypoint_smoke_summary,
+    build_observer_artifact_breadcrumbs,
+    build_observer_artifact_breadcrumbs_smoke_summary,
     build_observer_artifact_index_smoke_summary,
     build_observer_artifact_landing_index,
     build_observer_run_bundle_manifest,
@@ -133,6 +135,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_navigator_hub_html,
     render_observer_artifact_navigator_hub_markdown,
     render_observer_navigator_entrypoint_smoke_markdown,
+    render_observer_artifact_breadcrumbs_html,
+    render_observer_artifact_breadcrumbs_markdown,
     render_observer_artifact_index_html,
     render_observer_artifact_index_markdown,
     render_observer_bundle_manifest_html,
@@ -276,6 +280,15 @@ OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_JSON_NAME = (
 )
 OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_MD_NAME = (
     "observer-artifact-navigator-entrypoint-smoke.md"
+)
+OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_JSON_NAME = (
+    "observer-artifact-breadcrumbs-smoke.json"
+)
+OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_MD_NAME = (
+    "observer-artifact-breadcrumbs-smoke.md"
+)
+OBSERVER_ARTIFACT_BREADCRUMBS_PREVIEW_NAME = (
+    "observer-artifact-breadcrumbs-preview.html"
 )
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
@@ -1226,6 +1239,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     navigator_entrypoint_md_path = (
         output_dir / OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_MD_NAME
     )
+    breadcrumbs_json_path = output_dir / OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_JSON_NAME
+    breadcrumbs_md_path = output_dir / OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_MD_NAME
+    breadcrumbs_preview_path = output_dir / OBSERVER_ARTIFACT_BREADCRUMBS_PREVIEW_NAME
     bundle_manifest_json_path = (
         output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME
     )
@@ -1344,6 +1360,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["observer_navigator_entrypoint_smoke_md_path"] = str(
         navigator_entrypoint_md_path
     )
+    report_payload["observer_artifact_breadcrumbs_smoke_json_path"] = str(
+        breadcrumbs_json_path
+    )
+    report_payload["observer_artifact_breadcrumbs_smoke_md_path"] = str(
+        breadcrumbs_md_path
+    )
+    report_payload["observer_artifact_breadcrumbs_preview_path"] = str(
+        breadcrumbs_preview_path
+    )
     report_payload["observer_run_bundle_manifest_smoke_json_path"] = str(
         bundle_manifest_json_path
     )
@@ -1413,6 +1438,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     navigator_entrypoint_smoke = (
         build_observer_navigator_entrypoint_smoke_summary(playback)
     )
+    breadcrumbs = build_observer_artifact_breadcrumbs(playback)
+    breadcrumbs_markdown = render_observer_artifact_breadcrumbs_markdown(breadcrumbs)
+    breadcrumbs_html = render_observer_artifact_breadcrumbs_html(breadcrumbs)
+    breadcrumbs_smoke = build_observer_artifact_breadcrumbs_smoke_summary(playback)
     for target_payload in (payload, report_payload):
         target_payload["observer_artifact_toc_summary"] = artifact_toc.as_payload()
         target_payload["observer_artifact_toc_markdown"] = artifact_toc_markdown
@@ -1453,6 +1482,16 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         )
         target_payload["observer_navigator_entrypoint_smoke_summary"] = (
             navigator_entrypoint_smoke
+        )
+        target_payload["observer_artifact_breadcrumbs_summary"] = (
+            breadcrumbs.as_payload()
+        )
+        target_payload["observer_artifact_breadcrumbs_markdown"] = (
+            breadcrumbs_markdown
+        )
+        target_payload["observer_artifact_breadcrumbs_html"] = breadcrumbs_html
+        target_payload["observer_artifact_breadcrumbs_smoke_summary"] = (
+            breadcrumbs_smoke
         )
     report_payload["observer_handoff_summary_smoke_json_path"] = str(
         handoff_json_path
@@ -1642,6 +1681,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         ),
         encoding="utf-8",
     )
+    breadcrumbs_json_path.write_text(
+        json.dumps(breadcrumbs_smoke, ensure_ascii=False, sort_keys=True, indent=2),
+        encoding="utf-8",
+    )
+    breadcrumbs_md_path.write_text(
+        _render_observer_artifact_breadcrumbs_smoke_md(breadcrumbs_smoke),
+        encoding="utf-8",
+    )
+    breadcrumbs_preview_path.write_text(breadcrumbs_html, encoding="utf-8")
     bundle_manifest_json_path.write_text(
         json.dumps(
             _public_observer_run_bundle_manifest_smoke_payload(
@@ -3761,6 +3809,50 @@ def _render_observer_artifact_navigator_smoke_md(
             "Bundle Manifest / 运行包清单",
             "Artifact Index / 产物索引",
             "Observer Handoff Summary / 观战交接摘要",
+            markdown_section,
+            f"filesystem_search_used={str(payload.get('filesystem_search_used')).lower()}",
+            f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",
+            f"public_safe={str(payload.get('public_safe')).lower()}",
+            f"dev_only={str(payload.get('dev_only')).lower()}",
+            f"not_authoritative={str(payload.get('not_authoritative')).lower()}",
+            f"raw_provider_body_persisted={str(payload.get('raw_provider_body_persisted')).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def _render_observer_artifact_breadcrumbs_smoke_md(
+    payload: Mapping[str, Any],
+) -> str:
+    markdown_section = _text(payload.get("markdown_section"))
+    return "\n".join(
+        (
+            "# Observer artifact breadcrumbs smoke",
+            "",
+            "## 观战产物面包屑 smoke",
+            "",
+            f"- success: `{payload.get('success')}`",
+            f"- observer_artifact_breadcrumbs_present: `{payload.get('observer_artifact_breadcrumbs_present')}`",
+            f"- breadcrumb_count: `{payload.get('breadcrumb_count')}`",
+            "Observer Breadcrumbs / 观战面包屑",
+            "Breadcrumb Trail / 面包屑路径",
+            "Observer / 观战",
+            "Navigator Hub / 导航中心",
+            "Start Here / 入口",
+            "Quick Find / 快速查找",
+            "TOC / 目录",
+            "Artifact Map / 关系图",
+            "Replay Viewer / 回放",
+            "Dashboard / 仪表盘",
+            "Bundle Manifest / 运行包清单",
+            "Artifact Index / 产物索引",
+            "Handoff / 交接摘要",
+            "Diagnostics / 诊断",
+            "Safe Local Artifact / 安全本地产物",
             markdown_section,
             f"filesystem_search_used={str(payload.get('filesystem_search_used')).lower()}",
             f"html_escape_check_passed={str(payload.get('html_escape_check_passed')).lower()}",

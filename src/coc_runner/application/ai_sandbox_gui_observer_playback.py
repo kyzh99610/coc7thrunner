@@ -1100,6 +1100,72 @@ class ObserverNavigatorEntrypointSummary:
 
 
 @dataclass(frozen=True)
+class ObserverArtifactBreadcrumbNode:
+    label: str
+    artifact_id: str
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObserverArtifactBreadcrumb:
+    artifact_id: str
+    trail: tuple[ObserverArtifactBreadcrumbNode, ...]
+    safe_to_open: bool = True
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["trail"] = [node.as_payload() for node in self.trail]
+        return payload
+
+
+@dataclass(frozen=True)
+class ObserverArtifactBreadcrumbs:
+    observer_artifact_breadcrumbs_present: bool
+    title: str = "Observer Breadcrumbs / 观战面包屑"
+    subtitle: str = "Breadcrumb Trail / 面包屑路径"
+    breadcrumb_count: int = 0
+    breadcrumbs: tuple[ObserverArtifactBreadcrumb, ...] = field(default_factory=tuple)
+    entrypoint_artifact_id: str = ""
+    navigator_artifact_id: str = ""
+    recommended_viewer_artifact_id: str = ""
+    search_artifact_id: str = ""
+    navigation_artifact_id: str = ""
+    map_artifact_id: str = ""
+    guide_artifact_id: str = ""
+    markdown_render_present: bool = False
+    html_render_present: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["breadcrumbs"] = [
+            breadcrumb.as_payload() for breadcrumb in self.breadcrumbs
+        ]
+        return payload
+
+
+@dataclass(frozen=True)
 class ObserverArtifactQuickFindEntry:
     artifact_id: str
     label: str
@@ -7143,6 +7209,299 @@ def render_observer_navigator_entrypoint_smoke_markdown(
     return sanitize_observer_dashboard_render_section("\n".join(lines))
 
 
+def build_observer_artifact_breadcrumbs(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverArtifactBreadcrumbs:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    artifact_ids = {item.artifact_id for item in artifact_index.artifacts}
+    definitions: tuple[tuple[tuple[str, str], ...], ...] = (
+        (("Observer / 观战", "start_here_html"),),
+        (
+            ("Observer / 观战", "start_here_html"),
+            ("Navigator Hub / 导航中心", "artifact_navigator_html"),
+        ),
+        (
+            ("Observer / 观战", "start_here_html"),
+            ("Navigator Hub / 导航中心", "artifact_navigator_html"),
+            ("Quick Find / 快速查找", "artifact_quick_find_html"),
+        ),
+        (
+            ("Observer / 观战", "start_here_html"),
+            ("Navigator Hub / 导航中心", "artifact_navigator_html"),
+            ("TOC / 目录", "artifact_toc_html"),
+        ),
+        (
+            ("Observer / 观战", "start_here_html"),
+            ("Navigator Hub / 导航中心", "artifact_navigator_html"),
+            ("Artifact Map / 关系图", "artifact_map_html"),
+        ),
+        (
+            ("Observer / 观战", "start_here_html"),
+            ("Navigator Hub / 导航中心", "artifact_navigator_html"),
+            ("Instructions / 使用说明", "observer_readme_html"),
+        ),
+        (
+            ("Observer / 观战", "start_here_html"),
+            ("Start Here / 入口", "start_here_html"),
+            ("Replay Viewer / 回放", "replay_viewer_html"),
+        ),
+        (
+            ("Observer / 观战", "start_here_html"),
+            ("Navigator Hub / 导航中心", "artifact_navigator_html"),
+            ("Dashboard / 仪表盘", _first_known_artifact_id(
+                artifact_ids,
+                ("observer_dashboard_html", "html_report"),
+            )),
+        ),
+        (
+            ("Observer / 观战", "start_here_html"),
+            ("Navigator Hub / 导航中心", "artifact_navigator_html"),
+            ("Bundle Manifest / 运行包清单", "observer_bundle_manifest_html"),
+        ),
+        (
+            ("Observer / 观战", "start_here_html"),
+            ("Navigator Hub / 导航中心", "artifact_navigator_html"),
+            ("Artifact Index / 产物索引", "observer_artifact_index_html"),
+        ),
+        (
+            ("Observer / 观战", "start_here_html"),
+            ("Navigator Hub / 导航中心", "artifact_navigator_html"),
+            ("Handoff / 交接摘要", "observer_handoff_html"),
+        ),
+        (
+            ("Observer / 观战", "start_here_html"),
+            ("Navigator Hub / 导航中心", "artifact_navigator_html"),
+            ("Diagnostics / 诊断", _first_known_artifact_id(
+                artifact_ids,
+                ("gameplay_eval_json", "gameplay_eval_md"),
+            )),
+        ),
+    )
+    breadcrumbs = tuple(
+        ObserverArtifactBreadcrumb(
+            artifact_id=trail[-1][1],
+            trail=tuple(
+                ObserverArtifactBreadcrumbNode(label=label, artifact_id=artifact_id)
+                for label, artifact_id in trail
+            ),
+        )
+        for trail in definitions
+        if trail[-1][1] and all(artifact_id in artifact_ids for _, artifact_id in trail)
+    )
+    result = ObserverArtifactBreadcrumbs(
+        observer_artifact_breadcrumbs_present=bool(breadcrumbs),
+        breadcrumb_count=len(breadcrumbs),
+        breadcrumbs=breadcrumbs,
+        entrypoint_artifact_id="start_here_html",
+        navigator_artifact_id="artifact_navigator_html",
+        recommended_viewer_artifact_id="replay_viewer_html",
+        search_artifact_id="artifact_quick_find_html",
+        navigation_artifact_id="artifact_toc_html",
+        map_artifact_id="artifact_map_html",
+        guide_artifact_id="observer_readme_html",
+        markdown_render_present=True,
+        html_render_present=True,
+        public_safe=artifact_index.public_safe,
+        dev_only=artifact_index.dev_only,
+        not_authoritative=artifact_index.not_authoritative,
+        raw_provider_body_persisted=artifact_index.raw_provider_body_persisted,
+        production_db_touched=artifact_index.production_db_touched,
+        canonical_state_mutated=artifact_index.canonical_state_mutated,
+        review_enqueued=artifact_index.review_enqueued,
+        table_loop_used=artifact_index.table_loop_used,
+        behavior_memory_updated=artifact_index.behavior_memory_updated,
+    )
+    return sanitize_observer_artifact_breadcrumbs(result)
+
+
+def sanitize_observer_artifact_breadcrumbs(
+    breadcrumbs: ObserverArtifactBreadcrumbs,
+) -> ObserverArtifactBreadcrumbs:
+    text = json.dumps(breadcrumbs.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(text):
+        return _empty_observer_artifact_breadcrumbs()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_observer_artifact_breadcrumbs()
+    if any(
+        (
+            breadcrumbs.filesystem_search_used,
+            breadcrumbs.files_copied,
+            breadcrumbs.archive_created,
+            breadcrumbs.upload_attempted,
+            breadcrumbs.email_sent,
+            breadcrumbs.command_executed,
+            breadcrumbs.file_opened,
+            breadcrumbs.settings_persisted,
+        )
+    ):
+        return _empty_observer_artifact_breadcrumbs()
+    for breadcrumb in breadcrumbs.breadcrumbs:
+        if not breadcrumb.safe_to_open or breadcrumb.artifact_id not in ARTIFACT_LINK_ORDER:
+            return _empty_observer_artifact_breadcrumbs()
+        if any(node.artifact_id not in ARTIFACT_LINK_ORDER for node in breadcrumb.trail):
+            return _empty_observer_artifact_breadcrumbs()
+    return breadcrumbs
+
+
+def render_observer_artifact_breadcrumbs_markdown(
+    breadcrumbs: ObserverArtifactBreadcrumbs,
+) -> str:
+    lines = [
+        f"## {breadcrumbs.title}",
+        "",
+        breadcrumbs.subtitle,
+        f"breadcrumb_count={breadcrumbs.breadcrumb_count}",
+    ]
+    for breadcrumb in breadcrumbs.breadcrumbs:
+        lines.append(
+            f"- {breadcrumb.artifact_id}: "
+            + " > ".join(node.label for node in breadcrumb.trail)
+        )
+    lines.extend(
+        (
+            "Observer / 观战",
+            "Navigator Hub / 导航中心",
+            "Start Here / 入口",
+            "Quick Find / 快速查找",
+            "TOC / 目录",
+            "Artifact Map / 关系图",
+            "Replay Viewer / 回放",
+            "Dashboard / 仪表盘",
+            "Bundle Manifest / 运行包清单",
+            "Artifact Index / 产物索引",
+            "Handoff / 交接摘要",
+            "Diagnostics / 诊断",
+            "Safe Local Artifact / 安全本地产物",
+            f"filesystem_search_used={str(breadcrumbs.filesystem_search_used).lower()}",
+            f"public_safe={str(breadcrumbs.public_safe).lower()}",
+            f"dev_only={str(breadcrumbs.dev_only).lower()}",
+            f"not_authoritative={str(breadcrumbs.not_authoritative).lower()}",
+            f"raw_provider_body_persisted={str(breadcrumbs.raw_provider_body_persisted).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_artifact_breadcrumbs_html(
+    breadcrumbs: ObserverArtifactBreadcrumbs,
+) -> str:
+    rows = "".join(
+        "<li>"
+        + " &gt; ".join(
+            f"<span data-artifact-id=\"{escape(node.artifact_id)}\">"
+            f"{escape(node.label)}</span>"
+            for node in breadcrumb.trail
+        )
+        + "</li>"
+        for breadcrumb in breadcrumbs.breadcrumbs
+    )
+    html = (
+        '<section class="observer-artifact-breadcrumbs" data-preview-only="true">'
+        f"<h2>{escape(breadcrumbs.title)}</h2>"
+        f"<h3>{escape(breadcrumbs.subtitle)}</h3>"
+        f"<p>breadcrumb_count={breadcrumbs.breadcrumb_count}</p><ul>{rows}</ul>"
+        "<p>Observer / 观战; Navigator Hub / 导航中心; Start Here / 入口; "
+        "Quick Find / 快速查找; TOC / 目录; Artifact Map / 关系图; "
+        "Replay Viewer / 回放; Dashboard / 仪表盘; "
+        "Bundle Manifest / 运行包清单; Artifact Index / 产物索引; "
+        "Handoff / 交接摘要; Diagnostics / 诊断</p>"
+        "<p>Safe Local Artifact / 安全本地产物; No command executed / 未执行命令</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p></section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_artifact_breadcrumbs_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    breadcrumbs = build_observer_artifact_breadcrumbs(playback_summary)
+    markdown = render_observer_artifact_breadcrumbs_markdown(breadcrumbs)
+    html = render_observer_artifact_breadcrumbs_html(breadcrumbs)
+    combined = json.dumps(breadcrumbs.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    by_id = {item.artifact_id: item for item in breadcrumbs.breadcrumbs}
+    includes = lambda artifact_id, parent_id: (
+        artifact_id in by_id
+        and any(node.artifact_id == parent_id for node in by_id[artifact_id].trail)
+    )
+    dashboard_id = _first_known_artifact_id(
+        set(by_id),
+        ("observer_dashboard_html", "html_report"),
+    )
+    diagnostics_id = _first_known_artifact_id(
+        set(by_id),
+        ("gameplay_eval_json", "gameplay_eval_md"),
+    )
+    html_escape_check_passed = _observer_artifact_breadcrumbs_html_escape_check()
+    return {
+        "success": (
+            breadcrumbs.observer_artifact_breadcrumbs_present
+            and breadcrumbs.breadcrumb_count == 12
+            and html_escape_check_passed
+            and not forbidden_hits
+        ),
+        "observer_artifact_breadcrumbs_present": breadcrumbs.observer_artifact_breadcrumbs_present,
+        "breadcrumb_count": breadcrumbs.breadcrumb_count,
+        "breadcrumb_start_here_present": "start_here_html" in by_id,
+        "breadcrumb_navigator_present": "artifact_navigator_html" in by_id,
+        "breadcrumb_quick_find_present": "artifact_quick_find_html" in by_id,
+        "breadcrumb_toc_present": "artifact_toc_html" in by_id,
+        "breadcrumb_map_present": "artifact_map_html" in by_id,
+        "breadcrumb_readme_present": "observer_readme_html" in by_id,
+        "breadcrumb_replay_viewer_present": "replay_viewer_html" in by_id,
+        "breadcrumb_dashboard_present": bool(dashboard_id),
+        "breadcrumb_bundle_manifest_present": "observer_bundle_manifest_html" in by_id,
+        "breadcrumb_artifact_index_present": "observer_artifact_index_html" in by_id,
+        "breadcrumb_handoff_present": "observer_handoff_html" in by_id,
+        "breadcrumb_diagnostics_present": bool(diagnostics_id),
+        "quick_find_breadcrumb_includes_navigator": includes("artifact_quick_find_html", "artifact_navigator_html"),
+        "toc_breadcrumb_includes_navigator": includes("artifact_toc_html", "artifact_navigator_html"),
+        "map_breadcrumb_includes_navigator": includes("artifact_map_html", "artifact_navigator_html"),
+        "replay_breadcrumb_includes_start_here": includes("replay_viewer_html", "start_here_html"),
+        "dashboard_breadcrumb_includes_navigator": includes(dashboard_id, "artifact_navigator_html"),
+        "bundle_breadcrumb_includes_navigator": includes("observer_bundle_manifest_html", "artifact_navigator_html"),
+        "handoff_breadcrumb_includes_navigator": includes("observer_handoff_html", "artifact_navigator_html"),
+        "entrypoint_artifact_id": breadcrumbs.entrypoint_artifact_id,
+        "navigator_artifact_id": breadcrumbs.navigator_artifact_id,
+        "recommended_viewer_artifact_id": breadcrumbs.recommended_viewer_artifact_id,
+        "search_artifact_id": breadcrumbs.search_artifact_id,
+        "navigation_artifact_id": breadcrumbs.navigation_artifact_id,
+        "map_artifact_id": breadcrumbs.map_artifact_id,
+        "guide_artifact_id": breadcrumbs.guide_artifact_id,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "filesystem_search_used": breadcrumbs.filesystem_search_used,
+        "files_copied": breadcrumbs.files_copied,
+        "archive_created": breadcrumbs.archive_created,
+        "upload_attempted": breadcrumbs.upload_attempted,
+        "email_sent": breadcrumbs.email_sent,
+        "command_executed": breadcrumbs.command_executed,
+        "file_opened": breadcrumbs.file_opened,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": breadcrumbs.public_safe,
+        "dev_only": breadcrumbs.dev_only,
+        "not_authoritative": breadcrumbs.not_authoritative,
+        "raw_provider_body_persisted": breadcrumbs.raw_provider_body_persisted,
+        "production_db_touched": breadcrumbs.production_db_touched,
+        "canonical_state_mutated": breadcrumbs.canonical_state_mutated,
+        "review_enqueued": breadcrumbs.review_enqueued,
+        "table_loop_used": breadcrumbs.table_loop_used,
+        "behavior_memory_updated": breadcrumbs.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "breadcrumbs": [item.as_payload() for item in breadcrumbs.breadcrumbs],
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
 def classify_observer_artifact_toc_groups(
     artifact_index: ObserverArtifactLandingIndex,
     bundle_manifest: ObserverRunBundleManifest,
@@ -8240,6 +8599,12 @@ def _empty_observer_navigator_entrypoint_summary() -> ObserverNavigatorEntrypoin
     )
 
 
+def _empty_observer_artifact_breadcrumbs() -> ObserverArtifactBreadcrumbs:
+    return ObserverArtifactBreadcrumbs(
+        observer_artifact_breadcrumbs_present=False,
+    )
+
+
 def _empty_observer_artifact_quick_find_index() -> ObserverArtifactQuickFindIndex:
     return ObserverArtifactQuickFindIndex(
         observer_artifact_quick_find_present=False,
@@ -8336,6 +8701,13 @@ def _observer_artifact_navigator_card(
         path=artifact.path,
         safe_to_open=artifact.safe_to_open,
     )
+
+
+def _first_known_artifact_id(
+    artifact_ids: set[str],
+    candidates: Sequence[str],
+) -> str:
+    return next((item for item in candidates if item in artifact_ids), "")
 
 
 def _observer_artifact_quick_find_category(artifact_id: str) -> str:
@@ -8482,6 +8854,26 @@ def _observer_artifact_navigator_html_escape_check() -> bool:
         entrypoint_artifact_id="start_here_html",
     )
     html = render_observer_artifact_navigator_hub_html(hub)
+    return "<script" not in html.casefold() and "&lt;script&gt;" in html
+
+
+def _observer_artifact_breadcrumbs_html_escape_check() -> bool:
+    breadcrumbs = ObserverArtifactBreadcrumbs(
+        observer_artifact_breadcrumbs_present=True,
+        breadcrumb_count=1,
+        breadcrumbs=(
+            ObserverArtifactBreadcrumb(
+                artifact_id="start_here_html",
+                trail=(
+                    ObserverArtifactBreadcrumbNode(
+                        label="<script>alert(1)</script>",
+                        artifact_id="start_here_html",
+                    ),
+                ),
+            ),
+        ),
+    )
+    html = render_observer_artifact_breadcrumbs_html(breadcrumbs)
     return "<script" not in html.casefold() and "&lt;script&gt;" in html
 
 

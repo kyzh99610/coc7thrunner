@@ -48,6 +48,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_NAVIGATOR_PREVIEW_NAME,
     OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_JSON_NAME,
     OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_JSON_NAME,
+    OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_BREADCRUMBS_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1316,6 +1319,38 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert navigator_entrypoint["forbidden_hits"] == []
     assert (tmp_path / OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_NAVIGATOR_ENTRYPOINT_SMOKE_MD_NAME).exists()
+    breadcrumbs = payload["observer_artifact_breadcrumbs_smoke_summary"]
+    assert breadcrumbs["success"] is True
+    assert breadcrumbs["observer_artifact_breadcrumbs_present"] is True
+    assert breadcrumbs["breadcrumb_count"] == 12
+    for key in (
+        "breadcrumb_start_here_present",
+        "breadcrumb_navigator_present",
+        "breadcrumb_quick_find_present",
+        "breadcrumb_toc_present",
+        "breadcrumb_map_present",
+        "breadcrumb_readme_present",
+        "breadcrumb_replay_viewer_present",
+        "breadcrumb_dashboard_present",
+        "breadcrumb_bundle_manifest_present",
+        "breadcrumb_artifact_index_present",
+        "breadcrumb_handoff_present",
+        "breadcrumb_diagnostics_present",
+        "quick_find_breadcrumb_includes_navigator",
+        "toc_breadcrumb_includes_navigator",
+        "map_breadcrumb_includes_navigator",
+        "replay_breadcrumb_includes_start_here",
+        "dashboard_breadcrumb_includes_navigator",
+        "bundle_breadcrumb_includes_navigator",
+        "handoff_breadcrumb_includes_navigator",
+        "html_escape_check_passed",
+    ):
+        assert breadcrumbs[key] is True
+    assert breadcrumbs["filesystem_search_used"] is False
+    assert breadcrumbs["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_BREADCRUMBS_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
