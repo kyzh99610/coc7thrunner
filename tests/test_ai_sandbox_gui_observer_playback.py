@@ -48,6 +48,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_guided_tour_entrypoint_summary,
     build_observer_guided_tour_smoke_summary,
     build_observer_artifact_home_summary,
+    build_observer_artifact_home_entrypoint_smoke_summary,
+    build_observer_artifact_home_entrypoint_summary,
     build_observer_artifact_home_smoke_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
@@ -101,6 +103,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_guided_tour_markdown,
     render_observer_guided_tour_smoke_markdown,
     render_observer_artifact_home_summary_html,
+    render_observer_artifact_home_entrypoint_smoke_markdown,
     render_observer_artifact_home_summary_markdown,
     render_observer_artifact_home_smoke_markdown,
     render_observer_bundle_manifest_html,
@@ -1096,6 +1099,8 @@ def test_artifact_links_have_stable_ids_and_safe_labels(tmp_path: Path) -> None:
                 "artifact_breadcrumbs_md",
                 "artifact_guided_tour_html",
                 "artifact_guided_tour_md",
+                "artifact_home_html",
+                "artifact_home_md",
                 "gameplay_eval_json",
             "gameplay_eval_md",
             "launcher_status_json",
@@ -3011,6 +3016,8 @@ def test_observer_artifact_toc_groups_safe_artifacts(tmp_path: Path) -> None:
         "artifact_breadcrumbs_md",
         "artifact_guided_tour_html",
         "artifact_guided_tour_md",
+        "artifact_home_html",
+        "artifact_home_md",
     )
     assert "replay_viewer_html" in groups["viewers"].artifact_ids
     assert "html_report" in groups["viewers"].artifact_ids
@@ -3448,6 +3455,8 @@ def test_observer_artifact_quick_find_index_searches_known_safe_artifacts(
     assert "artifact_breadcrumbs_md" in entry_ids
     assert "artifact_guided_tour_html" in entry_ids
     assert "artifact_guided_tour_md" in entry_ids
+    assert "artifact_home_html" in entry_ids
+    assert "artifact_home_md" in entry_ids
     assert "replay_viewer_html" in entry_ids
     assert "observer_dashboard_html" in entry_ids
     assert "observer_bundle_manifest_html" in entry_ids
@@ -3470,6 +3479,8 @@ def test_observer_artifact_quick_find_index_searches_known_safe_artifacts(
         "breadcrumbs": "artifact_breadcrumbs_html",
         "引导游览": "artifact_guided_tour_html",
         "guided tour": "artifact_guided_tour_html",
+        "主页": "artifact_home_html",
+        "home": "artifact_home_html",
         "回放": "replay_viewer_html",
         "dashboard": "observer_dashboard_html",
         "仪表盘": "observer_dashboard_html",
@@ -3895,11 +3906,12 @@ def test_observer_artifact_breadcrumbs_are_deterministic(
 
     assert first.as_payload() == second.as_payload()
     assert first.observer_artifact_breadcrumbs_present is True
-    assert first.breadcrumb_count == 13
+    assert first.breadcrumb_count == 14
     for artifact_id in (
         "start_here_html",
         "artifact_navigator_html",
         "artifact_guided_tour_html",
+        "artifact_home_html",
         "artifact_quick_find_html",
         "artifact_toc_html",
         "artifact_map_html",
@@ -3915,6 +3927,10 @@ def test_observer_artifact_breadcrumbs_are_deterministic(
     assert any(
         node.artifact_id == "artifact_navigator_html"
         for node in by_id["artifact_guided_tour_html"].trail
+    )
+    assert any(
+        node.artifact_id == "start_here_html"
+        for node in by_id["artifact_home_html"].trail
     )
     assert any(
         node.artifact_id == "artifact_navigator_html"
@@ -3968,11 +3984,12 @@ def test_observer_artifact_breadcrumbs_render_public_safe_smoke(
         assert "data/coc_runner.db" not in text
     assert "<script" not in html.casefold()
     assert smoke["success"] is True
-    assert smoke["breadcrumb_count"] == 13
+    assert smoke["breadcrumb_count"] == 14
     for key in (
         "breadcrumb_start_here_present",
         "breadcrumb_navigator_present",
         "breadcrumb_guided_tour_present",
+        "breadcrumb_home_present",
         "breadcrumb_quick_find_present",
         "breadcrumb_toc_present",
         "breadcrumb_map_present",
@@ -3985,6 +4002,7 @@ def test_observer_artifact_breadcrumbs_render_public_safe_smoke(
         "breadcrumb_diagnostics_present",
         "quick_find_breadcrumb_includes_navigator",
         "guided_tour_breadcrumb_includes_navigator",
+        "home_breadcrumb_includes_start_here",
         "toc_breadcrumb_includes_navigator",
         "map_breadcrumb_includes_navigator",
         "replay_breadcrumb_includes_start_here",
@@ -4036,12 +4054,12 @@ def test_observer_breadcrumbs_entrypoint_integrates_safe_artifacts(
         "query_breadcrumbs_returns_breadcrumbs",
     ):
         assert getattr(first, field_name) is True
-    assert first.safe_to_open_count == 32
+    assert first.safe_to_open_count == 34
     assert first.artifact_kind_counts == {
         "folder": 1,
-        "html": 14,
+        "html": 15,
         "json": 3,
-        "markdown": 14,
+        "markdown": 15,
     }
     assert first.filesystem_search_used is False
 
@@ -4062,7 +4080,7 @@ def test_observer_breadcrumbs_entrypoint_smoke_is_public_safe(
     assert smoke["breadcrumbs_artifact_id"] == "artifact_breadcrumbs_html"
     assert smoke["query_面包屑_returns_breadcrumbs"] is True
     assert smoke["query_breadcrumbs_returns_breadcrumbs"] is True
-    assert smoke["safe_to_open_count"] == 32
+    assert smoke["safe_to_open_count"] == 34
     assert smoke["filesystem_search_used"] is False
     assert smoke["files_copied"] is False
     assert smoke["archive_created"] is False
@@ -4107,9 +4125,10 @@ def test_observer_guided_tour_is_deterministic_and_ordered(
 
     assert first.as_payload() == second.as_payload()
     assert first.observer_guided_tour_present is True
-    assert first.tour_step_count == 13
+    assert first.tour_step_count == 14
     assert artifact_ids[0] == "start_here_html"
     assert artifact_ids[1] == "artifact_navigator_html"
+    assert artifact_ids[2] == "artifact_home_html"
     assert "replay_viewer_html" in artifact_ids
     assert (
         "observer_dashboard_html" in artifact_ids
@@ -4120,6 +4139,7 @@ def test_observer_guided_tour_is_deterministic_and_ordered(
         "artifact_toc_html",
         "artifact_map_html",
         "artifact_breadcrumbs_html",
+        "artifact_home_html",
         "observer_readme_html",
         "observer_bundle_manifest_html",
         "observer_artifact_index_html",
@@ -4160,7 +4180,7 @@ def test_observer_guided_tour_renders_public_safe_smoke(
 
     assert smoke["success"] is True
     assert smoke["observer_guided_tour_present"] is True
-    assert smoke["tour_step_count"] == 13
+    assert smoke["tour_step_count"] == 14
     for key in (
         "step_start_here_present",
         "step_navigator_present",
@@ -4257,12 +4277,12 @@ def test_observer_guided_tour_entrypoint_integrates_safe_artifacts(
         "query_guided_tour_returns_guided_tour",
     ):
         assert getattr(first, field_name) is True
-    assert first.safe_to_open_count == 32
+    assert first.safe_to_open_count == 34
     assert first.artifact_kind_counts == {
         "folder": 1,
-        "html": 14,
+        "html": 15,
         "json": 3,
-        "markdown": 14,
+        "markdown": 15,
     }
     assert first.filesystem_search_used is False
 
@@ -4283,7 +4303,7 @@ def test_observer_guided_tour_entrypoint_smoke_is_public_safe(
     assert smoke["guided_tour_artifact_id"] == "artifact_guided_tour_html"
     assert smoke["query_引导游览_returns_guided_tour"] is True
     assert smoke["query_guided_tour_returns_guided_tour"] is True
-    assert smoke["safe_to_open_count"] == 32
+    assert smoke["safe_to_open_count"] == 34
     assert smoke["filesystem_search_used"] is False
     assert smoke["files_copied"] is False
     assert smoke["archive_created"] is False
@@ -4350,12 +4370,12 @@ def test_observer_artifact_home_summary_is_deterministic(
         "observer_handoff_html",
     )
     assert "gameplay_eval_json" in first.diagnostic_artifact_ids
-    assert first.safe_to_open_count == 32
+    assert first.safe_to_open_count == 34
     assert first.artifact_kind_counts == {
         "folder": 1,
-        "html": 14,
+        "html": 15,
         "json": 3,
-        "markdown": 14,
+        "markdown": 15,
     }
     for text in (
         "Local only / 仅本地",
@@ -4465,6 +4485,106 @@ def test_observer_artifact_home_renders_public_safe_smoke(
         assert text in smoke_markdown
     assert "raw_provider_body_persisted=false" in smoke_markdown
     assert "data/coc_runner.db" not in markdown
+
+
+def test_observer_artifact_home_entrypoint_integrates_safe_artifacts(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    first = build_observer_artifact_home_entrypoint_summary(playback)
+    second = build_observer_artifact_home_entrypoint_summary(playback)
+
+    assert first.as_payload() == second.as_payload()
+    assert first.home_entrypoint_present is True
+    assert first.artifact_home_html_present is True
+    assert first.artifact_home_md_present is True
+    assert first.home_artifact_id == "artifact_home_html"
+    assert first.entrypoint_artifact_id == "start_here_html"
+    assert first.navigator_artifact_id == "artifact_navigator_html"
+    assert first.guided_tour_artifact_id == "artifact_guided_tour_html"
+    assert first.breadcrumbs_artifact_id == "artifact_breadcrumbs_html"
+    assert first.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert first.search_artifact_id == "artifact_quick_find_html"
+    assert first.navigation_artifact_id == "artifact_toc_html"
+    assert first.map_artifact_id == "artifact_map_html"
+    assert first.guide_artifact_id == "observer_readme_html"
+    for field_name in (
+        "artifact_index_includes_home",
+        "bundle_manifest_includes_home",
+        "related_artifacts_include_home",
+        "start_here_includes_home",
+        "readme_includes_home",
+        "handoff_summary_includes_home",
+        "toc_includes_home",
+        "artifact_map_includes_home",
+        "quick_find_includes_home",
+        "navigator_includes_home",
+        "breadcrumbs_include_home",
+        "guided_tour_includes_home",
+        "query_主页_returns_home",
+        "query_home_returns_home",
+    ):
+        assert getattr(first, field_name) is True
+    assert first.safe_to_open_count == 34
+    assert first.artifact_kind_counts == {
+        "folder": 1,
+        "html": 15,
+        "json": 3,
+        "markdown": 15,
+    }
+    assert first.filesystem_search_used is False
+
+
+def test_observer_artifact_home_entrypoint_smoke_is_public_safe(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    smoke = build_observer_artifact_home_entrypoint_smoke_summary(playback)
+    markdown = render_observer_artifact_home_entrypoint_smoke_markdown(smoke)
+
+    assert smoke["success"] is True
+    assert smoke["home_entrypoint_present"] is True
+    assert smoke["artifact_home_html_present"] is True
+    assert smoke["artifact_home_md_present"] is True
+    assert smoke["home_artifact_id"] == "artifact_home_html"
+    assert smoke["query_主页_returns_home"] is True
+    assert smoke["query_home_returns_home"] is True
+    assert smoke["safe_to_open_count"] == 34
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Observer artifact home entrypoint smoke",
+        "观战产物主页入口产物 smoke",
+        "Observer Artifact Home / 观战产物主页",
+        "Home HTML / 主页 HTML",
+        "Home Markdown / 主页 Markdown",
+        "Home Summary / 主页摘要",
+        "Home Artifact / 主页产物",
+        "Open first / 优先打开",
+        "Recommended path / 推荐路径",
+        "Navigation tools / 导航工具",
+        "Safety / 安全边界",
+        "Start Here Page / 入口页",
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Observer Guided Tour / 观战引导游览",
+        "Safe Local Artifact / 安全本地产物",
+        "query_主页_returns_home=true",
+        "query_home_returns_home=true",
+        "filesystem_search_used=false",
+        "raw_provider_body_persisted=false",
+    ):
+        assert text in markdown
 
 
 def test_observer_artifact_quick_find_excludes_arbitrary_paths(

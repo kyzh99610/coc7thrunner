@@ -61,6 +61,8 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_HOME_SMOKE_JSON_NAME,
     OBSERVER_ARTIFACT_HOME_SMOKE_MD_NAME,
     OBSERVER_ARTIFACT_HOME_PREVIEW_NAME,
+    OBSERVER_ARTIFACT_HOME_ENTRYPOINT_SMOKE_JSON_NAME,
+    OBSERVER_ARTIFACT_HOME_ENTRYPOINT_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1332,11 +1334,12 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     breadcrumbs = payload["observer_artifact_breadcrumbs_smoke_summary"]
     assert breadcrumbs["success"] is True
     assert breadcrumbs["observer_artifact_breadcrumbs_present"] is True
-    assert breadcrumbs["breadcrumb_count"] == 13
+    assert breadcrumbs["breadcrumb_count"] == 14
     for key in (
         "breadcrumb_start_here_present",
         "breadcrumb_navigator_present",
         "breadcrumb_guided_tour_present",
+        "breadcrumb_home_present",
         "breadcrumb_quick_find_present",
         "breadcrumb_toc_present",
         "breadcrumb_map_present",
@@ -1349,6 +1352,7 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         "breadcrumb_diagnostics_present",
         "quick_find_breadcrumb_includes_navigator",
         "guided_tour_breadcrumb_includes_navigator",
+        "home_breadcrumb_includes_start_here",
         "toc_breadcrumb_includes_navigator",
         "map_breadcrumb_includes_navigator",
         "replay_breadcrumb_includes_start_here",
@@ -1427,7 +1431,7 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     guided_tour = payload["observer_guided_tour_smoke_summary"]
     assert guided_tour["success"] is True
     assert guided_tour["observer_guided_tour_present"] is True
-    assert guided_tour["tour_step_count"] == 13
+    assert guided_tour["tour_step_count"] == 14
     for key in (
         "step_start_here_present",
         "step_navigator_present",
@@ -1575,6 +1579,55 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / OBSERVER_ARTIFACT_HOME_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_HOME_SMOKE_MD_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_HOME_PREVIEW_NAME).exists()
+    home_entrypoint = payload["observer_artifact_home_entrypoint_smoke_summary"]
+    assert home_entrypoint["success"] is True
+    assert home_entrypoint["home_entrypoint_present"] is True
+    assert home_entrypoint["artifact_home_html_present"] is True
+    assert home_entrypoint["artifact_home_md_present"] is True
+    assert home_entrypoint["home_artifact_id"] == "artifact_home_html"
+    assert home_entrypoint["entrypoint_artifact_id"] == "start_here_html"
+    assert home_entrypoint["navigator_artifact_id"] == "artifact_navigator_html"
+    assert (
+        home_entrypoint["guided_tour_artifact_id"]
+        == "artifact_guided_tour_html"
+    )
+    assert (
+        home_entrypoint["breadcrumbs_artifact_id"]
+        == "artifact_breadcrumbs_html"
+    )
+    for key in (
+        "artifact_index_includes_home",
+        "bundle_manifest_includes_home",
+        "related_artifacts_include_home",
+        "start_here_includes_home",
+        "readme_includes_home",
+        "handoff_summary_includes_home",
+        "toc_includes_home",
+        "artifact_map_includes_home",
+        "quick_find_includes_home",
+        "navigator_includes_home",
+        "breadcrumbs_include_home",
+        "guided_tour_includes_home",
+        "query_主页_returns_home",
+        "query_home_returns_home",
+    ):
+        assert home_entrypoint[key] is True
+    assert home_entrypoint["safe_to_open_count"] >= 28
+    assert home_entrypoint["filesystem_search_used"] is False
+    assert home_entrypoint["files_copied"] is False
+    assert home_entrypoint["archive_created"] is False
+    assert home_entrypoint["upload_attempted"] is False
+    assert home_entrypoint["email_sent"] is False
+    assert home_entrypoint["command_executed"] is False
+    assert home_entrypoint["unsafe_path_hits"] == []
+    assert home_entrypoint["production_db_path_included"] is False
+    assert home_entrypoint["forbidden_hits"] == []
+    assert (
+        tmp_path / OBSERVER_ARTIFACT_HOME_ENTRYPOINT_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / OBSERVER_ARTIFACT_HOME_ENTRYPOINT_SMOKE_MD_NAME
+    ).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -2402,6 +2455,43 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     ).read_text(encoding="utf-8")
     assert "Observer Artifact Home / 观战产物主页" in artifact_home_html
     assert "<script" not in artifact_home_html.casefold()
+    home_entrypoint_md = (
+        tmp_path / OBSERVER_ARTIFACT_HOME_ENTRYPOINT_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Observer artifact home entrypoint smoke",
+        "观战产物主页入口产物 smoke",
+        "Observer Artifact Home / 观战产物主页",
+        "Home HTML / 主页 HTML",
+        "Home Markdown / 主页 Markdown",
+        "Home Summary / 主页摘要",
+        "Home Artifact / 主页产物",
+        "Open first / 优先打开",
+        "Recommended path / 推荐路径",
+        "Navigation tools / 导航工具",
+        "Safety / 安全边界",
+        "Start Here Page / 入口页",
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Observer Guided Tour / 观战引导游览",
+        "Safe Local Artifact / 安全本地产物",
+        "query_主页_returns_home=true",
+        "query_home_returns_home=true",
+        "filesystem_search_used=false",
+        "No files copied / 未复制文件",
+        "No archive created / 未创建压缩包",
+        "No upload attempted / 未尝试上传",
+        "No email sent / 未发送邮件",
+        "public_safe=true",
+        "dev_only=true",
+        "not_authoritative=true",
+        "raw_provider_body_persisted=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ):
+        assert text in home_entrypoint_md
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

@@ -1376,6 +1376,61 @@ class ObserverArtifactHomeSummary:
 
 
 @dataclass(frozen=True)
+class ObserverArtifactHomeEntrypointSummary:
+    home_entrypoint_present: bool
+    artifact_home_html_present: bool = False
+    artifact_home_md_present: bool = False
+    home_artifact_id: str = ""
+    entrypoint_artifact_id: str = ""
+    navigator_artifact_id: str = ""
+    guided_tour_artifact_id: str = ""
+    breadcrumbs_artifact_id: str = ""
+    recommended_viewer_artifact_id: str = ""
+    search_artifact_id: str = ""
+    navigation_artifact_id: str = ""
+    map_artifact_id: str = ""
+    guide_artifact_id: str = ""
+    artifact_index_includes_home: bool = False
+    bundle_manifest_includes_home: bool = False
+    related_artifacts_include_home: bool = False
+    start_here_includes_home: bool = False
+    readme_includes_home: bool = False
+    handoff_summary_includes_home: bool = False
+    toc_includes_home: bool = False
+    artifact_map_includes_home: bool = False
+    quick_find_includes_home: bool = False
+    navigator_includes_home: bool = False
+    breadcrumbs_include_home: bool = False
+    guided_tour_includes_home: bool = False
+    query_主页_returns_home: bool = False
+    query_home_returns_home: bool = False
+    artifact_kind_counts: Mapping[str, int] = field(default_factory=dict)
+    safe_to_open_count: int = 0
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["artifact_kind_counts"] = dict(self.artifact_kind_counts)
+        return payload
+
+
+@dataclass(frozen=True)
 class ObserverArtifactQuickFindEntry:
     artifact_id: str
     label: str
@@ -1460,6 +1515,8 @@ ARTIFACT_LINK_DEFINITIONS: Mapping[str, tuple[str, str]] = {
         "Guided Tour Markdown / 引导游览 Markdown",
         "markdown",
     ),
+    "artifact_home_html": ("Home HTML / 主页 HTML", "html"),
+    "artifact_home_md": ("Home Markdown / 主页 Markdown", "markdown"),
     "replay_viewer_html": ("Replay Viewer / 回放页面", "html"),
     "html_report": ("HTML Report / HTML 报告", "html"),
     "observer_dashboard_html": ("Observer Dashboard / 观战仪表盘", "html"),
@@ -1499,6 +1556,8 @@ ARTIFACT_LINK_ORDER: tuple[str, ...] = (
     "artifact_breadcrumbs_md",
     "artifact_guided_tour_html",
     "artifact_guided_tour_md",
+    "artifact_home_html",
+    "artifact_home_md",
     "gameplay_eval_json",
     "gameplay_eval_md",
     "launcher_status_json",
@@ -1539,6 +1598,8 @@ OBSERVER_BUNDLE_OPTIONAL_ARTIFACT_IDS: tuple[str, ...] = (
     "artifact_breadcrumbs_md",
     "artifact_guided_tour_html",
     "artifact_guided_tour_md",
+    "artifact_home_html",
+    "artifact_home_md",
     "observer_dashboard_html",
     "observer_handoff_html",
     "observer_handoff_md",
@@ -1604,6 +1665,10 @@ OBSERVER_GUIDED_TOUR_HTML_NAME = "observer-guided-tour-preview.html"
 OBSERVER_GUIDED_TOUR_MD_NAMES: tuple[str, ...] = (
     "observer-guided-tour-smoke.md",
 )
+OBSERVER_ARTIFACT_HOME_HTML_NAME = "observer-artifact-home-preview.html"
+OBSERVER_ARTIFACT_HOME_MD_NAMES: tuple[str, ...] = (
+    "observer-artifact-home-smoke.md",
+)
 
 
 TOC_GROUP_DEFINITIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -1623,6 +1688,8 @@ TOC_GROUP_DEFINITIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "artifact_breadcrumbs_md",
             "artifact_guided_tour_html",
             "artifact_guided_tour_md",
+            "artifact_home_html",
+            "artifact_home_md",
         ),
     ),
     (
@@ -1669,6 +1736,11 @@ OBSERVER_GUIDED_TOUR_STEP_DEFINITIONS: tuple[
         ("artifact_navigator_html",),
         "Observer Artifact Navigator / 观战产物导航器",
         "Choose a tool / 选择工具",
+    ),
+    (
+        ("artifact_home_html",),
+        "Observer Artifact Home / 观战产物主页",
+        "Skim artifact home / 浏览产物主页",
     ),
     (
         ("replay_viewer_html",),
@@ -2379,6 +2451,8 @@ def build_observer_generated_summary_artifact_links(
         "artifact_breadcrumbs_md": OBSERVER_ARTIFACT_BREADCRUMBS_MD_NAMES,
         "artifact_guided_tour_html": (OBSERVER_GUIDED_TOUR_HTML_NAME,),
         "artifact_guided_tour_md": OBSERVER_GUIDED_TOUR_MD_NAMES,
+        "artifact_home_html": (OBSERVER_ARTIFACT_HOME_HTML_NAME,),
+        "artifact_home_md": OBSERVER_ARTIFACT_HOME_MD_NAMES,
     }
     for artifact_id in fixed_artifacts:
         existing = safe_links.get(artifact_id)
@@ -3732,6 +3806,15 @@ def render_observer_artifact_index_markdown(
             "Guided Tour / 引导游览",
             "Tour Artifact / 游览产物",
             "Recommended Order / 推荐顺序",
+            "Observer Artifact Home / 观战产物主页",
+            "Home HTML / 主页 HTML",
+            "Home Markdown / 主页 Markdown",
+            "Home Summary / 主页摘要",
+            "Home Artifact / 主页产物",
+            "Open first / 优先打开",
+            "Recommended path / 推荐路径",
+            "Navigation tools / 导航工具",
+            "Safety / 安全边界",
             "Relationship Map / 关系图",
             "Map Artifact / 关系图产物",
             "Observer Artifact Quick Find / 观战产物快速查找",
@@ -3814,6 +3897,11 @@ def render_observer_artifact_index_html(
         "Guided Tour Markdown / 引导游览 Markdown; "
         "Guided Tour / 引导游览; Tour Artifact / 游览产物; "
         "Recommended Order / 推荐顺序; "
+        "Observer Artifact Home / 观战产物主页; "
+        "Home HTML / 主页 HTML; Home Markdown / 主页 Markdown; "
+        "Home Summary / 主页摘要; Home Artifact / 主页产物; "
+        "Open first / 优先打开; Recommended path / 推荐路径; "
+        "Navigation tools / 导航工具; Safety / 安全边界; "
         "Map Artifact / 关系图产物; "
         "Observer Artifact Quick Find / 观战产物快速查找; "
         "Quick Find HTML / 快速查找 HTML; Quick Find Markdown / 快速查找 Markdown; "
@@ -4040,6 +4128,15 @@ def render_observer_bundle_manifest_markdown(
             "Guided Tour / 引导游览",
             "Tour Artifact / 游览产物",
             "Recommended Order / 推荐顺序",
+            "Observer Artifact Home / 观战产物主页",
+            "Home HTML / 主页 HTML",
+            "Home Markdown / 主页 Markdown",
+            "Home Summary / 主页摘要",
+            "Home Artifact / 主页产物",
+            "Open first / 优先打开",
+            "Recommended path / 推荐路径",
+            "Navigation tools / 导航工具",
+            "Safety / 安全边界",
             "Navigation Artifact / 导航产物",
             "Table of Contents / 目录",
             "Guide Artifact / 说明产物",
@@ -4122,6 +4219,11 @@ def render_observer_bundle_manifest_html(
         "Guided Tour Markdown / 引导游览 Markdown; "
         "Guided Tour / 引导游览; Tour Artifact / 游览产物; "
         "Recommended Order / 推荐顺序; "
+        "Observer Artifact Home / 观战产物主页; "
+        "Home HTML / 主页 HTML; Home Markdown / 主页 Markdown; "
+        "Home Summary / 主页摘要; Home Artifact / 主页产物; "
+        "Open first / 优先打开; Recommended path / 推荐路径; "
+        "Navigation tools / 导航工具; Safety / 安全边界; "
         "Navigation Artifact / 导航产物; Table of Contents / 目录; Guide Artifact / 说明产物; "
         "Observer Guide / 观战说明</p>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
@@ -4333,6 +4435,15 @@ def render_observer_start_here_markdown(
             "Guided Tour / 引导游览",
             "Tour Artifact / 游览产物",
             "Recommended Order / 推荐顺序",
+            "Observer Artifact Home / 观战产物主页",
+            "Home HTML / 主页 HTML",
+            "Home Markdown / 主页 Markdown",
+            "Home Summary / 主页摘要",
+            "Home Artifact / 主页产物",
+            "Open first / 优先打开",
+            "Recommended path / 推荐路径",
+            "Navigation tools / 导航工具",
+            "Safety / 安全边界",
             "Navigation Artifact / 导航产物",
         "Table of Contents / 目录",
         "Guide Artifact / 说明产物",
@@ -4400,6 +4511,11 @@ def render_observer_start_here_html(
         "Guided Tour Markdown / 引导游览 Markdown; "
         "Guided Tour / 引导游览; Tour Artifact / 游览产物; "
         "Recommended Order / 推荐顺序; "
+        "Observer Artifact Home / 观战产物主页; "
+        "Home HTML / 主页 HTML; Home Markdown / 主页 Markdown; "
+        "Home Summary / 主页摘要; Home Artifact / 主页产物; "
+        "Open first / 优先打开; Recommended path / 推荐路径; "
+        "Navigation tools / 导航工具; Safety / 安全边界; "
         "Navigation Artifact / 导航产物; Table of Contents / 目录; Guide Artifact / 说明产物; "
         "Observer Guide / 观战说明</p>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
@@ -4746,6 +4862,15 @@ def render_observer_handoff_markdown(
         "Guided Tour / 引导游览",
         "Tour Artifact / 游览产物",
         "Recommended Order / 推荐顺序",
+        "Observer Artifact Home / 观战产物主页",
+        "Home HTML / 主页 HTML",
+        "Home Markdown / 主页 Markdown",
+        "Home Summary / 主页摘要",
+        "Home Artifact / 主页产物",
+        "Open first / 优先打开",
+        "Recommended path / 推荐路径",
+        "Navigation tools / 导航工具",
+        "Safety / 安全边界",
         "Navigation Artifact / 导航产物",
         "Table of Contents / 目录",
         "Guide Artifact / 说明产物",
@@ -4816,6 +4941,11 @@ def render_observer_handoff_html(
         "Guided Tour Markdown / 引导游览 Markdown; "
         "Guided Tour / 引导游览; Tour Artifact / 游览产物; "
         "Recommended Order / 推荐顺序; "
+        "Observer Artifact Home / 观战产物主页; "
+        "Home HTML / 主页 HTML; Home Markdown / 主页 Markdown; "
+        "Home Summary / 主页摘要; Home Artifact / 主页产物; "
+        "Open first / 优先打开; Recommended path / 推荐路径; "
+        "Navigation tools / 导航工具; Safety / 安全边界; "
         "Table of Contents / 目录; Guide Artifact / 说明产物; Observer Guide / 观战说明</p>"
         f"<ul>{safety_rows}</ul>"
         "<p>No production DB; No canonical mutation; No review enqueue; "
@@ -5073,6 +5203,15 @@ def render_observer_run_readme_markdown(readme: ObserverRunReadme) -> str:
         "Guided Tour / 引导游览",
         "Tour Artifact / 游览产物",
         "Recommended Order / 推荐顺序",
+        "Observer Artifact Home / 观战产物主页",
+        "Home HTML / 主页 HTML",
+        "Home Markdown / 主页 Markdown",
+        "Home Summary / 主页摘要",
+        "Home Artifact / 主页产物",
+        "Open first / 优先打开",
+        "Recommended path / 推荐路径",
+        "Navigation tools / 导航工具",
+        "Safety / 安全边界",
         "Navigation Artifact / 导航产物",
         "Table of Contents / 目录",
         "Bundle Manifest / 运行包清单",
@@ -5146,6 +5285,11 @@ def render_observer_run_readme_html(readme: ObserverRunReadme) -> str:
         "Guided Tour Markdown / 引导游览 Markdown; "
         "Guided Tour / 引导游览; Tour Artifact / 游览产物; "
         "Recommended Order / 推荐顺序; "
+        "Observer Artifact Home / 观战产物主页; "
+        "Home HTML / 主页 HTML; Home Markdown / 主页 Markdown; "
+        "Home Summary / 主页摘要; Home Artifact / 主页产物; "
+        "Open first / 优先打开; Recommended path / 推荐路径; "
+        "Navigation tools / 导航工具; Safety / 安全边界; "
         "Table of Contents / 目录</p>"
         "<h3>Artifact guide / 产物说明</h3>"
         f"<p>Artifact Count / 产物数量: {readme.artifact_count}</p>"
@@ -7222,6 +7366,15 @@ def render_observer_artifact_navigator_hub_markdown(
             "Guided Tour / 引导游览",
             "Tour Artifact / 游览产物",
             "Recommended Order / 推荐顺序",
+            "Observer Artifact Home / 观战产物主页",
+            "Home HTML / 主页 HTML",
+            "Home Markdown / 主页 Markdown",
+            "Home Summary / 主页摘要",
+            "Home Artifact / 主页产物",
+            "Open first / 优先打开",
+            "Recommended path / 推荐路径",
+            "Navigation tools / 导航工具",
+            "Safety / 安全边界",
             "Observer Run README / 观战运行说明",
             "Bundle Manifest / 运行包清单",
             "Artifact Index / 产物索引",
@@ -7292,6 +7445,11 @@ def render_observer_artifact_navigator_hub_html(
         "Guided Tour Markdown / 引导游览 Markdown; "
         "Guided Tour / 引导游览; Tour Artifact / 游览产物; "
         "Recommended Order / 推荐顺序; "
+        "Observer Artifact Home / 观战产物主页; "
+        "Home HTML / 主页 HTML; Home Markdown / 主页 Markdown; "
+        "Home Summary / 主页摘要; Home Artifact / 主页产物; "
+        "Open first / 优先打开; Recommended path / 推荐路径; "
+        "Navigation tools / 导航工具; Safety / 安全边界; "
         "Observer Run README / 观战运行说明; Bundle Manifest / 运行包清单; "
         "Artifact Index / 产物索引; Observer Handoff Summary / 观战交接摘要</p>"
         "<p>Safe Local Artifact / 安全本地产物; No command executed / 未执行命令</p>"
@@ -7660,6 +7818,10 @@ def build_observer_artifact_breadcrumbs(
         ),
         (
             ("Observer / 观战", "start_here_html"),
+            ("Home Summary / 主页摘要", "artifact_home_html"),
+        ),
+        (
+            ("Observer / 观战", "start_here_html"),
             ("Navigator Hub / 导航中心", "artifact_navigator_html"),
             ("Quick Find / 快速查找", "artifact_quick_find_html"),
         ),
@@ -7800,6 +7962,7 @@ def render_observer_artifact_breadcrumbs_markdown(
             "Observer / 观战",
             "Navigator Hub / 导航中心",
             "Guided Tour / 引导游览",
+            "Home Summary / 主页摘要",
             "Start Here / 入口",
             "Quick Find / 快速查找",
             "TOC / 目录",
@@ -7845,7 +8008,8 @@ def render_observer_artifact_breadcrumbs_html(
         f"<h3>{escape(breadcrumbs.subtitle)}</h3>"
         f"<p>breadcrumb_count={breadcrumbs.breadcrumb_count}</p><ul>{rows}</ul>"
         "<p>Observer / 观战; Navigator Hub / 导航中心; Start Here / 入口; "
-        "Guided Tour / 引导游览; Quick Find / 快速查找; "
+        "Guided Tour / 引导游览; Home Summary / 主页摘要; "
+        "Quick Find / 快速查找; "
         "TOC / 目录; Artifact Map / 关系图; "
         "Replay Viewer / 回放; Dashboard / 仪表盘; "
         "Bundle Manifest / 运行包清单; Artifact Index / 产物索引; "
@@ -7882,7 +8046,7 @@ def build_observer_artifact_breadcrumbs_smoke_summary(
     return {
         "success": (
             breadcrumbs.observer_artifact_breadcrumbs_present
-            and breadcrumbs.breadcrumb_count == 13
+            and breadcrumbs.breadcrumb_count == 14
             and html_escape_check_passed
             and not forbidden_hits
         ),
@@ -7891,6 +8055,7 @@ def build_observer_artifact_breadcrumbs_smoke_summary(
         "breadcrumb_start_here_present": "start_here_html" in by_id,
         "breadcrumb_navigator_present": "artifact_navigator_html" in by_id,
         "breadcrumb_guided_tour_present": "artifact_guided_tour_html" in by_id,
+        "breadcrumb_home_present": "artifact_home_html" in by_id,
         "breadcrumb_quick_find_present": "artifact_quick_find_html" in by_id,
         "breadcrumb_toc_present": "artifact_toc_html" in by_id,
         "breadcrumb_map_present": "artifact_map_html" in by_id,
@@ -7903,6 +8068,7 @@ def build_observer_artifact_breadcrumbs_smoke_summary(
         "breadcrumb_diagnostics_present": bool(diagnostics_id),
         "quick_find_breadcrumb_includes_navigator": includes("artifact_quick_find_html", "artifact_navigator_html"),
         "guided_tour_breadcrumb_includes_navigator": includes("artifact_guided_tour_html", "artifact_navigator_html"),
+        "home_breadcrumb_includes_start_here": includes("artifact_home_html", "start_here_html"),
         "toc_breadcrumb_includes_navigator": includes("artifact_toc_html", "artifact_navigator_html"),
         "map_breadcrumb_includes_navigator": includes("artifact_map_html", "artifact_navigator_html"),
         "replay_breadcrumb_includes_start_here": includes("replay_viewer_html", "start_here_html"),
@@ -8442,7 +8608,7 @@ def build_observer_guided_tour_smoke_summary(
     return {
         "success": (
             tour.observer_guided_tour_present
-            and tour.tour_step_count == 13
+            and tour.tour_step_count == 14
             and bool(tour.steps)
             and tour.steps[0].artifact_id == "start_here_html"
             and tour.steps[1].artifact_id == "artifact_navigator_html"
@@ -9265,6 +9431,319 @@ def render_observer_artifact_home_smoke_markdown(
         f"html_contains_script={str(bool(payload.get('html_contains_script'))).lower()}",
         f"html_contains_remote_resource={str(bool(payload.get('html_contains_remote_resource'))).lower()}",
         f"filesystem_search_used={str(bool(payload.get('filesystem_search_used'))).lower()}",
+        f"public_safe={str(bool(payload.get('public_safe'))).lower()}",
+        f"dev_only={str(bool(payload.get('dev_only'))).lower()}",
+        f"not_authoritative={str(bool(payload.get('not_authoritative'))).lower()}",
+        f"raw_provider_body_persisted={str(bool(payload.get('raw_provider_body_persisted'))).lower()}",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ]
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def build_observer_artifact_home_entrypoint_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverArtifactHomeEntrypointSummary:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    bundle = build_observer_run_bundle_manifest(playback_summary)
+    related = build_related_artifacts_for_timeline_selection(
+        playback_summary,
+        playback_summary.selected_timeline_index,
+    )
+    start_here = build_observer_start_here_page(playback_summary)
+    readme = build_observer_run_readme(playback_summary)
+    handoff = build_observer_handoff_summary(playback_summary)
+    toc = build_observer_artifact_toc(playback_summary)
+    relationship_map = build_observer_artifact_relationship_map(playback_summary)
+    quick_find = build_observer_artifact_quick_find_index(playback_summary)
+    navigator = build_observer_artifact_navigator_hub(playback_summary)
+    breadcrumbs = build_observer_artifact_breadcrumbs(playback_summary)
+    guided_tour = build_observer_guided_tour(playback_summary)
+    artifact_ids = {item.artifact_id for item in artifact_index.artifacts}
+    bundle_ids = {item.artifact_id for item in bundle.artifacts}
+    related_ids = {item.artifact_id for item in related.artifact_links}
+    toc_ids = {
+        artifact_id
+        for group in toc.toc_groups
+        for artifact_id in group.artifact_ids
+    }
+    map_ids = {node.node_id for node in relationship_map.nodes}
+    breadcrumb_ids = {item.artifact_id for item in breadcrumbs.breadcrumbs}
+    guided_tour_ids = {item.artifact_id for item in guided_tour.steps}
+    home_ids = {"artifact_home_html", "artifact_home_md"}
+    query_zh = {
+        item.artifact_id
+        for item in search_observer_artifact_quick_find(quick_find, "主页")
+    }
+    query_en = {
+        item.artifact_id
+        for item in search_observer_artifact_quick_find(quick_find, "home")
+    }
+    rendered_texts = (
+        render_observer_start_here_markdown(start_here)
+        + render_observer_start_here_html(start_here),
+        render_observer_run_readme_markdown(readme)
+        + render_observer_run_readme_html(readme),
+        render_observer_handoff_markdown(handoff)
+        + render_observer_handoff_html(handoff),
+        render_observer_artifact_navigator_hub_markdown(navigator)
+        + render_observer_artifact_navigator_hub_html(navigator),
+    )
+    entrypoint = select_observer_entrypoint_artifact(artifact_index)
+    recommended = select_recommended_observer_artifact(artifact_index)
+    summary = ObserverArtifactHomeEntrypointSummary(
+        home_entrypoint_present=(
+            home_ids.issubset(artifact_ids)
+            and home_ids.issubset(bundle_ids)
+            and home_ids.issubset(related_ids)
+        ),
+        artifact_home_html_present="artifact_home_html" in artifact_ids,
+        artifact_home_md_present="artifact_home_md" in artifact_ids,
+        home_artifact_id=(
+            "artifact_home_html" if "artifact_home_html" in artifact_ids else ""
+        ),
+        entrypoint_artifact_id=entrypoint.artifact_id if entrypoint else "",
+        navigator_artifact_id=(
+            "artifact_navigator_html"
+            if "artifact_navigator_html" in artifact_ids
+            else ""
+        ),
+        guided_tour_artifact_id=(
+            "artifact_guided_tour_html"
+            if "artifact_guided_tour_html" in artifact_ids
+            else ""
+        ),
+        breadcrumbs_artifact_id=(
+            "artifact_breadcrumbs_html"
+            if "artifact_breadcrumbs_html" in artifact_ids
+            else ""
+        ),
+        recommended_viewer_artifact_id=(
+            recommended.artifact_id if recommended else ""
+        ),
+        search_artifact_id=(
+            "artifact_quick_find_html"
+            if "artifact_quick_find_html" in artifact_ids
+            else ""
+        ),
+        navigation_artifact_id=(
+            "artifact_toc_html" if "artifact_toc_html" in artifact_ids else ""
+        ),
+        map_artifact_id=(
+            "artifact_map_html" if "artifact_map_html" in artifact_ids else ""
+        ),
+        guide_artifact_id=(
+            "observer_readme_html"
+            if "observer_readme_html" in artifact_ids
+            else ""
+        ),
+        artifact_index_includes_home=home_ids.issubset(artifact_ids),
+        bundle_manifest_includes_home=home_ids.issubset(bundle_ids),
+        related_artifacts_include_home=home_ids.issubset(related_ids),
+        start_here_includes_home=_home_text_present(rendered_texts[0]),
+        readme_includes_home=_home_text_present(rendered_texts[1]),
+        handoff_summary_includes_home=_home_text_present(rendered_texts[2]),
+        toc_includes_home=home_ids.issubset(toc_ids),
+        artifact_map_includes_home=home_ids.issubset(map_ids),
+        quick_find_includes_home=home_ids.issubset(query_zh | query_en),
+        navigator_includes_home=_home_text_present(rendered_texts[3]),
+        breadcrumbs_include_home="artifact_home_html" in breadcrumb_ids,
+        guided_tour_includes_home="artifact_home_html" in guided_tour_ids,
+        query_主页_returns_home=home_ids.issubset(query_zh),
+        query_home_returns_home=home_ids.issubset(query_en),
+        artifact_kind_counts=artifact_index.artifact_kind_counts,
+        safe_to_open_count=sum(
+            1 for item in artifact_index.artifacts if item.safe_to_open
+        ),
+        public_safe=all(
+            (
+                artifact_index.public_safe,
+                bundle.public_safe,
+                related.public_safe,
+                start_here.public_safe,
+                readme.public_safe,
+                handoff.public_safe,
+                toc.public_safe,
+                relationship_map.public_safe,
+                quick_find.public_safe,
+                navigator.public_safe,
+                breadcrumbs.public_safe,
+                guided_tour.public_safe,
+            )
+        ),
+        dev_only=all(
+            (
+                artifact_index.dev_only,
+                bundle.dev_only,
+                related.dev_only,
+                start_here.dev_only,
+                readme.dev_only,
+                handoff.dev_only,
+                toc.dev_only,
+                relationship_map.dev_only,
+                quick_find.dev_only,
+                navigator.dev_only,
+                breadcrumbs.dev_only,
+                guided_tour.dev_only,
+            )
+        ),
+        not_authoritative=all(
+            (
+                artifact_index.not_authoritative,
+                bundle.not_authoritative,
+                related.not_authoritative,
+                start_here.not_authoritative,
+                readme.not_authoritative,
+                handoff.not_authoritative,
+                toc.not_authoritative,
+                relationship_map.not_authoritative,
+                quick_find.not_authoritative,
+                navigator.not_authoritative,
+                breadcrumbs.not_authoritative,
+                guided_tour.not_authoritative,
+            )
+        ),
+        raw_provider_body_persisted=any(
+            (
+                artifact_index.raw_provider_body_persisted,
+                bundle.raw_provider_body_persisted,
+                start_here.raw_provider_body_persisted,
+                readme.raw_provider_body_persisted,
+                handoff.raw_provider_body_persisted,
+                toc.raw_provider_body_persisted,
+                relationship_map.raw_provider_body_persisted,
+                quick_find.raw_provider_body_persisted,
+                navigator.raw_provider_body_persisted,
+                breadcrumbs.raw_provider_body_persisted,
+                guided_tour.raw_provider_body_persisted,
+            )
+        ),
+        production_db_touched=artifact_index.production_db_touched,
+        canonical_state_mutated=related.canonical_state_mutated,
+        review_enqueued=related.review_enqueued,
+        table_loop_used=related.table_loop_used,
+        behavior_memory_updated=related.behavior_memory_updated,
+    )
+    return sanitize_observer_artifact_home_entrypoint_summary(summary)
+
+
+def sanitize_observer_artifact_home_entrypoint_summary(
+    summary: ObserverArtifactHomeEntrypointSummary,
+) -> ObserverArtifactHomeEntrypointSummary:
+    text = json.dumps(summary.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(text):
+        return _empty_observer_artifact_home_entrypoint_summary()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_observer_artifact_home_entrypoint_summary()
+    if any(
+        (
+            summary.filesystem_search_used,
+            summary.files_copied,
+            summary.archive_created,
+            summary.upload_attempted,
+            summary.email_sent,
+            summary.command_executed,
+            summary.file_opened,
+            summary.settings_persisted,
+        )
+    ):
+        return _empty_observer_artifact_home_entrypoint_summary()
+    return summary
+
+
+def build_observer_artifact_home_entrypoint_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    summary = build_observer_artifact_home_entrypoint_summary(playback_summary)
+    payload = summary.as_payload()
+    forbidden_hits = _dashboard_forbidden_hits(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    )
+    required = (
+        summary.home_entrypoint_present,
+        summary.artifact_home_html_present,
+        summary.artifact_home_md_present,
+        summary.home_artifact_id == "artifact_home_html",
+        summary.entrypoint_artifact_id == "start_here_html",
+        summary.navigator_artifact_id == "artifact_navigator_html",
+        summary.guided_tour_artifact_id == "artifact_guided_tour_html",
+        summary.breadcrumbs_artifact_id == "artifact_breadcrumbs_html",
+        summary.recommended_viewer_artifact_id == "replay_viewer_html",
+        summary.search_artifact_id == "artifact_quick_find_html",
+        summary.navigation_artifact_id == "artifact_toc_html",
+        summary.map_artifact_id == "artifact_map_html",
+        summary.guide_artifact_id == "observer_readme_html",
+        summary.artifact_index_includes_home,
+        summary.bundle_manifest_includes_home,
+        summary.related_artifacts_include_home,
+        summary.start_here_includes_home,
+        summary.readme_includes_home,
+        summary.handoff_summary_includes_home,
+        summary.toc_includes_home,
+        summary.artifact_map_includes_home,
+        summary.quick_find_includes_home,
+        summary.navigator_includes_home,
+        summary.breadcrumbs_include_home,
+        summary.guided_tour_includes_home,
+        summary.query_主页_returns_home,
+        summary.query_home_returns_home,
+        summary.safe_to_open_count > 0,
+        summary.public_safe,
+        summary.dev_only,
+        summary.not_authoritative,
+        not summary.raw_provider_body_persisted,
+        not summary.production_db_touched,
+        not summary.canonical_state_mutated,
+        not summary.review_enqueued,
+        not summary.table_loop_used,
+        not summary.behavior_memory_updated,
+    )
+    payload.update(
+        {
+            "success": all(required) and not forbidden_hits,
+            "unsafe_path_hits": [],
+            "production_db_path_included": False,
+            "forbidden_hits": forbidden_hits,
+        }
+    )
+    return payload
+
+
+def render_observer_artifact_home_entrypoint_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    lines = [
+        "# Observer artifact home entrypoint smoke",
+        "",
+        "观战产物主页入口产物 smoke",
+        "",
+        "Observer Artifact Home / 观战产物主页",
+        "Home HTML / 主页 HTML",
+        "Home Markdown / 主页 Markdown",
+        "Home Summary / 主页摘要",
+        "Home Artifact / 主页产物",
+        "Open first / 优先打开",
+        "Recommended path / 推荐路径",
+        "Navigation tools / 导航工具",
+        "Safety / 安全边界",
+        "Start Here Page / 入口页",
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Observer Guided Tour / 观战引导游览",
+        "Safe Local Artifact / 安全本地产物",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"home_entrypoint_present={str(bool(payload.get('home_entrypoint_present'))).lower()}",
+        f"home_artifact_id={_safe_text(payload.get('home_artifact_id'))}",
+        f"query_主页_returns_home={str(bool(payload.get('query_主页_returns_home'))).lower()}",
+        f"query_home_returns_home={str(bool(payload.get('query_home_returns_home'))).lower()}",
+        f"safe_to_open_count={int(payload.get('safe_to_open_count') or 0)}",
+        f"filesystem_search_used={str(bool(payload.get('filesystem_search_used'))).lower()}",
+        "No files copied / 未复制文件",
+        "No archive created / 未创建压缩包",
+        "No upload attempted / 未尝试上传",
+        "No email sent / 未发送邮件",
         f"public_safe={str(bool(payload.get('public_safe'))).lower()}",
         f"dev_only={str(bool(payload.get('dev_only'))).lower()}",
         f"not_authoritative={str(bool(payload.get('not_authoritative'))).lower()}",
@@ -10290,6 +10769,8 @@ def _artifact_index_label(artifact_id: str, fallback: str) -> str:
         "artifact_breadcrumbs_md": "Breadcrumbs Markdown / 面包屑 Markdown",
         "artifact_guided_tour_html": "Guided Tour HTML / 引导游览 HTML",
         "artifact_guided_tour_md": "Guided Tour Markdown / 引导游览 Markdown",
+        "artifact_home_html": "Home HTML / 主页 HTML",
+        "artifact_home_md": "Home Markdown / 主页 Markdown",
         "replay_viewer_html": "Replay Viewer / 回放页面",
         "html_report": "Dashboard Report / 仪表盘报告",
         "observer_dashboard_html": "Observer Dashboard / 观战仪表盘",
@@ -10431,6 +10912,12 @@ def _empty_observer_artifact_home_summary() -> ObserverArtifactHomeSummary:
     )
 
 
+def _empty_observer_artifact_home_entrypoint_summary() -> ObserverArtifactHomeEntrypointSummary:
+    return ObserverArtifactHomeEntrypointSummary(
+        home_entrypoint_present=False,
+    )
+
+
 def _empty_observer_artifact_quick_find_index() -> ObserverArtifactQuickFindIndex:
     return ObserverArtifactQuickFindIndex(
         observer_artifact_quick_find_present=False,
@@ -10499,6 +10986,19 @@ def _observer_artifact_quick_find_aliases(
             "guided tour",
             "tour",
             "引导游览",
+            "markdown",
+        ),
+        "artifact_home_html": (
+            "home",
+            "home summary",
+            "主页",
+            "主页摘要",
+            "artifact home",
+        ),
+        "artifact_home_md": (
+            "home",
+            "home summary",
+            "主页",
             "markdown",
         ),
         "replay_viewer_html": ("replay", "回放", "viewer", "观战"),
@@ -10588,6 +11088,7 @@ def _observer_artifact_quick_find_description(artifact_id: str) -> str:
         "artifact_navigator_html": "Top-level artifact navigator / 顶层产物导航器",
         "artifact_breadcrumbs_html": "Artifact breadcrumb trails / 产物面包屑路径",
         "artifact_guided_tour_html": "Recommended observer tour / 推荐观战引导游览",
+        "artifact_home_html": "Compact artifact home summary / 紧凑产物主页摘要",
         "replay_viewer_html": "Recommended gameplay replay / 推荐跑团回放",
         "observer_dashboard_html": "Compact observer dashboard / 观战仪表盘",
         "html_report": "Rendered run report / 跑团渲染报告",
@@ -10621,6 +11122,8 @@ def _observer_artifact_map_node_kind(artifact_id: str) -> str:
         return "navigation"
     if artifact_id in {"artifact_guided_tour_html", "artifact_guided_tour_md"}:
         return "navigation"
+    if artifact_id in {"artifact_home_html", "artifact_home_md"}:
+        return "summary"
     if artifact_id == "replay_viewer_html":
         return "viewer"
     if artifact_id in {"observer_dashboard_html", "html_report"}:
@@ -10711,6 +11214,20 @@ def _guided_tour_text_present(text: str) -> bool:
         and "Guided Tour / 引导游览" in text
         and "Tour Artifact / 游览产物" in text
         and "Recommended Order / 推荐顺序" in text
+    )
+
+
+def _home_text_present(text: str) -> bool:
+    return (
+        "Observer Artifact Home / 观战产物主页" in text
+        and "Home HTML / 主页 HTML" in text
+        and "Home Markdown / 主页 Markdown" in text
+        and "Home Summary / 主页摘要" in text
+        and "Home Artifact / 主页产物" in text
+        and "Open first / 优先打开" in text
+        and "Recommended path / 推荐路径" in text
+        and "Navigation tools / 导航工具" in text
+        and "Safety / 安全边界" in text
     )
 
 
