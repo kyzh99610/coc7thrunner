@@ -1,93 +1,98 @@
-# CoC Runner MVP
+# CoC Runner
 
-Local-first backend MVP for a Call of Cthulhu 7th Edition tabletop assistant.
+本地优先、中文优先的《克苏鲁的呼唤》第七版半自动跑团助手。
 
-## Python Version
+当前仓库同时包含两条仍未完全合流的产品线：
 
-Python 3.12 is the required local development and runtime baseline for this project.
+- **受监督跑团后端**：FastAPI、确定性骰子与效果结算、秘密隔离、人工审核、存档/恢复/回滚、知识检索和浏览器 playtest UI。
+- **AI Sandbox 塞博斗蛐蛐**：本地 Ollama generated full-auto demo、调查连续性/NPC 证词/线索图质量层、Tkinter dev GUI、场景包导入、观战回放与公开安全 artifacts。
 
-- Primary baseline: Python 3.12
-- Secondary compatibility target: Python 3.13
-- Do not build the project virtualenv from a Windows Store / `WindowsApps` Python shim
+AI Sandbox 已达到可供内部演示的 dev 状态，但仍是 non-authoritative、artifact-oriented 的独立链路，不代表 production canonical integration。
 
-See [DEV_SETUP_WINDOWS.md](DEV_SETUP_WINDOWS.md) for the Windows-specific interpreter checks and migration smoke checklist.
-If this machine already has a broken `.venv` that points at `WindowsApps`, use [WINDOWS_PY312_REPAIR.md](WINDOWS_PY312_REPAIR.md) and the explicit-path repair script instead of `py -3.12`.
+## Current Status
 
-## Fresh Setup
+| Area | Status |
+| --- | --- |
+| Deterministic rules, review gate, secret-scoped session state | Implemented and heavily tested |
+| Local browser playtest/KP/investigator workflows | Implemented, dev-oriented |
+| Real localhost Ollama cyber-cricket run | Working with profiled `qwen2.5:1.5b` path |
+| Scenario variants and local public-safe scenario packs | Working in dev GUI |
+| Observer replay/search/outline/diagnostics | Working, currently over-fragmented |
+| Portable PyInstaller GUI build | Demonstrated, not an installer or signed release |
+| Remote-user authentication and production deployment | Not ready |
+| AI Sandbox to authoritative review-gated session integration | Not implemented |
 
-Use a real Python 3.12 install, create `.venv`, activate it, and then use `python -m ...` for all package installs and commands.
+See [Project System Audit](docs/project-system-audit.md) and
+[Short-term Roadmap](docs/short-term-roadmap.md) for the current M3/MVP boundary.
+
+## Quick Start
+
+Python 3.12 is the required baseline. Do not create the virtualenv from a
+Windows Store `WindowsApps` shim.
 
 ```powershell
-py -0p
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python --version
 python -m pip install --upgrade pip
-```
-
-If `py -0p` only shows `WindowsApps` paths for Python 3.12, install Python 3.12 from python.org first and recreate `.venv` from that real interpreter. A virtualenv built from `WindowsApps` can leave `.venv\pyvenv.cfg` pointing at an unusable Store path.
-
-## Windows Repair
-
-If `.venv\pyvenv.cfg` points at `WindowsApps`, the shortest repair path is:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\repair_windows_py312_env.ps1 -Python312Path "C:\Path\To\Python312\python.exe"
-.\.venv\Scripts\Activate.ps1
-python -m pytest -q
-python -m uvicorn coc_runner.main:create_app --factory --reload
-```
-
-See [WINDOWS_PY312_REPAIR.md](WINDOWS_PY312_REPAIR.md) for the full explanation and explicit-path checks.
-
-## Install Dependencies
-
-Install runtime dependencies:
-
-```powershell
-python -m pip install -e .
-```
-
-Install development and test dependencies:
-
-```powershell
 python -m pip install -e .[dev]
-```
-
-The `dev` extra includes the test runner and FastAPI/Starlette test client dependency currently required by this repo:
-
-- `pytest`
-- `httpx`
-
-## Run Tests
-
-```powershell
 python -m pytest -q
 ```
 
-Do not rely on bare `pytest` on Windows. Use `python -m pytest` from the activated `.venv` so the command resolves against the project interpreter.
+Windows-specific setup and repair:
 
-## Run The API
+- [DEV_SETUP_WINDOWS.md](DEV_SETUP_WINDOWS.md)
+- [WINDOWS_PY312_REPAIR.md](WINDOWS_PY312_REPAIR.md)
+
+## Run The Supervised App
 
 ```powershell
-python -m uvicorn coc_runner.main:create_app --factory --reload
+.\.venv\Scripts\python.exe -m uvicorn coc_runner.main:create_app --factory --reload
 ```
 
-Then open `http://127.0.0.1:8000/docs`.
+Useful local entrypoints:
 
-Do not rely on bare `uvicorn` on Windows. Use `python -m uvicorn` from the activated `.venv` for the same interpreter-path reason.
+- API docs: `http://127.0.0.1:8000/docs`
+- Main app: `http://127.0.0.1:8000/app/`
+- Playtest UI: `http://127.0.0.1:8000/playtest/sessions`
 
-## Current Scope
+The normal app uses `data/coc_runner.db` by default. AI Sandbox smoke and
+artifact flows must not touch that database.
 
-- FastAPI backend
-- deterministic dice engine
-- review-gated AI actions
-- session rollback
-- Chinese-first defaults
-- text-first knowledge ingestion and retrieval
+## Run The Dev Cyber-cricket GUI
 
-## Knowledge Ingest Notes
+Start the local provider yourself, then run:
 
-- Text and markdown rule ingestion are the primary supported paths.
-- PDF ingest is currently shallow and text-stream based only.
-- See [KNOWLEDGE_INGEST_LIMITATIONS.md](KNOWLEDGE_INGEST_LIMITATIONS.md) for current ingest limits.
+```powershell
+.\.venv\Scripts\python.exe scripts\run_ai_sandbox_cyber_cricket_gui.py
+```
+
+The GUI is dev-only. It may launch the explicit localhost runner when the
+operator requests a run, but generated observer artifacts remain:
+
+- `public_safe=true`
+- `dev_only=true`
+- `not_authoritative=true`
+- `raw_provider_body_persisted=false`
+- no production DB, canonical mutation, review enqueue, or table-loop
+
+Generated output belongs under `build-artifacts/` and is ignored by Git.
+
+## Engineering Boundaries
+
+- Deterministic code owns rules truth.
+- AI output is structured and non-authoritative until human review.
+- Private investigator/KP data must remain scoped.
+- Core clues require fail-forward support.
+- User-facing output defaults to Simplified Chinese.
+- Prompts live under `src/coc_runner/prompts/`.
+- Generated artifacts, model caches, EXEs, and `_internal/` are never committed.
+
+Core policy documents:
+
+- [MVP_SPEC.md](MVP_SPEC.md)
+- [review_policy.md](review_policy.md)
+- [SCENARIO_AUTHORING.md](SCENARIO_AUTHORING.md)
+- [house_rules.md](house_rules.md)
+
+Knowledge ingestion remains text/Markdown-first. See
+[KNOWLEDGE_INGEST_LIMITATIONS.md](KNOWLEDGE_INGEST_LIMITATIONS.md).

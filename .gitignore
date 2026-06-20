@@ -10,5 +10,13 @@ pytestrun/
 pytestrun-new*/
 *.pyc
 data/
+build-artifacts/
+build/
+dist/
+_internal/
+*.exe
+*.spec
+*.egg-info/
 
-# Keep hand-saved session dumps and milestone notes under notes/.
+# Keep source-controlled documentation intentional; local run output belongs
+# under build-artifacts and must never be staged.
