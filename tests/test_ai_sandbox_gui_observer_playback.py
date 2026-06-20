@@ -44,6 +44,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_breadcrumbs_entrypoint_smoke_summary,
     build_observer_breadcrumbs_entrypoint_summary,
     build_observer_guided_tour,
+    build_observer_guided_tour_entrypoint_smoke_summary,
+    build_observer_guided_tour_entrypoint_summary,
     build_observer_guided_tour_smoke_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
@@ -93,6 +95,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_breadcrumbs_markdown,
     render_observer_breadcrumbs_entrypoint_smoke_markdown,
     render_observer_guided_tour_html,
+    render_observer_guided_tour_entrypoint_smoke_markdown,
     render_observer_guided_tour_markdown,
     render_observer_guided_tour_smoke_markdown,
     render_observer_bundle_manifest_html,
@@ -1086,6 +1089,8 @@ def test_artifact_links_have_stable_ids_and_safe_labels(tmp_path: Path) -> None:
                 "artifact_navigator_md",
                 "artifact_breadcrumbs_html",
                 "artifact_breadcrumbs_md",
+                "artifact_guided_tour_html",
+                "artifact_guided_tour_md",
                 "gameplay_eval_json",
             "gameplay_eval_md",
             "launcher_status_json",
@@ -2999,6 +3004,8 @@ def test_observer_artifact_toc_groups_safe_artifacts(tmp_path: Path) -> None:
         "artifact_navigator_md",
         "artifact_breadcrumbs_html",
         "artifact_breadcrumbs_md",
+        "artifact_guided_tour_html",
+        "artifact_guided_tour_md",
     )
     assert "replay_viewer_html" in groups["viewers"].artifact_ids
     assert "html_report" in groups["viewers"].artifact_ids
@@ -3434,6 +3441,8 @@ def test_observer_artifact_quick_find_index_searches_known_safe_artifacts(
     assert "artifact_navigator_md" in entry_ids
     assert "artifact_breadcrumbs_html" in entry_ids
     assert "artifact_breadcrumbs_md" in entry_ids
+    assert "artifact_guided_tour_html" in entry_ids
+    assert "artifact_guided_tour_md" in entry_ids
     assert "replay_viewer_html" in entry_ids
     assert "observer_dashboard_html" in entry_ids
     assert "observer_bundle_manifest_html" in entry_ids
@@ -3454,6 +3463,8 @@ def test_observer_artifact_quick_find_index_searches_known_safe_artifacts(
         "navigator": "artifact_navigator_html",
         "面包屑": "artifact_breadcrumbs_html",
         "breadcrumbs": "artifact_breadcrumbs_html",
+        "引导游览": "artifact_guided_tour_html",
+        "guided tour": "artifact_guided_tour_html",
         "回放": "replay_viewer_html",
         "dashboard": "observer_dashboard_html",
         "仪表盘": "observer_dashboard_html",
@@ -3879,10 +3890,11 @@ def test_observer_artifact_breadcrumbs_are_deterministic(
 
     assert first.as_payload() == second.as_payload()
     assert first.observer_artifact_breadcrumbs_present is True
-    assert first.breadcrumb_count == 12
+    assert first.breadcrumb_count == 13
     for artifact_id in (
         "start_here_html",
         "artifact_navigator_html",
+        "artifact_guided_tour_html",
         "artifact_quick_find_html",
         "artifact_toc_html",
         "artifact_map_html",
@@ -3895,6 +3907,10 @@ def test_observer_artifact_breadcrumbs_are_deterministic(
         "gameplay_eval_json",
     ):
         assert artifact_id in by_id
+    assert any(
+        node.artifact_id == "artifact_navigator_html"
+        for node in by_id["artifact_guided_tour_html"].trail
+    )
     assert any(
         node.artifact_id == "artifact_navigator_html"
         for node in by_id["artifact_quick_find_html"].trail
@@ -3947,10 +3963,11 @@ def test_observer_artifact_breadcrumbs_render_public_safe_smoke(
         assert "data/coc_runner.db" not in text
     assert "<script" not in html.casefold()
     assert smoke["success"] is True
-    assert smoke["breadcrumb_count"] == 12
+    assert smoke["breadcrumb_count"] == 13
     for key in (
         "breadcrumb_start_here_present",
         "breadcrumb_navigator_present",
+        "breadcrumb_guided_tour_present",
         "breadcrumb_quick_find_present",
         "breadcrumb_toc_present",
         "breadcrumb_map_present",
@@ -3962,6 +3979,7 @@ def test_observer_artifact_breadcrumbs_render_public_safe_smoke(
         "breadcrumb_handoff_present",
         "breadcrumb_diagnostics_present",
         "quick_find_breadcrumb_includes_navigator",
+        "guided_tour_breadcrumb_includes_navigator",
         "toc_breadcrumb_includes_navigator",
         "map_breadcrumb_includes_navigator",
         "replay_breadcrumb_includes_start_here",
@@ -4013,12 +4031,12 @@ def test_observer_breadcrumbs_entrypoint_integrates_safe_artifacts(
         "query_breadcrumbs_returns_breadcrumbs",
     ):
         assert getattr(first, field_name) is True
-    assert first.safe_to_open_count == 30
+    assert first.safe_to_open_count == 32
     assert first.artifact_kind_counts == {
         "folder": 1,
-        "html": 13,
+        "html": 14,
         "json": 3,
-        "markdown": 13,
+        "markdown": 14,
     }
     assert first.filesystem_search_used is False
 
@@ -4039,7 +4057,7 @@ def test_observer_breadcrumbs_entrypoint_smoke_is_public_safe(
     assert smoke["breadcrumbs_artifact_id"] == "artifact_breadcrumbs_html"
     assert smoke["query_面包屑_returns_breadcrumbs"] is True
     assert smoke["query_breadcrumbs_returns_breadcrumbs"] is True
-    assert smoke["safe_to_open_count"] == 30
+    assert smoke["safe_to_open_count"] == 32
     assert smoke["filesystem_search_used"] is False
     assert smoke["files_copied"] is False
     assert smoke["archive_created"] is False
@@ -4194,6 +4212,105 @@ def test_observer_guided_tour_renders_public_safe_smoke(
         assert text in smoke_markdown
     assert "raw_provider_body_persisted=false" in smoke_markdown
     assert "data/coc_runner.db" not in markdown
+
+
+def test_observer_guided_tour_entrypoint_integrates_safe_artifacts(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    first = build_observer_guided_tour_entrypoint_summary(playback)
+    second = build_observer_guided_tour_entrypoint_summary(playback)
+
+    assert first.as_payload() == second.as_payload()
+    assert first.guided_tour_entrypoint_present is True
+    assert first.artifact_guided_tour_html_present is True
+    assert first.artifact_guided_tour_md_present is True
+    assert first.guided_tour_artifact_id == "artifact_guided_tour_html"
+    assert first.entrypoint_artifact_id == "start_here_html"
+    assert first.navigator_artifact_id == "artifact_navigator_html"
+    assert first.breadcrumbs_artifact_id == "artifact_breadcrumbs_html"
+    assert first.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert first.search_artifact_id == "artifact_quick_find_html"
+    assert first.navigation_artifact_id == "artifact_toc_html"
+    assert first.map_artifact_id == "artifact_map_html"
+    assert first.guide_artifact_id == "observer_readme_html"
+    for field_name in (
+        "artifact_index_includes_guided_tour",
+        "bundle_manifest_includes_guided_tour",
+        "related_artifacts_include_guided_tour",
+        "start_here_includes_guided_tour",
+        "readme_includes_guided_tour",
+        "handoff_summary_includes_guided_tour",
+        "toc_includes_guided_tour",
+        "artifact_map_includes_guided_tour",
+        "quick_find_includes_guided_tour",
+        "navigator_includes_guided_tour",
+        "breadcrumbs_include_guided_tour",
+        "query_引导游览_returns_guided_tour",
+        "query_guided_tour_returns_guided_tour",
+    ):
+        assert getattr(first, field_name) is True
+    assert first.safe_to_open_count == 32
+    assert first.artifact_kind_counts == {
+        "folder": 1,
+        "html": 14,
+        "json": 3,
+        "markdown": 14,
+    }
+    assert first.filesystem_search_used is False
+
+
+def test_observer_guided_tour_entrypoint_smoke_is_public_safe(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    smoke = build_observer_guided_tour_entrypoint_smoke_summary(playback)
+    markdown = render_observer_guided_tour_entrypoint_smoke_markdown(smoke)
+
+    assert smoke["success"] is True
+    assert smoke["guided_tour_entrypoint_present"] is True
+    assert smoke["artifact_guided_tour_html_present"] is True
+    assert smoke["artifact_guided_tour_md_present"] is True
+    assert smoke["guided_tour_artifact_id"] == "artifact_guided_tour_html"
+    assert smoke["query_引导游览_returns_guided_tour"] is True
+    assert smoke["query_guided_tour_returns_guided_tour"] is True
+    assert smoke["safe_to_open_count"] == 32
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Observer guided tour entrypoint smoke",
+        "观战引导游览入口产物 smoke",
+        "Observer Guided Tour / 观战引导游览",
+        "Guided Tour HTML / 引导游览 HTML",
+        "Guided Tour Markdown / 引导游览 Markdown",
+        "Guided Tour / 引导游览",
+        "Tour Artifact / 游览产物",
+        "Recommended Order / 推荐顺序",
+        "Navigator Hub / 导航中心",
+        "Start Here Page / 入口页",
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Observer Breadcrumbs / 观战面包屑",
+        "Observer Artifact Quick Find / 观战产物快速查找",
+        "Observer Artifact TOC / 观战产物目录",
+        "Observer Artifact Map / 观战产物关系图",
+        "Safe Local Artifact / 安全本地产物",
+        "query_引导游览_returns_guided_tour=true",
+        "query_guided_tour_returns_guided_tour=true",
+        "filesystem_search_used=false",
+        "raw_provider_body_persisted=false",
+    ):
+        assert text in markdown
 
 
 def test_observer_artifact_quick_find_excludes_arbitrary_paths(
