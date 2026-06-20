@@ -53,6 +53,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_BREADCRUMBS_PREVIEW_NAME,
     OBSERVER_BREADCRUMBS_ENTRYPOINT_SMOKE_JSON_NAME,
     OBSERVER_BREADCRUMBS_ENTRYPOINT_SMOKE_MD_NAME,
+    OBSERVER_GUIDED_TOUR_SMOKE_JSON_NAME,
+    OBSERVER_GUIDED_TOUR_SMOKE_MD_NAME,
+    OBSERVER_GUIDED_TOUR_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1414,6 +1417,52 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (
         tmp_path / OBSERVER_BREADCRUMBS_ENTRYPOINT_SMOKE_MD_NAME
     ).exists()
+    guided_tour = payload["observer_guided_tour_smoke_summary"]
+    assert guided_tour["success"] is True
+    assert guided_tour["observer_guided_tour_present"] is True
+    assert guided_tour["tour_step_count"] == 13
+    for key in (
+        "step_start_here_present",
+        "step_navigator_present",
+        "step_replay_viewer_present",
+        "step_dashboard_present",
+        "step_quick_find_present",
+        "step_toc_present",
+        "step_map_present",
+        "step_breadcrumbs_present",
+        "step_readme_present",
+        "step_bundle_manifest_present",
+        "step_artifact_index_present",
+        "step_handoff_present",
+        "step_diagnostics_present",
+        "step_1_is_start_here",
+        "step_2_is_navigator",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+    ):
+        assert guided_tour[key] is True
+    assert guided_tour["entrypoint_artifact_id"] == "start_here_html"
+    assert guided_tour["navigator_artifact_id"] == "artifact_navigator_html"
+    assert guided_tour["breadcrumbs_artifact_id"] == "artifact_breadcrumbs_html"
+    assert guided_tour["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert guided_tour["search_artifact_id"] == "artifact_quick_find_html"
+    assert guided_tour["navigation_artifact_id"] == "artifact_toc_html"
+    assert guided_tour["map_artifact_id"] == "artifact_map_html"
+    assert guided_tour["guide_artifact_id"] == "observer_readme_html"
+    assert guided_tour["filesystem_search_used"] is False
+    assert guided_tour["files_copied"] is False
+    assert guided_tour["archive_created"] is False
+    assert guided_tour["upload_attempted"] is False
+    assert guided_tour["email_sent"] is False
+    assert guided_tour["command_executed"] is False
+    assert guided_tour["file_opened"] is False
+    assert guided_tour["unsafe_path_hits"] == []
+    assert guided_tour["production_db_path_included"] is False
+    assert guided_tour["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_GUIDED_TOUR_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_GUIDED_TOUR_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_GUIDED_TOUR_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -2111,6 +2160,48 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         "No behavior memory update",
     ):
         assert text in breadcrumbs_entrypoint_md
+    guided_tour_md = (
+        tmp_path / OBSERVER_GUIDED_TOUR_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Observer guided tour smoke",
+        "观战引导游览 smoke",
+        "Observer Guided Tour / 观战引导游览",
+        "Guided Tour / 引导游览",
+        "Tour Step / 游览步骤",
+        "Recommended Order / 推荐顺序",
+        "Open the run / 打开运行",
+        "Choose a tool / 选择工具",
+        "Read the session / 阅读跑团",
+        "Skim overview / 浏览概览",
+        "Search by keyword / 按关键词查找",
+        "Browse by category / 按分类浏览",
+        "Understand relationships / 理解关系",
+        "Check breadcrumbs / 查看面包屑",
+        "Read instructions / 阅读说明",
+        "Verify contents / 校验内容",
+        "Inspect safe targets / 检查安全目标",
+        "Review handoff / 查看交接",
+        "Inspect diagnostics / 查看诊断",
+        "Safe Local Artifact / 安全本地产物",
+        "filesystem_search_used=false",
+        "html_escape_check_passed=true",
+        "public_safe=true",
+        "dev_only=true",
+        "not_authoritative=true",
+        "raw_provider_body_persisted=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ):
+        assert text in guided_tour_md
+    guided_tour_html = (
+        tmp_path / OBSERVER_GUIDED_TOUR_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "Observer Guided Tour / 观战引导游览" in guided_tour_html
+    assert "<script" not in guided_tour_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

@@ -1217,6 +1217,63 @@ class ObserverBreadcrumbsEntrypointSummary:
 
 
 @dataclass(frozen=True)
+class ObserverGuidedTourStep:
+    step_number: int
+    artifact_id: str
+    label: str
+    action: str
+    path: str
+    safe_to_open: bool = True
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ObserverGuidedTour:
+    observer_guided_tour_present: bool
+    title: str = "Observer Guided Tour / 观战引导游览"
+    subtitle: str = "Guided Tour / 引导游览"
+    tour_step_count: int = 0
+    steps: tuple[ObserverGuidedTourStep, ...] = field(default_factory=tuple)
+    entrypoint_artifact_id: str = ""
+    navigator_artifact_id: str = ""
+    breadcrumbs_artifact_id: str = ""
+    recommended_viewer_artifact_id: str = ""
+    search_artifact_id: str = ""
+    navigation_artifact_id: str = ""
+    map_artifact_id: str = ""
+    guide_artifact_id: str = ""
+    markdown_render_present: bool = False
+    html_render_present: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["steps"] = [step.as_payload() for step in self.steps]
+        return payload
+
+
+@dataclass(frozen=True)
 class ObserverArtifactQuickFindEntry:
     artifact_id: str
     label: str
@@ -1480,6 +1537,77 @@ TOC_GROUP_DEFINITIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ),
     ("raw-safe-data", "Raw Safe Data / 安全原始数据", ("variant_run_json",)),
     ("folders", "Folders / 文件夹", ("output_folder",)),
+)
+
+
+OBSERVER_GUIDED_TOUR_STEP_DEFINITIONS: tuple[
+    tuple[tuple[str, ...], str, str], ...
+] = (
+    (
+        ("start_here_html",),
+        "Observer Start Here / 观战入口页",
+        "Open the run / 打开运行",
+    ),
+    (
+        ("artifact_navigator_html",),
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Choose a tool / 选择工具",
+    ),
+    (
+        ("replay_viewer_html",),
+        "Replay Viewer / 回放页面",
+        "Read the session / 阅读跑团",
+    ),
+    (
+        ("observer_dashboard_html", "html_report"),
+        "Observer Dashboard / 观战仪表盘",
+        "Skim overview / 浏览概览",
+    ),
+    (
+        ("artifact_quick_find_html",),
+        "Observer Artifact Quick Find / 观战产物快速查找",
+        "Search by keyword / 按关键词查找",
+    ),
+    (
+        ("artifact_toc_html",),
+        "Observer Artifact TOC / 观战产物目录",
+        "Browse by category / 按分类浏览",
+    ),
+    (
+        ("artifact_map_html",),
+        "Observer Artifact Map / 观战产物关系图",
+        "Understand relationships / 理解关系",
+    ),
+    (
+        ("artifact_breadcrumbs_html",),
+        "Observer Breadcrumbs / 观战面包屑",
+        "Check breadcrumbs / 查看面包屑",
+    ),
+    (
+        ("observer_readme_html",),
+        "Observer Run README / 观战运行说明",
+        "Read instructions / 阅读说明",
+    ),
+    (
+        ("observer_bundle_manifest_html",),
+        "Bundle Manifest / 运行包清单",
+        "Verify contents / 校验内容",
+    ),
+    (
+        ("observer_artifact_index_html",),
+        "Artifact Index / 产物索引",
+        "Inspect safe targets / 检查安全目标",
+    ),
+    (
+        ("observer_handoff_html",),
+        "Observer Handoff Summary / 观战交接摘要",
+        "Review handoff / 查看交接",
+    ),
+    (
+        ("gameplay_eval_json", "gameplay_eval_md", "launcher_status_json"),
+        "Diagnostics / 诊断",
+        "Inspect diagnostics / 查看诊断",
+    ),
 )
 
 
@@ -7920,6 +8048,318 @@ def render_observer_breadcrumbs_entrypoint_smoke_markdown(
     return sanitize_observer_dashboard_render_section("\n".join(lines))
 
 
+def build_observer_guided_tour(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverGuidedTour:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    artifacts = {
+        artifact.artifact_id: artifact
+        for artifact in artifact_index.artifacts
+        if artifact.safe_to_open
+    }
+    steps: list[ObserverGuidedTourStep] = []
+    for candidates, label, action in OBSERVER_GUIDED_TOUR_STEP_DEFINITIONS:
+        artifact = next(
+            (
+                artifacts[artifact_id]
+                for artifact_id in candidates
+                if artifact_id in artifacts
+            ),
+            None,
+        )
+        if artifact is None:
+            continue
+        steps.append(
+            ObserverGuidedTourStep(
+                step_number=len(steps) + 1,
+                artifact_id=artifact.artifact_id,
+                label=label,
+                action=action,
+                path=artifact.path,
+                safe_to_open=artifact.safe_to_open,
+            )
+        )
+    tour = ObserverGuidedTour(
+        observer_guided_tour_present=(
+            len(steps) == len(OBSERVER_GUIDED_TOUR_STEP_DEFINITIONS)
+        ),
+        tour_step_count=len(steps),
+        steps=tuple(steps),
+        entrypoint_artifact_id="start_here_html",
+        navigator_artifact_id="artifact_navigator_html",
+        breadcrumbs_artifact_id="artifact_breadcrumbs_html",
+        recommended_viewer_artifact_id="replay_viewer_html",
+        search_artifact_id="artifact_quick_find_html",
+        navigation_artifact_id="artifact_toc_html",
+        map_artifact_id="artifact_map_html",
+        guide_artifact_id="observer_readme_html",
+        markdown_render_present=True,
+        html_render_present=True,
+        public_safe=artifact_index.public_safe and all(
+            step.public_safe for step in steps
+        ),
+        dev_only=artifact_index.dev_only and all(step.dev_only for step in steps),
+        not_authoritative=artifact_index.not_authoritative
+        and all(step.not_authoritative for step in steps),
+        raw_provider_body_persisted=artifact_index.raw_provider_body_persisted,
+        production_db_touched=artifact_index.production_db_touched,
+        canonical_state_mutated=artifact_index.canonical_state_mutated,
+        review_enqueued=artifact_index.review_enqueued,
+        table_loop_used=artifact_index.table_loop_used,
+        behavior_memory_updated=artifact_index.behavior_memory_updated,
+    )
+    return sanitize_observer_guided_tour(tour)
+
+
+def sanitize_observer_guided_tour(
+    tour: ObserverGuidedTour,
+) -> ObserverGuidedTour:
+    text = json.dumps(tour.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(text):
+        return _empty_observer_guided_tour()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_observer_guided_tour()
+    if any(
+        (
+            tour.filesystem_search_used,
+            tour.files_copied,
+            tour.archive_created,
+            tour.upload_attempted,
+            tour.email_sent,
+            tour.command_executed,
+            tour.file_opened,
+            tour.settings_persisted,
+        )
+    ):
+        return _empty_observer_guided_tour()
+    seen_artifact_ids: set[str] = set()
+    for expected_number, step in enumerate(tour.steps, start=1):
+        if step.step_number != expected_number:
+            return _empty_observer_guided_tour()
+        if step.artifact_id not in ARTIFACT_LINK_ORDER:
+            return _empty_observer_guided_tour()
+        if step.artifact_id in seen_artifact_ids:
+            return _empty_observer_guided_tour()
+        seen_artifact_ids.add(step.artifact_id)
+        if not step.safe_to_open:
+            return _empty_observer_guided_tour()
+        if _safe_artifact_path_text(step.path) != step.path:
+            return _empty_observer_guided_tour()
+    return tour
+
+
+def render_observer_guided_tour_markdown(
+    tour: ObserverGuidedTour,
+) -> str:
+    lines = [
+        f"## {tour.title}",
+        "",
+        tour.subtitle,
+        "Recommended Order / 推荐顺序",
+        f"tour_step_count={tour.tour_step_count}",
+    ]
+    for step in tour.steps:
+        lines.extend(
+            (
+                f"{step.step_number}. Tour Step / 游览步骤",
+                f"   {step.label}",
+                f"   {step.action}",
+                f"   artifact_id={step.artifact_id}",
+                f"   safe_to_open={str(step.safe_to_open).lower()}",
+                f"   path={step.path}",
+            )
+        )
+    lines.extend(
+        (
+            "Safe Local Artifact / 安全本地产物",
+            f"filesystem_search_used={str(tour.filesystem_search_used).lower()}",
+            f"public_safe={str(tour.public_safe).lower()}",
+            f"dev_only={str(tour.dev_only).lower()}",
+            f"not_authoritative={str(tour.not_authoritative).lower()}",
+            f"raw_provider_body_persisted={str(tour.raw_provider_body_persisted).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_guided_tour_html(
+    tour: ObserverGuidedTour,
+) -> str:
+    steps = "".join(
+        (
+            f'<li data-step-number="{step.step_number}">'
+            f"<strong>Tour Step / 游览步骤 {step.step_number}</strong>"
+            f"<p>{escape(step.label)}</p>"
+            f"<p>{escape(step.action)}</p>"
+            f"<code>{escape(step.artifact_id)}</code>"
+            f"<code>{escape(step.path)}</code>"
+            "</li>"
+        )
+        for step in tour.steps
+    )
+    html = (
+        '<section class="observer-guided-tour" data-preview-only="true">'
+        f"<h2>{escape(tour.title)}</h2>"
+        f"<h3>{escape(tour.subtitle)}</h3>"
+        "<p>Recommended Order / 推荐顺序</p>"
+        f"<p>tour_step_count={tour.tour_step_count}</p>"
+        f"<ol>{steps}</ol>"
+        "<p>Safe Local Artifact / 安全本地产物; "
+        "No command executed / 未执行命令</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_guided_tour_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    tour = build_observer_guided_tour(playback_summary)
+    markdown = render_observer_guided_tour_markdown(tour)
+    html = render_observer_guided_tour_html(tour)
+    combined = (
+        json.dumps(tour.as_payload(), ensure_ascii=False)
+        + "\n"
+        + markdown
+        + "\n"
+        + html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    artifact_ids = {step.artifact_id for step in tour.steps}
+    dashboard_present = bool(
+        {"observer_dashboard_html", "html_report"} & artifact_ids
+    )
+    diagnostics_present = bool(
+        {
+            "gameplay_eval_json",
+            "gameplay_eval_md",
+            "launcher_status_json",
+        }
+        & artifact_ids
+    )
+    html_escape_check_passed = _observer_guided_tour_html_escape_check()
+    return {
+        "success": (
+            tour.observer_guided_tour_present
+            and tour.tour_step_count == 13
+            and bool(tour.steps)
+            and tour.steps[0].artifact_id == "start_here_html"
+            and tour.steps[1].artifact_id == "artifact_navigator_html"
+            and dashboard_present
+            and diagnostics_present
+            and html_escape_check_passed
+            and not forbidden_hits
+        ),
+        "observer_guided_tour_present": tour.observer_guided_tour_present,
+        "tour_step_count": tour.tour_step_count,
+        "step_start_here_present": "start_here_html" in artifact_ids,
+        "step_navigator_present": "artifact_navigator_html" in artifact_ids,
+        "step_replay_viewer_present": "replay_viewer_html" in artifact_ids,
+        "step_dashboard_present": dashboard_present,
+        "step_quick_find_present": "artifact_quick_find_html" in artifact_ids,
+        "step_toc_present": "artifact_toc_html" in artifact_ids,
+        "step_map_present": "artifact_map_html" in artifact_ids,
+        "step_breadcrumbs_present": "artifact_breadcrumbs_html" in artifact_ids,
+        "step_readme_present": "observer_readme_html" in artifact_ids,
+        "step_bundle_manifest_present": (
+            "observer_bundle_manifest_html" in artifact_ids
+        ),
+        "step_artifact_index_present": (
+            "observer_artifact_index_html" in artifact_ids
+        ),
+        "step_handoff_present": "observer_handoff_html" in artifact_ids,
+        "step_diagnostics_present": diagnostics_present,
+        "step_1_is_start_here": bool(tour.steps)
+        and tour.steps[0].artifact_id == "start_here_html",
+        "step_2_is_navigator": len(tour.steps) > 1
+        and tour.steps[1].artifact_id == "artifact_navigator_html",
+        "entrypoint_artifact_id": tour.entrypoint_artifact_id,
+        "navigator_artifact_id": tour.navigator_artifact_id,
+        "breadcrumbs_artifact_id": tour.breadcrumbs_artifact_id,
+        "recommended_viewer_artifact_id": tour.recommended_viewer_artifact_id,
+        "search_artifact_id": tour.search_artifact_id,
+        "navigation_artifact_id": tour.navigation_artifact_id,
+        "map_artifact_id": tour.map_artifact_id,
+        "guide_artifact_id": tour.guide_artifact_id,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "filesystem_search_used": tour.filesystem_search_used,
+        "files_copied": tour.files_copied,
+        "archive_created": tour.archive_created,
+        "upload_attempted": tour.upload_attempted,
+        "email_sent": tour.email_sent,
+        "command_executed": tour.command_executed,
+        "file_opened": tour.file_opened,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": tour.public_safe,
+        "dev_only": tour.dev_only,
+        "not_authoritative": tour.not_authoritative,
+        "raw_provider_body_persisted": tour.raw_provider_body_persisted,
+        "production_db_touched": tour.production_db_touched,
+        "canonical_state_mutated": tour.canonical_state_mutated,
+        "review_enqueued": tour.review_enqueued,
+        "table_loop_used": tour.table_loop_used,
+        "behavior_memory_updated": tour.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "steps": [step.as_payload() for step in tour.steps],
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_observer_guided_tour_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    lines = [
+        "# Observer guided tour smoke",
+        "",
+        "观战引导游览 smoke",
+        "",
+        "Observer Guided Tour / 观战引导游览",
+        "Guided Tour / 引导游览",
+        "Tour Step / 游览步骤",
+        "Recommended Order / 推荐顺序",
+        "Open the run / 打开运行",
+        "Choose a tool / 选择工具",
+        "Read the session / 阅读跑团",
+        "Skim overview / 浏览概览",
+        "Search by keyword / 按关键词查找",
+        "Browse by category / 按分类浏览",
+        "Understand relationships / 理解关系",
+        "Check breadcrumbs / 查看面包屑",
+        "Read instructions / 阅读说明",
+        "Verify contents / 校验内容",
+        "Inspect safe targets / 检查安全目标",
+        "Review handoff / 查看交接",
+        "Inspect diagnostics / 查看诊断",
+        "Safe Local Artifact / 安全本地产物",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"observer_guided_tour_present={str(bool(payload.get('observer_guided_tour_present'))).lower()}",
+        f"tour_step_count={int(payload.get('tour_step_count') or 0)}",
+        f"filesystem_search_used={str(bool(payload.get('filesystem_search_used'))).lower()}",
+        f"html_escape_check_passed={str(bool(payload.get('html_escape_check_passed'))).lower()}",
+        f"public_safe={str(bool(payload.get('public_safe'))).lower()}",
+        f"dev_only={str(bool(payload.get('dev_only'))).lower()}",
+        f"not_authoritative={str(bool(payload.get('not_authoritative'))).lower()}",
+        f"raw_provider_body_persisted={str(bool(payload.get('raw_provider_body_persisted'))).lower()}",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ]
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
 def classify_observer_artifact_toc_groups(
     artifact_index: ObserverArtifactLandingIndex,
     bundle_manifest: ObserverRunBundleManifest,
@@ -9031,6 +9471,12 @@ def _empty_observer_breadcrumbs_entrypoint_summary() -> ObserverBreadcrumbsEntry
     )
 
 
+def _empty_observer_guided_tour() -> ObserverGuidedTour:
+    return ObserverGuidedTour(
+        observer_guided_tour_present=False,
+    )
+
+
 def _empty_observer_artifact_quick_find_index() -> ObserverArtifactQuickFindIndex:
     return ObserverArtifactQuickFindIndex(
         observer_artifact_quick_find_present=False,
@@ -9325,6 +9771,24 @@ def _observer_artifact_breadcrumbs_html_escape_check() -> bool:
         ),
     )
     html = render_observer_artifact_breadcrumbs_html(breadcrumbs)
+    return "<script" not in html.casefold() and "&lt;script&gt;" in html
+
+
+def _observer_guided_tour_html_escape_check() -> bool:
+    tour = ObserverGuidedTour(
+        observer_guided_tour_present=True,
+        tour_step_count=1,
+        steps=(
+            ObserverGuidedTourStep(
+                step_number=1,
+                artifact_id="start_here_html",
+                label="<script>alert(1)</script>",
+                action="<b>unsafe</b>",
+                path="build-artifacts/local-model-baseline/demo/<script>.html",
+            ),
+        ),
+    )
+    html = render_observer_guided_tour_html(tour)
     return "<script" not in html.casefold() and "&lt;script&gt;" in html
 
 

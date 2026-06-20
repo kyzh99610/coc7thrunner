@@ -43,6 +43,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_breadcrumbs_smoke_summary,
     build_observer_breadcrumbs_entrypoint_smoke_summary,
     build_observer_breadcrumbs_entrypoint_summary,
+    build_observer_guided_tour,
+    build_observer_guided_tour_smoke_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
     build_observer_start_here_page,
@@ -90,6 +92,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_breadcrumbs_html,
     render_observer_artifact_breadcrumbs_markdown,
     render_observer_breadcrumbs_entrypoint_smoke_markdown,
+    render_observer_guided_tour_html,
+    render_observer_guided_tour_markdown,
+    render_observer_guided_tour_smoke_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
     render_observer_start_here_html,
@@ -4065,6 +4070,130 @@ def test_observer_breadcrumbs_entrypoint_smoke_is_public_safe(
         "raw_provider_body_persisted=false",
     ):
         assert text in markdown
+
+
+def test_observer_guided_tour_is_deterministic_and_ordered(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    first = build_observer_guided_tour(playback)
+    second = build_observer_guided_tour(playback)
+    artifact_ids = tuple(step.artifact_id for step in first.steps)
+
+    assert first.as_payload() == second.as_payload()
+    assert first.observer_guided_tour_present is True
+    assert first.tour_step_count == 13
+    assert artifact_ids[0] == "start_here_html"
+    assert artifact_ids[1] == "artifact_navigator_html"
+    assert "replay_viewer_html" in artifact_ids
+    assert (
+        "observer_dashboard_html" in artifact_ids
+        or "html_report" in artifact_ids
+    )
+    for artifact_id in (
+        "artifact_quick_find_html",
+        "artifact_toc_html",
+        "artifact_map_html",
+        "artifact_breadcrumbs_html",
+        "observer_readme_html",
+        "observer_bundle_manifest_html",
+        "observer_artifact_index_html",
+        "observer_handoff_html",
+    ):
+        assert artifact_id in artifact_ids
+    assert any(
+        artifact_id in artifact_ids
+        for artifact_id in (
+            "gameplay_eval_json",
+            "gameplay_eval_md",
+            "launcher_status_json",
+        )
+    )
+    assert first.entrypoint_artifact_id == "start_here_html"
+    assert first.navigator_artifact_id == "artifact_navigator_html"
+    assert first.breadcrumbs_artifact_id == "artifact_breadcrumbs_html"
+    assert first.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert first.search_artifact_id == "artifact_quick_find_html"
+    assert first.navigation_artifact_id == "artifact_toc_html"
+    assert first.map_artifact_id == "artifact_map_html"
+    assert first.guide_artifact_id == "observer_readme_html"
+    assert first.filesystem_search_used is False
+    assert all(step.safe_to_open for step in first.steps)
+
+
+def test_observer_guided_tour_renders_public_safe_smoke(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    tour = build_observer_guided_tour(playback)
+    markdown = render_observer_guided_tour_markdown(tour)
+    html = render_observer_guided_tour_html(tour)
+    smoke = build_observer_guided_tour_smoke_summary(playback)
+    smoke_markdown = render_observer_guided_tour_smoke_markdown(smoke)
+
+    assert smoke["success"] is True
+    assert smoke["observer_guided_tour_present"] is True
+    assert smoke["tour_step_count"] == 13
+    for key in (
+        "step_start_here_present",
+        "step_navigator_present",
+        "step_replay_viewer_present",
+        "step_dashboard_present",
+        "step_quick_find_present",
+        "step_toc_present",
+        "step_map_present",
+        "step_breadcrumbs_present",
+        "step_readme_present",
+        "step_bundle_manifest_present",
+        "step_artifact_index_present",
+        "step_handoff_present",
+        "step_diagnostics_present",
+        "step_1_is_start_here",
+        "step_2_is_navigator",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+    ):
+        assert smoke[key] is True
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["file_opened"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    for text in (
+        "Observer Guided Tour / 观战引导游览",
+        "Guided Tour / 引导游览",
+        "Tour Step / 游览步骤",
+        "Recommended Order / 推荐顺序",
+        "Open the run / 打开运行",
+        "Choose a tool / 选择工具",
+        "Read the session / 阅读跑团",
+        "Skim overview / 浏览概览",
+        "Search by keyword / 按关键词查找",
+        "Browse by category / 按分类浏览",
+        "Understand relationships / 理解关系",
+        "Check breadcrumbs / 查看面包屑",
+        "Read instructions / 阅读说明",
+        "Verify contents / 校验内容",
+        "Inspect safe targets / 检查安全目标",
+        "Review handoff / 查看交接",
+        "Inspect diagnostics / 查看诊断",
+        "Safe Local Artifact / 安全本地产物",
+    ):
+        assert text in markdown
+        assert text in smoke_markdown
+    assert "raw_provider_body_persisted=false" in smoke_markdown
+    assert "data/coc_runner.db" not in markdown
 
 
 def test_observer_artifact_quick_find_excludes_arbitrary_paths(
