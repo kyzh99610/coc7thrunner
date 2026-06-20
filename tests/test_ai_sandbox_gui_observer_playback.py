@@ -51,6 +51,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_home_entrypoint_smoke_summary,
     build_observer_artifact_home_entrypoint_summary,
     build_observer_artifact_home_smoke_summary,
+    build_observer_artifact_badges,
+    build_observer_artifact_badges_smoke_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
     build_observer_start_here_page,
@@ -106,6 +108,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_home_entrypoint_smoke_markdown,
     render_observer_artifact_home_summary_markdown,
     render_observer_artifact_home_smoke_markdown,
+    render_observer_artifact_badges_html,
+    render_observer_artifact_badges_markdown,
+    render_observer_artifact_badges_smoke_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
     render_observer_start_here_html,
@@ -4585,6 +4590,193 @@ def test_observer_artifact_home_entrypoint_smoke_is_public_safe(
         "raw_provider_body_persisted=false",
     ):
         assert text in markdown
+
+
+def test_observer_artifact_badges_are_deterministic_and_cover_safe_artifacts(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    first = build_observer_artifact_badges(playback)
+    second = build_observer_artifact_badges(playback)
+
+    assert first.as_payload() == second.as_payload()
+    assert first.observer_artifact_badges_present is True
+    assert first.badged_artifact_count == 34
+    assert first.badge_count == 273
+    assert first.entrypoint_artifact_id == "start_here_html"
+    assert first.home_artifact_id == "artifact_home_html"
+    assert first.navigator_artifact_id == "artifact_navigator_html"
+    assert first.guided_tour_artifact_id == "artifact_guided_tour_html"
+    assert first.breadcrumbs_artifact_id == "artifact_breadcrumbs_html"
+    assert first.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert first.search_artifact_id == "artifact_quick_find_html"
+    assert first.navigation_artifact_id == "artifact_toc_html"
+    assert first.map_artifact_id == "artifact_map_html"
+    assert first.guide_artifact_id == "observer_readme_html"
+    by_id = {item.artifact_id: item for item in first.artifact_badges}
+    expected_roles = {
+        "start_here_html": "Primary Entry / 主入口",
+        "artifact_home_html": "Home / 主页",
+        "artifact_navigator_html": "Navigator / 导航器",
+        "artifact_guided_tour_html": "Guided Tour / 引导游览",
+        "artifact_breadcrumbs_html": "Breadcrumbs / 面包屑",
+        "replay_viewer_html": "Viewer / 查看器",
+        "artifact_quick_find_html": "Search / 搜索",
+        "artifact_toc_html": "TOC / 目录",
+        "artifact_map_html": "Map / 关系图",
+        "observer_readme_html": "Guide / 说明",
+        "observer_bundle_manifest_html": "Reference / 参考",
+        "gameplay_eval_json": "Diagnostic / 诊断",
+        "variant_run_json": "Raw Safe Data / 安全原始数据",
+        "output_folder": "Folder / 文件夹",
+    }
+    for artifact_id, role_badge in expected_roles.items():
+        assert role_badge in by_id[artifact_id].badges
+    common_badges = {
+        "Safe to Open / 可安全打开",
+        "Local Only / 仅本地",
+        "Preview Only / 仅预览",
+        "Dev Only / 仅开发",
+        "Not Authoritative / 非权威",
+        "No Command / 不执行命令",
+        "No Filesystem Search / 不搜索文件系统",
+    }
+    for artifact in first.artifact_badges:
+        assert common_badges.issubset(set(artifact.badges))
+        assert artifact.safe_to_open is True
+        assert artifact.public_safe is True
+        assert artifact.dev_only is True
+        assert artifact.not_authoritative is True
+
+
+def test_observer_artifact_badges_render_public_safe_smoke(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    badges = build_observer_artifact_badges(playback)
+    markdown = render_observer_artifact_badges_markdown(badges)
+    html = render_observer_artifact_badges_html(badges)
+    smoke = build_observer_artifact_badges_smoke_summary(playback)
+    smoke_markdown = render_observer_artifact_badges_smoke_markdown(smoke)
+
+    assert smoke["success"] is True
+    assert smoke["observer_artifact_badges_present"] is True
+    assert smoke["badged_artifact_count"] == 34
+    assert smoke["badge_count"] == 273
+    for key in (
+        "entrypoint_badges_present",
+        "home_badges_present",
+        "navigator_badges_present",
+        "guided_tour_badges_present",
+        "breadcrumbs_badges_present",
+        "viewer_badges_present",
+        "search_badges_present",
+        "toc_badges_present",
+        "map_badges_present",
+        "guide_badges_present",
+        "reference_badges_present",
+        "diagnostic_badges_present",
+        "raw_safe_data_badges_present",
+        "folder_badges_present",
+        "safety_badges_present",
+        "local_only_badges_present",
+        "no_command_badges_present",
+        "no_filesystem_search_badges_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "command_executed",
+        "file_opened",
+        "settings_persisted",
+        "raw_provider_body_persisted",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+    assert "data/coc_runner.db" not in markdown
+    for text in (
+        "Observer Artifact Badges / 观战产物徽标",
+        "Artifact Badges / 产物徽标",
+        "Status Badge / 状态徽标",
+        "Role Badge / 角色徽标",
+        "Safety Badge / 安全徽标",
+        "Safe to Open / 可安全打开",
+        "Local Only / 仅本地",
+        "Preview Only / 仅预览",
+        "No Command / 不执行命令",
+        "No Filesystem Search / 不搜索文件系统",
+        "Safe Local Artifact / 安全本地产物",
+        "Primary Entry / 主入口",
+        "Home / 主页",
+        "Navigator / 导航器",
+        "Guided Tour / 引导游览",
+        "Viewer / 查看器",
+        "Search / 搜索",
+        "TOC / 目录",
+        "Map / 关系图",
+        "Breadcrumbs / 面包屑",
+        "Guide / 说明",
+        "Diagnostic / 诊断",
+        "Raw Safe Data / 安全原始数据",
+    ):
+        assert text in markdown
+        assert text in smoke_markdown
+
+
+def test_observer_artifact_badges_exclude_arbitrary_paths(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    unsafe_progress = GuiProgressSummary(
+        run_state=progress.run_state,
+        elapsed_seconds=progress.elapsed_seconds,
+        current_milestone=progress.current_milestone,
+        timeline_items=progress.timeline_items,
+        quality_summary=progress.quality_summary,
+        artifact_availability=progress.artifact_availability,
+        safe_to_open_paths={
+            **progress.safe_to_open_paths,
+            "unknown": str(tmp_path / "unknown.txt"),
+            "artifact_home_html": "https://example.com/home.html",
+        },
+    )
+    playback = build_observer_playback_summary(unsafe_progress, project_root=tmp_path)
+    badges = build_observer_artifact_badges(playback)
+    payload_text = json.dumps(badges.as_payload(), sort_keys=True)
+
+    assert "unknown" not in payload_text
+    assert "example.com" not in payload_text
+    home = next(
+        item
+        for item in badges.artifact_badges
+        if item.artifact_id == "artifact_home_html"
+    )
+    assert home.path.startswith(str(tmp_path))
 
 
 def test_observer_artifact_quick_find_excludes_arbitrary_paths(

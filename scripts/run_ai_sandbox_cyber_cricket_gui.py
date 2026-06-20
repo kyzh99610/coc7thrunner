@@ -105,6 +105,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_home_summary,
     build_observer_artifact_home_entrypoint_smoke_summary,
     build_observer_artifact_home_smoke_summary,
+    build_observer_artifact_badges,
+    build_observer_artifact_badges_smoke_summary,
     build_observer_artifact_index_smoke_summary,
     build_observer_artifact_landing_index,
     build_observer_run_bundle_manifest,
@@ -153,6 +155,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_home_entrypoint_smoke_markdown,
     render_observer_artifact_home_summary_markdown,
     render_observer_artifact_home_smoke_markdown,
+    render_observer_artifact_badges_html,
+    render_observer_artifact_badges_markdown,
+    render_observer_artifact_badges_smoke_markdown,
     render_observer_artifact_index_html,
     render_observer_artifact_index_markdown,
     render_observer_bundle_manifest_html,
@@ -330,6 +335,9 @@ OBSERVER_ARTIFACT_HOME_ENTRYPOINT_SMOKE_JSON_NAME = (
 OBSERVER_ARTIFACT_HOME_ENTRYPOINT_SMOKE_MD_NAME = (
     "observer-artifact-home-entrypoint-smoke.md"
 )
+OBSERVER_ARTIFACT_BADGES_SMOKE_JSON_NAME = "observer-artifact-badges-smoke.json"
+OBSERVER_ARTIFACT_BADGES_SMOKE_MD_NAME = "observer-artifact-badges-smoke.md"
+OBSERVER_ARTIFACT_BADGES_PREVIEW_NAME = "observer-artifact-badges-preview.html"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -1306,6 +1314,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     artifact_home_entrypoint_md_path = (
         output_dir / OBSERVER_ARTIFACT_HOME_ENTRYPOINT_SMOKE_MD_NAME
     )
+    artifact_badges_json_path = output_dir / OBSERVER_ARTIFACT_BADGES_SMOKE_JSON_NAME
+    artifact_badges_md_path = output_dir / OBSERVER_ARTIFACT_BADGES_SMOKE_MD_NAME
+    artifact_badges_preview_path = output_dir / OBSERVER_ARTIFACT_BADGES_PREVIEW_NAME
     bundle_manifest_json_path = (
         output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME
     )
@@ -1469,6 +1480,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["observer_artifact_home_entrypoint_smoke_md_path"] = str(
         artifact_home_entrypoint_md_path
     )
+    report_payload["observer_artifact_badges_smoke_json_path"] = str(
+        artifact_badges_json_path
+    )
+    report_payload["observer_artifact_badges_smoke_md_path"] = str(
+        artifact_badges_md_path
+    )
+    report_payload["observer_artifact_badges_preview_path"] = str(
+        artifact_badges_preview_path
+    )
     report_payload["observer_run_bundle_manifest_smoke_json_path"] = str(
         bundle_manifest_json_path
     )
@@ -1561,6 +1581,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     artifact_home_entrypoint_smoke = (
         build_observer_artifact_home_entrypoint_smoke_summary(playback)
     )
+    artifact_badges = build_observer_artifact_badges(playback)
+    artifact_badges_markdown = render_observer_artifact_badges_markdown(
+        artifact_badges
+    )
+    artifact_badges_html = render_observer_artifact_badges_html(artifact_badges)
+    artifact_badges_smoke = build_observer_artifact_badges_smoke_summary(playback)
     for target_payload in (payload, report_payload):
         target_payload["observer_artifact_toc_summary"] = artifact_toc.as_payload()
         target_payload["observer_artifact_toc_markdown"] = artifact_toc_markdown
@@ -1632,6 +1658,16 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         )
         target_payload["observer_artifact_home_entrypoint_smoke_summary"] = (
             artifact_home_entrypoint_smoke
+        )
+        target_payload["observer_artifact_badges_summary"] = (
+            artifact_badges.as_payload()
+        )
+        target_payload["observer_artifact_badges_markdown"] = (
+            artifact_badges_markdown
+        )
+        target_payload["observer_artifact_badges_html"] = artifact_badges_html
+        target_payload["observer_artifact_badges_smoke_summary"] = (
+            artifact_badges_smoke
         )
     report_payload["observer_handoff_summary_smoke_json_path"] = str(
         handoff_json_path
@@ -1901,6 +1937,23 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         render_observer_artifact_home_entrypoint_smoke_markdown(
             artifact_home_entrypoint_smoke
         ),
+        encoding="utf-8",
+    )
+    artifact_badges_json_path.write_text(
+        json.dumps(
+            artifact_badges_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    artifact_badges_md_path.write_text(
+        render_observer_artifact_badges_smoke_markdown(artifact_badges_smoke),
+        encoding="utf-8",
+    )
+    artifact_badges_preview_path.write_text(
+        artifact_badges_html,
         encoding="utf-8",
     )
     bundle_manifest_json_path.write_text(

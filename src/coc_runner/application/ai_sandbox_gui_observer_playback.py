@@ -1431,6 +1431,71 @@ class ObserverArtifactHomeEntrypointSummary:
 
 
 @dataclass(frozen=True)
+class ObserverArtifactBadgeSet:
+    artifact_id: str
+    label: str
+    artifact_role: str
+    artifact_kind: str
+    path: str
+    badges: tuple[str, ...]
+    safe_to_open: bool = True
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["badges"] = list(self.badges)
+        return payload
+
+
+@dataclass(frozen=True)
+class ObserverArtifactBadges:
+    observer_artifact_badges_present: bool
+    title: str = "Observer Artifact Badges / 观战产物徽标"
+    subtitle: str = "Artifact Badges / 产物徽标"
+    badged_artifact_count: int = 0
+    badge_count: int = 0
+    artifact_badges: tuple[ObserverArtifactBadgeSet, ...] = field(default_factory=tuple)
+    entrypoint_artifact_id: str = ""
+    home_artifact_id: str = ""
+    navigator_artifact_id: str = ""
+    guided_tour_artifact_id: str = ""
+    breadcrumbs_artifact_id: str = ""
+    recommended_viewer_artifact_id: str = ""
+    search_artifact_id: str = ""
+    navigation_artifact_id: str = ""
+    map_artifact_id: str = ""
+    guide_artifact_id: str = ""
+    markdown_render_present: bool = False
+    html_render_present: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["artifact_badges"] = [
+            artifact.as_payload() for artifact in self.artifact_badges
+        ]
+        return payload
+
+
+@dataclass(frozen=True)
 class ObserverArtifactQuickFindEntry:
     artifact_id: str
     label: str
@@ -9757,6 +9822,342 @@ def render_observer_artifact_home_entrypoint_smoke_markdown(
     return sanitize_observer_dashboard_render_section("\n".join(lines))
 
 
+def build_observer_artifact_badges(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverArtifactBadges:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    rows = tuple(
+        ObserverArtifactBadgeSet(
+            artifact_id=artifact.artifact_id,
+            label=_artifact_index_label(artifact.artifact_id, artifact.label),
+            artifact_role=_observer_artifact_map_node_kind(artifact.artifact_id),
+            artifact_kind=artifact.artifact_kind,
+            path=artifact.path,
+            badges=_observer_artifact_badge_labels(
+                artifact.artifact_id,
+                artifact.artifact_kind,
+            ),
+            safe_to_open=artifact.safe_to_open,
+        )
+        for artifact in artifact_index.artifacts
+        if artifact.safe_to_open
+    )
+    badges = ObserverArtifactBadges(
+        observer_artifact_badges_present=bool(rows),
+        badged_artifact_count=len(rows),
+        badge_count=sum(len(row.badges) for row in rows),
+        artifact_badges=rows,
+        entrypoint_artifact_id="start_here_html",
+        home_artifact_id="artifact_home_html",
+        navigator_artifact_id="artifact_navigator_html",
+        guided_tour_artifact_id="artifact_guided_tour_html",
+        breadcrumbs_artifact_id="artifact_breadcrumbs_html",
+        recommended_viewer_artifact_id="replay_viewer_html",
+        search_artifact_id="artifact_quick_find_html",
+        navigation_artifact_id="artifact_toc_html",
+        map_artifact_id="artifact_map_html",
+        guide_artifact_id="observer_readme_html",
+        markdown_render_present=True,
+        html_render_present=True,
+        public_safe=artifact_index.public_safe,
+        dev_only=artifact_index.dev_only,
+        not_authoritative=artifact_index.not_authoritative,
+        raw_provider_body_persisted=artifact_index.raw_provider_body_persisted,
+        production_db_touched=artifact_index.production_db_touched,
+        canonical_state_mutated=artifact_index.canonical_state_mutated,
+        review_enqueued=artifact_index.review_enqueued,
+        table_loop_used=artifact_index.table_loop_used,
+        behavior_memory_updated=artifact_index.behavior_memory_updated,
+    )
+    return sanitize_observer_artifact_badges(badges)
+
+
+def sanitize_observer_artifact_badges(
+    badges: ObserverArtifactBadges,
+) -> ObserverArtifactBadges:
+    text = json.dumps(badges.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(text):
+        return _empty_observer_artifact_badges()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_observer_artifact_badges()
+    if any(
+        (
+            badges.filesystem_search_used,
+            badges.files_copied,
+            badges.archive_created,
+            badges.upload_attempted,
+            badges.email_sent,
+            badges.command_executed,
+            badges.file_opened,
+            badges.settings_persisted,
+        )
+    ):
+        return _empty_observer_artifact_badges()
+    seen_artifact_ids: set[str] = set()
+    for artifact in badges.artifact_badges:
+        if artifact.artifact_id in seen_artifact_ids:
+            return _empty_observer_artifact_badges()
+        seen_artifact_ids.add(artifact.artifact_id)
+        if artifact.artifact_id not in ARTIFACT_LINK_ORDER:
+            return _empty_observer_artifact_badges()
+        if not artifact.safe_to_open:
+            return _empty_observer_artifact_badges()
+        if _safe_artifact_path_text(artifact.path) != artifact.path:
+            return _empty_observer_artifact_badges()
+        if not artifact.badges:
+            return _empty_observer_artifact_badges()
+    return badges
+
+
+def render_observer_artifact_badges_markdown(
+    badges: ObserverArtifactBadges,
+) -> str:
+    lines = [
+        f"## {badges.title}",
+        "",
+        badges.subtitle,
+        "Status Badge / 状态徽标",
+        "Role Badge / 角色徽标",
+        "Safety Badge / 安全徽标",
+        f"badged_artifact_count={badges.badged_artifact_count}",
+        f"badge_count={badges.badge_count}",
+    ]
+    for artifact in badges.artifact_badges:
+        lines.extend(
+            (
+                f"- {artifact.label}",
+                f"  artifact_id={artifact.artifact_id}",
+                f"  artifact_role={artifact.artifact_role}",
+                f"  artifact_kind={artifact.artifact_kind}",
+                f"  badges={' | '.join(artifact.badges)}",
+                f"  path={artifact.path}",
+            )
+        )
+    lines.extend(
+        (
+            "Safe Local Artifact / 安全本地产物",
+            f"filesystem_search_used={str(badges.filesystem_search_used).lower()}",
+            f"public_safe={str(badges.public_safe).lower()}",
+            f"dev_only={str(badges.dev_only).lower()}",
+            f"not_authoritative={str(badges.not_authoritative).lower()}",
+            f"raw_provider_body_persisted={str(badges.raw_provider_body_persisted).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_artifact_badges_html(
+    badges: ObserverArtifactBadges,
+) -> str:
+    rows = "".join(
+        (
+            '<article class="artifact-badge-card">'
+            f"<h3>{escape(artifact.label)}</h3>"
+            f"<code>{escape(artifact.artifact_id)}</code>"
+            "<p>"
+            + "".join(
+                f'<span class="artifact-badge">{escape(badge)}</span>'
+                for badge in artifact.badges
+            )
+            + "</p>"
+            f"<code>{escape(artifact.path)}</code>"
+            "</article>"
+        )
+        for artifact in badges.artifact_badges
+    )
+    html = (
+        '<section class="observer-artifact-badges" data-preview-only="true">'
+        f"<h2>{escape(badges.title)}</h2>"
+        f"<h3>{escape(badges.subtitle)}</h3>"
+        "<p>Status Badge / 状态徽标; Role Badge / 角色徽标; "
+        "Safety Badge / 安全徽标</p>"
+        f"<p>badged_artifact_count={badges.badged_artifact_count}; "
+        f"badge_count={badges.badge_count}</p>"
+        f"<div>{rows}</div>"
+        "<p>Safe Local Artifact / 安全本地产物</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_artifact_badges_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    badges = build_observer_artifact_badges(playback_summary)
+    markdown = render_observer_artifact_badges_markdown(badges)
+    html = render_observer_artifact_badges_html(badges)
+    combined = (
+        json.dumps(badges.as_payload(), ensure_ascii=False)
+        + "\n"
+        + markdown
+        + "\n"
+        + html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_escape_check_passed = _observer_artifact_badges_html_escape_check()
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    by_id = {
+        artifact.artifact_id: set(artifact.badges)
+        for artifact in badges.artifact_badges
+    }
+    all_badges = {
+        badge
+        for artifact in badges.artifact_badges
+        for badge in artifact.badges
+    }
+    return {
+        "success": (
+            badges.observer_artifact_badges_present
+            and badges.badged_artifact_count == len(badges.artifact_badges)
+            and badges.badged_artifact_count > 0
+            and badges.badge_count > badges.badged_artifact_count
+            and html_escape_check_passed
+            and not html_contains_script
+            and not html_contains_remote_resource
+            and not forbidden_hits
+        ),
+        "observer_artifact_badges_present": badges.observer_artifact_badges_present,
+        "badged_artifact_count": badges.badged_artifact_count,
+        "badge_count": badges.badge_count,
+        "entrypoint_badges_present": "Primary Entry / 主入口"
+        in by_id.get("start_here_html", set()),
+        "home_badges_present": "Home / 主页"
+        in by_id.get("artifact_home_html", set()),
+        "navigator_badges_present": "Navigator / 导航器"
+        in by_id.get("artifact_navigator_html", set()),
+        "guided_tour_badges_present": "Guided Tour / 引导游览"
+        in by_id.get("artifact_guided_tour_html", set()),
+        "breadcrumbs_badges_present": "Breadcrumbs / 面包屑"
+        in by_id.get("artifact_breadcrumbs_html", set()),
+        "viewer_badges_present": "Viewer / 查看器"
+        in by_id.get("replay_viewer_html", set()),
+        "search_badges_present": "Search / 搜索"
+        in by_id.get("artifact_quick_find_html", set()),
+        "toc_badges_present": "TOC / 目录"
+        in by_id.get("artifact_toc_html", set()),
+        "map_badges_present": "Map / 关系图"
+        in by_id.get("artifact_map_html", set()),
+        "guide_badges_present": "Guide / 说明"
+        in by_id.get("observer_readme_html", set()),
+        "reference_badges_present": "Reference / 参考" in all_badges,
+        "diagnostic_badges_present": "Diagnostic / 诊断" in all_badges,
+        "raw_safe_data_badges_present": "Raw Safe Data / 安全原始数据"
+        in all_badges,
+        "folder_badges_present": "Folder / 文件夹" in all_badges,
+        "safety_badges_present": "Safe to Open / 可安全打开" in all_badges,
+        "local_only_badges_present": "Local Only / 仅本地" in all_badges,
+        "no_command_badges_present": "No Command / 不执行命令" in all_badges,
+        "no_filesystem_search_badges_present": (
+            "No Filesystem Search / 不搜索文件系统" in all_badges
+        ),
+        "entrypoint_artifact_id": badges.entrypoint_artifact_id,
+        "home_artifact_id": badges.home_artifact_id,
+        "navigator_artifact_id": badges.navigator_artifact_id,
+        "guided_tour_artifact_id": badges.guided_tour_artifact_id,
+        "breadcrumbs_artifact_id": badges.breadcrumbs_artifact_id,
+        "recommended_viewer_artifact_id": badges.recommended_viewer_artifact_id,
+        "search_artifact_id": badges.search_artifact_id,
+        "navigation_artifact_id": badges.navigation_artifact_id,
+        "map_artifact_id": badges.map_artifact_id,
+        "guide_artifact_id": badges.guide_artifact_id,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": badges.filesystem_search_used,
+        "files_copied": badges.files_copied,
+        "archive_created": badges.archive_created,
+        "upload_attempted": badges.upload_attempted,
+        "email_sent": badges.email_sent,
+        "command_executed": badges.command_executed,
+        "file_opened": badges.file_opened,
+        "settings_persisted": badges.settings_persisted,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": badges.public_safe,
+        "dev_only": badges.dev_only,
+        "not_authoritative": badges.not_authoritative,
+        "raw_provider_body_persisted": badges.raw_provider_body_persisted,
+        "production_db_touched": badges.production_db_touched,
+        "canonical_state_mutated": badges.canonical_state_mutated,
+        "review_enqueued": badges.review_enqueued,
+        "table_loop_used": badges.table_loop_used,
+        "behavior_memory_updated": badges.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "artifact_badges": [
+            artifact.as_payload() for artifact in badges.artifact_badges
+        ],
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_observer_artifact_badges_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    lines = [
+        "# Observer artifact badges smoke",
+        "",
+        "观战产物徽标 smoke",
+        "",
+        "Observer Artifact Badges / 观战产物徽标",
+        "Artifact Badges / 产物徽标",
+        "Status Badge / 状态徽标",
+        "Role Badge / 角色徽标",
+        "Safety Badge / 安全徽标",
+        "Safe to Open / 可安全打开",
+        "Local Only / 仅本地",
+        "Preview Only / 仅预览",
+        "Dev Only / 仅开发",
+        "Not Authoritative / 非权威",
+        "No Command / 不执行命令",
+        "No Filesystem Search / 不搜索文件系统",
+        "Safe Local Artifact / 安全本地产物",
+        "Primary Entry / 主入口",
+        "Home / 主页",
+        "Navigator / 导航器",
+        "Guided Tour / 引导游览",
+        "Viewer / 查看器",
+        "Search / 搜索",
+        "TOC / 目录",
+        "Map / 关系图",
+        "Breadcrumbs / 面包屑",
+        "Guide / 说明",
+        "Reference / 参考",
+        "Diagnostic / 诊断",
+        "Raw Safe Data / 安全原始数据",
+        "Folder / 文件夹",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"badged_artifact_count={int(payload.get('badged_artifact_count') or 0)}",
+        f"badge_count={int(payload.get('badge_count') or 0)}",
+        f"html_escape_check_passed={str(bool(payload.get('html_escape_check_passed'))).lower()}",
+        f"html_contains_script={str(bool(payload.get('html_contains_script'))).lower()}",
+        f"html_contains_remote_resource={str(bool(payload.get('html_contains_remote_resource'))).lower()}",
+        f"filesystem_search_used={str(bool(payload.get('filesystem_search_used'))).lower()}",
+        f"public_safe={str(bool(payload.get('public_safe'))).lower()}",
+        f"dev_only={str(bool(payload.get('dev_only'))).lower()}",
+        f"not_authoritative={str(bool(payload.get('not_authoritative'))).lower()}",
+        f"raw_provider_body_persisted={str(bool(payload.get('raw_provider_body_persisted'))).lower()}",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ]
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
 def classify_observer_artifact_toc_groups(
     artifact_index: ObserverArtifactLandingIndex,
     bundle_manifest: ObserverRunBundleManifest,
@@ -10918,6 +11319,12 @@ def _empty_observer_artifact_home_entrypoint_summary() -> ObserverArtifactHomeEn
     )
 
 
+def _empty_observer_artifact_badges() -> ObserverArtifactBadges:
+    return ObserverArtifactBadges(
+        observer_artifact_badges_present=False,
+    )
+
+
 def _empty_observer_artifact_quick_find_index() -> ObserverArtifactQuickFindIndex:
     return ObserverArtifactQuickFindIndex(
         observer_artifact_quick_find_present=False,
@@ -11155,6 +11562,68 @@ def _observer_artifact_map_node_kind(artifact_id: str) -> str:
     return "summary"
 
 
+def _observer_artifact_badge_labels(
+    artifact_id: str,
+    artifact_kind: str,
+) -> tuple[str, ...]:
+    role_badges: Mapping[str, str] = {
+        "start_here_html": "Primary Entry / 主入口",
+        "start_here_md": "Primary Entry / 主入口",
+        "artifact_home_html": "Home / 主页",
+        "artifact_home_md": "Home / 主页",
+        "artifact_navigator_html": "Navigator / 导航器",
+        "artifact_navigator_md": "Navigator / 导航器",
+        "artifact_guided_tour_html": "Guided Tour / 引导游览",
+        "artifact_guided_tour_md": "Guided Tour / 引导游览",
+        "artifact_breadcrumbs_html": "Breadcrumbs / 面包屑",
+        "artifact_breadcrumbs_md": "Breadcrumbs / 面包屑",
+        "replay_viewer_html": "Viewer / 查看器",
+        "observer_dashboard_html": "Viewer / 查看器",
+        "html_report": "Viewer / 查看器",
+        "artifact_quick_find_html": "Search / 搜索",
+        "artifact_quick_find_md": "Search / 搜索",
+        "artifact_toc_html": "TOC / 目录",
+        "artifact_toc_md": "TOC / 目录",
+        "artifact_map_html": "Map / 关系图",
+        "artifact_map_md": "Map / 关系图",
+        "observer_readme_html": "Guide / 说明",
+        "observer_readme_md": "Guide / 说明",
+        "observer_handoff_html": "Reference / 参考",
+        "observer_handoff_md": "Reference / 参考",
+        "observer_bundle_manifest_html": "Reference / 参考",
+        "observer_bundle_manifest_md": "Reference / 参考",
+        "observer_artifact_index_html": "Reference / 参考",
+        "observer_artifact_index_md": "Reference / 参考",
+        "preview_md": "Reference / 参考",
+        "gameplay_eval_json": "Diagnostic / 诊断",
+        "gameplay_eval_md": "Diagnostic / 诊断",
+        "launcher_status_json": "Diagnostic / 诊断",
+        "launcher_status_md": "Diagnostic / 诊断",
+        "variant_run_json": "Raw Safe Data / 安全原始数据",
+        "output_folder": "Folder / 文件夹",
+    }
+    role_badge = role_badges.get(artifact_id)
+    if role_badge is None:
+        fallback_badges = {
+            "folder": "Folder / 文件夹",
+            "json": "Raw Safe Data / 安全原始数据",
+        }
+        role_badge = fallback_badges.get(artifact_kind, "Reference / 参考")
+    badges = [
+        role_badge,
+        "Safe to Open / 可安全打开",
+        "Local Only / 仅本地",
+        "Preview Only / 仅预览",
+        "Dev Only / 仅开发",
+        "Not Authoritative / 非权威",
+        "No Command / 不执行命令",
+        "No Filesystem Search / 不搜索文件系统",
+    ]
+    if artifact_id == "replay_viewer_html":
+        badges.insert(1, "Recommended / 推荐")
+    return tuple(badges)
+
+
 def _toc_entrypoint_text_includes_toc(text: str) -> bool:
     return (
         "Observer Artifact TOC / 观战产物目录" in text
@@ -11304,6 +11773,30 @@ def _observer_artifact_home_html_escape_check() -> bool:
     )
     html = render_observer_artifact_home_summary_html(home)
     return "<script" not in html.casefold() and "&lt;script&gt;" in html
+
+
+def _observer_artifact_badges_html_escape_check() -> bool:
+    badges = ObserverArtifactBadges(
+        observer_artifact_badges_present=True,
+        badged_artifact_count=1,
+        badge_count=1,
+        artifact_badges=(
+            ObserverArtifactBadgeSet(
+                artifact_id="start_here_html",
+                label="<script>alert(1)</script>",
+                artifact_role="entrypoint",
+                artifact_kind="html",
+                path="build-artifacts/local-model-baseline/demo/<script>.html",
+                badges=("<b>unsafe</b>",),
+            ),
+        ),
+    )
+    html = render_observer_artifact_badges_html(badges)
+    return (
+        "<script" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+    )
 
 
 def _artifact_index_html_escape_check() -> bool:

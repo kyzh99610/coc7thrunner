@@ -63,6 +63,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_HOME_PREVIEW_NAME,
     OBSERVER_ARTIFACT_HOME_ENTRYPOINT_SMOKE_JSON_NAME,
     OBSERVER_ARTIFACT_HOME_ENTRYPOINT_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_BADGES_SMOKE_JSON_NAME,
+    OBSERVER_ARTIFACT_BADGES_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_BADGES_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1628,6 +1631,70 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (
         tmp_path / OBSERVER_ARTIFACT_HOME_ENTRYPOINT_SMOKE_MD_NAME
     ).exists()
+    artifact_badges = payload["observer_artifact_badges_smoke_summary"]
+    assert artifact_badges["success"] is True
+    assert artifact_badges["observer_artifact_badges_present"] is True
+    assert artifact_badges["badged_artifact_count"] >= artifact_index["artifact_count"]
+    assert artifact_badges["badge_count"] == (
+        artifact_badges["badged_artifact_count"] * 8 + 1
+    )
+    for key in (
+        "entrypoint_badges_present",
+        "home_badges_present",
+        "navigator_badges_present",
+        "guided_tour_badges_present",
+        "breadcrumbs_badges_present",
+        "viewer_badges_present",
+        "search_badges_present",
+        "toc_badges_present",
+        "map_badges_present",
+        "guide_badges_present",
+        "reference_badges_present",
+        "diagnostic_badges_present",
+        "folder_badges_present",
+        "safety_badges_present",
+        "local_only_badges_present",
+        "no_command_badges_present",
+        "no_filesystem_search_badges_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert artifact_badges[key] is True
+    assert artifact_badges["raw_safe_data_badges_present"] is (
+        any(
+            item["artifact_id"] == "variant_run_json"
+            for item in artifact_badges["artifact_badges"]
+        )
+    )
+    for key in (
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "command_executed",
+        "file_opened",
+        "settings_persisted",
+        "raw_provider_body_persisted",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert artifact_badges[key] is False
+    assert artifact_badges["unsafe_path_hits"] == []
+    assert artifact_badges["production_db_path_included"] is False
+    assert artifact_badges["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_ARTIFACT_BADGES_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_BADGES_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_BADGES_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -2492,6 +2559,57 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         "No behavior memory update",
     ):
         assert text in home_entrypoint_md
+    artifact_badges_md = (
+        tmp_path / OBSERVER_ARTIFACT_BADGES_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Observer artifact badges smoke",
+        "观战产物徽标 smoke",
+        "Observer Artifact Badges / 观战产物徽标",
+        "Artifact Badges / 产物徽标",
+        "Status Badge / 状态徽标",
+        "Role Badge / 角色徽标",
+        "Safety Badge / 安全徽标",
+        "Safe to Open / 可安全打开",
+        "Local Only / 仅本地",
+        "Preview Only / 仅预览",
+        "No Command / 不执行命令",
+        "No Filesystem Search / 不搜索文件系统",
+        "Safe Local Artifact / 安全本地产物",
+        "Primary Entry / 主入口",
+        "Home / 主页",
+        "Navigator / 导航器",
+        "Guided Tour / 引导游览",
+        "Viewer / 查看器",
+        "Search / 搜索",
+        "TOC / 目录",
+        "Map / 关系图",
+        "Breadcrumbs / 面包屑",
+        "Guide / 说明",
+        "Diagnostic / 诊断",
+        "Raw Safe Data / 安全原始数据",
+        "html_escape_check_passed=true",
+        "html_contains_script=false",
+        "html_contains_remote_resource=false",
+        "filesystem_search_used=false",
+        "public_safe=true",
+        "dev_only=true",
+        "not_authoritative=true",
+        "raw_provider_body_persisted=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ):
+        assert text in artifact_badges_md
+    artifact_badges_html = (
+        tmp_path / OBSERVER_ARTIFACT_BADGES_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "Observer Artifact Badges / 观战产物徽标" in artifact_badges_html
+    assert "<script" not in artifact_badges_html.casefold()
+    assert "http://" not in artifact_badges_html.casefold()
+    assert "https://" not in artifact_badges_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")
