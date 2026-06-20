@@ -51,6 +51,8 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_JSON_NAME,
     OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_MD_NAME,
     OBSERVER_ARTIFACT_BREADCRUMBS_PREVIEW_NAME,
+    OBSERVER_BREADCRUMBS_ENTRYPOINT_SMOKE_JSON_NAME,
+    OBSERVER_BREADCRUMBS_ENTRYPOINT_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1351,6 +1353,67 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_MD_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_BREADCRUMBS_PREVIEW_NAME).exists()
+    breadcrumbs_entrypoint = payload[
+        "observer_breadcrumbs_entrypoint_smoke_summary"
+    ]
+    assert breadcrumbs_entrypoint["success"] is True
+    assert breadcrumbs_entrypoint["breadcrumbs_entrypoint_present"] is True
+    assert breadcrumbs_entrypoint["artifact_breadcrumbs_html_present"] is True
+    assert breadcrumbs_entrypoint["artifact_breadcrumbs_md_present"] is True
+    assert (
+        breadcrumbs_entrypoint["breadcrumbs_artifact_id"]
+        == "artifact_breadcrumbs_html"
+    )
+    assert breadcrumbs_entrypoint["entrypoint_artifact_id"] == "start_here_html"
+    assert (
+        breadcrumbs_entrypoint["navigator_artifact_id"]
+        == "artifact_navigator_html"
+    )
+    assert (
+        breadcrumbs_entrypoint["recommended_viewer_artifact_id"]
+        == "replay_viewer_html"
+    )
+    assert (
+        breadcrumbs_entrypoint["search_artifact_id"]
+        == "artifact_quick_find_html"
+    )
+    assert (
+        breadcrumbs_entrypoint["navigation_artifact_id"]
+        == "artifact_toc_html"
+    )
+    assert breadcrumbs_entrypoint["map_artifact_id"] == "artifact_map_html"
+    assert breadcrumbs_entrypoint["guide_artifact_id"] == "observer_readme_html"
+    for key in (
+        "artifact_index_includes_breadcrumbs",
+        "bundle_manifest_includes_breadcrumbs",
+        "related_artifacts_include_breadcrumbs",
+        "start_here_includes_breadcrumbs",
+        "readme_includes_breadcrumbs",
+        "handoff_summary_includes_breadcrumbs",
+        "toc_includes_breadcrumbs",
+        "artifact_map_includes_breadcrumbs",
+        "quick_find_includes_breadcrumbs",
+        "navigator_includes_breadcrumbs",
+        "query_面包屑_returns_breadcrumbs",
+        "query_breadcrumbs_returns_breadcrumbs",
+    ):
+        assert breadcrumbs_entrypoint[key] is True
+    assert breadcrumbs_entrypoint["safe_to_open_count"] >= 24
+    assert breadcrumbs_entrypoint["filesystem_search_used"] is False
+    assert breadcrumbs_entrypoint["files_copied"] is False
+    assert breadcrumbs_entrypoint["archive_created"] is False
+    assert breadcrumbs_entrypoint["upload_attempted"] is False
+    assert breadcrumbs_entrypoint["email_sent"] is False
+    assert breadcrumbs_entrypoint["command_executed"] is False
+    assert breadcrumbs_entrypoint["unsafe_path_hits"] == []
+    assert breadcrumbs_entrypoint["production_db_path_included"] is False
+    assert breadcrumbs_entrypoint["forbidden_hits"] == []
+    assert (
+        tmp_path / OBSERVER_BREADCRUMBS_ENTRYPOINT_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / OBSERVER_BREADCRUMBS_ENTRYPOINT_SMOKE_MD_NAME
+    ).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -2012,6 +2075,42 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     ).read_text(encoding="utf-8")
     assert "Observer Artifact Navigator / 观战产物导航器" in navigator_html
     assert "<script" not in navigator_html.casefold()
+    breadcrumbs_entrypoint_md = (
+        tmp_path / OBSERVER_BREADCRUMBS_ENTRYPOINT_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Observer breadcrumbs entrypoint smoke",
+        "观战面包屑入口产物 smoke",
+        "Observer Breadcrumbs / 观战面包屑",
+        "Breadcrumbs HTML / 面包屑 HTML",
+        "Breadcrumbs Markdown / 面包屑 Markdown",
+        "Breadcrumb Trail / 面包屑路径",
+        "Breadcrumb Artifact / 面包屑产物",
+        "Navigator Hub / 导航中心",
+        "Start Here Page / 入口页",
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Observer Artifact Quick Find / 观战产物快速查找",
+        "Observer Artifact TOC / 观战产物目录",
+        "Observer Artifact Map / 观战产物关系图",
+        "Safe Local Artifact / 安全本地产物",
+        "query_面包屑_returns_breadcrumbs=true",
+        "query_breadcrumbs_returns_breadcrumbs=true",
+        "filesystem_search_used=false",
+        "No files copied / 未复制文件",
+        "No archive created / 未创建压缩包",
+        "No upload attempted / 未尝试上传",
+        "No email sent / 未发送邮件",
+        "public_safe=true",
+        "dev_only=true",
+        "not_authoritative=true",
+        "raw_provider_body_persisted=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ):
+        assert text in breadcrumbs_entrypoint_md
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

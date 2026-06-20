@@ -98,6 +98,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_navigator_entrypoint_smoke_summary,
     build_observer_artifact_breadcrumbs,
     build_observer_artifact_breadcrumbs_smoke_summary,
+    build_observer_breadcrumbs_entrypoint_smoke_summary,
     build_observer_artifact_index_smoke_summary,
     build_observer_artifact_landing_index,
     build_observer_run_bundle_manifest,
@@ -137,6 +138,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_navigator_entrypoint_smoke_markdown,
     render_observer_artifact_breadcrumbs_html,
     render_observer_artifact_breadcrumbs_markdown,
+    render_observer_breadcrumbs_entrypoint_smoke_markdown,
     render_observer_artifact_index_html,
     render_observer_artifact_index_markdown,
     render_observer_bundle_manifest_html,
@@ -289,6 +291,12 @@ OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_MD_NAME = (
 )
 OBSERVER_ARTIFACT_BREADCRUMBS_PREVIEW_NAME = (
     "observer-artifact-breadcrumbs-preview.html"
+)
+OBSERVER_BREADCRUMBS_ENTRYPOINT_SMOKE_JSON_NAME = (
+    "observer-breadcrumbs-entrypoint-smoke.json"
+)
+OBSERVER_BREADCRUMBS_ENTRYPOINT_SMOKE_MD_NAME = (
+    "observer-breadcrumbs-entrypoint-smoke.md"
 )
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
@@ -1242,6 +1250,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     breadcrumbs_json_path = output_dir / OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_JSON_NAME
     breadcrumbs_md_path = output_dir / OBSERVER_ARTIFACT_BREADCRUMBS_SMOKE_MD_NAME
     breadcrumbs_preview_path = output_dir / OBSERVER_ARTIFACT_BREADCRUMBS_PREVIEW_NAME
+    breadcrumbs_entrypoint_json_path = (
+        output_dir / OBSERVER_BREADCRUMBS_ENTRYPOINT_SMOKE_JSON_NAME
+    )
+    breadcrumbs_entrypoint_md_path = (
+        output_dir / OBSERVER_BREADCRUMBS_ENTRYPOINT_SMOKE_MD_NAME
+    )
     bundle_manifest_json_path = (
         output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME
     )
@@ -1369,6 +1383,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["observer_artifact_breadcrumbs_preview_path"] = str(
         breadcrumbs_preview_path
     )
+    report_payload["observer_breadcrumbs_entrypoint_smoke_json_path"] = str(
+        breadcrumbs_entrypoint_json_path
+    )
+    report_payload["observer_breadcrumbs_entrypoint_smoke_md_path"] = str(
+        breadcrumbs_entrypoint_md_path
+    )
     report_payload["observer_run_bundle_manifest_smoke_json_path"] = str(
         bundle_manifest_json_path
     )
@@ -1442,6 +1462,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     breadcrumbs_markdown = render_observer_artifact_breadcrumbs_markdown(breadcrumbs)
     breadcrumbs_html = render_observer_artifact_breadcrumbs_html(breadcrumbs)
     breadcrumbs_smoke = build_observer_artifact_breadcrumbs_smoke_summary(playback)
+    breadcrumbs_entrypoint_smoke = (
+        build_observer_breadcrumbs_entrypoint_smoke_summary(playback)
+    )
     for target_payload in (payload, report_payload):
         target_payload["observer_artifact_toc_summary"] = artifact_toc.as_payload()
         target_payload["observer_artifact_toc_markdown"] = artifact_toc_markdown
@@ -1492,6 +1515,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         target_payload["observer_artifact_breadcrumbs_html"] = breadcrumbs_html
         target_payload["observer_artifact_breadcrumbs_smoke_summary"] = (
             breadcrumbs_smoke
+        )
+        target_payload["observer_breadcrumbs_entrypoint_smoke_summary"] = (
+            breadcrumbs_entrypoint_smoke
         )
     report_payload["observer_handoff_summary_smoke_json_path"] = str(
         handoff_json_path
@@ -1690,6 +1716,21 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         encoding="utf-8",
     )
     breadcrumbs_preview_path.write_text(breadcrumbs_html, encoding="utf-8")
+    breadcrumbs_entrypoint_json_path.write_text(
+        json.dumps(
+            breadcrumbs_entrypoint_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    breadcrumbs_entrypoint_md_path.write_text(
+        render_observer_breadcrumbs_entrypoint_smoke_markdown(
+            breadcrumbs_entrypoint_smoke
+        ),
+        encoding="utf-8",
+    )
     bundle_manifest_json_path.write_text(
         json.dumps(
             _public_observer_run_bundle_manifest_smoke_payload(
