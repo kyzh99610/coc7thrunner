@@ -58,6 +58,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_GUIDED_TOUR_PREVIEW_NAME,
     OBSERVER_GUIDED_TOUR_ENTRYPOINT_SMOKE_JSON_NAME,
     OBSERVER_GUIDED_TOUR_ENTRYPOINT_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_HOME_SMOKE_JSON_NAME,
+    OBSERVER_ARTIFACT_HOME_SMOKE_MD_NAME,
+    OBSERVER_ARTIFACT_HOME_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1523,6 +1526,55 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (
         tmp_path / OBSERVER_GUIDED_TOUR_ENTRYPOINT_SMOKE_MD_NAME
     ).exists()
+    artifact_home = payload["observer_artifact_home_smoke_summary"]
+    assert artifact_home["success"] is True
+    assert artifact_home["observer_artifact_home_present"] is True
+    assert artifact_home["section_count"] == 6
+    assert artifact_home["open_first_artifact_id"] == "start_here_html"
+    for key in (
+        "recommended_path_present",
+        "navigation_tools_present",
+        "reference_artifacts_present",
+        "diagnostics_present",
+        "safety_section_present",
+        "recommended_path_includes_guided_tour",
+        "recommended_path_includes_replay_viewer",
+        "recommended_path_includes_dashboard",
+        "navigation_includes_navigator",
+        "navigation_includes_quick_find",
+        "navigation_includes_toc",
+        "navigation_includes_map",
+        "navigation_includes_breadcrumbs",
+        "reference_includes_readme",
+        "reference_includes_bundle",
+        "reference_includes_artifact_index",
+        "reference_includes_handoff",
+        "diagnostics_include_gameplay_eval",
+        "safety_includes_local_only",
+        "safety_includes_no_filesystem_search",
+        "safety_includes_no_command_executed",
+        "safety_includes_no_copy_archive_upload_email",
+        "safety_includes_no_authority_mutation",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+    ):
+        assert artifact_home[key] is True
+    assert artifact_home["html_contains_script"] is False
+    assert artifact_home["html_contains_remote_resource"] is False
+    assert artifact_home["filesystem_search_used"] is False
+    assert artifact_home["files_copied"] is False
+    assert artifact_home["archive_created"] is False
+    assert artifact_home["upload_attempted"] is False
+    assert artifact_home["email_sent"] is False
+    assert artifact_home["command_executed"] is False
+    assert artifact_home["file_opened"] is False
+    assert artifact_home["unsafe_path_hits"] == []
+    assert artifact_home["production_db_path_included"] is False
+    assert artifact_home["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_ARTIFACT_HOME_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_HOME_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_ARTIFACT_HOME_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -2300,6 +2352,56 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         "No behavior memory update",
     ):
         assert text in guided_tour_entrypoint_md
+    artifact_home_md = (
+        tmp_path / OBSERVER_ARTIFACT_HOME_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Observer artifact home smoke",
+        "观战产物主页 smoke",
+        "Observer Artifact Home / 观战产物主页",
+        "Home Summary / 主页摘要",
+        "Open first / 优先打开",
+        "Recommended path / 推荐路径",
+        "Navigation tools / 导航工具",
+        "Reference artifacts / 参考产物",
+        "Diagnostics / 诊断",
+        "Safety / 安全边界",
+        "Local only / 仅本地",
+        "No command executed / 未执行命令",
+        "No filesystem search / 未进行文件系统搜索",
+        "Safe Local Artifact / 安全本地产物",
+        "Observer Guided Tour / 观战引导游览",
+        "Replay Viewer / 回放页面",
+        "Observer Dashboard / 观战仪表盘",
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Observer Artifact Quick Find / 观战产物快速查找",
+        "Observer Artifact TOC / 观战产物目录",
+        "Observer Artifact Map / 观战产物关系图",
+        "Observer Breadcrumbs / 观战面包屑",
+        "Observer Run README / 观战运行说明",
+        "Bundle Manifest / 运行包清单",
+        "Artifact Index / 产物索引",
+        "Observer Handoff Summary / 观战交接摘要",
+        "html_escape_check_passed=true",
+        "html_contains_script=false",
+        "html_contains_remote_resource=false",
+        "filesystem_search_used=false",
+        "public_safe=true",
+        "dev_only=true",
+        "not_authoritative=true",
+        "raw_provider_body_persisted=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ):
+        assert text in artifact_home_md
+    artifact_home_html = (
+        tmp_path / OBSERVER_ARTIFACT_HOME_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "Observer Artifact Home / 观战产物主页" in artifact_home_html
+    assert "<script" not in artifact_home_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

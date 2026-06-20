@@ -47,6 +47,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_guided_tour_entrypoint_smoke_summary,
     build_observer_guided_tour_entrypoint_summary,
     build_observer_guided_tour_smoke_summary,
+    build_observer_artifact_home_summary,
+    build_observer_artifact_home_smoke_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
     build_observer_start_here_page,
@@ -98,6 +100,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_guided_tour_entrypoint_smoke_markdown,
     render_observer_guided_tour_markdown,
     render_observer_guided_tour_smoke_markdown,
+    render_observer_artifact_home_summary_html,
+    render_observer_artifact_home_summary_markdown,
+    render_observer_artifact_home_smoke_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
     render_observer_start_here_html,
@@ -4311,6 +4316,155 @@ def test_observer_guided_tour_entrypoint_smoke_is_public_safe(
         "raw_provider_body_persisted=false",
     ):
         assert text in markdown
+
+
+def test_observer_artifact_home_summary_is_deterministic(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    first = build_observer_artifact_home_summary(playback)
+    second = build_observer_artifact_home_summary(playback)
+
+    assert first.as_payload() == second.as_payload()
+    assert first.observer_artifact_home_present is True
+    assert first.section_count == 6
+    assert first.open_first_artifact_id == "start_here_html"
+    assert first.recommended_path_artifact_ids == (
+        "artifact_guided_tour_html",
+        "replay_viewer_html",
+        "observer_dashboard_html",
+    )
+    assert first.navigation_artifact_ids == (
+        "artifact_navigator_html",
+        "artifact_quick_find_html",
+        "artifact_toc_html",
+        "artifact_map_html",
+        "artifact_breadcrumbs_html",
+    )
+    assert first.reference_artifact_ids == (
+        "observer_readme_html",
+        "observer_bundle_manifest_html",
+        "observer_artifact_index_html",
+        "observer_handoff_html",
+    )
+    assert "gameplay_eval_json" in first.diagnostic_artifact_ids
+    assert first.safe_to_open_count == 32
+    assert first.artifact_kind_counts == {
+        "folder": 1,
+        "html": 14,
+        "json": 3,
+        "markdown": 14,
+    }
+    for text in (
+        "Local only / 仅本地",
+        "Public safe / 公开安全",
+        "Dev only / 仅开发",
+        "Not authoritative / 非权威",
+        "No filesystem search / 未进行文件系统搜索",
+        "No command executed / 未执行命令",
+        "No files copied / 未复制文件",
+        "No archive created / 未创建压缩包",
+        "No upload attempted / 未尝试上传",
+        "No email sent / 未发送邮件",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ):
+        assert text in first.safety_summary
+
+
+def test_observer_artifact_home_renders_public_safe_smoke(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    home = build_observer_artifact_home_summary(playback)
+    markdown = render_observer_artifact_home_summary_markdown(home)
+    html = render_observer_artifact_home_summary_html(home)
+    smoke = build_observer_artifact_home_smoke_summary(playback)
+    smoke_markdown = render_observer_artifact_home_smoke_markdown(smoke)
+
+    assert smoke["success"] is True
+    assert smoke["observer_artifact_home_present"] is True
+    assert smoke["section_count"] == 6
+    assert smoke["open_first_artifact_id"] == "start_here_html"
+    for key in (
+        "recommended_path_present",
+        "navigation_tools_present",
+        "reference_artifacts_present",
+        "diagnostics_present",
+        "safety_section_present",
+        "recommended_path_includes_guided_tour",
+        "recommended_path_includes_replay_viewer",
+        "recommended_path_includes_dashboard",
+        "navigation_includes_navigator",
+        "navigation_includes_quick_find",
+        "navigation_includes_toc",
+        "navigation_includes_map",
+        "navigation_includes_breadcrumbs",
+        "reference_includes_readme",
+        "reference_includes_bundle",
+        "reference_includes_artifact_index",
+        "reference_includes_handoff",
+        "diagnostics_include_gameplay_eval",
+        "safety_includes_local_only",
+        "safety_includes_no_filesystem_search",
+        "safety_includes_no_command_executed",
+        "safety_includes_no_copy_archive_upload_email",
+        "safety_includes_no_authority_mutation",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+    ):
+        assert smoke[key] is True
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["file_opened"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    for text in (
+        "Observer Artifact Home / 观战产物主页",
+        "Home Summary / 主页摘要",
+        "Open first / 优先打开",
+        "Recommended path / 推荐路径",
+        "Navigation tools / 导航工具",
+        "Reference artifacts / 参考产物",
+        "Diagnostics / 诊断",
+        "Safety / 安全边界",
+        "Local only / 仅本地",
+        "No command executed / 未执行命令",
+        "No filesystem search / 未进行文件系统搜索",
+        "Safe Local Artifact / 安全本地产物",
+        "Observer Guided Tour / 观战引导游览",
+        "Replay Viewer / 回放页面",
+        "Observer Dashboard / 观战仪表盘",
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Observer Artifact Quick Find / 观战产物快速查找",
+        "Observer Artifact TOC / 观战产物目录",
+        "Observer Artifact Map / 观战产物关系图",
+        "Observer Breadcrumbs / 观战面包屑",
+        "Observer Run README / 观战运行说明",
+        "Bundle Manifest / 运行包清单",
+        "Artifact Index / 产物索引",
+        "Observer Handoff Summary / 观战交接摘要",
+    ):
+        assert text in markdown
+        assert text in smoke_markdown
+    assert "raw_provider_body_persisted=false" in smoke_markdown
+    assert "data/coc_runner.db" not in markdown
 
 
 def test_observer_artifact_quick_find_excludes_arbitrary_paths(

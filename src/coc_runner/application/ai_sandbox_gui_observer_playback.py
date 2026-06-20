@@ -1327,6 +1327,55 @@ class ObserverGuidedTourEntrypointSummary:
 
 
 @dataclass(frozen=True)
+class ObserverArtifactHomeSummary:
+    observer_artifact_home_present: bool
+    title: str = "Observer Artifact Home / 观战产物主页"
+    subtitle: str = "Home Summary / 主页摘要"
+    section_count: int = 0
+    open_first_artifact_id: str = ""
+    recommended_path_artifact_ids: tuple[str, ...] = field(default_factory=tuple)
+    navigation_artifact_ids: tuple[str, ...] = field(default_factory=tuple)
+    reference_artifact_ids: tuple[str, ...] = field(default_factory=tuple)
+    diagnostic_artifact_ids: tuple[str, ...] = field(default_factory=tuple)
+    artifact_paths: Mapping[str, str] = field(default_factory=dict)
+    safe_to_open_count: int = 0
+    artifact_kind_counts: Mapping[str, int] = field(default_factory=dict)
+    safety_summary: tuple[str, ...] = field(default_factory=tuple)
+    markdown_render_present: bool = False
+    html_render_present: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["recommended_path_artifact_ids"] = list(
+            self.recommended_path_artifact_ids
+        )
+        payload["navigation_artifact_ids"] = list(self.navigation_artifact_ids)
+        payload["reference_artifact_ids"] = list(self.reference_artifact_ids)
+        payload["diagnostic_artifact_ids"] = list(self.diagnostic_artifact_ids)
+        payload["artifact_paths"] = dict(self.artifact_paths)
+        payload["artifact_kind_counts"] = dict(self.artifact_kind_counts)
+        payload["safety_summary"] = list(self.safety_summary)
+        return payload
+
+
+@dataclass(frozen=True)
 class ObserverArtifactQuickFindEntry:
     artifact_id: str
     label: str
@@ -8825,6 +8874,410 @@ def render_observer_guided_tour_entrypoint_smoke_markdown(
     return sanitize_observer_dashboard_render_section("\n".join(lines))
 
 
+def build_observer_artifact_home_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverArtifactHomeSummary:
+    artifact_index = build_observer_artifact_landing_index(playback_summary)
+    artifacts = {
+        artifact.artifact_id: artifact
+        for artifact in artifact_index.artifacts
+        if artifact.safe_to_open
+    }
+
+    def available(*candidate_ids: str) -> tuple[str, ...]:
+        return tuple(
+            artifact_id for artifact_id in candidate_ids if artifact_id in artifacts
+        )
+
+    dashboard_ids = available("observer_dashboard_html", "html_report")
+    recommended_path = (
+        *available("artifact_guided_tour_html", "replay_viewer_html"),
+        *dashboard_ids[:1],
+    )
+    navigation = available(
+        "artifact_navigator_html",
+        "artifact_quick_find_html",
+        "artifact_toc_html",
+        "artifact_map_html",
+        "artifact_breadcrumbs_html",
+    )
+    references = available(
+        "observer_readme_html",
+        "observer_bundle_manifest_html",
+        "observer_artifact_index_html",
+        "observer_handoff_html",
+    )
+    diagnostics = available(
+        "gameplay_eval_json",
+        "launcher_status_json",
+    )
+    included_ids = (
+        *available("start_here_html"),
+        *recommended_path,
+        *navigation,
+        *references,
+        *diagnostics,
+    )
+    safety_summary = (
+        "Local only / 仅本地",
+        "Public safe / 公开安全",
+        "Dev only / 仅开发",
+        "Not authoritative / 非权威",
+        "No filesystem search / 未进行文件系统搜索",
+        "No command executed / 未执行命令",
+        "No files copied / 未复制文件",
+        "No archive created / 未创建压缩包",
+        "No upload attempted / 未尝试上传",
+        "No email sent / 未发送邮件",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    )
+    home = ObserverArtifactHomeSummary(
+        observer_artifact_home_present=(
+            bool(available("start_here_html"))
+            and len(recommended_path) == 3
+            and len(navigation) == 5
+            and len(references) == 4
+            and bool(diagnostics)
+        ),
+        section_count=6,
+        open_first_artifact_id=(
+            "start_here_html" if "start_here_html" in artifacts else ""
+        ),
+        recommended_path_artifact_ids=recommended_path,
+        navigation_artifact_ids=navigation,
+        reference_artifact_ids=references,
+        diagnostic_artifact_ids=diagnostics,
+        artifact_paths={
+            artifact_id: artifacts[artifact_id].path
+            for artifact_id in included_ids
+        },
+        safe_to_open_count=sum(
+            1 for artifact in artifact_index.artifacts if artifact.safe_to_open
+        ),
+        artifact_kind_counts=artifact_index.artifact_kind_counts,
+        safety_summary=safety_summary,
+        markdown_render_present=True,
+        html_render_present=True,
+        public_safe=artifact_index.public_safe,
+        dev_only=artifact_index.dev_only,
+        not_authoritative=artifact_index.not_authoritative,
+        raw_provider_body_persisted=artifact_index.raw_provider_body_persisted,
+        production_db_touched=artifact_index.production_db_touched,
+        canonical_state_mutated=artifact_index.canonical_state_mutated,
+        review_enqueued=artifact_index.review_enqueued,
+        table_loop_used=artifact_index.table_loop_used,
+        behavior_memory_updated=artifact_index.behavior_memory_updated,
+    )
+    return sanitize_observer_artifact_home_summary(home)
+
+
+def sanitize_observer_artifact_home_summary(
+    home: ObserverArtifactHomeSummary,
+) -> ObserverArtifactHomeSummary:
+    text = json.dumps(home.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(text):
+        return _empty_observer_artifact_home_summary()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_observer_artifact_home_summary()
+    if any(
+        (
+            home.filesystem_search_used,
+            home.files_copied,
+            home.archive_created,
+            home.upload_attempted,
+            home.email_sent,
+            home.command_executed,
+            home.file_opened,
+            home.settings_persisted,
+        )
+    ):
+        return _empty_observer_artifact_home_summary()
+    known_ids = set(ARTIFACT_LINK_ORDER)
+    for artifact_id, path in home.artifact_paths.items():
+        if artifact_id not in known_ids:
+            return _empty_observer_artifact_home_summary()
+        if _safe_artifact_path_text(path) != path:
+            return _empty_observer_artifact_home_summary()
+    listed_ids = (
+        home.open_first_artifact_id,
+        *home.recommended_path_artifact_ids,
+        *home.navigation_artifact_ids,
+        *home.reference_artifact_ids,
+        *home.diagnostic_artifact_ids,
+    )
+    if any(artifact_id not in home.artifact_paths for artifact_id in listed_ids):
+        return _empty_observer_artifact_home_summary()
+    return home
+
+
+def render_observer_artifact_home_summary_markdown(
+    home: ObserverArtifactHomeSummary,
+) -> str:
+    def artifact_lines(artifact_ids: Sequence[str]) -> list[str]:
+        return [
+            (
+                f"- {_observer_artifact_home_label(artifact_id)} "
+                f"({artifact_id}) path={home.artifact_paths.get(artifact_id, '')}"
+            )
+            for artifact_id in artifact_ids
+        ]
+
+    lines = [
+        f"## {home.title}",
+        "",
+        home.subtitle,
+        f"section_count={home.section_count}",
+        "Open first / 优先打开",
+        *artifact_lines((home.open_first_artifact_id,)),
+        "Recommended path / 推荐路径",
+        *artifact_lines(home.recommended_path_artifact_ids),
+        "Navigation tools / 导航工具",
+        *artifact_lines(home.navigation_artifact_ids),
+        "Reference artifacts / 参考产物",
+        *artifact_lines(home.reference_artifact_ids),
+        "Diagnostics / 诊断",
+        *artifact_lines(home.diagnostic_artifact_ids),
+        "Safety / 安全边界",
+        *[f"- {item}" for item in home.safety_summary],
+        "Safe Local Artifact / 安全本地产物",
+        f"safe_to_open_count={home.safe_to_open_count}",
+        _artifact_kind_count_text(home.artifact_kind_counts),
+        f"filesystem_search_used={str(home.filesystem_search_used).lower()}",
+        f"public_safe={str(home.public_safe).lower()}",
+        f"dev_only={str(home.dev_only).lower()}",
+        f"not_authoritative={str(home.not_authoritative).lower()}",
+        f"raw_provider_body_persisted={str(home.raw_provider_body_persisted).lower()}",
+    ]
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_artifact_home_summary_html(
+    home: ObserverArtifactHomeSummary,
+) -> str:
+    def artifact_list(artifact_ids: Sequence[str]) -> str:
+        return "".join(
+            (
+                "<li>"
+                f"<strong>{escape(_observer_artifact_home_label(artifact_id))}</strong>"
+                f"<code>{escape(artifact_id)}</code>"
+                f"<code>{escape(home.artifact_paths.get(artifact_id, ''))}</code>"
+                "</li>"
+            )
+            for artifact_id in artifact_ids
+        )
+
+    safety = "".join(f"<li>{escape(item)}</li>" for item in home.safety_summary)
+    html = (
+        '<section class="observer-artifact-home" data-preview-only="true">'
+        f"<h2>{escape(home.title)}</h2>"
+        f"<h3>{escape(home.subtitle)}</h3>"
+        f"<p>section_count={home.section_count}</p>"
+        "<h3>Open first / 优先打开</h3>"
+        f"<ul>{artifact_list((home.open_first_artifact_id,))}</ul>"
+        "<h3>Recommended path / 推荐路径</h3>"
+        f"<ul>{artifact_list(home.recommended_path_artifact_ids)}</ul>"
+        "<h3>Navigation tools / 导航工具</h3>"
+        f"<ul>{artifact_list(home.navigation_artifact_ids)}</ul>"
+        "<h3>Reference artifacts / 参考产物</h3>"
+        f"<ul>{artifact_list(home.reference_artifact_ids)}</ul>"
+        "<h3>Diagnostics / 诊断</h3>"
+        f"<ul>{artifact_list(home.diagnostic_artifact_ids)}</ul>"
+        "<h3>Safety / 安全边界</h3>"
+        f"<ul>{safety}</ul>"
+        "<p>Safe Local Artifact / 安全本地产物</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_artifact_home_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    home = build_observer_artifact_home_summary(playback_summary)
+    markdown = render_observer_artifact_home_summary_markdown(home)
+    html = render_observer_artifact_home_summary_html(home)
+    combined = (
+        json.dumps(home.as_payload(), ensure_ascii=False)
+        + "\n"
+        + markdown
+        + "\n"
+        + html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_escape_check_passed = _observer_artifact_home_html_escape_check()
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    recommended_ids = set(home.recommended_path_artifact_ids)
+    navigation_ids = set(home.navigation_artifact_ids)
+    reference_ids = set(home.reference_artifact_ids)
+    diagnostic_ids = set(home.diagnostic_artifact_ids)
+    safety_text = "\n".join(home.safety_summary)
+    dashboard_present = bool(
+        {"observer_dashboard_html", "html_report"} & recommended_ids
+    )
+    return {
+        "success": (
+            home.observer_artifact_home_present
+            and home.section_count == 6
+            and home.open_first_artifact_id == "start_here_html"
+            and html_escape_check_passed
+            and not html_contains_script
+            and not html_contains_remote_resource
+            and not forbidden_hits
+        ),
+        "observer_artifact_home_present": home.observer_artifact_home_present,
+        "section_count": home.section_count,
+        "open_first_artifact_id": home.open_first_artifact_id,
+        "recommended_path_present": bool(home.recommended_path_artifact_ids),
+        "navigation_tools_present": bool(home.navigation_artifact_ids),
+        "reference_artifacts_present": bool(home.reference_artifact_ids),
+        "diagnostics_present": bool(home.diagnostic_artifact_ids),
+        "safety_section_present": bool(home.safety_summary),
+        "recommended_path_includes_guided_tour": (
+            "artifact_guided_tour_html" in recommended_ids
+        ),
+        "recommended_path_includes_replay_viewer": (
+            "replay_viewer_html" in recommended_ids
+        ),
+        "recommended_path_includes_dashboard": dashboard_present,
+        "navigation_includes_navigator": (
+            "artifact_navigator_html" in navigation_ids
+        ),
+        "navigation_includes_quick_find": (
+            "artifact_quick_find_html" in navigation_ids
+        ),
+        "navigation_includes_toc": "artifact_toc_html" in navigation_ids,
+        "navigation_includes_map": "artifact_map_html" in navigation_ids,
+        "navigation_includes_breadcrumbs": (
+            "artifact_breadcrumbs_html" in navigation_ids
+        ),
+        "reference_includes_readme": "observer_readme_html" in reference_ids,
+        "reference_includes_bundle": (
+            "observer_bundle_manifest_html" in reference_ids
+        ),
+        "reference_includes_artifact_index": (
+            "observer_artifact_index_html" in reference_ids
+        ),
+        "reference_includes_handoff": "observer_handoff_html" in reference_ids,
+        "diagnostics_include_gameplay_eval": (
+            "gameplay_eval_json" in diagnostic_ids
+        ),
+        "safety_includes_local_only": "Local only / 仅本地" in safety_text,
+        "safety_includes_no_filesystem_search": (
+            "No filesystem search / 未进行文件系统搜索" in safety_text
+        ),
+        "safety_includes_no_command_executed": (
+            "No command executed / 未执行命令" in safety_text
+        ),
+        "safety_includes_no_copy_archive_upload_email": all(
+            item in safety_text
+            for item in (
+                "No files copied / 未复制文件",
+                "No archive created / 未创建压缩包",
+                "No upload attempted / 未尝试上传",
+                "No email sent / 未发送邮件",
+            )
+        ),
+        "safety_includes_no_authority_mutation": all(
+            item in safety_text
+            for item in (
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        ),
+        "safe_to_open_count": home.safe_to_open_count,
+        "artifact_kind_counts": home.artifact_kind_counts,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": home.filesystem_search_used,
+        "files_copied": home.files_copied,
+        "archive_created": home.archive_created,
+        "upload_attempted": home.upload_attempted,
+        "email_sent": home.email_sent,
+        "command_executed": home.command_executed,
+        "file_opened": home.file_opened,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": home.public_safe,
+        "dev_only": home.dev_only,
+        "not_authoritative": home.not_authoritative,
+        "raw_provider_body_persisted": home.raw_provider_body_persisted,
+        "production_db_touched": home.production_db_touched,
+        "canonical_state_mutated": home.canonical_state_mutated,
+        "review_enqueued": home.review_enqueued,
+        "table_loop_used": home.table_loop_used,
+        "behavior_memory_updated": home.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "home_summary": home.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_observer_artifact_home_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    lines = [
+        "# Observer artifact home smoke",
+        "",
+        "观战产物主页 smoke",
+        "",
+        "Observer Artifact Home / 观战产物主页",
+        "Home Summary / 主页摘要",
+        "Open first / 优先打开",
+        "Recommended path / 推荐路径",
+        "Navigation tools / 导航工具",
+        "Reference artifacts / 参考产物",
+        "Diagnostics / 诊断",
+        "Safety / 安全边界",
+        "Local only / 仅本地",
+        "No command executed / 未执行命令",
+        "No filesystem search / 未进行文件系统搜索",
+        "Safe Local Artifact / 安全本地产物",
+        "Observer Guided Tour / 观战引导游览",
+        "Replay Viewer / 回放页面",
+        "Observer Dashboard / 观战仪表盘",
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Observer Artifact Quick Find / 观战产物快速查找",
+        "Observer Artifact TOC / 观战产物目录",
+        "Observer Artifact Map / 观战产物关系图",
+        "Observer Breadcrumbs / 观战面包屑",
+        "Observer Run README / 观战运行说明",
+        "Bundle Manifest / 运行包清单",
+        "Artifact Index / 产物索引",
+        "Observer Handoff Summary / 观战交接摘要",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"observer_artifact_home_present={str(bool(payload.get('observer_artifact_home_present'))).lower()}",
+        f"section_count={int(payload.get('section_count') or 0)}",
+        f"html_escape_check_passed={str(bool(payload.get('html_escape_check_passed'))).lower()}",
+        f"html_contains_script={str(bool(payload.get('html_contains_script'))).lower()}",
+        f"html_contains_remote_resource={str(bool(payload.get('html_contains_remote_resource'))).lower()}",
+        f"filesystem_search_used={str(bool(payload.get('filesystem_search_used'))).lower()}",
+        f"public_safe={str(bool(payload.get('public_safe'))).lower()}",
+        f"dev_only={str(bool(payload.get('dev_only'))).lower()}",
+        f"not_authoritative={str(bool(payload.get('not_authoritative'))).lower()}",
+        f"raw_provider_body_persisted={str(bool(payload.get('raw_provider_body_persisted'))).lower()}",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ]
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
 def classify_observer_artifact_toc_groups(
     artifact_index: ObserverArtifactLandingIndex,
     bundle_manifest: ObserverRunBundleManifest,
@@ -9857,6 +10310,28 @@ def _artifact_index_label(artifact_id: str, fallback: str) -> str:
     return labels.get(artifact_id, fallback)
 
 
+def _observer_artifact_home_label(artifact_id: str) -> str:
+    labels = {
+        "start_here_html": "Observer Start Here / 观战入口页",
+        "artifact_guided_tour_html": "Observer Guided Tour / 观战引导游览",
+        "replay_viewer_html": "Replay Viewer / 回放页面",
+        "observer_dashboard_html": "Observer Dashboard / 观战仪表盘",
+        "html_report": "Observer Dashboard / 观战仪表盘",
+        "artifact_navigator_html": "Observer Artifact Navigator / 观战产物导航器",
+        "artifact_quick_find_html": "Observer Artifact Quick Find / 观战产物快速查找",
+        "artifact_toc_html": "Observer Artifact TOC / 观战产物目录",
+        "artifact_map_html": "Observer Artifact Map / 观战产物关系图",
+        "artifact_breadcrumbs_html": "Observer Breadcrumbs / 观战面包屑",
+        "observer_readme_html": "Observer Run README / 观战运行说明",
+        "observer_bundle_manifest_html": "Bundle Manifest / 运行包清单",
+        "observer_artifact_index_html": "Artifact Index / 产物索引",
+        "observer_handoff_html": "Observer Handoff Summary / 观战交接摘要",
+        "gameplay_eval_json": "Gameplay Eval / 跑团评估",
+        "launcher_status_json": "Launcher Status / 启动器状态",
+    }
+    return labels.get(artifact_id, _artifact_index_label(artifact_id, artifact_id))
+
+
 def _artifact_index_entry_is_allowlisted(
     artifact: ObserverArtifactIndexEntry,
 ) -> bool:
@@ -9947,6 +10422,12 @@ def _empty_observer_guided_tour() -> ObserverGuidedTour:
 def _empty_observer_guided_tour_entrypoint_summary() -> ObserverGuidedTourEntrypointSummary:
     return ObserverGuidedTourEntrypointSummary(
         guided_tour_entrypoint_present=False,
+    )
+
+
+def _empty_observer_artifact_home_summary() -> ObserverArtifactHomeSummary:
+    return ObserverArtifactHomeSummary(
+        observer_artifact_home_present=False,
     )
 
 
@@ -10289,6 +10770,22 @@ def _observer_guided_tour_html_escape_check() -> bool:
         ),
     )
     html = render_observer_guided_tour_html(tour)
+    return "<script" not in html.casefold() and "&lt;script&gt;" in html
+
+
+def _observer_artifact_home_html_escape_check() -> bool:
+    home = ObserverArtifactHomeSummary(
+        observer_artifact_home_present=True,
+        section_count=6,
+        open_first_artifact_id="start_here_html",
+        artifact_paths={
+            "start_here_html": (
+                "build-artifacts/local-model-baseline/demo/<script>.html"
+            ),
+        },
+        safety_summary=("<script>alert(1)</script>",),
+    )
+    html = render_observer_artifact_home_summary_html(home)
     return "<script" not in html.casefold() and "&lt;script&gt;" in html
 
 
