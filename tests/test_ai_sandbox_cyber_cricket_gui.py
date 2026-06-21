@@ -66,6 +66,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_ARTIFACT_BADGES_SMOKE_JSON_NAME,
     OBSERVER_ARTIFACT_BADGES_SMOKE_MD_NAME,
     OBSERVER_ARTIFACT_BADGES_PREVIEW_NAME,
+    OBSERVER_WORKSPACE_SMOKE_JSON_NAME,
+    OBSERVER_WORKSPACE_SMOKE_MD_NAME,
+    OBSERVER_WORKSPACE_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -290,6 +293,25 @@ def test_gui_progress_panel_labels_are_human_readable() -> None:
     assert labels["safe_local_artifact"] == "Safe Local Artifact / 安全本地产物"
 
 
+def test_gui_source_uses_one_five_section_observer_workspace() -> None:
+    source = Path(
+        "scripts/run_ai_sandbox_cyber_cricket_gui.py"
+    ).read_text(encoding="utf-8")
+
+    assert "ttk.Notebook(workspace_frame)" in source
+    for label in (
+        "Observer Workspace / 观战工作区",
+        "Overview / 总览",
+        "Replay / 回放",
+        "Search & Outline / 搜索与大纲",
+        "Diagnostics / 诊断",
+        "Advanced / Export / 高级与导出",
+    ):
+        assert label in source
+    assert "build_observer_workspace(playback)" in source
+    assert "render_observer_workspace_markdown(observer_workspace)" in source
+
+
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
     copy = gui_ux_copy()
     role_options = copy["investigator_role_options"]
@@ -309,12 +331,12 @@ def test_gui_sections_group_human_workflow() -> None:
         "Investigators / 调查员",
         "Run / 运行",
         "Results / 结果",
-        "Live Progress / 实时进度",
-        "Observer Timeline / 观战时间线",
-        "Quality Summary / 调查质量摘要",
-        "Observer Playback / 观战回放",
-        "Artifacts / 产物",
-        "Log / 日志",
+        "Observer Workspace / 观战工作区",
+        "Overview / 总览",
+        "Replay / 回放",
+        "Search & Outline / 搜索与大纲",
+        "Diagnostics / 诊断",
+        "Advanced / Export / 高级与导出",
     ]
 
 
@@ -1695,6 +1717,71 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / OBSERVER_ARTIFACT_BADGES_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_BADGES_SMOKE_MD_NAME).exists()
     assert (tmp_path / OBSERVER_ARTIFACT_BADGES_PREVIEW_NAME).exists()
+    observer_workspace = payload["observer_workspace_smoke_summary"]
+    assert observer_workspace["success"] is True
+    assert observer_workspace["observer_workspace_present"] is True
+    assert observer_workspace["section_count"] == 5
+    for key in (
+        "overview_present",
+        "replay_present",
+        "search_outline_present",
+        "diagnostics_present",
+        "advanced_export_present",
+        "overview_includes_home",
+        "overview_includes_start_here",
+        "replay_includes_replay_viewer",
+        "search_outline_includes_quick_find",
+        "search_outline_includes_session_outline",
+        "diagnostics_include_gameplay_eval",
+        "diagnostics_include_launcher_status",
+        "advanced_export_includes_navigator",
+        "advanced_export_includes_guided_tour",
+        "advanced_export_includes_toc",
+        "advanced_export_includes_map",
+        "advanced_export_includes_breadcrumbs",
+        "advanced_export_includes_readme",
+        "advanced_export_includes_bundle",
+        "advanced_export_includes_artifact_index",
+        "advanced_export_includes_handoff",
+        "advanced_export_includes_badges",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert observer_workspace[key] is True
+    for key in (
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "command_executed",
+        "file_opened",
+        "raw_provider_body_persisted",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert observer_workspace[key] is False
+    assert observer_workspace["entrypoint_artifact_id"] == "start_here_html"
+    assert observer_workspace["home_artifact_id"] == "artifact_home_html"
+    assert (
+        observer_workspace["recommended_viewer_artifact_id"]
+        == "replay_viewer_html"
+    )
+    assert observer_workspace["safe_to_open_count"] >= 28
+    assert observer_workspace["unsafe_path_hits"] == []
+    assert observer_workspace["forbidden_hits"] == []
+    assert (tmp_path / OBSERVER_WORKSPACE_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_WORKSPACE_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_WORKSPACE_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -2610,6 +2697,39 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "<script" not in artifact_badges_html.casefold()
     assert "http://" not in artifact_badges_html.casefold()
     assert "https://" not in artifact_badges_html.casefold()
+    observer_workspace_md = (
+        tmp_path / OBSERVER_WORKSPACE_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    observer_workspace_html = (
+        tmp_path / OBSERVER_WORKSPACE_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Observer workspace smoke",
+        "观战工作区 smoke",
+        "Observer Workspace / 观战工作区",
+        "Overview / 总览",
+        "Replay / 回放",
+        "Search & Outline / 搜索与大纲",
+        "Diagnostics / 诊断",
+        "Advanced / Export / 高级与导出",
+        "Recommended Path / 推荐路径",
+        "Observer Artifact Home / 观战产物主页",
+        "Start Here Page / 入口页",
+        "Replay Viewer / 回放页面",
+        "Observer Artifact Badges / 观战产物徽标",
+        "html_escape_check_passed=true",
+        "filesystem_search_used=false",
+        "public_safe=true",
+        "dev_only=true",
+        "not_authoritative=true",
+        "raw_provider_body_persisted=false",
+    ):
+        assert text in observer_workspace_md
+    assert "Observer Workspace / 观战工作区" in observer_workspace_html
+    assert "<script" not in observer_workspace_html.casefold()
+    assert "src=" not in observer_workspace_html.casefold()
+    assert "http://" not in observer_workspace_html.casefold()
+    assert "https://" not in observer_workspace_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

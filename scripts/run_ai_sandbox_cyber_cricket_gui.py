@@ -107,6 +107,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_home_smoke_summary,
     build_observer_artifact_badges,
     build_observer_artifact_badges_smoke_summary,
+    build_observer_workspace,
+    build_observer_workspace_smoke_summary,
     build_observer_artifact_index_smoke_summary,
     build_observer_artifact_landing_index,
     build_observer_run_bundle_manifest,
@@ -158,6 +160,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_badges_html,
     render_observer_artifact_badges_markdown,
     render_observer_artifact_badges_smoke_markdown,
+    render_observer_workspace_html,
+    render_observer_workspace_markdown,
+    render_observer_workspace_smoke_markdown,
     render_observer_artifact_index_html,
     render_observer_artifact_index_markdown,
     render_observer_bundle_manifest_html,
@@ -338,6 +343,9 @@ OBSERVER_ARTIFACT_HOME_ENTRYPOINT_SMOKE_MD_NAME = (
 OBSERVER_ARTIFACT_BADGES_SMOKE_JSON_NAME = "observer-artifact-badges-smoke.json"
 OBSERVER_ARTIFACT_BADGES_SMOKE_MD_NAME = "observer-artifact-badges-smoke.md"
 OBSERVER_ARTIFACT_BADGES_PREVIEW_NAME = "observer-artifact-badges-preview.html"
+OBSERVER_WORKSPACE_SMOKE_JSON_NAME = "observer-workspace-smoke.json"
+OBSERVER_WORKSPACE_SMOKE_MD_NAME = "observer-workspace-smoke.md"
+OBSERVER_WORKSPACE_PREVIEW_NAME = "observer-workspace-preview.html"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -535,12 +543,12 @@ SECTION_LABELS = (
     "Investigators / 调查员",
     "Run / 运行",
     "Results / 结果",
-    "Live Progress / 实时进度",
-    "Observer Timeline / 观战时间线",
-    "Quality Summary / 调查质量摘要",
-    "Observer Playback / 观战回放",
-    "Artifacts / 产物",
-    "Log / 日志",
+    "Observer Workspace / 观战工作区",
+    "Overview / 总览",
+    "Replay / 回放",
+    "Search & Outline / 搜索与大纲",
+    "Diagnostics / 诊断",
+    "Advanced / Export / 高级与导出",
 )
 
 
@@ -1317,6 +1325,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     artifact_badges_json_path = output_dir / OBSERVER_ARTIFACT_BADGES_SMOKE_JSON_NAME
     artifact_badges_md_path = output_dir / OBSERVER_ARTIFACT_BADGES_SMOKE_MD_NAME
     artifact_badges_preview_path = output_dir / OBSERVER_ARTIFACT_BADGES_PREVIEW_NAME
+    observer_workspace_json_path = output_dir / OBSERVER_WORKSPACE_SMOKE_JSON_NAME
+    observer_workspace_md_path = output_dir / OBSERVER_WORKSPACE_SMOKE_MD_NAME
+    observer_workspace_preview_path = output_dir / OBSERVER_WORKSPACE_PREVIEW_NAME
     bundle_manifest_json_path = (
         output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME
     )
@@ -1489,6 +1500,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["observer_artifact_badges_preview_path"] = str(
         artifact_badges_preview_path
     )
+    report_payload["observer_workspace_smoke_json_path"] = str(
+        observer_workspace_json_path
+    )
+    report_payload["observer_workspace_smoke_md_path"] = str(
+        observer_workspace_md_path
+    )
+    report_payload["observer_workspace_preview_path"] = str(
+        observer_workspace_preview_path
+    )
     report_payload["observer_run_bundle_manifest_smoke_json_path"] = str(
         bundle_manifest_json_path
     )
@@ -1587,6 +1607,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     artifact_badges_html = render_observer_artifact_badges_html(artifact_badges)
     artifact_badges_smoke = build_observer_artifact_badges_smoke_summary(playback)
+    observer_workspace = build_observer_workspace(playback)
+    observer_workspace_markdown = render_observer_workspace_markdown(
+        observer_workspace
+    )
+    observer_workspace_html = render_observer_workspace_html(observer_workspace)
+    observer_workspace_smoke = build_observer_workspace_smoke_summary(playback)
     for target_payload in (payload, report_payload):
         target_payload["observer_artifact_toc_summary"] = artifact_toc.as_payload()
         target_payload["observer_artifact_toc_markdown"] = artifact_toc_markdown
@@ -1668,6 +1694,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         target_payload["observer_artifact_badges_html"] = artifact_badges_html
         target_payload["observer_artifact_badges_smoke_summary"] = (
             artifact_badges_smoke
+        )
+        target_payload["observer_workspace_summary"] = observer_workspace.as_payload()
+        target_payload["observer_workspace_markdown"] = observer_workspace_markdown
+        target_payload["observer_workspace_html"] = observer_workspace_html
+        target_payload["observer_workspace_smoke_summary"] = (
+            observer_workspace_smoke
         )
     report_payload["observer_handoff_summary_smoke_json_path"] = str(
         handoff_json_path
@@ -1956,6 +1988,23 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         artifact_badges_html,
         encoding="utf-8",
     )
+    observer_workspace_json_path.write_text(
+        json.dumps(
+            observer_workspace_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    observer_workspace_md_path.write_text(
+        render_observer_workspace_smoke_markdown(observer_workspace_smoke),
+        encoding="utf-8",
+    )
+    observer_workspace_preview_path.write_text(
+        observer_workspace_html,
+        encoding="utf-8",
+    )
     bundle_manifest_json_path.write_text(
         json.dumps(
             _public_observer_run_bundle_manifest_smoke_payload(
@@ -2157,6 +2206,9 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
     timeline_var = tk.StringVar(value="")
     quality_var = tk.StringVar(value="")
     playback_var = tk.StringVar(value="")
+    search_outline_var = tk.StringVar(value="")
+    diagnostics_var = tk.StringVar(value="")
+    advanced_export_var = tk.StringVar(value="")
     playback_filter_var = tk.StringVar(value=PROGRESS_PANEL_LABELS["all"])
     playback_search_var = tk.StringVar(value="")
     provider_preset_var = tk.StringVar(value=initial_config.provider_preset)
@@ -2417,18 +2469,43 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
     status_frame.pack(fill="x")
     ttk.Label(status_frame, textvariable=status_var, wraplength=860).pack(anchor="w")
 
-    progress_frame = ttk.LabelFrame(
+    workspace_frame = ttk.LabelFrame(
         frame,
+        text="Observer Workspace / 观战工作区",
+        padding=10,
+    )
+    workspace_frame.pack(fill="both", expand=True, pady=(10, 0))
+    workspace_notebook = ttk.Notebook(workspace_frame)
+    workspace_notebook.pack(fill="both", expand=True)
+    overview_tab = ttk.Frame(workspace_notebook, padding=10)
+    replay_tab = ttk.Frame(workspace_notebook, padding=10)
+    search_outline_tab = ttk.Frame(workspace_notebook, padding=10)
+    diagnostics_tab = ttk.Frame(workspace_notebook, padding=10)
+    advanced_export_tab = ttk.Frame(workspace_notebook, padding=10)
+    workspace_notebook.add(overview_tab, text="Overview / 总览")
+    workspace_notebook.add(replay_tab, text="Replay / 回放")
+    workspace_notebook.add(
+        search_outline_tab,
+        text="Search & Outline / 搜索与大纲",
+    )
+    workspace_notebook.add(diagnostics_tab, text="Diagnostics / 诊断")
+    workspace_notebook.add(
+        advanced_export_tab,
+        text="Advanced / Export / 高级与导出",
+    )
+
+    progress_frame = ttk.LabelFrame(
+        overview_tab,
         text=PROGRESS_PANEL_LABELS["live_progress"],
         padding=10,
     )
-    progress_frame.pack(fill="x", pady=(10, 0))
+    progress_frame.pack(fill="x")
     ttk.Label(progress_frame, textvariable=progress_var, wraplength=860).pack(
         anchor="w"
     )
 
     timeline_frame = ttk.LabelFrame(
-        frame,
+        overview_tab,
         text=PROGRESS_PANEL_LABELS["observer_timeline"],
         padding=10,
     )
@@ -2438,7 +2515,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
     )
 
     quality_frame = ttk.LabelFrame(
-        frame,
+        overview_tab,
         text=PROGRESS_PANEL_LABELS["quality_summary"],
         padding=10,
     )
@@ -2448,7 +2525,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
     )
 
     playback_frame = ttk.LabelFrame(
-        frame,
+        replay_tab,
         text=PROGRESS_PANEL_LABELS["observer_playback"],
         padding=10,
     )
@@ -2482,7 +2559,45 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         anchor="w"
     )
 
-    artifact_frame = ttk.LabelFrame(frame, text="Artifacts / 产物", padding=10)
+    search_outline_box = scrolledtext.ScrolledText(
+        search_outline_tab,
+        height=18,
+        wrap="word",
+        state="disabled",
+    )
+    search_outline_box.pack(fill="both", expand=True)
+
+    ttk.Label(
+        diagnostics_tab,
+        textvariable=diagnostics_var,
+        wraplength=820,
+        justify="left",
+    ).pack(anchor="w", fill="x")
+    log_frame = ttk.LabelFrame(
+        diagnostics_tab,
+        text="Log / 日志",
+        padding=10,
+    )
+    log_frame.pack(fill="both", expand=True, pady=(10, 0))
+    log_box = scrolledtext.ScrolledText(
+        log_frame,
+        height=12,
+        wrap="word",
+        state="disabled",
+    )
+    log_box.pack(fill="both", expand=True)
+
+    ttk.Label(
+        advanced_export_tab,
+        textvariable=advanced_export_var,
+        wraplength=820,
+        justify="left",
+    ).pack(anchor="w", fill="x")
+    artifact_frame = ttk.LabelFrame(
+        advanced_export_tab,
+        text="Artifacts / 产物",
+        padding=10,
+    )
     artifact_frame.pack(fill="x", pady=(10, 0))
     for index, (key, var) in enumerate(artifact_vars.items()):
         ttk.Label(artifact_frame, text=ARTIFACT_BUTTON_LABELS[key]).grid(
@@ -2496,11 +2611,6 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             sticky="w",
             padx=(8, 0),
         )
-
-    log_frame = ttk.LabelFrame(frame, text="Log / 日志", padding=10)
-    log_frame.pack(fill="both", expand=True, pady=(10, 0))
-    log_box = scrolledtext.ScrolledText(log_frame, height=14, wrap="word", state="disabled")
-    log_box.pack(fill="both", expand=True)
 
     def _current_config() -> CyberCricketGuiConfig:
         return CyberCricketGuiConfig(
@@ -2693,8 +2803,10 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             playback,
             playback_search_var.get(),
         )
+        session_outline = build_observer_session_outline(playback)
         dashboard = build_observer_dashboard_summary(playback)
         compact_view = build_observer_dashboard_compact_view(dashboard)
+        observer_workspace = build_observer_workspace(playback)
         playback_var.set(
             "\n".join(
                 (
@@ -2710,6 +2822,30 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
                 )
             )
         )
+        search_outline_var.set(
+            "\n\n".join(
+                (
+                    render_observer_session_outline_text(session_outline),
+                    render_observer_replay_search_navigation_text(navigation),
+                )
+            )
+        )
+        search_outline_box.configure(state="normal")
+        search_outline_box.delete("1.0", "end")
+        search_outline_box.insert("1.0", search_outline_var.get())
+        search_outline_box.configure(state="disabled")
+        diagnostics_var.set(
+            "\n".join(
+                (
+                    f"provider_preset={provider_preset_var.get()}",
+                    f"provider_model={provider_model_var.get()}",
+                    render_observer_dashboard_summary_text(dashboard),
+                    "Public Safe / 公开安全 · Dev Only / 仅开发 · "
+                    "Not Authoritative / 非权威",
+                )
+            )
+        )
+        advanced_export_var.set(render_observer_workspace_markdown(observer_workspace))
 
     playback_filter_box.bind("<<ComboboxSelected>>", lambda _event: _refresh_progress_summary())
     playback_search_entry.bind("<KeyRelease>", lambda _event: _refresh_progress_summary())
@@ -2885,6 +3021,9 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     command_palette_text = _text(payload.get("observer_command_palette_text"))
     workspace_preview_text = _text(payload.get("observer_workspace_preview_text"))
     workspace_presets_text = _text(payload.get("observer_workspace_presets_text"))
+    observer_workspace_smoke_markdown = render_observer_workspace_smoke_markdown(
+        _mapping(payload.get("observer_workspace_smoke_summary"))
+    )
     dashboard_text = _text(payload.get("observer_dashboard_text"))
     compact_view_text = _text(payload.get("observer_dashboard_compact_view_text"))
     dashboard_markdown_section = _text(payload.get("observer_dashboard_markdown_section"))
@@ -3159,6 +3298,8 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- No review enqueue",
             "- No table-loop",
             "- No behavior memory update",
+            "",
+            observer_workspace_smoke_markdown,
             "",
             "## Observer dashboard summary smoke",
             "",

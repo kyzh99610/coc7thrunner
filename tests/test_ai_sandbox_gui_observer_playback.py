@@ -53,6 +53,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_home_smoke_summary,
     build_observer_artifact_badges,
     build_observer_artifact_badges_smoke_summary,
+    build_observer_workspace,
+    build_observer_workspace_sections,
+    build_observer_workspace_smoke_summary,
     build_observer_run_bundle_manifest,
     build_observer_run_bundle_manifest_smoke_summary,
     build_observer_start_here_page,
@@ -111,6 +114,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_artifact_badges_html,
     render_observer_artifact_badges_markdown,
     render_observer_artifact_badges_smoke_markdown,
+    render_observer_workspace_html,
+    render_observer_workspace_markdown,
+    render_observer_workspace_smoke_markdown,
     render_observer_bundle_manifest_html,
     render_observer_bundle_manifest_markdown,
     render_observer_start_here_html,
@@ -4747,6 +4753,173 @@ def test_observer_artifact_badges_render_public_safe_smoke(
     ):
         assert text in markdown
         assert text in smoke_markdown
+
+
+def test_observer_workspace_consolidates_safe_artifacts_deterministically(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+
+    first = build_observer_workspace(playback)
+    second = build_observer_workspace(playback)
+    sections = build_observer_workspace_sections(playback)
+
+    assert first.as_payload() == second.as_payload()
+    assert sections == first.sections
+    assert first.observer_workspace_present is True
+    assert first.section_count == 5
+    assert [section.section_id for section in first.sections] == [
+        "overview",
+        "replay",
+        "search_outline",
+        "diagnostics",
+        "advanced_export",
+    ]
+    by_id = {section.section_id: section for section in first.sections}
+    assert "artifact_home_html" in by_id["overview"].primary_artifact_ids
+    assert "start_here_html" in by_id["overview"].primary_artifact_ids
+    assert "replay_viewer_html" in by_id["replay"].primary_artifact_ids
+    assert "artifact_quick_find_html" in by_id["search_outline"].primary_artifact_ids
+    assert "session_outline" in by_id["search_outline"].primary_artifact_ids
+    assert "gameplay_eval_json" in by_id["diagnostics"].primary_artifact_ids
+    assert "launcher_status_json" in by_id["diagnostics"].primary_artifact_ids
+    for artifact_id in (
+        "artifact_navigator_html",
+        "artifact_guided_tour_html",
+        "artifact_toc_html",
+        "artifact_map_html",
+        "artifact_breadcrumbs_html",
+        "observer_readme_html",
+        "observer_bundle_manifest_html",
+        "observer_artifact_index_html",
+        "observer_handoff_html",
+        "artifact_badges",
+    ):
+        assert artifact_id in by_id["advanced_export"].primary_artifact_ids
+    assert first.entrypoint_artifact_id == "start_here_html"
+    assert first.home_artifact_id == "artifact_home_html"
+    assert first.recommended_viewer_artifact_id == "replay_viewer_html"
+    assert first.safe_to_open_count == 34
+
+
+def test_observer_workspace_renders_public_safe_smoke(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    workspace = build_observer_workspace(playback)
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    smoke = build_observer_workspace_smoke_summary(playback)
+    smoke_markdown = render_observer_workspace_smoke_markdown(smoke)
+
+    assert smoke["success"] is True
+    assert smoke["observer_workspace_present"] is True
+    assert smoke["section_count"] == 5
+    for key in (
+        "overview_present",
+        "replay_present",
+        "search_outline_present",
+        "diagnostics_present",
+        "advanced_export_present",
+        "overview_includes_home",
+        "overview_includes_start_here",
+        "replay_includes_replay_viewer",
+        "search_outline_includes_quick_find",
+        "search_outline_includes_session_outline",
+        "diagnostics_include_gameplay_eval",
+        "diagnostics_include_launcher_status",
+        "advanced_export_includes_navigator",
+        "advanced_export_includes_guided_tour",
+        "advanced_export_includes_toc",
+        "advanced_export_includes_map",
+        "advanced_export_includes_breadcrumbs",
+        "advanced_export_includes_readme",
+        "advanced_export_includes_bundle",
+        "advanced_export_includes_artifact_index",
+        "advanced_export_includes_handoff",
+        "advanced_export_includes_badges",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "command_executed",
+        "file_opened",
+        "raw_provider_body_persisted",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["safe_to_open_count"] == 34
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+    assert "data/coc_runner.db" not in (markdown + html)
+    for text in (
+        "Observer Workspace / 观战工作区",
+        "Overview / 总览",
+        "Replay / 回放",
+        "Search & Outline / 搜索与大纲",
+        "Diagnostics / 诊断",
+        "Advanced / Export / 高级与导出",
+        "Recommended Path / 推荐路径",
+        "Observer Artifact Home / 观战产物主页",
+        "Start Here Page / 入口页",
+        "Replay Viewer / 回放页面",
+        "Observer Artifact Quick Find / 观战产物快速查找",
+        "Observer Artifact Badges / 观战产物徽标",
+        "No Filesystem Search / 不搜索文件系统",
+        "No Command / 不执行命令",
+    ):
+        assert text in markdown
+        assert text in smoke_markdown
+
+
+def test_observer_workspace_excludes_arbitrary_paths(tmp_path: Path) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    unsafe_progress = GuiProgressSummary(
+        run_state=progress.run_state,
+        elapsed_seconds=progress.elapsed_seconds,
+        current_milestone=progress.current_milestone,
+        timeline_items=progress.timeline_items,
+        quality_summary=progress.quality_summary,
+        artifact_availability=progress.artifact_availability,
+        safe_to_open_paths={
+            **progress.safe_to_open_paths,
+            "unknown": str(tmp_path / "unknown.txt"),
+            "artifact_home_html": "https://example.com/home.html",
+            "launcher_status_json": "data/coc_runner.db",
+        },
+    )
+    playback = build_observer_playback_summary(unsafe_progress, project_root=tmp_path)
+    workspace = build_observer_workspace(playback)
+    payload_text = json.dumps(workspace.as_payload(), sort_keys=True)
+
+    assert "unknown" not in payload_text
+    assert "example.com" not in payload_text
+    assert "data/coc_runner.db" not in payload_text
+    assert workspace.filesystem_search_used is False
+    assert workspace.command_executed is False
 
 
 def test_observer_artifact_badges_exclude_arbitrary_paths(tmp_path: Path) -> None:

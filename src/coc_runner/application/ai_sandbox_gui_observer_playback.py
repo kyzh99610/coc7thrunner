@@ -1496,6 +1496,66 @@ class ObserverArtifactBadges:
 
 
 @dataclass(frozen=True)
+class ObserverWorkspaceSection:
+    section_id: str
+    label: str
+    summary: str
+    primary_artifact_ids: tuple[str, ...] = field(default_factory=tuple)
+    available_artifact_ids: tuple[str, ...] = field(default_factory=tuple)
+    safe_to_open: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["primary_artifact_ids"] = list(self.primary_artifact_ids)
+        payload["available_artifact_ids"] = list(self.available_artifact_ids)
+        return payload
+
+
+@dataclass(frozen=True)
+class ObserverWorkspace:
+    observer_workspace_present: bool
+    title: str = "Observer Workspace / 观战工作区"
+    section_count: int = 0
+    sections: tuple[ObserverWorkspaceSection, ...] = field(default_factory=tuple)
+    artifact_paths: Mapping[str, str] = field(default_factory=dict)
+    entrypoint_artifact_id: str = ""
+    home_artifact_id: str = ""
+    recommended_viewer_artifact_id: str = ""
+    search_artifact_id: str = ""
+    navigation_artifact_id: str = ""
+    map_artifact_id: str = ""
+    breadcrumbs_artifact_id: str = ""
+    guided_tour_artifact_id: str = ""
+    navigator_artifact_id: str = ""
+    safe_to_open_count: int = 0
+    markdown_render_present: bool = False
+    html_render_present: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["sections"] = [section.as_payload() for section in self.sections]
+        payload["artifact_paths"] = dict(self.artifact_paths)
+        return payload
+
+
+@dataclass(frozen=True)
 class ObserverArtifactQuickFindEntry:
     artifact_id: str
     label: str
@@ -10158,6 +10218,447 @@ def render_observer_artifact_badges_smoke_markdown(
     return sanitize_observer_dashboard_render_section("\n".join(lines))
 
 
+def build_observer_workspace(
+    playback_summary: ObserverPlaybackSummary,
+) -> ObserverWorkspace:
+    links = build_safe_artifact_link_index(playback_summary)
+    artifact_paths = {
+        link.artifact_id: link.path for link in links if link.safe_to_open
+    }
+    available_ids = set(artifact_paths)
+    section_definitions = (
+        (
+            "overview",
+            "Overview / 总览",
+            "Home Summary, run status, safety status, and recommended next action.",
+            ("artifact_home_html", "start_here_html"),
+        ),
+        (
+            "replay",
+            "Replay / 回放",
+            "Recommended Path / 推荐路径: Replay Viewer / 回放页面.",
+            ("replay_viewer_html",),
+        ),
+        (
+            "search_outline",
+            "Search & Outline / 搜索与大纲",
+            "Session outline, quick find, and public-safe category navigation.",
+            ("artifact_quick_find_html", "session_outline"),
+        ),
+        (
+            "diagnostics",
+            "Diagnostics / 诊断",
+            "Gameplay evaluation, launcher status, provider/model, and failure summary.",
+            (
+                "gameplay_eval_json",
+                "gameplay_eval_md",
+                "launcher_status_json",
+                "launcher_status_md",
+            ),
+        ),
+        (
+            "advanced_export",
+            "Advanced / Export / 高级与导出",
+            "Compatibility artifacts and public-safe export references.",
+            (
+                "artifact_navigator_html",
+                "artifact_guided_tour_html",
+                "artifact_toc_html",
+                "artifact_map_html",
+                "artifact_breadcrumbs_html",
+                "observer_readme_html",
+                "observer_bundle_manifest_html",
+                "observer_artifact_index_html",
+                "observer_handoff_html",
+                "artifact_badges",
+                "variant_run_json",
+                "output_folder",
+            ),
+        ),
+    )
+    sections = tuple(
+        ObserverWorkspaceSection(
+            section_id=section_id,
+            label=label,
+            summary=summary,
+            primary_artifact_ids=artifact_ids,
+            available_artifact_ids=tuple(
+                artifact_id
+                for artifact_id in artifact_ids
+                if artifact_id in available_ids
+                or artifact_id in {"session_outline", "artifact_badges"}
+            ),
+            safe_to_open=True,
+        )
+        for section_id, label, summary, artifact_ids in section_definitions
+    )
+    workspace = ObserverWorkspace(
+        observer_workspace_present=bool(links),
+        section_count=len(sections),
+        sections=sections,
+        artifact_paths=artifact_paths,
+        entrypoint_artifact_id="start_here_html",
+        home_artifact_id="artifact_home_html",
+        recommended_viewer_artifact_id="replay_viewer_html",
+        search_artifact_id="artifact_quick_find_html",
+        navigation_artifact_id="artifact_toc_html",
+        map_artifact_id="artifact_map_html",
+        breadcrumbs_artifact_id="artifact_breadcrumbs_html",
+        guided_tour_artifact_id="artifact_guided_tour_html",
+        navigator_artifact_id="artifact_navigator_html",
+        safe_to_open_count=len(links),
+        markdown_render_present=True,
+        html_render_present=True,
+        public_safe=playback_summary.public_safe,
+        dev_only=playback_summary.dev_only,
+        not_authoritative=playback_summary.not_authoritative,
+    )
+    return sanitize_observer_workspace(workspace)
+
+
+def build_observer_workspace_sections(
+    playback_summary: ObserverPlaybackSummary,
+) -> tuple[ObserverWorkspaceSection, ...]:
+    return build_observer_workspace(playback_summary).sections
+
+
+def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
+    expected_section_ids = (
+        "overview",
+        "replay",
+        "search_outline",
+        "diagnostics",
+        "advanced_export",
+    )
+    allowed_concept_ids = {"session_outline", "artifact_badges"}
+    allowed_ids = set(ARTIFACT_LINK_ORDER) | allowed_concept_ids
+    payload_text = json.dumps(workspace.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(payload_text):
+        return _empty_observer_workspace()
+    if "data\\coc_runner.db" in payload_text.casefold().replace("/", "\\"):
+        return _empty_observer_workspace()
+    if workspace.section_count != 5:
+        return _empty_observer_workspace()
+    if tuple(section.section_id for section in workspace.sections) != expected_section_ids:
+        return _empty_observer_workspace()
+    if any(
+        (
+            workspace.filesystem_search_used,
+            workspace.files_copied,
+            workspace.archive_created,
+            workspace.upload_attempted,
+            workspace.email_sent,
+            workspace.command_executed,
+            workspace.file_opened,
+            workspace.settings_persisted,
+        )
+    ):
+        return _empty_observer_workspace()
+    for artifact_id, path in workspace.artifact_paths.items():
+        if artifact_id not in ARTIFACT_LINK_ORDER:
+            return _empty_observer_workspace()
+        if _safe_artifact_path_text(path) != path:
+            return _empty_observer_workspace()
+    for section in workspace.sections:
+        if not section.safe_to_open:
+            return _empty_observer_workspace()
+        if any(artifact_id not in allowed_ids for artifact_id in section.primary_artifact_ids):
+            return _empty_observer_workspace()
+        if any(
+            artifact_id not in section.primary_artifact_ids
+            for artifact_id in section.available_artifact_ids
+        ):
+            return _empty_observer_workspace()
+        if any(
+            artifact_id not in workspace.artifact_paths
+            and artifact_id not in allowed_concept_ids
+            for artifact_id in section.available_artifact_ids
+        ):
+            return _empty_observer_workspace()
+    return workspace
+
+
+def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
+    lines = [
+        f"# {workspace.title}",
+        "",
+        "Recommended Path / 推荐路径",
+        "Home Summary / 主页摘要 -> Replay Viewer / 回放页面 -> "
+        "Search & Outline / 搜索与大纲 -> Diagnostics / 诊断",
+        "",
+    ]
+    for section in workspace.sections:
+        lines.extend((f"## {section.label}", "", section.summary))
+        for artifact_id in section.primary_artifact_ids:
+            availability = (
+                "available"
+                if artifact_id in section.available_artifact_ids
+                else "not_available"
+            )
+            lines.append(
+                f"- {_observer_workspace_artifact_label(artifact_id)} "
+                f"({artifact_id}; {availability})"
+            )
+        lines.append("")
+    lines.extend(
+        (
+            "Safe Local Artifact / 安全本地产物",
+            "Public Safe / 公开安全",
+            "Dev Only / 仅开发",
+            "Not Authoritative / 非权威",
+            "No Filesystem Search / 不搜索文件系统",
+            "No Command / 不执行命令",
+            f"safe_to_open_count={workspace.safe_to_open_count}",
+            f"filesystem_search_used={str(workspace.filesystem_search_used).lower()}",
+            f"public_safe={str(workspace.public_safe).lower()}",
+            f"dev_only={str(workspace.dev_only).lower()}",
+            f"not_authoritative={str(workspace.not_authoritative).lower()}",
+            f"raw_provider_body_persisted={str(workspace.raw_provider_body_persisted).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
+    section_html = []
+    for section in workspace.sections:
+        artifacts = "".join(
+            (
+                "<li>"
+                f"<strong>{escape(_observer_workspace_artifact_label(artifact_id))}</strong>"
+                f" <code>{escape(artifact_id)}</code>"
+                f" <span>{'available' if artifact_id in section.available_artifact_ids else 'not_available'}</span>"
+                "</li>"
+            )
+            for artifact_id in section.primary_artifact_ids
+        )
+        section_html.append(
+            '<article class="observer-workspace-section">'
+            f"<h2>{escape(section.label)}</h2>"
+            f"<p>{escape(section.summary)}</p>"
+            f"<ul>{artifacts}</ul>"
+            "</article>"
+        )
+    html = (
+        '<main class="observer-workspace" data-preview-only="true">'
+        f"<h1>{escape(workspace.title)}</h1>"
+        "<p>Recommended Path / 推荐路径</p>"
+        "<p>Home Summary / 主页摘要; Replay Viewer / 回放页面; "
+        "Search &amp; Outline / 搜索与大纲; Diagnostics / 诊断</p>"
+        + "".join(section_html)
+        + "<footer>"
+        "<p>Safe Local Artifact / 安全本地产物; Public Safe / 公开安全; "
+        "Dev Only / 仅开发; Not Authoritative / 非权威</p>"
+        "<p>No Filesystem Search / 不搜索文件系统; No Command / 不执行命令</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</footer>"
+        "</main>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_observer_workspace_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    workspace = build_observer_workspace(playback_summary)
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    by_id = {section.section_id: section for section in workspace.sections}
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + "\n"
+        + markdown
+        + "\n"
+        + html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    unsafe_path_hits = [
+        artifact_id
+        for artifact_id, path in workspace.artifact_paths.items()
+        if _safe_artifact_path_text(path) != path
+    ]
+    html_escape_check_passed = _observer_workspace_html_escape_check(workspace)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+
+    def includes(section_id: str, artifact_id: str) -> bool:
+        section = by_id.get(section_id)
+        return bool(section and artifact_id in section.primary_artifact_ids)
+
+    checks = {
+        "observer_workspace_present": workspace.observer_workspace_present,
+        "section_count": workspace.section_count,
+        "overview_present": "overview" in by_id,
+        "replay_present": "replay" in by_id,
+        "search_outline_present": "search_outline" in by_id,
+        "diagnostics_present": "diagnostics" in by_id,
+        "advanced_export_present": "advanced_export" in by_id,
+        "overview_includes_home": includes("overview", "artifact_home_html"),
+        "overview_includes_start_here": includes("overview", "start_here_html"),
+        "replay_includes_replay_viewer": includes(
+            "replay", "replay_viewer_html"
+        ),
+        "search_outline_includes_quick_find": includes(
+            "search_outline", "artifact_quick_find_html"
+        ),
+        "search_outline_includes_session_outline": includes(
+            "search_outline", "session_outline"
+        ),
+        "diagnostics_include_gameplay_eval": includes(
+            "diagnostics", "gameplay_eval_json"
+        ),
+        "diagnostics_include_launcher_status": includes(
+            "diagnostics", "launcher_status_json"
+        ),
+        "advanced_export_includes_navigator": includes(
+            "advanced_export", "artifact_navigator_html"
+        ),
+        "advanced_export_includes_guided_tour": includes(
+            "advanced_export", "artifact_guided_tour_html"
+        ),
+        "advanced_export_includes_toc": includes(
+            "advanced_export", "artifact_toc_html"
+        ),
+        "advanced_export_includes_map": includes(
+            "advanced_export", "artifact_map_html"
+        ),
+        "advanced_export_includes_breadcrumbs": includes(
+            "advanced_export", "artifact_breadcrumbs_html"
+        ),
+        "advanced_export_includes_readme": includes(
+            "advanced_export", "observer_readme_html"
+        ),
+        "advanced_export_includes_bundle": includes(
+            "advanced_export", "observer_bundle_manifest_html"
+        ),
+        "advanced_export_includes_artifact_index": includes(
+            "advanced_export", "observer_artifact_index_html"
+        ),
+        "advanced_export_includes_handoff": includes(
+            "advanced_export", "observer_handoff_html"
+        ),
+        "advanced_export_includes_badges": includes(
+            "advanced_export", "artifact_badges"
+        ),
+    }
+    success = all(
+        (
+            checks["observer_workspace_present"],
+            checks["section_count"] == 5,
+            *(value for key, value in checks.items() if key not in {"observer_workspace_present", "section_count"}),
+            workspace.entrypoint_artifact_id == "start_here_html",
+            workspace.home_artifact_id == "artifact_home_html",
+            workspace.recommended_viewer_artifact_id == "replay_viewer_html",
+            bool(markdown),
+            bool(html),
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not unsafe_path_hits,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **checks,
+        "entrypoint_artifact_id": workspace.entrypoint_artifact_id,
+        "home_artifact_id": workspace.home_artifact_id,
+        "recommended_viewer_artifact_id": workspace.recommended_viewer_artifact_id,
+        "search_artifact_id": workspace.search_artifact_id,
+        "navigation_artifact_id": workspace.navigation_artifact_id,
+        "map_artifact_id": workspace.map_artifact_id,
+        "breadcrumbs_artifact_id": workspace.breadcrumbs_artifact_id,
+        "guided_tour_artifact_id": workspace.guided_tour_artifact_id,
+        "navigator_artifact_id": workspace.navigator_artifact_id,
+        "safe_to_open_count": workspace.safe_to_open_count,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": workspace.filesystem_search_used,
+        "files_copied": workspace.files_copied,
+        "archive_created": workspace.archive_created,
+        "upload_attempted": workspace.upload_attempted,
+        "email_sent": workspace.email_sent,
+        "command_executed": workspace.command_executed,
+        "file_opened": workspace.file_opened,
+        "unsafe_path_hits": unsafe_path_hits,
+        "production_db_path_included": False,
+        "public_safe": workspace.public_safe,
+        "dev_only": workspace.dev_only,
+        "not_authoritative": workspace.not_authoritative,
+        "raw_provider_body_persisted": workspace.raw_provider_body_persisted,
+        "production_db_touched": workspace.production_db_touched,
+        "canonical_state_mutated": workspace.canonical_state_mutated,
+        "review_enqueued": workspace.review_enqueued,
+        "table_loop_used": workspace.table_loop_used,
+        "behavior_memory_updated": workspace.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "sections": [section.as_payload() for section in workspace.sections],
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_observer_workspace_smoke_markdown(payload: Mapping[str, Any]) -> str:
+    lines = [
+        "# Observer workspace smoke",
+        "",
+        "观战工作区 smoke",
+        "",
+        "Observer Workspace / 观战工作区",
+        "Overview / 总览",
+        "Replay / 回放",
+        "Search & Outline / 搜索与大纲",
+        "Diagnostics / 诊断",
+        "Advanced / Export / 高级与导出",
+        "Recommended Path / 推荐路径",
+        "Observer Artifact Home / 观战产物主页",
+        "Start Here Page / 入口页",
+        "Replay Viewer / 回放页面",
+        "Observer Artifact Quick Find / 观战产物快速查找",
+        "Observer Artifact Navigator / 观战产物导航器",
+        "Observer Guided Tour / 观战引导游览",
+        "Observer Breadcrumbs / 观战面包屑",
+        "Observer Artifact TOC / 观战产物目录",
+        "Observer Artifact Map / 观战产物关系图",
+        "Observer Artifact Badges / 观战产物徽标",
+        "Safe Local Artifact / 安全本地产物",
+        "Public Safe / 公开安全",
+        "Dev Only / 仅开发",
+        "Not Authoritative / 非权威",
+        "No Filesystem Search / 不搜索文件系统",
+        "No Command / 不执行命令",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"observer_workspace_present={str(bool(payload.get('observer_workspace_present'))).lower()}",
+        f"section_count={int(payload.get('section_count') or 0)}",
+        f"safe_to_open_count={int(payload.get('safe_to_open_count') or 0)}",
+        f"html_escape_check_passed={str(bool(payload.get('html_escape_check_passed'))).lower()}",
+        f"html_contains_script={str(bool(payload.get('html_contains_script'))).lower()}",
+        f"html_contains_remote_resource={str(bool(payload.get('html_contains_remote_resource'))).lower()}",
+        f"filesystem_search_used={str(bool(payload.get('filesystem_search_used'))).lower()}",
+        f"public_safe={str(bool(payload.get('public_safe'))).lower()}",
+        f"dev_only={str(bool(payload.get('dev_only'))).lower()}",
+        f"not_authoritative={str(bool(payload.get('not_authoritative'))).lower()}",
+        f"raw_provider_body_persisted={str(bool(payload.get('raw_provider_body_persisted'))).lower()}",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ]
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
 def classify_observer_artifact_toc_groups(
     artifact_index: ObserverArtifactLandingIndex,
     bundle_manifest: ObserverRunBundleManifest,
@@ -11325,6 +11826,43 @@ def _empty_observer_artifact_badges() -> ObserverArtifactBadges:
     )
 
 
+def _empty_observer_workspace() -> ObserverWorkspace:
+    return ObserverWorkspace(
+        observer_workspace_present=False,
+    )
+
+
+def _observer_workspace_artifact_label(artifact_id: str) -> str:
+    labels = {
+        "artifact_home_html": "Observer Artifact Home / 观战产物主页",
+        "start_here_html": "Start Here Page / 入口页",
+        "replay_viewer_html": "Replay Viewer / 回放页面",
+        "artifact_quick_find_html": (
+            "Observer Artifact Quick Find / 观战产物快速查找"
+        ),
+        "session_outline": "Session Outline / 跑团章节目录",
+        "gameplay_eval_json": "Gameplay Eval / 跑团评估",
+        "gameplay_eval_md": "Gameplay Eval Markdown / 跑团评估 Markdown",
+        "launcher_status_json": "Launcher Status / 启动器状态",
+        "launcher_status_md": "Launcher Status Markdown / 启动器状态 Markdown",
+        "artifact_navigator_html": (
+            "Observer Artifact Navigator / 观战产物导航器"
+        ),
+        "artifact_guided_tour_html": "Observer Guided Tour / 观战引导游览",
+        "artifact_toc_html": "Observer Artifact TOC / 观战产物目录",
+        "artifact_map_html": "Observer Artifact Map / 观战产物关系图",
+        "artifact_breadcrumbs_html": "Observer Breadcrumbs / 观战面包屑",
+        "observer_readme_html": "Observer Run README / 观战运行说明",
+        "observer_bundle_manifest_html": "Bundle Manifest / 运行包清单",
+        "observer_artifact_index_html": "Artifact Index / 产物索引",
+        "observer_handoff_html": "Observer Handoff / 观战交接摘要",
+        "artifact_badges": "Observer Artifact Badges / 观战产物徽标",
+        "variant_run_json": "Variant Run JSON / 变体运行 JSON",
+        "output_folder": "Output Folder / 输出目录",
+    }
+    return labels.get(artifact_id, artifact_id)
+
+
 def _empty_observer_artifact_quick_find_index() -> ObserverArtifactQuickFindIndex:
     return ObserverArtifactQuickFindIndex(
         observer_artifact_quick_find_present=False,
@@ -11796,6 +12334,31 @@ def _observer_artifact_badges_html_escape_check() -> bool:
         "<script" not in html.casefold()
         and "&lt;script&gt;" in html
         and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+    )
+
+
+def _observer_workspace_html_escape_check(workspace: ObserverWorkspace) -> bool:
+    unsafe = replace(
+        workspace,
+        title="<script>alert(1)</script>",
+        sections=(
+            replace(
+                workspace.sections[0],
+                label="<b>unsafe</b>",
+                summary="<img src=x onerror=alert(1)>",
+            ),
+            *workspace.sections[1:],
+        )
+        if workspace.sections
+        else (),
+    )
+    html = render_observer_workspace_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
     )
 
 
