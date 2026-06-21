@@ -84,6 +84,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     WORKSPACE_RECOVERY_ACTIONS_SMOKE_JSON_NAME,
     WORKSPACE_RECOVERY_ACTIONS_SMOKE_MD_NAME,
     WORKSPACE_RECOVERY_ACTIONS_PREVIEW_NAME,
+    RECOVERY_ACTION_PLANNER_SMOKE_JSON_NAME,
+    RECOVERY_ACTION_PLANNER_SMOKE_MD_NAME,
+    RECOVERY_ACTION_PLANNER_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -2043,6 +2046,57 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / WORKSPACE_RECOVERY_ACTIONS_SMOKE_JSON_NAME).exists()
     assert (tmp_path / WORKSPACE_RECOVERY_ACTIONS_SMOKE_MD_NAME).exists()
     assert (tmp_path / WORKSPACE_RECOVERY_ACTIONS_PREVIEW_NAME).exists()
+    planner = payload["recovery_action_planner_smoke_summary"]
+    assert planner["success"] is True
+    assert planner["recovery_action_plan_present"] is True
+    assert planner["planner_fixture_count"] == 7
+    for key in (
+        "review_workspace_plan_present",
+        "export_safe_bundle_plan_present",
+        "retry_variant_2_plan_present",
+        "skip_variant_2_plan_present",
+        "retry_preflight_plan_present",
+        "missing_model_warning_present",
+        "unavailable_action_plan_present",
+        "all_plans_ready_or_blocked",
+        "all_plans_execute_immediately_false",
+        "all_plans_command_execution_planned_false",
+        "provider_call_planned_for_retry",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+    ):
+        assert planner[key] is True
+    for key in (
+        "automatic_retry_used",
+        "provider_call_made",
+        "provider_call_planned_for_review",
+        "provider_call_planned_for_export",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "command_executed",
+        "file_opened",
+        "settings_persisted",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert planner[key] is False
+    assert planner["unsafe_path_hits"] == []
+    assert planner["production_db_path_included"] is False
+    assert planner["forbidden_hits"] == []
+    assert (tmp_path / RECOVERY_ACTION_PLANNER_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / RECOVERY_ACTION_PLANNER_SMOKE_MD_NAME).exists()
+    assert (tmp_path / RECOVERY_ACTION_PLANNER_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -3150,6 +3204,36 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in workspace_recovery_actions_html.casefold()
     assert "http://" not in workspace_recovery_actions_html.casefold()
     assert "https://" not in workspace_recovery_actions_html.casefold()
+    planner_md = (tmp_path / RECOVERY_ACTION_PLANNER_SMOKE_MD_NAME).read_text(
+        encoding="utf-8"
+    )
+    planner_html = (tmp_path / RECOVERY_ACTION_PLANNER_PREVIEW_NAME).read_text(
+        encoding="utf-8"
+    )
+    for text in (
+        "Recovery action planner smoke",
+        "恢复动作计划 smoke",
+        "Recovery Action Plan / 恢复动作计划",
+        "Ready for Confirmation / 等待确认",
+        "Selected Action / 已选动作",
+        "Stages to Preserve / 保留阶段",
+        "Stages to Retry / 重试阶段",
+        "Stages to Skip / 跳过阶段",
+        "Safe Resume Point / 安全恢复点",
+        "Provider Call Planned / 计划调用 Provider",
+        "Command Execution Planned / 计划执行命令",
+        "No Automatic Retry / 无自动重试",
+        "Requires Confirmation / 需要确认",
+        "Public-safe Plan Summary / 公开安全计划摘要",
+        "Blocked Reason / 阻止原因",
+        "Does Not Execute / 不会立即执行",
+    ):
+        assert text in planner_md
+    assert "Recovery Action Plan / 恢复动作计划" in planner_html
+    assert "<script" not in planner_html.casefold()
+    assert "src=" not in planner_html.casefold()
+    assert "http://" not in planner_html.casefold()
+    assert "https://" not in planner_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

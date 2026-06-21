@@ -12,6 +12,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_workspace_recovery_integration_smoke_summary,
     build_operator_recovery_actions,
     build_operator_recovery_actions_smoke_summary,
+    build_recovery_action_plan,
+    build_recovery_action_planner_smoke_summary,
     render_run_recovery_manifest_html,
     render_run_recovery_manifest_markdown,
     render_run_recovery_smoke_markdown,
@@ -21,6 +23,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_operator_recovery_actions_html,
     render_operator_recovery_actions_markdown,
     render_operator_recovery_actions_smoke_markdown,
+    render_recovery_action_plan_html,
+    render_recovery_action_plan_markdown,
+    render_recovery_action_planner_smoke_markdown,
 )
 
 
@@ -471,6 +476,183 @@ def test_operator_recovery_actions_render_public_safe_smoke() -> None:
         "provider_call_planned=false",
         "command_executed=false",
         "settings_persisted=false",
+    ):
+        assert text in smoke_markdown
+
+
+def test_recovery_action_planner_builds_confirmation_ready_plans() -> None:
+    successful_manifest = build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+    successful_actions = build_operator_recovery_actions(successful_manifest)
+    review = build_recovery_action_plan(
+        successful_manifest,
+        successful_actions,
+        "review_workspace",
+    )
+    export = build_recovery_action_plan(
+        successful_manifest,
+        successful_actions,
+        "export_safe_bundle",
+    )
+    fixtures = build_recovery_failure_fixtures()
+    invalid_manifest = fixtures["invalid_json_mid_variant"]
+    invalid_actions = build_operator_recovery_actions(invalid_manifest)
+    retry = build_recovery_action_plan(
+        invalid_manifest,
+        invalid_actions,
+        "retry_variant_2",
+    )
+    skip = build_recovery_action_plan(
+        invalid_manifest,
+        invalid_actions,
+        "skip_variant_2",
+    )
+
+    assert review.plan_status == "ready_for_confirmation"
+    assert review.provider_call_planned is False
+    assert review.stages_to_preserve == tuple(
+        stage.stage_id for stage in successful_manifest.stages
+    )
+    assert export.provider_call_planned is False
+    assert export.command_execution_planned is False
+    assert retry.plan_id == "plan_retry_variant_2"
+    assert retry.target_stage_id == "variant_2"
+    assert retry.provider_call_planned is True
+    assert retry.executes_immediately is False
+    assert retry.automatic_retry is False
+    assert retry.stages_to_preserve == (
+        "preflight",
+        "scenario_pack",
+        "party",
+        "variant_1",
+    )
+    assert retry.stages_to_retry == ("variant_2",)
+    assert retry.stages_to_skip == ()
+    assert retry.safe_resume_point == "variant_2"
+    assert skip.provider_call_planned is False
+    assert skip.stages_to_skip == ("variant_2",)
+    assert skip.safe_resume_point == "variant_3"
+    assert retry.requires_operator_confirmation is True
+    assert skip.requires_operator_confirmation is True
+
+
+def test_recovery_action_planner_handles_preflight_and_unavailable_actions() -> None:
+    fixtures = build_recovery_failure_fixtures()
+    endpoint_manifest = fixtures["endpoint_unavailable_preflight"]
+    endpoint_actions = build_operator_recovery_actions(endpoint_manifest)
+    endpoint = build_recovery_action_plan(
+        endpoint_manifest,
+        endpoint_actions,
+        "retry_preflight",
+    )
+    missing_manifest = fixtures["missing_model_preflight"]
+    missing_actions = build_operator_recovery_actions(missing_manifest)
+    missing = build_recovery_action_plan(
+        missing_manifest,
+        missing_actions,
+        "retry_preflight",
+    )
+    unavailable = build_recovery_action_plan(
+        endpoint_manifest,
+        endpoint_actions,
+        "not_available",
+    )
+
+    assert endpoint.provider_call_planned is True
+    assert endpoint.stages_to_retry == ("preflight",)
+    assert endpoint.stages_to_preserve == ()
+    assert endpoint.safe_resume_point == "preflight"
+    assert any("No automatic model download" in item for item in missing.public_safe_warnings)
+    assert any("No automatic model start" in item for item in missing.public_safe_warnings)
+    assert unavailable.recovery_action_plan_present is True
+    assert unavailable.plan_status == "unavailable"
+    assert unavailable.blocked_reason
+    assert unavailable.executes_immediately is False
+    assert unavailable.command_execution_planned is False
+
+
+def test_recovery_action_planner_renders_public_safe_smoke() -> None:
+    fixtures = build_recovery_failure_fixtures()
+    manifest = fixtures["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    markdown = render_recovery_action_plan_markdown(plan)
+    html = render_recovery_action_plan_html(plan)
+    smoke = build_recovery_action_planner_smoke_summary()
+    smoke_markdown = render_recovery_action_planner_smoke_markdown(smoke)
+    combined = json.dumps(smoke, ensure_ascii=False) + markdown + html
+
+    assert smoke["success"] is True
+    assert smoke["recovery_action_plan_present"] is True
+    assert smoke["planner_fixture_count"] == 7
+    for key in (
+        "review_workspace_plan_present",
+        "export_safe_bundle_plan_present",
+        "retry_variant_2_plan_present",
+        "skip_variant_2_plan_present",
+        "retry_preflight_plan_present",
+        "missing_model_warning_present",
+        "unavailable_action_plan_present",
+        "all_plans_ready_or_blocked",
+        "all_plans_execute_immediately_false",
+        "all_plans_command_execution_planned_false",
+        "provider_call_planned_for_retry",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "automatic_retry_used",
+        "provider_call_made",
+        "provider_call_planned_for_review",
+        "provider_call_planned_for_export",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "command_executed",
+        "file_opened",
+        "settings_persisted",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+    assert "data/coc_runner.db" not in combined
+    for text in (
+        "Recovery action planner smoke",
+        "恢复动作计划 smoke",
+        "Recovery Action Plan / 恢复动作计划",
+        "Ready for Confirmation / 等待确认",
+        "Selected Action / 已选动作",
+        "Stages to Preserve / 保留阶段",
+        "Stages to Retry / 重试阶段",
+        "Stages to Skip / 跳过阶段",
+        "Safe Resume Point / 安全恢复点",
+        "Provider Call Planned / 计划调用 Provider",
+        "Command Execution Planned / 计划执行命令",
+        "No Automatic Retry / 无自动重试",
+        "Requires Confirmation / 需要确认",
+        "Public-safe Plan Summary / 公开安全计划摘要",
+        "Blocked Reason / 阻止原因",
+        "Does Not Execute / 不会立即执行",
     ):
         assert text in smoke_markdown
 

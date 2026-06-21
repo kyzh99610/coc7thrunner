@@ -204,6 +204,63 @@ class OperatorRecoveryActions:
         return payload
 
 
+@dataclass(frozen=True)
+class RecoveryActionPlan:
+    recovery_action_plan_present: bool
+    title: str = "Recovery Action Plan / 恢复动作计划"
+    plan_id: str = ""
+    selected_action_id: str = ""
+    selected_action_label: str = ""
+    action_type: str = ""
+    target_stage_id: str = ""
+    plan_status: str = "unavailable"
+    requires_operator_confirmation: bool = True
+    executes_immediately: bool = False
+    provider_call_planned: bool = False
+    provider_call_made: bool = False
+    command_execution_planned: bool = False
+    command_executed: bool = False
+    automatic_retry: bool = False
+    stages_to_preserve: tuple[str, ...] = field(default_factory=tuple)
+    stages_to_retry: tuple[str, ...] = field(default_factory=tuple)
+    stages_to_skip: tuple[str, ...] = field(default_factory=tuple)
+    stages_to_mark_blocked: tuple[str, ...] = field(default_factory=tuple)
+    safe_resume_point: str = ""
+    public_safe_summary: str = ""
+    public_safe_warnings: tuple[str, ...] = field(default_factory=tuple)
+    blocked_reason: str = ""
+    next_operator_confirmation_label: str = ""
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        for key in (
+            "stages_to_preserve",
+            "stages_to_retry",
+            "stages_to_skip",
+            "stages_to_mark_blocked",
+            "public_safe_warnings",
+        ):
+            payload[key] = list(payload[key])
+        return payload
+
+
 _STAGE_DEFINITIONS: tuple[
     tuple[str, str, bool, tuple[str, ...]], ...
 ] = (
@@ -1268,6 +1325,479 @@ def render_operator_recovery_actions_smoke_markdown(
     )
 
 
+def build_recovery_action_plan(
+    manifest: LocalProviderRunRecoveryManifest,
+    actions: OperatorRecoveryActions,
+    selected_action_id: str,
+) -> RecoveryActionPlan:
+    action = next(
+        (
+            candidate
+            for candidate in actions.actions
+            if candidate.action_id == selected_action_id
+        ),
+        None,
+    )
+    if action is None:
+        return sanitize_recovery_action_plan(
+            RecoveryActionPlan(
+                recovery_action_plan_present=True,
+                plan_id=f"plan_{_safe_plan_id(selected_action_id or 'unavailable')}",
+                selected_action_id=_safe_plan_id(selected_action_id),
+                plan_status="unavailable",
+                blocked_reason="The selected recovery action is not available.",
+                public_safe_summary=(
+                    "Select an available recovery action before confirmation."
+                ),
+                public_safe_warnings=("No action will be executed.",),
+                next_operator_confirmation_label=(
+                    "Select Available Action / 选择可用动作"
+                ),
+            )
+        )
+
+    completed = tuple(
+        stage.stage_id for stage in manifest.stages if stage.status == "completed"
+    )
+    target_index = next(
+        (
+            index
+            for index, stage in enumerate(manifest.stages)
+            if stage.stage_id == action.target_stage_id
+        ),
+        None,
+    )
+    preserve_before_target = (
+        tuple(
+            stage.stage_id
+            for stage in manifest.stages[:target_index]
+            if stage.status == "completed"
+        )
+        if target_index is not None
+        else completed
+    )
+    blocked_after_target = (
+        tuple(
+            stage.stage_id
+            for stage in manifest.stages[target_index + 1 :]
+            if stage.status == "blocked"
+        )
+        if target_index is not None
+        else ()
+    )
+    stages_to_retry: tuple[str, ...] = ()
+    stages_to_skip: tuple[str, ...] = ()
+    safe_resume_point = ""
+    provider_call_planned = False
+    summary = action.public_safe_reason
+    warnings: tuple[str, ...] = ()
+
+    if action.action_type == "retry_stage":
+        stages_to_retry = (action.target_stage_id,)
+        safe_resume_point = action.target_stage_id
+        provider_call_planned = True
+        summary = (
+            f"Retry {action.target_stage_id} only after explicit operator "
+            "confirmation."
+        )
+        target_stage = (
+            manifest.stages[target_index] if target_index is not None else None
+        )
+        if target_stage and "model" in target_stage.public_safe_error_summary.casefold():
+            warnings = (
+                "No automatic model download; prepare the model manually.",
+                "No automatic model start; start the model manually.",
+            )
+    elif action.action_type == "skip_variant":
+        stages_to_skip = (action.target_stage_id,)
+        safe_resume_point = (
+            manifest.stages[target_index + 1].stage_id
+            if target_index is not None
+            and target_index + 1 < len(manifest.stages)
+            else ""
+        )
+        summary = (
+            f"Skip {action.target_stage_id} and continue from the next safe "
+            "stage after explicit operator confirmation."
+        )
+    elif action.action_type == "continue_from_resume_point":
+        safe_resume_point = action.target_stage_id
+        preserve_before_target = tuple(
+            stage.stage_id
+            for stage in manifest.stages
+            if stage.status == "completed"
+            and (
+                target_index is None
+                or manifest.stages.index(stage) <= target_index
+            )
+        )
+        provider_call_planned = True
+        summary = (
+            f"Continue from safe resume point {action.target_stage_id} after "
+            "explicit operator confirmation."
+        )
+    elif action.action_type == "review_workspace":
+        summary = "Open the current Observer Workspace."
+    elif action.action_type == "export_safe_bundle":
+        summary = "Prepare export intent for the current public-safe bundle."
+    elif action.action_type == "export_diagnostics":
+        summary = "Prepare public-safe diagnostic export intent."
+    elif action.action_type == "abort_run":
+        summary = "Stop the dev-only run after explicit operator confirmation."
+
+    plan = RecoveryActionPlan(
+        recovery_action_plan_present=True,
+        plan_id=f"plan_{action.action_id}",
+        selected_action_id=action.action_id,
+        selected_action_label=action.label,
+        action_type=action.action_type,
+        target_stage_id=action.target_stage_id,
+        plan_status="ready_for_confirmation",
+        requires_operator_confirmation=action.requires_operator_confirmation,
+        provider_call_planned=provider_call_planned,
+        stages_to_preserve=(
+            preserve_before_target
+            if action.target_stage_id
+            else completed
+        ),
+        stages_to_retry=stages_to_retry,
+        stages_to_skip=stages_to_skip,
+        stages_to_mark_blocked=blocked_after_target,
+        safe_resume_point=safe_resume_point,
+        public_safe_summary=summary,
+        public_safe_warnings=warnings,
+        next_operator_confirmation_label=(
+            "Confirm Recovery Plan / 确认恢复计划"
+            if action.requires_operator_confirmation
+            else "Review Plan / 查看计划"
+        ),
+    )
+    return sanitize_recovery_action_plan(plan)
+
+
+def sanitize_recovery_action_plan(
+    plan: RecoveryActionPlan,
+) -> RecoveryActionPlan:
+    text = json.dumps(plan.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_recovery_action_plan()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_recovery_action_plan()
+    if plan.plan_status not in {"ready_for_confirmation", "unavailable", "blocked"}:
+        return _empty_recovery_action_plan()
+    if not re.fullmatch(r"[a-z0-9_]+", plan.plan_id):
+        return _empty_recovery_action_plan()
+    if any(
+        (
+            plan.executes_immediately,
+            plan.provider_call_made,
+            plan.command_execution_planned,
+            plan.command_executed,
+            plan.automatic_retry,
+            plan.filesystem_search_used,
+            plan.files_copied,
+            plan.archive_created,
+            plan.upload_attempted,
+            plan.email_sent,
+            plan.file_opened,
+            plan.settings_persisted,
+        )
+    ):
+        return _empty_recovery_action_plan()
+    allowed_stages = {item[0] for item in _STAGE_DEFINITIONS}
+    stage_values = (
+        *plan.stages_to_preserve,
+        *plan.stages_to_retry,
+        *plan.stages_to_skip,
+        *plan.stages_to_mark_blocked,
+    )
+    if any(stage_id not in allowed_stages for stage_id in stage_values):
+        return _empty_recovery_action_plan()
+    if plan.safe_resume_point and plan.safe_resume_point not in allowed_stages:
+        return _empty_recovery_action_plan()
+    return plan
+
+
+def render_recovery_action_plan_markdown(plan: RecoveryActionPlan) -> str:
+    return "\n".join(
+        (
+            f"# {plan.title}",
+            "",
+            "Ready for Confirmation / 等待确认",
+            f"plan_status={plan.plan_status}",
+            "Selected Action / 已选动作",
+            f"selected_action_id={plan.selected_action_id or 'none'}",
+            f"selected_action_label={plan.selected_action_label or 'none'}",
+            f"action_type={plan.action_type or 'none'}",
+            f"target_stage_id={plan.target_stage_id or 'none'}",
+            "Stages to Preserve / 保留阶段",
+            f"stages_to_preserve={','.join(plan.stages_to_preserve) or 'none'}",
+            "Stages to Retry / 重试阶段",
+            f"stages_to_retry={','.join(plan.stages_to_retry) or 'none'}",
+            "Stages to Skip / 跳过阶段",
+            f"stages_to_skip={','.join(plan.stages_to_skip) or 'none'}",
+            "Safe Resume Point / 安全恢复点",
+            f"safe_resume_point={plan.safe_resume_point or 'none'}",
+            "Provider Call Planned / 计划调用 Provider",
+            f"provider_call_planned={str(plan.provider_call_planned).lower()}",
+            "Command Execution Planned / 计划执行命令",
+            "command_execution_planned=false",
+            "No Automatic Retry / 无自动重试",
+            "automatic_retry=false",
+            "Requires Confirmation / 需要确认",
+            "requires_operator_confirmation="
+            f"{str(plan.requires_operator_confirmation).lower()}",
+            "Public-safe Plan Summary / 公开安全计划摘要",
+            plan.public_safe_summary or "none",
+            "Public-safe Warnings / 公开安全警告",
+            *(f"- {warning}" for warning in plan.public_safe_warnings),
+            "Blocked Reason / 阻止原因",
+            plan.blocked_reason or "none",
+            "Does Not Execute / 不会立即执行",
+            "provider_call_made=false",
+            "command_executed=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_recovery_action_plan_html(plan: RecoveryActionPlan) -> str:
+    warnings = "".join(
+        f"<li>{escape(warning)}</li>" for warning in plan.public_safe_warnings
+    )
+    return (
+        '<main class="recovery-action-plan" data-intent-only="true">'
+        f"<h1>{escape(plan.title)}</h1>"
+        "<h2>Ready for Confirmation / 等待确认</h2>"
+        f"<p>plan_status={escape(plan.plan_status)}</p>"
+        "<h2>Selected Action / 已选动作</h2>"
+        f"<p>{escape(plan.selected_action_label or 'none')}</p>"
+        "<h2>Stages to Preserve / 保留阶段</h2>"
+        f"<p>{escape(','.join(plan.stages_to_preserve) or 'none')}</p>"
+        "<h2>Stages to Retry / 重试阶段</h2>"
+        f"<p>{escape(','.join(plan.stages_to_retry) or 'none')}</p>"
+        "<h2>Stages to Skip / 跳过阶段</h2>"
+        f"<p>{escape(','.join(plan.stages_to_skip) or 'none')}</p>"
+        "<h2>Safe Resume Point / 安全恢复点</h2>"
+        f"<p>{escape(plan.safe_resume_point or 'none')}</p>"
+        "<h2>Provider Call Planned / 计划调用 Provider</h2>"
+        f"<p>{str(plan.provider_call_planned).lower()}</p>"
+        "<h2>Command Execution Planned / 计划执行命令</h2>"
+        "<p>false</p>"
+        "<h2>Public-safe Plan Summary / 公开安全计划摘要</h2>"
+        f"<p>{escape(plan.public_safe_summary or 'none')}</p>"
+        f"<ul>{warnings}</ul>"
+        "<h2>Blocked Reason / 阻止原因</h2>"
+        f"<p>{escape(plan.blocked_reason or 'none')}</p>"
+        "<p>Requires Confirmation / 需要确认; "
+        "Does Not Execute / 不会立即执行; "
+        "No Automatic Retry / 无自动重试</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</main>"
+    )
+
+
+def build_recovery_action_planner_smoke_summary() -> JsonObject:
+    successful_manifest = build_local_provider_run_recovery_manifest(
+        {"launcher_completed": True, "completed_runs": 3}
+    )
+    fixtures = build_recovery_failure_fixtures()
+    successful_actions = build_operator_recovery_actions(successful_manifest)
+    invalid_actions = build_operator_recovery_actions(
+        fixtures["invalid_json_mid_variant"]
+    )
+    endpoint_actions = build_operator_recovery_actions(
+        fixtures["endpoint_unavailable_preflight"]
+    )
+    missing_model_actions = build_operator_recovery_actions(
+        fixtures["missing_model_preflight"]
+    )
+    plans = {
+        "review_workspace": build_recovery_action_plan(
+            successful_manifest, successful_actions, "review_workspace"
+        ),
+        "export_safe_bundle": build_recovery_action_plan(
+            successful_manifest, successful_actions, "export_safe_bundle"
+        ),
+        "retry_variant_2": build_recovery_action_plan(
+            fixtures["invalid_json_mid_variant"],
+            invalid_actions,
+            "retry_variant_2",
+        ),
+        "skip_variant_2": build_recovery_action_plan(
+            fixtures["invalid_json_mid_variant"],
+            invalid_actions,
+            "skip_variant_2",
+        ),
+        "retry_preflight": build_recovery_action_plan(
+            fixtures["endpoint_unavailable_preflight"],
+            endpoint_actions,
+            "retry_preflight",
+        ),
+        "missing_model": build_recovery_action_plan(
+            fixtures["missing_model_preflight"],
+            missing_model_actions,
+            "retry_preflight",
+        ),
+        "unavailable": build_recovery_action_plan(
+            successful_manifest, successful_actions, "not_available"
+        ),
+    }
+    retry_plan = plans["retry_variant_2"]
+    review_plan = plans["review_workspace"]
+    export_plan = plans["export_safe_bundle"]
+    missing_plan = plans["missing_model"]
+    unavailable_plan = plans["unavailable"]
+    markdown = render_recovery_action_plan_markdown(retry_plan)
+    html = render_recovery_action_plan_html(retry_plan)
+    combined = (
+        json.dumps(
+            {key: plan.as_payload() for key, plan in plans.items()},
+            ensure_ascii=False,
+        )
+        + markdown
+        + html
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_escape_check_passed = _recovery_plan_html_escape_check(retry_plan)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    all_plans = tuple(plans.values())
+    success = all(
+        (
+            all(plan.recovery_action_plan_present for plan in all_plans),
+            retry_plan.provider_call_planned,
+            not review_plan.provider_call_planned,
+            not export_plan.provider_call_planned,
+            "variant_2" in retry_plan.stages_to_retry,
+            "variant_2" in plans["skip_variant_2"].stages_to_skip,
+            bool(missing_plan.public_safe_warnings),
+            unavailable_plan.plan_status == "unavailable",
+            all(
+                plan.plan_status in {"ready_for_confirmation", "blocked", "unavailable"}
+                for plan in all_plans
+            ),
+            all(not plan.executes_immediately for plan in all_plans),
+            all(not plan.command_execution_planned for plan in all_plans),
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "recovery_action_plan_present": True,
+        "planner_fixture_count": len(plans),
+        "review_workspace_plan_present": review_plan.recovery_action_plan_present,
+        "export_safe_bundle_plan_present": export_plan.recovery_action_plan_present,
+        "retry_variant_2_plan_present": retry_plan.recovery_action_plan_present,
+        "skip_variant_2_plan_present": plans[
+            "skip_variant_2"
+        ].recovery_action_plan_present,
+        "retry_preflight_plan_present": plans[
+            "retry_preflight"
+        ].recovery_action_plan_present,
+        "missing_model_warning_present": bool(missing_plan.public_safe_warnings),
+        "unavailable_action_plan_present": (
+            unavailable_plan.plan_status == "unavailable"
+        ),
+        "all_plans_ready_or_blocked": all(
+            plan.plan_status in {"ready_for_confirmation", "blocked", "unavailable"}
+            for plan in all_plans
+        ),
+        "all_plans_execute_immediately_false": all(
+            not plan.executes_immediately for plan in all_plans
+        ),
+        "all_plans_command_execution_planned_false": all(
+            not plan.command_execution_planned for plan in all_plans
+        ),
+        "automatic_retry_used": False,
+        "provider_call_made": False,
+        "provider_call_planned_for_retry": retry_plan.provider_call_planned,
+        "provider_call_planned_for_review": review_plan.provider_call_planned,
+        "provider_call_planned_for_export": export_plan.provider_call_planned,
+        "raw_provider_body_persisted": False,
+        "raw_model_output_persisted": False,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "command_executed": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "forbidden_hits": forbidden_hits,
+        "plans": {key: plan.as_payload() for key, plan in plans.items()},
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_recovery_action_planner_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery action planner smoke",
+            "",
+            "恢复动作计划 smoke",
+            "",
+            "Recovery Action Plan / 恢复动作计划",
+            "Ready for Confirmation / 等待确认",
+            "Selected Action / 已选动作",
+            "Stages to Preserve / 保留阶段",
+            "Stages to Retry / 重试阶段",
+            "Stages to Skip / 跳过阶段",
+            "Safe Resume Point / 安全恢复点",
+            "Provider Call Planned / 计划调用 Provider",
+            "Command Execution Planned / 计划执行命令",
+            "No Automatic Retry / 无自动重试",
+            "Requires Confirmation / 需要确认",
+            "Public-safe Plan Summary / 公开安全计划摘要",
+            "Blocked Reason / 阻止原因",
+            "Does Not Execute / 不会立即执行",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def _apply_failure_fixture(
     stages: Sequence[RunRecoveryStage],
     fixture: str,
@@ -1379,6 +1909,11 @@ def _safe_token(value: Any) -> str:
     return str(value or "").strip().casefold().replace("-", "_")
 
 
+def _safe_plan_id(value: Any) -> str:
+    normalized = re.sub(r"[^a-z0-9_]+", "_", _safe_token(value))
+    return normalized.strip("_") or "unavailable"
+
+
 def _forbidden_hits(text: str) -> list[str]:
     folded = text.casefold()
     hits = [
@@ -1456,6 +1991,26 @@ def _actions_html_escape_check(model: OperatorRecoveryActions) -> bool:
     )
 
 
+def _recovery_plan_html_escape_check(plan: RecoveryActionPlan) -> bool:
+    unsafe = replace(
+        plan,
+        title="<script>alert(1)</script>",
+        selected_action_label="<b>unsafe</b>",
+        public_safe_summary="<img src=x onerror=alert(1)>",
+        public_safe_warnings=("<svg onload=alert(1)>",),
+    )
+    html = render_recovery_action_plan_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "<svg" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+        and "&lt;svg onload=alert(1)&gt;" in html
+    )
+
+
 def _empty_manifest() -> LocalProviderRunRecoveryManifest:
     return LocalProviderRunRecoveryManifest(
         run_recovery_manifest_present=False,
@@ -1477,4 +2032,13 @@ def _empty_workspace_recovery_integration() -> WorkspaceRecoveryIntegration:
 def _empty_operator_recovery_actions() -> OperatorRecoveryActions:
     return OperatorRecoveryActions(
         operator_recovery_actions_present=False,
+    )
+
+
+def _empty_recovery_action_plan() -> RecoveryActionPlan:
+    return RecoveryActionPlan(
+        recovery_action_plan_present=False,
+        plan_id="plan_unavailable",
+        plan_status="blocked",
+        blocked_reason="The recovery plan failed public-safe validation.",
     )

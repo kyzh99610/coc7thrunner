@@ -207,6 +207,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_workspace_recovery_integration_smoke_summary,
     build_operator_recovery_actions,
     build_operator_recovery_actions_smoke_summary,
+    build_recovery_action_plan,
+    build_recovery_action_planner_smoke_summary,
     render_run_recovery_manifest_html,
     render_run_recovery_manifest_markdown,
     render_run_recovery_smoke_markdown,
@@ -216,6 +218,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_operator_recovery_actions_html,
     render_operator_recovery_actions_markdown,
     render_operator_recovery_actions_smoke_markdown,
+    render_recovery_action_plan_html,
+    render_recovery_action_plan_markdown,
+    render_recovery_action_planner_smoke_markdown,
 )
 from scripts.run_ai_sandbox_real_provider_cyber_cricket_launcher import (
     STATUS_JSON_NAME,
@@ -395,6 +400,9 @@ WORKSPACE_RECOVERY_ACTIONS_SMOKE_MD_NAME = "workspace-recovery-actions-smoke.md"
 WORKSPACE_RECOVERY_ACTIONS_PREVIEW_NAME = (
     "workspace-recovery-actions-preview.html"
 )
+RECOVERY_ACTION_PLANNER_SMOKE_JSON_NAME = "recovery-action-planner-smoke.json"
+RECOVERY_ACTION_PLANNER_SMOKE_MD_NAME = "recovery-action-planner-smoke.md"
+RECOVERY_ACTION_PLANNER_PREVIEW_NAME = "recovery-action-planner-preview.html"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -1169,6 +1177,20 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         recovery_actions
     )
     recovery_actions_smoke = build_operator_recovery_actions_smoke_summary()
+    recovery_action_plan = build_recovery_action_plan(
+        run_recovery_manifest,
+        recovery_actions,
+        recovery_actions.default_action_id,
+    )
+    recovery_action_plan_markdown = render_recovery_action_plan_markdown(
+        recovery_action_plan
+    )
+    recovery_action_plan_html = render_recovery_action_plan_html(
+        recovery_action_plan
+    )
+    recovery_action_planner_smoke = (
+        build_recovery_action_planner_smoke_summary()
+    )
     playback = build_observer_playback_summary(progress_summary, project_root=PROJECT_ROOT)
     replay_search = filter_observer_replay_items(
         playback,
@@ -1352,6 +1374,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         "operator_recovery_actions_markdown": recovery_actions_markdown,
         "operator_recovery_actions_html": recovery_actions_html,
         "operator_recovery_actions_smoke_summary": recovery_actions_smoke,
+        "recovery_action_plan_summary": recovery_action_plan.as_payload(),
+        "recovery_action_plan_markdown": recovery_action_plan_markdown,
+        "recovery_action_plan_html": recovery_action_plan_html,
+        "recovery_action_planner_smoke_summary": (
+            recovery_action_planner_smoke
+        ),
         "command": command,
         "raw_provider_body_persisted": False,
         "db_written": False,
@@ -1479,6 +1507,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     workspace_recovery_actions_preview_path = (
         output_dir / WORKSPACE_RECOVERY_ACTIONS_PREVIEW_NAME
+    )
+    recovery_action_planner_json_path = (
+        output_dir / RECOVERY_ACTION_PLANNER_SMOKE_JSON_NAME
+    )
+    recovery_action_planner_md_path = (
+        output_dir / RECOVERY_ACTION_PLANNER_SMOKE_MD_NAME
+    )
+    recovery_action_planner_preview_path = (
+        output_dir / RECOVERY_ACTION_PLANNER_PREVIEW_NAME
     )
     bundle_manifest_json_path = (
         output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME
@@ -1705,6 +1742,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     report_payload["workspace_recovery_actions_preview_path"] = str(
         workspace_recovery_actions_preview_path
+    )
+    report_payload["recovery_action_planner_smoke_json_path"] = str(
+        recovery_action_planner_json_path
+    )
+    report_payload["recovery_action_planner_smoke_md_path"] = str(
+        recovery_action_planner_md_path
+    )
+    report_payload["recovery_action_planner_preview_path"] = str(
+        recovery_action_planner_preview_path
     )
     report_payload["observer_run_bundle_manifest_smoke_json_path"] = str(
         bundle_manifest_json_path
@@ -2339,6 +2385,25 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     workspace_recovery_actions_preview_path.write_text(
         str(workspace_recovery_actions_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
+    recovery_action_planner_json_path.write_text(
+        json.dumps(
+            recovery_action_planner_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    recovery_action_planner_md_path.write_text(
+        render_recovery_action_planner_smoke_markdown(
+            recovery_action_planner_smoke
+        ),
+        encoding="utf-8",
+    )
+    recovery_action_planner_preview_path.write_text(
+        recovery_action_plan_html,
         encoding="utf-8",
     )
     bundle_manifest_json_path.write_text(
@@ -3443,6 +3508,11 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             _mapping(payload.get("workspace_recovery_actions_smoke_summary"))
         )
     )
+    recovery_action_planner_smoke_markdown = (
+        render_recovery_action_planner_smoke_markdown(
+            _mapping(payload.get("recovery_action_planner_smoke_summary"))
+        )
+    )
     dashboard_text = _text(payload.get("observer_dashboard_text"))
     compact_view_text = _text(payload.get("observer_dashboard_compact_view_text"))
     dashboard_markdown_section = _text(payload.get("observer_dashboard_markdown_section"))
@@ -3729,6 +3799,8 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             recovery_actions_smoke_markdown,
             "",
             workspace_recovery_actions_smoke_markdown,
+            "",
+            recovery_action_planner_smoke_markdown,
             "",
             "## Observer dashboard summary smoke",
             "",
