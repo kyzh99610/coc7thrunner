@@ -109,6 +109,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_badges_smoke_summary,
     build_observer_workspace,
     build_observer_workspace_smoke_summary,
+    build_workspace_recovery_actions_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_artifact_index_smoke_summary,
@@ -165,6 +166,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_workspace_html,
     render_observer_workspace_markdown,
     render_observer_workspace_smoke_markdown,
+    render_workspace_recovery_actions_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -386,6 +388,13 @@ WORKSPACE_RECOVERY_INTEGRATION_PREVIEW_NAME = (
 OPERATOR_RECOVERY_ACTIONS_SMOKE_JSON_NAME = "operator-recovery-actions-smoke.json"
 OPERATOR_RECOVERY_ACTIONS_SMOKE_MD_NAME = "operator-recovery-actions-smoke.md"
 OPERATOR_RECOVERY_ACTIONS_PREVIEW_NAME = "operator-recovery-actions-preview.html"
+WORKSPACE_RECOVERY_ACTIONS_SMOKE_JSON_NAME = (
+    "workspace-recovery-actions-smoke.json"
+)
+WORKSPACE_RECOVERY_ACTIONS_SMOKE_MD_NAME = "workspace-recovery-actions-smoke.md"
+WORKSPACE_RECOVERY_ACTIONS_PREVIEW_NAME = (
+    "workspace-recovery-actions-preview.html"
+)
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -1462,6 +1471,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     recovery_actions_md_path = output_dir / OPERATOR_RECOVERY_ACTIONS_SMOKE_MD_NAME
     recovery_actions_preview_path = output_dir / OPERATOR_RECOVERY_ACTIONS_PREVIEW_NAME
+    workspace_recovery_actions_json_path = (
+        output_dir / WORKSPACE_RECOVERY_ACTIONS_SMOKE_JSON_NAME
+    )
+    workspace_recovery_actions_md_path = (
+        output_dir / WORKSPACE_RECOVERY_ACTIONS_SMOKE_MD_NAME
+    )
+    workspace_recovery_actions_preview_path = (
+        output_dir / WORKSPACE_RECOVERY_ACTIONS_PREVIEW_NAME
+    )
     bundle_manifest_json_path = (
         output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME
     )
@@ -1679,6 +1697,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["operator_recovery_actions_preview_path"] = str(
         recovery_actions_preview_path
     )
+    report_payload["workspace_recovery_actions_smoke_json_path"] = str(
+        workspace_recovery_actions_json_path
+    )
+    report_payload["workspace_recovery_actions_smoke_md_path"] = str(
+        workspace_recovery_actions_md_path
+    )
+    report_payload["workspace_recovery_actions_preview_path"] = str(
+        workspace_recovery_actions_preview_path
+    )
     report_payload["observer_run_bundle_manifest_smoke_json_path"] = str(
         bundle_manifest_json_path
     )
@@ -1777,14 +1804,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     artifact_badges_html = render_observer_artifact_badges_html(artifact_badges)
     artifact_badges_smoke = build_observer_artifact_badges_smoke_summary(playback)
-    observer_workspace = build_observer_workspace(playback)
+    observer_workspace = build_observer_workspace(playback, recovery_actions)
     observer_workspace_markdown = render_observer_workspace_markdown(
         observer_workspace
     )
     observer_workspace_html = render_observer_workspace_html(observer_workspace)
-    observer_workspace_smoke = build_observer_workspace_smoke_summary(playback)
+    observer_workspace_smoke = build_observer_workspace_smoke_summary(
+        playback,
+        recovery_actions,
+    )
+    workspace_recovery_actions_smoke = (
+        build_workspace_recovery_actions_smoke_summary(
+            playback,
+            recovery_actions,
+        )
+    )
     observer_workspace_default = build_gui_observer_workspace_surface_summary(
-        playback
+        playback,
+        recovery_actions,
     )
     observer_workspace_default_markdown = (
         render_gui_observer_workspace_surface_markdown(
@@ -1795,7 +1832,10 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         observer_workspace_default
     )
     observer_workspace_default_smoke = (
-        build_gui_observer_workspace_surface_smoke_summary(playback)
+        build_gui_observer_workspace_surface_smoke_summary(
+            playback,
+            recovery_actions,
+        )
     )
     for target_payload in (payload, report_payload):
         target_payload["observer_artifact_toc_summary"] = artifact_toc.as_payload()
@@ -1884,6 +1924,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         target_payload["observer_workspace_html"] = observer_workspace_html
         target_payload["observer_workspace_smoke_summary"] = (
             observer_workspace_smoke
+        )
+        target_payload["workspace_recovery_actions_smoke_summary"] = (
+            workspace_recovery_actions_smoke
         )
         target_payload["gui_recommended_surface_id"] = "observer_workspace"
         target_payload["gui_landing_artifact_id"] = "artifact_home_html"
@@ -2277,6 +2320,25 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     recovery_actions_preview_path.write_text(
         recovery_actions_html,
+        encoding="utf-8",
+    )
+    workspace_recovery_actions_json_path.write_text(
+        json.dumps(
+            workspace_recovery_actions_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    workspace_recovery_actions_md_path.write_text(
+        render_workspace_recovery_actions_smoke_markdown(
+            workspace_recovery_actions_smoke
+        ),
+        encoding="utf-8",
+    )
+    workspace_recovery_actions_preview_path.write_text(
+        str(workspace_recovery_actions_smoke.get("html_section") or ""),
         encoding="utf-8",
     )
     bundle_manifest_json_path.write_text(
@@ -3090,7 +3152,6 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         session_outline = build_observer_session_outline(playback)
         dashboard = build_observer_dashboard_summary(playback)
         compact_view = build_observer_dashboard_compact_view(dashboard)
-        observer_workspace = build_observer_workspace(playback)
         recovery_manifest = build_local_provider_run_recovery_manifest(
             {
                 "launcher_completed": summary.run_state == "completed",
@@ -3101,6 +3162,7 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             recovery_manifest
         )
         recovery_actions = build_operator_recovery_actions(recovery_manifest)
+        observer_workspace = build_observer_workspace(playback, recovery_actions)
         recovery_text = render_workspace_recovery_summary_markdown(
             recovery_integration
         )
@@ -3108,8 +3170,32 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
             "## Diagnostics / 诊断",
             1,
         )[0].strip()
+        recovery_action_overview = "\n".join(
+            (
+                "Recovery Actions / 恢复动作",
+                "Action Panel / 动作面板",
+                (
+                    "Action Required / 需要处理"
+                    if recovery_actions.operator_action_required
+                    else "No Action Required / 无需操作"
+                ),
+                *(
+                    f"- {action.label} ({action.action_id})"
+                    for action in recovery_actions.actions
+                ),
+                "Intent Only / 仅动作意图",
+                "Does Not Execute / 不会立即执行",
+                "No Automatic Retry / 无自动重试",
+            )
+        )
         progress_var.set(
-            "\n\n".join((render_progress_text(summary), recovery_overview))
+            "\n\n".join(
+                (
+                    render_progress_text(summary),
+                    recovery_overview,
+                    recovery_action_overview,
+                )
+            )
         )
         playback_var.set(
             "\n".join(
@@ -3350,6 +3436,11 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     recovery_actions_smoke_markdown = (
         render_operator_recovery_actions_smoke_markdown(
             _mapping(payload.get("operator_recovery_actions_smoke_summary"))
+        )
+    )
+    workspace_recovery_actions_smoke_markdown = (
+        render_workspace_recovery_actions_smoke_markdown(
+            _mapping(payload.get("workspace_recovery_actions_smoke_summary"))
         )
     )
     dashboard_text = _text(payload.get("observer_dashboard_text"))
@@ -3636,6 +3727,8 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             workspace_recovery_smoke_markdown,
             "",
             recovery_actions_smoke_markdown,
+            "",
+            workspace_recovery_actions_smoke_markdown,
             "",
             "## Observer dashboard summary smoke",
             "",

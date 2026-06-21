@@ -56,6 +56,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_workspace,
     build_observer_workspace_sections,
     build_observer_workspace_smoke_summary,
+    build_workspace_recovery_actions_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -119,6 +120,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_workspace_html,
     render_observer_workspace_markdown,
     render_observer_workspace_smoke_markdown,
+    render_workspace_recovery_actions_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -158,6 +160,11 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     ObserverDashboardCompactCard,
     ObserverDashboardCompactStatusStrip,
     ObserverDashboardCompactView,
+)
+from coc_runner.application.ai_sandbox_run_recovery import (
+    build_local_provider_run_recovery_manifest,
+    build_operator_recovery_actions,
+    build_recovery_failure_fixtures,
 )
 from coc_runner.application.ai_sandbox_gui_progress_summary import (
     GAMEPLAY_EVAL_JSON_NAME,
@@ -4896,6 +4903,107 @@ def test_observer_workspace_renders_public_safe_smoke(tmp_path: Path) -> None:
         "No Command / 不执行命令",
     ):
         assert text in markdown
+        assert text in smoke_markdown
+
+
+def test_observer_workspace_integrates_recovery_actions_deterministically(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    successful_actions = build_operator_recovery_actions(
+        build_local_provider_run_recovery_manifest(
+            {"launcher_completed": True, "completed_runs": 3}
+        )
+    )
+    first = build_observer_workspace(playback, successful_actions)
+    second = build_observer_workspace(playback, successful_actions)
+    markdown = render_observer_workspace_markdown(first)
+    html = render_observer_workspace_html(first)
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        successful_actions,
+    )
+
+    assert first.as_payload() == second.as_payload()
+    assert first.workspace_recovery_actions_integrated is True
+    assert first.overview_includes_recovery_actions is True
+    assert first.diagnostics_include_recovery_actions is True
+    assert first.operator_recovery_actions_present is True
+    assert first.recovery_action_count == 2
+    assert first.recovery_default_action_id == "review_workspace"
+    assert first.recovery_operator_action_required is False
+    assert [action.action_id for action in first.recovery_actions] == [
+        "review_workspace",
+        "export_safe_bundle",
+    ]
+    assert "No Action Required / 无需操作" in markdown
+    assert "Review Workspace / 查看工作区" in markdown
+    assert "Export Safe Bundle / 导出安全包" in markdown
+    assert "action_id=review_workspace" in markdown
+    assert "executes_immediately=false" in markdown
+    assert "Intent Only / 仅动作意图" in html
+    assert surface.workspace_recovery_actions_integrated is True
+    assert surface.overview_includes_recovery_actions is True
+    assert surface.diagnostics_include_recovery_actions is True
+
+
+def test_observer_workspace_recovery_action_smoke_covers_failure_fixture(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    failure_actions = build_operator_recovery_actions(
+        build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    )
+    workspace = build_observer_workspace(playback, failure_actions)
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    smoke = build_workspace_recovery_actions_smoke_summary(playback)
+    smoke_markdown = render_workspace_recovery_actions_smoke_markdown(smoke)
+
+    assert workspace.recovery_operator_action_required is True
+    assert [action.action_id for action in workspace.recovery_actions] == [
+        "retry_variant_2",
+        "skip_variant_2",
+        "continue_from_variant_1",
+        "export_diagnostics",
+        "abort_run",
+    ]
+    assert smoke["success"] is True
+    assert smoke["workspace_recovery_actions_integrated"] is True
+    assert smoke["overview_includes_recovery_actions"] is True
+    assert smoke["diagnostics_include_recovery_actions"] is True
+    assert smoke["review_workspace_action_present"] is True
+    assert smoke["export_safe_bundle_action_present"] is True
+    assert smoke["invalid_json_retry_action_present"] is True
+    assert smoke["invalid_json_skip_action_present"] is True
+    assert smoke["export_diagnostics_action_present"] is True
+    assert smoke["abort_run_action_present"] is True
+    assert smoke["all_failure_actions_require_confirmation"] is True
+    assert smoke["actions_execute_immediately"] is False
+    assert smoke["automatic_retry_used"] is False
+    assert smoke["provider_call_planned"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["forbidden_hits"] == []
+    assert "Action Required / 需要处理" in markdown
+    assert "Retry Variant 2 / 重试变体 2" in markdown
+    assert "Skip Variant 2 / 跳过变体 2" in markdown
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+    for text in (
+        "Workspace recovery actions smoke",
+        "工作区恢复动作 smoke",
+        "Recovery Actions / 恢复动作",
+        "Operator Recovery Actions / 操作员恢复动作",
+        "Action Panel / 动作面板",
+        "Does Not Execute / 不会立即执行",
+        "Intent Only / 仅动作意图",
+    ):
         assert text in smoke_markdown
 
 
