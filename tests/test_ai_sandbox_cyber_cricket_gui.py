@@ -75,6 +75,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OPERATOR_RUN_RECOVERY_SMOKE_JSON_NAME,
     OPERATOR_RUN_RECOVERY_SMOKE_MD_NAME,
     OPERATOR_RUN_RECOVERY_PREVIEW_NAME,
+    WORKSPACE_RECOVERY_INTEGRATION_SMOKE_JSON_NAME,
+    WORKSPACE_RECOVERY_INTEGRATION_SMOKE_MD_NAME,
+    WORKSPACE_RECOVERY_INTEGRATION_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1883,6 +1886,49 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / OPERATOR_RUN_RECOVERY_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OPERATOR_RUN_RECOVERY_SMOKE_MD_NAME).exists()
     assert (tmp_path / OPERATOR_RUN_RECOVERY_PREVIEW_NAME).exists()
+    recovery_integration = payload[
+        "workspace_recovery_integration_smoke_summary"
+    ]
+    assert recovery_integration["success"] is True
+    assert recovery_integration["workspace_recovery_integrated"] is True
+    assert recovery_integration["overview_includes_recovery"] is True
+    assert recovery_integration["diagnostics_include_recovery_manifest"] is True
+    assert recovery_integration["run_recovery_manifest_present"] is True
+    assert recovery_integration["stage_count"] == 10
+    assert recovery_integration["completed_stage_count"] == 10
+    assert recovery_integration["failed_stage_count"] == 0
+    assert recovery_integration["operator_action_required"] is False
+    assert recovery_integration["automatic_retry_used"] is False
+    assert recovery_integration["next_recommended_operator_action"] == (
+        "No action required / 无需操作"
+    )
+    assert recovery_integration["failure_fixture_integrated"] is True
+    assert recovery_integration["failure_fixture_operator_action_required"] is True
+    assert recovery_integration["failure_fixture_failed_stage_id"] == "variant_2"
+    assert recovery_integration["failed_stage_can_retry"] is True
+    assert recovery_integration["failed_stage_can_skip"] is True
+    assert recovery_integration["public_safe_error_summary_present"] is True
+    assert recovery_integration["raw_provider_body_persisted"] is False
+    assert recovery_integration["raw_model_output_persisted"] is False
+    assert (
+        recovery_integration["gui_recommended_surface_id"]
+        == "observer_workspace"
+    )
+    assert recovery_integration["overview_is_default_section"] is True
+    assert recovery_integration["filesystem_search_used"] is False
+    assert recovery_integration["command_executed"] is False
+    assert recovery_integration["unsafe_path_hits"] == []
+    assert recovery_integration["production_db_path_included"] is False
+    assert recovery_integration["forbidden_hits"] == []
+    assert (
+        tmp_path / WORKSPACE_RECOVERY_INTEGRATION_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_RECOVERY_INTEGRATION_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_RECOVERY_INTEGRATION_PREVIEW_NAME
+    ).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -2890,6 +2936,40 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in recovery_html.casefold()
     assert "http://" not in recovery_html.casefold()
     assert "https://" not in recovery_html.casefold()
+    recovery_integration_md = (
+        tmp_path / WORKSPACE_RECOVERY_INTEGRATION_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    recovery_integration_html = (
+        tmp_path / WORKSPACE_RECOVERY_INTEGRATION_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Workspace recovery integration smoke",
+        "工作区恢复集成 smoke",
+        "Recovery Status / 恢复状态",
+        "Run Recovery Manifest / 运行恢复清单",
+        "Operator Recovery / 操作员恢复",
+        "Action Required / 需要处理",
+        "All Stages Completed / 全部阶段完成",
+        "Failed Stage / 失败阶段",
+        "Can Retry / 可重试",
+        "Can Skip / 可跳过",
+        "No Automatic Retry / 无自动重试",
+        "Next Operator Action / 下一步操作员动作",
+        "Public-safe Error Summary / 公开安全错误摘要",
+        "Diagnostics / 诊断",
+        "Overview / 总览",
+        "automatic_retry_used=false",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "No command executed / 未执行命令",
+    ):
+        assert text in recovery_integration_md
+    assert "Recovery Status / 恢复状态" in recovery_integration_html
+    assert "<script" not in recovery_integration_html.casefold()
+    assert "src=" not in recovery_integration_html.casefold()
+    assert "http://" not in recovery_integration_html.casefold()
+    assert "https://" not in recovery_integration_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

@@ -108,6 +108,50 @@ class LocalProviderRunRecoveryManifest:
         return payload
 
 
+@dataclass(frozen=True)
+class WorkspaceRecoveryIntegration:
+    workspace_recovery_integrated: bool
+    title: str = "Recovery Status / 恢复状态"
+    overview_includes_recovery: bool = True
+    diagnostics_include_recovery_manifest: bool = True
+    run_recovery_manifest_present: bool = False
+    stage_count: int = 0
+    completed_stage_count: int = 0
+    failed_stage_count: int = 0
+    skipped_stage_count: int = 0
+    blocked_stage_count: int = 0
+    operator_action_required: bool = False
+    automatic_retry_used: bool = False
+    next_recommended_operator_action: str = ""
+    failed_stage_id: str = ""
+    failed_stage_can_retry: bool = False
+    failed_stage_can_skip: bool = False
+    public_safe_error_summary: str = ""
+    public_safe_error_summary_present: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    gui_recommended_surface_id: str = "observer_workspace"
+    overview_is_default_section: bool = True
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
 _STAGE_DEFINITIONS: tuple[
     tuple[str, str, bool, tuple[str, ...]], ...
 ] = (
@@ -477,6 +521,289 @@ def render_run_recovery_smoke_markdown(payload: Mapping[str, Any]) -> str:
     )
 
 
+def build_workspace_recovery_integration(
+    manifest: LocalProviderRunRecoveryManifest,
+) -> WorkspaceRecoveryIntegration:
+    failed_stage = next(
+        (stage for stage in manifest.stages if stage.status == "failed"),
+        None,
+    )
+    if manifest.operator_action_required and failed_stage is not None:
+        next_action = failed_stage.next_recommended_operator_action
+    elif manifest.operator_action_required:
+        next_action = "Resolve the blocked stage before continuing."
+    else:
+        next_action = "No action required / 无需操作"
+    integration = WorkspaceRecoveryIntegration(
+        workspace_recovery_integrated=manifest.run_recovery_manifest_present,
+        run_recovery_manifest_present=manifest.run_recovery_manifest_present,
+        stage_count=manifest.stage_count,
+        completed_stage_count=manifest.completed_stage_count,
+        failed_stage_count=manifest.failed_stage_count,
+        skipped_stage_count=manifest.skipped_stage_count,
+        blocked_stage_count=manifest.blocked_stage_count,
+        operator_action_required=manifest.operator_action_required,
+        automatic_retry_used=manifest.automatic_retry_used,
+        next_recommended_operator_action=next_action,
+        failed_stage_id=failed_stage.stage_id if failed_stage else "",
+        failed_stage_can_retry=failed_stage.can_retry if failed_stage else False,
+        failed_stage_can_skip=failed_stage.can_skip if failed_stage else False,
+        public_safe_error_summary=(
+            failed_stage.public_safe_error_summary if failed_stage else ""
+        ),
+        public_safe_error_summary_present=bool(
+            failed_stage and failed_stage.public_safe_error_summary
+        ),
+        raw_provider_body_persisted=manifest.raw_provider_body_persisted,
+        raw_model_output_persisted=manifest.raw_model_output_persisted,
+        filesystem_search_used=manifest.filesystem_search_used,
+        files_copied=manifest.files_copied,
+        archive_created=manifest.archive_created,
+        upload_attempted=manifest.upload_attempted,
+        email_sent=manifest.email_sent,
+        command_executed=manifest.command_executed,
+        file_opened=manifest.file_opened,
+        public_safe=manifest.public_safe,
+        dev_only=manifest.dev_only,
+        not_authoritative=manifest.not_authoritative,
+        production_db_touched=manifest.production_db_touched,
+        canonical_state_mutated=manifest.canonical_state_mutated,
+        review_enqueued=manifest.review_enqueued,
+        table_loop_used=manifest.table_loop_used,
+        behavior_memory_updated=manifest.behavior_memory_updated,
+    )
+    return sanitize_workspace_recovery_integration(integration)
+
+
+def sanitize_workspace_recovery_integration(
+    integration: WorkspaceRecoveryIntegration,
+) -> WorkspaceRecoveryIntegration:
+    text = json.dumps(integration.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_workspace_recovery_integration()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_workspace_recovery_integration()
+    if integration.gui_recommended_surface_id != "observer_workspace":
+        return _empty_workspace_recovery_integration()
+    if not integration.overview_is_default_section:
+        return _empty_workspace_recovery_integration()
+    if integration.automatic_retry_used:
+        return _empty_workspace_recovery_integration()
+    if any(
+        (
+            integration.filesystem_search_used,
+            integration.files_copied,
+            integration.archive_created,
+            integration.upload_attempted,
+            integration.email_sent,
+            integration.command_executed,
+            integration.file_opened,
+        )
+    ):
+        return _empty_workspace_recovery_integration()
+    return integration
+
+
+def render_workspace_recovery_summary_markdown(
+    integration: WorkspaceRecoveryIntegration,
+) -> str:
+    state_label = (
+        "Action Required / 需要处理"
+        if integration.operator_action_required
+        else "All Stages Completed / 全部阶段完成"
+    )
+    return "\n".join(
+        (
+            f"## {integration.title}",
+            "",
+            "Overview / 总览",
+            state_label,
+            f"completed={integration.completed_stage_count}",
+            f"failed={integration.failed_stage_count}",
+            f"skipped={integration.skipped_stage_count}",
+            f"blocked={integration.blocked_stage_count}",
+            f"Next Operator Action / 下一步操作员动作: "
+            f"{integration.next_recommended_operator_action}",
+            "",
+            "## Diagnostics / 诊断",
+            "Run Recovery Manifest / 运行恢复清单",
+            "Operator Recovery / 操作员恢复",
+            f"stage_count={integration.stage_count}",
+            f"Failed Stage / 失败阶段: {integration.failed_stage_id or 'none'}",
+            f"Can Retry / 可重试: {str(integration.failed_stage_can_retry).lower()}",
+            f"Can Skip / 可跳过: {str(integration.failed_stage_can_skip).lower()}",
+            "No Automatic Retry / 无自动重试",
+            "Public-safe Error Summary / 公开安全错误摘要: "
+            f"{integration.public_safe_error_summary or 'none'}",
+            f"automatic_retry_used={str(integration.automatic_retry_used).lower()}",
+            f"raw_provider_body_persisted={str(integration.raw_provider_body_persisted).lower()}",
+            f"raw_model_output_persisted={str(integration.raw_model_output_persisted).lower()}",
+            f"filesystem_search_used={str(integration.filesystem_search_used).lower()}",
+            "No command executed / 未执行命令",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_workspace_recovery_summary_html(
+    integration: WorkspaceRecoveryIntegration,
+) -> str:
+    state_label = (
+        "Action Required / 需要处理"
+        if integration.operator_action_required
+        else "All Stages Completed / 全部阶段完成"
+    )
+    return (
+        '<section class="workspace-recovery" data-dev-only="true">'
+        f"<h2>{escape(integration.title)}</h2>"
+        "<h3>Overview / 总览</h3>"
+        f"<p><strong>{escape(state_label)}</strong></p>"
+        f"<p>completed={integration.completed_stage_count}; "
+        f"failed={integration.failed_stage_count}; "
+        f"skipped={integration.skipped_stage_count}; "
+        f"blocked={integration.blocked_stage_count}</p>"
+        "<p>Next Operator Action / 下一步操作员动作: "
+        f"{escape(integration.next_recommended_operator_action)}</p>"
+        "<h3>Diagnostics / 诊断</h3>"
+        "<p>Run Recovery Manifest / 运行恢复清单; "
+        "Operator Recovery / 操作员恢复</p>"
+        f"<p>Failed Stage / 失败阶段: "
+        f"{escape(integration.failed_stage_id or 'none')}</p>"
+        f"<p>Can Retry / 可重试: "
+        f"{str(integration.failed_stage_can_retry).lower()}; "
+        f"Can Skip / 可跳过: "
+        f"{str(integration.failed_stage_can_skip).lower()}</p>"
+        "<p>No Automatic Retry / 无自动重试</p>"
+        "<p>Public-safe Error Summary / 公开安全错误摘要: "
+        f"{escape(integration.public_safe_error_summary or 'none')}</p>"
+        "<p>No command executed / 未执行命令; No production DB; "
+        "No canonical mutation; No review enqueue; No table-loop; "
+        "No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def build_workspace_recovery_integration_smoke_summary(
+    manifest: LocalProviderRunRecoveryManifest,
+) -> JsonObject:
+    integration = build_workspace_recovery_integration(manifest)
+    failure_manifest = build_local_provider_run_recovery_manifest(
+        {"launcher_completed": True, "completed_runs": 3},
+        failure_fixture="invalid_json_mid_variant",
+    )
+    failure = build_workspace_recovery_integration(failure_manifest)
+    markdown = render_workspace_recovery_summary_markdown(integration)
+    html = render_workspace_recovery_summary_html(integration)
+    combined = (
+        json.dumps(integration.as_payload(), ensure_ascii=False)
+        + "\n"
+        + markdown
+        + "\n"
+        + html
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_escape_check_passed = _workspace_integration_html_escape_check(
+        integration
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            integration.workspace_recovery_integrated,
+            integration.overview_includes_recovery,
+            integration.diagnostics_include_recovery_manifest,
+            integration.run_recovery_manifest_present,
+            integration.stage_count == 10,
+            integration.completed_stage_count == 10,
+            not integration.operator_action_required,
+            not integration.automatic_retry_used,
+            failure.operator_action_required,
+            failure.failed_stage_id == "variant_2",
+            failure.failed_stage_can_retry,
+            failure.failed_stage_can_skip,
+            "retry" in failure.next_recommended_operator_action.casefold(),
+            "skip" in failure.next_recommended_operator_action.casefold(),
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **integration.as_payload(),
+        "failure_fixture_integrated": failure.workspace_recovery_integrated,
+        "failure_fixture_operator_action_required": (
+            failure.operator_action_required
+        ),
+        "failure_fixture_failed_stage_id": failure.failed_stage_id,
+        "failed_stage_can_retry": failure.failed_stage_can_retry,
+        "failed_stage_can_skip": failure.failed_stage_can_skip,
+        "failure_fixture_next_recommended_operator_action": (
+            failure.next_recommended_operator_action
+        ),
+        "failure_fixture_public_safe_error_summary": (
+            failure.public_safe_error_summary
+        ),
+        "public_safe_error_summary_present": (
+            failure.public_safe_error_summary_present
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_recovery_integration_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Workspace recovery integration smoke",
+            "",
+            "工作区恢复集成 smoke",
+            "",
+            "Recovery Status / 恢复状态",
+            "Run Recovery Manifest / 运行恢复清单",
+            "Operator Recovery / 操作员恢复",
+            "Action Required / 需要处理",
+            "All Stages Completed / 全部阶段完成",
+            "Failed Stage / 失败阶段",
+            "Can Retry / 可重试",
+            "Can Skip / 可跳过",
+            "No Automatic Retry / 无自动重试",
+            "Next Operator Action / 下一步操作员动作",
+            "Public-safe Error Summary / 公开安全错误摘要",
+            "Diagnostics / 诊断",
+            "Overview / 总览",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"automatic_retry_used={str(bool(payload.get('automatic_retry_used'))).lower()}",
+            f"raw_provider_body_persisted={str(bool(payload.get('raw_provider_body_persisted'))).lower()}",
+            f"raw_model_output_persisted={str(bool(payload.get('raw_model_output_persisted'))).lower()}",
+            f"filesystem_search_used={str(bool(payload.get('filesystem_search_used'))).lower()}",
+            "No command executed / 未执行命令",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def _apply_failure_fixture(
     stages: Sequence[RunRecoveryStage],
     fixture: str,
@@ -591,9 +918,38 @@ def _html_escape_check(manifest: LocalProviderRunRecoveryManifest) -> bool:
     )
 
 
+def _workspace_integration_html_escape_check(
+    integration: WorkspaceRecoveryIntegration,
+) -> bool:
+    unsafe = replace(
+        integration,
+        title="<script>alert(1)</script>",
+        next_recommended_operator_action="<b>unsafe</b>",
+        public_safe_error_summary="<img src=x onerror=alert(1)>",
+    )
+    html = render_workspace_recovery_summary_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+    )
+
+
 def _empty_manifest() -> LocalProviderRunRecoveryManifest:
     return LocalProviderRunRecoveryManifest(
         run_recovery_manifest_present=False,
         markdown_render_present=False,
         html_render_present=False,
+    )
+
+
+def _empty_workspace_recovery_integration() -> WorkspaceRecoveryIntegration:
+    return WorkspaceRecoveryIntegration(
+        workspace_recovery_integrated=False,
+        overview_includes_recovery=False,
+        diagnostics_include_recovery_manifest=False,
+        gui_recommended_surface_id="",
+        overview_is_default_section=False,
     )

@@ -7,9 +7,14 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_local_provider_run_recovery_manifest,
     build_recovery_failure_fixtures,
     build_run_recovery_smoke_summary,
+    build_workspace_recovery_integration,
+    build_workspace_recovery_integration_smoke_summary,
     render_run_recovery_manifest_html,
     render_run_recovery_manifest_markdown,
     render_run_recovery_smoke_markdown,
+    render_workspace_recovery_integration_smoke_markdown,
+    render_workspace_recovery_summary_html,
+    render_workspace_recovery_summary_markdown,
 )
 
 
@@ -201,6 +206,111 @@ def test_unsupported_failure_fixture_fails_closed() -> None:
     )
 
     assert manifest.run_recovery_manifest_present is False
+
+
+def test_workspace_recovery_integrates_success_and_failure_states() -> None:
+    successful_manifest = build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+    success = build_workspace_recovery_integration(successful_manifest)
+
+    assert success.workspace_recovery_integrated is True
+    assert success.overview_includes_recovery is True
+    assert success.diagnostics_include_recovery_manifest is True
+    assert success.run_recovery_manifest_present is True
+    assert success.stage_count == 10
+    assert success.completed_stage_count == 10
+    assert success.failed_stage_count == 0
+    assert success.operator_action_required is False
+    assert success.automatic_retry_used is False
+    assert success.next_recommended_operator_action == "No action required / 无需操作"
+    assert success.gui_recommended_surface_id == "observer_workspace"
+    assert success.overview_is_default_section is True
+
+    failure_manifest = build_local_provider_run_recovery_manifest(
+        SUCCESSFUL_RUN,
+        failure_fixture="invalid_json_mid_variant",
+    )
+    failure = build_workspace_recovery_integration(failure_manifest)
+    assert failure.operator_action_required is True
+    assert failure.failed_stage_id == "variant_2"
+    assert failure.failed_stage_can_retry is True
+    assert failure.failed_stage_can_skip is True
+    assert "retry" in failure.next_recommended_operator_action.casefold()
+    assert "skip" in failure.next_recommended_operator_action.casefold()
+    assert failure.public_safe_error_summary_present is True
+    assert failure.raw_provider_body_persisted is False
+    assert failure.raw_model_output_persisted is False
+
+
+def test_workspace_recovery_render_and_smoke_are_public_safe() -> None:
+    manifest = build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+    integration = build_workspace_recovery_integration(manifest)
+    markdown = render_workspace_recovery_summary_markdown(integration)
+    html = render_workspace_recovery_summary_html(integration)
+    smoke = build_workspace_recovery_integration_smoke_summary(manifest)
+    smoke_markdown = render_workspace_recovery_integration_smoke_markdown(smoke)
+    combined = json.dumps(smoke, ensure_ascii=False) + markdown + html
+
+    assert smoke["success"] is True
+    assert smoke["workspace_recovery_integrated"] is True
+    assert smoke["overview_includes_recovery"] is True
+    assert smoke["diagnostics_include_recovery_manifest"] is True
+    assert smoke["run_recovery_manifest_present"] is True
+    assert smoke["stage_count"] == 10
+    assert smoke["completed_stage_count"] == 10
+    assert smoke["failed_stage_count"] == 0
+    assert smoke["operator_action_required"] is False
+    assert smoke["automatic_retry_used"] is False
+    assert smoke["next_recommended_operator_action"] == (
+        "No action required / 无需操作"
+    )
+    assert smoke["failure_fixture_integrated"] is True
+    assert smoke["failure_fixture_operator_action_required"] is True
+    assert smoke["failure_fixture_failed_stage_id"] == "variant_2"
+    assert smoke["failed_stage_can_retry"] is True
+    assert smoke["failed_stage_can_skip"] is True
+    assert smoke["public_safe_error_summary_present"] is True
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["raw_model_output_persisted"] is False
+    assert smoke["gui_recommended_surface_id"] == "observer_workspace"
+    assert smoke["overview_is_default_section"] is True
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+    assert "data/coc_runner.db" not in combined
+    assert "raw_provider_body=" not in combined
+    assert "raw_model_output=" not in combined
+    for text in (
+        "Workspace recovery integration smoke",
+        "工作区恢复集成 smoke",
+        "Recovery Status / 恢复状态",
+        "Run Recovery Manifest / 运行恢复清单",
+        "Operator Recovery / 操作员恢复",
+        "Action Required / 需要处理",
+        "All Stages Completed / 全部阶段完成",
+        "Failed Stage / 失败阶段",
+        "Can Retry / 可重试",
+        "Can Skip / 可跳过",
+        "No Automatic Retry / 无自动重试",
+        "Next Operator Action / 下一步操作员动作",
+        "Public-safe Error Summary / 公开安全错误摘要",
+        "Diagnostics / 诊断",
+        "Overview / 总览",
+        "automatic_retry_used=false",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "No command executed / 未执行命令",
+    ):
+        assert text in smoke_markdown
 
 
 def test_recovery_module_has_no_runtime_side_effect_implementation() -> None:
