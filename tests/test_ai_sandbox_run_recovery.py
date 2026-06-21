@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from pathlib import Path
 
@@ -9,12 +10,17 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_run_recovery_smoke_summary,
     build_workspace_recovery_integration,
     build_workspace_recovery_integration_smoke_summary,
+    build_operator_recovery_actions,
+    build_operator_recovery_actions_smoke_summary,
     render_run_recovery_manifest_html,
     render_run_recovery_manifest_markdown,
     render_run_recovery_smoke_markdown,
     render_workspace_recovery_integration_smoke_markdown,
     render_workspace_recovery_summary_html,
     render_workspace_recovery_summary_markdown,
+    render_operator_recovery_actions_html,
+    render_operator_recovery_actions_markdown,
+    render_operator_recovery_actions_smoke_markdown,
 )
 
 
@@ -309,6 +315,162 @@ def test_workspace_recovery_render_and_smoke_are_public_safe() -> None:
         "raw_model_output_persisted=false",
         "filesystem_search_used=false",
         "No command executed / 未执行命令",
+    ):
+        assert text in smoke_markdown
+
+
+def test_operator_recovery_actions_are_deterministic_for_success_and_failures() -> None:
+    successful = build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+    first = build_operator_recovery_actions(successful)
+    second = build_operator_recovery_actions(successful)
+
+    assert first.as_payload() == second.as_payload()
+    assert first.operator_recovery_actions_present is True
+    assert first.operator_action_required is False
+    assert first.default_action_id == "review_workspace"
+    assert [action.action_id for action in first.actions] == [
+        "review_workspace",
+        "export_safe_bundle",
+    ]
+    assert not any(action.action_type == "retry_stage" for action in first.actions)
+
+    fixtures = build_recovery_failure_fixtures()
+    invalid = build_operator_recovery_actions(
+        fixtures["invalid_json_mid_variant"]
+    )
+    invalid_ids = [action.action_id for action in invalid.actions]
+    assert invalid.operator_action_required is True
+    assert invalid_ids == [
+        "retry_variant_2",
+        "skip_variant_2",
+        "continue_from_variant_1",
+        "export_diagnostics",
+        "abort_run",
+    ]
+    assert invalid.actions[0].label == "Retry Variant 2 / 重试变体 2"
+    assert invalid.actions[1].label == "Skip Variant 2 / 跳过变体 2"
+    endpoint = build_operator_recovery_actions(
+        fixtures["endpoint_unavailable_preflight"]
+    )
+    assert [action.action_id for action in endpoint.actions] == [
+        "retry_preflight",
+        "export_diagnostics",
+        "abort_run",
+    ]
+    assert not any(action.action_type == "skip_variant" for action in endpoint.actions)
+    missing_model = build_operator_recovery_actions(
+        fixtures["missing_model_preflight"]
+    )
+    assert "retry_preflight" in {
+        action.action_id for action in missing_model.actions
+    }
+    assert not any(
+        "download" in action.action_id or "start_model" in action.action_id
+        for action in missing_model.actions
+    )
+    prior_success = build_operator_recovery_actions(
+        fixtures["failed_variant_after_prior_success"]
+    )
+    assert "continue_from_variant_1" in {
+        action.action_id for action in prior_success.actions
+    }
+    unsafe_resume_manifest = replace(
+        fixtures["failed_variant_after_prior_success"],
+        stages=tuple(
+            replace(stage, safe_to_resume_from_here=False)
+            for stage in fixtures["failed_variant_after_prior_success"].stages
+        ),
+    )
+    unsafe_resume = build_operator_recovery_actions(unsafe_resume_manifest)
+    assert not any(
+        action.action_type == "continue_from_resume_point"
+        for action in unsafe_resume.actions
+    )
+    for model in (first, invalid, endpoint, missing_model, prior_success):
+        assert all(not action.executes_immediately for action in model.actions)
+        assert all(not action.automatic_retry for action in model.actions)
+        assert all(not action.provider_call_planned for action in model.actions)
+
+
+def test_operator_recovery_actions_render_public_safe_smoke() -> None:
+    fixtures = build_recovery_failure_fixtures()
+    model = build_operator_recovery_actions(
+        fixtures["invalid_json_mid_variant"]
+    )
+    markdown = render_operator_recovery_actions_markdown(model)
+    html = render_operator_recovery_actions_html(model)
+    smoke = build_operator_recovery_actions_smoke_summary()
+    smoke_markdown = render_operator_recovery_actions_smoke_markdown(smoke)
+    combined = json.dumps(smoke, ensure_ascii=False) + markdown + html
+
+    assert smoke["success"] is True
+    assert smoke["operator_recovery_actions_present"] is True
+    assert smoke["action_count"] == 5
+    assert smoke["successful_run_actions_present"] is True
+    assert smoke["failure_fixture_actions_present"] is True
+    assert smoke["invalid_json_retry_action_present"] is True
+    assert smoke["invalid_json_skip_action_present"] is True
+    assert smoke["endpoint_unavailable_retry_preflight_present"] is True
+    assert smoke["missing_model_no_auto_download"] is True
+    assert smoke["failed_variant_prior_success_preserved"] is True
+    assert smoke["default_action_id"] == "review_workspace"
+    assert smoke["operator_action_required"] is True
+    assert smoke["all_actions_require_confirmation_when_destructive"] is True
+    assert smoke["all_actions_execute_immediately_false"] is True
+    for key in (
+        "automatic_retry_used",
+        "provider_call_planned",
+        "command_executed",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "file_opened",
+        "settings_persisted",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["markdown_render_present"] is True
+    assert smoke["html_render_present"] is True
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["production_db_path_included"] is False
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+    assert "data/coc_runner.db" not in combined
+    assert "raw_provider_body=" not in combined
+    assert "raw_model_output=" not in combined
+    for text in (
+        "Operator recovery actions smoke",
+        "操作员恢复动作 smoke",
+        "Operator Recovery Actions / 操作员恢复动作",
+        "Available Actions / 可用动作",
+        "Retry Stage / 重试阶段",
+        "Skip Variant / 跳过变体",
+        "Continue from Resume Point / 从恢复点继续",
+        "Abort Run / 中止运行",
+        "Export Diagnostics / 导出诊断",
+        "Review Workspace / 查看工作区",
+        "No Action Required / 无需操作",
+        "Requires Confirmation / 需要确认",
+        "Does Not Execute / 不会立即执行",
+        "No Automatic Retry / 无自动重试",
+        "automatic_retry_used=false",
+        "provider_call_planned=false",
+        "command_executed=false",
+        "settings_persisted=false",
     ):
         assert text in smoke_markdown
 

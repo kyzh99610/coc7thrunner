@@ -152,6 +152,58 @@ class WorkspaceRecoveryIntegration:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class OperatorRecoveryAction:
+    action_id: str
+    label: str
+    action_type: str
+    target_stage_id: str = ""
+    requires_operator_confirmation: bool = True
+    executes_immediately: bool = False
+    automatic_retry: bool = False
+    provider_call_planned: bool = False
+    safe_to_show: bool = True
+    public_safe_reason: str = ""
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class OperatorRecoveryActions:
+    operator_recovery_actions_present: bool
+    title: str = "Operator Recovery Actions / 操作员恢复动作"
+    action_count: int = 0
+    actions: tuple[OperatorRecoveryAction, ...] = field(default_factory=tuple)
+    default_action_id: str = ""
+    operator_action_required: bool = False
+    automatic_retry_used: bool = False
+    provider_call_planned: bool = False
+    command_executed: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["actions"] = [action.as_payload() for action in self.actions]
+        return payload
+
+
 _STAGE_DEFINITIONS: tuple[
     tuple[str, str, bool, tuple[str, ...]], ...
 ] = (
@@ -804,6 +856,418 @@ def render_workspace_recovery_integration_smoke_markdown(
     )
 
 
+def build_operator_recovery_actions(
+    manifest: LocalProviderRunRecoveryManifest,
+) -> OperatorRecoveryActions:
+    failed = next(
+        (stage for stage in manifest.stages if stage.status == "failed"),
+        None,
+    )
+    actions: list[OperatorRecoveryAction] = []
+    if failed is None:
+        actions.extend(
+            (
+                _action(
+                    "review_workspace",
+                    "Review Workspace / 查看工作区",
+                    "review_workspace",
+                    requires_confirmation=False,
+                    reason="Review the completed public-safe Observer Workspace.",
+                ),
+                _action(
+                    "export_safe_bundle",
+                    "Export Safe Bundle / 导出安全包",
+                    "export_safe_bundle",
+                    reason="Prepare the existing public-safe bundle after confirmation.",
+                ),
+            )
+        )
+        default_action_id = "review_workspace"
+    else:
+        failed_label_parts = failed.label.split(" / ", 1)
+        failed_label_en = failed_label_parts[0]
+        failed_label_zh = failed_label_parts[-1]
+        if failed.can_retry:
+            actions.append(
+                _action(
+                    f"retry_{failed.stage_id}",
+                    f"Retry {failed_label_en} / 重试{failed_label_zh}",
+                    "retry_stage",
+                    target_stage_id=failed.stage_id,
+                    reason="Retry only the failed stage after explicit operator confirmation.",
+                )
+            )
+        if failed.can_skip and failed.stage_id.startswith("variant_"):
+            actions.append(
+                _action(
+                    f"skip_{failed.stage_id}",
+                    f"Skip {failed_label_en} / 跳过{failed_label_zh}",
+                    "skip_variant",
+                    target_stage_id=failed.stage_id,
+                    reason="Skip only the failed variant after explicit operator confirmation.",
+                )
+            )
+        resume_stage = _latest_safe_resume_stage(manifest, failed.stage_id)
+        if resume_stage is not None:
+            actions.append(
+                _action(
+                    f"continue_from_{resume_stage.stage_id}",
+                    "Continue from Resume Point / 从恢复点继续",
+                    "continue_from_resume_point",
+                    target_stage_id=resume_stage.stage_id,
+                    reason="Continue only from the latest manifest-approved safe resume point.",
+                )
+            )
+        actions.extend(
+            (
+                _action(
+                    "export_diagnostics",
+                    "Export Diagnostics / 导出诊断",
+                    "export_diagnostics",
+                    reason="Render public-safe diagnostics without provider output.",
+                ),
+                _action(
+                    "abort_run",
+                    "Abort Run / 中止运行",
+                    "abort_run",
+                    reason="Stop this dev-only run after explicit operator confirmation.",
+                ),
+            )
+        )
+        default_action_id = actions[0].action_id if actions else "abort_run"
+
+    model = OperatorRecoveryActions(
+        operator_recovery_actions_present=bool(actions),
+        action_count=len(actions),
+        actions=tuple(actions),
+        default_action_id=default_action_id,
+        operator_action_required=manifest.operator_action_required,
+    )
+    return sanitize_operator_recovery_actions(model)
+
+
+def sanitize_operator_recovery_actions(
+    model: OperatorRecoveryActions,
+) -> OperatorRecoveryActions:
+    text = json.dumps(model.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_operator_recovery_actions()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_operator_recovery_actions()
+    if any(
+        (
+            model.automatic_retry_used,
+            model.provider_call_planned,
+            model.command_executed,
+            model.filesystem_search_used,
+            model.files_copied,
+            model.archive_created,
+            model.upload_attempted,
+            model.email_sent,
+            model.file_opened,
+            model.settings_persisted,
+        )
+    ):
+        return _empty_operator_recovery_actions()
+    seen: set[str] = set()
+    for action in model.actions:
+        if action.action_id in seen or not re.fullmatch(
+            r"[a-z0-9_]+", action.action_id
+        ):
+            return _empty_operator_recovery_actions()
+        seen.add(action.action_id)
+        if action.executes_immediately or action.automatic_retry:
+            return _empty_operator_recovery_actions()
+        if action.provider_call_planned or not action.safe_to_show:
+            return _empty_operator_recovery_actions()
+    if model.default_action_id not in seen:
+        return _empty_operator_recovery_actions()
+    return model
+
+
+def render_operator_recovery_actions_markdown(
+    model: OperatorRecoveryActions,
+) -> str:
+    lines = [
+        f"# {model.title}",
+        "",
+        "Available Actions / 可用动作",
+        "Retry Stage / 重试阶段",
+        "Skip Variant / 跳过变体",
+        "Continue from Resume Point / 从恢复点继续",
+        "Abort Run / 中止运行",
+        "Export Diagnostics / 导出诊断",
+        "Review Workspace / 查看工作区",
+        "No Action Required / 无需操作",
+        "Requires Confirmation / 需要确认",
+        "Does Not Execute / 不会立即执行",
+        "No Automatic Retry / 无自动重试",
+        "",
+    ]
+    for action in model.actions:
+        lines.extend(
+            (
+                f"## {action.label}",
+                f"- action_id={action.action_id}",
+                f"- action_type={action.action_type}",
+                f"- target_stage_id={action.target_stage_id or 'none'}",
+                f"- requires_operator_confirmation="
+                f"{str(action.requires_operator_confirmation).lower()}",
+                f"- executes_immediately={str(action.executes_immediately).lower()}",
+                f"- automatic_retry={str(action.automatic_retry).lower()}",
+                f"- public_safe_reason={action.public_safe_reason}",
+                "",
+            )
+        )
+    lines.extend(
+        (
+            f"default_action_id={model.default_action_id}",
+            f"operator_action_required={str(model.operator_action_required).lower()}",
+            f"automatic_retry_used={str(model.automatic_retry_used).lower()}",
+            f"provider_call_planned={str(model.provider_call_planned).lower()}",
+            f"command_executed={str(model.command_executed).lower()}",
+            f"raw_provider_body_persisted={str(model.raw_provider_body_persisted).lower()}",
+            f"raw_model_output_persisted={str(model.raw_model_output_persisted).lower()}",
+            f"filesystem_search_used={str(model.filesystem_search_used).lower()}",
+            f"settings_persisted={str(model.settings_persisted).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return "\n".join(lines)
+
+
+def render_operator_recovery_actions_html(
+    model: OperatorRecoveryActions,
+) -> str:
+    cards = "".join(
+        (
+            '<article class="recovery-action">'
+            f"<h2>{escape(action.label)}</h2>"
+            f"<code>{escape(action.action_id)}</code>"
+            f"<p>Requires Confirmation / 需要确认: "
+            f"{str(action.requires_operator_confirmation).lower()}</p>"
+            "<p>Does Not Execute / 不会立即执行; "
+            "No Automatic Retry / 无自动重试</p>"
+            f"<p>{escape(action.public_safe_reason)}</p>"
+            "</article>"
+        )
+        for action in model.actions
+    )
+    return (
+        '<main class="operator-recovery-actions" data-preview-only="true">'
+        f"<h1>{escape(model.title)}</h1>"
+        "<p>Available Actions / 可用动作</p>"
+        f"{cards}"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</main>"
+    )
+
+
+def build_operator_recovery_actions_smoke_summary() -> JsonObject:
+    successful_manifest = build_local_provider_run_recovery_manifest(
+        {"launcher_completed": True, "completed_runs": 3}
+    )
+    fixtures = build_recovery_failure_fixtures()
+    success_actions = build_operator_recovery_actions(successful_manifest)
+    invalid_actions = build_operator_recovery_actions(
+        fixtures["invalid_json_mid_variant"]
+    )
+    endpoint_actions = build_operator_recovery_actions(
+        fixtures["endpoint_unavailable_preflight"]
+    )
+    missing_model_actions = build_operator_recovery_actions(
+        fixtures["missing_model_preflight"]
+    )
+    prior_success_actions = build_operator_recovery_actions(
+        fixtures["failed_variant_after_prior_success"]
+    )
+    markdown = render_operator_recovery_actions_markdown(invalid_actions)
+    html = render_operator_recovery_actions_html(invalid_actions)
+    combined = (
+        json.dumps(
+            {
+                "success": success_actions.as_payload(),
+                "invalid": invalid_actions.as_payload(),
+                "endpoint": endpoint_actions.as_payload(),
+                "missing_model": missing_model_actions.as_payload(),
+                "prior_success": prior_success_actions.as_payload(),
+            },
+            ensure_ascii=False,
+        )
+        + markdown
+        + html
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_escape_check_passed = _actions_html_escape_check(invalid_actions)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+
+    def ids(model: OperatorRecoveryActions) -> set[str]:
+        return {action.action_id for action in model.actions}
+
+    all_models = (
+        success_actions,
+        invalid_actions,
+        endpoint_actions,
+        missing_model_actions,
+        prior_success_actions,
+    )
+    destructive_types = {
+        "retry_stage",
+        "skip_variant",
+        "continue_from_resume_point",
+        "abort_run",
+        "export_safe_bundle",
+        "export_diagnostics",
+    }
+    success = all(
+        (
+            success_actions.operator_recovery_actions_present,
+            ids(success_actions) == {"review_workspace", "export_safe_bundle"},
+            invalid_actions.operator_action_required,
+            {"retry_variant_2", "skip_variant_2", "export_diagnostics", "abort_run"}
+            <= ids(invalid_actions),
+            "retry_preflight" in ids(endpoint_actions),
+            not any(action.action_type == "skip_variant" for action in endpoint_actions.actions),
+            "retry_preflight" in ids(missing_model_actions),
+            "continue_from_variant_1" in ids(prior_success_actions),
+            all(
+                not action.executes_immediately and not action.automatic_retry
+                for model in all_models
+                for action in model.actions
+            ),
+            all(
+                action.requires_operator_confirmation
+                for model in all_models
+                for action in model.actions
+                if action.action_type in destructive_types
+            ),
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "operator_recovery_actions_present": (
+            success_actions.operator_recovery_actions_present
+        ),
+        "action_count": invalid_actions.action_count,
+        "successful_run_actions_present": bool(success_actions.actions),
+        "failure_fixture_actions_present": bool(invalid_actions.actions),
+        "invalid_json_retry_action_present": (
+            "retry_variant_2" in ids(invalid_actions)
+        ),
+        "invalid_json_skip_action_present": (
+            "skip_variant_2" in ids(invalid_actions)
+        ),
+        "endpoint_unavailable_retry_preflight_present": (
+            "retry_preflight" in ids(endpoint_actions)
+        ),
+        "missing_model_no_auto_download": not any(
+            "download" in action.action_id or "start_model" in action.action_id
+            for action in missing_model_actions.actions
+        ),
+        "failed_variant_prior_success_preserved": (
+            "continue_from_variant_1" in ids(prior_success_actions)
+        ),
+        "default_action_id": success_actions.default_action_id,
+        "operator_action_required": invalid_actions.operator_action_required,
+        "all_actions_require_confirmation_when_destructive": all(
+            action.requires_operator_confirmation
+            for model in all_models
+            for action in model.actions
+            if action.action_type in destructive_types
+        ),
+        "all_actions_execute_immediately_false": all(
+            not action.executes_immediately
+            for model in all_models
+            for action in model.actions
+        ),
+        "automatic_retry_used": False,
+        "provider_call_planned": False,
+        "command_executed": False,
+        "raw_provider_body_persisted": False,
+        "raw_model_output_persisted": False,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "forbidden_hits": forbidden_hits,
+        "successful_actions": success_actions.as_payload(),
+        "invalid_json_actions": invalid_actions.as_payload(),
+        "endpoint_unavailable_actions": endpoint_actions.as_payload(),
+        "missing_model_actions": missing_model_actions.as_payload(),
+        "failed_variant_after_prior_success_actions": prior_success_actions.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_operator_recovery_actions_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Operator recovery actions smoke",
+            "",
+            "操作员恢复动作 smoke",
+            "",
+            "Operator Recovery Actions / 操作员恢复动作",
+            "Available Actions / 可用动作",
+            "Retry Stage / 重试阶段",
+            "Skip Variant / 跳过变体",
+            "Continue from Resume Point / 从恢复点继续",
+            "Abort Run / 中止运行",
+            "Export Diagnostics / 导出诊断",
+            "Review Workspace / 查看工作区",
+            "No Action Required / 无需操作",
+            "Requires Confirmation / 需要确认",
+            "Does Not Execute / 不会立即执行",
+            "No Automatic Retry / 无自动重试",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"automatic_retry_used={str(bool(payload.get('automatic_retry_used'))).lower()}",
+            f"provider_call_planned={str(bool(payload.get('provider_call_planned'))).lower()}",
+            f"command_executed={str(bool(payload.get('command_executed'))).lower()}",
+            f"raw_provider_body_persisted={str(bool(payload.get('raw_provider_body_persisted'))).lower()}",
+            f"raw_model_output_persisted={str(bool(payload.get('raw_model_output_persisted'))).lower()}",
+            f"filesystem_search_used={str(bool(payload.get('filesystem_search_used'))).lower()}",
+            f"settings_persisted={str(bool(payload.get('settings_persisted'))).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def _apply_failure_fixture(
     stages: Sequence[RunRecoveryStage],
     fixture: str,
@@ -875,6 +1339,38 @@ def _successful_run_summary(run_summary: Mapping[str, Any]) -> bool:
     ) >= 3
 
 
+def _action(
+    action_id: str,
+    label: str,
+    action_type: str,
+    *,
+    target_stage_id: str = "",
+    requires_confirmation: bool = True,
+    reason: str,
+) -> OperatorRecoveryAction:
+    return OperatorRecoveryAction(
+        action_id=action_id,
+        label=label,
+        action_type=action_type,
+        target_stage_id=target_stage_id,
+        requires_operator_confirmation=requires_confirmation,
+        public_safe_reason=reason,
+    )
+
+
+def _latest_safe_resume_stage(
+    manifest: LocalProviderRunRecoveryManifest,
+    failed_stage_id: str,
+) -> RunRecoveryStage | None:
+    rows = []
+    for stage in manifest.stages:
+        if stage.stage_id == failed_stage_id:
+            break
+        if stage.status == "completed" and stage.safe_to_resume_from_here:
+            rows.append(stage)
+    return rows[-1] if rows else None
+
+
 def _count_status(stages: Sequence[RunRecoveryStage], status: str) -> int:
     return sum(stage.status == status for stage in stages)
 
@@ -937,6 +1433,29 @@ def _workspace_integration_html_escape_check(
     )
 
 
+def _actions_html_escape_check(model: OperatorRecoveryActions) -> bool:
+    unsafe = replace(
+        model,
+        title="<script>alert(1)</script>",
+        actions=(
+            replace(
+                model.actions[0],
+                label="<b>unsafe</b>",
+                public_safe_reason="<img src=x onerror=alert(1)>",
+            ),
+            *model.actions[1:],
+        ),
+    )
+    html = render_operator_recovery_actions_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+    )
+
+
 def _empty_manifest() -> LocalProviderRunRecoveryManifest:
     return LocalProviderRunRecoveryManifest(
         run_recovery_manifest_present=False,
@@ -952,4 +1471,10 @@ def _empty_workspace_recovery_integration() -> WorkspaceRecoveryIntegration:
         diagnostics_include_recovery_manifest=False,
         gui_recommended_surface_id="",
         overview_is_default_section=False,
+    )
+
+
+def _empty_operator_recovery_actions() -> OperatorRecoveryActions:
+    return OperatorRecoveryActions(
+        operator_recovery_actions_present=False,
     )

@@ -78,6 +78,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     WORKSPACE_RECOVERY_INTEGRATION_SMOKE_JSON_NAME,
     WORKSPACE_RECOVERY_INTEGRATION_SMOKE_MD_NAME,
     WORKSPACE_RECOVERY_INTEGRATION_PREVIEW_NAME,
+    OPERATOR_RECOVERY_ACTIONS_SMOKE_JSON_NAME,
+    OPERATOR_RECOVERY_ACTIONS_SMOKE_MD_NAME,
+    OPERATOR_RECOVERY_ACTIONS_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -1929,6 +1932,55 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (
         tmp_path / WORKSPACE_RECOVERY_INTEGRATION_PREVIEW_NAME
     ).exists()
+    recovery_actions = payload["operator_recovery_actions_smoke_summary"]
+    assert recovery_actions["success"] is True
+    assert recovery_actions["operator_recovery_actions_present"] is True
+    assert recovery_actions["action_count"] == 5
+    assert recovery_actions["successful_run_actions_present"] is True
+    assert recovery_actions["failure_fixture_actions_present"] is True
+    assert recovery_actions["invalid_json_retry_action_present"] is True
+    assert recovery_actions["invalid_json_skip_action_present"] is True
+    assert (
+        recovery_actions["endpoint_unavailable_retry_preflight_present"]
+        is True
+    )
+    assert recovery_actions["missing_model_no_auto_download"] is True
+    assert recovery_actions["failed_variant_prior_success_preserved"] is True
+    assert recovery_actions["default_action_id"] == "review_workspace"
+    assert recovery_actions["operator_action_required"] is True
+    assert (
+        recovery_actions["all_actions_require_confirmation_when_destructive"]
+        is True
+    )
+    assert recovery_actions["all_actions_execute_immediately_false"] is True
+    for key in (
+        "automatic_retry_used",
+        "provider_call_planned",
+        "command_executed",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "file_opened",
+        "settings_persisted",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert recovery_actions[key] is False
+    assert recovery_actions["unsafe_path_hits"] == []
+    assert recovery_actions["production_db_path_included"] is False
+    assert recovery_actions["forbidden_hits"] == []
+    assert (tmp_path / OPERATOR_RECOVERY_ACTIONS_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OPERATOR_RECOVERY_ACTIONS_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OPERATOR_RECOVERY_ACTIONS_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -2970,6 +3022,38 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in recovery_integration_html.casefold()
     assert "http://" not in recovery_integration_html.casefold()
     assert "https://" not in recovery_integration_html.casefold()
+    recovery_actions_md = (
+        tmp_path / OPERATOR_RECOVERY_ACTIONS_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    recovery_actions_html = (
+        tmp_path / OPERATOR_RECOVERY_ACTIONS_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Operator recovery actions smoke",
+        "操作员恢复动作 smoke",
+        "Operator Recovery Actions / 操作员恢复动作",
+        "Available Actions / 可用动作",
+        "Retry Stage / 重试阶段",
+        "Skip Variant / 跳过变体",
+        "Continue from Resume Point / 从恢复点继续",
+        "Abort Run / 中止运行",
+        "Export Diagnostics / 导出诊断",
+        "Review Workspace / 查看工作区",
+        "No Action Required / 无需操作",
+        "Requires Confirmation / 需要确认",
+        "Does Not Execute / 不会立即执行",
+        "No Automatic Retry / 无自动重试",
+        "automatic_retry_used=false",
+        "provider_call_planned=false",
+        "command_executed=false",
+        "settings_persisted=false",
+    ):
+        assert text in recovery_actions_md
+    assert "Operator Recovery Actions / 操作员恢复动作" in recovery_actions_html
+    assert "<script" not in recovery_actions_html.casefold()
+    assert "src=" not in recovery_actions_html.casefold()
+    assert "http://" not in recovery_actions_html.casefold()
+    assert "https://" not in recovery_actions_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")
