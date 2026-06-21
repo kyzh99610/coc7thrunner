@@ -69,6 +69,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     OBSERVER_WORKSPACE_SMOKE_JSON_NAME,
     OBSERVER_WORKSPACE_SMOKE_MD_NAME,
     OBSERVER_WORKSPACE_PREVIEW_NAME,
+    OBSERVER_WORKSPACE_DEFAULT_SMOKE_JSON_NAME,
+    OBSERVER_WORKSPACE_DEFAULT_SMOKE_MD_NAME,
+    OBSERVER_WORKSPACE_DEFAULT_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -310,6 +313,19 @@ def test_gui_source_uses_one_five_section_observer_workspace() -> None:
         assert label in source
     assert "build_observer_workspace(playback)" in source
     assert "render_observer_workspace_markdown(observer_workspace)" in source
+    assert "Recommended Workspace / 推荐工作区" in source
+    assert "Operator Surface / 操作员界面" in source
+    assert "GUI Landing / GUI 默认入口" in source
+
+
+def test_gui_copy_recommends_observer_workspace_as_operator_surface() -> None:
+    recommendation = gui_ux_copy()["recommended_operator_surface"]
+
+    assert recommendation["gui_recommended_surface_id"] == "observer_workspace"
+    assert recommendation["gui_landing_artifact_id"] == "artifact_home_html"
+    assert recommendation["exported_entrypoint_artifact_id"] == "start_here_html"
+    assert recommendation["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert recommendation["default_section_id"] == "overview"
 
 
 def test_gui_investigator_role_options_are_public_safe_and_bilingual() -> None:
@@ -1782,6 +1798,37 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / OBSERVER_WORKSPACE_SMOKE_JSON_NAME).exists()
     assert (tmp_path / OBSERVER_WORKSPACE_SMOKE_MD_NAME).exists()
     assert (tmp_path / OBSERVER_WORKSPACE_PREVIEW_NAME).exists()
+    workspace_default = payload["observer_workspace_default_smoke_summary"]
+    assert workspace_default["success"] is True
+    assert workspace_default["gui_observer_workspace_default_present"] is True
+    assert workspace_default["gui_recommended_surface_id"] == "observer_workspace"
+    assert workspace_default["gui_landing_artifact_id"] == "artifact_home_html"
+    assert workspace_default["exported_entrypoint_artifact_id"] == "start_here_html"
+    assert (
+        workspace_default["recommended_viewer_artifact_id"]
+        == "replay_viewer_html"
+    )
+    assert workspace_default["workspace_section_count"] == 5
+    assert workspace_default["overview_is_default_section"] is True
+    assert workspace_default["legacy_artifacts_demoted_to_advanced_export"] is True
+    assert workspace_default["advanced_export_preserves_legacy_artifacts"] is True
+    assert workspace_default["safe_to_open_count"] >= 28
+    assert workspace_default["filesystem_search_used"] is False
+    assert workspace_default["command_executed"] is False
+    assert workspace_default["files_copied"] is False
+    assert workspace_default["archive_created"] is False
+    assert workspace_default["upload_attempted"] is False
+    assert workspace_default["email_sent"] is False
+    assert workspace_default["unsafe_path_hits"] == []
+    assert workspace_default["production_db_path_included"] is False
+    assert workspace_default["forbidden_hits"] == []
+    assert payload["gui_recommended_surface_id"] == "observer_workspace"
+    assert payload["gui_landing_artifact_id"] == "artifact_home_html"
+    assert payload["exported_entrypoint_artifact_id"] == "start_here_html"
+    assert payload["recommended_viewer_artifact_id"] == "replay_viewer_html"
+    assert (tmp_path / OBSERVER_WORKSPACE_DEFAULT_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / OBSERVER_WORKSPACE_DEFAULT_SMOKE_MD_NAME).exists()
+    assert (tmp_path / OBSERVER_WORKSPACE_DEFAULT_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -2730,6 +2777,35 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in observer_workspace_html.casefold()
     assert "http://" not in observer_workspace_html.casefold()
     assert "https://" not in observer_workspace_html.casefold()
+    workspace_default_md = (
+        tmp_path / OBSERVER_WORKSPACE_DEFAULT_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_default_html = (
+        tmp_path / OBSERVER_WORKSPACE_DEFAULT_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Observer workspace default smoke",
+        "观战工作区默认入口 smoke",
+        "Recommended Workspace / 推荐工作区",
+        "GUI Landing / GUI 默认入口",
+        "Operator Surface / 操作员界面",
+        "Observer Workspace / 观战工作区",
+        "Overview / 总览",
+        "Replay / 回放",
+        "Search & Outline / 搜索与大纲",
+        "Diagnostics / 诊断",
+        "Advanced / Export / 高级与导出",
+        "Exported Start Here / 导出入口页",
+        "Recommended Viewer / 推荐回放页面",
+        "filesystem_search_used=false",
+        "No command executed / 未执行命令",
+    ):
+        assert text in workspace_default_md
+    assert "Recommended Workspace / 推荐工作区" in workspace_default_html
+    assert "<script" not in workspace_default_html.casefold()
+    assert "src=" not in workspace_default_html.casefold()
+    assert "http://" not in workspace_default_html.casefold()
+    assert "https://" not in workspace_default_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

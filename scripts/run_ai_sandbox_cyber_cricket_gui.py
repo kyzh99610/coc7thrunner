@@ -109,6 +109,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_artifact_badges_smoke_summary,
     build_observer_workspace,
     build_observer_workspace_smoke_summary,
+    build_gui_observer_workspace_surface_summary,
+    build_gui_observer_workspace_surface_smoke_summary,
     build_observer_artifact_index_smoke_summary,
     build_observer_artifact_landing_index,
     build_observer_run_bundle_manifest,
@@ -163,6 +165,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_workspace_html,
     render_observer_workspace_markdown,
     render_observer_workspace_smoke_markdown,
+    render_gui_observer_workspace_surface_html,
+    render_gui_observer_workspace_surface_markdown,
+    render_gui_observer_workspace_surface_smoke_markdown,
     render_observer_artifact_index_html,
     render_observer_artifact_index_markdown,
     render_observer_bundle_manifest_html,
@@ -346,6 +351,9 @@ OBSERVER_ARTIFACT_BADGES_PREVIEW_NAME = "observer-artifact-badges-preview.html"
 OBSERVER_WORKSPACE_SMOKE_JSON_NAME = "observer-workspace-smoke.json"
 OBSERVER_WORKSPACE_SMOKE_MD_NAME = "observer-workspace-smoke.md"
 OBSERVER_WORKSPACE_PREVIEW_NAME = "observer-workspace-preview.html"
+OBSERVER_WORKSPACE_DEFAULT_SMOKE_JSON_NAME = "observer-workspace-default-smoke.json"
+OBSERVER_WORKSPACE_DEFAULT_SMOKE_MD_NAME = "observer-workspace-default-smoke.md"
+OBSERVER_WORKSPACE_DEFAULT_PREVIEW_NAME = "observer-workspace-default-preview.html"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -751,6 +759,13 @@ def gui_ux_copy() -> JsonObject:
             option.as_payload() for option in build_observer_replay_filter_options()
         ],
         "section_labels": list(SECTION_LABELS),
+        "recommended_operator_surface": {
+            "gui_recommended_surface_id": "observer_workspace",
+            "gui_landing_artifact_id": "artifact_home_html",
+            "exported_entrypoint_artifact_id": "start_here_html",
+            "recommended_viewer_artifact_id": "replay_viewer_html",
+            "default_section_id": "overview",
+        },
         "start_button_label": "Start Cyber-cricket Run / 开始塞博斗蛐蛐",
     }
 
@@ -1328,6 +1343,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     observer_workspace_json_path = output_dir / OBSERVER_WORKSPACE_SMOKE_JSON_NAME
     observer_workspace_md_path = output_dir / OBSERVER_WORKSPACE_SMOKE_MD_NAME
     observer_workspace_preview_path = output_dir / OBSERVER_WORKSPACE_PREVIEW_NAME
+    observer_workspace_default_json_path = (
+        output_dir / OBSERVER_WORKSPACE_DEFAULT_SMOKE_JSON_NAME
+    )
+    observer_workspace_default_md_path = (
+        output_dir / OBSERVER_WORKSPACE_DEFAULT_SMOKE_MD_NAME
+    )
+    observer_workspace_default_preview_path = (
+        output_dir / OBSERVER_WORKSPACE_DEFAULT_PREVIEW_NAME
+    )
     bundle_manifest_json_path = (
         output_dir / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME
     )
@@ -1509,6 +1533,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["observer_workspace_preview_path"] = str(
         observer_workspace_preview_path
     )
+    report_payload["observer_workspace_default_smoke_json_path"] = str(
+        observer_workspace_default_json_path
+    )
+    report_payload["observer_workspace_default_smoke_md_path"] = str(
+        observer_workspace_default_md_path
+    )
+    report_payload["observer_workspace_default_preview_path"] = str(
+        observer_workspace_default_preview_path
+    )
     report_payload["observer_run_bundle_manifest_smoke_json_path"] = str(
         bundle_manifest_json_path
     )
@@ -1613,6 +1646,20 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     observer_workspace_html = render_observer_workspace_html(observer_workspace)
     observer_workspace_smoke = build_observer_workspace_smoke_summary(playback)
+    observer_workspace_default = build_gui_observer_workspace_surface_summary(
+        playback
+    )
+    observer_workspace_default_markdown = (
+        render_gui_observer_workspace_surface_markdown(
+            observer_workspace_default
+        )
+    )
+    observer_workspace_default_html = render_gui_observer_workspace_surface_html(
+        observer_workspace_default
+    )
+    observer_workspace_default_smoke = (
+        build_gui_observer_workspace_surface_smoke_summary(playback)
+    )
     for target_payload in (payload, report_payload):
         target_payload["observer_artifact_toc_summary"] = artifact_toc.as_payload()
         target_payload["observer_artifact_toc_markdown"] = artifact_toc_markdown
@@ -1700,6 +1747,22 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         target_payload["observer_workspace_html"] = observer_workspace_html
         target_payload["observer_workspace_smoke_summary"] = (
             observer_workspace_smoke
+        )
+        target_payload["gui_recommended_surface_id"] = "observer_workspace"
+        target_payload["gui_landing_artifact_id"] = "artifact_home_html"
+        target_payload["exported_entrypoint_artifact_id"] = "start_here_html"
+        target_payload["recommended_viewer_artifact_id"] = "replay_viewer_html"
+        target_payload["observer_workspace_default_summary"] = (
+            observer_workspace_default.as_payload()
+        )
+        target_payload["observer_workspace_default_markdown"] = (
+            observer_workspace_default_markdown
+        )
+        target_payload["observer_workspace_default_html"] = (
+            observer_workspace_default_html
+        )
+        target_payload["observer_workspace_default_smoke_summary"] = (
+            observer_workspace_default_smoke
         )
     report_payload["observer_handoff_summary_smoke_json_path"] = str(
         handoff_json_path
@@ -2003,6 +2066,25 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     observer_workspace_preview_path.write_text(
         observer_workspace_html,
+        encoding="utf-8",
+    )
+    observer_workspace_default_json_path.write_text(
+        json.dumps(
+            observer_workspace_default_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    observer_workspace_default_md_path.write_text(
+        render_gui_observer_workspace_surface_smoke_markdown(
+            observer_workspace_default_smoke
+        ),
+        encoding="utf-8",
+    )
+    observer_workspace_default_preview_path.write_text(
+        observer_workspace_default_html,
         encoding="utf-8",
     )
     bundle_manifest_json_path.write_text(
@@ -2471,10 +2553,21 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
 
     workspace_frame = ttk.LabelFrame(
         frame,
-        text="Observer Workspace / 观战工作区",
+        text="Recommended Workspace / 推荐工作区",
         padding=10,
     )
     workspace_frame.pack(fill="both", expand=True, pady=(10, 0))
+    ttk.Label(
+        workspace_frame,
+        text=(
+            "Operator Surface / 操作员界面: Observer Workspace / 观战工作区 · "
+            "GUI Landing / GUI 默认入口: Overview / 总览 · "
+            "Exported Start Here / 导出入口页 · "
+            "Recommended Viewer / 推荐回放页面"
+        ),
+        wraplength=860,
+        justify="left",
+    ).pack(anchor="w", fill="x", pady=(0, 8))
     workspace_notebook = ttk.Notebook(workspace_frame)
     workspace_notebook.pack(fill="both", expand=True)
     overview_tab = ttk.Frame(workspace_notebook, padding=10)
@@ -3024,6 +3117,11 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
     observer_workspace_smoke_markdown = render_observer_workspace_smoke_markdown(
         _mapping(payload.get("observer_workspace_smoke_summary"))
     )
+    observer_workspace_default_smoke_markdown = (
+        render_gui_observer_workspace_surface_smoke_markdown(
+            _mapping(payload.get("observer_workspace_default_smoke_summary"))
+        )
+    )
     dashboard_text = _text(payload.get("observer_dashboard_text"))
     compact_view_text = _text(payload.get("observer_dashboard_compact_view_text"))
     dashboard_markdown_section = _text(payload.get("observer_dashboard_markdown_section"))
@@ -3300,6 +3398,8 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             "- No behavior memory update",
             "",
             observer_workspace_smoke_markdown,
+            "",
+            observer_workspace_default_smoke_markdown,
             "",
             "## Observer dashboard summary smoke",
             "",

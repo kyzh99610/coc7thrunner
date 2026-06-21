@@ -1556,6 +1556,47 @@ class ObserverWorkspace:
 
 
 @dataclass(frozen=True)
+class GuiObserverWorkspaceSurface:
+    gui_observer_workspace_default_present: bool
+    title: str = "Recommended Workspace / 推荐工作区"
+    gui_recommended_surface_id: str = "observer_workspace"
+    gui_landing_artifact_id: str = "artifact_home_html"
+    exported_entrypoint_artifact_id: str = "start_here_html"
+    recommended_viewer_artifact_id: str = "replay_viewer_html"
+    workspace_section_count: int = 0
+    default_section_id: str = ""
+    overview_is_default_section: bool = False
+    legacy_artifacts_demoted_to_advanced_export: bool = False
+    advanced_export_preserves_legacy_artifacts: bool = False
+    advanced_export_artifact_ids: tuple[str, ...] = field(default_factory=tuple)
+    safe_to_open_count: int = 0
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["advanced_export_artifact_ids"] = list(
+            self.advanced_export_artifact_ids
+        )
+        return payload
+
+
+@dataclass(frozen=True)
 class ObserverArtifactQuickFindEntry:
     artifact_id: str
     label: str
@@ -10659,6 +10700,269 @@ def render_observer_workspace_smoke_markdown(payload: Mapping[str, Any]) -> str:
     return sanitize_observer_dashboard_render_section("\n".join(lines))
 
 
+def build_gui_observer_workspace_surface_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> GuiObserverWorkspaceSurface:
+    workspace = build_observer_workspace(playback_summary)
+    advanced = next(
+        (
+            section
+            for section in workspace.sections
+            if section.section_id == "advanced_export"
+        ),
+        None,
+    )
+    legacy_ids = (
+        "artifact_navigator_html",
+        "artifact_guided_tour_html",
+        "artifact_toc_html",
+        "artifact_map_html",
+        "artifact_breadcrumbs_html",
+        "observer_readme_html",
+        "observer_bundle_manifest_html",
+        "observer_artifact_index_html",
+        "observer_handoff_html",
+        "artifact_badges",
+    )
+    advanced_ids = advanced.primary_artifact_ids if advanced is not None else ()
+    summary = GuiObserverWorkspaceSurface(
+        gui_observer_workspace_default_present=workspace.observer_workspace_present,
+        workspace_section_count=workspace.section_count,
+        default_section_id=(
+            workspace.sections[0].section_id if workspace.sections else ""
+        ),
+        overview_is_default_section=bool(
+            workspace.sections
+            and workspace.sections[0].section_id == "overview"
+        ),
+        legacy_artifacts_demoted_to_advanced_export=all(
+            artifact_id in advanced_ids for artifact_id in legacy_ids
+        ),
+        advanced_export_preserves_legacy_artifacts=all(
+            artifact_id in advanced_ids for artifact_id in legacy_ids
+        ),
+        advanced_export_artifact_ids=advanced_ids,
+        safe_to_open_count=workspace.safe_to_open_count,
+        filesystem_search_used=workspace.filesystem_search_used,
+        files_copied=workspace.files_copied,
+        archive_created=workspace.archive_created,
+        upload_attempted=workspace.upload_attempted,
+        email_sent=workspace.email_sent,
+        command_executed=workspace.command_executed,
+        file_opened=workspace.file_opened,
+        settings_persisted=workspace.settings_persisted,
+        public_safe=workspace.public_safe,
+        dev_only=workspace.dev_only,
+        not_authoritative=workspace.not_authoritative,
+        raw_provider_body_persisted=workspace.raw_provider_body_persisted,
+        production_db_touched=workspace.production_db_touched,
+        canonical_state_mutated=workspace.canonical_state_mutated,
+        review_enqueued=workspace.review_enqueued,
+        table_loop_used=workspace.table_loop_used,
+        behavior_memory_updated=workspace.behavior_memory_updated,
+    )
+    return sanitize_gui_observer_workspace_surface(summary)
+
+
+def sanitize_gui_observer_workspace_surface(
+    summary: GuiObserverWorkspaceSurface,
+) -> GuiObserverWorkspaceSurface:
+    text = json.dumps(summary.as_payload(), ensure_ascii=False)
+    if _dashboard_forbidden_hits(text):
+        return _empty_gui_observer_workspace_surface()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_gui_observer_workspace_surface()
+    if summary.gui_recommended_surface_id != "observer_workspace":
+        return _empty_gui_observer_workspace_surface()
+    if summary.gui_landing_artifact_id != "artifact_home_html":
+        return _empty_gui_observer_workspace_surface()
+    if summary.exported_entrypoint_artifact_id != "start_here_html":
+        return _empty_gui_observer_workspace_surface()
+    if summary.recommended_viewer_artifact_id != "replay_viewer_html":
+        return _empty_gui_observer_workspace_surface()
+    if summary.workspace_section_count != 5:
+        return _empty_gui_observer_workspace_surface()
+    if any(
+        (
+            summary.filesystem_search_used,
+            summary.files_copied,
+            summary.archive_created,
+            summary.upload_attempted,
+            summary.email_sent,
+            summary.command_executed,
+            summary.file_opened,
+            summary.settings_persisted,
+        )
+    ):
+        return _empty_gui_observer_workspace_surface()
+    allowed_ids = set(ARTIFACT_LINK_ORDER) | {"artifact_badges"}
+    if any(
+        artifact_id not in allowed_ids
+        for artifact_id in summary.advanced_export_artifact_ids
+    ):
+        return _empty_gui_observer_workspace_surface()
+    return summary
+
+
+def render_gui_observer_workspace_surface_markdown(
+    summary: GuiObserverWorkspaceSurface,
+) -> str:
+    lines = [
+        f"## {summary.title}",
+        "",
+        "GUI Landing / GUI 默认入口",
+        "Operator Surface / 操作员界面",
+        "Observer Workspace / 观战工作区",
+        "Overview / 总览",
+        "Replay / 回放",
+        "Search & Outline / 搜索与大纲",
+        "Diagnostics / 诊断",
+        "Advanced / Export / 高级与导出",
+        "Exported Start Here / 导出入口页",
+        "Recommended Viewer / 推荐回放页面",
+        f"gui_recommended_surface_id={summary.gui_recommended_surface_id}",
+        f"gui_landing_artifact_id={summary.gui_landing_artifact_id}",
+        f"exported_entrypoint_artifact_id={summary.exported_entrypoint_artifact_id}",
+        f"recommended_viewer_artifact_id={summary.recommended_viewer_artifact_id}",
+        f"workspace_section_count={summary.workspace_section_count}",
+        f"overview_is_default_section={str(summary.overview_is_default_section).lower()}",
+        "Legacy artifacts / 旧产物",
+        *(
+            f"- {_observer_workspace_artifact_label(artifact_id)} ({artifact_id})"
+            for artifact_id in summary.advanced_export_artifact_ids
+        ),
+        f"safe_to_open_count={summary.safe_to_open_count}",
+        f"filesystem_search_used={str(summary.filesystem_search_used).lower()}",
+        "No command executed / 未执行命令",
+        f"public_safe={str(summary.public_safe).lower()}",
+        f"dev_only={str(summary.dev_only).lower()}",
+        f"not_authoritative={str(summary.not_authoritative).lower()}",
+        f"raw_provider_body_persisted={str(summary.raw_provider_body_persisted).lower()}",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ]
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def render_gui_observer_workspace_surface_html(
+    summary: GuiObserverWorkspaceSurface,
+) -> str:
+    legacy_items = "".join(
+        f"<li>{escape(_observer_workspace_artifact_label(artifact_id))} "
+        f"<code>{escape(artifact_id)}</code></li>"
+        for artifact_id in summary.advanced_export_artifact_ids
+    )
+    html = (
+        '<section class="gui-observer-workspace-default" data-preview-only="true">'
+        f"<h1>{escape(summary.title)}</h1>"
+        "<p>GUI Landing / GUI 默认入口; Operator Surface / 操作员界面</p>"
+        "<h2>Observer Workspace / 观战工作区</h2>"
+        "<ol><li>Overview / 总览</li><li>Replay / 回放</li>"
+        "<li>Search &amp; Outline / 搜索与大纲</li>"
+        "<li>Diagnostics / 诊断</li>"
+        "<li>Advanced / Export / 高级与导出</li></ol>"
+        "<p>Exported Start Here / 导出入口页: "
+        f"<code>{escape(summary.exported_entrypoint_artifact_id)}</code></p>"
+        "<p>Recommended Viewer / 推荐回放页面: "
+        f"<code>{escape(summary.recommended_viewer_artifact_id)}</code></p>"
+        f"<ul>{legacy_items}</ul>"
+        "<p>No command executed / 未执行命令; No production DB; "
+        "No canonical mutation; No review enqueue; No table-loop; "
+        "No behavior memory update</p>"
+        "</section>"
+    )
+    return sanitize_observer_dashboard_render_section(html)
+
+
+def build_gui_observer_workspace_surface_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    summary = build_gui_observer_workspace_surface_summary(playback_summary)
+    markdown = render_gui_observer_workspace_surface_markdown(summary)
+    html = render_gui_observer_workspace_surface_html(summary)
+    combined = (
+        json.dumps(summary.as_payload(), ensure_ascii=False)
+        + "\n"
+        + markdown
+        + "\n"
+        + html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            summary.gui_observer_workspace_default_present,
+            summary.gui_recommended_surface_id == "observer_workspace",
+            summary.gui_landing_artifact_id == "artifact_home_html",
+            summary.exported_entrypoint_artifact_id == "start_here_html",
+            summary.recommended_viewer_artifact_id == "replay_viewer_html",
+            summary.workspace_section_count == 5,
+            summary.overview_is_default_section,
+            summary.legacy_artifacts_demoted_to_advanced_export,
+            summary.advanced_export_preserves_legacy_artifacts,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **summary.as_payload(),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_gui_observer_workspace_surface_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    lines = [
+        "# Observer workspace default smoke",
+        "",
+        "观战工作区默认入口 smoke",
+        "",
+        "Recommended Workspace / 推荐工作区",
+        "GUI Landing / GUI 默认入口",
+        "Operator Surface / 操作员界面",
+        "Observer Workspace / 观战工作区",
+        "Overview / 总览",
+        "Replay / 回放",
+        "Search & Outline / 搜索与大纲",
+        "Diagnostics / 诊断",
+        "Advanced / Export / 高级与导出",
+        "Exported Start Here / 导出入口页",
+        "Recommended Viewer / 推荐回放页面",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"gui_recommended_surface_id={payload.get('gui_recommended_surface_id')}",
+        f"gui_landing_artifact_id={payload.get('gui_landing_artifact_id')}",
+        f"exported_entrypoint_artifact_id={payload.get('exported_entrypoint_artifact_id')}",
+        f"recommended_viewer_artifact_id={payload.get('recommended_viewer_artifact_id')}",
+        f"workspace_section_count={int(payload.get('workspace_section_count') or 0)}",
+        f"overview_is_default_section={str(bool(payload.get('overview_is_default_section'))).lower()}",
+        f"filesystem_search_used={str(bool(payload.get('filesystem_search_used'))).lower()}",
+        "No command executed / 未执行命令",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ]
+    return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
 def classify_observer_artifact_toc_groups(
     artifact_index: ObserverArtifactLandingIndex,
     bundle_manifest: ObserverRunBundleManifest,
@@ -11829,6 +12133,16 @@ def _empty_observer_artifact_badges() -> ObserverArtifactBadges:
 def _empty_observer_workspace() -> ObserverWorkspace:
     return ObserverWorkspace(
         observer_workspace_present=False,
+    )
+
+
+def _empty_gui_observer_workspace_surface() -> GuiObserverWorkspaceSurface:
+    return GuiObserverWorkspaceSurface(
+        gui_observer_workspace_default_present=False,
+        gui_recommended_surface_id="",
+        gui_landing_artifact_id="",
+        exported_entrypoint_artifact_id="",
+        recommended_viewer_artifact_id="",
     )
 
 
