@@ -90,6 +90,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME,
     WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_MD_NAME,
     WORKSPACE_RECOVERY_PLAN_PREVIEW_NAME,
+    RECOVERY_STATE_PERSISTENCE_SMOKE_JSON_NAME,
+    RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME,
+    RECOVERY_STATE_PERSISTENCE_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -2131,6 +2134,31 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME).exists()
     assert (tmp_path / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_MD_NAME).exists()
     assert (tmp_path / WORKSPACE_RECOVERY_PLAN_PREVIEW_NAME).exists()
+    recovery_state = payload["recovery_state_persistence_smoke_summary"]
+    assert recovery_state["success"] is True
+    assert recovery_state["recovery_state_present"] is True
+    assert recovery_state["recovery_state_written"] is True
+    assert recovery_state["recovery_state_loaded"] is True
+    assert recovery_state["recovery_state_schema_version"] == 1
+    assert recovery_state["recovery_state_run_scoped"] is True
+    assert recovery_state["recovery_state_public_safe"] is True
+    assert recovery_state["persisted_manifest_summary_present"] is True
+    assert recovery_state["persisted_actions_summary_present"] is True
+    assert recovery_state["persisted_selected_plan_summary_present"] is True
+    assert recovery_state["persisted_selected_action_id"] == "review_workspace"
+    assert recovery_state["persisted_plan_id"] == "plan_review_workspace"
+    assert recovery_state["persisted_provider_call_made"] is False
+    assert recovery_state["persisted_command_executed"] is False
+    assert recovery_state["persisted_automatic_retry"] is False
+    assert recovery_state["failure_fixture_state_present"] is True
+    assert recovery_state["failure_fixture_raw_body_absent"] is True
+    assert recovery_state["path_traversal_rejected"] is True
+    assert recovery_state["unsafe_absolute_target_rejected"] is True
+    assert recovery_state["forbidden_hits"] == []
+    assert (tmp_path / "recovery-state.json").exists()
+    assert (tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME).exists()
+    assert (tmp_path / RECOVERY_STATE_PERSISTENCE_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -3299,6 +3327,35 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in plan_preview_html.casefold()
     assert "http://" not in plan_preview_html.casefold()
     assert "https://" not in plan_preview_html.casefold()
+    recovery_state_md = (
+        tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    recovery_state_html = (
+        tmp_path / RECOVERY_STATE_PERSISTENCE_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Recovery state persistence smoke",
+        "恢复状态持久化 smoke",
+        "Recovery State / 恢复状态",
+        "Run-scoped State / 运行级状态",
+        "Persisted Recovery State / 已保存恢复状态",
+        "Recovery State Loaded / 已加载恢复状态",
+        "Public-safe State / 公开安全状态",
+        "No Raw Provider Body / 不保存 Provider 原文",
+        "No Raw Model Output / 不保存模型原文",
+        "No Production DB / 不触碰生产数据库",
+        "No Action Execution / 不执行动作",
+        "No Automatic Retry / 无自动重试",
+        "path_traversal_rejected=true",
+        "unsafe_absolute_target_rejected=true",
+    ):
+        assert text in recovery_state_md
+    assert "Recovery State / 恢复状态" in recovery_state_html
+    assert "review_workspace" in recovery_state_html
+    assert "<script" not in recovery_state_html.casefold()
+    assert "src=" not in recovery_state_html.casefold()
+    assert "http://" not in recovery_state_html.casefold()
+    assert "https://" not in recovery_state_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

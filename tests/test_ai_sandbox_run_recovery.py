@@ -14,6 +14,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_operator_recovery_actions_smoke_summary,
     build_recovery_action_plan,
     build_recovery_action_planner_smoke_summary,
+    build_recovery_state_persistence_smoke_summary,
+    build_run_recovery_state,
     render_run_recovery_manifest_html,
     render_run_recovery_manifest_markdown,
     render_run_recovery_smoke_markdown,
@@ -26,6 +28,11 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_action_plan_html,
     render_recovery_action_plan_markdown,
     render_recovery_action_planner_smoke_markdown,
+    render_recovery_state_html,
+    render_recovery_state_markdown,
+    render_recovery_state_persistence_smoke_markdown,
+    read_run_recovery_state,
+    write_run_recovery_state,
 )
 
 
@@ -653,6 +660,174 @@ def test_recovery_action_planner_renders_public_safe_smoke() -> None:
         "Public-safe Plan Summary / 公开安全计划摘要",
         "Blocked Reason / 阻止原因",
         "Does Not Execute / 不会立即执行",
+    ):
+        assert text in smoke_markdown
+
+
+def test_run_recovery_state_round_trips_public_safe_summary(
+    tmp_path: Path,
+) -> None:
+    manifest = build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(
+        manifest,
+        actions,
+        actions.default_action_id,
+    )
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="local-smoke-run",
+    )
+    state_path = write_run_recovery_state(tmp_path, state)
+    loaded = read_run_recovery_state(tmp_path)
+
+    assert state.schema_version == 1
+    assert state.recovery_state_present is True
+    assert state.run_id == "local_smoke_run"
+    assert state.workspace_surface_id == "observer_workspace"
+    assert state.manifest["stage_count"] == 10
+    assert state.manifest["completed_stage_count"] == 10
+    assert state.actions["default_action_id"] == "review_workspace"
+    assert state.actions["action_count"] == 2
+    assert state.selected_plan["plan_id"] == "plan_review_workspace"
+    assert state.selected_plan["selected_action_id"] == "review_workspace"
+    assert state.selected_plan["provider_call_made"] is False
+    assert state.selected_plan["command_executed"] is False
+    assert state.selected_plan["executes_immediately"] is False
+    assert state.selected_plan["automatic_retry"] is False
+    assert state_path == tmp_path / "recovery-state.json"
+    assert [path.name for path in tmp_path.iterdir()] == [
+        "recovery-state.json"
+    ]
+    assert loaded.as_payload() == state.as_payload()
+
+
+def test_run_recovery_state_persists_failure_summary_without_raw_output(
+    tmp_path: Path,
+) -> None:
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(
+        manifest,
+        actions,
+        "retry_variant_2",
+    )
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure-fixture-run",
+    )
+    combined = json.dumps(state.as_payload(), ensure_ascii=False)
+
+    assert state.manifest["failed_stage_id"] == "variant_2"
+    assert state.selected_plan["selected_action_id"] == "retry_variant_2"
+    assert state.selected_plan["stages_to_retry"] == ["variant_2"]
+    assert state.selected_plan["provider_call_planned"] is True
+    assert state.selected_plan["provider_call_made"] is False
+    assert state.raw_provider_body_persisted is False
+    assert state.raw_model_output_persisted is False
+    assert "raw_provider_body=" not in combined
+    assert "raw_model_output=" not in combined
+    assert write_run_recovery_state(tmp_path, state) is not None
+
+
+def test_run_recovery_state_rejects_unsafe_targets(tmp_path: Path) -> None:
+    manifest = build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(
+        manifest,
+        actions,
+        actions.default_action_id,
+    )
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="safe-run",
+    )
+
+    assert (
+        write_run_recovery_state(
+            tmp_path,
+            state,
+            state_file_name="../recovery-state.json",
+        )
+        is None
+    )
+    assert (
+        write_run_recovery_state(
+            tmp_path,
+            state,
+            state_file_name=str(tmp_path.resolve() / "unsafe.json"),
+        )
+        is None
+    )
+    assert (
+        read_run_recovery_state(
+            tmp_path,
+            state_file_name="../recovery-state.json",
+        ).recovery_state_present
+        is False
+    )
+    assert not list(tmp_path.iterdir())
+
+
+def test_recovery_state_persistence_renders_public_safe_smoke(
+    tmp_path: Path,
+) -> None:
+    smoke = build_recovery_state_persistence_smoke_summary(tmp_path)
+    state = read_run_recovery_state(tmp_path)
+    markdown = render_recovery_state_markdown(state)
+    html = render_recovery_state_html(state)
+    smoke_markdown = render_recovery_state_persistence_smoke_markdown(smoke)
+    combined = json.dumps(smoke, ensure_ascii=False) + markdown + html
+
+    assert smoke["success"] is True
+    assert smoke["recovery_state_present"] is True
+    assert smoke["recovery_state_written"] is True
+    assert smoke["recovery_state_loaded"] is True
+    assert smoke["recovery_state_schema_version"] == 1
+    assert smoke["recovery_state_run_scoped"] is True
+    assert smoke["recovery_state_public_safe"] is True
+    assert smoke["persisted_manifest_summary_present"] is True
+    assert smoke["persisted_actions_summary_present"] is True
+    assert smoke["persisted_selected_plan_summary_present"] is True
+    assert smoke["persisted_selected_action_id"] == "review_workspace"
+    assert smoke["persisted_plan_id"] == "plan_review_workspace"
+    assert smoke["persisted_provider_call_made"] is False
+    assert smoke["persisted_command_executed"] is False
+    assert smoke["persisted_automatic_retry"] is False
+    assert smoke["failure_fixture_state_present"] is True
+    assert smoke["failure_fixture_raw_body_absent"] is True
+    assert smoke["path_traversal_rejected"] is True
+    assert smoke["unsafe_absolute_target_rejected"] is True
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+    assert "data/coc_runner.db" not in combined
+    for text in (
+        "Recovery state persistence smoke",
+        "恢复状态持久化 smoke",
+        "Recovery State / 恢复状态",
+        "Run-scoped State / 运行级状态",
+        "Persisted Recovery State / 已保存恢复状态",
+        "Recovery State Loaded / 已加载恢复状态",
+        "Public-safe State / 公开安全状态",
+        "No Raw Provider Body / 不保存 Provider 原文",
+        "No Raw Model Output / 不保存模型原文",
+        "No Production DB / 不触碰生产数据库",
+        "No Action Execution / 不执行动作",
+        "No Automatic Retry / 无自动重试",
+        "path_traversal_rejected=true",
+        "unsafe_absolute_target_rejected=true",
     ):
         assert text in smoke_markdown
 

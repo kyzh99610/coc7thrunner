@@ -5,10 +5,12 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from html import escape
+from pathlib import Path
 from typing import Any
 
 
 JsonObject = dict[str, Any]
+RECOVERY_STATE_FILE_NAME = "recovery-state.json"
 
 STAGE_STATUS_VALUES = {"pending", "completed", "failed", "skipped", "blocked"}
 FAILURE_FIXTURES = {
@@ -258,6 +260,42 @@ class RecoveryActionPlan:
             "public_safe_warnings",
         ):
             payload[key] = list(payload[key])
+        return payload
+
+
+@dataclass(frozen=True)
+class RunRecoveryState:
+    schema_version: int
+    recovery_state_present: bool
+    run_id: str
+    workspace_surface_id: str
+    manifest: Mapping[str, Any] = field(default_factory=dict)
+    actions: Mapping[str, Any] = field(default_factory=dict)
+    selected_plan: Mapping[str, Any] = field(default_factory=dict)
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    command_executed: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["manifest"] = dict(self.manifest)
+        payload["actions"] = dict(self.actions)
+        payload["selected_plan"] = dict(self.selected_plan)
         return payload
 
 
@@ -1798,6 +1836,439 @@ def render_recovery_action_planner_smoke_markdown(
     )
 
 
+def build_run_recovery_state(
+    manifest: LocalProviderRunRecoveryManifest,
+    actions: OperatorRecoveryActions,
+    selected_plan: RecoveryActionPlan,
+    *,
+    run_id: str,
+    workspace_surface_id: str = "observer_workspace",
+) -> RunRecoveryState:
+    state = RunRecoveryState(
+        schema_version=1,
+        recovery_state_present=True,
+        run_id=_safe_plan_id(run_id),
+        workspace_surface_id=_safe_plan_id(workspace_surface_id),
+        manifest={
+            "stage_count": manifest.stage_count,
+            "completed_stage_count": manifest.completed_stage_count,
+            "failed_stage_count": manifest.failed_stage_count,
+            "skipped_stage_count": manifest.skipped_stage_count,
+            "blocked_stage_count": manifest.blocked_stage_count,
+            "failed_stage_id": next(
+                (
+                    stage.stage_id
+                    for stage in manifest.stages
+                    if stage.status == "failed"
+                ),
+                "",
+            ),
+            "automatic_retry_used": manifest.automatic_retry_used,
+        },
+        actions={
+            "operator_recovery_actions_present": (
+                actions.operator_recovery_actions_present
+            ),
+            "default_action_id": actions.default_action_id,
+            "action_count": actions.action_count,
+            "action_ids": [action.action_id for action in actions.actions],
+            "operator_action_required": actions.operator_action_required,
+        },
+        selected_plan={
+            "recovery_action_plan_present": (
+                selected_plan.recovery_action_plan_present
+            ),
+            "plan_id": selected_plan.plan_id,
+            "selected_action_id": selected_plan.selected_action_id,
+            "plan_status": selected_plan.plan_status,
+            "target_stage_id": selected_plan.target_stage_id,
+            "stages_to_preserve": list(selected_plan.stages_to_preserve),
+            "stages_to_retry": list(selected_plan.stages_to_retry),
+            "stages_to_skip": list(selected_plan.stages_to_skip),
+            "safe_resume_point": selected_plan.safe_resume_point,
+            "executes_immediately": selected_plan.executes_immediately,
+            "provider_call_planned": selected_plan.provider_call_planned,
+            "provider_call_made": selected_plan.provider_call_made,
+            "command_execution_planned": (
+                selected_plan.command_execution_planned
+            ),
+            "command_executed": selected_plan.command_executed,
+            "automatic_retry": selected_plan.automatic_retry,
+        },
+    )
+    return sanitize_run_recovery_state(state)
+
+
+def sanitize_run_recovery_state(state: RunRecoveryState) -> RunRecoveryState:
+    text = json.dumps(state.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_run_recovery_state()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_run_recovery_state()
+    if state.schema_version != 1:
+        return _empty_run_recovery_state()
+    if state.workspace_surface_id != "observer_workspace":
+        return _empty_run_recovery_state()
+    if not re.fullmatch(r"[a-z0-9_]+", state.run_id):
+        return _empty_run_recovery_state()
+    if any(
+        (
+            state.raw_provider_body_persisted,
+            state.raw_model_output_persisted,
+            state.filesystem_search_used,
+            state.files_copied,
+            state.archive_created,
+            state.upload_attempted,
+            state.email_sent,
+            state.command_executed,
+            state.file_opened,
+            state.settings_persisted,
+            state.production_db_touched,
+            state.canonical_state_mutated,
+            state.review_enqueued,
+            state.table_loop_used,
+            state.behavior_memory_updated,
+        )
+    ):
+        return _empty_run_recovery_state()
+    if bool(state.selected_plan.get("provider_call_made")):
+        return _empty_run_recovery_state()
+    if bool(state.selected_plan.get("command_executed")):
+        return _empty_run_recovery_state()
+    if bool(state.selected_plan.get("executes_immediately")):
+        return _empty_run_recovery_state()
+    if bool(state.selected_plan.get("automatic_retry")):
+        return _empty_run_recovery_state()
+    return state
+
+
+def write_run_recovery_state(
+    output_dir: Path | str,
+    state: RunRecoveryState,
+    *,
+    state_file_name: str = RECOVERY_STATE_FILE_NAME,
+) -> Path | None:
+    target = _recovery_state_path(output_dir, state_file_name)
+    safe_state = sanitize_run_recovery_state(state)
+    if target is None or not safe_state.recovery_state_present:
+        return None
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(
+            safe_state.as_payload(),
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return target
+
+
+def read_run_recovery_state(
+    output_dir: Path | str,
+    *,
+    state_file_name: str = RECOVERY_STATE_FILE_NAME,
+) -> RunRecoveryState:
+    target = _recovery_state_path(output_dir, state_file_name)
+    if target is None or not target.is_file():
+        return _empty_run_recovery_state()
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return _empty_run_recovery_state()
+    if not isinstance(payload, Mapping):
+        return _empty_run_recovery_state()
+    try:
+        state = RunRecoveryState(
+            schema_version=int(payload.get("schema_version") or 0),
+            recovery_state_present=bool(payload.get("recovery_state_present")),
+            run_id=str(payload.get("run_id") or ""),
+            workspace_surface_id=str(
+                payload.get("workspace_surface_id") or ""
+            ),
+            manifest=_safe_mapping(payload.get("manifest")),
+            actions=_safe_mapping(payload.get("actions")),
+            selected_plan=_safe_mapping(payload.get("selected_plan")),
+            public_safe=bool(payload.get("public_safe")),
+            dev_only=bool(payload.get("dev_only")),
+            not_authoritative=bool(payload.get("not_authoritative")),
+            raw_provider_body_persisted=bool(
+                payload.get("raw_provider_body_persisted")
+            ),
+            raw_model_output_persisted=bool(
+                payload.get("raw_model_output_persisted")
+            ),
+            filesystem_search_used=bool(payload.get("filesystem_search_used")),
+            files_copied=bool(payload.get("files_copied")),
+            archive_created=bool(payload.get("archive_created")),
+            upload_attempted=bool(payload.get("upload_attempted")),
+            email_sent=bool(payload.get("email_sent")),
+            command_executed=bool(payload.get("command_executed")),
+            file_opened=bool(payload.get("file_opened")),
+            settings_persisted=bool(payload.get("settings_persisted")),
+            production_db_touched=bool(payload.get("production_db_touched")),
+            canonical_state_mutated=bool(
+                payload.get("canonical_state_mutated")
+            ),
+            review_enqueued=bool(payload.get("review_enqueued")),
+            table_loop_used=bool(payload.get("table_loop_used")),
+            behavior_memory_updated=bool(
+                payload.get("behavior_memory_updated")
+            ),
+        )
+    except (TypeError, ValueError):
+        return _empty_run_recovery_state()
+    return sanitize_run_recovery_state(state)
+
+
+def render_recovery_state_markdown(state: RunRecoveryState) -> str:
+    return "\n".join(
+        (
+            "# Recovery State / 恢复状态",
+            "",
+            "Run-scoped State / 运行级状态",
+            "Persisted Recovery State / 已保存恢复状态",
+            "Recovery State Loaded / 已加载恢复状态",
+            "Public-safe State / 公开安全状态",
+            f"schema_version={state.schema_version}",
+            f"run_id={state.run_id}",
+            f"workspace_surface_id={state.workspace_surface_id}",
+            f"manifest={json.dumps(dict(state.manifest), ensure_ascii=False, sort_keys=True)}",
+            f"actions={json.dumps(dict(state.actions), ensure_ascii=False, sort_keys=True)}",
+            f"selected_plan={json.dumps(dict(state.selected_plan), ensure_ascii=False, sort_keys=True)}",
+            "No Raw Provider Body / 不保存 Provider 原文",
+            "No Raw Model Output / 不保存模型原文",
+            "No Production DB / 不触碰生产数据库",
+            "No Action Execution / 不执行动作",
+            "No Automatic Retry / 无自动重试",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_recovery_state_html(state: RunRecoveryState) -> str:
+    return (
+        '<main class="recovery-state" data-run-scoped="true">'
+        "<h1>Recovery State / 恢复状态</h1>"
+        "<p>Run-scoped State / 运行级状态</p>"
+        "<p>Persisted Recovery State / 已保存恢复状态; "
+        "Recovery State Loaded / 已加载恢复状态</p>"
+        "<p>Public-safe State / 公开安全状态</p>"
+        f"<p>run_id={escape(state.run_id)}</p>"
+        f"<p>workspace_surface_id={escape(state.workspace_surface_id)}</p>"
+        f"<pre>{escape(json.dumps(state.as_payload(), ensure_ascii=False, sort_keys=True))}</pre>"
+        "<p>No Raw Provider Body / 不保存 Provider 原文; "
+        "No Raw Model Output / 不保存模型原文</p>"
+        "<p>No Production DB / 不触碰生产数据库; "
+        "No Action Execution / 不执行动作; "
+        "No Automatic Retry / 无自动重试</p>"
+        "<p>No canonical mutation; No review enqueue; No table-loop; "
+        "No behavior memory update</p>"
+        "</main>"
+    )
+
+
+def build_recovery_state_persistence_smoke_summary(
+    output_dir: Path | str,
+    state: RunRecoveryState | None = None,
+) -> JsonObject:
+    if state is None:
+        successful_manifest = build_local_provider_run_recovery_manifest(
+            {"launcher_completed": True, "completed_runs": 3}
+        )
+        successful_actions = build_operator_recovery_actions(
+            successful_manifest
+        )
+        successful_plan = build_recovery_action_plan(
+            successful_manifest,
+            successful_actions,
+            successful_actions.default_action_id,
+        )
+        state = build_run_recovery_state(
+            successful_manifest,
+            successful_actions,
+            successful_plan,
+            run_id="local-smoke-run",
+        )
+    state_path = write_run_recovery_state(output_dir, state)
+    loaded = read_run_recovery_state(output_dir)
+    failure_manifest = build_recovery_failure_fixtures()[
+        "invalid_json_mid_variant"
+    ]
+    failure_actions = build_operator_recovery_actions(failure_manifest)
+    failure_plan = build_recovery_action_plan(
+        failure_manifest,
+        failure_actions,
+        "retry_variant_2",
+    )
+    failure_state = build_run_recovery_state(
+        failure_manifest,
+        failure_actions,
+        failure_plan,
+        run_id="failure-fixture-run",
+    )
+    traversal_rejected = (
+        write_run_recovery_state(
+            output_dir,
+            state,
+            state_file_name="../recovery-state.json",
+        )
+        is None
+    )
+    absolute_rejected = (
+        write_run_recovery_state(
+            output_dir,
+            state,
+            state_file_name=str(Path(output_dir).resolve() / "unsafe.json"),
+        )
+        is None
+    )
+    markdown = render_recovery_state_markdown(loaded)
+    html = render_recovery_state_html(loaded)
+    combined = (
+        json.dumps(loaded.as_payload(), ensure_ascii=False)
+        + json.dumps(failure_state.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_escape_check_passed = _recovery_state_html_escape_check(loaded)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            state_path is not None,
+            loaded.recovery_state_present,
+            loaded.as_payload() == state.as_payload(),
+            failure_state.recovery_state_present,
+            failure_state.manifest.get("failed_stage_id") == "variant_2",
+            failure_state.selected_plan.get("selected_action_id")
+            == "retry_variant_2",
+            traversal_rejected,
+            absolute_rejected,
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "recovery_state_present": loaded.recovery_state_present,
+        "recovery_state_written": state_path is not None,
+        "recovery_state_loaded": loaded.recovery_state_present,
+        "recovery_state_schema_version": loaded.schema_version,
+        "recovery_state_run_scoped": loaded.workspace_surface_id
+        == "observer_workspace",
+        "recovery_state_public_safe": loaded.public_safe,
+        "persisted_manifest_summary_present": bool(loaded.manifest),
+        "persisted_actions_summary_present": bool(loaded.actions),
+        "persisted_selected_plan_summary_present": bool(loaded.selected_plan),
+        "persisted_selected_action_id": loaded.selected_plan.get(
+            "selected_action_id", ""
+        ),
+        "persisted_plan_id": loaded.selected_plan.get("plan_id", ""),
+        "persisted_provider_call_made": bool(
+            loaded.selected_plan.get("provider_call_made")
+        ),
+        "persisted_command_executed": bool(
+            loaded.selected_plan.get("command_executed")
+        ),
+        "persisted_automatic_retry": bool(
+            loaded.selected_plan.get("automatic_retry")
+        ),
+        "failure_fixture_state_present": (
+            failure_state.recovery_state_present
+        ),
+        "failure_fixture_raw_body_absent": (
+            not failure_state.raw_provider_body_persisted
+            and not failure_state.raw_model_output_persisted
+        ),
+        "path_traversal_rejected": traversal_rejected,
+        "unsafe_absolute_target_rejected": absolute_rejected,
+        "production_db_path_included": False,
+        "raw_provider_body_persisted": loaded.raw_provider_body_persisted,
+        "raw_model_output_persisted": loaded.raw_model_output_persisted,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": loaded.filesystem_search_used,
+        "files_copied": loaded.files_copied,
+        "archive_created": loaded.archive_created,
+        "upload_attempted": loaded.upload_attempted,
+        "email_sent": loaded.email_sent,
+        "command_executed": loaded.command_executed,
+        "file_opened": loaded.file_opened,
+        "settings_persisted": loaded.settings_persisted,
+        "unsafe_path_hits": [],
+        "public_safe": loaded.public_safe,
+        "dev_only": loaded.dev_only,
+        "not_authoritative": loaded.not_authoritative,
+        "production_db_touched": loaded.production_db_touched,
+        "canonical_state_mutated": loaded.canonical_state_mutated,
+        "review_enqueued": loaded.review_enqueued,
+        "table_loop_used": loaded.table_loop_used,
+        "behavior_memory_updated": loaded.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "state_path": str(state_path or ""),
+        "state": loaded.as_payload(),
+        "failure_state": failure_state.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_recovery_state_persistence_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery state persistence smoke",
+            "",
+            "恢复状态持久化 smoke",
+            "",
+            "Recovery State / 恢复状态",
+            "Run-scoped State / 运行级状态",
+            "Persisted Recovery State / 已保存恢复状态",
+            "Recovery State Loaded / 已加载恢复状态",
+            "Public-safe State / 公开安全状态",
+            "No Raw Provider Body / 不保存 Provider 原文",
+            "No Raw Model Output / 不保存模型原文",
+            "No Production DB / 不触碰生产数据库",
+            "No Action Execution / 不执行动作",
+            "No Automatic Retry / 无自动重试",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            f"path_traversal_rejected={str(bool(payload.get('path_traversal_rejected'))).lower()}",
+            f"unsafe_absolute_target_rejected={str(bool(payload.get('unsafe_absolute_target_rejected'))).lower()}",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def _apply_failure_fixture(
     stages: Sequence[RunRecoveryStage],
     fixture: str,
@@ -1914,6 +2385,28 @@ def _safe_plan_id(value: Any) -> str:
     return normalized.strip("_") or "unavailable"
 
 
+def _safe_mapping(value: Any) -> Mapping[str, Any]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _recovery_state_path(
+    output_dir: Path | str,
+    state_file_name: str,
+) -> Path | None:
+    raw_dir = Path(output_dir)
+    raw_name = Path(state_file_name)
+    if ".." in raw_dir.parts or ".." in raw_name.parts:
+        return None
+    if raw_name.is_absolute() or raw_name.name != RECOVERY_STATE_FILE_NAME:
+        return None
+    if len(raw_name.parts) != 1:
+        return None
+    folded_dir = str(raw_dir).casefold().replace("/", "\\")
+    if "data\\coc_runner.db" in folded_dir:
+        return None
+    return raw_dir / RECOVERY_STATE_FILE_NAME
+
+
 def _forbidden_hits(text: str) -> list[str]:
     folded = text.casefold()
     hits = [
@@ -2011,6 +2504,21 @@ def _recovery_plan_html_escape_check(plan: RecoveryActionPlan) -> bool:
     )
 
 
+def _recovery_state_html_escape_check(state: RunRecoveryState) -> bool:
+    unsafe = replace(
+        state,
+        run_id="<script>alert(1)</script>",
+        manifest={"summary": "<img src=x onerror=alert(1)>"},
+    )
+    html = render_recovery_state_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+    )
+
+
 def _empty_manifest() -> LocalProviderRunRecoveryManifest:
     return LocalProviderRunRecoveryManifest(
         run_recovery_manifest_present=False,
@@ -2041,4 +2549,13 @@ def _empty_recovery_action_plan() -> RecoveryActionPlan:
         plan_id="plan_unavailable",
         plan_status="blocked",
         blocked_reason="The recovery plan failed public-safe validation.",
+    )
+
+
+def _empty_run_recovery_state() -> RunRecoveryState:
+    return RunRecoveryState(
+        schema_version=1,
+        recovery_state_present=False,
+        run_id="unavailable",
+        workspace_surface_id="observer_workspace",
     )
