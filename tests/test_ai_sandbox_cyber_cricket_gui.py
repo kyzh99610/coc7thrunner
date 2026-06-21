@@ -87,6 +87,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     RECOVERY_ACTION_PLANNER_SMOKE_JSON_NAME,
     RECOVERY_ACTION_PLANNER_SMOKE_MD_NAME,
     RECOVERY_ACTION_PLANNER_PREVIEW_NAME,
+    WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME,
+    WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_MD_NAME,
+    WORKSPACE_RECOVERY_PLAN_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -326,7 +329,8 @@ def test_gui_source_uses_one_five_section_observer_workspace() -> None:
         "Advanced / Export / 高级与导出",
     ):
         assert label in source
-    assert "build_observer_workspace(playback, recovery_actions)" in source
+    assert "build_observer_workspace(" in source
+    assert "recovery_action_plan," in source
     assert "render_observer_workspace_markdown(observer_workspace)" in source
     assert "Recommended Workspace / 推荐工作区" in source
     assert "Operator Surface / 操作员界面" in source
@@ -2097,6 +2101,36 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / RECOVERY_ACTION_PLANNER_SMOKE_JSON_NAME).exists()
     assert (tmp_path / RECOVERY_ACTION_PLANNER_SMOKE_MD_NAME).exists()
     assert (tmp_path / RECOVERY_ACTION_PLANNER_PREVIEW_NAME).exists()
+    plan_preview = payload["workspace_recovery_plan_preview_smoke_summary"]
+    assert plan_preview["success"] is True
+    assert plan_preview["workspace_recovery_plan_preview_integrated"] is True
+    assert plan_preview["overview_includes_recovery_plan_preview"] is True
+    assert plan_preview["diagnostics_include_recovery_action_plan"] is True
+    assert plan_preview["recovery_action_plan_present"] is True
+    assert plan_preview["selected_action_id"] == "review_workspace"
+    assert plan_preview["plan_id"] == "plan_review_workspace"
+    assert plan_preview["plan_status"] == "ready_for_confirmation"
+    assert plan_preview["provider_call_planned"] is False
+    assert plan_preview["provider_call_made"] is False
+    assert plan_preview["command_execution_planned"] is False
+    assert plan_preview["command_executed"] is False
+    assert plan_preview["executes_immediately"] is False
+    assert plan_preview["automatic_retry"] is False
+    assert plan_preview["failure_fixture_plan_preview_integrated"] is True
+    assert (
+        plan_preview["failure_fixture_selected_action_id"]
+        == "retry_variant_2"
+    )
+    assert plan_preview["failure_fixture_target_stage_id"] == "variant_2"
+    assert plan_preview["failure_fixture_provider_call_planned"] is True
+    assert plan_preview["failure_fixture_provider_call_made"] is False
+    assert plan_preview["failure_fixture_safe_resume_point"] == "variant_2"
+    assert plan_preview["unavailable_action_preview_present"] is True
+    assert plan_preview["blocked_or_unavailable_reason_present"] is True
+    assert plan_preview["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_RECOVERY_PLAN_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -3234,6 +3268,37 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in planner_html.casefold()
     assert "http://" not in planner_html.casefold()
     assert "https://" not in planner_html.casefold()
+    plan_preview_md = (
+        tmp_path / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    plan_preview_html = (
+        tmp_path / WORKSPACE_RECOVERY_PLAN_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Workspace recovery plan preview smoke",
+        "工作区恢复计划预览 smoke",
+        "Recovery Plan Preview / 恢复计划预览",
+        "Selected Action / 已选动作",
+        "Plan Status / 计划状态",
+        "Ready for Confirmation / 等待确认",
+        "Stages to Preserve / 保留阶段",
+        "Stages to Retry / 重试阶段",
+        "Stages to Skip / 跳过阶段",
+        "Safe Resume Point / 安全恢复点",
+        "Provider Call Planned / 计划调用 Provider",
+        "Does Not Execute / 不会立即执行",
+        "No Automatic Retry / 无自动重试",
+        "Next Confirmation / 下一步确认",
+        "Public-safe Plan Summary / 公开安全计划摘要",
+        "Blocked Reason / 阻止原因",
+    ):
+        assert text in plan_preview_md
+    assert "Recovery Plan Preview / 恢复计划预览" in plan_preview_html
+    assert "retry_variant_2" in plan_preview_html
+    assert "<script" not in plan_preview_html.casefold()
+    assert "src=" not in plan_preview_html.casefold()
+    assert "http://" not in plan_preview_html.casefold()
+    assert "https://" not in plan_preview_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

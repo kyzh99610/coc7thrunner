@@ -22,6 +22,8 @@ from coc_runner.application.ai_sandbox_gui_progress_summary import (
 from coc_runner.application.ai_sandbox_run_recovery import (
     OperatorRecoveryAction,
     OperatorRecoveryActions,
+    RecoveryActionPlan,
+    build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
     build_operator_recovery_actions,
     build_recovery_failure_fixtures,
@@ -1546,6 +1548,10 @@ class ObserverWorkspace:
     actions_execute_immediately: bool = False
     automatic_retry_used: bool = False
     provider_call_planned: bool = False
+    workspace_recovery_plan_preview_integrated: bool = False
+    overview_includes_recovery_plan_preview: bool = False
+    diagnostics_include_recovery_action_plan: bool = False
+    recovery_action_plan: RecoveryActionPlan | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1574,6 +1580,11 @@ class ObserverWorkspace:
         payload["recovery_actions"] = [
             action.as_payload() for action in self.recovery_actions
         ]
+        payload["recovery_action_plan"] = (
+            self.recovery_action_plan.as_payload()
+            if self.recovery_action_plan
+            else None
+        )
         return payload
 
 
@@ -1603,6 +1614,10 @@ class GuiObserverWorkspaceSurface:
     actions_execute_immediately: bool = False
     automatic_retry_used: bool = False
     provider_call_planned: bool = False
+    workspace_recovery_plan_preview_integrated: bool = False
+    overview_includes_recovery_plan_preview: bool = False
+    diagnostics_include_recovery_action_plan: bool = False
+    recovery_action_plan: RecoveryActionPlan | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -1630,6 +1645,11 @@ class GuiObserverWorkspaceSurface:
         payload["recovery_actions"] = [
             action.as_payload() for action in self.recovery_actions
         ]
+        payload["recovery_action_plan"] = (
+            self.recovery_action_plan.as_payload()
+            if self.recovery_action_plan
+            else None
+        )
         return payload
 
 
@@ -10416,6 +10436,104 @@ def _workspace_recovery_actions_diagnostics_html(
     )
 
 
+def _workspace_recovery_plan_overview_markdown(
+    plan: RecoveryActionPlan,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Plan Preview / 恢复计划预览",
+        "Selected Action / 已选动作",
+        f"selected_action_id={plan.selected_action_id or 'none'}",
+        "Plan Status / 计划状态",
+        f"plan_status={plan.plan_status}",
+        "Ready for Confirmation / 等待确认",
+        "Provider Call Planned / 计划调用 Provider",
+        f"provider_call_planned={str(plan.provider_call_planned).lower()}",
+        "Does Not Execute / 不会立即执行",
+        "No Automatic Retry / 无自动重试",
+        "Next Confirmation / 下一步确认",
+        plan.next_operator_confirmation_label or "none",
+        "Public-safe Plan Summary / 公开安全计划摘要",
+        plan.public_safe_summary or "none",
+        "",
+    )
+
+
+def _workspace_recovery_plan_diagnostics_markdown(
+    plan: RecoveryActionPlan,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Action Plan / 恢复动作计划",
+        f"plan_id={plan.plan_id}",
+        f"selected_action_id={plan.selected_action_id or 'none'}",
+        f"target_stage_id={plan.target_stage_id or 'none'}",
+        "Stages to Preserve / 保留阶段",
+        f"stages_to_preserve={','.join(plan.stages_to_preserve) or 'none'}",
+        "Stages to Retry / 重试阶段",
+        f"stages_to_retry={','.join(plan.stages_to_retry) or 'none'}",
+        "Stages to Skip / 跳过阶段",
+        f"stages_to_skip={','.join(plan.stages_to_skip) or 'none'}",
+        "Safe Resume Point / 安全恢复点",
+        f"safe_resume_point={plan.safe_resume_point or 'none'}",
+        "Blocked Reason / 阻止原因",
+        plan.blocked_reason or "none",
+        "provider_call_made=false",
+        "command_execution_planned=false",
+        "command_executed=false",
+        "automatic_retry=false",
+        "",
+    )
+
+
+def _workspace_recovery_plan_overview_html(plan: RecoveryActionPlan) -> str:
+    return (
+        '<section class="recovery-plan-preview" data-intent-only="true">'
+        "<h3>Recovery Plan Preview / 恢复计划预览</h3>"
+        "<p>Selected Action / 已选动作: "
+        f"<code>{escape(plan.selected_action_id or 'none')}</code></p>"
+        "<p>Plan Status / 计划状态: "
+        f"{escape(plan.plan_status)}</p>"
+        "<p>Ready for Confirmation / 等待确认</p>"
+        "<p>Provider Call Planned / 计划调用 Provider: "
+        f"{str(plan.provider_call_planned).lower()}</p>"
+        "<p>Does Not Execute / 不会立即执行; "
+        "No Automatic Retry / 无自动重试</p>"
+        "<p>Next Confirmation / 下一步确认: "
+        f"{escape(plan.next_operator_confirmation_label or 'none')}</p>"
+        "<p>Public-safe Plan Summary / 公开安全计划摘要: "
+        f"{escape(plan.public_safe_summary or 'none')}</p>"
+        "</section>"
+    )
+
+
+def _workspace_recovery_plan_diagnostics_html(plan: RecoveryActionPlan) -> str:
+    warnings = "".join(
+        f"<li>{escape(warning)}</li>" for warning in plan.public_safe_warnings
+    )
+    return (
+        '<section class="recovery-plan-diagnostics" data-intent-only="true">'
+        "<h3>Recovery Action Plan / 恢复动作计划</h3>"
+        f"<p>plan_id={escape(plan.plan_id)}</p>"
+        f"<p>selected_action_id={escape(plan.selected_action_id or 'none')}</p>"
+        f"<p>target_stage_id={escape(plan.target_stage_id or 'none')}</p>"
+        "<p>Stages to Preserve / 保留阶段: "
+        f"{escape(','.join(plan.stages_to_preserve) or 'none')}</p>"
+        "<p>Stages to Retry / 重试阶段: "
+        f"{escape(','.join(plan.stages_to_retry) or 'none')}</p>"
+        "<p>Stages to Skip / 跳过阶段: "
+        f"{escape(','.join(plan.stages_to_skip) or 'none')}</p>"
+        "<p>Safe Resume Point / 安全恢复点: "
+        f"{escape(plan.safe_resume_point or 'none')}</p>"
+        f"<ul>{warnings}</ul>"
+        "<p>Blocked Reason / 阻止原因: "
+        f"{escape(plan.blocked_reason or 'none')}</p>"
+        "<p>provider_call_made=false; command_execution_planned=false; "
+        "command_executed=false; automatic_retry=false</p>"
+        "</section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -10442,12 +10560,23 @@ def _workspace_from_surface(
         actions_execute_immediately=summary.actions_execute_immediately,
         automatic_retry_used=summary.automatic_retry_used,
         provider_call_planned=summary.provider_call_planned,
+        workspace_recovery_plan_preview_integrated=(
+            summary.workspace_recovery_plan_preview_integrated
+        ),
+        overview_includes_recovery_plan_preview=(
+            summary.overview_includes_recovery_plan_preview
+        ),
+        diagnostics_include_recovery_action_plan=(
+            summary.diagnostics_include_recovery_action_plan
+        ),
+        recovery_action_plan=summary.recovery_action_plan,
     )
 
 
 def build_observer_workspace(
     playback_summary: ObserverPlaybackSummary,
     recovery_actions: OperatorRecoveryActions | None = None,
+    recovery_action_plan: RecoveryActionPlan | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -10569,6 +10698,19 @@ def build_observer_workspace(
         provider_call_planned=bool(
             recovery_actions and recovery_actions.provider_call_planned
         ),
+        workspace_recovery_plan_preview_integrated=bool(
+            recovery_action_plan
+            and recovery_action_plan.recovery_action_plan_present
+        ),
+        overview_includes_recovery_plan_preview=bool(
+            recovery_action_plan
+            and recovery_action_plan.recovery_action_plan_present
+        ),
+        diagnostics_include_recovery_action_plan=bool(
+            recovery_action_plan
+            and recovery_action_plan.recovery_action_plan_present
+        ),
+        recovery_action_plan=recovery_action_plan,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -10631,6 +10773,22 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_recovery_plan_preview_integrated:
+        plan = workspace.recovery_action_plan
+        if not all(
+            (
+                workspace.overview_includes_recovery_plan_preview,
+                workspace.diagnostics_include_recovery_action_plan,
+                plan is not None,
+                plan and plan.recovery_action_plan_present,
+                plan and not plan.executes_immediately,
+                plan and not plan.provider_call_made,
+                plan and not plan.command_execution_planned,
+                plan and not plan.command_executed,
+                plan and not plan.automatic_retry,
+            )
+        ):
+            return _empty_observer_workspace()
         if any(
             action.executes_immediately
             or action.automatic_retry
@@ -10680,10 +10838,30 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
         ):
             lines.extend(_workspace_recovery_actions_overview_markdown(workspace))
         if (
+            section.section_id == "overview"
+            and workspace.workspace_recovery_plan_preview_integrated
+            and workspace.recovery_action_plan
+        ):
+            lines.extend(
+                _workspace_recovery_plan_overview_markdown(
+                    workspace.recovery_action_plan
+                )
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_recovery_actions_integrated
         ):
             lines.extend(_workspace_recovery_actions_diagnostics_markdown(workspace))
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_recovery_plan_preview_integrated
+            and workspace.recovery_action_plan
+        ):
+            lines.extend(
+                _workspace_recovery_plan_diagnostics_markdown(
+                    workspace.recovery_action_plan
+                )
+            )
         for artifact_id in section.primary_artifact_ids:
             availability = (
                 "available"
@@ -10743,6 +10921,22 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
             and workspace.workspace_recovery_actions_integrated
         ):
             recovery_html = _workspace_recovery_actions_diagnostics_html(workspace)
+        if (
+            section.section_id == "overview"
+            and workspace.workspace_recovery_plan_preview_integrated
+            and workspace.recovery_action_plan
+        ):
+            recovery_html += _workspace_recovery_plan_overview_html(
+                workspace.recovery_action_plan
+            )
+        elif (
+            section.section_id == "diagnostics"
+            and workspace.workspace_recovery_plan_preview_integrated
+            and workspace.recovery_action_plan
+        ):
+            recovery_html += _workspace_recovery_plan_diagnostics_html(
+                workspace.recovery_action_plan
+            )
         section_html.append(
             '<article class="observer-workspace-section">'
             f"<h2>{escape(section.label)}</h2>"
@@ -11201,11 +11395,233 @@ def render_workspace_recovery_actions_smoke_markdown(
     )
 
 
+def build_workspace_recovery_plan_preview_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+) -> JsonObject:
+    successful_manifest = build_local_provider_run_recovery_manifest(
+        {"launcher_completed": True, "completed_runs": 3}
+    )
+    successful_actions = build_operator_recovery_actions(successful_manifest)
+    successful_plan = build_recovery_action_plan(
+        successful_manifest,
+        successful_actions,
+        successful_actions.default_action_id,
+    )
+    invalid_manifest = build_recovery_failure_fixtures()[
+        "invalid_json_mid_variant"
+    ]
+    invalid_actions = build_operator_recovery_actions(invalid_manifest)
+    failure_plan = build_recovery_action_plan(
+        invalid_manifest,
+        invalid_actions,
+        "retry_variant_2",
+    )
+    unavailable_plan = build_recovery_action_plan(
+        successful_manifest,
+        successful_actions,
+        "not_available",
+    )
+    successful_workspace = build_observer_workspace(
+        playback_summary,
+        successful_actions,
+        successful_plan,
+    )
+    failure_workspace = build_observer_workspace(
+        playback_summary,
+        invalid_actions,
+        failure_plan,
+    )
+    unavailable_workspace = build_observer_workspace(
+        playback_summary,
+        successful_actions,
+        unavailable_plan,
+    )
+    markdown = render_observer_workspace_markdown(failure_workspace)
+    html = render_observer_workspace_html(failure_workspace)
+    combined = (
+        json.dumps(successful_workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(failure_workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(unavailable_workspace.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_escape_check_passed = _observer_workspace_html_escape_check(
+        failure_workspace
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            successful_workspace.workspace_recovery_plan_preview_integrated,
+            successful_workspace.overview_includes_recovery_plan_preview,
+            successful_workspace.diagnostics_include_recovery_action_plan,
+            successful_plan.selected_action_id == "review_workspace",
+            successful_plan.plan_status == "ready_for_confirmation",
+            not successful_plan.provider_call_planned,
+            not successful_plan.provider_call_made,
+            not successful_plan.command_execution_planned,
+            not successful_plan.command_executed,
+            not successful_plan.executes_immediately,
+            not successful_plan.automatic_retry,
+            failure_plan.selected_action_id == "retry_variant_2",
+            failure_plan.target_stage_id == "variant_2",
+            failure_plan.provider_call_planned,
+            not failure_plan.provider_call_made,
+            failure_plan.stages_to_retry == ("variant_2",),
+            failure_plan.safe_resume_point == "variant_2",
+            unavailable_plan.plan_status == "unavailable",
+            bool(unavailable_plan.blocked_reason),
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_recovery_plan_preview_integrated": (
+            successful_workspace.workspace_recovery_plan_preview_integrated
+        ),
+        "overview_includes_recovery_plan_preview": (
+            successful_workspace.overview_includes_recovery_plan_preview
+        ),
+        "diagnostics_include_recovery_action_plan": (
+            successful_workspace.diagnostics_include_recovery_action_plan
+        ),
+        "recovery_action_plan_present": (
+            successful_plan.recovery_action_plan_present
+        ),
+        "selected_action_id": successful_plan.selected_action_id,
+        "plan_id": successful_plan.plan_id,
+        "plan_status": successful_plan.plan_status,
+        "default_action_id": successful_actions.default_action_id,
+        "provider_call_planned": successful_plan.provider_call_planned,
+        "provider_call_made": successful_plan.provider_call_made,
+        "command_execution_planned": (
+            successful_plan.command_execution_planned
+        ),
+        "command_executed": successful_plan.command_executed,
+        "executes_immediately": successful_plan.executes_immediately,
+        "automatic_retry": successful_plan.automatic_retry,
+        "automatic_retry_used": False,
+        "public_safe_summary_present": bool(
+            successful_plan.public_safe_summary
+        ),
+        "failure_fixture_plan_preview_integrated": (
+            failure_workspace.workspace_recovery_plan_preview_integrated
+        ),
+        "failure_fixture_selected_action_id": failure_plan.selected_action_id,
+        "failure_fixture_target_stage_id": failure_plan.target_stage_id,
+        "failure_fixture_provider_call_planned": (
+            failure_plan.provider_call_planned
+        ),
+        "failure_fixture_provider_call_made": failure_plan.provider_call_made,
+        "failure_fixture_stages_to_preserve": list(
+            failure_plan.stages_to_preserve
+        ),
+        "failure_fixture_stages_to_retry": list(
+            failure_plan.stages_to_retry
+        ),
+        "failure_fixture_safe_resume_point": failure_plan.safe_resume_point,
+        "failure_fixture_executes_immediately": (
+            failure_plan.executes_immediately
+        ),
+        "failure_fixture_automatic_retry": failure_plan.automatic_retry,
+        "unavailable_action_preview_present": (
+            unavailable_workspace.workspace_recovery_plan_preview_integrated
+        ),
+        "blocked_or_unavailable_reason_present": bool(
+            unavailable_plan.blocked_reason
+        ),
+        "raw_provider_body_persisted": False,
+        "raw_model_output_persisted": False,
+        "gui_recommended_surface_id": "observer_workspace",
+        "overview_is_default_section": True,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "forbidden_hits": forbidden_hits,
+        "successful_workspace": successful_workspace.as_payload(),
+        "failure_workspace": failure_workspace.as_payload(),
+        "unavailable_workspace": unavailable_workspace.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_recovery_plan_preview_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace recovery plan preview smoke",
+                "",
+                "工作区恢复计划预览 smoke",
+                "",
+                "Recovery Plan Preview / 恢复计划预览",
+                "Selected Action / 已选动作",
+                "Plan Status / 计划状态",
+                "Ready for Confirmation / 等待确认",
+                "Stages to Preserve / 保留阶段",
+                "Stages to Retry / 重试阶段",
+                "Stages to Skip / 跳过阶段",
+                "Safe Resume Point / 安全恢复点",
+                "Provider Call Planned / 计划调用 Provider",
+                "Does Not Execute / 不会立即执行",
+                "No Automatic Retry / 无自动重试",
+                "Next Confirmation / 下一步确认",
+                "Public-safe Plan Summary / 公开安全计划摘要",
+                "Blocked Reason / 阻止原因",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "provider_call_made=false",
+                "command_executed=false",
+                "automatic_retry_used=false",
+                "raw_provider_body_persisted=false",
+                "raw_model_output_persisted=false",
+                "filesystem_search_used=false",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
+
+
 def build_gui_observer_workspace_surface_summary(
     playback_summary: ObserverPlaybackSummary,
     recovery_actions: OperatorRecoveryActions | None = None,
+    recovery_action_plan: RecoveryActionPlan | None = None,
 ) -> GuiObserverWorkspaceSurface:
-    workspace = build_observer_workspace(playback_summary, recovery_actions)
+    workspace = build_observer_workspace(
+        playback_summary,
+        recovery_actions,
+        recovery_action_plan,
+    )
     advanced = next(
         (
             section
@@ -11266,6 +11682,16 @@ def build_gui_observer_workspace_surface_summary(
         actions_execute_immediately=workspace.actions_execute_immediately,
         automatic_retry_used=workspace.automatic_retry_used,
         provider_call_planned=workspace.provider_call_planned,
+        workspace_recovery_plan_preview_integrated=(
+            workspace.workspace_recovery_plan_preview_integrated
+        ),
+        overview_includes_recovery_plan_preview=(
+            workspace.overview_includes_recovery_plan_preview
+        ),
+        diagnostics_include_recovery_action_plan=(
+            workspace.diagnostics_include_recovery_action_plan
+        ),
+        recovery_action_plan=workspace.recovery_action_plan,
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
         archive_created=workspace.archive_created,
@@ -11334,6 +11760,22 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_recovery_plan_preview_integrated:
+        plan = summary.recovery_action_plan
+        if not all(
+            (
+                summary.overview_includes_recovery_plan_preview,
+                summary.diagnostics_include_recovery_action_plan,
+                plan is not None,
+                plan and plan.recovery_action_plan_present,
+                plan and not plan.executes_immediately,
+                plan and not plan.provider_call_made,
+                plan and not plan.command_execution_planned,
+                plan and not plan.command_executed,
+                plan and not plan.automatic_retry,
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     allowed_ids = set(ARTIFACT_LINK_ORDER) | {"artifact_badges"}
     if any(
         artifact_id not in allowed_ids
@@ -11360,6 +11802,14 @@ def render_gui_observer_workspace_surface_markdown(
             if summary.workspace_recovery_actions_integrated
             else ()
         ),
+        *(
+            _workspace_recovery_plan_overview_markdown(
+                summary.recovery_action_plan
+            )
+            if summary.workspace_recovery_plan_preview_integrated
+            and summary.recovery_action_plan
+            else ()
+        ),
         "Replay / 回放",
         "Search & Outline / 搜索与大纲",
         "Diagnostics / 诊断",
@@ -11368,6 +11818,14 @@ def render_gui_observer_workspace_surface_markdown(
                 _workspace_from_surface(summary)
             )
             if summary.workspace_recovery_actions_integrated
+            else ()
+        ),
+        *(
+            _workspace_recovery_plan_diagnostics_markdown(
+                summary.recovery_action_plan
+            )
+            if summary.workspace_recovery_plan_preview_integrated
+            and summary.recovery_action_plan
             else ()
         ),
         "Advanced / Export / 高级与导出",
@@ -11419,6 +11877,16 @@ def render_gui_observer_workspace_surface_html(
         if summary.workspace_recovery_actions_integrated
         else ""
     )
+    if (
+        summary.workspace_recovery_plan_preview_integrated
+        and summary.recovery_action_plan
+    ):
+        overview_recovery_html += _workspace_recovery_plan_overview_html(
+            summary.recovery_action_plan
+        )
+        diagnostics_recovery_html += _workspace_recovery_plan_diagnostics_html(
+            summary.recovery_action_plan
+        )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -11448,10 +11916,12 @@ def render_gui_observer_workspace_surface_html(
 def build_gui_observer_workspace_surface_smoke_summary(
     playback_summary: ObserverPlaybackSummary,
     recovery_actions: OperatorRecoveryActions | None = None,
+    recovery_action_plan: RecoveryActionPlan | None = None,
 ) -> JsonObject:
     summary = build_gui_observer_workspace_surface_summary(
         playback_summary,
         recovery_actions,
+        recovery_action_plan,
     )
     markdown = render_gui_observer_workspace_surface_markdown(summary)
     html = render_gui_observer_workspace_surface_html(summary)
@@ -11486,6 +11956,16 @@ def build_gui_observer_workspace_surface_smoke_summary(
                         summary.overview_includes_recovery_actions,
                         summary.diagnostics_include_recovery_actions,
                         summary.operator_recovery_actions_present,
+                    )
+                )
+            ),
+            (
+                not recovery_action_plan
+                or all(
+                    (
+                        summary.workspace_recovery_plan_preview_integrated,
+                        summary.overview_includes_recovery_plan_preview,
+                        summary.diagnostics_include_recovery_action_plan,
                     )
                 )
             ),

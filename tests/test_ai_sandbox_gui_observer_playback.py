@@ -57,6 +57,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_workspace_sections,
     build_observer_workspace_smoke_summary,
     build_workspace_recovery_actions_smoke_summary,
+    build_workspace_recovery_plan_preview_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -121,6 +122,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_workspace_markdown,
     render_observer_workspace_smoke_markdown,
     render_workspace_recovery_actions_smoke_markdown,
+    render_workspace_recovery_plan_preview_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -162,6 +164,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     ObserverDashboardCompactView,
 )
 from coc_runner.application.ai_sandbox_run_recovery import (
+    build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
     build_operator_recovery_actions,
     build_recovery_failure_fixtures,
@@ -5003,6 +5006,114 @@ def test_observer_workspace_recovery_action_smoke_covers_failure_fixture(
         "Action Panel / 动作面板",
         "Does Not Execute / 不会立即执行",
         "Intent Only / 仅动作意图",
+    ):
+        assert text in smoke_markdown
+
+
+def test_observer_workspace_integrates_recovery_plan_preview(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    manifest = build_local_provider_run_recovery_manifest(
+        {"launcher_completed": True, "completed_runs": 3}
+    )
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(
+        manifest,
+        actions,
+        actions.default_action_id,
+    )
+    workspace = build_observer_workspace(playback, actions, plan)
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        actions,
+        plan,
+    )
+
+    assert workspace.workspace_recovery_plan_preview_integrated is True
+    assert workspace.overview_includes_recovery_plan_preview is True
+    assert workspace.diagnostics_include_recovery_action_plan is True
+    assert workspace.recovery_action_plan == plan
+    assert plan.selected_action_id == "review_workspace"
+    assert plan.plan_status == "ready_for_confirmation"
+    assert plan.provider_call_planned is False
+    assert plan.provider_call_made is False
+    assert plan.command_execution_planned is False
+    assert plan.command_executed is False
+    assert plan.executes_immediately is False
+    assert plan.automatic_retry is False
+    assert "Recovery Plan Preview / 恢复计划预览" in markdown
+    assert "Recovery Action Plan / 恢复动作计划" in markdown
+    assert "plan_review_workspace" in html
+    assert surface.workspace_recovery_plan_preview_integrated is True
+
+
+def test_workspace_recovery_plan_preview_smoke_covers_failure_and_unavailable(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    smoke = build_workspace_recovery_plan_preview_smoke_summary(playback)
+    smoke_markdown = render_workspace_recovery_plan_preview_smoke_markdown(
+        smoke
+    )
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["workspace_recovery_plan_preview_integrated"] is True
+    assert smoke["overview_includes_recovery_plan_preview"] is True
+    assert smoke["diagnostics_include_recovery_action_plan"] is True
+    assert smoke["selected_action_id"] == "review_workspace"
+    assert smoke["plan_id"] == "plan_review_workspace"
+    assert smoke["plan_status"] == "ready_for_confirmation"
+    assert smoke["provider_call_planned"] is False
+    assert smoke["provider_call_made"] is False
+    assert smoke["command_execution_planned"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["executes_immediately"] is False
+    assert smoke["automatic_retry"] is False
+    assert smoke["failure_fixture_plan_preview_integrated"] is True
+    assert smoke["failure_fixture_selected_action_id"] == "retry_variant_2"
+    assert smoke["failure_fixture_target_stage_id"] == "variant_2"
+    assert smoke["failure_fixture_provider_call_planned"] is True
+    assert smoke["failure_fixture_provider_call_made"] is False
+    assert smoke["failure_fixture_stages_to_preserve"] == [
+        "preflight",
+        "scenario_pack",
+        "party",
+        "variant_1",
+    ]
+    assert smoke["failure_fixture_stages_to_retry"] == ["variant_2"]
+    assert smoke["failure_fixture_safe_resume_point"] == "variant_2"
+    assert smoke["unavailable_action_preview_present"] is True
+    assert smoke["blocked_or_unavailable_reason_present"] is True
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+    for text in (
+        "Workspace recovery plan preview smoke",
+        "工作区恢复计划预览 smoke",
+        "Recovery Plan Preview / 恢复计划预览",
+        "Selected Action / 已选动作",
+        "Plan Status / 计划状态",
+        "Ready for Confirmation / 等待确认",
+        "Stages to Preserve / 保留阶段",
+        "Stages to Retry / 重试阶段",
+        "Stages to Skip / 跳过阶段",
+        "Safe Resume Point / 安全恢复点",
+        "Provider Call Planned / 计划调用 Provider",
+        "Does Not Execute / 不会立即执行",
+        "No Automatic Retry / 无自动重试",
+        "Next Confirmation / 下一步确认",
+        "Public-safe Plan Summary / 公开安全计划摘要",
+        "Blocked Reason / 阻止原因",
     ):
         assert text in smoke_markdown
 
