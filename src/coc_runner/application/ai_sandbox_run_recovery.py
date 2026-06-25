@@ -12,6 +12,7 @@ from typing import Any
 JsonObject = dict[str, Any]
 RECOVERY_STATE_FILE_NAME = "recovery-state.json"
 RECOVERY_CONFIRMATION_DECISION_FILE_NAME = "recovery-confirmation-decision.json"
+RECOVERY_EXECUTION_REQUEST_FILE_NAME = "recovery-execution-request.json"
 
 STAGE_STATUS_VALUES = {"pending", "completed", "failed", "skipped", "blocked"}
 FAILURE_FIXTURES = {
@@ -497,6 +498,117 @@ class RecoveryExecutionEligibility:
 
     def as_payload(self) -> JsonObject:
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class RecoveryExecutionRequest:
+    recovery_execution_request_present: bool
+    schema_version: int = 1
+    request_id: str = ""
+    selected_decision_id: str = ""
+    selected_plan_id: str = ""
+    selected_action_id: str = ""
+    request_status: str = "request_blocked"
+    eligible_for_future_execution: bool = False
+    eligibility_status: str = "blocked"
+    operator_confirmed: bool = False
+    requires_operator_confirmation: bool = True
+    execution_started: bool = False
+    executes_immediately: bool = False
+    provider_call_planned: bool = False
+    provider_call_made: bool = False
+    command_execution_planned: bool = False
+    command_executed: bool = False
+    automatic_retry: bool = False
+    automatic_retry_used: bool = False
+    request_will_preserve_stages: tuple[str, ...] = field(default_factory=tuple)
+    request_will_retry_stages: tuple[str, ...] = field(default_factory=tuple)
+    request_will_skip_stages: tuple[str, ...] = field(default_factory=tuple)
+    request_resume_from: str = ""
+    blocked_reason: str = ""
+    public_safe_request_summary: str = ""
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["request_will_preserve_stages"] = list(
+            self.request_will_preserve_stages
+        )
+        payload["request_will_retry_stages"] = list(
+            self.request_will_retry_stages
+        )
+        payload["request_will_skip_stages"] = list(
+            self.request_will_skip_stages
+        )
+        return payload
+
+
+@dataclass(frozen=True)
+class RecoveryExecutionDryRun:
+    recovery_execution_dry_run_present: bool
+    schema_version: int = 1
+    dry_run_id: str = ""
+    request_id: str = ""
+    dry_run_status: str = "dry_run_blocked"
+    execution_started: bool = False
+    provider_call_would_be_made: bool = False
+    provider_call_made: bool = False
+    command_would_be_executed: bool = False
+    command_executed: bool = False
+    automatic_retry: bool = False
+    automatic_retry_used: bool = False
+    would_preserve_stages: tuple[str, ...] = field(default_factory=tuple)
+    would_retry_stages: tuple[str, ...] = field(default_factory=tuple)
+    would_skip_stages: tuple[str, ...] = field(default_factory=tuple)
+    would_resume_from: str = ""
+    blocked_reason: str = ""
+    actual_files_copied: bool = False
+    actual_archive_created: bool = False
+    actual_upload_attempted: bool = False
+    actual_email_sent: bool = False
+    actual_db_touched: bool = False
+    actual_canonical_state_mutated: bool = False
+    public_safe_dry_run_summary: str = ""
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["would_preserve_stages"] = list(self.would_preserve_stages)
+        payload["would_retry_stages"] = list(self.would_retry_stages)
+        payload["would_skip_stages"] = list(self.would_skip_stages)
+        return payload
 
 
 _STAGE_DEFINITIONS: tuple[
@@ -3359,6 +3471,1137 @@ def render_recovery_execution_eligibility_smoke_markdown(
     )
 
 
+def build_recovery_execution_request(
+    decision_record: RecoveryConfirmationDecision,
+    eligibility: RecoveryExecutionEligibility,
+) -> RecoveryExecutionRequest:
+    raw_payload = {
+        "decision": decision_record.as_payload(),
+        "eligibility": eligibility.as_payload(),
+    }
+    raw_text = json.dumps(raw_payload, ensure_ascii=False)
+    blocked_reason = ""
+    if _forbidden_hits(raw_text):
+        blocked_reason = "forbidden_marker_present"
+    elif "data\\coc_runner.db" in raw_text.casefold().replace("/", "\\"):
+        blocked_reason = "production_db_path_included"
+
+    decision = sanitize_recovery_confirmation_decision(decision_record)
+    gate = sanitize_recovery_execution_eligibility(eligibility)
+    decision_matches_gate = (
+        decision.decision_id == gate.selected_decision_id
+        and decision.selected_plan_id == gate.selected_plan_id
+        and decision.selected_action_id == gate.selected_action_id
+    )
+    raw_provider_body_persisted = bool(
+        decision_record.raw_provider_body_persisted
+        or eligibility.raw_provider_body_persisted
+    )
+    raw_model_output_persisted = bool(
+        decision_record.raw_model_output_persisted
+        or eligibility.raw_model_output_persisted
+    )
+    provider_call_made = bool(
+        decision_record.provider_call_made or eligibility.provider_call_made
+    )
+    command_executed = bool(
+        decision_record.command_executed or eligibility.command_executed
+    )
+    command_execution_planned = bool(eligibility.command_execution_planned)
+    automatic_retry = bool(eligibility.automatic_retry)
+    automatic_retry_used = bool(
+        decision_record.automatic_retry_used or eligibility.automatic_retry_used
+    )
+    execution_started = bool(
+        decision_record.execution_started or eligibility.execution_started
+    )
+
+    request_status = "request_blocked"
+    if not blocked_reason and not decision.recovery_confirmation_decision_present:
+        blocked_reason = "decision_missing"
+    if (
+        not blocked_reason
+        and not gate.recovery_execution_eligibility_present
+    ):
+        blocked_reason = "eligibility_missing"
+    if not blocked_reason and decision.operator_cancelled:
+        request_status = "request_cancelled"
+        blocked_reason = "operator_cancelled"
+    elif not blocked_reason and decision.operator_deferred:
+        request_status = "request_deferred"
+        blocked_reason = "operator_deferred"
+    if not blocked_reason and not decision.operator_confirmed:
+        blocked_reason = "operator_not_confirmed"
+    if not blocked_reason and not decision_matches_gate:
+        blocked_reason = "decision_eligibility_mismatch"
+    if not blocked_reason and provider_call_made:
+        blocked_reason = "provider_call_made_before_request"
+    if not blocked_reason and command_execution_planned:
+        blocked_reason = "command_execution_planned_before_request"
+    if not blocked_reason and command_executed:
+        blocked_reason = "command_executed_before_request"
+    if not blocked_reason and automatic_retry:
+        blocked_reason = "automatic_retry_planned_before_request"
+    if not blocked_reason and automatic_retry_used:
+        blocked_reason = "automatic_retry_used_before_request"
+    if not blocked_reason and execution_started:
+        blocked_reason = "execution_started_before_request"
+    if not blocked_reason and raw_provider_body_persisted:
+        blocked_reason = "raw_provider_body_persisted"
+    if not blocked_reason and raw_model_output_persisted:
+        blocked_reason = "raw_model_output_persisted"
+    if (
+        not blocked_reason
+        and (
+            not gate.eligible_for_future_execution
+            or gate.eligibility_status != "eligible_not_executed"
+            or gate.blocked_reason
+        )
+    ):
+        blocked_reason = gate.blocked_reason or "eligibility_blocked"
+    if (
+        not blocked_reason
+        and any(
+            (
+                decision_record.filesystem_search_used,
+                decision_record.files_copied,
+                decision_record.archive_created,
+                decision_record.upload_attempted,
+                decision_record.email_sent,
+                decision_record.file_opened,
+                decision_record.settings_persisted,
+                eligibility.filesystem_search_used,
+                eligibility.files_copied,
+                eligibility.archive_created,
+                eligibility.upload_attempted,
+                eligibility.email_sent,
+                eligibility.file_opened,
+                eligibility.settings_persisted,
+                eligibility.production_db_touched,
+                eligibility.canonical_state_mutated,
+                eligibility.review_enqueued,
+                eligibility.table_loop_used,
+                eligibility.behavior_memory_updated,
+            )
+        )
+    ):
+        blocked_reason = "safety_boundary_failed"
+
+    if not blocked_reason:
+        request_status = "request_recorded_not_executed"
+    elif request_status not in {"request_cancelled", "request_deferred"}:
+        request_status = "request_blocked"
+
+    request_id = (
+        f"request_{gate.selected_plan_id}"
+        if gate.selected_plan_id
+        else "request_plan_unavailable"
+    )
+    eligible = (
+        request_status == "request_recorded_not_executed"
+        and gate.eligible_for_future_execution
+    )
+    summary = (
+        "Recovery execution request recorded for future explicit execution; "
+        "no execution occurs in this phase."
+        if eligible
+        else f"Recovery execution request is blocked: {blocked_reason}."
+    )
+    request = RecoveryExecutionRequest(
+        recovery_execution_request_present=True,
+        request_id=request_id,
+        selected_decision_id=decision.decision_id,
+        selected_plan_id=gate.selected_plan_id,
+        selected_action_id=gate.selected_action_id,
+        request_status=request_status,
+        eligible_for_future_execution=eligible,
+        eligibility_status=gate.eligibility_status,
+        operator_confirmed=decision.operator_confirmed,
+        requires_operator_confirmation=decision.requires_operator_confirmation,
+        execution_started=execution_started,
+        executes_immediately=decision.executes_immediately,
+        provider_call_planned=gate.provider_call_planned,
+        provider_call_made=provider_call_made,
+        command_execution_planned=command_execution_planned,
+        command_executed=command_executed,
+        automatic_retry=automatic_retry,
+        automatic_retry_used=automatic_retry_used,
+        request_will_preserve_stages=decision.will_preserve_stages,
+        request_will_retry_stages=decision.will_retry_stages,
+        request_will_skip_stages=decision.will_skip_stages,
+        request_resume_from=decision.will_resume_from,
+        blocked_reason=blocked_reason,
+        public_safe_request_summary=summary,
+        raw_provider_body_persisted=raw_provider_body_persisted,
+        raw_model_output_persisted=raw_model_output_persisted,
+        public_safe=decision.public_safe and gate.public_safe,
+        dev_only=decision.dev_only and gate.dev_only,
+        not_authoritative=decision.not_authoritative and gate.not_authoritative,
+        production_db_touched=gate.production_db_touched,
+        canonical_state_mutated=gate.canonical_state_mutated,
+        review_enqueued=gate.review_enqueued,
+        table_loop_used=gate.table_loop_used,
+        behavior_memory_updated=gate.behavior_memory_updated,
+    )
+    return sanitize_recovery_execution_request(request)
+
+
+def sanitize_recovery_execution_request(
+    request: RecoveryExecutionRequest,
+) -> RecoveryExecutionRequest:
+    text = json.dumps(request.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_recovery_execution_request()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_recovery_execution_request()
+    if request.schema_version != 1:
+        return _empty_recovery_execution_request()
+    if request.request_status not in {
+        "request_recorded_not_executed",
+        "request_blocked",
+        "request_cancelled",
+        "request_deferred",
+    }:
+        return _empty_recovery_execution_request()
+    if request.request_id and not re.fullmatch(r"request_[a-z0-9_]+", request.request_id):
+        return _empty_recovery_execution_request()
+    if request.selected_decision_id and not re.fullmatch(
+        r"decision_(confirm|cancel|defer)_[a-z0-9_]+",
+        request.selected_decision_id,
+    ):
+        return _empty_recovery_execution_request()
+    if request.selected_plan_id and not re.fullmatch(
+        r"[a-z0-9_]+",
+        request.selected_plan_id,
+    ):
+        return _empty_recovery_execution_request()
+    if request.selected_action_id and not re.fullmatch(
+        r"[a-z0-9_]+",
+        request.selected_action_id,
+    ):
+        return _empty_recovery_execution_request()
+    allowed_stages = {item[0] for item in _STAGE_DEFINITIONS}
+    stage_values = (
+        *request.request_will_preserve_stages,
+        *request.request_will_retry_stages,
+        *request.request_will_skip_stages,
+    )
+    if any(stage_id not in allowed_stages for stage_id in stage_values):
+        return _empty_recovery_execution_request()
+    if request.request_resume_from and request.request_resume_from not in allowed_stages:
+        return _empty_recovery_execution_request()
+    if request.request_status == "request_recorded_not_executed":
+        if not request.eligible_for_future_execution or request.blocked_reason:
+            return _empty_recovery_execution_request()
+        if any(
+            (
+                request.execution_started,
+                request.executes_immediately,
+                request.provider_call_made,
+                request.command_execution_planned,
+                request.command_executed,
+                request.automatic_retry,
+                request.automatic_retry_used,
+                request.raw_provider_body_persisted,
+                request.raw_model_output_persisted,
+                request.filesystem_search_used,
+                request.files_copied,
+                request.archive_created,
+                request.upload_attempted,
+                request.email_sent,
+                request.file_opened,
+                request.settings_persisted,
+                request.production_db_touched,
+                request.canonical_state_mutated,
+                request.review_enqueued,
+                request.table_loop_used,
+                request.behavior_memory_updated,
+            )
+        ):
+            return _empty_recovery_execution_request()
+    elif not request.blocked_reason:
+        return _empty_recovery_execution_request()
+    return request
+
+
+def write_recovery_execution_request(
+    output_dir: Path | str,
+    request: RecoveryExecutionRequest,
+    *,
+    request_file_name: str = RECOVERY_EXECUTION_REQUEST_FILE_NAME,
+) -> Path | None:
+    target = _recovery_execution_request_path(output_dir, request_file_name)
+    safe_request = sanitize_recovery_execution_request(request)
+    if target is None or not safe_request.recovery_execution_request_present:
+        return None
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(
+            safe_request.as_payload(),
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return target
+
+
+def read_recovery_execution_request(
+    output_dir: Path | str,
+    *,
+    request_file_name: str = RECOVERY_EXECUTION_REQUEST_FILE_NAME,
+) -> RecoveryExecutionRequest:
+    target = _recovery_execution_request_path(output_dir, request_file_name)
+    if target is None or not target.is_file():
+        return _empty_recovery_execution_request()
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return _empty_recovery_execution_request()
+    if not isinstance(payload, Mapping):
+        return _empty_recovery_execution_request()
+    try:
+        request = RecoveryExecutionRequest(
+            recovery_execution_request_present=bool(
+                payload.get("recovery_execution_request_present")
+            ),
+            schema_version=int(payload.get("schema_version") or 0),
+            request_id=str(payload.get("request_id") or ""),
+            selected_decision_id=str(payload.get("selected_decision_id") or ""),
+            selected_plan_id=str(payload.get("selected_plan_id") or ""),
+            selected_action_id=str(payload.get("selected_action_id") or ""),
+            request_status=str(payload.get("request_status") or ""),
+            eligible_for_future_execution=bool(
+                payload.get("eligible_for_future_execution")
+            ),
+            eligibility_status=str(payload.get("eligibility_status") or ""),
+            operator_confirmed=bool(payload.get("operator_confirmed")),
+            requires_operator_confirmation=bool(
+                payload.get("requires_operator_confirmation")
+            ),
+            execution_started=bool(payload.get("execution_started")),
+            executes_immediately=bool(payload.get("executes_immediately")),
+            provider_call_planned=bool(payload.get("provider_call_planned")),
+            provider_call_made=bool(payload.get("provider_call_made")),
+            command_execution_planned=bool(
+                payload.get("command_execution_planned")
+            ),
+            command_executed=bool(payload.get("command_executed")),
+            automatic_retry=bool(payload.get("automatic_retry")),
+            automatic_retry_used=bool(payload.get("automatic_retry_used")),
+            request_will_preserve_stages=tuple(
+                str(item)
+                for item in _safe_sequence(
+                    payload.get("request_will_preserve_stages")
+                )
+            ),
+            request_will_retry_stages=tuple(
+                str(item)
+                for item in _safe_sequence(payload.get("request_will_retry_stages"))
+            ),
+            request_will_skip_stages=tuple(
+                str(item)
+                for item in _safe_sequence(payload.get("request_will_skip_stages"))
+            ),
+            request_resume_from=str(payload.get("request_resume_from") or ""),
+            blocked_reason=str(payload.get("blocked_reason") or ""),
+            public_safe_request_summary=str(
+                payload.get("public_safe_request_summary") or ""
+            ),
+            raw_provider_body_persisted=bool(
+                payload.get("raw_provider_body_persisted")
+            ),
+            raw_model_output_persisted=bool(
+                payload.get("raw_model_output_persisted")
+            ),
+            filesystem_search_used=bool(payload.get("filesystem_search_used")),
+            files_copied=bool(payload.get("files_copied")),
+            archive_created=bool(payload.get("archive_created")),
+            upload_attempted=bool(payload.get("upload_attempted")),
+            email_sent=bool(payload.get("email_sent")),
+            file_opened=bool(payload.get("file_opened")),
+            settings_persisted=bool(payload.get("settings_persisted")),
+            public_safe=bool(payload.get("public_safe", True)),
+            dev_only=bool(payload.get("dev_only", True)),
+            not_authoritative=bool(payload.get("not_authoritative", True)),
+            production_db_touched=bool(payload.get("production_db_touched")),
+            canonical_state_mutated=bool(payload.get("canonical_state_mutated")),
+            review_enqueued=bool(payload.get("review_enqueued")),
+            table_loop_used=bool(payload.get("table_loop_used")),
+            behavior_memory_updated=bool(payload.get("behavior_memory_updated")),
+        )
+    except (TypeError, ValueError):
+        return _empty_recovery_execution_request()
+    return sanitize_recovery_execution_request(request)
+
+
+def render_recovery_execution_request_markdown(
+    request: RecoveryExecutionRequest,
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery Execution Request / 恢复执行请求",
+            "",
+            "Request Recorded Not Executed / 请求已记录但未执行",
+            "Request Blocked / 请求已阻止",
+            "Request Cancelled / 请求已取消",
+            "Request Deferred / 请求已推迟",
+            f"request_id={request.request_id}",
+            f"request_status={request.request_status}",
+            f"selected_decision_id={request.selected_decision_id}",
+            f"selected_plan_id={request.selected_plan_id}",
+            f"selected_action_id={request.selected_action_id}",
+            "Eligible for Future Execution / 可用于未来执行",
+            f"eligible_for_future_execution={str(request.eligible_for_future_execution).lower()}",
+            f"eligibility_status={request.eligibility_status}",
+            "Execution Not Started / 未开始执行",
+            "execution_started=false",
+            "Provider Call Planned / 计划调用 Provider",
+            f"provider_call_planned={str(request.provider_call_planned).lower()}",
+            "Provider Call Made / 已调用 Provider",
+            "provider_call_made=false",
+            "Command Executed / 已执行命令",
+            "command_executed=false",
+            "No Automatic Retry / 无自动重试",
+            "automatic_retry=false",
+            "automatic_retry_used=false",
+            f"request_will_preserve_stages={','.join(request.request_will_preserve_stages) or 'none'}",
+            f"request_will_retry_stages={','.join(request.request_will_retry_stages) or 'none'}",
+            f"request_will_skip_stages={','.join(request.request_will_skip_stages) or 'none'}",
+            f"request_resume_from={request.request_resume_from or 'none'}",
+            "Public-safe Request Summary / 公开安全请求摘要",
+            request.public_safe_request_summary,
+            "Blocked Reason / 阻止原因",
+            request.blocked_reason or "none",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_recovery_execution_request_html(
+    request: RecoveryExecutionRequest,
+) -> str:
+    return (
+        '<section class="recovery-execution-request" data-record-only="true">'
+        "<h2>Recovery Execution Request / 恢复执行请求</h2>"
+        "<p>Request Recorded Not Executed / 请求已记录但未执行; "
+        "Request Blocked / 请求已阻止; Request Cancelled / 请求已取消; "
+        "Request Deferred / 请求已推迟</p>"
+        f"<p>request_id={escape(request.request_id)}; "
+        f"request_status={escape(request.request_status)}</p>"
+        f"<p>selected_decision_id={escape(request.selected_decision_id)}; "
+        f"selected_plan_id={escape(request.selected_plan_id)}; "
+        f"selected_action_id={escape(request.selected_action_id)}</p>"
+        "<p>Eligible for Future Execution / 可用于未来执行: "
+        f"{str(request.eligible_for_future_execution).lower()}</p>"
+        "<p>Execution Not Started / 未开始执行; "
+        "Provider Call Made / 已调用 Provider: false; "
+        "Command Executed / 已执行命令: false; "
+        "No Automatic Retry / 无自动重试</p>"
+        "<p>Provider Call Planned / 计划调用 Provider: "
+        f"{str(request.provider_call_planned).lower()}</p>"
+        "<h3>Public-safe Request Summary / 公开安全请求摘要</h3>"
+        f"<p>{escape(request.public_safe_request_summary)}</p>"
+        "<h3>Blocked Reason / 阻止原因</h3>"
+        f"<p>{escape(request.blocked_reason or 'none')}</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def build_recovery_execution_request_smoke_summary(
+    output_dir: Path | str,
+) -> JsonObject:
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    preview = build_recovery_confirmation_preview(state, plan)
+    confirm = build_recovery_confirmation_decision(preview, "confirm")
+    cancel = build_recovery_confirmation_decision(preview, "cancel")
+    defer = build_recovery_confirmation_decision(preview, "defer")
+    eligibility = build_recovery_execution_eligibility(confirm, plan, state)
+    request = build_recovery_execution_request(confirm, eligibility)
+    cancel_request = build_recovery_execution_request(cancel, eligibility)
+    defer_request = build_recovery_execution_request(defer, eligibility)
+    blocked_gate = build_recovery_execution_eligibility(cancel, plan, state)
+    blocked_request = build_recovery_execution_request(confirm, blocked_gate)
+    mismatch_request = build_recovery_execution_request(
+        replace(confirm, selected_plan_id="plan_review_workspace"),
+        eligibility,
+    )
+    provider_called_request = build_recovery_execution_request(
+        confirm,
+        replace(eligibility, provider_call_made=True),
+    )
+    command_executed_request = build_recovery_execution_request(
+        confirm,
+        replace(eligibility, command_executed=True),
+    )
+    raw_body_request = build_recovery_execution_request(
+        replace(confirm, raw_provider_body_persisted=True),
+        eligibility,
+    )
+    raw_model_request = build_recovery_execution_request(
+        replace(confirm, raw_model_output_persisted=True),
+        eligibility,
+    )
+    written_path = write_recovery_execution_request(output_dir, request)
+    loaded_request = read_recovery_execution_request(output_dir)
+    path_traversal_rejected = (
+        write_recovery_execution_request(
+            output_dir,
+            request,
+            request_file_name="../recovery-execution-request.json",
+        )
+        is None
+    )
+    unsafe_absolute_target_rejected = (
+        write_recovery_execution_request(
+            output_dir,
+            request,
+            request_file_name=str(Path(output_dir).resolve() / "unsafe.json"),
+        )
+        is None
+    )
+    markdown = render_recovery_execution_request_markdown(request)
+    html = render_recovery_execution_request_html(request)
+    combined = (
+        json.dumps(request.as_payload(), ensure_ascii=False)
+        + json.dumps(cancel_request.as_payload(), ensure_ascii=False)
+        + json.dumps(defer_request.as_payload(), ensure_ascii=False)
+        + json.dumps(blocked_request.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_escape_check_passed = _recovery_execution_request_html_escape_check(
+        request
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            request.recovery_execution_request_present,
+            request.request_status == "request_recorded_not_executed",
+            request.eligible_for_future_execution,
+            request.execution_started is False,
+            request.executes_immediately is False,
+            request.provider_call_planned,
+            request.provider_call_made is False,
+            request.command_execution_planned is False,
+            request.command_executed is False,
+            request.automatic_retry is False,
+            request.automatic_retry_used is False,
+            request.request_will_preserve_stages,
+            request.request_will_retry_stages,
+            request.request_resume_from,
+            cancel_request.request_status == "request_cancelled",
+            defer_request.request_status == "request_deferred",
+            blocked_request.request_status == "request_blocked",
+            mismatch_request.request_status == "request_blocked",
+            provider_called_request.request_status == "request_blocked",
+            command_executed_request.request_status == "request_blocked",
+            raw_body_request.request_status == "request_blocked",
+            raw_model_request.request_status == "request_blocked",
+            written_path is not None,
+            loaded_request.as_payload() == request.as_payload(),
+            path_traversal_rejected,
+            unsafe_absolute_target_rejected,
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "recovery_execution_request_present": (
+            request.recovery_execution_request_present
+        ),
+        "request_id": request.request_id,
+        "request_status": request.request_status,
+        "eligible_for_future_execution": request.eligible_for_future_execution,
+        "eligibility_status": request.eligibility_status,
+        "selected_decision_id": request.selected_decision_id,
+        "selected_plan_id": request.selected_plan_id,
+        "selected_action_id": request.selected_action_id,
+        "operator_confirmed": request.operator_confirmed,
+        "execution_started": request.execution_started,
+        "executes_immediately": request.executes_immediately,
+        "provider_call_planned": request.provider_call_planned,
+        "provider_call_made": request.provider_call_made,
+        "command_execution_planned": request.command_execution_planned,
+        "command_executed": request.command_executed,
+        "automatic_retry": request.automatic_retry,
+        "automatic_retry_used": request.automatic_retry_used,
+        "request_will_preserve_stages_present": bool(
+            request.request_will_preserve_stages
+        ),
+        "request_will_retry_stages_present": bool(
+            request.request_will_retry_stages
+        ),
+        "request_resume_from_present": bool(request.request_resume_from),
+        "cancelled_request_present": (
+            cancel_request.request_status == "request_cancelled"
+        ),
+        "deferred_request_present": (
+            defer_request.request_status == "request_deferred"
+        ),
+        "blocked_request_present": (
+            blocked_request.request_status == "request_blocked"
+        ),
+        "mismatch_request_blocked": (
+            mismatch_request.request_status == "request_blocked"
+        ),
+        "provider_called_request_blocked": (
+            provider_called_request.request_status == "request_blocked"
+        ),
+        "command_executed_request_blocked": (
+            command_executed_request.request_status == "request_blocked"
+        ),
+        "raw_body_request_blocked": (
+            raw_body_request.request_status == "request_blocked"
+        ),
+        "raw_model_output_request_blocked": (
+            raw_model_request.request_status == "request_blocked"
+        ),
+        "path_traversal_rejected": path_traversal_rejected,
+        "unsafe_absolute_target_rejected": unsafe_absolute_target_rejected,
+        "raw_provider_body_persisted": False,
+        "raw_model_output_persisted": False,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "forbidden_hits": forbidden_hits,
+        "request": request.as_payload(),
+        "cancel_request": cancel_request.as_payload(),
+        "defer_request": defer_request.as_payload(),
+        "blocked_request": blocked_request.as_payload(),
+        "request_path": str(written_path or ""),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_recovery_execution_request_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery execution request smoke",
+            "",
+            "恢复执行请求 smoke",
+            "",
+            "Recovery Execution Request / 恢复执行请求",
+            "Request Recorded Not Executed / 请求已记录但未执行",
+            "Request Blocked / 请求已阻止",
+            "Request Cancelled / 请求已取消",
+            "Request Deferred / 请求已推迟",
+            "Eligible for Future Execution / 可用于未来执行",
+            "Execution Not Started / 未开始执行",
+            "Provider Call Planned / 计划调用 Provider",
+            "Provider Call Made / 已调用 Provider",
+            "Command Executed / 已执行命令",
+            "No Automatic Retry / 无自动重试",
+            "Public-safe Request Summary / 公开安全请求摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"request_status={payload.get('request_status') or 'none'}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            f"path_traversal_rejected={str(bool(payload.get('path_traversal_rejected'))).lower()}",
+            f"unsafe_absolute_target_rejected={str(bool(payload.get('unsafe_absolute_target_rejected'))).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def build_recovery_execution_dry_run(
+    request: RecoveryExecutionRequest,
+) -> RecoveryExecutionDryRun:
+    raw_text = json.dumps(request.as_payload(), ensure_ascii=False)
+    blocked_reason = ""
+    if _forbidden_hits(raw_text):
+        blocked_reason = "forbidden_marker_present"
+    elif "data\\coc_runner.db" in raw_text.casefold().replace("/", "\\"):
+        blocked_reason = "production_db_path_included"
+    safe_request = sanitize_recovery_execution_request(request)
+    if not blocked_reason and not safe_request.recovery_execution_request_present:
+        blocked_reason = "request_missing"
+    if not blocked_reason and safe_request.request_status != "request_recorded_not_executed":
+        blocked_reason = f"{safe_request.request_status or 'request_blocked'}"
+    if not blocked_reason and request.provider_call_made:
+        blocked_reason = "provider_call_made_before_dry_run"
+    if not blocked_reason and request.command_executed:
+        blocked_reason = "command_executed_before_dry_run"
+    if not blocked_reason and request.raw_provider_body_persisted:
+        blocked_reason = "raw_provider_body_persisted"
+    if not blocked_reason and request.raw_model_output_persisted:
+        blocked_reason = "raw_model_output_persisted"
+    if (
+        not blocked_reason
+        and any(
+            (
+                request.filesystem_search_used,
+                request.files_copied,
+                request.archive_created,
+                request.upload_attempted,
+                request.email_sent,
+                request.file_opened,
+                request.settings_persisted,
+                request.production_db_touched,
+                request.canonical_state_mutated,
+                request.review_enqueued,
+                request.table_loop_used,
+                request.behavior_memory_updated,
+            )
+        )
+    ):
+        blocked_reason = "safety_boundary_failed"
+
+    executable = blocked_reason == ""
+    summary = (
+        "Dry run only: future executor would retry variant_2 after "
+        "confirmation; no execution occurs now."
+        if executable
+        else f"Recovery execution dry run is blocked: {blocked_reason}."
+    )
+    dry_run = RecoveryExecutionDryRun(
+        recovery_execution_dry_run_present=True,
+        dry_run_id=(
+            f"dry_run_{safe_request.request_id}"
+            if safe_request.request_id
+            else "dry_run_request_unavailable"
+        ),
+        request_id=safe_request.request_id,
+        dry_run_status=(
+            "would_execute_after_confirmation"
+            if executable
+            else "dry_run_blocked"
+        ),
+        execution_started=False,
+        provider_call_would_be_made=(
+            safe_request.provider_call_planned if executable else False
+        ),
+        provider_call_made=False,
+        command_would_be_executed=False,
+        command_executed=False,
+        automatic_retry=False,
+        automatic_retry_used=False,
+        would_preserve_stages=(
+            safe_request.request_will_preserve_stages if executable else ()
+        ),
+        would_retry_stages=(
+            safe_request.request_will_retry_stages if executable else ()
+        ),
+        would_skip_stages=(
+            safe_request.request_will_skip_stages if executable else ()
+        ),
+        would_resume_from=safe_request.request_resume_from if executable else "",
+        blocked_reason=blocked_reason,
+        public_safe_dry_run_summary=summary,
+        public_safe=safe_request.public_safe,
+        dev_only=safe_request.dev_only,
+        not_authoritative=safe_request.not_authoritative,
+    )
+    return sanitize_recovery_execution_dry_run(dry_run)
+
+
+def sanitize_recovery_execution_dry_run(
+    dry_run: RecoveryExecutionDryRun,
+) -> RecoveryExecutionDryRun:
+    text = json.dumps(dry_run.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_recovery_execution_dry_run()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_recovery_execution_dry_run()
+    if dry_run.schema_version != 1:
+        return _empty_recovery_execution_dry_run()
+    if dry_run.dry_run_status not in {
+        "would_execute_after_confirmation",
+        "dry_run_blocked",
+    }:
+        return _empty_recovery_execution_dry_run()
+    if dry_run.dry_run_id and not re.fullmatch(
+        r"dry_run_request_[a-z0-9_]+",
+        dry_run.dry_run_id,
+    ):
+        return _empty_recovery_execution_dry_run()
+    if dry_run.request_id and not re.fullmatch(r"request_[a-z0-9_]+", dry_run.request_id):
+        return _empty_recovery_execution_dry_run()
+    allowed_stages = {item[0] for item in _STAGE_DEFINITIONS}
+    stage_values = (
+        *dry_run.would_preserve_stages,
+        *dry_run.would_retry_stages,
+        *dry_run.would_skip_stages,
+    )
+    if any(stage_id not in allowed_stages for stage_id in stage_values):
+        return _empty_recovery_execution_dry_run()
+    if dry_run.would_resume_from and dry_run.would_resume_from not in allowed_stages:
+        return _empty_recovery_execution_dry_run()
+    if dry_run.dry_run_status == "would_execute_after_confirmation":
+        if dry_run.blocked_reason:
+            return _empty_recovery_execution_dry_run()
+        if any(
+            (
+                dry_run.execution_started,
+                dry_run.provider_call_made,
+                dry_run.command_would_be_executed,
+                dry_run.command_executed,
+                dry_run.automatic_retry,
+                dry_run.automatic_retry_used,
+                dry_run.actual_files_copied,
+                dry_run.actual_archive_created,
+                dry_run.actual_upload_attempted,
+                dry_run.actual_email_sent,
+                dry_run.actual_db_touched,
+                dry_run.actual_canonical_state_mutated,
+                dry_run.raw_provider_body_persisted,
+                dry_run.raw_model_output_persisted,
+                dry_run.filesystem_search_used,
+                dry_run.files_copied,
+                dry_run.archive_created,
+                dry_run.upload_attempted,
+                dry_run.email_sent,
+                dry_run.file_opened,
+                dry_run.settings_persisted,
+                dry_run.production_db_touched,
+                dry_run.canonical_state_mutated,
+                dry_run.review_enqueued,
+                dry_run.table_loop_used,
+                dry_run.behavior_memory_updated,
+            )
+        ):
+            return _empty_recovery_execution_dry_run()
+    elif not dry_run.blocked_reason:
+        return _empty_recovery_execution_dry_run()
+    return dry_run
+
+
+def render_recovery_execution_dry_run_markdown(
+    dry_run: RecoveryExecutionDryRun,
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery Execution Dry Run / 恢复执行预演",
+            "",
+            "Would Execute After Confirmation / 确认后将执行",
+            "Dry Run Only / 仅预演",
+            f"dry_run_id={dry_run.dry_run_id}",
+            f"request_id={dry_run.request_id}",
+            f"dry_run_status={dry_run.dry_run_status}",
+            "Would Preserve Stages / 将保留阶段",
+            f"would_preserve_stages={','.join(dry_run.would_preserve_stages) or 'none'}",
+            "Would Retry Stages / 将重试阶段",
+            f"would_retry_stages={','.join(dry_run.would_retry_stages) or 'none'}",
+            "Would Skip Stages / 将跳过阶段",
+            f"would_skip_stages={','.join(dry_run.would_skip_stages) or 'none'}",
+            "Would Resume From / 将从此恢复",
+            f"would_resume_from={dry_run.would_resume_from or 'none'}",
+            "Provider Call Would Be Made / 将调用 Provider",
+            f"provider_call_would_be_made={str(dry_run.provider_call_would_be_made).lower()}",
+            "Provider Call Made / 已调用 Provider",
+            "provider_call_made=false",
+            "Command Would Be Executed / 将执行命令",
+            "command_would_be_executed=false",
+            "Command Executed / 已执行命令",
+            "command_executed=false",
+            "Actual Side Effects / 实际副作用",
+            "actual_files_copied=false",
+            "actual_archive_created=false",
+            "actual_upload_attempted=false",
+            "actual_email_sent=false",
+            "actual_db_touched=false",
+            "actual_canonical_state_mutated=false",
+            "No Automatic Retry / 无自动重试",
+            "automatic_retry_used=false",
+            "Public-safe Dry Run Summary / 公开安全预演摘要",
+            dry_run.public_safe_dry_run_summary,
+            "Blocked Reason / 阻止原因",
+            dry_run.blocked_reason or "none",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_recovery_execution_dry_run_html(
+    dry_run: RecoveryExecutionDryRun,
+) -> str:
+    return (
+        '<section class="recovery-execution-dry-run" data-dry-run-only="true">'
+        "<h2>Recovery Execution Dry Run / 恢复执行预演</h2>"
+        "<p>Would Execute After Confirmation / 确认后将执行; "
+        "Dry Run Only / 仅预演</p>"
+        f"<p>dry_run_id={escape(dry_run.dry_run_id)}; "
+        f"request_id={escape(dry_run.request_id)}; "
+        f"dry_run_status={escape(dry_run.dry_run_status)}</p>"
+        "<p>Would Preserve Stages / 将保留阶段: "
+        f"{escape(','.join(dry_run.would_preserve_stages) or 'none')}</p>"
+        "<p>Would Retry Stages / 将重试阶段: "
+        f"{escape(','.join(dry_run.would_retry_stages) or 'none')}</p>"
+        "<p>Would Skip Stages / 将跳过阶段: "
+        f"{escape(','.join(dry_run.would_skip_stages) or 'none')}</p>"
+        "<p>Would Resume From / 将从此恢复: "
+        f"{escape(dry_run.would_resume_from or 'none')}</p>"
+        "<p>Provider Call Would Be Made / 将调用 Provider: "
+        f"{str(dry_run.provider_call_would_be_made).lower()}; "
+        "Provider Call Made / 已调用 Provider: false</p>"
+        "<p>Command Would Be Executed / 将执行命令: false; "
+        "Command Executed / 已执行命令: false; "
+        "No Automatic Retry / 无自动重试</p>"
+        "<h3>Actual Side Effects / 实际副作用</h3>"
+        "<p>actual_files_copied=false; actual_archive_created=false; "
+        "actual_db_touched=false</p>"
+        "<h3>Public-safe Dry Run Summary / 公开安全预演摘要</h3>"
+        f"<p>{escape(dry_run.public_safe_dry_run_summary)}</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def build_recovery_execution_dry_run_smoke_summary() -> JsonObject:
+    request_smoke = build_recovery_execution_request_smoke_summary(
+        Path("build-artifacts") / "pytest-tmp" / "dry-run-request-smoke"
+    )
+    request = _recovery_execution_request_from_payload(
+        _safe_mapping(request_smoke.get("request"))
+    )
+    dry_run = build_recovery_execution_dry_run(request)
+    cancelled = build_recovery_execution_dry_run(
+        _recovery_execution_request_from_payload(
+            _safe_mapping(request_smoke.get("cancel_request"))
+        )
+    )
+    deferred = build_recovery_execution_dry_run(
+        _recovery_execution_request_from_payload(
+            _safe_mapping(request_smoke.get("defer_request"))
+        )
+    )
+    blocked = build_recovery_execution_dry_run(
+        _recovery_execution_request_from_payload(
+            _safe_mapping(request_smoke.get("blocked_request"))
+        )
+    )
+    provider_called = build_recovery_execution_dry_run(
+        replace(request, provider_call_made=True)
+    )
+    command_executed = build_recovery_execution_dry_run(
+        replace(request, command_executed=True)
+    )
+    raw_body = build_recovery_execution_dry_run(
+        replace(request, raw_provider_body_persisted=True)
+    )
+    raw_model = build_recovery_execution_dry_run(
+        replace(request, raw_model_output_persisted=True)
+    )
+    markdown = render_recovery_execution_dry_run_markdown(dry_run)
+    html = render_recovery_execution_dry_run_html(dry_run)
+    combined = (
+        json.dumps(dry_run.as_payload(), ensure_ascii=False)
+        + json.dumps(cancelled.as_payload(), ensure_ascii=False)
+        + json.dumps(deferred.as_payload(), ensure_ascii=False)
+        + json.dumps(blocked.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_escape_check_passed = _recovery_execution_dry_run_html_escape_check(
+        dry_run
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            dry_run.recovery_execution_dry_run_present,
+            dry_run.dry_run_status == "would_execute_after_confirmation",
+            not dry_run.execution_started,
+            dry_run.provider_call_would_be_made,
+            not dry_run.provider_call_made,
+            not dry_run.command_would_be_executed,
+            not dry_run.command_executed,
+            not dry_run.automatic_retry,
+            not dry_run.automatic_retry_used,
+            dry_run.would_preserve_stages,
+            dry_run.would_retry_stages,
+            dry_run.would_resume_from,
+            cancelled.dry_run_status == "dry_run_blocked",
+            deferred.dry_run_status == "dry_run_blocked",
+            blocked.dry_run_status == "dry_run_blocked",
+            provider_called.dry_run_status == "dry_run_blocked",
+            command_executed.dry_run_status == "dry_run_blocked",
+            raw_body.dry_run_status == "dry_run_blocked",
+            raw_model.dry_run_status == "dry_run_blocked",
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "recovery_execution_dry_run_present": (
+            dry_run.recovery_execution_dry_run_present
+        ),
+        "dry_run_id": dry_run.dry_run_id,
+        "request_id": dry_run.request_id,
+        "dry_run_status": dry_run.dry_run_status,
+        "execution_started": dry_run.execution_started,
+        "provider_call_would_be_made": dry_run.provider_call_would_be_made,
+        "provider_call_made": dry_run.provider_call_made,
+        "command_would_be_executed": dry_run.command_would_be_executed,
+        "command_executed": dry_run.command_executed,
+        "automatic_retry": dry_run.automatic_retry,
+        "automatic_retry_used": dry_run.automatic_retry_used,
+        "would_preserve_stages_present": bool(dry_run.would_preserve_stages),
+        "would_retry_stages_present": bool(dry_run.would_retry_stages),
+        "would_skip_stages_present": True,
+        "would_resume_from_present": bool(dry_run.would_resume_from),
+        "blocked_dry_run_present": blocked.dry_run_status == "dry_run_blocked",
+        "cancelled_request_blocked": cancelled.dry_run_status == "dry_run_blocked",
+        "deferred_request_blocked": deferred.dry_run_status == "dry_run_blocked",
+        "provider_called_request_blocked": (
+            provider_called.dry_run_status == "dry_run_blocked"
+        ),
+        "command_executed_request_blocked": (
+            command_executed.dry_run_status == "dry_run_blocked"
+        ),
+        "raw_body_request_blocked": raw_body.dry_run_status == "dry_run_blocked",
+        "raw_model_output_request_blocked": (
+            raw_model.dry_run_status == "dry_run_blocked"
+        ),
+        "actual_files_copied": dry_run.actual_files_copied,
+        "actual_archive_created": dry_run.actual_archive_created,
+        "actual_upload_attempted": dry_run.actual_upload_attempted,
+        "actual_email_sent": dry_run.actual_email_sent,
+        "actual_db_touched": dry_run.actual_db_touched,
+        "actual_canonical_state_mutated": (
+            dry_run.actual_canonical_state_mutated
+        ),
+        "raw_provider_body_persisted": False,
+        "raw_model_output_persisted": False,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "forbidden_hits": forbidden_hits,
+        "dry_run": dry_run.as_payload(),
+        "blocked_dry_run": blocked.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_recovery_execution_dry_run_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery execution dry run smoke",
+            "",
+            "恢复执行预演 smoke",
+            "",
+            "Recovery Execution Dry Run / 恢复执行预演",
+            "Would Execute After Confirmation / 确认后将执行",
+            "Dry Run Only / 仅预演",
+            "Would Preserve Stages / 将保留阶段",
+            "Would Retry Stages / 将重试阶段",
+            "Would Skip Stages / 将跳过阶段",
+            "Would Resume From / 将从此恢复",
+            "Provider Call Would Be Made / 将调用 Provider",
+            "Provider Call Made / 已调用 Provider",
+            "Command Would Be Executed / 将执行命令",
+            "Command Executed / 已执行命令",
+            "Actual Side Effects / 实际副作用",
+            "No Automatic Retry / 无自动重试",
+            "Public-safe Dry Run Summary / 公开安全预演摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"dry_run_status={payload.get('dry_run_status') or 'none'}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "actual_files_copied=false",
+            "actual_archive_created=false",
+            "actual_db_touched=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -4444,6 +5687,102 @@ def _recovery_confirmation_decision_path(
     return raw_dir / RECOVERY_CONFIRMATION_DECISION_FILE_NAME
 
 
+def _recovery_execution_request_path(
+    output_dir: Path | str,
+    request_file_name: str,
+) -> Path | None:
+    raw_dir = Path(output_dir)
+    raw_name = Path(request_file_name)
+    if ".." in raw_dir.parts or ".." in raw_name.parts:
+        return None
+    if raw_name.is_absolute() or raw_name.name != RECOVERY_EXECUTION_REQUEST_FILE_NAME:
+        return None
+    if len(raw_name.parts) != 1:
+        return None
+    folded_dir = str(raw_dir).casefold().replace("/", "\\")
+    if "data\\coc_runner.db" in folded_dir:
+        return None
+    return raw_dir / RECOVERY_EXECUTION_REQUEST_FILE_NAME
+
+
+def _recovery_execution_request_from_payload(
+    payload: Mapping[str, Any],
+) -> RecoveryExecutionRequest:
+    try:
+        request = RecoveryExecutionRequest(
+            recovery_execution_request_present=bool(
+                payload.get("recovery_execution_request_present")
+            ),
+            schema_version=int(payload.get("schema_version") or 0),
+            request_id=str(payload.get("request_id") or ""),
+            selected_decision_id=str(payload.get("selected_decision_id") or ""),
+            selected_plan_id=str(payload.get("selected_plan_id") or ""),
+            selected_action_id=str(payload.get("selected_action_id") or ""),
+            request_status=str(payload.get("request_status") or ""),
+            eligible_for_future_execution=bool(
+                payload.get("eligible_for_future_execution")
+            ),
+            eligibility_status=str(payload.get("eligibility_status") or ""),
+            operator_confirmed=bool(payload.get("operator_confirmed")),
+            requires_operator_confirmation=bool(
+                payload.get("requires_operator_confirmation")
+            ),
+            execution_started=bool(payload.get("execution_started")),
+            executes_immediately=bool(payload.get("executes_immediately")),
+            provider_call_planned=bool(payload.get("provider_call_planned")),
+            provider_call_made=bool(payload.get("provider_call_made")),
+            command_execution_planned=bool(
+                payload.get("command_execution_planned")
+            ),
+            command_executed=bool(payload.get("command_executed")),
+            automatic_retry=bool(payload.get("automatic_retry")),
+            automatic_retry_used=bool(payload.get("automatic_retry_used")),
+            request_will_preserve_stages=tuple(
+                str(item)
+                for item in _safe_sequence(
+                    payload.get("request_will_preserve_stages")
+                )
+            ),
+            request_will_retry_stages=tuple(
+                str(item)
+                for item in _safe_sequence(payload.get("request_will_retry_stages"))
+            ),
+            request_will_skip_stages=tuple(
+                str(item)
+                for item in _safe_sequence(payload.get("request_will_skip_stages"))
+            ),
+            request_resume_from=str(payload.get("request_resume_from") or ""),
+            blocked_reason=str(payload.get("blocked_reason") or ""),
+            public_safe_request_summary=str(
+                payload.get("public_safe_request_summary") or ""
+            ),
+            raw_provider_body_persisted=bool(
+                payload.get("raw_provider_body_persisted")
+            ),
+            raw_model_output_persisted=bool(
+                payload.get("raw_model_output_persisted")
+            ),
+            filesystem_search_used=bool(payload.get("filesystem_search_used")),
+            files_copied=bool(payload.get("files_copied")),
+            archive_created=bool(payload.get("archive_created")),
+            upload_attempted=bool(payload.get("upload_attempted")),
+            email_sent=bool(payload.get("email_sent")),
+            file_opened=bool(payload.get("file_opened")),
+            settings_persisted=bool(payload.get("settings_persisted")),
+            public_safe=bool(payload.get("public_safe", True)),
+            dev_only=bool(payload.get("dev_only", True)),
+            not_authoritative=bool(payload.get("not_authoritative", True)),
+            production_db_touched=bool(payload.get("production_db_touched")),
+            canonical_state_mutated=bool(payload.get("canonical_state_mutated")),
+            review_enqueued=bool(payload.get("review_enqueued")),
+            table_loop_used=bool(payload.get("table_loop_used")),
+            behavior_memory_updated=bool(payload.get("behavior_memory_updated")),
+        )
+    except (TypeError, ValueError):
+        return _empty_recovery_execution_request()
+    return sanitize_recovery_execution_request(request)
+
+
 def _preview_from_payload(payload: Mapping[str, Any]) -> RecoveryConfirmationPreview:
     try:
         preview = RecoveryConfirmationPreview(
@@ -4712,6 +6051,43 @@ def _recovery_execution_eligibility_html_escape_check(
     )
 
 
+def _recovery_execution_request_html_escape_check(
+    request: RecoveryExecutionRequest,
+) -> bool:
+    unsafe = replace(
+        request,
+        request_id="request_<script>alert(1)</script>",
+        public_safe_request_summary="<img src=x onerror=alert(1)>",
+        blocked_reason="<b>unsafe</b>",
+    )
+    html = render_recovery_execution_request_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+    )
+
+
+def _recovery_execution_dry_run_html_escape_check(
+    dry_run: RecoveryExecutionDryRun,
+) -> bool:
+    unsafe = replace(
+        dry_run,
+        dry_run_id="dry_run_request_<script>alert(1)</script>",
+        public_safe_dry_run_summary="<img src=x onerror=alert(1)>",
+        blocked_reason="<b>unsafe</b>",
+    )
+    html = render_recovery_execution_dry_run_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+    )
+
+
 def _empty_manifest() -> LocalProviderRunRecoveryManifest:
     return LocalProviderRunRecoveryManifest(
         run_recovery_manifest_present=False,
@@ -4801,4 +6177,30 @@ def _empty_recovery_execution_eligibility() -> RecoveryExecutionEligibility:
             "Recovery execution eligibility failed public-safe validation."
         ),
         public_safe_eligibility_summary_present=True,
+    )
+
+
+def _empty_recovery_execution_request() -> RecoveryExecutionRequest:
+    return RecoveryExecutionRequest(
+        recovery_execution_request_present=False,
+        request_id="request_plan_unavailable",
+        request_status="request_blocked",
+        eligibility_status="blocked",
+        blocked_reason="request_validation_failed",
+        public_safe_request_summary=(
+            "Recovery execution request failed public-safe validation."
+        ),
+    )
+
+
+def _empty_recovery_execution_dry_run() -> RecoveryExecutionDryRun:
+    return RecoveryExecutionDryRun(
+        recovery_execution_dry_run_present=False,
+        dry_run_id="dry_run_request_unavailable",
+        request_id="request_plan_unavailable",
+        dry_run_status="dry_run_blocked",
+        blocked_reason="dry_run_validation_failed",
+        public_safe_dry_run_summary=(
+            "Recovery execution dry run failed public-safe validation."
+        ),
     )

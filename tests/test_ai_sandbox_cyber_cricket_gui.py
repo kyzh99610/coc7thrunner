@@ -108,6 +108,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     WORKSPACE_RECOVERY_ELIGIBILITY_SMOKE_JSON_NAME,
     WORKSPACE_RECOVERY_ELIGIBILITY_SMOKE_MD_NAME,
     WORKSPACE_RECOVERY_ELIGIBILITY_PREVIEW_NAME,
+    RECOVERY_EXECUTION_REQUEST_SMOKE_JSON_NAME,
+    RECOVERY_EXECUTION_REQUEST_SMOKE_MD_NAME,
+    RECOVERY_EXECUTION_REQUEST_PREVIEW_NAME,
+    RECOVERY_EXECUTION_DRY_RUN_SMOKE_JSON_NAME,
+    RECOVERY_EXECUTION_DRY_RUN_SMOKE_MD_NAME,
+    RECOVERY_EXECUTION_DRY_RUN_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -2336,6 +2342,113 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         tmp_path / WORKSPACE_RECOVERY_ELIGIBILITY_SMOKE_MD_NAME
     ).exists()
     assert (tmp_path / WORKSPACE_RECOVERY_ELIGIBILITY_PREVIEW_NAME).exists()
+    request = payload["recovery_execution_request_smoke_summary"]
+    assert request["success"] is True
+    assert request["recovery_execution_request_present"] is True
+    assert request["request_id"] == "request_plan_retry_variant_2"
+    assert request["request_status"] == "request_recorded_not_executed"
+    assert request["eligible_for_future_execution"] is True
+    assert request["eligibility_status"] == "eligible_not_executed"
+    assert request["selected_decision_id"] == (
+        "decision_confirm_plan_retry_variant_2"
+    )
+    assert request["selected_plan_id"] == "plan_retry_variant_2"
+    assert request["selected_action_id"] == "retry_variant_2"
+    assert request["operator_confirmed"] is True
+    assert request["execution_started"] is False
+    assert request["executes_immediately"] is False
+    assert request["provider_call_planned"] is True
+    assert request["provider_call_made"] is False
+    assert request["command_execution_planned"] is False
+    assert request["command_executed"] is False
+    assert request["automatic_retry"] is False
+    assert request["automatic_retry_used"] is False
+    assert request["request_will_preserve_stages_present"] is True
+    assert request["request_will_retry_stages_present"] is True
+    assert request["request_resume_from_present"] is True
+    assert request["cancelled_request_present"] is True
+    assert request["deferred_request_present"] is True
+    assert request["blocked_request_present"] is True
+    assert request["mismatch_request_blocked"] is True
+    assert request["provider_called_request_blocked"] is True
+    assert request["command_executed_request_blocked"] is True
+    assert request["raw_body_request_blocked"] is True
+    assert request["raw_model_output_request_blocked"] is True
+    assert request["path_traversal_rejected"] is True
+    assert request["unsafe_absolute_target_rejected"] is True
+    for key in (
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert request[key] is False
+    assert request["forbidden_hits"] == []
+    assert (tmp_path / RECOVERY_EXECUTION_REQUEST_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / RECOVERY_EXECUTION_REQUEST_SMOKE_MD_NAME).exists()
+    assert (tmp_path / RECOVERY_EXECUTION_REQUEST_PREVIEW_NAME).exists()
+    assert (tmp_path / "recovery-execution-request.json").exists()
+    dry_run = payload["recovery_execution_dry_run_smoke_summary"]
+    assert dry_run["success"] is True
+    assert dry_run["recovery_execution_dry_run_present"] is True
+    assert dry_run["dry_run_id"] == "dry_run_request_plan_retry_variant_2"
+    assert dry_run["request_id"] == "request_plan_retry_variant_2"
+    assert dry_run["dry_run_status"] == "would_execute_after_confirmation"
+    assert dry_run["execution_started"] is False
+    assert dry_run["provider_call_would_be_made"] is True
+    assert dry_run["provider_call_made"] is False
+    assert dry_run["command_would_be_executed"] is False
+    assert dry_run["command_executed"] is False
+    assert dry_run["automatic_retry"] is False
+    assert dry_run["automatic_retry_used"] is False
+    assert dry_run["would_preserve_stages_present"] is True
+    assert dry_run["would_retry_stages_present"] is True
+    assert dry_run["would_skip_stages_present"] is True
+    assert dry_run["would_resume_from_present"] is True
+    assert dry_run["blocked_dry_run_present"] is True
+    assert dry_run["cancelled_request_blocked"] is True
+    assert dry_run["deferred_request_blocked"] is True
+    assert dry_run["provider_called_request_blocked"] is True
+    assert dry_run["command_executed_request_blocked"] is True
+    assert dry_run["raw_body_request_blocked"] is True
+    assert dry_run["raw_model_output_request_blocked"] is True
+    for key in (
+        "actual_files_copied",
+        "actual_archive_created",
+        "actual_upload_attempted",
+        "actual_email_sent",
+        "actual_db_touched",
+        "actual_canonical_state_mutated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert dry_run[key] is False
+    assert dry_run["forbidden_hits"] == []
+    assert (tmp_path / RECOVERY_EXECUTION_DRY_RUN_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / RECOVERY_EXECUTION_DRY_RUN_SMOKE_MD_NAME).exists()
+    assert (tmp_path / RECOVERY_EXECUTION_DRY_RUN_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -3712,6 +3825,93 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in workspace_eligibility_html.casefold()
     assert "http://" not in workspace_eligibility_html.casefold()
     assert "https://" not in workspace_eligibility_html.casefold()
+    request_md = (
+        tmp_path / RECOVERY_EXECUTION_REQUEST_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    request_html = (
+        tmp_path / RECOVERY_EXECUTION_REQUEST_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Recovery execution request smoke",
+        "恢复执行请求 smoke",
+        "Recovery Execution Request / 恢复执行请求",
+        "Request Recorded Not Executed / 请求已记录但未执行",
+        "Request Blocked / 请求已阻止",
+        "Request Cancelled / 请求已取消",
+        "Request Deferred / 请求已推迟",
+        "Eligible for Future Execution / 可用于未来执行",
+        "Execution Not Started / 未开始执行",
+        "Provider Call Planned / 计划调用 Provider",
+        "Provider Call Made / 已调用 Provider",
+        "Command Executed / 已执行命令",
+        "No Automatic Retry / 无自动重试",
+        "Public-safe Request Summary / 公开安全请求摘要",
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "path_traversal_rejected=true",
+        "unsafe_absolute_target_rejected=true",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ):
+        assert text in request_md
+    assert "Recovery Execution Request / 恢复执行请求" in request_html
+    assert "Request Recorded Not Executed / 请求已记录但未执行" in request_html
+    assert "<script" not in request_html.casefold()
+    assert "src=" not in request_html.casefold()
+    assert "http://" not in request_html.casefold()
+    assert "https://" not in request_html.casefold()
+    dry_run_md = (
+        tmp_path / RECOVERY_EXECUTION_DRY_RUN_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    dry_run_html = (
+        tmp_path / RECOVERY_EXECUTION_DRY_RUN_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Recovery execution dry run smoke",
+        "恢复执行预演 smoke",
+        "Recovery Execution Dry Run / 恢复执行预演",
+        "Would Execute After Confirmation / 确认后将执行",
+        "Dry Run Only / 仅预演",
+        "Would Preserve Stages / 将保留阶段",
+        "Would Retry Stages / 将重试阶段",
+        "Would Skip Stages / 将跳过阶段",
+        "Would Resume From / 将从此恢复",
+        "Provider Call Would Be Made / 将调用 Provider",
+        "Provider Call Made / 已调用 Provider",
+        "Command Would Be Executed / 将执行命令",
+        "Command Executed / 已执行命令",
+        "Actual Side Effects / 实际副作用",
+        "No Automatic Retry / 无自动重试",
+        "Public-safe Dry Run Summary / 公开安全预演摘要",
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "actual_files_copied=false",
+        "actual_archive_created=false",
+        "actual_db_touched=false",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ):
+        assert text in dry_run_md
+    assert "Recovery Execution Dry Run / 恢复执行预演" in dry_run_html
+    assert "Dry Run Only / 仅预演" in dry_run_html
+    assert "<script" not in dry_run_html.casefold()
+    assert "src=" not in dry_run_html.casefold()
+    assert "http://" not in dry_run_html.casefold()
+    assert "https://" not in dry_run_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

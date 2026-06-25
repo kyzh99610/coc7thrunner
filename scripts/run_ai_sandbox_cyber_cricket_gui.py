@@ -219,6 +219,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_confirmation_preview_smoke_summary,
     build_recovery_execution_eligibility,
     build_recovery_execution_eligibility_smoke_summary,
+    build_recovery_execution_request_smoke_summary,
+    build_recovery_execution_dry_run_smoke_summary,
     build_recovery_failure_fixtures,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
@@ -244,6 +246,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_confirmation_decision_markdown,
     render_recovery_confirmation_decision_smoke_markdown,
     render_recovery_execution_eligibility_smoke_markdown,
+    render_recovery_execution_request_smoke_markdown,
+    render_recovery_execution_dry_run_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
@@ -493,6 +497,20 @@ WORKSPACE_RECOVERY_ELIGIBILITY_SMOKE_MD_NAME = (
 WORKSPACE_RECOVERY_ELIGIBILITY_PREVIEW_NAME = (
     "workspace-recovery-eligibility-preview.html"
 )
+RECOVERY_EXECUTION_REQUEST_SMOKE_JSON_NAME = (
+    "recovery-execution-request-smoke.json"
+)
+RECOVERY_EXECUTION_REQUEST_SMOKE_MD_NAME = (
+    "recovery-execution-request-smoke.md"
+)
+RECOVERY_EXECUTION_REQUEST_PREVIEW_NAME = "recovery-execution-request-preview.html"
+RECOVERY_EXECUTION_DRY_RUN_SMOKE_JSON_NAME = (
+    "recovery-execution-dry-run-smoke.json"
+)
+RECOVERY_EXECUTION_DRY_RUN_SMOKE_MD_NAME = (
+    "recovery-execution-dry-run-smoke.md"
+)
+RECOVERY_EXECUTION_DRY_RUN_PREVIEW_NAME = "recovery-execution-dry-run-preview.html"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -1375,6 +1393,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         recovery_eligibility_plan,
         recovery_eligibility_state,
     )
+    recovery_execution_request_smoke = build_recovery_execution_request_smoke_summary(
+        output_dir
+    )
+    recovery_execution_dry_run_smoke = (
+        build_recovery_execution_dry_run_smoke_summary()
+    )
     playback = build_observer_playback_summary(progress_summary, project_root=PROJECT_ROOT)
     replay_search = filter_observer_replay_items(
         playback,
@@ -1758,6 +1782,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     workspace_recovery_eligibility_preview_path = (
         output_dir / WORKSPACE_RECOVERY_ELIGIBILITY_PREVIEW_NAME
     )
+    recovery_execution_request_json_path = (
+        output_dir / RECOVERY_EXECUTION_REQUEST_SMOKE_JSON_NAME
+    )
+    recovery_execution_request_md_path = (
+        output_dir / RECOVERY_EXECUTION_REQUEST_SMOKE_MD_NAME
+    )
+    recovery_execution_request_preview_path = (
+        output_dir / RECOVERY_EXECUTION_REQUEST_PREVIEW_NAME
+    )
+    recovery_execution_dry_run_json_path = (
+        output_dir / RECOVERY_EXECUTION_DRY_RUN_SMOKE_JSON_NAME
+    )
+    recovery_execution_dry_run_md_path = (
+        output_dir / RECOVERY_EXECUTION_DRY_RUN_SMOKE_MD_NAME
+    )
+    recovery_execution_dry_run_preview_path = (
+        output_dir / RECOVERY_EXECUTION_DRY_RUN_PREVIEW_NAME
+    )
     workspace_recovery_plan_preview_json_path = (
         output_dir / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME
     )
@@ -2056,6 +2098,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["workspace_recovery_eligibility_preview_path"] = str(
         workspace_recovery_eligibility_preview_path
     )
+    report_payload["recovery_execution_request_smoke_json_path"] = str(
+        recovery_execution_request_json_path
+    )
+    report_payload["recovery_execution_request_smoke_md_path"] = str(
+        recovery_execution_request_md_path
+    )
+    report_payload["recovery_execution_request_preview_path"] = str(
+        recovery_execution_request_preview_path
+    )
+    report_payload["recovery_execution_dry_run_smoke_json_path"] = str(
+        recovery_execution_dry_run_json_path
+    )
+    report_payload["recovery_execution_dry_run_smoke_md_path"] = str(
+        recovery_execution_dry_run_md_path
+    )
+    report_payload["recovery_execution_dry_run_preview_path"] = str(
+        recovery_execution_dry_run_preview_path
+    )
     report_payload["workspace_recovery_plan_preview_smoke_json_path"] = str(
         workspace_recovery_plan_preview_json_path
     )
@@ -2348,6 +2408,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         )
         target_payload["workspace_recovery_eligibility_smoke_summary"] = (
             workspace_recovery_eligibility_smoke
+        )
+        target_payload["recovery_execution_request_smoke_summary"] = (
+            recovery_execution_request_smoke
+        )
+        target_payload["recovery_execution_dry_run_smoke_summary"] = (
+            recovery_execution_dry_run_smoke
         )
         target_payload["loaded_recovery_state_panel_summary"] = (
             loaded_recovery_state_panel.as_payload()
@@ -2902,6 +2968,44 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     workspace_recovery_eligibility_preview_path.write_text(
         str(workspace_recovery_eligibility_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
+    recovery_execution_request_json_path.write_text(
+        json.dumps(
+            recovery_execution_request_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    recovery_execution_request_md_path.write_text(
+        render_recovery_execution_request_smoke_markdown(
+            recovery_execution_request_smoke
+        ),
+        encoding="utf-8",
+    )
+    recovery_execution_request_preview_path.write_text(
+        str(recovery_execution_request_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
+    recovery_execution_dry_run_json_path.write_text(
+        json.dumps(
+            recovery_execution_dry_run_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    recovery_execution_dry_run_md_path.write_text(
+        render_recovery_execution_dry_run_smoke_markdown(
+            recovery_execution_dry_run_smoke
+        ),
+        encoding="utf-8",
+    )
+    recovery_execution_dry_run_preview_path.write_text(
+        str(recovery_execution_dry_run_smoke.get("html_section") or ""),
         encoding="utf-8",
     )
     workspace_recovery_plan_preview_json_path.write_text(
@@ -4065,6 +4169,16 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             _mapping(payload.get("workspace_recovery_eligibility_smoke_summary"))
         )
     )
+    recovery_execution_request_smoke_markdown = (
+        render_recovery_execution_request_smoke_markdown(
+            _mapping(payload.get("recovery_execution_request_smoke_summary"))
+        )
+    )
+    recovery_execution_dry_run_smoke_markdown = (
+        render_recovery_execution_dry_run_smoke_markdown(
+            _mapping(payload.get("recovery_execution_dry_run_smoke_summary"))
+        )
+    )
     recovery_action_planner_smoke_markdown = (
         render_recovery_action_planner_smoke_markdown(
             _mapping(payload.get("recovery_action_planner_smoke_summary"))
@@ -4382,6 +4496,10 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             workspace_recovery_actions_smoke_markdown,
             "",
             workspace_recovery_eligibility_smoke_markdown,
+            "",
+            recovery_execution_request_smoke_markdown,
+            "",
+            recovery_execution_dry_run_smoke_markdown,
             "",
             recovery_action_planner_smoke_markdown,
             "",
