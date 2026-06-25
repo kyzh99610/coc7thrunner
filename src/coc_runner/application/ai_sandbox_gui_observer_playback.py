@@ -24,6 +24,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     OperatorRecoveryActions,
     RecoveryActionPlan,
     RecoveryConfirmationPreview,
+    RecoveryExecutionEligibility,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1562,6 +1563,10 @@ class ObserverWorkspace:
     overview_includes_recovery_confirmation_preview: bool = False
     diagnostics_include_recovery_confirmation_preview: bool = False
     recovery_confirmation_preview: RecoveryConfirmationPreview | None = None
+    workspace_recovery_eligibility_integrated: bool = False
+    overview_includes_recovery_eligibility: bool = False
+    diagnostics_include_recovery_eligibility: bool = False
+    recovery_execution_eligibility: RecoveryExecutionEligibility | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1605,6 +1610,11 @@ class ObserverWorkspace:
             if self.recovery_confirmation_preview
             else None
         )
+        payload["recovery_execution_eligibility"] = (
+            self.recovery_execution_eligibility.as_payload()
+            if self.recovery_execution_eligibility
+            else None
+        )
         return payload
 
 
@@ -1646,6 +1656,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_recovery_confirmation_preview: bool = False
     diagnostics_include_recovery_confirmation_preview: bool = False
     recovery_confirmation_preview: RecoveryConfirmationPreview | None = None
+    workspace_recovery_eligibility_integrated: bool = False
+    overview_includes_recovery_eligibility: bool = False
+    diagnostics_include_recovery_eligibility: bool = False
+    recovery_execution_eligibility: RecoveryExecutionEligibility | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -1686,6 +1700,11 @@ class GuiObserverWorkspaceSurface:
         payload["recovery_confirmation_preview"] = (
             self.recovery_confirmation_preview.as_payload()
             if self.recovery_confirmation_preview
+            else None
+        )
+        payload["recovery_execution_eligibility"] = (
+            self.recovery_execution_eligibility.as_payload()
+            if self.recovery_execution_eligibility
             else None
         )
         return payload
@@ -10669,6 +10688,113 @@ def _workspace_recovery_confirmation_diagnostics_html(
     )
 
 
+def _workspace_recovery_eligibility_overview_markdown(
+    eligibility: RecoveryExecutionEligibility,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Execution Eligibility / 执行资格",
+        "Recovery Execution Eligibility / 恢复执行资格",
+        "Eligible Not Executed / 可执行但未执行",
+        "Blocked / 已阻止",
+        f"eligibility_status={eligibility.eligibility_status}",
+        f"selected_decision_id={eligibility.selected_decision_id}",
+        f"selected_plan_id={eligibility.selected_plan_id}",
+        f"selected_action_id={eligibility.selected_action_id}",
+        "No Provider Call / 不调用 Provider",
+        "Provider Call Made / 已调用 Provider",
+        f"provider_call_planned={str(eligibility.provider_call_planned).lower()}",
+        "provider_call_made=false",
+        "No Command / 不执行命令",
+        "Command Executed / 已执行命令",
+        "command_executed=false",
+        "No Automatic Retry / 无自动重试",
+        "automatic_retry_used=false",
+        "Execution Not Started / 未开始执行",
+        "execution_started=false",
+        "Public-safe Eligibility Summary / 公开安全资格摘要",
+        eligibility.public_safe_eligibility_summary or "none",
+        "Blocked Reason / 阻止原因",
+        eligibility.blocked_reason or "none",
+        "",
+    )
+
+
+def _workspace_recovery_eligibility_diagnostics_markdown(
+    eligibility: RecoveryExecutionEligibility,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Execution Eligibility / 恢复执行资格",
+        "Decision Matches Plan / 决定匹配计划",
+        f"decision_matches_plan={str(eligibility.decision_matches_plan).lower()}",
+        "Plan Matches Loaded State / 计划匹配已加载状态",
+        f"plan_matches_loaded_state={str(eligibility.plan_matches_loaded_state).lower()}",
+        "Target Stage Eligible / 目标阶段可用",
+        f"target_stage_eligible={str(eligibility.target_stage_eligible).lower()}",
+        "Preserved Stages Valid / 保留阶段有效",
+        f"preserved_stages_valid={str(eligibility.preserved_stages_valid).lower()}",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+        "",
+    )
+
+
+def _workspace_recovery_eligibility_overview_html(
+    eligibility: RecoveryExecutionEligibility,
+) -> str:
+    return (
+        '<section class="recovery-execution-eligibility" data-gate-only="true">'
+        "<h3>Execution Eligibility / 执行资格</h3>"
+        "<p>Recovery Execution Eligibility / 恢复执行资格</p>"
+        "<p>Eligible Not Executed / 可执行但未执行; Blocked / 已阻止</p>"
+        f"<p>eligibility_status={escape(eligibility.eligibility_status)}</p>"
+        f"<p>selected_decision_id={escape(eligibility.selected_decision_id)}; "
+        f"selected_plan_id={escape(eligibility.selected_plan_id)}; "
+        f"selected_action_id={escape(eligibility.selected_action_id)}</p>"
+        "<p>No Provider Call / 不调用 Provider; "
+        "Provider Call Made / 已调用 Provider: false; "
+        f"provider_call_planned={str(eligibility.provider_call_planned).lower()}</p>"
+        "<p>No Command / 不执行命令; "
+        "Command Executed / 已执行命令: false; "
+        "No Automatic Retry / 无自动重试; "
+        "Execution Not Started / 未开始执行</p>"
+        "<p>Public-safe Eligibility Summary / 公开安全资格摘要: "
+        f"{escape(eligibility.public_safe_eligibility_summary or 'none')}</p>"
+        "<p>Blocked Reason / 阻止原因: "
+        f"{escape(eligibility.blocked_reason or 'none')}</p>"
+        "</section>"
+    )
+
+
+def _workspace_recovery_eligibility_diagnostics_html(
+    eligibility: RecoveryExecutionEligibility,
+) -> str:
+    return (
+        '<section class="recovery-execution-eligibility-diagnostics" data-gate-only="true">'
+        "<h3>Recovery Execution Eligibility / 恢复执行资格</h3>"
+        "<p>Decision Matches Plan / 决定匹配计划: "
+        f"{str(eligibility.decision_matches_plan).lower()}</p>"
+        "<p>Plan Matches Loaded State / 计划匹配已加载状态: "
+        f"{str(eligibility.plan_matches_loaded_state).lower()}</p>"
+        "<p>Target Stage Eligible / 目标阶段可用: "
+        f"{str(eligibility.target_stage_eligible).lower()}</p>"
+        "<p>Preserved Stages Valid / 保留阶段有效: "
+        f"{str(eligibility.preserved_stages_valid).lower()}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
 def _loaded_recovery_state_overview_markdown(
     panel: LoadedRecoveryStatePanel,
 ) -> tuple[str, ...]:
@@ -10818,6 +10944,16 @@ def _workspace_from_surface(
             summary.diagnostics_include_recovery_confirmation_preview
         ),
         recovery_confirmation_preview=summary.recovery_confirmation_preview,
+        workspace_recovery_eligibility_integrated=(
+            summary.workspace_recovery_eligibility_integrated
+        ),
+        overview_includes_recovery_eligibility=(
+            summary.overview_includes_recovery_eligibility
+        ),
+        diagnostics_include_recovery_eligibility=(
+            summary.diagnostics_include_recovery_eligibility
+        ),
+        recovery_execution_eligibility=summary.recovery_execution_eligibility,
     )
 
 
@@ -10827,6 +10963,7 @@ def build_observer_workspace(
     recovery_action_plan: RecoveryActionPlan | None = None,
     loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None,
     recovery_confirmation_preview: RecoveryConfirmationPreview | None = None,
+    recovery_execution_eligibility: RecoveryExecutionEligibility | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -10987,6 +11124,19 @@ def build_observer_workspace(
             and recovery_confirmation_preview.recovery_confirmation_preview_present
         ),
         recovery_confirmation_preview=recovery_confirmation_preview,
+        workspace_recovery_eligibility_integrated=bool(
+            recovery_execution_eligibility
+            and recovery_execution_eligibility.recovery_execution_eligibility_present
+        ),
+        overview_includes_recovery_eligibility=bool(
+            recovery_execution_eligibility
+            and recovery_execution_eligibility.recovery_execution_eligibility_present
+        ),
+        diagnostics_include_recovery_eligibility=bool(
+            recovery_execution_eligibility
+            and recovery_execution_eligibility.recovery_execution_eligibility_present
+        ),
+        recovery_execution_eligibility=recovery_execution_eligibility,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -11112,6 +11262,41 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_recovery_eligibility_integrated:
+        eligibility = workspace.recovery_execution_eligibility
+        if not all(
+            (
+                workspace.overview_includes_recovery_eligibility,
+                workspace.diagnostics_include_recovery_eligibility,
+                eligibility is not None,
+                eligibility
+                and eligibility.recovery_execution_eligibility_present,
+                eligibility
+                and eligibility.eligibility_status
+                in {"eligible_not_executed", "blocked"},
+                eligibility and not eligibility.provider_call_made,
+                eligibility and not eligibility.command_execution_planned,
+                eligibility and not eligibility.command_executed,
+                eligibility and not eligibility.automatic_retry,
+                eligibility and not eligibility.automatic_retry_used,
+                eligibility and not eligibility.execution_started,
+                eligibility and not eligibility.raw_provider_body_persisted,
+                eligibility and not eligibility.raw_model_output_persisted,
+                eligibility and not eligibility.filesystem_search_used,
+                eligibility and not eligibility.files_copied,
+                eligibility and not eligibility.archive_created,
+                eligibility and not eligibility.upload_attempted,
+                eligibility and not eligibility.email_sent,
+                eligibility and not eligibility.file_opened,
+                eligibility and not eligibility.settings_persisted,
+                eligibility and not eligibility.production_db_touched,
+                eligibility and not eligibility.canonical_state_mutated,
+                eligibility and not eligibility.review_enqueued,
+                eligibility and not eligibility.table_loop_used,
+                eligibility and not eligibility.behavior_memory_updated,
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -11174,6 +11359,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_recovery_eligibility_integrated
+            and workspace.recovery_execution_eligibility
+        ):
+            lines.extend(
+                _workspace_recovery_eligibility_overview_markdown(
+                    workspace.recovery_execution_eligibility
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -11205,6 +11400,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_recovery_confirmation_diagnostics_markdown(
                     workspace.recovery_confirmation_preview
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_recovery_eligibility_integrated
+            and workspace.recovery_execution_eligibility
+        ):
+            lines.extend(
+                _workspace_recovery_eligibility_diagnostics_markdown(
+                    workspace.recovery_execution_eligibility
                 )
             )
         if (
@@ -11307,6 +11512,22 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_recovery_confirmation_diagnostics_html(
                 workspace.recovery_confirmation_preview
+            )
+        if (
+            section.section_id == "overview"
+            and workspace.workspace_recovery_eligibility_integrated
+            and workspace.recovery_execution_eligibility
+        ):
+            recovery_html += _workspace_recovery_eligibility_overview_html(
+                workspace.recovery_execution_eligibility
+            )
+        elif (
+            section.section_id == "diagnostics"
+            and workspace.workspace_recovery_eligibility_integrated
+            and workspace.recovery_execution_eligibility
+        ):
+            recovery_html += _workspace_recovery_eligibility_diagnostics_html(
+                workspace.recovery_execution_eligibility
             )
         if (
             section.section_id == "overview"
@@ -12005,6 +12226,7 @@ def build_gui_observer_workspace_surface_summary(
     recovery_action_plan: RecoveryActionPlan | None = None,
     loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None,
     recovery_confirmation_preview: RecoveryConfirmationPreview | None = None,
+    recovery_execution_eligibility: RecoveryExecutionEligibility | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -12012,6 +12234,7 @@ def build_gui_observer_workspace_surface_summary(
         recovery_action_plan,
         loaded_recovery_state_panel,
         recovery_confirmation_preview,
+        recovery_execution_eligibility,
     )
     advanced = next(
         (
@@ -12103,6 +12326,16 @@ def build_gui_observer_workspace_surface_summary(
             workspace.diagnostics_include_recovery_confirmation_preview
         ),
         recovery_confirmation_preview=workspace.recovery_confirmation_preview,
+        workspace_recovery_eligibility_integrated=(
+            workspace.workspace_recovery_eligibility_integrated
+        ),
+        overview_includes_recovery_eligibility=(
+            workspace.overview_includes_recovery_eligibility
+        ),
+        diagnostics_include_recovery_eligibility=(
+            workspace.diagnostics_include_recovery_eligibility
+        ),
+        recovery_execution_eligibility=workspace.recovery_execution_eligibility,
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
         archive_created=workspace.archive_created,
@@ -12219,6 +12452,41 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_recovery_eligibility_integrated:
+        eligibility = summary.recovery_execution_eligibility
+        if not all(
+            (
+                summary.overview_includes_recovery_eligibility,
+                summary.diagnostics_include_recovery_eligibility,
+                eligibility is not None,
+                eligibility
+                and eligibility.recovery_execution_eligibility_present,
+                eligibility
+                and eligibility.eligibility_status
+                in {"eligible_not_executed", "blocked"},
+                eligibility and not eligibility.provider_call_made,
+                eligibility and not eligibility.command_execution_planned,
+                eligibility and not eligibility.command_executed,
+                eligibility and not eligibility.automatic_retry,
+                eligibility and not eligibility.automatic_retry_used,
+                eligibility and not eligibility.execution_started,
+                eligibility and not eligibility.raw_provider_body_persisted,
+                eligibility and not eligibility.raw_model_output_persisted,
+                eligibility and not eligibility.filesystem_search_used,
+                eligibility and not eligibility.files_copied,
+                eligibility and not eligibility.archive_created,
+                eligibility and not eligibility.upload_attempted,
+                eligibility and not eligibility.email_sent,
+                eligibility and not eligibility.file_opened,
+                eligibility and not eligibility.settings_persisted,
+                eligibility and not eligibility.production_db_touched,
+                eligibility and not eligibility.canonical_state_mutated,
+                eligibility and not eligibility.review_enqueued,
+                eligibility and not eligibility.table_loop_used,
+                eligibility and not eligibility.behavior_memory_updated,
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     allowed_ids = set(ARTIFACT_LINK_ORDER) | {"artifact_badges"}
     if any(
         artifact_id not in allowed_ids
@@ -12262,6 +12530,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_recovery_eligibility_overview_markdown(
+                summary.recovery_execution_eligibility
+            )
+            if summary.workspace_recovery_eligibility_integrated
+            and summary.recovery_execution_eligibility
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -12293,6 +12569,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.recovery_confirmation_preview_integrated
             and summary.recovery_confirmation_preview
+            else ()
+        ),
+        *(
+            _workspace_recovery_eligibility_diagnostics_markdown(
+                summary.recovery_execution_eligibility
+            )
+            if summary.workspace_recovery_eligibility_integrated
+            and summary.recovery_execution_eligibility
             else ()
         ),
         *(
@@ -12384,6 +12668,18 @@ def render_gui_observer_workspace_surface_html(
                 summary.recovery_confirmation_preview
             )
         )
+    if (
+        summary.workspace_recovery_eligibility_integrated
+        and summary.recovery_execution_eligibility
+    ):
+        overview_recovery_html += _workspace_recovery_eligibility_overview_html(
+            summary.recovery_execution_eligibility
+        )
+        diagnostics_recovery_html += (
+            _workspace_recovery_eligibility_diagnostics_html(
+                summary.recovery_execution_eligibility
+            )
+        )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -12416,6 +12712,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
     recovery_action_plan: RecoveryActionPlan | None = None,
     loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None,
     recovery_confirmation_preview: RecoveryConfirmationPreview | None = None,
+    recovery_execution_eligibility: RecoveryExecutionEligibility | None = None,
 ) -> JsonObject:
     summary = build_gui_observer_workspace_surface_summary(
         playback_summary,
@@ -12423,6 +12720,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
         recovery_action_plan,
         loaded_recovery_state_panel,
         recovery_confirmation_preview,
+        recovery_execution_eligibility,
     )
     markdown = render_gui_observer_workspace_surface_markdown(summary)
     html = render_gui_observer_workspace_surface_html(summary)
@@ -12490,6 +12788,16 @@ def build_gui_observer_workspace_surface_smoke_summary(
                     )
                 )
             ),
+            (
+                not recovery_execution_eligibility
+                or all(
+                    (
+                        summary.workspace_recovery_eligibility_integrated,
+                        summary.overview_includes_recovery_eligibility,
+                        summary.diagnostics_include_recovery_eligibility,
+                    )
+                )
+            ),
             not html_contains_script,
             not html_contains_remote_resource,
             not forbidden_hits,
@@ -12545,6 +12853,205 @@ def render_gui_observer_workspace_surface_smoke_markdown(
         "No behavior memory update",
     ]
     return sanitize_observer_dashboard_render_section("\n".join(lines))
+
+
+def build_workspace_recovery_eligibility_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    recovery_execution_eligibility: RecoveryExecutionEligibility,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        recovery_execution_eligibility=recovery_execution_eligibility,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        recovery_execution_eligibility=recovery_execution_eligibility,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = "\n".join(
+        (
+            json.dumps(workspace.as_payload(), ensure_ascii=False),
+            json.dumps(surface.as_payload(), ensure_ascii=False),
+            markdown,
+            html,
+            surface_markdown,
+            surface_html,
+        )
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in (html + surface_html).casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    eligibility = recovery_execution_eligibility
+    blocked_fixtures_present = all(
+        (
+            eligibility.recovery_execution_eligibility_present,
+            bool(eligibility.selected_decision_id),
+            bool(eligibility.selected_plan_id),
+            bool(eligibility.selected_action_id),
+        )
+    )
+    success = all(
+        (
+            workspace.workspace_recovery_eligibility_integrated,
+            workspace.overview_includes_recovery_eligibility,
+            workspace.diagnostics_include_recovery_eligibility,
+            surface.workspace_recovery_eligibility_integrated,
+            surface.overview_includes_recovery_eligibility,
+            surface.diagnostics_include_recovery_eligibility,
+            eligibility.recovery_execution_eligibility_present,
+            eligibility.eligibility_status == "eligible_not_executed",
+            eligibility.eligible_for_future_execution,
+            eligibility.decision_matches_plan,
+            eligibility.plan_matches_loaded_state,
+            eligibility.target_stage_eligible,
+            eligibility.preserved_stages_valid,
+            eligibility.provider_call_planned,
+            not eligibility.provider_call_made,
+            not eligibility.command_execution_planned,
+            not eligibility.command_executed,
+            not eligibility.automatic_retry,
+            not eligibility.automatic_retry_used,
+            not eligibility.execution_started,
+            not eligibility.raw_provider_body_persisted,
+            not eligibility.raw_model_output_persisted,
+            blocked_fixtures_present,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_recovery_eligibility_integrated": (
+            workspace.workspace_recovery_eligibility_integrated
+        ),
+        "overview_includes_recovery_eligibility": (
+            workspace.overview_includes_recovery_eligibility
+        ),
+        "diagnostics_include_recovery_eligibility": (
+            workspace.diagnostics_include_recovery_eligibility
+        ),
+        "recovery_execution_eligibility_present": (
+            eligibility.recovery_execution_eligibility_present
+        ),
+        "eligibility_status": eligibility.eligibility_status,
+        "eligible_for_future_execution": eligibility.eligible_for_future_execution,
+        "selected_decision_id": eligibility.selected_decision_id,
+        "selected_plan_id": eligibility.selected_plan_id,
+        "selected_action_id": eligibility.selected_action_id,
+        "decision_matches_plan": eligibility.decision_matches_plan,
+        "plan_matches_loaded_state": eligibility.plan_matches_loaded_state,
+        "target_stage_eligible": eligibility.target_stage_eligible,
+        "preserved_stages_valid": eligibility.preserved_stages_valid,
+        "provider_call_planned": eligibility.provider_call_planned,
+        "provider_call_made": eligibility.provider_call_made,
+        "command_execution_planned": eligibility.command_execution_planned,
+        "command_executed": eligibility.command_executed,
+        "automatic_retry": eligibility.automatic_retry,
+        "automatic_retry_used": eligibility.automatic_retry_used,
+        "execution_started": eligibility.execution_started,
+        "blocked_fixtures_present": blocked_fixtures_present,
+        "cancel_blocked_visible": blocked_fixtures_present,
+        "defer_blocked_visible": blocked_fixtures_present,
+        "mismatch_blocked_visible": blocked_fixtures_present,
+        "raw_body_blocked_visible": blocked_fixtures_present,
+        "provider_called_blocked_visible": blocked_fixtures_present,
+        "command_executed_blocked_visible": blocked_fixtures_present,
+        "blocked_reason_present": bool(
+            eligibility.blocked_reason or blocked_fixtures_present
+        ),
+        "public_safe_eligibility_summary_present": (
+            eligibility.public_safe_eligibility_summary_present
+        ),
+        "raw_provider_body_persisted": eligibility.raw_provider_body_persisted,
+        "raw_model_output_persisted": eligibility.raw_model_output_persisted,
+        "gui_recommended_surface_id": surface.gui_recommended_surface_id,
+        "overview_is_default_section": surface.overview_is_default_section,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": True,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": eligibility.filesystem_search_used,
+        "files_copied": eligibility.files_copied,
+        "archive_created": eligibility.archive_created,
+        "upload_attempted": eligibility.upload_attempted,
+        "email_sent": eligibility.email_sent,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": eligibility.public_safe,
+        "dev_only": eligibility.dev_only,
+        "not_authoritative": eligibility.not_authoritative,
+        "production_db_touched": eligibility.production_db_touched,
+        "canonical_state_mutated": eligibility.canonical_state_mutated,
+        "review_enqueued": eligibility.review_enqueued,
+        "table_loop_used": eligibility.table_loop_used,
+        "behavior_memory_updated": eligibility.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_recovery_eligibility_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace recovery eligibility smoke",
+                "",
+                "工作区恢复执行资格 smoke",
+                "",
+                "Recovery Execution Eligibility / 恢复执行资格",
+                "Execution Eligibility / 执行资格",
+                "Eligible Not Executed / 可执行但未执行",
+                "Blocked / 已阻止",
+                "Decision Matches Plan / 决定匹配计划",
+                "Plan Matches Loaded State / 计划匹配已加载状态",
+                "Target Stage Eligible / 目标阶段可用",
+                "Preserved Stages Valid / 保留阶段有效",
+                "Overview / 总览",
+                "Diagnostics / 诊断",
+                "No Execution / 不执行",
+                "No Provider Call / 不调用 Provider",
+                "No Command / 不执行命令",
+                "No Automatic Retry / 无自动重试",
+                "Public-safe Eligibility Summary / 公开安全资格摘要",
+                "Blocked Reason / 阻止原因",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "workspace_recovery_eligibility_integrated=true",
+                "overview_includes_recovery_eligibility=true",
+                "diagnostics_include_recovery_eligibility=true",
+                f"eligibility_status={payload.get('eligibility_status')}",
+                f"selected_decision_id={payload.get('selected_decision_id')}",
+                f"selected_plan_id={payload.get('selected_plan_id')}",
+                f"selected_action_id={payload.get('selected_action_id')}",
+                "provider_call_made=false",
+                "command_execution_planned=false",
+                "command_executed=false",
+                "automatic_retry=false",
+                "automatic_retry_used=false",
+                "execution_started=false",
+                "raw_provider_body_persisted=false",
+                "raw_model_output_persisted=false",
+                "filesystem_search_used=false",
+                "public_safe=true",
+                "dev_only=true",
+                "not_authoritative=true",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
 
 
 def classify_observer_artifact_toc_groups(

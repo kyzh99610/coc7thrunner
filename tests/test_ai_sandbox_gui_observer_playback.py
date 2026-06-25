@@ -58,6 +58,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_observer_workspace_smoke_summary,
     build_workspace_recovery_actions_smoke_summary,
     build_workspace_recovery_plan_preview_smoke_summary,
+    build_workspace_recovery_eligibility_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -123,6 +124,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_observer_workspace_smoke_markdown,
     render_workspace_recovery_actions_smoke_markdown,
     render_workspace_recovery_plan_preview_smoke_markdown,
+    render_workspace_recovery_eligibility_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -165,7 +167,9 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
 )
 from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_action_plan,
+    build_recovery_confirmation_decision,
     build_recovery_confirmation_preview,
+    build_recovery_execution_eligibility,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
     build_local_provider_run_recovery_manifest,
@@ -5230,6 +5234,112 @@ def test_observer_workspace_shows_recovery_confirmation_preview(
     assert surface.overview_includes_recovery_confirmation_preview is True
     assert surface.diagnostics_include_recovery_confirmation_preview is True
     assert "Recovery Confirmation Preview / 恢复确认预览" in surface_markdown
+
+
+def test_observer_workspace_shows_recovery_execution_eligibility(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    preview = build_recovery_confirmation_preview(state, plan)
+    decision = build_recovery_confirmation_decision(preview, "confirm")
+    eligibility = build_recovery_execution_eligibility(decision, plan, state)
+
+    workspace = build_observer_workspace(
+        playback,
+        recovery_execution_eligibility=eligibility,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        recovery_execution_eligibility=eligibility,
+    )
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_recovery_eligibility_smoke_summary(
+        playback,
+        eligibility,
+    )
+    smoke_markdown = render_workspace_recovery_eligibility_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_recovery_eligibility_integrated is True
+    assert workspace.overview_includes_recovery_eligibility is True
+    assert workspace.diagnostics_include_recovery_eligibility is True
+    assert workspace.recovery_execution_eligibility == eligibility
+    assert surface.workspace_recovery_eligibility_integrated is True
+    assert surface.overview_includes_recovery_eligibility is True
+    assert surface.diagnostics_include_recovery_eligibility is True
+    assert smoke["success"] is True
+    assert smoke["workspace_recovery_eligibility_integrated"] is True
+    assert smoke["overview_includes_recovery_eligibility"] is True
+    assert smoke["diagnostics_include_recovery_eligibility"] is True
+    assert smoke["recovery_execution_eligibility_present"] is True
+    assert smoke["eligibility_status"] == "eligible_not_executed"
+    assert smoke["eligible_for_future_execution"] is True
+    assert (
+        smoke["selected_decision_id"]
+        == "decision_confirm_plan_retry_variant_2"
+    )
+    assert smoke["selected_plan_id"] == "plan_retry_variant_2"
+    assert smoke["selected_action_id"] == "retry_variant_2"
+    assert smoke["decision_matches_plan"] is True
+    assert smoke["plan_matches_loaded_state"] is True
+    assert smoke["target_stage_eligible"] is True
+    assert smoke["preserved_stages_valid"] is True
+    assert smoke["provider_call_planned"] is True
+    for key in (
+        "provider_call_made",
+        "command_execution_planned",
+        "command_executed",
+        "automatic_retry",
+        "automatic_retry_used",
+        "execution_started",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Recovery Execution Eligibility / 恢复执行资格",
+        "Execution Eligibility / 执行资格",
+        "Eligible Not Executed / 可执行但未执行",
+        "Decision Matches Plan / 决定匹配计划",
+        "No Provider Call / 不调用 Provider",
+        "No Command / 不执行命令",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    for rendered in (html, surface_html, str(smoke["html_section"])):
+        assert "<script" not in rendered.casefold()
+        assert "src=" not in rendered.casefold()
+        assert "http://" not in rendered.casefold()
+        assert "https://" not in rendered.casefold()
 
 
 def test_observer_workspace_excludes_arbitrary_paths(tmp_path: Path) -> None:
