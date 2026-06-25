@@ -661,6 +661,53 @@ class RecoveryExecutorPreflightContract:
         return payload
 
 
+@dataclass(frozen=True)
+class DisabledRecoveryExecutorCommand:
+    disabled_recovery_executor_command_present: bool
+    schema_version: int = 1
+    executor_command_id: str = ""
+    request_id: str = ""
+    contract_id: str = ""
+    executor_status: str = "disabled_not_executed"
+    execution_enabled: bool = False
+    execution_started: bool = False
+    disabled_reason: str = "future_executor_not_implemented"
+    provider_call_allowed: bool = False
+    provider_call_made: bool = False
+    command_execution_allowed: bool = False
+    command_executed: bool = False
+    automatic_retry_allowed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_allowed: bool = False
+    background_worker_started: bool = False
+    db_write_allowed: bool = False
+    production_db_touched: bool = False
+    canonical_mutation_allowed: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueue_allowed: bool = False
+    review_enqueued: bool = False
+    table_loop_allowed: bool = False
+    table_loop_used: bool = False
+    behavior_memory_update_allowed: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_executor_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
 RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
     "execute_recovery_action",
     "provider_call",
@@ -5253,6 +5300,417 @@ def render_recovery_executor_preflight_contract_smoke_markdown(
     )
 
 
+def build_disabled_recovery_executor_command(
+    request: RecoveryExecutionRequest,
+    contract: RecoveryExecutorPreflightContract,
+) -> DisabledRecoveryExecutorCommand:
+    safe_request = sanitize_recovery_execution_request(request)
+    safe_contract = sanitize_recovery_executor_preflight_contract(contract)
+    request_valid = (
+        safe_request.recovery_execution_request_present
+        and safe_request.request_status == "request_recorded_not_executed"
+    )
+    contract_ready = (
+        safe_contract.recovery_executor_preflight_contract_present
+        and safe_contract.contract_status == "ready_for_future_executor_not_executed"
+        and safe_contract.required_inputs_present
+        and safe_contract.request_id == safe_request.request_id
+    )
+    disabled_reason = (
+        "future_executor_not_implemented"
+        if request_valid and contract_ready
+        else "preflight_contract_not_ready"
+    )
+    request_id = safe_request.request_id or "request_plan_unavailable"
+    command = DisabledRecoveryExecutorCommand(
+        disabled_recovery_executor_command_present=True,
+        executor_command_id=f"disabled_executor_command_{request_id}",
+        request_id=request_id,
+        contract_id=safe_contract.contract_id,
+        executor_status="disabled_not_executed",
+        execution_enabled=False,
+        execution_started=False,
+        disabled_reason=disabled_reason,
+        public_safe_executor_summary=(
+            "Disabled recovery executor command scaffold is recorded for "
+            "operator visibility only; no provider call, command execution, "
+            "retry, DB write, review enqueue, canonical mutation, table-loop, "
+            "or behavior memory update is allowed."
+        ),
+        public_safe=safe_request.public_safe and safe_contract.public_safe,
+        dev_only=safe_request.dev_only and safe_contract.dev_only,
+        not_authoritative=safe_request.not_authoritative
+        and safe_contract.not_authoritative,
+    )
+    return sanitize_disabled_recovery_executor_command(command)
+
+
+def sanitize_disabled_recovery_executor_command(
+    command: DisabledRecoveryExecutorCommand,
+) -> DisabledRecoveryExecutorCommand:
+    text = json.dumps(command.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_disabled_recovery_executor_command()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_disabled_recovery_executor_command()
+    if command.schema_version != 1:
+        return _empty_disabled_recovery_executor_command()
+    if command.executor_status != "disabled_not_executed":
+        return _empty_disabled_recovery_executor_command()
+    if command.disabled_reason not in {
+        "future_executor_not_implemented",
+        "preflight_contract_not_ready",
+        "disabled_command_validation_failed",
+    }:
+        return _empty_disabled_recovery_executor_command()
+    if not re.fullmatch(r"disabled_executor_command_request_[a-z0-9_]+", command.executor_command_id):
+        return _empty_disabled_recovery_executor_command()
+    if not re.fullmatch(r"request_[a-z0-9_]+", command.request_id):
+        return _empty_disabled_recovery_executor_command()
+    if command.contract_id and not re.fullmatch(r"[a-z0-9_]+", command.contract_id):
+        return _empty_disabled_recovery_executor_command()
+    if any(
+        (
+            command.execution_enabled,
+            command.execution_started,
+            command.provider_call_allowed,
+            command.provider_call_made,
+            command.command_execution_allowed,
+            command.command_executed,
+            command.automatic_retry_allowed,
+            command.automatic_retry_used,
+            command.background_worker_allowed,
+            command.background_worker_started,
+            command.db_write_allowed,
+            command.production_db_touched,
+            command.canonical_mutation_allowed,
+            command.canonical_state_mutated,
+            command.review_enqueue_allowed,
+            command.review_enqueued,
+            command.table_loop_allowed,
+            command.table_loop_used,
+            command.behavior_memory_update_allowed,
+            command.behavior_memory_updated,
+            command.raw_provider_body_persisted,
+            command.raw_model_output_persisted,
+            command.filesystem_search_used,
+            command.files_copied,
+            command.archive_created,
+            command.upload_attempted,
+            command.email_sent,
+            command.file_opened,
+            command.settings_persisted,
+        )
+    ):
+        return _empty_disabled_recovery_executor_command()
+    if not all((command.public_safe, command.dev_only, command.not_authoritative)):
+        return _empty_disabled_recovery_executor_command()
+    return command
+
+
+def render_disabled_recovery_executor_command_markdown(
+    command: DisabledRecoveryExecutorCommand,
+) -> str:
+    return "\n".join(
+        (
+            "# Disabled Recovery Executor Command / 禁用的恢复执行器命令",
+            "",
+            "Executor Command Scaffold / 执行器命令脚手架",
+            f"executor_status={command.executor_status}",
+            f"executor_command_id={command.executor_command_id}",
+            f"request_id={command.request_id}",
+            f"contract_id={command.contract_id}",
+            f"disabled_reason={command.disabled_reason}",
+            "Execution Enabled / 是否启用执行",
+            "execution_enabled=false",
+            "Execution Started / 是否开始执行",
+            "execution_started=false",
+            "Provider Call Allowed / 允许 Provider 调用",
+            "provider_call_allowed=false",
+            "Provider Call Made / 已调用 Provider",
+            "provider_call_made=false",
+            "Command Execution Allowed / 允许命令执行",
+            "command_execution_allowed=false",
+            "Command Executed / 已执行命令",
+            "command_executed=false",
+            "Automatic Retry Allowed / 允许自动重试",
+            "automatic_retry_allowed=false",
+            "automatic_retry_used=false",
+            "Background Worker Allowed / 允许后台任务",
+            "background_worker_allowed=false",
+            "background_worker_started=false",
+            "DB Write Allowed / 允许写 DB",
+            "db_write_allowed=false",
+            "Canonical Mutation Allowed / 允许改写 canonical 状态",
+            "canonical_mutation_allowed=false",
+            "Review Enqueue Allowed / 允许加入 review 队列",
+            "review_enqueue_allowed=false",
+            "Table Loop Allowed / 允许 table-loop",
+            "table_loop_allowed=false",
+            "Behavior Memory Update Allowed / 允许更新行为记忆",
+            "behavior_memory_update_allowed=false",
+            "Public-safe Executor Summary / 公开安全执行器摘要",
+            command.public_safe_executor_summary,
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_disabled_recovery_executor_command_html(
+    command: DisabledRecoveryExecutorCommand,
+) -> str:
+    return (
+        '<section class="disabled-recovery-executor-command" data-disabled="true">'
+        "<h2>Disabled Recovery Executor Command / 禁用的恢复执行器命令</h2>"
+        "<p>Executor Command Scaffold / 执行器命令脚手架</p>"
+        f"<p>executor_status={escape(command.executor_status)}; "
+        f"disabled_reason={escape(command.disabled_reason)}</p>"
+        f"<p>executor_command_id={escape(command.executor_command_id)}; "
+        f"request_id={escape(command.request_id)}; "
+        f"contract_id={escape(command.contract_id)}</p>"
+        "<p>Execution Enabled / 是否启用执行: false; "
+        "Execution Started / 是否开始执行: false</p>"
+        "<p>Provider Call Allowed / 允许 Provider 调用: false; "
+        "Provider Call Made / 已调用 Provider: false</p>"
+        "<p>Command Execution Allowed / 允许命令执行: false; "
+        "Command Executed / 已执行命令: false</p>"
+        "<p>Automatic Retry Allowed / 允许自动重试: false; "
+        "automatic_retry_used=false</p>"
+        "<p>Background Worker Allowed / 允许后台任务: false; "
+        "background_worker_started=false</p>"
+        "<p>DB Write Allowed / 允许写 DB: false; "
+        "Canonical Mutation Allowed / 允许改写 canonical 状态: false; "
+        "Review Enqueue Allowed / 允许加入 review 队列: false</p>"
+        "<p>Table Loop Allowed / 允许 table-loop: false; "
+        "Behavior Memory Update Allowed / 允许更新行为记忆: false</p>"
+        "<h3>Public-safe Executor Summary / 公开安全执行器摘要</h3>"
+        f"<p>{escape(command.public_safe_executor_summary)}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false; files_copied=false; archive_created=false; "
+        "upload_attempted=false; email_sent=false</p>"
+        "<p>execution_enabled=false; execution_started=false; "
+        "provider_call_allowed=false; provider_call_made=false; "
+        "command_execution_allowed=false; command_executed=false; "
+        "automatic_retry_allowed=false; automatic_retry_used=false; "
+        "background_worker_allowed=false; background_worker_started=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def build_disabled_recovery_executor_command_smoke_summary() -> JsonObject:
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    preview = build_recovery_confirmation_preview(state, plan)
+    decision = build_recovery_confirmation_decision(preview, "confirm")
+    eligibility = build_recovery_execution_eligibility(decision, plan, state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    blocked_command = build_disabled_recovery_executor_command(
+        request,
+        replace(
+            contract,
+            contract_status="preflight_contract_blocked",
+            blocked_reason="test_blocked_contract",
+            required_inputs_present=False,
+        ),
+    )
+    raw_body_command = build_disabled_recovery_executor_command(
+        replace(request, raw_provider_body_persisted=True),
+        contract,
+    )
+    executed_command = sanitize_disabled_recovery_executor_command(
+        replace(command, command_executed=True)
+    )
+    markdown = render_disabled_recovery_executor_command_markdown(command)
+    html = render_disabled_recovery_executor_command_html(command)
+    combined = "\n".join(
+        (
+            json.dumps(command.as_payload(), ensure_ascii=False),
+            json.dumps(blocked_command.as_payload(), ensure_ascii=False),
+            json.dumps(raw_body_command.as_payload(), ensure_ascii=False),
+            json.dumps(executed_command.as_payload(), ensure_ascii=False),
+            markdown,
+            html,
+        )
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            command.disabled_recovery_executor_command_present,
+            command.executor_status == "disabled_not_executed",
+            command.disabled_reason == "future_executor_not_implemented",
+            not command.execution_enabled,
+            not command.execution_started,
+            not command.provider_call_allowed,
+            not command.provider_call_made,
+            not command.command_execution_allowed,
+            not command.command_executed,
+            not command.automatic_retry_allowed,
+            not command.automatic_retry_used,
+            not command.background_worker_allowed,
+            not command.background_worker_started,
+            not command.db_write_allowed,
+            not command.production_db_touched,
+            not command.canonical_mutation_allowed,
+            not command.canonical_state_mutated,
+            not command.review_enqueue_allowed,
+            not command.review_enqueued,
+            not command.table_loop_allowed,
+            not command.table_loop_used,
+            not command.behavior_memory_update_allowed,
+            not command.behavior_memory_updated,
+            blocked_command.disabled_reason == "preflight_contract_not_ready",
+            raw_body_command.disabled_reason == "preflight_contract_not_ready",
+            not executed_command.disabled_recovery_executor_command_present,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "disabled_recovery_executor_command_present": (
+            command.disabled_recovery_executor_command_present
+        ),
+        "executor_command_id": command.executor_command_id,
+        "request_id": command.request_id,
+        "contract_id": command.contract_id,
+        "executor_status": command.executor_status,
+        "execution_enabled": command.execution_enabled,
+        "execution_started": command.execution_started,
+        "disabled_reason": command.disabled_reason,
+        "provider_call_allowed": command.provider_call_allowed,
+        "provider_call_made": command.provider_call_made,
+        "command_execution_allowed": command.command_execution_allowed,
+        "command_executed": command.command_executed,
+        "automatic_retry_allowed": command.automatic_retry_allowed,
+        "automatic_retry_used": command.automatic_retry_used,
+        "background_worker_allowed": command.background_worker_allowed,
+        "background_worker_started": command.background_worker_started,
+        "db_write_allowed": command.db_write_allowed,
+        "production_db_touched": command.production_db_touched,
+        "canonical_mutation_allowed": command.canonical_mutation_allowed,
+        "canonical_state_mutated": command.canonical_state_mutated,
+        "review_enqueue_allowed": command.review_enqueue_allowed,
+        "review_enqueued": command.review_enqueued,
+        "table_loop_allowed": command.table_loop_allowed,
+        "table_loop_used": command.table_loop_used,
+        "behavior_memory_update_allowed": command.behavior_memory_update_allowed,
+        "behavior_memory_updated": command.behavior_memory_updated,
+        "blocked_contract_command_disabled": (
+            blocked_command.disabled_reason == "preflight_contract_not_ready"
+        ),
+        "raw_body_command_disabled": (
+            raw_body_command.disabled_reason == "preflight_contract_not_ready"
+        ),
+        "executed_command_rejected": (
+            not executed_command.disabled_recovery_executor_command_present
+        ),
+        "raw_provider_body_persisted": command.raw_provider_body_persisted,
+        "raw_model_output_persisted": command.raw_model_output_persisted,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": command.filesystem_search_used,
+        "files_copied": command.files_copied,
+        "archive_created": command.archive_created,
+        "upload_attempted": command.upload_attempted,
+        "email_sent": command.email_sent,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": command.public_safe,
+        "dev_only": command.dev_only,
+        "not_authoritative": command.not_authoritative,
+        "forbidden_hits": forbidden_hits,
+        "command": command.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_disabled_recovery_executor_command_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Disabled recovery executor command smoke",
+            "",
+            "禁用的恢复执行器命令 smoke",
+            "",
+            "Disabled Recovery Executor Command / 禁用的恢复执行器命令",
+            "Executor Command Scaffold / 执行器命令脚手架",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"executor_status={payload.get('executor_status') or 'none'}",
+            "execution_enabled=false",
+            "execution_started=false",
+            "provider_call_allowed=false",
+            "provider_call_made=false",
+            "command_execution_allowed=false",
+            "command_executed=false",
+            "automatic_retry_allowed=false",
+            "automatic_retry_used=false",
+            "background_worker_allowed=false",
+            "background_worker_started=false",
+            "db_write_allowed=false",
+            "canonical_mutation_allowed=false",
+            "review_enqueue_allowed=false",
+            "table_loop_allowed=false",
+            "behavior_memory_update_allowed=false",
+            "blocked_contract_command_disabled=true",
+            "raw_body_command_disabled=true",
+            "executed_command_rejected=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -6887,5 +7345,18 @@ def _empty_recovery_executor_preflight_contract() -> RecoveryExecutorPreflightCo
         denied_operations=RECOVERY_EXECUTOR_DENIED_OPERATIONS,
         public_safe_contract_summary=(
             "Recovery executor preflight contract failed public-safe validation."
+        ),
+    )
+
+
+def _empty_disabled_recovery_executor_command() -> DisabledRecoveryExecutorCommand:
+    return DisabledRecoveryExecutorCommand(
+        disabled_recovery_executor_command_present=False,
+        executor_command_id="disabled_executor_command_request_plan_unavailable",
+        request_id="request_plan_unavailable",
+        contract_id="contract_unavailable",
+        disabled_reason="disabled_command_validation_failed",
+        public_safe_executor_summary=(
+            "Disabled recovery executor command failed public-safe validation."
         ),
     )

@@ -120,6 +120,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     RECOVERY_EXECUTOR_PREFLIGHT_CONTRACT_SMOKE_JSON_NAME,
     RECOVERY_EXECUTOR_PREFLIGHT_CONTRACT_SMOKE_MD_NAME,
     RECOVERY_EXECUTOR_PREFLIGHT_CONTRACT_PREVIEW_NAME,
+    WORKSPACE_RECOVERY_PREFLIGHT_CONTRACT_SMOKE_JSON_NAME,
+    WORKSPACE_RECOVERY_PREFLIGHT_CONTRACT_SMOKE_MD_NAME,
+    WORKSPACE_RECOVERY_PREFLIGHT_CONTRACT_PREVIEW_NAME,
+    DISABLED_RECOVERY_EXECUTOR_COMMAND_SMOKE_JSON_NAME,
+    DISABLED_RECOVERY_EXECUTOR_COMMAND_SMOKE_MD_NAME,
+    DISABLED_RECOVERY_EXECUTOR_COMMAND_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -2550,6 +2556,77 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (
         tmp_path / RECOVERY_EXECUTOR_PREFLIGHT_CONTRACT_PREVIEW_NAME
     ).exists()
+    workspace_contract = payload["workspace_recovery_preflight_contract_smoke_summary"]
+    assert workspace_contract["success"] is True
+    assert workspace_contract["workspace_recovery_preflight_contract_integrated"] is True
+    assert workspace_contract["overview_includes_recovery_preflight_contract"] is True
+    assert workspace_contract["diagnostics_include_recovery_preflight_contract"] is True
+    assert workspace_contract["contract_status"] == "ready_for_future_executor_not_executed"
+    assert workspace_contract["execution_allowed_in_this_phase"] is False
+    assert workspace_contract["future_executor_required"] is True
+    assert workspace_contract["required_inputs_present"] is True
+    assert workspace_contract["blocked_contract_fixtures_present"] is True
+    for key in (
+        "provider_call_made",
+        "command_execution_allowed",
+        "command_executed",
+        "automatic_retry_allowed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert workspace_contract[key] is False
+    assert workspace_contract["forbidden_hits"] == []
+    assert (
+        tmp_path / WORKSPACE_RECOVERY_PREFLIGHT_CONTRACT_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_RECOVERY_PREFLIGHT_CONTRACT_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_RECOVERY_PREFLIGHT_CONTRACT_PREVIEW_NAME
+    ).exists()
+    disabled_command = payload["disabled_recovery_executor_command_smoke_summary"]
+    assert disabled_command["success"] is True
+    assert disabled_command["disabled_recovery_executor_command_present"] is True
+    assert disabled_command["executor_status"] == "disabled_not_executed"
+    assert disabled_command["execution_enabled"] is False
+    assert disabled_command["execution_started"] is False
+    assert disabled_command["provider_call_allowed"] is False
+    assert disabled_command["provider_call_made"] is False
+    assert disabled_command["command_execution_allowed"] is False
+    assert disabled_command["command_executed"] is False
+    assert disabled_command["automatic_retry_allowed"] is False
+    assert disabled_command["automatic_retry_used"] is False
+    assert disabled_command["background_worker_allowed"] is False
+    assert disabled_command["background_worker_started"] is False
+    assert disabled_command["db_write_allowed"] is False
+    assert disabled_command["canonical_mutation_allowed"] is False
+    assert disabled_command["review_enqueue_allowed"] is False
+    assert disabled_command["table_loop_allowed"] is False
+    assert disabled_command["behavior_memory_update_allowed"] is False
+    assert disabled_command["blocked_contract_command_disabled"] is True
+    assert disabled_command["raw_body_command_disabled"] is True
+    assert disabled_command["executed_command_rejected"] is True
+    assert disabled_command["forbidden_hits"] == []
+    assert (
+        tmp_path / DISABLED_RECOVERY_EXECUTOR_COMMAND_SMOKE_JSON_NAME
+    ).exists()
+    assert (tmp_path / DISABLED_RECOVERY_EXECUTOR_COMMAND_SMOKE_MD_NAME).exists()
+    assert (tmp_path / DISABLED_RECOVERY_EXECUTOR_COMMAND_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -4113,6 +4190,79 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in contract_html.casefold()
     assert "http://" not in contract_html.casefold()
     assert "https://" not in contract_html.casefold()
+    workspace_contract_md = (
+        tmp_path / WORKSPACE_RECOVERY_PREFLIGHT_CONTRACT_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_contract_html = (
+        tmp_path / WORKSPACE_RECOVERY_PREFLIGHT_CONTRACT_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Workspace recovery preflight contract smoke",
+        "工作区恢复执行器预检契约 smoke",
+        "Recovery Executor Preflight Contract / 恢复执行器预检契约",
+        "Ready for Future Executor Not Executed / 未来执行器就绪但未执行",
+        "Execution Allowed In This Phase / 本阶段允许执行",
+        "Required Inputs Present / 必要输入存在",
+        "Request Record Valid / 请求记录有效",
+        "Dry Run Valid / 预演有效",
+        "Eligibility Valid / 执行资格有效",
+        "Confirmation Decision Valid / 确认决定有效",
+        "Loaded State Valid / 已加载状态有效",
+        "Denied Operations / 禁止操作",
+        "Provider Call Now / 立即调用 Provider",
+        "Command Execution Now / 立即执行命令",
+        "Automatic Retry / 自动重试",
+        "Background Worker / 后台任务",
+        "Public-safe Contract Summary / 公开安全契约摘要",
+        "workspace_recovery_preflight_contract_integrated=true",
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "No production DB",
+    ):
+        assert text in workspace_contract_md
+    assert (
+        "Recovery Executor Preflight Contract / 恢复执行器预检契约"
+        in workspace_contract_html
+    )
+    assert "<script" not in workspace_contract_html.casefold()
+    assert "src=" not in workspace_contract_html.casefold()
+    assert "http://" not in workspace_contract_html.casefold()
+    assert "https://" not in workspace_contract_html.casefold()
+    disabled_command_md = (
+        tmp_path / DISABLED_RECOVERY_EXECUTOR_COMMAND_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    disabled_command_html = (
+        tmp_path / DISABLED_RECOVERY_EXECUTOR_COMMAND_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Disabled recovery executor command smoke",
+        "禁用的恢复执行器命令 smoke",
+        "Disabled Recovery Executor Command / 禁用的恢复执行器命令",
+        "Executor Command Scaffold / 执行器命令脚手架",
+        "executor_status=disabled_not_executed",
+        "execution_enabled=false",
+        "execution_started=false",
+        "provider_call_allowed=false",
+        "provider_call_made=false",
+        "command_execution_allowed=false",
+        "command_executed=false",
+        "automatic_retry_allowed=false",
+        "automatic_retry_used=false",
+        "background_worker_allowed=false",
+        "background_worker_started=false",
+        "blocked_contract_command_disabled=true",
+        "raw_body_command_disabled=true",
+        "executed_command_rejected=true",
+        "No production DB",
+    ):
+        assert text in disabled_command_md
+    assert "Disabled Recovery Executor Command / 禁用的恢复执行器命令" in disabled_command_html
+    assert "<script" not in disabled_command_html.casefold()
+    assert "src=" not in disabled_command_html.casefold()
+    assert "http://" not in disabled_command_html.casefold()
+    assert "https://" not in disabled_command_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

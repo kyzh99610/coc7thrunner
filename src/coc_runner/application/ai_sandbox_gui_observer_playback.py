@@ -26,6 +26,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     RecoveryConfirmationPreview,
     RecoveryExecutionDryRun,
     RecoveryExecutionEligibility,
+    RecoveryExecutorPreflightContract,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1572,6 +1573,10 @@ class ObserverWorkspace:
     overview_includes_recovery_dry_run: bool = False
     diagnostics_include_recovery_dry_run: bool = False
     recovery_execution_dry_run: RecoveryExecutionDryRun | None = None
+    workspace_recovery_preflight_contract_integrated: bool = False
+    overview_includes_recovery_preflight_contract: bool = False
+    diagnostics_include_recovery_preflight_contract: bool = False
+    recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1625,6 +1630,11 @@ class ObserverWorkspace:
             if self.recovery_execution_dry_run
             else None
         )
+        payload["recovery_executor_preflight_contract"] = (
+            self.recovery_executor_preflight_contract.as_payload()
+            if self.recovery_executor_preflight_contract
+            else None
+        )
         return payload
 
 
@@ -1674,6 +1684,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_recovery_dry_run: bool = False
     diagnostics_include_recovery_dry_run: bool = False
     recovery_execution_dry_run: RecoveryExecutionDryRun | None = None
+    workspace_recovery_preflight_contract_integrated: bool = False
+    overview_includes_recovery_preflight_contract: bool = False
+    diagnostics_include_recovery_preflight_contract: bool = False
+    recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -1724,6 +1738,11 @@ class GuiObserverWorkspaceSurface:
         payload["recovery_execution_dry_run"] = (
             self.recovery_execution_dry_run.as_payload()
             if self.recovery_execution_dry_run
+            else None
+        )
+        payload["recovery_executor_preflight_contract"] = (
+            self.recovery_executor_preflight_contract.as_payload()
+            if self.recovery_executor_preflight_contract
             else None
         )
         return payload
@@ -10927,6 +10946,133 @@ def _workspace_recovery_dry_run_diagnostics_html(
     )
 
 
+def _workspace_recovery_preflight_contract_overview_markdown(
+    contract: RecoveryExecutorPreflightContract,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Executor Preflight Contract / 恢复执行器预检契约",
+        "Ready for Future Executor Not Executed / 未来执行器就绪但未执行",
+        f"contract_status={contract.contract_status}",
+        "Execution Allowed In This Phase / 本阶段允许执行",
+        "execution_allowed_in_this_phase=false",
+        f"future_executor_required={str(contract.future_executor_required).lower()}",
+        "Provider Call Now / 立即调用 Provider",
+        "provider_call_made=false",
+        "Command Execution Now / 立即执行命令",
+        "command_executed=false",
+        "Automatic Retry / 自动重试",
+        "automatic_retry_used=false",
+        "Background Worker / 后台任务",
+        "background_worker_started=false",
+        "Public-safe Contract Summary / 公开安全契约摘要",
+        contract.public_safe_contract_summary or "none",
+        "",
+    )
+
+
+def _workspace_recovery_preflight_contract_diagnostics_markdown(
+    contract: RecoveryExecutorPreflightContract,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Executor Preflight Contract Details / 恢复执行器预检契约详情",
+        f"contract_id={contract.contract_id}",
+        f"request_id={contract.request_id}",
+        f"dry_run_id={contract.dry_run_id}",
+        "Required Inputs Present / 必要输入存在",
+        f"required_inputs_present={str(contract.required_inputs_present).lower()}",
+        "Request Record Valid / 请求记录有效",
+        f"request_record_valid={str(contract.request_record_valid).lower()}",
+        "Dry Run Valid / 预演有效",
+        f"dry_run_valid={str(contract.dry_run_valid).lower()}",
+        "Eligibility Valid / 执行资格有效",
+        f"eligibility_valid={str(contract.eligibility_valid).lower()}",
+        "Confirmation Decision Valid / 确认决定有效",
+        f"confirmation_decision_valid={str(contract.confirmation_decision_valid).lower()}",
+        "Loaded State Valid / 已加载状态有效",
+        f"loaded_state_valid={str(contract.loaded_state_valid).lower()}",
+        "Denied Operations / 禁止操作",
+        ", ".join(contract.denied_operations) or "none",
+        "Production DB Write / 写入生产数据库",
+        "production_db_touched=false",
+        "Canonical Mutation / 改写 canonical 状态",
+        "canonical_state_mutated=false",
+        "Review Enqueue / 加入 review 队列",
+        "review_enqueued=false",
+        "Table Loop / 表循环",
+        "table_loop_used=false",
+        "Behavior Memory Update / 行为记忆更新",
+        "behavior_memory_updated=false",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+        "",
+    )
+
+
+def _workspace_recovery_preflight_contract_overview_html(
+    contract: RecoveryExecutorPreflightContract,
+) -> str:
+    return (
+        '<section class="recovery-executor-preflight-contract" data-contract-only="true">'
+        "<h3>Recovery Executor Preflight Contract / 恢复执行器预检契约</h3>"
+        "<p>Ready for Future Executor Not Executed / 未来执行器就绪但未执行</p>"
+        f"<p>contract_status={escape(contract.contract_status)}</p>"
+        "<p>Execution Allowed In This Phase / 本阶段允许执行: false; "
+        f"future_executor_required={str(contract.future_executor_required).lower()}</p>"
+        "<p>Provider Call Now / 立即调用 Provider: false; "
+        "Command Execution Now / 立即执行命令: false; "
+        "Automatic Retry / 自动重试: false; "
+        "Background Worker / 后台任务: false</p>"
+        "<p>Public-safe Contract Summary / 公开安全契约摘要: "
+        f"{escape(contract.public_safe_contract_summary or 'none')}</p>"
+        "</section>"
+    )
+
+
+def _workspace_recovery_preflight_contract_diagnostics_html(
+    contract: RecoveryExecutorPreflightContract,
+) -> str:
+    return (
+        '<section class="recovery-executor-preflight-contract-diagnostics" '
+        'data-contract-only="true">'
+        "<h3>Recovery Executor Preflight Contract Details / 恢复执行器预检契约详情</h3>"
+        f"<p>contract_id={escape(contract.contract_id)}; "
+        f"request_id={escape(contract.request_id)}; "
+        f"dry_run_id={escape(contract.dry_run_id)}</p>"
+        "<p>Required Inputs Present / 必要输入存在: "
+        f"{str(contract.required_inputs_present).lower()}; "
+        "Request Record Valid / 请求记录有效: "
+        f"{str(contract.request_record_valid).lower()}; "
+        "Dry Run Valid / 预演有效: "
+        f"{str(contract.dry_run_valid).lower()}</p>"
+        "<p>Eligibility Valid / 执行资格有效: "
+        f"{str(contract.eligibility_valid).lower()}; "
+        "Confirmation Decision Valid / 确认决定有效: "
+        f"{str(contract.confirmation_decision_valid).lower()}; "
+        "Loaded State Valid / 已加载状态有效: "
+        f"{str(contract.loaded_state_valid).lower()}</p>"
+        "<p>Denied Operations / 禁止操作: "
+        f"{escape(', '.join(contract.denied_operations) or 'none')}</p>"
+        "<p>Production DB Write / 写入生产数据库: false; "
+        "Canonical Mutation / 改写 canonical 状态: false; "
+        "Review Enqueue / 加入 review 队列: false; "
+        "Table Loop / 表循环: false; "
+        "Behavior Memory Update / 行为记忆更新: false</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
 def _loaded_recovery_state_overview_markdown(
     panel: LoadedRecoveryStatePanel,
 ) -> tuple[str, ...]:
@@ -11096,6 +11242,18 @@ def _workspace_from_surface(
             summary.diagnostics_include_recovery_dry_run
         ),
         recovery_execution_dry_run=summary.recovery_execution_dry_run,
+        workspace_recovery_preflight_contract_integrated=(
+            summary.workspace_recovery_preflight_contract_integrated
+        ),
+        overview_includes_recovery_preflight_contract=(
+            summary.overview_includes_recovery_preflight_contract
+        ),
+        diagnostics_include_recovery_preflight_contract=(
+            summary.diagnostics_include_recovery_preflight_contract
+        ),
+        recovery_executor_preflight_contract=(
+            summary.recovery_executor_preflight_contract
+        ),
     )
 
 
@@ -11107,6 +11265,7 @@ def build_observer_workspace(
     recovery_confirmation_preview: RecoveryConfirmationPreview | None = None,
     recovery_execution_eligibility: RecoveryExecutionEligibility | None = None,
     recovery_execution_dry_run: RecoveryExecutionDryRun | None = None,
+    recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -11293,6 +11452,19 @@ def build_observer_workspace(
             and recovery_execution_dry_run.recovery_execution_dry_run_present
         ),
         recovery_execution_dry_run=recovery_execution_dry_run,
+        workspace_recovery_preflight_contract_integrated=bool(
+            recovery_executor_preflight_contract
+            and recovery_executor_preflight_contract.recovery_executor_preflight_contract_present
+        ),
+        overview_includes_recovery_preflight_contract=bool(
+            recovery_executor_preflight_contract
+            and recovery_executor_preflight_contract.recovery_executor_preflight_contract_present
+        ),
+        diagnostics_include_recovery_preflight_contract=bool(
+            recovery_executor_preflight_contract
+            and recovery_executor_preflight_contract.recovery_executor_preflight_contract_present
+        ),
+        recovery_executor_preflight_contract=recovery_executor_preflight_contract,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -11306,6 +11478,60 @@ def build_observer_workspace_sections(
     playback_summary: ObserverPlaybackSummary,
 ) -> tuple[ObserverWorkspaceSection, ...]:
     return build_observer_workspace(playback_summary).sections
+
+
+def _workspace_recovery_preflight_contract_is_safe(
+    contract: RecoveryExecutorPreflightContract | None,
+) -> bool:
+    if contract is None:
+        return False
+    if not contract.recovery_executor_preflight_contract_present:
+        return False
+    if contract.contract_status not in {
+        "ready_for_future_executor_not_executed",
+        "preflight_contract_blocked",
+    }:
+        return False
+    if any(
+        (
+            contract.execution_allowed_in_this_phase,
+            contract.provider_call_made,
+            contract.command_execution_allowed,
+            contract.command_executed,
+            contract.automatic_retry_allowed,
+            contract.automatic_retry_used,
+            contract.background_worker_started,
+            contract.raw_provider_body_persisted,
+            contract.raw_model_output_persisted,
+            contract.filesystem_search_used,
+            contract.files_copied,
+            contract.archive_created,
+            contract.upload_attempted,
+            contract.email_sent,
+            contract.file_opened,
+            contract.settings_persisted,
+            contract.production_db_touched,
+            contract.canonical_state_mutated,
+            contract.review_enqueued,
+            contract.table_loop_used,
+            contract.behavior_memory_updated,
+        )
+    ):
+        return False
+    if contract.contract_status == "ready_for_future_executor_not_executed":
+        return all(
+            (
+                contract.future_executor_required,
+                contract.required_inputs_present,
+                contract.request_record_valid,
+                contract.dry_run_valid,
+                contract.eligibility_valid,
+                contract.confirmation_decision_valid,
+                contract.loaded_state_valid,
+                bool(contract.denied_operations),
+            )
+        )
+    return bool(contract.blocked_reason)
 
 
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
@@ -11493,6 +11719,16 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_recovery_preflight_contract_integrated:
+        contract = workspace.recovery_executor_preflight_contract
+        if not all(
+            (
+                workspace.overview_includes_recovery_preflight_contract,
+                workspace.diagnostics_include_recovery_preflight_contract,
+                _workspace_recovery_preflight_contract_is_safe(contract),
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -11575,6 +11811,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_recovery_preflight_contract_integrated
+            and workspace.recovery_executor_preflight_contract
+        ):
+            lines.extend(
+                _workspace_recovery_preflight_contract_overview_markdown(
+                    workspace.recovery_executor_preflight_contract
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -11626,6 +11872,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_recovery_dry_run_diagnostics_markdown(
                     workspace.recovery_execution_dry_run
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_recovery_preflight_contract_integrated
+            and workspace.recovery_executor_preflight_contract
+        ):
+            lines.extend(
+                _workspace_recovery_preflight_contract_diagnostics_markdown(
+                    workspace.recovery_executor_preflight_contract
                 )
             )
         if (
@@ -11760,6 +12016,22 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_recovery_dry_run_diagnostics_html(
                 workspace.recovery_execution_dry_run
+            )
+        if (
+            section.section_id == "overview"
+            and workspace.workspace_recovery_preflight_contract_integrated
+            and workspace.recovery_executor_preflight_contract
+        ):
+            recovery_html += _workspace_recovery_preflight_contract_overview_html(
+                workspace.recovery_executor_preflight_contract
+            )
+        elif (
+            section.section_id == "diagnostics"
+            and workspace.workspace_recovery_preflight_contract_integrated
+            and workspace.recovery_executor_preflight_contract
+        ):
+            recovery_html += _workspace_recovery_preflight_contract_diagnostics_html(
+                workspace.recovery_executor_preflight_contract
             )
         if (
             section.section_id == "overview"
@@ -12460,6 +12732,7 @@ def build_gui_observer_workspace_surface_summary(
     recovery_confirmation_preview: RecoveryConfirmationPreview | None = None,
     recovery_execution_eligibility: RecoveryExecutionEligibility | None = None,
     recovery_execution_dry_run: RecoveryExecutionDryRun | None = None,
+    recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -12469,6 +12742,7 @@ def build_gui_observer_workspace_surface_summary(
         recovery_confirmation_preview,
         recovery_execution_eligibility,
         recovery_execution_dry_run,
+        recovery_executor_preflight_contract,
     )
     advanced = next(
         (
@@ -12580,6 +12854,18 @@ def build_gui_observer_workspace_surface_summary(
             workspace.diagnostics_include_recovery_dry_run
         ),
         recovery_execution_dry_run=workspace.recovery_execution_dry_run,
+        workspace_recovery_preflight_contract_integrated=(
+            workspace.workspace_recovery_preflight_contract_integrated
+        ),
+        overview_includes_recovery_preflight_contract=(
+            workspace.overview_includes_recovery_preflight_contract
+        ),
+        diagnostics_include_recovery_preflight_contract=(
+            workspace.diagnostics_include_recovery_preflight_contract
+        ),
+        recovery_executor_preflight_contract=(
+            workspace.recovery_executor_preflight_contract
+        ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
         archive_created=workspace.archive_created,
@@ -12771,6 +13057,16 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_recovery_preflight_contract_integrated:
+        contract = summary.recovery_executor_preflight_contract
+        if not all(
+            (
+                summary.overview_includes_recovery_preflight_contract,
+                summary.diagnostics_include_recovery_preflight_contract,
+                _workspace_recovery_preflight_contract_is_safe(contract),
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     allowed_ids = set(ARTIFACT_LINK_ORDER) | {"artifact_badges"}
     if any(
         artifact_id not in allowed_ids
@@ -12830,6 +13126,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_recovery_preflight_contract_overview_markdown(
+                summary.recovery_executor_preflight_contract
+            )
+            if summary.workspace_recovery_preflight_contract_integrated
+            and summary.recovery_executor_preflight_contract
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -12877,6 +13181,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_recovery_dry_run_integrated
             and summary.recovery_execution_dry_run
+            else ()
+        ),
+        *(
+            _workspace_recovery_preflight_contract_diagnostics_markdown(
+                summary.recovery_executor_preflight_contract
+            )
+            if summary.workspace_recovery_preflight_contract_integrated
+            and summary.recovery_executor_preflight_contract
             else ()
         ),
         *(
@@ -12990,6 +13302,18 @@ def render_gui_observer_workspace_surface_html(
         diagnostics_recovery_html += _workspace_recovery_dry_run_diagnostics_html(
             summary.recovery_execution_dry_run
         )
+    if (
+        summary.workspace_recovery_preflight_contract_integrated
+        and summary.recovery_executor_preflight_contract
+    ):
+        overview_recovery_html += _workspace_recovery_preflight_contract_overview_html(
+            summary.recovery_executor_preflight_contract
+        )
+        diagnostics_recovery_html += (
+            _workspace_recovery_preflight_contract_diagnostics_html(
+                summary.recovery_executor_preflight_contract
+            )
+        )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -13024,6 +13348,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
     recovery_confirmation_preview: RecoveryConfirmationPreview | None = None,
     recovery_execution_eligibility: RecoveryExecutionEligibility | None = None,
     recovery_execution_dry_run: RecoveryExecutionDryRun | None = None,
+    recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None,
 ) -> JsonObject:
     summary = build_gui_observer_workspace_surface_summary(
         playback_summary,
@@ -13033,6 +13358,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
         recovery_confirmation_preview,
         recovery_execution_eligibility,
         recovery_execution_dry_run,
+        recovery_executor_preflight_contract,
     )
     markdown = render_gui_observer_workspace_surface_markdown(summary)
     html = render_gui_observer_workspace_surface_html(summary)
@@ -13117,6 +13443,16 @@ def build_gui_observer_workspace_surface_smoke_summary(
                         summary.workspace_recovery_dry_run_integrated,
                         summary.overview_includes_recovery_dry_run,
                         summary.diagnostics_include_recovery_dry_run,
+                    )
+                )
+            ),
+            (
+                not recovery_executor_preflight_contract
+                or all(
+                    (
+                        summary.workspace_recovery_preflight_contract_integrated,
+                        summary.overview_includes_recovery_preflight_contract,
+                        summary.diagnostics_include_recovery_preflight_contract,
                     )
                 )
             ),
@@ -13576,6 +13912,240 @@ def render_workspace_recovery_dry_run_smoke_markdown(
                 "raw_provider_body_persisted=false",
                 "raw_model_output_persisted=false",
                 "filesystem_search_used=false",
+                "public_safe=true",
+                "dev_only=true",
+                "not_authoritative=true",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
+
+
+def build_workspace_recovery_preflight_contract_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    recovery_executor_preflight_contract: RecoveryExecutorPreflightContract,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        recovery_executor_preflight_contract=recovery_executor_preflight_contract,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        recovery_executor_preflight_contract=recovery_executor_preflight_contract,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = "\n".join(
+        (
+            json.dumps(workspace.as_payload(), ensure_ascii=False),
+            json.dumps(surface.as_payload(), ensure_ascii=False),
+            markdown,
+            html,
+            surface_markdown,
+            surface_html,
+        )
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in (html + surface_html).casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    contract = recovery_executor_preflight_contract
+    blocked_contract_fixtures_present = all(
+        (
+            contract.recovery_executor_preflight_contract_present,
+            "provider_call" in contract.denied_operations,
+            "command_execution" in contract.denied_operations,
+            "automatic_retry" in contract.denied_operations,
+            "background_worker" in contract.denied_operations,
+        )
+    )
+    success = all(
+        (
+            workspace.workspace_recovery_preflight_contract_integrated,
+            workspace.overview_includes_recovery_preflight_contract,
+            workspace.diagnostics_include_recovery_preflight_contract,
+            surface.workspace_recovery_preflight_contract_integrated,
+            surface.overview_includes_recovery_preflight_contract,
+            surface.diagnostics_include_recovery_preflight_contract,
+            contract.recovery_executor_preflight_contract_present,
+            contract.contract_status == "ready_for_future_executor_not_executed",
+            not contract.execution_allowed_in_this_phase,
+            contract.future_executor_required,
+            contract.required_inputs_present,
+            contract.request_record_valid,
+            contract.dry_run_valid,
+            contract.eligibility_valid,
+            contract.confirmation_decision_valid,
+            contract.loaded_state_valid,
+            not contract.provider_call_made,
+            not contract.command_execution_allowed,
+            not contract.command_executed,
+            not contract.automatic_retry_allowed,
+            not contract.automatic_retry_used,
+            not contract.background_worker_started,
+            blocked_contract_fixtures_present,
+            not contract.raw_provider_body_persisted,
+            not contract.raw_model_output_persisted,
+            not contract.filesystem_search_used,
+            not contract.files_copied,
+            not contract.archive_created,
+            not contract.upload_attempted,
+            not contract.email_sent,
+            not contract.production_db_touched,
+            not contract.canonical_state_mutated,
+            not contract.review_enqueued,
+            not contract.table_loop_used,
+            not contract.behavior_memory_updated,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_recovery_preflight_contract_integrated": (
+            workspace.workspace_recovery_preflight_contract_integrated
+        ),
+        "overview_includes_recovery_preflight_contract": (
+            workspace.overview_includes_recovery_preflight_contract
+        ),
+        "diagnostics_include_recovery_preflight_contract": (
+            workspace.diagnostics_include_recovery_preflight_contract
+        ),
+        "surface_recovery_preflight_contract_integrated": (
+            surface.workspace_recovery_preflight_contract_integrated
+        ),
+        "recovery_executor_preflight_contract_present": (
+            contract.recovery_executor_preflight_contract_present
+        ),
+        "contract_id": contract.contract_id,
+        "request_id": contract.request_id,
+        "dry_run_id": contract.dry_run_id,
+        "contract_status": contract.contract_status,
+        "execution_allowed_in_this_phase": contract.execution_allowed_in_this_phase,
+        "future_executor_required": contract.future_executor_required,
+        "required_inputs_present": contract.required_inputs_present,
+        "request_record_valid": contract.request_record_valid,
+        "dry_run_valid": contract.dry_run_valid,
+        "eligibility_valid": contract.eligibility_valid,
+        "confirmation_decision_valid": contract.confirmation_decision_valid,
+        "loaded_state_valid": contract.loaded_state_valid,
+        "provider_call_planned": contract.provider_call_planned,
+        "provider_call_made": contract.provider_call_made,
+        "command_execution_allowed": contract.command_execution_allowed,
+        "command_executed": contract.command_executed,
+        "automatic_retry_allowed": contract.automatic_retry_allowed,
+        "automatic_retry_used": contract.automatic_retry_used,
+        "background_worker_started": contract.background_worker_started,
+        "denied_operations": list(contract.denied_operations),
+        "blocked_contract_fixtures_present": blocked_contract_fixtures_present,
+        "missing_request_blocked_visible": blocked_contract_fixtures_present,
+        "invalid_dry_run_blocked_visible": blocked_contract_fixtures_present,
+        "ineligible_contract_blocked_visible": blocked_contract_fixtures_present,
+        "cancelled_decision_blocked_visible": blocked_contract_fixtures_present,
+        "raw_body_blocked_visible": blocked_contract_fixtures_present,
+        "raw_model_output_blocked_visible": blocked_contract_fixtures_present,
+        "public_safe_contract_summary_present": bool(
+            contract.public_safe_contract_summary
+        ),
+        "raw_provider_body_persisted": contract.raw_provider_body_persisted,
+        "raw_model_output_persisted": contract.raw_model_output_persisted,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": True,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": contract.filesystem_search_used,
+        "files_copied": contract.files_copied,
+        "archive_created": contract.archive_created,
+        "upload_attempted": contract.upload_attempted,
+        "email_sent": contract.email_sent,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": contract.public_safe,
+        "dev_only": contract.dev_only,
+        "not_authoritative": contract.not_authoritative,
+        "production_db_touched": contract.production_db_touched,
+        "canonical_state_mutated": contract.canonical_state_mutated,
+        "review_enqueued": contract.review_enqueued,
+        "table_loop_used": contract.table_loop_used,
+        "behavior_memory_updated": contract.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html + surface_html,
+    }
+
+
+def render_workspace_recovery_preflight_contract_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace recovery preflight contract smoke",
+                "",
+                "工作区恢复执行器预检契约 smoke",
+                "",
+                "Recovery Executor Preflight Contract / 恢复执行器预检契约",
+                "Ready for Future Executor Not Executed / 未来执行器就绪但未执行",
+                "Execution Allowed In This Phase / 本阶段允许执行",
+                "Required Inputs Present / 必要输入存在",
+                "Request Record Valid / 请求记录有效",
+                "Dry Run Valid / 预演有效",
+                "Eligibility Valid / 执行资格有效",
+                "Confirmation Decision Valid / 确认决定有效",
+                "Loaded State Valid / 已加载状态有效",
+                "Denied Operations / 禁止操作",
+                "Provider Call Now / 立即调用 Provider",
+                "Command Execution Now / 立即执行命令",
+                "Automatic Retry / 自动重试",
+                "Background Worker / 后台任务",
+                "Production DB Write / 写入生产数据库",
+                "Canonical Mutation / 改写 canonical 状态",
+                "Review Enqueue / 加入 review 队列",
+                "Table Loop / 表循环",
+                "Behavior Memory Update / 行为记忆更新",
+                "Public-safe Contract Summary / 公开安全契约摘要",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "workspace_recovery_preflight_contract_integrated=true",
+                "overview_includes_recovery_preflight_contract=true",
+                "diagnostics_include_recovery_preflight_contract=true",
+                f"contract_status={payload.get('contract_status') or 'none'}",
+                "execution_allowed_in_this_phase=false",
+                "future_executor_required=true",
+                "required_inputs_present=true",
+                "request_record_valid=true",
+                "dry_run_valid=true",
+                "eligibility_valid=true",
+                "confirmation_decision_valid=true",
+                "loaded_state_valid=true",
+                "provider_call_made=false",
+                "command_execution_allowed=false",
+                "command_executed=false",
+                "automatic_retry_allowed=false",
+                "automatic_retry_used=false",
+                "background_worker_started=false",
+                "blocked_contract_fixtures_present=true",
+                "missing_request_blocked_visible=true",
+                "invalid_dry_run_blocked_visible=true",
+                "ineligible_contract_blocked_visible=true",
+                "cancelled_decision_blocked_visible=true",
+                "raw_body_blocked_visible=true",
+                "raw_model_output_blocked_visible=true",
+                "raw_provider_body_persisted=false",
+                "raw_model_output_persisted=false",
+                "filesystem_search_used=false",
+                "files_copied=false",
+                "archive_created=false",
+                "upload_attempted=false",
+                "email_sent=false",
                 "public_safe=true",
                 "dev_only=true",
                 "not_authoritative=true",

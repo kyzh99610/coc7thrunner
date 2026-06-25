@@ -60,6 +60,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_recovery_plan_preview_smoke_summary,
     build_workspace_recovery_eligibility_smoke_summary,
     build_workspace_recovery_dry_run_smoke_summary,
+    build_workspace_recovery_preflight_contract_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -127,6 +128,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_recovery_plan_preview_smoke_markdown,
     render_workspace_recovery_eligibility_smoke_markdown,
     render_workspace_recovery_dry_run_smoke_markdown,
+    render_workspace_recovery_preflight_contract_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -174,6 +176,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_execution_eligibility,
     build_recovery_execution_request,
     build_recovery_execution_dry_run,
+    build_recovery_executor_preflight_contract,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
     build_local_provider_run_recovery_manifest,
@@ -5446,6 +5449,122 @@ def test_observer_workspace_shows_recovery_execution_dry_run(
         assert text in surface_markdown
         assert text in surface_html
         assert text in smoke_markdown
+    for rendered in (html, surface_html, str(smoke["html_section"])):
+        assert "<script" not in rendered.casefold()
+        assert "src=" not in rendered.casefold()
+        assert "http://" not in rendered.casefold()
+        assert "https://" not in rendered.casefold()
+
+
+def test_observer_workspace_shows_recovery_preflight_contract(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    preview = build_recovery_confirmation_preview(state, plan)
+    decision = build_recovery_confirmation_decision(preview, "confirm")
+    eligibility = build_recovery_execution_eligibility(decision, plan, state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+
+    workspace = build_observer_workspace(
+        playback,
+        recovery_executor_preflight_contract=contract,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        recovery_executor_preflight_contract=contract,
+    )
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_recovery_preflight_contract_smoke_summary(
+        playback,
+        contract,
+    )
+    smoke_markdown = render_workspace_recovery_preflight_contract_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_recovery_preflight_contract_integrated is True
+    assert workspace.overview_includes_recovery_preflight_contract is True
+    assert workspace.diagnostics_include_recovery_preflight_contract is True
+    assert workspace.recovery_executor_preflight_contract == contract
+    assert surface.workspace_recovery_preflight_contract_integrated is True
+    assert surface.overview_includes_recovery_preflight_contract is True
+    assert surface.diagnostics_include_recovery_preflight_contract is True
+    assert smoke["success"] is True
+    assert smoke["workspace_recovery_preflight_contract_integrated"] is True
+    assert smoke["overview_includes_recovery_preflight_contract"] is True
+    assert smoke["diagnostics_include_recovery_preflight_contract"] is True
+    assert smoke["contract_status"] == "ready_for_future_executor_not_executed"
+    assert smoke["execution_allowed_in_this_phase"] is False
+    assert smoke["future_executor_required"] is True
+    assert smoke["required_inputs_present"] is True
+    assert smoke["blocked_contract_fixtures_present"] is True
+    for key in (
+        "provider_call_made",
+        "command_execution_allowed",
+        "command_executed",
+        "automatic_retry_allowed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Recovery Executor Preflight Contract / 恢复执行器预检契约",
+        "Ready for Future Executor Not Executed / 未来执行器就绪但未执行",
+        "Execution Allowed In This Phase / 本阶段允许执行",
+        "Required Inputs Present / 必要输入存在",
+        "Request Record Valid / 请求记录有效",
+        "Dry Run Valid / 预演有效",
+        "Eligibility Valid / 执行资格有效",
+        "Confirmation Decision Valid / 确认决定有效",
+        "Loaded State Valid / 已加载状态有效",
+        "Denied Operations / 禁止操作",
+        "Provider Call Now / 立即调用 Provider",
+        "Command Execution Now / 立即执行命令",
+        "Automatic Retry / 自动重试",
+        "Background Worker / 后台任务",
+        "Public-safe Contract Summary / 公开安全契约摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    assert "workspace_recovery_preflight_contract_integrated=true" in smoke_markdown
     for rendered in (html, surface_html, str(smoke["html_section"])):
         assert "<script" not in rendered.casefold()
         assert "src=" not in rendered.casefold()

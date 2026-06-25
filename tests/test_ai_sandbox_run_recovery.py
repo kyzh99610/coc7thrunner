@@ -24,6 +24,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_execution_request_smoke_summary,
     build_recovery_execution_dry_run,
     build_recovery_execution_dry_run_smoke_summary,
+    build_disabled_recovery_executor_command,
+    build_disabled_recovery_executor_command_smoke_summary,
     build_recovery_executor_preflight_contract,
     build_recovery_executor_preflight_contract_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
@@ -57,6 +59,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_execution_dry_run_html,
     render_recovery_execution_dry_run_markdown,
     render_recovery_execution_dry_run_smoke_markdown,
+    render_disabled_recovery_executor_command_html,
+    render_disabled_recovery_executor_command_markdown,
+    render_disabled_recovery_executor_command_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -2220,6 +2225,160 @@ def test_recovery_executor_preflight_contract_smoke_is_public_safe() -> None:
         "No production DB",
     ):
         assert text in markdown
+
+
+def test_disabled_recovery_executor_command_is_never_executed() -> None:
+    _, _, _, state, _, decision, eligibility = _retry_execution_context()
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    blocked_command = build_disabled_recovery_executor_command(
+        request,
+        replace(
+            contract,
+            contract_status="preflight_contract_blocked",
+            blocked_reason="test_blocked_contract",
+            required_inputs_present=False,
+        ),
+    )
+    markdown = render_disabled_recovery_executor_command_markdown(command)
+    html = render_disabled_recovery_executor_command_html(command)
+
+    assert command.disabled_recovery_executor_command_present is True
+    assert command.executor_status == "disabled_not_executed"
+    assert command.disabled_reason == "future_executor_not_implemented"
+    assert command.executor_command_id == (
+        "disabled_executor_command_request_plan_retry_variant_2"
+    )
+    assert command.request_id == "request_plan_retry_variant_2"
+    assert command.contract_id == "contract_dry_run_request_plan_retry_variant_2"
+    assert blocked_command.disabled_reason == "preflight_contract_not_ready"
+    for key_value in (
+        command.execution_enabled,
+        command.execution_started,
+        command.provider_call_allowed,
+        command.provider_call_made,
+        command.command_execution_allowed,
+        command.command_executed,
+        command.automatic_retry_allowed,
+        command.automatic_retry_used,
+        command.background_worker_allowed,
+        command.background_worker_started,
+        command.db_write_allowed,
+        command.production_db_touched,
+        command.canonical_mutation_allowed,
+        command.canonical_state_mutated,
+        command.review_enqueue_allowed,
+        command.review_enqueued,
+        command.table_loop_allowed,
+        command.table_loop_used,
+        command.behavior_memory_update_allowed,
+        command.behavior_memory_updated,
+        command.raw_provider_body_persisted,
+        command.raw_model_output_persisted,
+        command.filesystem_search_used,
+        command.files_copied,
+        command.archive_created,
+        command.upload_attempted,
+        command.email_sent,
+        command.file_opened,
+        command.settings_persisted,
+    ):
+        assert key_value is False
+    for text in (
+        "Disabled Recovery Executor Command / 禁用的恢复执行器命令",
+        "Executor Command Scaffold / 执行器命令脚手架",
+        "Execution Enabled / 是否启用执行",
+        "Provider Call Allowed / 允许 Provider 调用",
+        "Command Execution Allowed / 允许命令执行",
+        "Automatic Retry Allowed / 允许自动重试",
+        "Background Worker Allowed / 允许后台任务",
+        "Public-safe Executor Summary / 公开安全执行器摘要",
+        "execution_enabled=false",
+        "provider_call_allowed=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in markdown
+        assert text in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_disabled_recovery_executor_command_smoke_is_public_safe() -> None:
+    smoke = build_disabled_recovery_executor_command_smoke_summary()
+    markdown = render_disabled_recovery_executor_command_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["disabled_recovery_executor_command_present"] is True
+    assert smoke["executor_status"] == "disabled_not_executed"
+    for key in (
+        "execution_enabled",
+        "execution_started",
+        "provider_call_allowed",
+        "provider_call_made",
+        "command_execution_allowed",
+        "command_executed",
+        "automatic_retry_allowed",
+        "automatic_retry_used",
+        "background_worker_allowed",
+        "background_worker_started",
+        "db_write_allowed",
+        "canonical_mutation_allowed",
+        "review_enqueue_allowed",
+        "table_loop_allowed",
+        "behavior_memory_update_allowed",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["blocked_contract_command_disabled"] is True
+    assert smoke["raw_body_command_disabled"] is True
+    assert smoke["executed_command_rejected"] is True
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Disabled recovery executor command smoke",
+        "禁用的恢复执行器命令 smoke",
+        "Disabled Recovery Executor Command / 禁用的恢复执行器命令",
+        "Executor Command Scaffold / 执行器命令脚手架",
+        "execution_enabled=false",
+        "provider_call_allowed=false",
+        "command_execution_allowed=false",
+        "automatic_retry_allowed=false",
+        "background_worker_allowed=false",
+        "blocked_contract_command_disabled=true",
+        "raw_body_command_disabled=true",
+        "executed_command_rejected=true",
+        "No production DB",
+    ):
+        assert text in markdown
+    assert "Disabled Recovery Executor Command / 禁用的恢复执行器命令" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
 
 
 def test_recovery_module_has_no_runtime_side_effect_implementation() -> None:
