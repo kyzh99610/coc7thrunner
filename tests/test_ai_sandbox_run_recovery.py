@@ -24,6 +24,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_execution_request_smoke_summary,
     build_recovery_execution_dry_run,
     build_recovery_execution_dry_run_smoke_summary,
+    build_recovery_executor_preflight_contract,
+    build_recovery_executor_preflight_contract_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -55,6 +57,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_execution_dry_run_html,
     render_recovery_execution_dry_run_markdown,
     render_recovery_execution_dry_run_smoke_markdown,
+    render_recovery_executor_preflight_contract_html,
+    render_recovery_executor_preflight_contract_markdown,
+    render_recovery_executor_preflight_contract_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
@@ -2045,6 +2050,173 @@ def test_recovery_execution_dry_run_smoke_is_public_safe() -> None:
         "actual_files_copied=false",
         "actual_archive_created=false",
         "actual_db_touched=false",
+        "No production DB",
+    ):
+        assert text in markdown
+
+
+def test_recovery_executor_preflight_contract_blocks_execution() -> None:
+    _, _, plan, state, _, decision, eligibility = _retry_execution_context()
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    cancelled = build_recovery_confirmation_decision(
+        build_recovery_confirmation_preview(state, plan),
+        "cancel",
+    )
+    cancelled_contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        cancelled,
+        state,
+    )
+    raw_body_contract = build_recovery_executor_preflight_contract(
+        replace(request, raw_provider_body_persisted=True),
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    markdown = render_recovery_executor_preflight_contract_markdown(contract)
+    html = render_recovery_executor_preflight_contract_html(contract)
+
+    assert contract.recovery_executor_preflight_contract_present is True
+    assert contract.contract_id == "contract_dry_run_request_plan_retry_variant_2"
+    assert contract.contract_status == "ready_for_future_executor_not_executed"
+    assert contract.execution_allowed_in_this_phase is False
+    assert contract.future_executor_required is True
+    assert contract.required_inputs_present is True
+    assert contract.request_record_valid is True
+    assert contract.dry_run_valid is True
+    assert contract.eligibility_valid is True
+    assert contract.confirmation_decision_valid is True
+    assert contract.loaded_state_valid is True
+    assert contract.provider_call_planned is True
+    assert contract.provider_call_made is False
+    assert contract.command_execution_allowed is False
+    assert contract.command_executed is False
+    assert contract.automatic_retry_allowed is False
+    assert contract.automatic_retry_used is False
+    assert contract.background_worker_started is False
+    assert "provider_call" in contract.denied_operations
+    assert "command_execution" in contract.denied_operations
+    assert "automatic_retry" in contract.denied_operations
+    assert "background_worker" in contract.denied_operations
+    assert cancelled_contract.contract_status == "preflight_contract_blocked"
+    assert raw_body_contract.contract_status == "preflight_contract_blocked"
+    for key_value in (
+        contract.raw_provider_body_persisted,
+        contract.raw_model_output_persisted,
+        contract.filesystem_search_used,
+        contract.files_copied,
+        contract.archive_created,
+        contract.upload_attempted,
+        contract.email_sent,
+        contract.production_db_touched,
+        contract.canonical_state_mutated,
+        contract.review_enqueued,
+        contract.table_loop_used,
+        contract.behavior_memory_updated,
+    ):
+        assert key_value is False
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+    assert "data/coc_runner.db" not in (
+        json.dumps(contract.as_payload()) + markdown + html
+    )
+    for text in (
+        "Recovery Executor Preflight Contract / 恢复执行器预检契约",
+        "Future Executor Required / 需要未来执行器",
+        "Execution Allowed In This Phase / 本阶段允许执行",
+        "Required Inputs Present / 必需输入已具备",
+        "Request Record Valid / 请求记录有效",
+        "Dry Run Valid / 预演有效",
+        "Eligibility Valid / 执行资格有效",
+        "Confirmation Decision Valid / 确认决定有效",
+        "Loaded State Valid / 已加载状态有效",
+        "Denied Operations / 禁用操作",
+        "Public-safe Contract Summary / 公开安全契约摘要",
+    ):
+        assert text in markdown
+        assert text in html
+
+
+def test_recovery_executor_preflight_contract_smoke_is_public_safe() -> None:
+    smoke = build_recovery_executor_preflight_contract_smoke_summary()
+    markdown = render_recovery_executor_preflight_contract_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["recovery_executor_preflight_contract_present"] is True
+    assert smoke["contract_status"] == "ready_for_future_executor_not_executed"
+    assert smoke["execution_allowed_in_this_phase"] is False
+    assert smoke["future_executor_required"] is True
+    assert smoke["required_inputs_present"] is True
+    assert smoke["request_record_valid"] is True
+    assert smoke["dry_run_valid"] is True
+    assert smoke["eligibility_valid"] is True
+    assert smoke["confirmation_decision_valid"] is True
+    assert smoke["loaded_state_valid"] is True
+    assert smoke["provider_call_planned"] is True
+    assert smoke["provider_call_made"] is False
+    assert smoke["command_execution_allowed"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["automatic_retry_allowed"] is False
+    assert smoke["automatic_retry_used"] is False
+    assert smoke["background_worker_started"] is False
+    assert smoke["missing_request_blocked"] is True
+    assert smoke["invalid_dry_run_blocked"] is True
+    assert smoke["ineligible_contract_blocked"] is True
+    assert smoke["cancelled_decision_blocked"] is True
+    assert smoke["raw_body_contract_blocked"] is True
+    assert "provider_call" in smoke["denied_operations"]
+    assert "command_execution" in smoke["denied_operations"]
+    assert "automatic_retry" in smoke["denied_operations"]
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["raw_model_output_persisted"] is False
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["production_db_touched"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+    for text in (
+        "Recovery executor preflight contract smoke",
+        "恢复执行器预检契约 smoke",
+        "Recovery Executor Preflight Contract / 恢复执行器预检契约",
+        "Future Executor Required / 需要未来执行器",
+        "Execution Allowed In This Phase / 本阶段允许执行",
+        "Required Inputs Present / 必需输入已具备",
+        "Provider Call Made / 已调用 Provider",
+        "Command Execution Allowed / 允许命令执行",
+        "Automatic Retry Allowed / 允许自动重试",
+        "Background Worker Started / 已启动后台 worker",
+        "Denied Operations / 禁用操作",
+        "execution_allowed_in_this_phase=false",
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
         "No production DB",
     ):
         assert text in markdown

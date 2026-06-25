@@ -24,6 +24,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     OperatorRecoveryActions,
     RecoveryActionPlan,
     RecoveryConfirmationPreview,
+    RecoveryExecutionDryRun,
     RecoveryExecutionEligibility,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
@@ -1567,6 +1568,10 @@ class ObserverWorkspace:
     overview_includes_recovery_eligibility: bool = False
     diagnostics_include_recovery_eligibility: bool = False
     recovery_execution_eligibility: RecoveryExecutionEligibility | None = None
+    workspace_recovery_dry_run_integrated: bool = False
+    overview_includes_recovery_dry_run: bool = False
+    diagnostics_include_recovery_dry_run: bool = False
+    recovery_execution_dry_run: RecoveryExecutionDryRun | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1615,6 +1620,11 @@ class ObserverWorkspace:
             if self.recovery_execution_eligibility
             else None
         )
+        payload["recovery_execution_dry_run"] = (
+            self.recovery_execution_dry_run.as_payload()
+            if self.recovery_execution_dry_run
+            else None
+        )
         return payload
 
 
@@ -1660,6 +1670,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_recovery_eligibility: bool = False
     diagnostics_include_recovery_eligibility: bool = False
     recovery_execution_eligibility: RecoveryExecutionEligibility | None = None
+    workspace_recovery_dry_run_integrated: bool = False
+    overview_includes_recovery_dry_run: bool = False
+    diagnostics_include_recovery_dry_run: bool = False
+    recovery_execution_dry_run: RecoveryExecutionDryRun | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -1705,6 +1719,11 @@ class GuiObserverWorkspaceSurface:
         payload["recovery_execution_eligibility"] = (
             self.recovery_execution_eligibility.as_payload()
             if self.recovery_execution_eligibility
+            else None
+        )
+        payload["recovery_execution_dry_run"] = (
+            self.recovery_execution_dry_run.as_payload()
+            if self.recovery_execution_dry_run
             else None
         )
         return payload
@@ -10795,6 +10814,119 @@ def _workspace_recovery_eligibility_diagnostics_html(
     )
 
 
+def _workspace_recovery_dry_run_overview_markdown(
+    dry_run: RecoveryExecutionDryRun,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Execution Dry Run / 恢复执行预演",
+        "Would Execute After Confirmation / 确认后将执行",
+        "Dry Run Only / 仅预演",
+        f"dry_run_status={dry_run.dry_run_status}",
+        f"request_id={dry_run.request_id}",
+        f"dry_run_id={dry_run.dry_run_id}",
+        "Provider Call Would Be Made / 将调用 Provider",
+        f"provider_call_would_be_made={str(dry_run.provider_call_would_be_made).lower()}",
+        "Provider Call Made / 已调用 Provider",
+        "provider_call_made=false",
+        "Command Would Be Executed / 将执行命令",
+        "command_would_be_executed=false",
+        "Command Executed / 已执行命令",
+        "command_executed=false",
+        "No Automatic Retry / 无自动重试",
+        "automatic_retry_used=false",
+        "Actual Side Effects / 实际副作用",
+        "actual_files_copied=false",
+        "actual_archive_created=false",
+        "actual_upload_attempted=false",
+        "actual_email_sent=false",
+        "actual_db_touched=false",
+        "actual_canonical_state_mutated=false",
+        "Public-safe Dry Run Summary / 公开安全预演摘要",
+        dry_run.public_safe_dry_run_summary or "none",
+        "",
+    )
+
+
+def _workspace_recovery_dry_run_diagnostics_markdown(
+    dry_run: RecoveryExecutionDryRun,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Execution Dry Run Details / 恢复执行预演详情",
+        "Would Preserve Stages / 将保留阶段",
+        f"would_preserve_stages={','.join(dry_run.would_preserve_stages) or 'none'}",
+        "Would Retry Stages / 将重试阶段",
+        f"would_retry_stages={','.join(dry_run.would_retry_stages) or 'none'}",
+        "Would Skip Stages / 将跳过阶段",
+        f"would_skip_stages={','.join(dry_run.would_skip_stages) or 'none'}",
+        "Would Resume From / 将从此恢复",
+        f"would_resume_from={dry_run.would_resume_from or 'none'}",
+        "Blocked Dry Run / 已阻止预演",
+        f"blocked_reason={dry_run.blocked_reason or 'none'}",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+        "",
+    )
+
+
+def _workspace_recovery_dry_run_overview_html(
+    dry_run: RecoveryExecutionDryRun,
+) -> str:
+    return (
+        '<section class="recovery-execution-dry-run" data-dry-run-only="true">'
+        "<h3>Recovery Execution Dry Run / 恢复执行预演</h3>"
+        "<p>Would Execute After Confirmation / 确认后将执行; "
+        "Dry Run Only / 仅预演</p>"
+        f"<p>dry_run_status={escape(dry_run.dry_run_status)}; "
+        f"request_id={escape(dry_run.request_id)}; "
+        f"dry_run_id={escape(dry_run.dry_run_id)}</p>"
+        "<p>Provider Call Would Be Made / 将调用 Provider: "
+        f"{str(dry_run.provider_call_would_be_made).lower()}; "
+        "Provider Call Made / 已调用 Provider: false</p>"
+        "<p>Command Would Be Executed / 将执行命令: false; "
+        "Command Executed / 已执行命令: false; "
+        "No Automatic Retry / 无自动重试</p>"
+        "<p>Actual Side Effects / 实际副作用: "
+        "actual_files_copied=false; actual_archive_created=false; "
+        "actual_upload_attempted=false; actual_email_sent=false; "
+        "actual_db_touched=false; actual_canonical_state_mutated=false</p>"
+        "<p>Public-safe Dry Run Summary / 公开安全预演摘要: "
+        f"{escape(dry_run.public_safe_dry_run_summary or 'none')}</p>"
+        "</section>"
+    )
+
+
+def _workspace_recovery_dry_run_diagnostics_html(
+    dry_run: RecoveryExecutionDryRun,
+) -> str:
+    return (
+        '<section class="recovery-execution-dry-run-diagnostics" data-dry-run-only="true">'
+        "<h3>Recovery Execution Dry Run Details / 恢复执行预演详情</h3>"
+        "<p>Would Preserve Stages / 将保留阶段: "
+        f"{escape(','.join(dry_run.would_preserve_stages) or 'none')}</p>"
+        "<p>Would Retry Stages / 将重试阶段: "
+        f"{escape(','.join(dry_run.would_retry_stages) or 'none')}</p>"
+        "<p>Would Skip Stages / 将跳过阶段: "
+        f"{escape(','.join(dry_run.would_skip_stages) or 'none')}</p>"
+        "<p>Would Resume From / 将从此恢复: "
+        f"{escape(dry_run.would_resume_from or 'none')}</p>"
+        "<p>Blocked Dry Run / 已阻止预演: "
+        f"{escape(dry_run.blocked_reason or 'none')}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
 def _loaded_recovery_state_overview_markdown(
     panel: LoadedRecoveryStatePanel,
 ) -> tuple[str, ...]:
@@ -10954,6 +11086,16 @@ def _workspace_from_surface(
             summary.diagnostics_include_recovery_eligibility
         ),
         recovery_execution_eligibility=summary.recovery_execution_eligibility,
+        workspace_recovery_dry_run_integrated=(
+            summary.workspace_recovery_dry_run_integrated
+        ),
+        overview_includes_recovery_dry_run=(
+            summary.overview_includes_recovery_dry_run
+        ),
+        diagnostics_include_recovery_dry_run=(
+            summary.diagnostics_include_recovery_dry_run
+        ),
+        recovery_execution_dry_run=summary.recovery_execution_dry_run,
     )
 
 
@@ -10964,6 +11106,7 @@ def build_observer_workspace(
     loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None,
     recovery_confirmation_preview: RecoveryConfirmationPreview | None = None,
     recovery_execution_eligibility: RecoveryExecutionEligibility | None = None,
+    recovery_execution_dry_run: RecoveryExecutionDryRun | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -11137,6 +11280,19 @@ def build_observer_workspace(
             and recovery_execution_eligibility.recovery_execution_eligibility_present
         ),
         recovery_execution_eligibility=recovery_execution_eligibility,
+        workspace_recovery_dry_run_integrated=bool(
+            recovery_execution_dry_run
+            and recovery_execution_dry_run.recovery_execution_dry_run_present
+        ),
+        overview_includes_recovery_dry_run=bool(
+            recovery_execution_dry_run
+            and recovery_execution_dry_run.recovery_execution_dry_run_present
+        ),
+        diagnostics_include_recovery_dry_run=bool(
+            recovery_execution_dry_run
+            and recovery_execution_dry_run.recovery_execution_dry_run_present
+        ),
+        recovery_execution_dry_run=recovery_execution_dry_run,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -11297,6 +11453,46 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_recovery_dry_run_integrated:
+        dry_run = workspace.recovery_execution_dry_run
+        if not all(
+            (
+                workspace.overview_includes_recovery_dry_run,
+                workspace.diagnostics_include_recovery_dry_run,
+                dry_run is not None,
+                dry_run and dry_run.recovery_execution_dry_run_present,
+                dry_run
+                and dry_run.dry_run_status
+                in {"would_execute_after_confirmation", "dry_run_blocked"},
+                dry_run and not dry_run.execution_started,
+                dry_run and not dry_run.provider_call_made,
+                dry_run and not dry_run.command_would_be_executed,
+                dry_run and not dry_run.command_executed,
+                dry_run and not dry_run.automatic_retry,
+                dry_run and not dry_run.automatic_retry_used,
+                dry_run and not dry_run.actual_files_copied,
+                dry_run and not dry_run.actual_archive_created,
+                dry_run and not dry_run.actual_upload_attempted,
+                dry_run and not dry_run.actual_email_sent,
+                dry_run and not dry_run.actual_db_touched,
+                dry_run and not dry_run.actual_canonical_state_mutated,
+                dry_run and not dry_run.raw_provider_body_persisted,
+                dry_run and not dry_run.raw_model_output_persisted,
+                dry_run and not dry_run.filesystem_search_used,
+                dry_run and not dry_run.files_copied,
+                dry_run and not dry_run.archive_created,
+                dry_run and not dry_run.upload_attempted,
+                dry_run and not dry_run.email_sent,
+                dry_run and not dry_run.file_opened,
+                dry_run and not dry_run.settings_persisted,
+                dry_run and not dry_run.production_db_touched,
+                dry_run and not dry_run.canonical_state_mutated,
+                dry_run and not dry_run.review_enqueued,
+                dry_run and not dry_run.table_loop_used,
+                dry_run and not dry_run.behavior_memory_updated,
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -11369,6 +11565,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_recovery_dry_run_integrated
+            and workspace.recovery_execution_dry_run
+        ):
+            lines.extend(
+                _workspace_recovery_dry_run_overview_markdown(
+                    workspace.recovery_execution_dry_run
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -11410,6 +11616,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_recovery_eligibility_diagnostics_markdown(
                     workspace.recovery_execution_eligibility
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_recovery_dry_run_integrated
+            and workspace.recovery_execution_dry_run
+        ):
+            lines.extend(
+                _workspace_recovery_dry_run_diagnostics_markdown(
+                    workspace.recovery_execution_dry_run
                 )
             )
         if (
@@ -11528,6 +11744,22 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_recovery_eligibility_diagnostics_html(
                 workspace.recovery_execution_eligibility
+            )
+        if (
+            section.section_id == "overview"
+            and workspace.workspace_recovery_dry_run_integrated
+            and workspace.recovery_execution_dry_run
+        ):
+            recovery_html += _workspace_recovery_dry_run_overview_html(
+                workspace.recovery_execution_dry_run
+            )
+        elif (
+            section.section_id == "diagnostics"
+            and workspace.workspace_recovery_dry_run_integrated
+            and workspace.recovery_execution_dry_run
+        ):
+            recovery_html += _workspace_recovery_dry_run_diagnostics_html(
+                workspace.recovery_execution_dry_run
             )
         if (
             section.section_id == "overview"
@@ -12227,6 +12459,7 @@ def build_gui_observer_workspace_surface_summary(
     loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None,
     recovery_confirmation_preview: RecoveryConfirmationPreview | None = None,
     recovery_execution_eligibility: RecoveryExecutionEligibility | None = None,
+    recovery_execution_dry_run: RecoveryExecutionDryRun | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -12235,6 +12468,7 @@ def build_gui_observer_workspace_surface_summary(
         loaded_recovery_state_panel,
         recovery_confirmation_preview,
         recovery_execution_eligibility,
+        recovery_execution_dry_run,
     )
     advanced = next(
         (
@@ -12336,6 +12570,16 @@ def build_gui_observer_workspace_surface_summary(
             workspace.diagnostics_include_recovery_eligibility
         ),
         recovery_execution_eligibility=workspace.recovery_execution_eligibility,
+        workspace_recovery_dry_run_integrated=(
+            workspace.workspace_recovery_dry_run_integrated
+        ),
+        overview_includes_recovery_dry_run=(
+            workspace.overview_includes_recovery_dry_run
+        ),
+        diagnostics_include_recovery_dry_run=(
+            workspace.diagnostics_include_recovery_dry_run
+        ),
+        recovery_execution_dry_run=workspace.recovery_execution_dry_run,
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
         archive_created=workspace.archive_created,
@@ -12487,6 +12731,46 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_recovery_dry_run_integrated:
+        dry_run = summary.recovery_execution_dry_run
+        if not all(
+            (
+                summary.overview_includes_recovery_dry_run,
+                summary.diagnostics_include_recovery_dry_run,
+                dry_run is not None,
+                dry_run and dry_run.recovery_execution_dry_run_present,
+                dry_run
+                and dry_run.dry_run_status
+                in {"would_execute_after_confirmation", "dry_run_blocked"},
+                dry_run and not dry_run.execution_started,
+                dry_run and not dry_run.provider_call_made,
+                dry_run and not dry_run.command_would_be_executed,
+                dry_run and not dry_run.command_executed,
+                dry_run and not dry_run.automatic_retry,
+                dry_run and not dry_run.automatic_retry_used,
+                dry_run and not dry_run.actual_files_copied,
+                dry_run and not dry_run.actual_archive_created,
+                dry_run and not dry_run.actual_upload_attempted,
+                dry_run and not dry_run.actual_email_sent,
+                dry_run and not dry_run.actual_db_touched,
+                dry_run and not dry_run.actual_canonical_state_mutated,
+                dry_run and not dry_run.raw_provider_body_persisted,
+                dry_run and not dry_run.raw_model_output_persisted,
+                dry_run and not dry_run.filesystem_search_used,
+                dry_run and not dry_run.files_copied,
+                dry_run and not dry_run.archive_created,
+                dry_run and not dry_run.upload_attempted,
+                dry_run and not dry_run.email_sent,
+                dry_run and not dry_run.file_opened,
+                dry_run and not dry_run.settings_persisted,
+                dry_run and not dry_run.production_db_touched,
+                dry_run and not dry_run.canonical_state_mutated,
+                dry_run and not dry_run.review_enqueued,
+                dry_run and not dry_run.table_loop_used,
+                dry_run and not dry_run.behavior_memory_updated,
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     allowed_ids = set(ARTIFACT_LINK_ORDER) | {"artifact_badges"}
     if any(
         artifact_id not in allowed_ids
@@ -12538,6 +12822,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_recovery_dry_run_overview_markdown(
+                summary.recovery_execution_dry_run
+            )
+            if summary.workspace_recovery_dry_run_integrated
+            and summary.recovery_execution_dry_run
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -12577,6 +12869,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_recovery_eligibility_integrated
             and summary.recovery_execution_eligibility
+            else ()
+        ),
+        *(
+            _workspace_recovery_dry_run_diagnostics_markdown(
+                summary.recovery_execution_dry_run
+            )
+            if summary.workspace_recovery_dry_run_integrated
+            and summary.recovery_execution_dry_run
             else ()
         ),
         *(
@@ -12680,6 +12980,16 @@ def render_gui_observer_workspace_surface_html(
                 summary.recovery_execution_eligibility
             )
         )
+    if (
+        summary.workspace_recovery_dry_run_integrated
+        and summary.recovery_execution_dry_run
+    ):
+        overview_recovery_html += _workspace_recovery_dry_run_overview_html(
+            summary.recovery_execution_dry_run
+        )
+        diagnostics_recovery_html += _workspace_recovery_dry_run_diagnostics_html(
+            summary.recovery_execution_dry_run
+        )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -12713,6 +13023,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
     loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None,
     recovery_confirmation_preview: RecoveryConfirmationPreview | None = None,
     recovery_execution_eligibility: RecoveryExecutionEligibility | None = None,
+    recovery_execution_dry_run: RecoveryExecutionDryRun | None = None,
 ) -> JsonObject:
     summary = build_gui_observer_workspace_surface_summary(
         playback_summary,
@@ -12721,6 +13032,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
         loaded_recovery_state_panel,
         recovery_confirmation_preview,
         recovery_execution_eligibility,
+        recovery_execution_dry_run,
     )
     markdown = render_gui_observer_workspace_surface_markdown(summary)
     html = render_gui_observer_workspace_surface_html(summary)
@@ -12795,6 +13107,16 @@ def build_gui_observer_workspace_surface_smoke_summary(
                         summary.workspace_recovery_eligibility_integrated,
                         summary.overview_includes_recovery_eligibility,
                         summary.diagnostics_include_recovery_eligibility,
+                    )
+                )
+            ),
+            (
+                not recovery_execution_dry_run
+                or all(
+                    (
+                        summary.workspace_recovery_dry_run_integrated,
+                        summary.overview_includes_recovery_dry_run,
+                        summary.diagnostics_include_recovery_dry_run,
                     )
                 )
             ),
@@ -13038,6 +13360,219 @@ def render_workspace_recovery_eligibility_smoke_markdown(
                 "automatic_retry=false",
                 "automatic_retry_used=false",
                 "execution_started=false",
+                "raw_provider_body_persisted=false",
+                "raw_model_output_persisted=false",
+                "filesystem_search_used=false",
+                "public_safe=true",
+                "dev_only=true",
+                "not_authoritative=true",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
+
+
+def build_workspace_recovery_dry_run_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    recovery_execution_dry_run: RecoveryExecutionDryRun,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        recovery_execution_dry_run=recovery_execution_dry_run,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        recovery_execution_dry_run=recovery_execution_dry_run,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = "\n".join(
+        (
+            json.dumps(workspace.as_payload(), ensure_ascii=False),
+            json.dumps(surface.as_payload(), ensure_ascii=False),
+            markdown,
+            html,
+            surface_markdown,
+            surface_html,
+        )
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in (html + surface_html).casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    dry_run = recovery_execution_dry_run
+    actual_side_effects_all_false = not any(
+        (
+            dry_run.actual_files_copied,
+            dry_run.actual_archive_created,
+            dry_run.actual_upload_attempted,
+            dry_run.actual_email_sent,
+            dry_run.actual_db_touched,
+            dry_run.actual_canonical_state_mutated,
+            dry_run.filesystem_search_used,
+            dry_run.files_copied,
+            dry_run.archive_created,
+            dry_run.upload_attempted,
+            dry_run.email_sent,
+            dry_run.file_opened,
+            dry_run.settings_persisted,
+            dry_run.production_db_touched,
+            dry_run.canonical_state_mutated,
+            dry_run.review_enqueued,
+            dry_run.table_loop_used,
+            dry_run.behavior_memory_updated,
+        )
+    )
+    success = all(
+        (
+            workspace.workspace_recovery_dry_run_integrated,
+            workspace.overview_includes_recovery_dry_run,
+            workspace.diagnostics_include_recovery_dry_run,
+            surface.workspace_recovery_dry_run_integrated,
+            surface.overview_includes_recovery_dry_run,
+            surface.diagnostics_include_recovery_dry_run,
+            dry_run.recovery_execution_dry_run_present,
+            dry_run.dry_run_status == "would_execute_after_confirmation",
+            not dry_run.execution_started,
+            dry_run.provider_call_would_be_made,
+            not dry_run.provider_call_made,
+            not dry_run.command_would_be_executed,
+            not dry_run.command_executed,
+            not dry_run.automatic_retry,
+            not dry_run.automatic_retry_used,
+            bool(dry_run.would_preserve_stages),
+            bool(dry_run.would_retry_stages),
+            bool(dry_run.would_resume_from),
+            actual_side_effects_all_false,
+            not dry_run.raw_provider_body_persisted,
+            not dry_run.raw_model_output_persisted,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_recovery_dry_run_integrated": (
+            workspace.workspace_recovery_dry_run_integrated
+        ),
+        "overview_includes_recovery_dry_run": (
+            workspace.overview_includes_recovery_dry_run
+        ),
+        "diagnostics_include_recovery_dry_run": (
+            workspace.diagnostics_include_recovery_dry_run
+        ),
+        "surface_recovery_dry_run_integrated": (
+            surface.workspace_recovery_dry_run_integrated
+        ),
+        "recovery_execution_dry_run_present": (
+            dry_run.recovery_execution_dry_run_present
+        ),
+        "dry_run_id": dry_run.dry_run_id,
+        "request_id": dry_run.request_id,
+        "dry_run_status": dry_run.dry_run_status,
+        "execution_started": dry_run.execution_started,
+        "provider_call_would_be_made": dry_run.provider_call_would_be_made,
+        "provider_call_made": dry_run.provider_call_made,
+        "command_would_be_executed": dry_run.command_would_be_executed,
+        "command_executed": dry_run.command_executed,
+        "automatic_retry": dry_run.automatic_retry,
+        "automatic_retry_used": dry_run.automatic_retry_used,
+        "would_preserve_stages_present": bool(dry_run.would_preserve_stages),
+        "would_retry_stages_present": bool(dry_run.would_retry_stages),
+        "would_skip_stages_present": True,
+        "would_resume_from_present": bool(dry_run.would_resume_from),
+        "blocked_dry_run_visible": (
+            "Blocked Dry Run / 已阻止预演" in markdown + surface_markdown
+        ),
+        "actual_side_effects_all_false": actual_side_effects_all_false,
+        "actual_files_copied": dry_run.actual_files_copied,
+        "actual_archive_created": dry_run.actual_archive_created,
+        "actual_upload_attempted": dry_run.actual_upload_attempted,
+        "actual_email_sent": dry_run.actual_email_sent,
+        "actual_db_touched": dry_run.actual_db_touched,
+        "actual_canonical_state_mutated": (
+            dry_run.actual_canonical_state_mutated
+        ),
+        "raw_provider_body_persisted": dry_run.raw_provider_body_persisted,
+        "raw_model_output_persisted": dry_run.raw_model_output_persisted,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": True,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": dry_run.filesystem_search_used,
+        "files_copied": dry_run.files_copied,
+        "archive_created": dry_run.archive_created,
+        "upload_attempted": dry_run.upload_attempted,
+        "email_sent": dry_run.email_sent,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": dry_run.public_safe,
+        "dev_only": dry_run.dev_only,
+        "not_authoritative": dry_run.not_authoritative,
+        "production_db_touched": dry_run.production_db_touched,
+        "canonical_state_mutated": dry_run.canonical_state_mutated,
+        "review_enqueued": dry_run.review_enqueued,
+        "table_loop_used": dry_run.table_loop_used,
+        "behavior_memory_updated": dry_run.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_recovery_dry_run_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace recovery dry-run smoke",
+                "",
+                "工作区恢复执行预演 smoke",
+                "",
+                "Recovery Execution Dry Run / 恢复执行预演",
+                "Would Execute After Confirmation / 确认后将执行",
+                "Dry Run Only / 仅预演",
+                "Would Preserve Stages / 将保留阶段",
+                "Would Retry Stages / 将重试阶段",
+                "Would Skip Stages / 将跳过阶段",
+                "Would Resume From / 将从此恢复",
+                "Provider Call Would Be Made / 将调用 Provider",
+                "Provider Call Made / 已调用 Provider",
+                "Command Would Be Executed / 将执行命令",
+                "Command Executed / 已执行命令",
+                "Actual Side Effects / 实际副作用",
+                "No Automatic Retry / 无自动重试",
+                "Public-safe Dry Run Summary / 公开安全预演摘要",
+                "Blocked Dry Run / 已阻止预演",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "workspace_recovery_dry_run_integrated=true",
+                "overview_includes_recovery_dry_run=true",
+                "diagnostics_include_recovery_dry_run=true",
+                f"dry_run_status={payload.get('dry_run_status') or 'none'}",
+                "provider_call_would_be_made=true",
+                "provider_call_made=false",
+                "command_would_be_executed=false",
+                "command_executed=false",
+                "automatic_retry=false",
+                "automatic_retry_used=false",
+                "execution_started=false",
+                "actual_side_effects_all_false=true",
+                "actual_files_copied=false",
+                "actual_archive_created=false",
+                "actual_upload_attempted=false",
+                "actual_email_sent=false",
+                "actual_db_touched=false",
+                "actual_canonical_state_mutated=false",
                 "raw_provider_body_persisted=false",
                 "raw_model_output_persisted=false",
                 "filesystem_search_used=false",

@@ -611,6 +611,75 @@ class RecoveryExecutionDryRun:
         return payload
 
 
+@dataclass(frozen=True)
+class RecoveryExecutorPreflightContract:
+    recovery_executor_preflight_contract_present: bool
+    schema_version: int = 1
+    contract_id: str = ""
+    request_id: str = ""
+    dry_run_id: str = ""
+    contract_status: str = "preflight_contract_blocked"
+    execution_allowed_in_this_phase: bool = False
+    future_executor_required: bool = True
+    required_inputs_present: bool = False
+    request_record_valid: bool = False
+    dry_run_valid: bool = False
+    eligibility_valid: bool = False
+    confirmation_decision_valid: bool = False
+    loaded_state_valid: bool = False
+    provider_call_planned: bool = False
+    provider_call_made: bool = False
+    command_execution_allowed: bool = False
+    command_executed: bool = False
+    automatic_retry_allowed: bool = False
+    automatic_retry_used: bool = False
+    denied_operations: tuple[str, ...] = field(default_factory=tuple)
+    blocked_reason: str = ""
+    public_safe_contract_summary: str = ""
+    background_worker_started: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["denied_operations"] = list(self.denied_operations)
+        return payload
+
+
+RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
+    "execute_recovery_action",
+    "provider_call",
+    "command_execution",
+    "automatic_retry",
+    "background_worker",
+    "filesystem_search",
+    "file_copy",
+    "archive_create",
+    "upload",
+    "email",
+    "production_db_write",
+    "canonical_mutation",
+    "review_enqueue",
+    "table_loop",
+    "behavior_memory_update",
+)
+
+
 _STAGE_DEFINITIONS: tuple[
     tuple[str, str, bool, tuple[str, ...]], ...
 ] = (
@@ -4602,6 +4671,588 @@ def render_recovery_execution_dry_run_smoke_markdown(
     )
 
 
+def build_recovery_executor_preflight_contract(
+    request: RecoveryExecutionRequest,
+    dry_run: RecoveryExecutionDryRun,
+    eligibility: RecoveryExecutionEligibility,
+    decision_record: RecoveryConfirmationDecision,
+    loaded_state: RunRecoveryState,
+) -> RecoveryExecutorPreflightContract:
+    raw_text = "\n".join(
+        (
+            json.dumps(request.as_payload(), ensure_ascii=False),
+            json.dumps(dry_run.as_payload(), ensure_ascii=False),
+            json.dumps(eligibility.as_payload(), ensure_ascii=False),
+            json.dumps(decision_record.as_payload(), ensure_ascii=False),
+            json.dumps(loaded_state.as_payload(), ensure_ascii=False),
+        )
+    )
+    blocked_reason = ""
+    if _forbidden_hits(raw_text):
+        blocked_reason = "forbidden_marker_present"
+    elif "data\\coc_runner.db" in raw_text.casefold().replace("/", "\\"):
+        blocked_reason = "production_db_path_included"
+
+    safe_request = sanitize_recovery_execution_request(request)
+    safe_dry_run = sanitize_recovery_execution_dry_run(dry_run)
+    safe_eligibility = sanitize_recovery_execution_eligibility(eligibility)
+    safe_decision = sanitize_recovery_confirmation_decision(decision_record)
+    safe_state = sanitize_run_recovery_state(loaded_state)
+
+    request_record_valid = (
+        safe_request.recovery_execution_request_present
+        and safe_request.request_status == "request_recorded_not_executed"
+    )
+    dry_run_valid = (
+        safe_dry_run.recovery_execution_dry_run_present
+        and safe_dry_run.dry_run_status == "would_execute_after_confirmation"
+    )
+    eligibility_valid = (
+        safe_eligibility.recovery_execution_eligibility_present
+        and safe_eligibility.eligibility_status == "eligible_not_executed"
+        and safe_eligibility.eligible_for_future_execution
+    )
+    confirmation_decision_valid = (
+        safe_decision.recovery_confirmation_decision_present
+        and safe_decision.decision == "confirm"
+        and safe_decision.operator_confirmed
+        and safe_decision.decision_status == "recorded_not_executed"
+    )
+    loaded_state_valid = safe_state.recovery_state_present
+    selected_plan = _safe_mapping(safe_state.selected_plan)
+    ids_match = all(
+        (
+            safe_request.request_id == safe_dry_run.request_id,
+            safe_request.selected_decision_id == safe_decision.decision_id,
+            safe_request.selected_plan_id == safe_eligibility.selected_plan_id,
+            safe_request.selected_plan_id == selected_plan.get("plan_id"),
+            safe_request.selected_action_id == selected_plan.get("selected_action_id"),
+        )
+    )
+    required_inputs_present = all(
+        (
+            request_record_valid,
+            dry_run_valid,
+            eligibility_valid,
+            confirmation_decision_valid,
+            loaded_state_valid,
+            ids_match,
+        )
+    )
+    if not blocked_reason and not request_record_valid:
+        blocked_reason = "request_record_invalid"
+    if not blocked_reason and not dry_run_valid:
+        blocked_reason = "dry_run_invalid"
+    if not blocked_reason and not eligibility_valid:
+        blocked_reason = "eligibility_invalid"
+    if not blocked_reason and not confirmation_decision_valid:
+        blocked_reason = "confirmation_decision_invalid"
+    if not blocked_reason and not loaded_state_valid:
+        blocked_reason = "loaded_state_invalid"
+    if not blocked_reason and not ids_match:
+        blocked_reason = "recovery_input_id_mismatch"
+    if (
+        not blocked_reason
+        and any(
+            (
+                safe_request.provider_call_made,
+                safe_request.command_executed,
+                safe_request.automatic_retry_used,
+                safe_dry_run.execution_started,
+                safe_dry_run.provider_call_made,
+                safe_dry_run.command_executed,
+                safe_dry_run.automatic_retry_used,
+                safe_eligibility.execution_started,
+                safe_eligibility.provider_call_made,
+                safe_eligibility.command_executed,
+                safe_eligibility.automatic_retry_used,
+                safe_decision.execution_started,
+                safe_decision.provider_call_made,
+                safe_decision.command_executed,
+                safe_decision.automatic_retry_used,
+                safe_state.command_executed,
+            )
+        )
+    ):
+        blocked_reason = "execution_side_effect_present"
+
+    status = (
+        "ready_for_future_executor_not_executed"
+        if not blocked_reason
+        else "preflight_contract_blocked"
+    )
+    summary = (
+        "Preflight contract is ready for a future executor, but execution is "
+        "not allowed in this phase."
+        if status == "ready_for_future_executor_not_executed"
+        else f"Preflight contract is blocked: {blocked_reason}."
+    )
+    contract = RecoveryExecutorPreflightContract(
+        recovery_executor_preflight_contract_present=True,
+        contract_id=(
+            f"contract_{safe_dry_run.dry_run_id}"
+            if safe_dry_run.dry_run_id
+            else "contract_unavailable"
+        ),
+        request_id=safe_request.request_id,
+        dry_run_id=safe_dry_run.dry_run_id,
+        contract_status=status,
+        execution_allowed_in_this_phase=False,
+        future_executor_required=True,
+        required_inputs_present=required_inputs_present,
+        request_record_valid=request_record_valid,
+        dry_run_valid=dry_run_valid,
+        eligibility_valid=eligibility_valid,
+        confirmation_decision_valid=confirmation_decision_valid,
+        loaded_state_valid=loaded_state_valid,
+        provider_call_planned=safe_request.provider_call_planned,
+        provider_call_made=False,
+        command_execution_allowed=False,
+        command_executed=False,
+        automatic_retry_allowed=False,
+        automatic_retry_used=False,
+        denied_operations=RECOVERY_EXECUTOR_DENIED_OPERATIONS,
+        blocked_reason=blocked_reason,
+        public_safe_contract_summary=summary,
+        public_safe=(
+            safe_request.public_safe
+            and safe_dry_run.public_safe
+            and safe_eligibility.public_safe
+            and safe_decision.public_safe
+            and safe_state.public_safe
+        ),
+        dev_only=(
+            safe_request.dev_only
+            and safe_dry_run.dev_only
+            and safe_eligibility.dev_only
+            and safe_decision.dev_only
+            and safe_state.dev_only
+        ),
+        not_authoritative=(
+            safe_request.not_authoritative
+            and safe_dry_run.not_authoritative
+            and safe_eligibility.not_authoritative
+            and safe_decision.not_authoritative
+            and safe_state.not_authoritative
+        ),
+    )
+    return sanitize_recovery_executor_preflight_contract(contract)
+
+
+def sanitize_recovery_executor_preflight_contract(
+    contract: RecoveryExecutorPreflightContract,
+) -> RecoveryExecutorPreflightContract:
+    text = json.dumps(contract.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_recovery_executor_preflight_contract()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_recovery_executor_preflight_contract()
+    if contract.schema_version != 1:
+        return _empty_recovery_executor_preflight_contract()
+    if contract.contract_status not in {
+        "ready_for_future_executor_not_executed",
+        "preflight_contract_blocked",
+    }:
+        return _empty_recovery_executor_preflight_contract()
+    if contract.contract_id and not re.fullmatch(r"[a-z0-9_]+", contract.contract_id):
+        return _empty_recovery_executor_preflight_contract()
+    if contract.request_id and not re.fullmatch(r"request_[a-z0-9_]+", contract.request_id):
+        return _empty_recovery_executor_preflight_contract()
+    if contract.dry_run_id and not re.fullmatch(
+        r"dry_run_request_[a-z0-9_]+",
+        contract.dry_run_id,
+    ):
+        return _empty_recovery_executor_preflight_contract()
+    if any(
+        operation not in RECOVERY_EXECUTOR_DENIED_OPERATIONS
+        for operation in contract.denied_operations
+    ):
+        return _empty_recovery_executor_preflight_contract()
+    if not all(operation in contract.denied_operations for operation in RECOVERY_EXECUTOR_DENIED_OPERATIONS):
+        return _empty_recovery_executor_preflight_contract()
+    if contract.contract_status == "ready_for_future_executor_not_executed":
+        if contract.blocked_reason or not contract.required_inputs_present:
+            return _empty_recovery_executor_preflight_contract()
+        if not all(
+            (
+                contract.request_record_valid,
+                contract.dry_run_valid,
+                contract.eligibility_valid,
+                contract.confirmation_decision_valid,
+                contract.loaded_state_valid,
+            )
+        ):
+            return _empty_recovery_executor_preflight_contract()
+    elif not contract.blocked_reason:
+        return _empty_recovery_executor_preflight_contract()
+    if any(
+        (
+            contract.execution_allowed_in_this_phase,
+            contract.provider_call_made,
+            contract.command_execution_allowed,
+            contract.command_executed,
+            contract.automatic_retry_allowed,
+            contract.automatic_retry_used,
+            contract.background_worker_started,
+            contract.raw_provider_body_persisted,
+            contract.raw_model_output_persisted,
+            contract.filesystem_search_used,
+            contract.files_copied,
+            contract.archive_created,
+            contract.upload_attempted,
+            contract.email_sent,
+            contract.file_opened,
+            contract.settings_persisted,
+            contract.production_db_touched,
+            contract.canonical_state_mutated,
+            contract.review_enqueued,
+            contract.table_loop_used,
+            contract.behavior_memory_updated,
+        )
+    ):
+        return _empty_recovery_executor_preflight_contract()
+    return contract
+
+
+def render_recovery_executor_preflight_contract_markdown(
+    contract: RecoveryExecutorPreflightContract,
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery Executor Preflight Contract / 恢复执行器预检契约",
+            "",
+            "Future Executor Required / 需要未来执行器",
+            f"contract_status={contract.contract_status}",
+            f"contract_id={contract.contract_id}",
+            f"request_id={contract.request_id}",
+            f"dry_run_id={contract.dry_run_id}",
+            "Execution Allowed In This Phase / 本阶段允许执行",
+            "execution_allowed_in_this_phase=false",
+            "Required Inputs Present / 必需输入已具备",
+            f"required_inputs_present={str(contract.required_inputs_present).lower()}",
+            "Request Record Valid / 请求记录有效",
+            f"request_record_valid={str(contract.request_record_valid).lower()}",
+            "Dry Run Valid / 预演有效",
+            f"dry_run_valid={str(contract.dry_run_valid).lower()}",
+            "Eligibility Valid / 执行资格有效",
+            f"eligibility_valid={str(contract.eligibility_valid).lower()}",
+            "Confirmation Decision Valid / 确认决定有效",
+            f"confirmation_decision_valid={str(contract.confirmation_decision_valid).lower()}",
+            "Loaded State Valid / 已加载状态有效",
+            f"loaded_state_valid={str(contract.loaded_state_valid).lower()}",
+            "Provider Call Planned / 计划调用 Provider",
+            f"provider_call_planned={str(contract.provider_call_planned).lower()}",
+            "Provider Call Made / 已调用 Provider",
+            "provider_call_made=false",
+            "Command Execution Allowed / 允许命令执行",
+            "command_execution_allowed=false",
+            "Command Executed / 已执行命令",
+            "command_executed=false",
+            "Automatic Retry Allowed / 允许自动重试",
+            "automatic_retry_allowed=false",
+            "automatic_retry_used=false",
+            "Background Worker Started / 已启动后台 worker",
+            "background_worker_started=false",
+            "Denied Operations / 禁用操作",
+            ", ".join(contract.denied_operations),
+            "Public-safe Contract Summary / 公开安全契约摘要",
+            contract.public_safe_contract_summary,
+            "Blocked Reason / 阻止原因",
+            contract.blocked_reason or "none",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_recovery_executor_preflight_contract_html(
+    contract: RecoveryExecutorPreflightContract,
+) -> str:
+    denied = ", ".join(contract.denied_operations)
+    return (
+        '<section class="recovery-executor-preflight-contract" data-contract-only="true">'
+        "<h2>Recovery Executor Preflight Contract / 恢复执行器预检契约</h2>"
+        "<p>Future Executor Required / 需要未来执行器</p>"
+        f"<p>contract_status={escape(contract.contract_status)}; "
+        f"contract_id={escape(contract.contract_id)}</p>"
+        f"<p>request_id={escape(contract.request_id)}; "
+        f"dry_run_id={escape(contract.dry_run_id)}</p>"
+        "<p>Execution Allowed In This Phase / 本阶段允许执行: false</p>"
+        "<p>Required Inputs Present / 必需输入已具备: "
+        f"{str(contract.required_inputs_present).lower()}</p>"
+        "<p>Request Record Valid / 请求记录有效: "
+        f"{str(contract.request_record_valid).lower()}; "
+        "Dry Run Valid / 预演有效: "
+        f"{str(contract.dry_run_valid).lower()}; "
+        "Eligibility Valid / 执行资格有效: "
+        f"{str(contract.eligibility_valid).lower()}</p>"
+        "<p>Confirmation Decision Valid / 确认决定有效: "
+        f"{str(contract.confirmation_decision_valid).lower()}; "
+        "Loaded State Valid / 已加载状态有效: "
+        f"{str(contract.loaded_state_valid).lower()}</p>"
+        "<p>Provider Call Planned / 计划调用 Provider: "
+        f"{str(contract.provider_call_planned).lower()}; "
+        "Provider Call Made / 已调用 Provider: false</p>"
+        "<p>Command Execution Allowed / 允许命令执行: false; "
+        "Command Executed / 已执行命令: false; "
+        "Automatic Retry Allowed / 允许自动重试: false; "
+        "automatic_retry_used=false; background_worker_started=false</p>"
+        f"<p>Denied Operations / 禁用操作: {escape(denied)}</p>"
+        "<h3>Public-safe Contract Summary / 公开安全契约摘要</h3>"
+        f"<p>{escape(contract.public_safe_contract_summary)}</p>"
+        "<h3>Blocked Reason / 阻止原因</h3>"
+        f"<p>{escape(contract.blocked_reason or 'none')}</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def build_recovery_executor_preflight_contract_smoke_summary() -> JsonObject:
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    preview = build_recovery_confirmation_preview(state, plan)
+    decision = build_recovery_confirmation_decision(preview, "confirm")
+    cancel = build_recovery_confirmation_decision(preview, "cancel")
+    eligibility = build_recovery_execution_eligibility(decision, plan, state)
+    ineligible = build_recovery_execution_eligibility(cancel, plan, state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    missing_request = build_recovery_executor_preflight_contract(
+        _empty_recovery_execution_request(),
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    invalid_dry_run = build_recovery_executor_preflight_contract(
+        request,
+        replace(dry_run, dry_run_status="dry_run_blocked", blocked_reason="blocked"),
+        eligibility,
+        decision,
+        state,
+    )
+    ineligible_contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        ineligible,
+        decision,
+        state,
+    )
+    cancelled_contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        cancel,
+        state,
+    )
+    raw_body_contract = build_recovery_executor_preflight_contract(
+        replace(request, raw_provider_body_persisted=True),
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    markdown = render_recovery_executor_preflight_contract_markdown(contract)
+    html = render_recovery_executor_preflight_contract_html(contract)
+    combined = "\n".join(
+        (
+            json.dumps(contract.as_payload(), ensure_ascii=False),
+            json.dumps(missing_request.as_payload(), ensure_ascii=False),
+            json.dumps(invalid_dry_run.as_payload(), ensure_ascii=False),
+            json.dumps(ineligible_contract.as_payload(), ensure_ascii=False),
+            json.dumps(cancelled_contract.as_payload(), ensure_ascii=False),
+            markdown,
+            html,
+        )
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_escape_check_passed = _recovery_executor_preflight_contract_html_escape_check(
+        contract
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            contract.recovery_executor_preflight_contract_present,
+            contract.contract_status == "ready_for_future_executor_not_executed",
+            contract.required_inputs_present,
+            contract.request_record_valid,
+            contract.dry_run_valid,
+            contract.eligibility_valid,
+            contract.confirmation_decision_valid,
+            contract.loaded_state_valid,
+            contract.provider_call_planned,
+            not contract.execution_allowed_in_this_phase,
+            not contract.provider_call_made,
+            not contract.command_execution_allowed,
+            not contract.command_executed,
+            not contract.automatic_retry_allowed,
+            not contract.automatic_retry_used,
+            not contract.background_worker_started,
+            missing_request.contract_status == "preflight_contract_blocked",
+            invalid_dry_run.contract_status == "preflight_contract_blocked",
+            ineligible_contract.contract_status == "preflight_contract_blocked",
+            cancelled_contract.contract_status == "preflight_contract_blocked",
+            raw_body_contract.contract_status == "preflight_contract_blocked",
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "recovery_executor_preflight_contract_present": (
+            contract.recovery_executor_preflight_contract_present
+        ),
+        "contract_id": contract.contract_id,
+        "request_id": contract.request_id,
+        "dry_run_id": contract.dry_run_id,
+        "contract_status": contract.contract_status,
+        "execution_allowed_in_this_phase": (
+            contract.execution_allowed_in_this_phase
+        ),
+        "future_executor_required": contract.future_executor_required,
+        "required_inputs_present": contract.required_inputs_present,
+        "request_record_valid": contract.request_record_valid,
+        "dry_run_valid": contract.dry_run_valid,
+        "eligibility_valid": contract.eligibility_valid,
+        "confirmation_decision_valid": contract.confirmation_decision_valid,
+        "loaded_state_valid": contract.loaded_state_valid,
+        "provider_call_planned": contract.provider_call_planned,
+        "provider_call_made": contract.provider_call_made,
+        "command_execution_allowed": contract.command_execution_allowed,
+        "command_executed": contract.command_executed,
+        "automatic_retry_allowed": contract.automatic_retry_allowed,
+        "automatic_retry_used": contract.automatic_retry_used,
+        "background_worker_started": contract.background_worker_started,
+        "denied_operations_present": bool(contract.denied_operations),
+        "denied_operations": list(contract.denied_operations),
+        "missing_request_blocked": (
+            missing_request.contract_status == "preflight_contract_blocked"
+        ),
+        "invalid_dry_run_blocked": (
+            invalid_dry_run.contract_status == "preflight_contract_blocked"
+        ),
+        "ineligible_contract_blocked": (
+            ineligible_contract.contract_status == "preflight_contract_blocked"
+        ),
+        "cancelled_decision_blocked": (
+            cancelled_contract.contract_status == "preflight_contract_blocked"
+        ),
+        "raw_body_contract_blocked": (
+            raw_body_contract.contract_status == "preflight_contract_blocked"
+        ),
+        "blocked_reason_present": bool(contract.blocked_reason)
+        or missing_request.blocked_reason
+        or invalid_dry_run.blocked_reason,
+        "raw_provider_body_persisted": contract.raw_provider_body_persisted,
+        "raw_model_output_persisted": contract.raw_model_output_persisted,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": contract.filesystem_search_used,
+        "files_copied": contract.files_copied,
+        "archive_created": contract.archive_created,
+        "upload_attempted": contract.upload_attempted,
+        "email_sent": contract.email_sent,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": contract.public_safe,
+        "dev_only": contract.dev_only,
+        "not_authoritative": contract.not_authoritative,
+        "production_db_touched": contract.production_db_touched,
+        "canonical_state_mutated": contract.canonical_state_mutated,
+        "review_enqueued": contract.review_enqueued,
+        "table_loop_used": contract.table_loop_used,
+        "behavior_memory_updated": contract.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "contract": contract.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_recovery_executor_preflight_contract_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery executor preflight contract smoke",
+            "",
+            "恢复执行器预检契约 smoke",
+            "",
+            "Recovery Executor Preflight Contract / 恢复执行器预检契约",
+            "Future Executor Required / 需要未来执行器",
+            "Execution Allowed In This Phase / 本阶段允许执行",
+            "Required Inputs Present / 必需输入已具备",
+            "Request Record Valid / 请求记录有效",
+            "Dry Run Valid / 预演有效",
+            "Eligibility Valid / 执行资格有效",
+            "Confirmation Decision Valid / 确认决定有效",
+            "Loaded State Valid / 已加载状态有效",
+            "Provider Call Planned / 计划调用 Provider",
+            "Provider Call Made / 已调用 Provider",
+            "Command Execution Allowed / 允许命令执行",
+            "Command Executed / 已执行命令",
+            "Automatic Retry Allowed / 允许自动重试",
+            "Background Worker Started / 已启动后台 worker",
+            "Denied Operations / 禁用操作",
+            "Public-safe Contract Summary / 公开安全契约摘要",
+            "Blocked Reason / 阻止原因",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"contract_status={payload.get('contract_status') or 'none'}",
+            "execution_allowed_in_this_phase=false",
+            "provider_call_made=false",
+            "command_execution_allowed=false",
+            "command_executed=false",
+            "automatic_retry_allowed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -6088,6 +6739,25 @@ def _recovery_execution_dry_run_html_escape_check(
     )
 
 
+def _recovery_executor_preflight_contract_html_escape_check(
+    contract: RecoveryExecutorPreflightContract,
+) -> bool:
+    unsafe = replace(
+        contract,
+        contract_id="contract_<script>alert(1)</script>",
+        public_safe_contract_summary="<img src=x onerror=alert(1)>",
+        blocked_reason="<b>unsafe</b>",
+    )
+    html = render_recovery_executor_preflight_contract_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+    )
+
+
 def _empty_manifest() -> LocalProviderRunRecoveryManifest:
     return LocalProviderRunRecoveryManifest(
         run_recovery_manifest_present=False,
@@ -6202,5 +6872,20 @@ def _empty_recovery_execution_dry_run() -> RecoveryExecutionDryRun:
         blocked_reason="dry_run_validation_failed",
         public_safe_dry_run_summary=(
             "Recovery execution dry run failed public-safe validation."
+        ),
+    )
+
+
+def _empty_recovery_executor_preflight_contract() -> RecoveryExecutorPreflightContract:
+    return RecoveryExecutorPreflightContract(
+        recovery_executor_preflight_contract_present=False,
+        contract_id="contract_unavailable",
+        request_id="request_plan_unavailable",
+        dry_run_id="dry_run_request_unavailable",
+        contract_status="preflight_contract_blocked",
+        blocked_reason="preflight_contract_validation_failed",
+        denied_operations=RECOVERY_EXECUTOR_DENIED_OPERATIONS,
+        public_safe_contract_summary=(
+            "Recovery executor preflight contract failed public-safe validation."
         ),
     )
