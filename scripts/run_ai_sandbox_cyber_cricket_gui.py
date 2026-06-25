@@ -211,6 +211,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_operator_recovery_actions_smoke_summary,
     build_recovery_action_plan,
     build_recovery_action_planner_smoke_summary,
+    build_recovery_confirmation_preview,
+    build_recovery_confirmation_preview_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -228,6 +230,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_action_plan_html,
     render_recovery_action_plan_markdown,
     render_recovery_action_planner_smoke_markdown,
+    render_recovery_confirmation_preview_html,
+    render_recovery_confirmation_preview_markdown,
+    render_recovery_confirmation_preview_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
@@ -443,6 +448,13 @@ LOADED_RECOVERY_STATE_WORKSPACE_SMOKE_MD_NAME = (
 LOADED_RECOVERY_STATE_WORKSPACE_PREVIEW_NAME = (
     "loaded-recovery-state-workspace-preview.html"
 )
+RECOVERY_CONFIRMATION_PREVIEW_SMOKE_JSON_NAME = (
+    "recovery-confirmation-preview-smoke.json"
+)
+RECOVERY_CONFIRMATION_PREVIEW_SMOKE_MD_NAME = (
+    "recovery-confirmation-preview-smoke.md"
+)
+RECOVERY_CONFIRMATION_PREVIEW_NAME = "recovery-confirmation-preview.html"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -1260,6 +1272,21 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
             loaded_recovery_state_panel
         )
     )
+    recovery_confirmation_preview = build_recovery_confirmation_preview(
+        loaded_recovery_state,
+        recovery_action_plan,
+    )
+    recovery_confirmation_markdown = (
+        render_recovery_confirmation_preview_markdown(
+            recovery_confirmation_preview
+        )
+    )
+    recovery_confirmation_html = render_recovery_confirmation_preview_html(
+        recovery_confirmation_preview
+    )
+    recovery_confirmation_smoke = (
+        build_recovery_confirmation_preview_smoke_summary()
+    )
     playback = build_observer_playback_summary(progress_summary, project_root=PROJECT_ROOT)
     replay_search = filter_observer_replay_items(
         playback,
@@ -1607,6 +1634,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     loaded_recovery_state_workspace_preview_path = (
         output_dir / LOADED_RECOVERY_STATE_WORKSPACE_PREVIEW_NAME
     )
+    recovery_confirmation_json_path = (
+        output_dir / RECOVERY_CONFIRMATION_PREVIEW_SMOKE_JSON_NAME
+    )
+    recovery_confirmation_md_path = (
+        output_dir / RECOVERY_CONFIRMATION_PREVIEW_SMOKE_MD_NAME
+    )
+    recovery_confirmation_preview_path = (
+        output_dir / RECOVERY_CONFIRMATION_PREVIEW_NAME
+    )
     workspace_recovery_plan_preview_json_path = (
         output_dir / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME
     )
@@ -1869,6 +1905,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["loaded_recovery_state_workspace_preview_path"] = str(
         loaded_recovery_state_workspace_preview_path
     )
+    report_payload["recovery_confirmation_preview_smoke_json_path"] = str(
+        recovery_confirmation_json_path
+    )
+    report_payload["recovery_confirmation_preview_smoke_md_path"] = str(
+        recovery_confirmation_md_path
+    )
+    report_payload["recovery_confirmation_preview_path"] = str(
+        recovery_confirmation_preview_path
+    )
     report_payload["workspace_recovery_plan_preview_smoke_json_path"] = str(
         workspace_recovery_plan_preview_json_path
     )
@@ -1981,6 +2026,7 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         recovery_actions,
         recovery_action_plan,
         loaded_recovery_state_panel,
+        recovery_confirmation_preview,
     )
     observer_workspace_markdown = render_observer_workspace_markdown(
         observer_workspace
@@ -2009,6 +2055,7 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         recovery_actions,
         recovery_action_plan,
         loaded_recovery_state_panel,
+        recovery_confirmation_preview,
     )
     observer_workspace_default_markdown = (
         render_gui_observer_workspace_surface_markdown(
@@ -2024,6 +2071,7 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
             recovery_actions,
             recovery_action_plan,
             loaded_recovery_state_panel,
+            recovery_confirmation_preview,
         )
     )
     for target_payload in (payload, report_payload):
@@ -2119,6 +2167,18 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         )
         target_payload["workspace_recovery_plan_preview_smoke_summary"] = (
             workspace_recovery_plan_preview_smoke
+        )
+        target_payload["recovery_confirmation_preview_summary"] = (
+            recovery_confirmation_preview.as_payload()
+        )
+        target_payload["recovery_confirmation_preview_markdown"] = (
+            recovery_confirmation_markdown
+        )
+        target_payload["recovery_confirmation_preview_html"] = (
+            recovery_confirmation_html
+        )
+        target_payload["recovery_confirmation_preview_smoke_summary"] = (
+            recovery_confirmation_smoke
         )
         target_payload["loaded_recovery_state_panel_summary"] = (
             loaded_recovery_state_panel.as_payload()
@@ -2597,6 +2657,25 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     loaded_recovery_state_workspace_preview_path.write_text(
         str(loaded_recovery_state_workspace_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
+    recovery_confirmation_json_path.write_text(
+        json.dumps(
+            recovery_confirmation_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    recovery_confirmation_md_path.write_text(
+        render_recovery_confirmation_preview_smoke_markdown(
+            recovery_confirmation_smoke
+        ),
+        encoding="utf-8",
+    )
+    recovery_confirmation_preview_path.write_text(
+        recovery_confirmation_html,
         encoding="utf-8",
     )
     workspace_recovery_plan_preview_json_path.write_text(
@@ -3450,11 +3529,16 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
         loaded_recovery_state_panel = build_loaded_recovery_state_panel(
             loaded_recovery_state
         )
+        recovery_confirmation_preview = build_recovery_confirmation_preview(
+            loaded_recovery_state,
+            recovery_action_plan,
+        )
         observer_workspace = build_observer_workspace(
             playback,
             recovery_actions,
             recovery_action_plan,
             loaded_recovery_state_panel,
+            recovery_confirmation_preview,
         )
         recovery_text = render_workspace_recovery_summary_markdown(
             recovery_integration
@@ -3488,6 +3572,9 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
                     recovery_overview,
                     recovery_action_overview,
                     render_recovery_action_plan_markdown(recovery_action_plan),
+                    render_recovery_confirmation_preview_markdown(
+                        recovery_confirmation_preview
+                    ),
                     render_loaded_recovery_state_panel_markdown(
                         loaded_recovery_state_panel
                     ),
@@ -3533,6 +3620,9 @@ def run_tkinter_gui(initial_config: CyberCricketGuiConfig) -> None:
                     recovery_text,
                     render_operator_recovery_actions_markdown(recovery_actions),
                     render_recovery_action_plan_markdown(recovery_action_plan),
+                    render_recovery_confirmation_preview_markdown(
+                        recovery_confirmation_preview
+                    ),
                     render_loaded_recovery_state_panel_markdown(
                         loaded_recovery_state_panel
                     ),
@@ -3766,6 +3856,11 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             _mapping(
                 payload.get("loaded_recovery_state_workspace_smoke_summary")
             )
+        )
+    )
+    recovery_confirmation_preview_smoke_markdown = (
+        render_recovery_confirmation_preview_smoke_markdown(
+            _mapping(payload.get("recovery_confirmation_preview_smoke_summary"))
         )
     )
     dashboard_text = _text(payload.get("observer_dashboard_text"))
@@ -4060,6 +4155,8 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             workspace_recovery_plan_preview_smoke_markdown,
             "",
             recovery_state_persistence_smoke_markdown,
+            "",
+            recovery_confirmation_preview_smoke_markdown,
             "",
             loaded_recovery_state_workspace_smoke_markdown,
             "",

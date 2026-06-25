@@ -14,6 +14,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_operator_recovery_actions_smoke_summary,
     build_recovery_action_plan,
     build_recovery_action_planner_smoke_summary,
+    build_recovery_confirmation_preview,
+    build_recovery_confirmation_preview_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -30,6 +32,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_action_plan_html,
     render_recovery_action_plan_markdown,
     render_recovery_action_planner_smoke_markdown,
+    render_recovery_confirmation_preview_html,
+    render_recovery_confirmation_preview_markdown,
+    render_recovery_confirmation_preview_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
@@ -950,6 +955,215 @@ def test_loaded_recovery_state_panel_renders_safe_smoke() -> None:
     ):
         assert text in smoke_markdown
     assert "Loaded Recovery State / 已加载恢复状态" in markdown
+
+
+def test_recovery_confirmation_preview_maps_success_failure_and_blocked() -> None:
+    manifest = build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(
+        manifest,
+        actions,
+        actions.default_action_id,
+    )
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="success-run",
+    )
+    preview = build_recovery_confirmation_preview(state, plan)
+
+    assert preview.recovery_confirmation_preview_present is True
+    assert preview.confirmation_id == "confirm_plan_review_workspace"
+    assert preview.selected_plan_id == "plan_review_workspace"
+    assert preview.selected_action_id == "review_workspace"
+    assert preview.confirmation_status == "awaiting_operator_confirmation"
+    assert preview.requires_operator_confirmation is True
+    assert preview.provider_call_planned is False
+    assert preview.provider_call_made is False
+    assert preview.command_execution_planned is False
+    assert preview.command_executed is False
+    assert preview.automatic_retry is False
+    assert preview.automatic_retry_used is False
+    assert preview.executes_immediately is False
+    assert preview.will_preserve_stages == tuple(
+        stage.stage_id for stage in manifest.stages
+    )
+    assert preview.will_retry_stages == ()
+    assert preview.will_skip_stages == ()
+    assert preview.will_not_persist_raw_provider_body is True
+    assert preview.will_not_persist_raw_model_output is True
+
+    failure_manifest = build_recovery_failure_fixtures()[
+        "invalid_json_mid_variant"
+    ]
+    failure_actions = build_operator_recovery_actions(failure_manifest)
+    failure_plan = build_recovery_action_plan(
+        failure_manifest,
+        failure_actions,
+        "retry_variant_2",
+    )
+    failure_state = build_run_recovery_state(
+        failure_manifest,
+        failure_actions,
+        failure_plan,
+        run_id="failure-run",
+    )
+    failure_preview = build_recovery_confirmation_preview(
+        failure_state,
+        failure_plan,
+    )
+
+    assert failure_preview.selected_plan_id == "plan_retry_variant_2"
+    assert failure_preview.selected_action_id == "retry_variant_2"
+    assert failure_preview.provider_call_planned is True
+    assert failure_preview.provider_call_made is False
+    assert failure_preview.will_preserve_stages == (
+        "preflight",
+        "scenario_pack",
+        "party",
+        "variant_1",
+    )
+    assert failure_preview.will_retry_stages == ("variant_2",)
+    assert failure_preview.will_resume_from == "variant_2"
+    assert failure_preview.requires_operator_confirmation is True
+    assert failure_preview.executes_immediately is False
+
+    blocked_plan = build_recovery_action_plan(
+        failure_manifest,
+        failure_actions,
+        "not_available",
+    )
+    blocked_state = build_run_recovery_state(
+        failure_manifest,
+        failure_actions,
+        blocked_plan,
+        run_id="blocked-run",
+    )
+    blocked_preview = build_recovery_confirmation_preview(
+        blocked_state,
+        blocked_plan,
+    )
+    assert blocked_preview.confirmation_status == "unavailable"
+    assert blocked_preview.blocked_reason
+
+
+def test_recovery_confirmation_preview_renders_public_safe_smoke() -> None:
+    smoke = build_recovery_confirmation_preview_smoke_summary()
+    markdown = render_recovery_confirmation_preview_smoke_markdown(smoke)
+    preview_markdown = render_recovery_confirmation_preview_markdown(
+        build_recovery_confirmation_preview(
+            build_run_recovery_state(
+                build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN),
+                build_operator_recovery_actions(
+                    build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+                ),
+                build_recovery_action_plan(
+                    build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN),
+                    build_operator_recovery_actions(
+                        build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+                    ),
+                    "review_workspace",
+                ),
+                run_id="success-run",
+            )
+        )
+    )
+    html = render_recovery_confirmation_preview_html(
+        build_recovery_confirmation_preview(
+            build_run_recovery_state(
+                build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN),
+                build_operator_recovery_actions(
+                    build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+                ),
+                build_recovery_action_plan(
+                    build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN),
+                    build_operator_recovery_actions(
+                        build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+                    ),
+                    "review_workspace",
+                ),
+                run_id="success-run",
+            )
+        )
+    )
+    combined = json.dumps(smoke, ensure_ascii=False) + preview_markdown + html
+
+    assert smoke["success"] is True
+    assert smoke["recovery_confirmation_preview_present"] is True
+    assert smoke["confirmation_id"] == "confirm_plan_review_workspace"
+    assert smoke["selected_plan_id"] == "plan_review_workspace"
+    assert smoke["selected_action_id"] == "review_workspace"
+    assert smoke["confirmation_status"] == "awaiting_operator_confirmation"
+    assert smoke["requires_operator_confirmation"] is True
+    assert smoke["provider_call_planned"] is False
+    assert smoke["provider_call_made"] is False
+    assert smoke["command_execution_planned"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["automatic_retry"] is False
+    assert smoke["automatic_retry_used"] is False
+    assert smoke["executes_immediately"] is False
+    assert smoke["will_preserve_stages_present"] is True
+    assert smoke["will_retry_stages_present"] is False
+    assert smoke["will_skip_stages_present"] is False
+    assert smoke["public_safe_confirmation_summary_present"] is True
+    assert smoke["failure_fixture_confirmation_present"] is True
+    assert smoke["failure_fixture_selected_plan_id"] == "plan_retry_variant_2"
+    assert smoke["failure_fixture_provider_call_planned"] is True
+    assert smoke["failure_fixture_provider_call_made"] is False
+    assert smoke["failure_fixture_will_resume_from"] == "variant_2"
+    assert smoke["blocked_confirmation_present"] is True
+    assert smoke["blocked_reason_present"] is True
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["raw_model_output_persisted"] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["production_db_path_included"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+    assert "data/coc_runner.db" not in combined
+    for forbidden in (
+        "raw_provider_body=",
+        "raw_model_output=",
+        "private_notes",
+        "secret_state_refs",
+        "canonical_progression",
+    ):
+        assert forbidden not in combined
+    for text in (
+        "Recovery confirmation preview smoke",
+        "恢复确认预览 smoke",
+        "Recovery Confirmation Preview / 恢复确认预览",
+        "Awaiting Operator Confirmation / 等待操作员确认",
+        "Confirm Recovery Plan / 确认恢复计划",
+        "Cancel / 取消",
+        "Will Preserve Stages / 将保留阶段",
+        "Will Retry Stages / 将重试阶段",
+        "Will Skip Stages / 将跳过阶段",
+        "Will Resume From / 将从此恢复",
+        "Provider Call Planned / 计划调用 Provider",
+        "Provider Call Made / 已调用 Provider",
+        "Command Execution Planned / 计划执行命令",
+        "Does Not Execute / 不会立即执行",
+        "No Automatic Retry / 无自动重试",
+        "Public-safe Confirmation Summary / 公开安全确认摘要",
+        "Blocked Reason / 阻止原因",
+    ):
+        assert text in markdown
 
 
 def test_recovery_module_has_no_runtime_side_effect_implementation() -> None:

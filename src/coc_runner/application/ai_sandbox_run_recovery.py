@@ -342,6 +342,63 @@ class LoadedRecoveryStatePanel:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class RecoveryConfirmationPreview:
+    recovery_confirmation_preview_present: bool
+    title: str = "Recovery Confirmation Preview / 恢复确认预览"
+    confirmation_id: str = ""
+    selected_plan_id: str = ""
+    selected_action_id: str = ""
+    action_type: str = ""
+    target_stage_id: str = ""
+    confirmation_status: str = "unavailable"
+    requires_operator_confirmation: bool = True
+    confirmation_label: str = "Confirm Recovery Plan / 确认恢复计划"
+    cancellation_label: str = "Cancel / 取消"
+    provider_call_planned: bool = False
+    provider_call_made: bool = False
+    command_execution_planned: bool = False
+    command_executed: bool = False
+    automatic_retry: bool = False
+    automatic_retry_used: bool = False
+    executes_immediately: bool = False
+    will_preserve_stages: tuple[str, ...] = field(default_factory=tuple)
+    will_retry_stages: tuple[str, ...] = field(default_factory=tuple)
+    will_skip_stages: tuple[str, ...] = field(default_factory=tuple)
+    will_resume_from: str = ""
+    will_not_persist_raw_provider_body: bool = True
+    will_not_persist_raw_model_output: bool = True
+    public_safe_confirmation_summary: str = ""
+    public_safe_confirmation_summary_present: bool = False
+    public_safe_warnings: tuple[str, ...] = field(default_factory=tuple)
+    blocked_reason: str = ""
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["will_preserve_stages"] = list(self.will_preserve_stages)
+        payload["will_retry_stages"] = list(self.will_retry_stages)
+        payload["will_skip_stages"] = list(self.will_skip_stages)
+        payload["public_safe_warnings"] = list(self.public_safe_warnings)
+        return payload
+
+
 _STAGE_DEFINITIONS: tuple[
     tuple[str, str, bool, tuple[str, ...]], ...
 ] = (
@@ -1686,6 +1743,428 @@ def render_recovery_action_plan_html(plan: RecoveryActionPlan) -> str:
     )
 
 
+def build_recovery_confirmation_preview(
+    loaded_recovery_state: RunRecoveryState,
+    selected_plan: RecoveryActionPlan | Mapping[str, Any] | None = None,
+) -> RecoveryConfirmationPreview:
+    plan = (
+        selected_plan.as_payload()
+        if isinstance(selected_plan, RecoveryActionPlan)
+        else dict(selected_plan or loaded_recovery_state.selected_plan)
+    )
+    plan_id = _safe_plan_id(plan.get("plan_id") or "unavailable")
+    selected_action_id = _safe_plan_id(plan.get("selected_action_id") or "")
+    action_type = _safe_plan_id(plan.get("action_type") or "")
+    target_stage_id = (
+        _safe_plan_id(plan.get("target_stage_id"))
+        if plan.get("target_stage_id")
+        else ""
+    )
+    plan_status = str(plan.get("plan_status") or "unavailable")
+    if plan_status == "ready_for_confirmation":
+        confirmation_status = "awaiting_operator_confirmation"
+    elif plan_status == "blocked":
+        confirmation_status = "blocked"
+    else:
+        confirmation_status = "unavailable"
+    blocked_reason = str(plan.get("blocked_reason") or "")
+    if confirmation_status == "unavailable" and not blocked_reason:
+        blocked_reason = "The selected recovery plan is unavailable."
+    if confirmation_status == "blocked" and not blocked_reason:
+        blocked_reason = "The selected recovery plan is blocked."
+
+    warnings = tuple(str(item) for item in plan.get("public_safe_warnings", ()))
+    summary = str(plan.get("public_safe_summary") or "")
+    if not summary:
+        summary = "No recovery action will run until the operator confirms."
+
+    preview = RecoveryConfirmationPreview(
+        recovery_confirmation_preview_present=True,
+        confirmation_id=f"confirm_{plan_id}",
+        selected_plan_id=plan_id,
+        selected_action_id=selected_action_id,
+        action_type=action_type,
+        target_stage_id=target_stage_id,
+        confirmation_status=confirmation_status,
+        requires_operator_confirmation=True,
+        provider_call_planned=bool(plan.get("provider_call_planned", False)),
+        command_execution_planned=False,
+        will_preserve_stages=tuple(
+            _safe_plan_id(item) for item in plan.get("stages_to_preserve", ())
+        ),
+        will_retry_stages=tuple(
+            _safe_plan_id(item) for item in plan.get("stages_to_retry", ())
+        ),
+        will_skip_stages=tuple(
+            _safe_plan_id(item) for item in plan.get("stages_to_skip", ())
+        ),
+        will_resume_from=(
+            _safe_plan_id(plan.get("safe_resume_point"))
+            if plan.get("safe_resume_point")
+            else ""
+        ),
+        public_safe_confirmation_summary=summary,
+        public_safe_confirmation_summary_present=bool(summary),
+        public_safe_warnings=(
+            warnings
+            + (
+                "Does not execute; waits for explicit operator confirmation.",
+            )
+        ),
+        blocked_reason=blocked_reason,
+        public_safe=loaded_recovery_state.public_safe,
+        dev_only=loaded_recovery_state.dev_only,
+        not_authoritative=loaded_recovery_state.not_authoritative,
+    )
+    return sanitize_recovery_confirmation_preview(preview)
+
+
+def sanitize_recovery_confirmation_preview(
+    preview: RecoveryConfirmationPreview,
+) -> RecoveryConfirmationPreview:
+    text = json.dumps(preview.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_recovery_confirmation_preview()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_recovery_confirmation_preview()
+    if preview.confirmation_status not in {
+        "awaiting_operator_confirmation",
+        "unavailable",
+        "blocked",
+    }:
+        return _empty_recovery_confirmation_preview()
+    if not re.fullmatch(r"confirm_[a-z0-9_]+", preview.confirmation_id):
+        return _empty_recovery_confirmation_preview()
+    if preview.selected_plan_id and not re.fullmatch(
+        r"[a-z0-9_]+", preview.selected_plan_id
+    ):
+        return _empty_recovery_confirmation_preview()
+    if any(
+        (
+            preview.provider_call_made,
+            preview.command_execution_planned,
+            preview.command_executed,
+            preview.automatic_retry,
+            preview.automatic_retry_used,
+            preview.executes_immediately,
+            preview.raw_provider_body_persisted,
+            preview.raw_model_output_persisted,
+            preview.filesystem_search_used,
+            preview.files_copied,
+            preview.archive_created,
+            preview.upload_attempted,
+            preview.email_sent,
+            preview.file_opened,
+            preview.settings_persisted,
+            preview.production_db_touched,
+            preview.canonical_state_mutated,
+            preview.review_enqueued,
+            preview.table_loop_used,
+            preview.behavior_memory_updated,
+        )
+    ):
+        return _empty_recovery_confirmation_preview()
+    allowed_stages = {item[0] for item in _STAGE_DEFINITIONS}
+    stage_values = (
+        *preview.will_preserve_stages,
+        *preview.will_retry_stages,
+        *preview.will_skip_stages,
+    )
+    if any(stage_id not in allowed_stages for stage_id in stage_values):
+        return _empty_recovery_confirmation_preview()
+    if preview.will_resume_from and preview.will_resume_from not in allowed_stages:
+        return _empty_recovery_confirmation_preview()
+    if not preview.will_not_persist_raw_provider_body:
+        return _empty_recovery_confirmation_preview()
+    if not preview.will_not_persist_raw_model_output:
+        return _empty_recovery_confirmation_preview()
+    return preview
+
+
+def render_recovery_confirmation_preview_markdown(
+    preview: RecoveryConfirmationPreview,
+) -> str:
+    return "\n".join(
+        (
+            f"# {preview.title}",
+            "",
+            "Recovery Confirmation Preview / 恢复确认预览",
+            "Awaiting Operator Confirmation / 等待操作员确认",
+            f"confirmation_status={preview.confirmation_status}",
+            f"confirmation_id={preview.confirmation_id}",
+            f"selected_plan_id={preview.selected_plan_id}",
+            f"selected_action_id={preview.selected_action_id}",
+            f"action_type={preview.action_type or 'none'}",
+            f"target_stage_id={preview.target_stage_id or 'none'}",
+            "Confirm Recovery Plan / 确认恢复计划",
+            f"confirmation_label={preview.confirmation_label}",
+            "Cancel / 取消",
+            f"cancellation_label={preview.cancellation_label}",
+            "Will Preserve Stages / 将保留阶段",
+            f"will_preserve_stages={','.join(preview.will_preserve_stages) or 'none'}",
+            "Will Retry Stages / 将重试阶段",
+            f"will_retry_stages={','.join(preview.will_retry_stages) or 'none'}",
+            "Will Skip Stages / 将跳过阶段",
+            f"will_skip_stages={','.join(preview.will_skip_stages) or 'none'}",
+            "Will Resume From / 将从此恢复",
+            f"will_resume_from={preview.will_resume_from or 'none'}",
+            "Provider Call Planned / 计划调用 Provider",
+            f"provider_call_planned={str(preview.provider_call_planned).lower()}",
+            "Provider Call Made / 已调用 Provider",
+            "provider_call_made=false",
+            "Command Execution Planned / 计划执行命令",
+            "command_execution_planned=false",
+            "Does Not Execute / 不会立即执行",
+            f"executes_immediately={str(preview.executes_immediately).lower()}",
+            "No Automatic Retry / 无自动重试",
+            "automatic_retry=false",
+            "Public-safe Confirmation Summary / 公开安全确认摘要",
+            preview.public_safe_confirmation_summary or "none",
+            "Blocked Reason / 阻止原因",
+            preview.blocked_reason or "none",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_recovery_confirmation_preview_html(
+    preview: RecoveryConfirmationPreview,
+) -> str:
+    warnings = "".join(
+        f"<li>{escape(warning)}</li>"
+        for warning in preview.public_safe_warnings
+    )
+    return (
+        '<section class="recovery-confirmation-preview" data-preview-only="true">'
+        f"<h2>{escape(preview.title)}</h2>"
+        "<p>Awaiting Operator Confirmation / 等待操作员确认</p>"
+        f"<p>confirmation_status={escape(preview.confirmation_status)}</p>"
+        f"<p>confirmation_id={escape(preview.confirmation_id)}</p>"
+        f"<p>selected_plan_id={escape(preview.selected_plan_id)}</p>"
+        f"<p>selected_action_id={escape(preview.selected_action_id)}</p>"
+        "<p>Confirm Recovery Plan / 确认恢复计划; Cancel / 取消</p>"
+        "<h3>Will Preserve Stages / 将保留阶段</h3>"
+        f"<p>{escape(','.join(preview.will_preserve_stages) or 'none')}</p>"
+        "<h3>Will Retry Stages / 将重试阶段</h3>"
+        f"<p>{escape(','.join(preview.will_retry_stages) or 'none')}</p>"
+        "<h3>Will Skip Stages / 将跳过阶段</h3>"
+        f"<p>{escape(','.join(preview.will_skip_stages) or 'none')}</p>"
+        "<h3>Will Resume From / 将从此恢复</h3>"
+        f"<p>{escape(preview.will_resume_from or 'none')}</p>"
+        "<p>Provider Call Planned / 计划调用 Provider: "
+        f"{str(preview.provider_call_planned).lower()}</p>"
+        "<p>Provider Call Made / 已调用 Provider: false</p>"
+        "<p>Command Execution Planned / 计划执行命令: false</p>"
+        "<p>Does Not Execute / 不会立即执行; "
+        "No Automatic Retry / 无自动重试</p>"
+        "<h3>Public-safe Confirmation Summary / 公开安全确认摘要</h3>"
+        f"<p>{escape(preview.public_safe_confirmation_summary or 'none')}</p>"
+        f"<ul>{warnings}</ul>"
+        "<h3>Blocked Reason / 阻止原因</h3>"
+        f"<p>{escape(preview.blocked_reason or 'none')}</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def build_recovery_confirmation_preview_smoke_summary(
+    successful_state: RunRecoveryState | None = None,
+) -> JsonObject:
+    if successful_state is None:
+        successful_manifest = build_local_provider_run_recovery_manifest(
+            {"launcher_completed": True, "completed_runs": 3}
+        )
+        successful_actions = build_operator_recovery_actions(successful_manifest)
+        successful_plan = build_recovery_action_plan(
+            successful_manifest,
+            successful_actions,
+            "review_workspace",
+        )
+        successful_state = build_run_recovery_state(
+            successful_manifest,
+            successful_actions,
+            successful_plan,
+            run_id="success-run",
+        )
+    successful_preview = build_recovery_confirmation_preview(successful_state)
+
+    failure_manifest = build_recovery_failure_fixtures()[
+        "invalid_json_mid_variant"
+    ]
+    failure_actions = build_operator_recovery_actions(failure_manifest)
+    failure_plan = build_recovery_action_plan(
+        failure_manifest,
+        failure_actions,
+        "retry_variant_2",
+    )
+    failure_state = build_run_recovery_state(
+        failure_manifest,
+        failure_actions,
+        failure_plan,
+        run_id="failure-fixture-run",
+    )
+    failure_preview = build_recovery_confirmation_preview(
+        failure_state,
+        failure_plan,
+    )
+
+    blocked_plan = build_recovery_action_plan(
+        failure_manifest,
+        failure_actions,
+        "not_available",
+    )
+    blocked_state = build_run_recovery_state(
+        failure_manifest,
+        failure_actions,
+        blocked_plan,
+        run_id="blocked-fixture-run",
+    )
+    blocked_preview = build_recovery_confirmation_preview(
+        blocked_state,
+        blocked_plan,
+    )
+    markdown = render_recovery_confirmation_preview_markdown(successful_preview)
+    html = render_recovery_confirmation_preview_html(failure_preview)
+    combined = (
+        json.dumps(successful_preview.as_payload(), ensure_ascii=False)
+        + json.dumps(failure_preview.as_payload(), ensure_ascii=False)
+        + json.dumps(blocked_preview.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_escape_check_passed = _recovery_confirmation_html_escape_check(
+        failure_preview
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            successful_preview.recovery_confirmation_preview_present,
+            successful_preview.confirmation_status
+            == "awaiting_operator_confirmation",
+            successful_preview.selected_plan_id == "plan_review_workspace",
+            successful_preview.selected_action_id == "review_workspace",
+            not successful_preview.provider_call_planned,
+            not successful_preview.provider_call_made,
+            not successful_preview.command_execution_planned,
+            not successful_preview.command_executed,
+            not successful_preview.automatic_retry,
+            not successful_preview.executes_immediately,
+            successful_preview.requires_operator_confirmation,
+            bool(successful_preview.will_preserve_stages),
+            not successful_preview.will_retry_stages,
+            not successful_preview.will_skip_stages,
+            failure_preview.recovery_confirmation_preview_present,
+            failure_preview.selected_plan_id == "plan_retry_variant_2",
+            failure_preview.provider_call_planned,
+            not failure_preview.provider_call_made,
+            failure_preview.will_retry_stages == ("variant_2",),
+            failure_preview.will_resume_from == "variant_2",
+            failure_preview.requires_operator_confirmation,
+            not failure_preview.executes_immediately,
+            blocked_preview.confirmation_status == "unavailable",
+            bool(blocked_preview.blocked_reason),
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "recovery_confirmation_preview_present": (
+            successful_preview.recovery_confirmation_preview_present
+        ),
+        **successful_preview.as_payload(),
+        "will_preserve_stages_present": bool(
+            successful_preview.will_preserve_stages
+        ),
+        "will_retry_stages_present": bool(
+            successful_preview.will_retry_stages
+        ),
+        "will_skip_stages_present": bool(successful_preview.will_skip_stages),
+        "failure_fixture_confirmation_present": (
+            failure_preview.recovery_confirmation_preview_present
+        ),
+        "failure_fixture_selected_plan_id": failure_preview.selected_plan_id,
+        "failure_fixture_provider_call_planned": (
+            failure_preview.provider_call_planned
+        ),
+        "failure_fixture_provider_call_made": (
+            failure_preview.provider_call_made
+        ),
+        "failure_fixture_will_resume_from": failure_preview.will_resume_from,
+        "blocked_confirmation_present": (
+            blocked_preview.recovery_confirmation_preview_present
+        ),
+        "blocked_reason_present": bool(blocked_preview.blocked_reason),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "successful_preview": successful_preview.as_payload(),
+        "failure_preview": failure_preview.as_payload(),
+        "blocked_preview": blocked_preview.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_recovery_confirmation_preview_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery confirmation preview smoke",
+            "",
+            "恢复确认预览 smoke",
+            "",
+            "Recovery Confirmation Preview / 恢复确认预览",
+            "Awaiting Operator Confirmation / 等待操作员确认",
+            "Confirm Recovery Plan / 确认恢复计划",
+            "Cancel / 取消",
+            "Will Preserve Stages / 将保留阶段",
+            "Will Retry Stages / 将重试阶段",
+            "Will Skip Stages / 将跳过阶段",
+            "Will Resume From / 将从此恢复",
+            "Provider Call Planned / 计划调用 Provider",
+            "Provider Call Made / 已调用 Provider",
+            "Command Execution Planned / 计划执行命令",
+            "Does Not Execute / 不会立即执行",
+            "No Automatic Retry / 无自动重试",
+            "Public-safe Confirmation Summary / 公开安全确认摘要",
+            "Blocked Reason / 阻止原因",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -2874,6 +3353,28 @@ def _loaded_state_panel_html_escape_check(
     )
 
 
+def _recovery_confirmation_html_escape_check(
+    preview: RecoveryConfirmationPreview,
+) -> bool:
+    unsafe = replace(
+        preview,
+        title="<script>alert(1)</script>",
+        public_safe_confirmation_summary="<img src=x onerror=alert(1)>",
+        blocked_reason="<b>unsafe</b>",
+        public_safe_warnings=("<svg onload=alert(1)>",),
+    )
+    html = render_recovery_confirmation_preview_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "<svg" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+        and "&lt;svg onload=alert(1)&gt;" in html
+    )
+
+
 def _empty_manifest() -> LocalProviderRunRecoveryManifest:
     return LocalProviderRunRecoveryManifest(
         run_recovery_manifest_present=False,
@@ -2919,4 +3420,20 @@ def _empty_run_recovery_state() -> RunRecoveryState:
 def _empty_loaded_recovery_state_panel() -> LoadedRecoveryStatePanel:
     return LoadedRecoveryStatePanel(
         recovery_state_loaded_into_workspace=False,
+    )
+
+
+def _empty_recovery_confirmation_preview() -> RecoveryConfirmationPreview:
+    return RecoveryConfirmationPreview(
+        recovery_confirmation_preview_present=False,
+        confirmation_id="confirm_unavailable",
+        selected_plan_id="plan_unavailable",
+        confirmation_status="blocked",
+        blocked_reason=(
+            "The recovery confirmation preview failed public-safe validation."
+        ),
+        public_safe_confirmation_summary=(
+            "No recovery action will run from an invalid confirmation preview."
+        ),
+        public_safe_confirmation_summary_present=True,
     )

@@ -23,6 +23,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     OperatorRecoveryAction,
     OperatorRecoveryActions,
     RecoveryActionPlan,
+    RecoveryConfirmationPreview,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1557,6 +1558,10 @@ class ObserverWorkspace:
     overview_includes_loaded_recovery_state: bool = False
     diagnostics_include_loaded_recovery_state: bool = False
     loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None
+    recovery_confirmation_preview_integrated: bool = False
+    overview_includes_recovery_confirmation_preview: bool = False
+    diagnostics_include_recovery_confirmation_preview: bool = False
+    recovery_confirmation_preview: RecoveryConfirmationPreview | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1593,6 +1598,11 @@ class ObserverWorkspace:
         payload["loaded_recovery_state_panel"] = (
             self.loaded_recovery_state_panel.as_payload()
             if self.loaded_recovery_state_panel
+            else None
+        )
+        payload["recovery_confirmation_preview"] = (
+            self.recovery_confirmation_preview.as_payload()
+            if self.recovery_confirmation_preview
             else None
         )
         return payload
@@ -1632,6 +1642,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_loaded_recovery_state: bool = False
     diagnostics_include_loaded_recovery_state: bool = False
     loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None
+    recovery_confirmation_preview_integrated: bool = False
+    overview_includes_recovery_confirmation_preview: bool = False
+    diagnostics_include_recovery_confirmation_preview: bool = False
+    recovery_confirmation_preview: RecoveryConfirmationPreview | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -1667,6 +1681,11 @@ class GuiObserverWorkspaceSurface:
         payload["loaded_recovery_state_panel"] = (
             self.loaded_recovery_state_panel.as_payload()
             if self.loaded_recovery_state_panel
+            else None
+        )
+        payload["recovery_confirmation_preview"] = (
+            self.recovery_confirmation_preview.as_payload()
+            if self.recovery_confirmation_preview
             else None
         )
         return payload
@@ -10553,6 +10572,103 @@ def _workspace_recovery_plan_diagnostics_html(plan: RecoveryActionPlan) -> str:
     )
 
 
+def _workspace_recovery_confirmation_overview_markdown(
+    preview: RecoveryConfirmationPreview,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Confirmation Preview / 恢复确认预览",
+        "Awaiting Operator Confirmation / 等待操作员确认",
+        f"confirmation_status={preview.confirmation_status}",
+        f"selected_plan_id={preview.selected_plan_id}",
+        f"selected_action_id={preview.selected_action_id}",
+        "Confirm Recovery Plan / 确认恢复计划",
+        "Cancel / 取消",
+        "Provider Call Planned / 计划调用 Provider",
+        f"provider_call_planned={str(preview.provider_call_planned).lower()}",
+        "Provider Call Made / 已调用 Provider",
+        "provider_call_made=false",
+        "Does Not Execute / 不会立即执行",
+        "No Automatic Retry / 无自动重试",
+        "Public-safe Confirmation Summary / 公开安全确认摘要",
+        preview.public_safe_confirmation_summary or "none",
+        "",
+    )
+
+
+def _workspace_recovery_confirmation_diagnostics_markdown(
+    preview: RecoveryConfirmationPreview,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Confirmation Details / 恢复确认详情",
+        f"confirmation_id={preview.confirmation_id}",
+        f"requires_operator_confirmation={str(preview.requires_operator_confirmation).lower()}",
+        "Will Preserve Stages / 将保留阶段",
+        f"will_preserve_stages={','.join(preview.will_preserve_stages) or 'none'}",
+        "Will Retry Stages / 将重试阶段",
+        f"will_retry_stages={','.join(preview.will_retry_stages) or 'none'}",
+        "Will Skip Stages / 将跳过阶段",
+        f"will_skip_stages={','.join(preview.will_skip_stages) or 'none'}",
+        "Will Resume From / 将从此恢复",
+        f"will_resume_from={preview.will_resume_from or 'none'}",
+        "Command Execution Planned / 计划执行命令",
+        "command_execution_planned=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "Blocked Reason / 阻止原因",
+        preview.blocked_reason or "none",
+        "",
+    )
+
+
+def _workspace_recovery_confirmation_overview_html(
+    preview: RecoveryConfirmationPreview,
+) -> str:
+    return (
+        '<section class="recovery-confirmation-preview" data-preview-only="true">'
+        "<h3>Recovery Confirmation Preview / 恢复确认预览</h3>"
+        "<p>Awaiting Operator Confirmation / 等待操作员确认</p>"
+        f"<p>confirmation_status={escape(preview.confirmation_status)}</p>"
+        f"<p>selected_plan_id={escape(preview.selected_plan_id)}; "
+        f"selected_action_id={escape(preview.selected_action_id)}</p>"
+        "<p>Confirm Recovery Plan / 确认恢复计划; Cancel / 取消</p>"
+        "<p>Provider Call Planned / 计划调用 Provider: "
+        f"{str(preview.provider_call_planned).lower()}</p>"
+        "<p>Provider Call Made / 已调用 Provider: false</p>"
+        "<p>Does Not Execute / 不会立即执行; "
+        "No Automatic Retry / 无自动重试</p>"
+        "<p>Public-safe Confirmation Summary / 公开安全确认摘要: "
+        f"{escape(preview.public_safe_confirmation_summary or 'none')}</p>"
+        "</section>"
+    )
+
+
+def _workspace_recovery_confirmation_diagnostics_html(
+    preview: RecoveryConfirmationPreview,
+) -> str:
+    return (
+        '<section class="recovery-confirmation-diagnostics" data-preview-only="true">'
+        "<h3>Recovery Confirmation Details / 恢复确认详情</h3>"
+        f"<p>confirmation_id={escape(preview.confirmation_id)}</p>"
+        "<p>requires_operator_confirmation="
+        f"{str(preview.requires_operator_confirmation).lower()}</p>"
+        "<p>Will Preserve Stages / 将保留阶段: "
+        f"{escape(','.join(preview.will_preserve_stages) or 'none')}</p>"
+        "<p>Will Retry Stages / 将重试阶段: "
+        f"{escape(','.join(preview.will_retry_stages) or 'none')}</p>"
+        "<p>Will Skip Stages / 将跳过阶段: "
+        f"{escape(','.join(preview.will_skip_stages) or 'none')}</p>"
+        "<p>Will Resume From / 将从此恢复: "
+        f"{escape(preview.will_resume_from or 'none')}</p>"
+        "<p>Command Execution Planned / 计划执行命令: false; "
+        "command_executed=false; automatic_retry_used=false</p>"
+        "<p>Blocked Reason / 阻止原因: "
+        f"{escape(preview.blocked_reason or 'none')}</p>"
+        "</section>"
+    )
+
+
 def _loaded_recovery_state_overview_markdown(
     panel: LoadedRecoveryStatePanel,
 ) -> tuple[str, ...]:
@@ -10692,6 +10808,16 @@ def _workspace_from_surface(
             summary.diagnostics_include_loaded_recovery_state
         ),
         loaded_recovery_state_panel=summary.loaded_recovery_state_panel,
+        recovery_confirmation_preview_integrated=(
+            summary.recovery_confirmation_preview_integrated
+        ),
+        overview_includes_recovery_confirmation_preview=(
+            summary.overview_includes_recovery_confirmation_preview
+        ),
+        diagnostics_include_recovery_confirmation_preview=(
+            summary.diagnostics_include_recovery_confirmation_preview
+        ),
+        recovery_confirmation_preview=summary.recovery_confirmation_preview,
     )
 
 
@@ -10700,6 +10826,7 @@ def build_observer_workspace(
     recovery_actions: OperatorRecoveryActions | None = None,
     recovery_action_plan: RecoveryActionPlan | None = None,
     loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None,
+    recovery_confirmation_preview: RecoveryConfirmationPreview | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -10847,6 +10974,19 @@ def build_observer_workspace(
             and loaded_recovery_state_panel.recovery_state_loaded_into_workspace
         ),
         loaded_recovery_state_panel=loaded_recovery_state_panel,
+        recovery_confirmation_preview_integrated=bool(
+            recovery_confirmation_preview
+            and recovery_confirmation_preview.recovery_confirmation_preview_present
+        ),
+        overview_includes_recovery_confirmation_preview=bool(
+            recovery_confirmation_preview
+            and recovery_confirmation_preview.recovery_confirmation_preview_present
+        ),
+        diagnostics_include_recovery_confirmation_preview=bool(
+            recovery_confirmation_preview
+            and recovery_confirmation_preview.recovery_confirmation_preview_present
+        ),
+        recovery_confirmation_preview=recovery_confirmation_preview,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -10949,6 +11089,29 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             for action in workspace.recovery_actions
         ):
             return _empty_observer_workspace()
+    if workspace.recovery_confirmation_preview_integrated:
+        preview = workspace.recovery_confirmation_preview
+        if not all(
+            (
+                workspace.overview_includes_recovery_confirmation_preview,
+                workspace.diagnostics_include_recovery_confirmation_preview,
+                preview is not None,
+                preview and preview.recovery_confirmation_preview_present,
+                preview
+                and preview.confirmation_status
+                in {"awaiting_operator_confirmation", "unavailable", "blocked"},
+                preview and preview.requires_operator_confirmation,
+                preview and not preview.provider_call_made,
+                preview and not preview.command_execution_planned,
+                preview and not preview.command_executed,
+                preview and not preview.automatic_retry,
+                preview and not preview.automatic_retry_used,
+                preview and not preview.executes_immediately,
+                preview and not preview.raw_provider_body_persisted,
+                preview and not preview.raw_model_output_persisted,
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -11001,6 +11164,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.recovery_confirmation_preview_integrated
+            and workspace.recovery_confirmation_preview
+        ):
+            lines.extend(
+                _workspace_recovery_confirmation_overview_markdown(
+                    workspace.recovery_confirmation_preview
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -11022,6 +11195,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_recovery_plan_diagnostics_markdown(
                     workspace.recovery_action_plan
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.recovery_confirmation_preview_integrated
+            and workspace.recovery_confirmation_preview
+        ):
+            lines.extend(
+                _workspace_recovery_confirmation_diagnostics_markdown(
+                    workspace.recovery_confirmation_preview
                 )
             )
         if (
@@ -11108,6 +11291,22 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_recovery_plan_diagnostics_html(
                 workspace.recovery_action_plan
+            )
+        if (
+            section.section_id == "overview"
+            and workspace.recovery_confirmation_preview_integrated
+            and workspace.recovery_confirmation_preview
+        ):
+            recovery_html += _workspace_recovery_confirmation_overview_html(
+                workspace.recovery_confirmation_preview
+            )
+        elif (
+            section.section_id == "diagnostics"
+            and workspace.recovery_confirmation_preview_integrated
+            and workspace.recovery_confirmation_preview
+        ):
+            recovery_html += _workspace_recovery_confirmation_diagnostics_html(
+                workspace.recovery_confirmation_preview
             )
         if (
             section.section_id == "overview"
@@ -11805,12 +12004,14 @@ def build_gui_observer_workspace_surface_summary(
     recovery_actions: OperatorRecoveryActions | None = None,
     recovery_action_plan: RecoveryActionPlan | None = None,
     loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None,
+    recovery_confirmation_preview: RecoveryConfirmationPreview | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
         recovery_actions,
         recovery_action_plan,
         loaded_recovery_state_panel,
+        recovery_confirmation_preview,
     )
     advanced = next(
         (
@@ -11892,6 +12093,16 @@ def build_gui_observer_workspace_surface_summary(
             workspace.diagnostics_include_loaded_recovery_state
         ),
         loaded_recovery_state_panel=workspace.loaded_recovery_state_panel,
+        recovery_confirmation_preview_integrated=(
+            workspace.recovery_confirmation_preview_integrated
+        ),
+        overview_includes_recovery_confirmation_preview=(
+            workspace.overview_includes_recovery_confirmation_preview
+        ),
+        diagnostics_include_recovery_confirmation_preview=(
+            workspace.diagnostics_include_recovery_confirmation_preview
+        ),
+        recovery_confirmation_preview=workspace.recovery_confirmation_preview,
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
         archive_created=workspace.archive_created,
@@ -11990,6 +12201,24 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.recovery_confirmation_preview_integrated:
+        preview = summary.recovery_confirmation_preview
+        if not all(
+            (
+                summary.overview_includes_recovery_confirmation_preview,
+                summary.diagnostics_include_recovery_confirmation_preview,
+                preview is not None,
+                preview and preview.recovery_confirmation_preview_present,
+                preview and preview.requires_operator_confirmation,
+                preview and not preview.provider_call_made,
+                preview and not preview.command_execution_planned,
+                preview and not preview.command_executed,
+                preview and not preview.automatic_retry,
+                preview and not preview.automatic_retry_used,
+                preview and not preview.executes_immediately,
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     allowed_ids = set(ARTIFACT_LINK_ORDER) | {"artifact_badges"}
     if any(
         artifact_id not in allowed_ids
@@ -12025,6 +12254,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_recovery_confirmation_overview_markdown(
+                summary.recovery_confirmation_preview
+            )
+            if summary.recovery_confirmation_preview_integrated
+            and summary.recovery_confirmation_preview
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -12048,6 +12285,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_recovery_plan_preview_integrated
             and summary.recovery_action_plan
+            else ()
+        ),
+        *(
+            _workspace_recovery_confirmation_diagnostics_markdown(
+                summary.recovery_confirmation_preview
+            )
+            if summary.recovery_confirmation_preview_integrated
+            and summary.recovery_confirmation_preview
             else ()
         ),
         *(
@@ -12127,6 +12372,18 @@ def render_gui_observer_workspace_surface_html(
         diagnostics_recovery_html += _loaded_recovery_state_diagnostics_html(
             summary.loaded_recovery_state_panel
         )
+    if (
+        summary.recovery_confirmation_preview_integrated
+        and summary.recovery_confirmation_preview
+    ):
+        overview_recovery_html += _workspace_recovery_confirmation_overview_html(
+            summary.recovery_confirmation_preview
+        )
+        diagnostics_recovery_html += (
+            _workspace_recovery_confirmation_diagnostics_html(
+                summary.recovery_confirmation_preview
+            )
+        )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -12158,12 +12415,14 @@ def build_gui_observer_workspace_surface_smoke_summary(
     recovery_actions: OperatorRecoveryActions | None = None,
     recovery_action_plan: RecoveryActionPlan | None = None,
     loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None,
+    recovery_confirmation_preview: RecoveryConfirmationPreview | None = None,
 ) -> JsonObject:
     summary = build_gui_observer_workspace_surface_summary(
         playback_summary,
         recovery_actions,
         recovery_action_plan,
         loaded_recovery_state_panel,
+        recovery_confirmation_preview,
     )
     markdown = render_gui_observer_workspace_surface_markdown(summary)
     html = render_gui_observer_workspace_surface_html(summary)
@@ -12218,6 +12477,16 @@ def build_gui_observer_workspace_surface_smoke_summary(
                         summary.recovery_state_loaded_into_workspace,
                         summary.overview_includes_loaded_recovery_state,
                         summary.diagnostics_include_loaded_recovery_state,
+                    )
+                )
+            ),
+            (
+                not recovery_confirmation_preview
+                or all(
+                    (
+                        summary.recovery_confirmation_preview_integrated,
+                        summary.overview_includes_recovery_confirmation_preview,
+                        summary.diagnostics_include_recovery_confirmation_preview,
                     )
                 )
             ),

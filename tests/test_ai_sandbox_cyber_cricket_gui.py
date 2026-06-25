@@ -96,6 +96,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     LOADED_RECOVERY_STATE_WORKSPACE_SMOKE_JSON_NAME,
     LOADED_RECOVERY_STATE_WORKSPACE_SMOKE_MD_NAME,
     LOADED_RECOVERY_STATE_WORKSPACE_PREVIEW_NAME,
+    RECOVERY_CONFIRMATION_PREVIEW_SMOKE_JSON_NAME,
+    RECOVERY_CONFIRMATION_PREVIEW_SMOKE_MD_NAME,
+    RECOVERY_CONFIRMATION_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -2137,6 +2140,41 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME).exists()
     assert (tmp_path / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_MD_NAME).exists()
     assert (tmp_path / WORKSPACE_RECOVERY_PLAN_PREVIEW_NAME).exists()
+    confirmation = payload["recovery_confirmation_preview_smoke_summary"]
+    assert confirmation["success"] is True
+    assert confirmation["recovery_confirmation_preview_present"] is True
+    assert confirmation["confirmation_id"] == "confirm_plan_review_workspace"
+    assert confirmation["selected_plan_id"] == "plan_review_workspace"
+    assert confirmation["selected_action_id"] == "review_workspace"
+    assert confirmation["confirmation_status"] == "awaiting_operator_confirmation"
+    assert confirmation["requires_operator_confirmation"] is True
+    assert confirmation["provider_call_planned"] is False
+    assert confirmation["provider_call_made"] is False
+    assert confirmation["command_execution_planned"] is False
+    assert confirmation["command_executed"] is False
+    assert confirmation["automatic_retry"] is False
+    assert confirmation["automatic_retry_used"] is False
+    assert confirmation["executes_immediately"] is False
+    assert confirmation["will_preserve_stages_present"] is True
+    assert confirmation["will_retry_stages_present"] is False
+    assert confirmation["will_skip_stages_present"] is False
+    assert confirmation["public_safe_confirmation_summary_present"] is True
+    assert confirmation["failure_fixture_confirmation_present"] is True
+    assert (
+        confirmation["failure_fixture_selected_plan_id"]
+        == "plan_retry_variant_2"
+    )
+    assert confirmation["failure_fixture_provider_call_planned"] is True
+    assert confirmation["failure_fixture_provider_call_made"] is False
+    assert confirmation["failure_fixture_will_resume_from"] == "variant_2"
+    assert confirmation["blocked_confirmation_present"] is True
+    assert confirmation["blocked_reason_present"] is True
+    assert confirmation["raw_provider_body_persisted"] is False
+    assert confirmation["raw_model_output_persisted"] is False
+    assert confirmation["forbidden_hits"] == []
+    assert (tmp_path / RECOVERY_CONFIRMATION_PREVIEW_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / RECOVERY_CONFIRMATION_PREVIEW_SMOKE_MD_NAME).exists()
+    assert (tmp_path / RECOVERY_CONFIRMATION_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -3357,6 +3395,38 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in plan_preview_html.casefold()
     assert "http://" not in plan_preview_html.casefold()
     assert "https://" not in plan_preview_html.casefold()
+    confirmation_md = (
+        tmp_path / RECOVERY_CONFIRMATION_PREVIEW_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    confirmation_html = (
+        tmp_path / RECOVERY_CONFIRMATION_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Recovery confirmation preview smoke",
+        "恢复确认预览 smoke",
+        "Recovery Confirmation Preview / 恢复确认预览",
+        "Awaiting Operator Confirmation / 等待操作员确认",
+        "Confirm Recovery Plan / 确认恢复计划",
+        "Cancel / 取消",
+        "Will Preserve Stages / 将保留阶段",
+        "Will Retry Stages / 将重试阶段",
+        "Will Skip Stages / 将跳过阶段",
+        "Will Resume From / 将从此恢复",
+        "Provider Call Planned / 计划调用 Provider",
+        "Provider Call Made / 已调用 Provider",
+        "Command Execution Planned / 计划执行命令",
+        "Does Not Execute / 不会立即执行",
+        "No Automatic Retry / 无自动重试",
+        "Public-safe Confirmation Summary / 公开安全确认摘要",
+        "Blocked Reason / 阻止原因",
+    ):
+        assert text in confirmation_md
+    assert "Recovery Confirmation Preview / 恢复确认预览" in confirmation_html
+    assert "Confirm Recovery Plan / 确认恢复计划" in confirmation_html
+    assert "<script" not in confirmation_html.casefold()
+    assert "src=" not in confirmation_html.casefold()
+    assert "http://" not in confirmation_html.casefold()
+    assert "https://" not in confirmation_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

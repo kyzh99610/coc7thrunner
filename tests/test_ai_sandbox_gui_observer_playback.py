@@ -165,6 +165,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
 )
 from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_action_plan,
+    build_recovery_confirmation_preview,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
     build_local_provider_run_recovery_manifest,
@@ -5169,6 +5170,66 @@ def test_observer_workspace_shows_loaded_recovery_state(
     assert surface.recovery_state_loaded_into_workspace is True
     assert surface.overview_includes_loaded_recovery_state is True
     assert surface.diagnostics_include_loaded_recovery_state is True
+
+
+def test_observer_workspace_shows_recovery_confirmation_preview(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    manifest = build_local_provider_run_recovery_manifest(
+        {"launcher_completed": True, "completed_runs": 3}
+    )
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(
+        manifest,
+        actions,
+        actions.default_action_id,
+    )
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="workspace-run",
+    )
+    panel = build_loaded_recovery_state_panel(state)
+    preview = build_recovery_confirmation_preview(state, plan)
+    workspace = build_observer_workspace(
+        playback,
+        actions,
+        plan,
+        panel,
+        preview,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        actions,
+        plan,
+        panel,
+        preview,
+    )
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+
+    assert workspace.recovery_confirmation_preview_integrated is True
+    assert workspace.overview_includes_recovery_confirmation_preview is True
+    assert workspace.diagnostics_include_recovery_confirmation_preview is True
+    assert workspace.recovery_confirmation_preview == preview
+    assert preview.confirmation_status == "awaiting_operator_confirmation"
+    assert preview.requires_operator_confirmation is True
+    assert preview.provider_call_made is False
+    assert preview.command_executed is False
+    assert preview.automatic_retry_used is False
+    assert "Recovery Confirmation Preview / 恢复确认预览" in markdown
+    assert "Awaiting Operator Confirmation / 等待操作员确认" in markdown
+    assert "Confirm Recovery Plan / 确认恢复计划" in html
+    assert "Provider Call Made / 已调用 Provider: false" in html
+    assert surface.recovery_confirmation_preview_integrated is True
+    assert surface.overview_includes_recovery_confirmation_preview is True
+    assert surface.diagnostics_include_recovery_confirmation_preview is True
+    assert "Recovery Confirmation Preview / 恢复确认预览" in surface_markdown
 
 
 def test_observer_workspace_excludes_arbitrary_paths(tmp_path: Path) -> None:
