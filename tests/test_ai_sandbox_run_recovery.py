@@ -16,6 +16,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_action_planner_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
+    build_loaded_recovery_state_panel,
+    build_loaded_recovery_state_workspace_smoke_summary,
     render_run_recovery_manifest_html,
     render_run_recovery_manifest_markdown,
     render_run_recovery_smoke_markdown,
@@ -31,6 +33,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
+    render_loaded_recovery_state_panel_html,
+    render_loaded_recovery_state_panel_markdown,
+    render_loaded_recovery_state_workspace_smoke_markdown,
     read_run_recovery_state,
     write_run_recovery_state,
 )
@@ -830,6 +835,121 @@ def test_recovery_state_persistence_renders_public_safe_smoke(
         "unsafe_absolute_target_rejected=true",
     ):
         assert text in smoke_markdown
+
+
+def test_loaded_recovery_state_panel_maps_success_and_failure_states() -> None:
+    manifest = build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(
+        manifest,
+        actions,
+        actions.default_action_id,
+    )
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="success-run",
+    )
+    panel = build_loaded_recovery_state_panel(state)
+
+    assert panel.recovery_state_loaded_into_workspace is True
+    assert panel.loaded_state_schema_version == 1
+    assert panel.loaded_workspace_surface_id == "observer_workspace"
+    assert panel.loaded_selected_action_id == "review_workspace"
+    assert panel.loaded_plan_id == "plan_review_workspace"
+    assert panel.loaded_manifest_stage_count == 10
+    assert panel.loaded_manifest_failed_stage_count == 0
+    assert panel.loaded_actions_count == 2
+    assert panel.loaded_provider_call_made is False
+    assert panel.loaded_command_executed is False
+    assert panel.loaded_automatic_retry is False
+
+    failure_manifest = build_recovery_failure_fixtures()[
+        "invalid_json_mid_variant"
+    ]
+    failure_actions = build_operator_recovery_actions(failure_manifest)
+    failure_plan = build_recovery_action_plan(
+        failure_manifest,
+        failure_actions,
+        "retry_variant_2",
+    )
+    failure_panel = build_loaded_recovery_state_panel(
+        build_run_recovery_state(
+            failure_manifest,
+            failure_actions,
+            failure_plan,
+            run_id="failure-run",
+        )
+    )
+    assert failure_panel.loaded_failed_stage_id == "variant_2"
+    assert failure_panel.loaded_operator_action_required is True
+    assert failure_panel.loaded_selected_action_id == "retry_variant_2"
+    assert failure_panel.loaded_raw_provider_body_persisted is False
+    assert failure_panel.loaded_raw_model_output_persisted is False
+
+
+def test_loaded_recovery_state_panel_renders_safe_smoke() -> None:
+    manifest = build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(
+        manifest,
+        actions,
+        actions.default_action_id,
+    )
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="success-run",
+    )
+    panel = build_loaded_recovery_state_panel(state)
+    markdown = render_loaded_recovery_state_panel_markdown(panel)
+    html = render_loaded_recovery_state_panel_html(panel)
+    smoke = build_loaded_recovery_state_workspace_smoke_summary(state)
+    smoke_markdown = render_loaded_recovery_state_workspace_smoke_markdown(
+        smoke
+    )
+
+    assert smoke["success"] is True
+    assert smoke["recovery_state_loaded_into_workspace"] is True
+    assert smoke["overview_includes_loaded_recovery_state"] is True
+    assert smoke["diagnostics_include_loaded_recovery_state"] is True
+    assert smoke["loaded_state_schema_version"] == 1
+    assert smoke["loaded_selected_action_id"] == "review_workspace"
+    assert smoke["loaded_plan_id"] == "plan_review_workspace"
+    assert smoke["loaded_manifest_stage_count"] == 10
+    assert smoke["loaded_manifest_failed_stage_count"] == 0
+    assert smoke["failure_fixture_loaded_state_present"] is True
+    assert smoke["failure_fixture_loaded_failed_stage_present"] is True
+    assert smoke["failure_fixture_loaded_retry_plan_present"] is True
+    assert smoke["fixed_recovery_state_filename_used"] is True
+    assert smoke["path_traversal_rejected"] is True
+    assert smoke["unsafe_absolute_target_rejected"] is True
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+    for text in (
+        "Loaded recovery state workspace smoke",
+        "已加载恢复状态工作区 smoke",
+        "Loaded Recovery State / 已加载恢复状态",
+        "Recovery State Panel / 恢复状态面板",
+        "Persisted Recovery State / 已保存恢复状态",
+        "Run-scoped State / 运行级状态",
+        "Loaded Selected Plan / 已加载计划",
+        "Loaded Manifest Summary / 已加载清单摘要",
+        "Loaded Actions Summary / 已加载动作摘要",
+        "Public-safe Loaded State / 公开安全已加载状态",
+        "No Raw Provider Body / 不含 Provider 原文",
+        "No Raw Model Output / 不含模型原文",
+        "No Action Execution / 不执行动作",
+        "No Automatic Retry / 无自动重试",
+    ):
+        assert text in smoke_markdown
+    assert "Loaded Recovery State / 已加载恢复状态" in markdown
 
 
 def test_recovery_module_has_no_runtime_side_effect_implementation() -> None:

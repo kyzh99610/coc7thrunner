@@ -93,6 +93,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     RECOVERY_STATE_PERSISTENCE_SMOKE_JSON_NAME,
     RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME,
     RECOVERY_STATE_PERSISTENCE_PREVIEW_NAME,
+    LOADED_RECOVERY_STATE_WORKSPACE_SMOKE_JSON_NAME,
+    LOADED_RECOVERY_STATE_WORKSPACE_SMOKE_MD_NAME,
+    LOADED_RECOVERY_STATE_WORKSPACE_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -2159,6 +2162,33 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_JSON_NAME).exists()
     assert (tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME).exists()
     assert (tmp_path / RECOVERY_STATE_PERSISTENCE_PREVIEW_NAME).exists()
+    loaded_state = payload["loaded_recovery_state_workspace_smoke_summary"]
+    assert loaded_state["success"] is True
+    assert loaded_state["recovery_state_loaded_into_workspace"] is True
+    assert loaded_state["overview_includes_loaded_recovery_state"] is True
+    assert loaded_state["diagnostics_include_loaded_recovery_state"] is True
+    assert loaded_state["loaded_state_schema_version"] == 1
+    assert loaded_state["loaded_workspace_surface_id"] == "observer_workspace"
+    assert loaded_state["loaded_selected_action_id"] == "review_workspace"
+    assert loaded_state["loaded_plan_id"] == "plan_review_workspace"
+    assert loaded_state["loaded_manifest_stage_count"] == 10
+    assert loaded_state["loaded_manifest_failed_stage_count"] == 0
+    assert loaded_state["loaded_actions_count"] == 2
+    assert loaded_state["loaded_provider_call_made"] is False
+    assert loaded_state["loaded_command_executed"] is False
+    assert loaded_state["loaded_automatic_retry"] is False
+    assert loaded_state["loaded_raw_provider_body_persisted"] is False
+    assert loaded_state["loaded_raw_model_output_persisted"] is False
+    assert loaded_state["failure_fixture_loaded_state_present"] is True
+    assert loaded_state["failure_fixture_loaded_failed_stage_present"] is True
+    assert loaded_state["failure_fixture_loaded_retry_plan_present"] is True
+    assert loaded_state["fixed_recovery_state_filename_used"] is True
+    assert loaded_state["path_traversal_rejected"] is True
+    assert loaded_state["unsafe_absolute_target_rejected"] is True
+    assert loaded_state["forbidden_hits"] == []
+    assert (tmp_path / LOADED_RECOVERY_STATE_WORKSPACE_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / LOADED_RECOVERY_STATE_WORKSPACE_SMOKE_MD_NAME).exists()
+    assert (tmp_path / LOADED_RECOVERY_STATE_WORKSPACE_PREVIEW_NAME).exists()
     bundle_manifest = payload["observer_run_bundle_manifest_summary"]
     assert bundle_manifest["run_bundle_manifest_present"] is True
     assert bundle_manifest["bundle_id"]
@@ -3356,6 +3386,38 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in recovery_state_html.casefold()
     assert "http://" not in recovery_state_html.casefold()
     assert "https://" not in recovery_state_html.casefold()
+    loaded_state_md = (
+        tmp_path / LOADED_RECOVERY_STATE_WORKSPACE_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    loaded_state_html = (
+        tmp_path / LOADED_RECOVERY_STATE_WORKSPACE_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Loaded recovery state workspace smoke",
+        "已加载恢复状态工作区 smoke",
+        "Loaded Recovery State / 已加载恢复状态",
+        "Recovery State Panel / 恢复状态面板",
+        "Persisted Recovery State / 已保存恢复状态",
+        "Run-scoped State / 运行级状态",
+        "Loaded Selected Plan / 已加载计划",
+        "Loaded Manifest Summary / 已加载清单摘要",
+        "Loaded Actions Summary / 已加载动作摘要",
+        "Public-safe Loaded State / 公开安全已加载状态",
+        "No Raw Provider Body / 不含 Provider 原文",
+        "No Raw Model Output / 不含模型原文",
+        "No Action Execution / 不执行动作",
+        "No Automatic Retry / 无自动重试",
+        "fixed_recovery_state_filename_used=true",
+        "path_traversal_rejected=true",
+        "unsafe_absolute_target_rejected=true",
+    ):
+        assert text in loaded_state_md
+    assert "Loaded Recovery State / 已加载恢复状态" in loaded_state_html
+    assert "retry_variant_2" in loaded_state_html
+    assert "<script" not in loaded_state_html.casefold()
+    assert "src=" not in loaded_state_html.casefold()
+    assert "http://" not in loaded_state_html.casefold()
+    assert "https://" not in loaded_state_html.casefold()
     bundle_manifest_md = (
         tmp_path / OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

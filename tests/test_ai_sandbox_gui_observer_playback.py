@@ -165,6 +165,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
 )
 from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_action_plan,
+    build_run_recovery_state,
+    build_loaded_recovery_state_panel,
     build_local_provider_run_recovery_manifest,
     build_operator_recovery_actions,
     build_recovery_failure_fixtures,
@@ -5116,6 +5118,57 @@ def test_workspace_recovery_plan_preview_smoke_covers_failure_and_unavailable(
         "Blocked Reason / 阻止原因",
     ):
         assert text in smoke_markdown
+
+
+def test_observer_workspace_shows_loaded_recovery_state(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    manifest = build_local_provider_run_recovery_manifest(
+        {"launcher_completed": True, "completed_runs": 3}
+    )
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(
+        manifest,
+        actions,
+        actions.default_action_id,
+    )
+    panel = build_loaded_recovery_state_panel(
+        build_run_recovery_state(
+            manifest,
+            actions,
+            plan,
+            run_id="workspace-run",
+        )
+    )
+    workspace = build_observer_workspace(
+        playback,
+        actions,
+        plan,
+        panel,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        actions,
+        plan,
+        panel,
+    )
+
+    assert workspace.recovery_state_loaded_into_workspace is True
+    assert workspace.overview_includes_loaded_recovery_state is True
+    assert workspace.diagnostics_include_loaded_recovery_state is True
+    assert workspace.loaded_recovery_state_panel == panel
+    assert panel.loaded_selected_action_id == "review_workspace"
+    assert "Loaded Recovery State / 已加载恢复状态" in markdown
+    assert "Loaded Manifest Summary / 已加载清单摘要" in markdown
+    assert "Loaded Actions Summary / 已加载动作摘要" in html
+    assert surface.recovery_state_loaded_into_workspace is True
+    assert surface.overview_includes_loaded_recovery_state is True
+    assert surface.diagnostics_include_loaded_recovery_state is True
 
 
 def test_observer_workspace_excludes_arbitrary_paths(tmp_path: Path) -> None:

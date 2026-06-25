@@ -23,6 +23,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     OperatorRecoveryAction,
     OperatorRecoveryActions,
     RecoveryActionPlan,
+    LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
     build_operator_recovery_actions,
@@ -1552,6 +1553,10 @@ class ObserverWorkspace:
     overview_includes_recovery_plan_preview: bool = False
     diagnostics_include_recovery_action_plan: bool = False
     recovery_action_plan: RecoveryActionPlan | None = None
+    recovery_state_loaded_into_workspace: bool = False
+    overview_includes_loaded_recovery_state: bool = False
+    diagnostics_include_loaded_recovery_state: bool = False
+    loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1583,6 +1588,11 @@ class ObserverWorkspace:
         payload["recovery_action_plan"] = (
             self.recovery_action_plan.as_payload()
             if self.recovery_action_plan
+            else None
+        )
+        payload["loaded_recovery_state_panel"] = (
+            self.loaded_recovery_state_panel.as_payload()
+            if self.loaded_recovery_state_panel
             else None
         )
         return payload
@@ -1618,6 +1628,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_recovery_plan_preview: bool = False
     diagnostics_include_recovery_action_plan: bool = False
     recovery_action_plan: RecoveryActionPlan | None = None
+    recovery_state_loaded_into_workspace: bool = False
+    overview_includes_loaded_recovery_state: bool = False
+    diagnostics_include_loaded_recovery_state: bool = False
+    loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -1648,6 +1662,11 @@ class GuiObserverWorkspaceSurface:
         payload["recovery_action_plan"] = (
             self.recovery_action_plan.as_payload()
             if self.recovery_action_plan
+            else None
+        )
+        payload["loaded_recovery_state_panel"] = (
+            self.loaded_recovery_state_panel.as_payload()
+            if self.loaded_recovery_state_panel
             else None
         )
         return payload
@@ -10534,6 +10553,99 @@ def _workspace_recovery_plan_diagnostics_html(plan: RecoveryActionPlan) -> str:
     )
 
 
+def _loaded_recovery_state_overview_markdown(
+    panel: LoadedRecoveryStatePanel,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Loaded Recovery State / 已加载恢复状态",
+        "Recovery State Panel / 恢复状态面板",
+        f"run_id={panel.loaded_state_run_id}",
+        f"selected_action_id={panel.loaded_selected_action_id or 'none'}",
+        f"plan_id={panel.loaded_plan_id or 'none'}",
+        f"stage_count={panel.loaded_manifest_stage_count}",
+        f"failed_stage_count={panel.loaded_manifest_failed_stage_count}",
+        "Public-safe Loaded State / 公开安全已加载状态",
+        "No Raw Provider Body / 不含 Provider 原文",
+        "No Raw Model Output / 不含模型原文",
+        "",
+    )
+
+
+def _loaded_recovery_state_diagnostics_markdown(
+    panel: LoadedRecoveryStatePanel,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Persisted Recovery State / 已保存恢复状态",
+        "Run-scoped State / 运行级状态",
+        f"schema_version={panel.loaded_state_schema_version}",
+        f"workspace_surface_id={panel.loaded_workspace_surface_id}",
+        "Loaded Selected Plan / 已加载计划",
+        f"selected_action_id={panel.loaded_selected_action_id or 'none'}",
+        f"plan_id={panel.loaded_plan_id or 'none'}",
+        f"plan_status={panel.loaded_plan_status or 'none'}",
+        "Loaded Manifest Summary / 已加载清单摘要",
+        f"stage_count={panel.loaded_manifest_stage_count}",
+        f"completed_stage_count={panel.loaded_manifest_completed_stage_count}",
+        f"failed_stage_count={panel.loaded_manifest_failed_stage_count}",
+        f"failed_stage_id={panel.loaded_failed_stage_id or 'none'}",
+        "Loaded Actions Summary / 已加载动作摘要",
+        f"action_count={panel.loaded_actions_count}",
+        f"operator_action_required={str(panel.loaded_operator_action_required).lower()}",
+        "No Action Execution / 不执行动作",
+        "No Automatic Retry / 无自动重试",
+        "",
+    )
+
+
+def _loaded_recovery_state_overview_html(
+    panel: LoadedRecoveryStatePanel,
+) -> str:
+    return (
+        '<section class="loaded-recovery-state-panel" data-read-only="true">'
+        "<h3>Loaded Recovery State / 已加载恢复状态</h3>"
+        "<p>Recovery State Panel / 恢复状态面板</p>"
+        f"<p>run_id={escape(panel.loaded_state_run_id)}; "
+        f"selected_action_id={escape(panel.loaded_selected_action_id or 'none')}; "
+        f"plan_id={escape(panel.loaded_plan_id or 'none')}</p>"
+        f"<p>stage_count={panel.loaded_manifest_stage_count}; "
+        f"failed_stage_count={panel.loaded_manifest_failed_stage_count}</p>"
+        "<p>Public-safe Loaded State / 公开安全已加载状态; "
+        "No Raw Provider Body / 不含 Provider 原文; "
+        "No Raw Model Output / 不含模型原文</p>"
+        "</section>"
+    )
+
+
+def _loaded_recovery_state_diagnostics_html(
+    panel: LoadedRecoveryStatePanel,
+) -> str:
+    return (
+        '<section class="loaded-recovery-state-diagnostics" data-read-only="true">'
+        "<h3>Persisted Recovery State / 已保存恢复状态</h3>"
+        "<p>Run-scoped State / 运行级状态</p>"
+        f"<p>schema_version={panel.loaded_state_schema_version}; "
+        f"workspace_surface_id={escape(panel.loaded_workspace_surface_id)}</p>"
+        "<h4>Loaded Selected Plan / 已加载计划</h4>"
+        f"<p>selected_action_id={escape(panel.loaded_selected_action_id or 'none')}; "
+        f"plan_id={escape(panel.loaded_plan_id or 'none')}; "
+        f"plan_status={escape(panel.loaded_plan_status or 'none')}</p>"
+        "<h4>Loaded Manifest Summary / 已加载清单摘要</h4>"
+        f"<p>stage_count={panel.loaded_manifest_stage_count}; "
+        f"completed_stage_count={panel.loaded_manifest_completed_stage_count}; "
+        f"failed_stage_count={panel.loaded_manifest_failed_stage_count}; "
+        f"failed_stage_id={escape(panel.loaded_failed_stage_id or 'none')}</p>"
+        "<h4>Loaded Actions Summary / 已加载动作摘要</h4>"
+        f"<p>action_count={panel.loaded_actions_count}; "
+        "operator_action_required="
+        f"{str(panel.loaded_operator_action_required).lower()}</p>"
+        "<p>No Action Execution / 不执行动作; "
+        "No Automatic Retry / 无自动重试</p>"
+        "</section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -10570,6 +10682,16 @@ def _workspace_from_surface(
             summary.diagnostics_include_recovery_action_plan
         ),
         recovery_action_plan=summary.recovery_action_plan,
+        recovery_state_loaded_into_workspace=(
+            summary.recovery_state_loaded_into_workspace
+        ),
+        overview_includes_loaded_recovery_state=(
+            summary.overview_includes_loaded_recovery_state
+        ),
+        diagnostics_include_loaded_recovery_state=(
+            summary.diagnostics_include_loaded_recovery_state
+        ),
+        loaded_recovery_state_panel=summary.loaded_recovery_state_panel,
     )
 
 
@@ -10577,6 +10699,7 @@ def build_observer_workspace(
     playback_summary: ObserverPlaybackSummary,
     recovery_actions: OperatorRecoveryActions | None = None,
     recovery_action_plan: RecoveryActionPlan | None = None,
+    loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -10711,6 +10834,19 @@ def build_observer_workspace(
             and recovery_action_plan.recovery_action_plan_present
         ),
         recovery_action_plan=recovery_action_plan,
+        recovery_state_loaded_into_workspace=bool(
+            loaded_recovery_state_panel
+            and loaded_recovery_state_panel.recovery_state_loaded_into_workspace
+        ),
+        overview_includes_loaded_recovery_state=bool(
+            loaded_recovery_state_panel
+            and loaded_recovery_state_panel.recovery_state_loaded_into_workspace
+        ),
+        diagnostics_include_loaded_recovery_state=bool(
+            loaded_recovery_state_panel
+            and loaded_recovery_state_panel.recovery_state_loaded_into_workspace
+        ),
+        loaded_recovery_state_panel=loaded_recovery_state_panel,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -10789,6 +10925,22 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.recovery_state_loaded_into_workspace:
+        panel = workspace.loaded_recovery_state_panel
+        if not all(
+            (
+                workspace.overview_includes_loaded_recovery_state,
+                workspace.diagnostics_include_loaded_recovery_state,
+                panel is not None,
+                panel and panel.recovery_state_loaded_into_workspace,
+                panel and not panel.loaded_provider_call_made,
+                panel and not panel.loaded_command_executed,
+                panel and not panel.loaded_automatic_retry,
+                panel and not panel.loaded_raw_provider_body_persisted,
+                panel and not panel.loaded_raw_model_output_persisted,
+            )
+        ):
+            return _empty_observer_workspace()
         if any(
             action.executes_immediately
             or action.automatic_retry
@@ -10848,6 +11000,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
                 )
             )
         if (
+            section.section_id == "overview"
+            and workspace.recovery_state_loaded_into_workspace
+            and workspace.loaded_recovery_state_panel
+        ):
+            lines.extend(
+                _loaded_recovery_state_overview_markdown(
+                    workspace.loaded_recovery_state_panel
+                )
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_recovery_actions_integrated
         ):
@@ -10860,6 +11022,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_recovery_plan_diagnostics_markdown(
                     workspace.recovery_action_plan
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.recovery_state_loaded_into_workspace
+            and workspace.loaded_recovery_state_panel
+        ):
+            lines.extend(
+                _loaded_recovery_state_diagnostics_markdown(
+                    workspace.loaded_recovery_state_panel
                 )
             )
         for artifact_id in section.primary_artifact_ids:
@@ -10936,6 +11108,22 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_recovery_plan_diagnostics_html(
                 workspace.recovery_action_plan
+            )
+        if (
+            section.section_id == "overview"
+            and workspace.recovery_state_loaded_into_workspace
+            and workspace.loaded_recovery_state_panel
+        ):
+            recovery_html += _loaded_recovery_state_overview_html(
+                workspace.loaded_recovery_state_panel
+            )
+        elif (
+            section.section_id == "diagnostics"
+            and workspace.recovery_state_loaded_into_workspace
+            and workspace.loaded_recovery_state_panel
+        ):
+            recovery_html += _loaded_recovery_state_diagnostics_html(
+                workspace.loaded_recovery_state_panel
             )
         section_html.append(
             '<article class="observer-workspace-section">'
@@ -11616,11 +11804,13 @@ def build_gui_observer_workspace_surface_summary(
     playback_summary: ObserverPlaybackSummary,
     recovery_actions: OperatorRecoveryActions | None = None,
     recovery_action_plan: RecoveryActionPlan | None = None,
+    loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
         recovery_actions,
         recovery_action_plan,
+        loaded_recovery_state_panel,
     )
     advanced = next(
         (
@@ -11692,6 +11882,16 @@ def build_gui_observer_workspace_surface_summary(
             workspace.diagnostics_include_recovery_action_plan
         ),
         recovery_action_plan=workspace.recovery_action_plan,
+        recovery_state_loaded_into_workspace=(
+            workspace.recovery_state_loaded_into_workspace
+        ),
+        overview_includes_loaded_recovery_state=(
+            workspace.overview_includes_loaded_recovery_state
+        ),
+        diagnostics_include_loaded_recovery_state=(
+            workspace.diagnostics_include_loaded_recovery_state
+        ),
+        loaded_recovery_state_panel=workspace.loaded_recovery_state_panel,
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
         archive_created=workspace.archive_created,
@@ -11776,6 +11976,20 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.recovery_state_loaded_into_workspace:
+        panel = summary.loaded_recovery_state_panel
+        if not all(
+            (
+                summary.overview_includes_loaded_recovery_state,
+                summary.diagnostics_include_loaded_recovery_state,
+                panel is not None,
+                panel and panel.recovery_state_loaded_into_workspace,
+                panel and not panel.loaded_provider_call_made,
+                panel and not panel.loaded_command_executed,
+                panel and not panel.loaded_automatic_retry,
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     allowed_ids = set(ARTIFACT_LINK_ORDER) | {"artifact_badges"}
     if any(
         artifact_id not in allowed_ids
@@ -11810,6 +12024,14 @@ def render_gui_observer_workspace_surface_markdown(
             and summary.recovery_action_plan
             else ()
         ),
+        *(
+            _loaded_recovery_state_overview_markdown(
+                summary.loaded_recovery_state_panel
+            )
+            if summary.recovery_state_loaded_into_workspace
+            and summary.loaded_recovery_state_panel
+            else ()
+        ),
         "Replay / 回放",
         "Search & Outline / 搜索与大纲",
         "Diagnostics / 诊断",
@@ -11826,6 +12048,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_recovery_plan_preview_integrated
             and summary.recovery_action_plan
+            else ()
+        ),
+        *(
+            _loaded_recovery_state_diagnostics_markdown(
+                summary.loaded_recovery_state_panel
+            )
+            if summary.recovery_state_loaded_into_workspace
+            and summary.loaded_recovery_state_panel
             else ()
         ),
         "Advanced / Export / 高级与导出",
@@ -11887,6 +12117,16 @@ def render_gui_observer_workspace_surface_html(
         diagnostics_recovery_html += _workspace_recovery_plan_diagnostics_html(
             summary.recovery_action_plan
         )
+    if (
+        summary.recovery_state_loaded_into_workspace
+        and summary.loaded_recovery_state_panel
+    ):
+        overview_recovery_html += _loaded_recovery_state_overview_html(
+            summary.loaded_recovery_state_panel
+        )
+        diagnostics_recovery_html += _loaded_recovery_state_diagnostics_html(
+            summary.loaded_recovery_state_panel
+        )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -11917,11 +12157,13 @@ def build_gui_observer_workspace_surface_smoke_summary(
     playback_summary: ObserverPlaybackSummary,
     recovery_actions: OperatorRecoveryActions | None = None,
     recovery_action_plan: RecoveryActionPlan | None = None,
+    loaded_recovery_state_panel: LoadedRecoveryStatePanel | None = None,
 ) -> JsonObject:
     summary = build_gui_observer_workspace_surface_summary(
         playback_summary,
         recovery_actions,
         recovery_action_plan,
+        loaded_recovery_state_panel,
     )
     markdown = render_gui_observer_workspace_surface_markdown(summary)
     html = render_gui_observer_workspace_surface_html(summary)
@@ -11966,6 +12208,16 @@ def build_gui_observer_workspace_surface_smoke_summary(
                         summary.workspace_recovery_plan_preview_integrated,
                         summary.overview_includes_recovery_plan_preview,
                         summary.diagnostics_include_recovery_action_plan,
+                    )
+                )
+            ),
+            (
+                not loaded_recovery_state_panel
+                or all(
+                    (
+                        summary.recovery_state_loaded_into_workspace,
+                        summary.overview_includes_loaded_recovery_state,
+                        summary.diagnostics_include_loaded_recovery_state,
                     )
                 )
             ),

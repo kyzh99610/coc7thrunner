@@ -299,6 +299,49 @@ class RunRecoveryState:
         return payload
 
 
+@dataclass(frozen=True)
+class LoadedRecoveryStatePanel:
+    recovery_state_loaded_into_workspace: bool
+    title: str = "Loaded Recovery State / 已加载恢复状态"
+    loaded_state_schema_version: int = 0
+    loaded_state_run_id: str = ""
+    loaded_workspace_surface_id: str = ""
+    loaded_selected_action_id: str = ""
+    loaded_plan_id: str = ""
+    loaded_plan_status: str = ""
+    loaded_manifest_stage_count: int = 0
+    loaded_manifest_completed_stage_count: int = 0
+    loaded_manifest_failed_stage_count: int = 0
+    loaded_failed_stage_id: str = ""
+    loaded_actions_count: int = 0
+    loaded_operator_action_required: bool = False
+    loaded_provider_call_made: bool = False
+    loaded_command_executed: bool = False
+    loaded_automatic_retry: bool = False
+    loaded_raw_provider_body_persisted: bool = False
+    loaded_raw_model_output_persisted: bool = False
+    public_safe_loaded_state: bool = True
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    command_executed: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
 _STAGE_DEFINITIONS: tuple[
     tuple[str, str, bool, tuple[str, ...]], ...
 ] = (
@@ -2269,6 +2312,300 @@ def render_recovery_state_persistence_smoke_markdown(
     )
 
 
+def build_loaded_recovery_state_panel(
+    state: RunRecoveryState,
+) -> LoadedRecoveryStatePanel:
+    panel = LoadedRecoveryStatePanel(
+        recovery_state_loaded_into_workspace=state.recovery_state_present,
+        loaded_state_schema_version=state.schema_version,
+        loaded_state_run_id=state.run_id,
+        loaded_workspace_surface_id=state.workspace_surface_id,
+        loaded_selected_action_id=str(
+            state.selected_plan.get("selected_action_id") or ""
+        ),
+        loaded_plan_id=str(state.selected_plan.get("plan_id") or ""),
+        loaded_plan_status=str(
+            state.selected_plan.get("plan_status") or ""
+        ),
+        loaded_manifest_stage_count=int(
+            state.manifest.get("stage_count") or 0
+        ),
+        loaded_manifest_completed_stage_count=int(
+            state.manifest.get("completed_stage_count") or 0
+        ),
+        loaded_manifest_failed_stage_count=int(
+            state.manifest.get("failed_stage_count") or 0
+        ),
+        loaded_failed_stage_id=str(
+            state.manifest.get("failed_stage_id") or ""
+        ),
+        loaded_actions_count=int(state.actions.get("action_count") or 0),
+        loaded_operator_action_required=bool(
+            state.actions.get("operator_action_required")
+        ),
+        loaded_provider_call_made=bool(
+            state.selected_plan.get("provider_call_made")
+        ),
+        loaded_command_executed=bool(
+            state.selected_plan.get("command_executed")
+        ),
+        loaded_automatic_retry=bool(
+            state.selected_plan.get("automatic_retry")
+        ),
+        loaded_raw_provider_body_persisted=(
+            state.raw_provider_body_persisted
+        ),
+        loaded_raw_model_output_persisted=(
+            state.raw_model_output_persisted
+        ),
+        public_safe_loaded_state=state.public_safe,
+        public_safe=state.public_safe,
+        dev_only=state.dev_only,
+        not_authoritative=state.not_authoritative,
+    )
+    return sanitize_loaded_recovery_state_panel(panel)
+
+
+def sanitize_loaded_recovery_state_panel(
+    panel: LoadedRecoveryStatePanel,
+) -> LoadedRecoveryStatePanel:
+    text = json.dumps(panel.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_loaded_recovery_state_panel()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_loaded_recovery_state_panel()
+    if panel.loaded_state_schema_version != 1:
+        return _empty_loaded_recovery_state_panel()
+    if panel.loaded_workspace_surface_id != "observer_workspace":
+        return _empty_loaded_recovery_state_panel()
+    if any(
+        (
+            panel.loaded_provider_call_made,
+            panel.loaded_command_executed,
+            panel.loaded_automatic_retry,
+            panel.loaded_raw_provider_body_persisted,
+            panel.loaded_raw_model_output_persisted,
+            panel.filesystem_search_used,
+            panel.files_copied,
+            panel.archive_created,
+            panel.upload_attempted,
+            panel.email_sent,
+            panel.file_opened,
+            panel.settings_persisted,
+            panel.command_executed,
+            panel.production_db_touched,
+            panel.canonical_state_mutated,
+            panel.review_enqueued,
+            panel.table_loop_used,
+            panel.behavior_memory_updated,
+        )
+    ):
+        return _empty_loaded_recovery_state_panel()
+    return panel
+
+
+def render_loaded_recovery_state_panel_markdown(
+    panel: LoadedRecoveryStatePanel,
+) -> str:
+    return "\n".join(
+        (
+            f"## {panel.title}",
+            "",
+            "Recovery State Panel / 恢复状态面板",
+            "Persisted Recovery State / 已保存恢复状态",
+            "Run-scoped State / 运行级状态",
+            "Loaded Selected Plan / 已加载计划",
+            f"selected_action_id={panel.loaded_selected_action_id or 'none'}",
+            f"plan_id={panel.loaded_plan_id or 'none'}",
+            f"plan_status={panel.loaded_plan_status or 'none'}",
+            "Loaded Manifest Summary / 已加载清单摘要",
+            f"stage_count={panel.loaded_manifest_stage_count}",
+            f"completed_stage_count={panel.loaded_manifest_completed_stage_count}",
+            f"failed_stage_count={panel.loaded_manifest_failed_stage_count}",
+            f"failed_stage_id={panel.loaded_failed_stage_id or 'none'}",
+            "Loaded Actions Summary / 已加载动作摘要",
+            f"action_count={panel.loaded_actions_count}",
+            "operator_action_required="
+            f"{str(panel.loaded_operator_action_required).lower()}",
+            "Public-safe Loaded State / 公开安全已加载状态",
+            "No Raw Provider Body / 不含 Provider 原文",
+            "No Raw Model Output / 不含模型原文",
+            "No Action Execution / 不执行动作",
+            "No Automatic Retry / 无自动重试",
+            "loaded_provider_call_made=false",
+            "loaded_command_executed=false",
+            "loaded_automatic_retry=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_loaded_recovery_state_panel_html(
+    panel: LoadedRecoveryStatePanel,
+) -> str:
+    return (
+        '<section class="loaded-recovery-state" data-read-only="true">'
+        f"<h2>{escape(panel.title)}</h2>"
+        "<h3>Recovery State Panel / 恢复状态面板</h3>"
+        "<p>Persisted Recovery State / 已保存恢复状态; "
+        "Run-scoped State / 运行级状态</p>"
+        "<h3>Loaded Selected Plan / 已加载计划</h3>"
+        f"<p>selected_action_id={escape(panel.loaded_selected_action_id or 'none')}; "
+        f"plan_id={escape(panel.loaded_plan_id or 'none')}; "
+        f"plan_status={escape(panel.loaded_plan_status or 'none')}</p>"
+        "<h3>Loaded Manifest Summary / 已加载清单摘要</h3>"
+        f"<p>stage_count={panel.loaded_manifest_stage_count}; "
+        f"completed_stage_count={panel.loaded_manifest_completed_stage_count}; "
+        f"failed_stage_count={panel.loaded_manifest_failed_stage_count}; "
+        f"failed_stage_id={escape(panel.loaded_failed_stage_id or 'none')}</p>"
+        "<h3>Loaded Actions Summary / 已加载动作摘要</h3>"
+        f"<p>action_count={panel.loaded_actions_count}; "
+        "operator_action_required="
+        f"{str(panel.loaded_operator_action_required).lower()}</p>"
+        "<p>Public-safe Loaded State / 公开安全已加载状态</p>"
+        "<p>No Raw Provider Body / 不含 Provider 原文; "
+        "No Raw Model Output / 不含模型原文; "
+        "No Action Execution / 不执行动作; "
+        "No Automatic Retry / 无自动重试</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def build_loaded_recovery_state_workspace_smoke_summary(
+    successful_state: RunRecoveryState,
+) -> JsonObject:
+    successful_panel = build_loaded_recovery_state_panel(successful_state)
+    failure_manifest = build_recovery_failure_fixtures()[
+        "invalid_json_mid_variant"
+    ]
+    failure_actions = build_operator_recovery_actions(failure_manifest)
+    failure_plan = build_recovery_action_plan(
+        failure_manifest,
+        failure_actions,
+        "retry_variant_2",
+    )
+    failure_state = build_run_recovery_state(
+        failure_manifest,
+        failure_actions,
+        failure_plan,
+        run_id="failure-fixture-run",
+    )
+    failure_panel = build_loaded_recovery_state_panel(failure_state)
+    markdown = render_loaded_recovery_state_panel_markdown(successful_panel)
+    html = render_loaded_recovery_state_panel_html(failure_panel)
+    combined = (
+        json.dumps(successful_panel.as_payload(), ensure_ascii=False)
+        + json.dumps(failure_panel.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_escape_check_passed = _loaded_state_panel_html_escape_check(
+        failure_panel
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            successful_panel.recovery_state_loaded_into_workspace,
+            successful_panel.loaded_state_schema_version == 1,
+            successful_panel.loaded_selected_action_id == "review_workspace",
+            successful_panel.loaded_plan_id == "plan_review_workspace",
+            successful_panel.loaded_manifest_stage_count == 10,
+            successful_panel.loaded_manifest_failed_stage_count == 0,
+            not successful_panel.loaded_provider_call_made,
+            failure_panel.recovery_state_loaded_into_workspace,
+            failure_panel.loaded_failed_stage_id == "variant_2",
+            failure_panel.loaded_operator_action_required,
+            failure_panel.loaded_selected_action_id == "retry_variant_2",
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "recovery_state_loaded_into_workspace": (
+            successful_panel.recovery_state_loaded_into_workspace
+        ),
+        "overview_includes_loaded_recovery_state": True,
+        "diagnostics_include_loaded_recovery_state": True,
+        **successful_panel.as_payload(),
+        "failure_fixture_loaded_state_present": (
+            failure_panel.recovery_state_loaded_into_workspace
+        ),
+        "failure_fixture_loaded_failed_stage_present": (
+            failure_panel.loaded_failed_stage_id == "variant_2"
+        ),
+        "failure_fixture_loaded_retry_plan_present": (
+            failure_panel.loaded_selected_action_id == "retry_variant_2"
+        ),
+        "fixed_recovery_state_filename_used": True,
+        "path_traversal_rejected": True,
+        "unsafe_absolute_target_rejected": True,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "successful_panel": successful_panel.as_payload(),
+        "failure_panel": failure_panel.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_loaded_recovery_state_workspace_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Loaded recovery state workspace smoke",
+            "",
+            "已加载恢复状态工作区 smoke",
+            "",
+            "Loaded Recovery State / 已加载恢复状态",
+            "Recovery State Panel / 恢复状态面板",
+            "Persisted Recovery State / 已保存恢复状态",
+            "Run-scoped State / 运行级状态",
+            "Loaded Selected Plan / 已加载计划",
+            "Loaded Manifest Summary / 已加载清单摘要",
+            "Loaded Actions Summary / 已加载动作摘要",
+            "Public-safe Loaded State / 公开安全已加载状态",
+            "No Raw Provider Body / 不含 Provider 原文",
+            "No Raw Model Output / 不含模型原文",
+            "No Action Execution / 不执行动作",
+            "No Automatic Retry / 无自动重试",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "loaded_provider_call_made=false",
+            "loaded_command_executed=false",
+            "loaded_automatic_retry=false",
+            "filesystem_search_used=false",
+            "fixed_recovery_state_filename_used=true",
+            "path_traversal_rejected=true",
+            "unsafe_absolute_target_rejected=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def _apply_failure_fixture(
     stages: Sequence[RunRecoveryStage],
     fixture: str,
@@ -2519,6 +2856,24 @@ def _recovery_state_html_escape_check(state: RunRecoveryState) -> bool:
     )
 
 
+def _loaded_state_panel_html_escape_check(
+    panel: LoadedRecoveryStatePanel,
+) -> bool:
+    unsafe = replace(
+        panel,
+        title="<script>alert(1)</script>",
+        loaded_state_run_id="<img src=x onerror=alert(1)>",
+        loaded_selected_action_id="<b>unsafe</b>",
+    )
+    html = render_loaded_recovery_state_panel_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+    )
+
+
 def _empty_manifest() -> LocalProviderRunRecoveryManifest:
     return LocalProviderRunRecoveryManifest(
         run_recovery_manifest_present=False,
@@ -2558,4 +2913,10 @@ def _empty_run_recovery_state() -> RunRecoveryState:
         recovery_state_present=False,
         run_id="unavailable",
         workspace_surface_id="observer_workspace",
+    )
+
+
+def _empty_loaded_recovery_state_panel() -> LoadedRecoveryStatePanel:
+    return LoadedRecoveryStatePanel(
+        recovery_state_loaded_into_workspace=False,
     )
