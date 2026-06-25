@@ -451,6 +451,54 @@ class RecoveryConfirmationDecision:
         return payload
 
 
+@dataclass(frozen=True)
+class RecoveryExecutionEligibility:
+    recovery_execution_eligibility_present: bool
+    schema_version: int = 1
+    eligible_for_future_execution: bool = False
+    eligibility_status: str = "blocked"
+    selected_decision_id: str = ""
+    selected_plan_id: str = ""
+    selected_action_id: str = ""
+    decision_confirmed: bool = False
+    decision_cancelled: bool = False
+    decision_deferred: bool = False
+    decision_matches_plan: bool = False
+    plan_matches_loaded_state: bool = False
+    target_stage_eligible: bool = False
+    preserved_stages_valid: bool = False
+    provider_call_planned: bool = False
+    provider_call_made: bool = False
+    command_execution_planned: bool = False
+    command_executed: bool = False
+    automatic_retry: bool = False
+    automatic_retry_used: bool = False
+    execution_started: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    blocked_reason: str = ""
+    public_safe_eligibility_summary: str = ""
+    public_safe_eligibility_summary_present: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
 _STAGE_DEFINITIONS: tuple[
     tuple[str, str, bool, tuple[str, ...]], ...
 ] = (
@@ -2731,6 +2779,586 @@ def render_recovery_confirmation_decision_smoke_markdown(
     )
 
 
+def build_recovery_execution_eligibility(
+    decision_record: RecoveryConfirmationDecision,
+    selected_plan: RecoveryActionPlan,
+    loaded_state: RunRecoveryState,
+) -> RecoveryExecutionEligibility:
+    raw_payload = {
+        "decision": decision_record.as_payload(),
+        "plan": selected_plan.as_payload(),
+        "state": loaded_state.as_payload(),
+    }
+    raw_text = json.dumps(raw_payload, ensure_ascii=False)
+    safety_blocked_reason = ""
+    if _forbidden_hits(raw_text):
+        safety_blocked_reason = "forbidden_marker_present"
+    elif "data\\coc_runner.db" in raw_text.casefold().replace("/", "\\"):
+        safety_blocked_reason = "production_db_path_included"
+
+    decision = sanitize_recovery_confirmation_decision(decision_record)
+    plan = sanitize_recovery_action_plan(selected_plan)
+    state = sanitize_run_recovery_state(loaded_state)
+    state_plan = _safe_mapping(state.selected_plan)
+    state_manifest = _safe_mapping(state.manifest)
+
+    decision_matches_plan = (
+        decision.selected_plan_id == plan.plan_id
+        and decision.selected_action_id == plan.selected_action_id
+    )
+    plan_matches_loaded_state = (
+        str(state_plan.get("plan_id") or "") == plan.plan_id
+        and str(state_plan.get("selected_action_id") or "") == plan.selected_action_id
+        and str(state_plan.get("target_stage_id") or "") == plan.target_stage_id
+    )
+    failed_stage_id = str(state_manifest.get("failed_stage_id") or "")
+    target_stage_eligible = (
+        bool(plan.target_stage_id)
+        and plan.target_stage_id == failed_stage_id
+        and plan.target_stage_id
+        in (*plan.stages_to_retry, *plan.stages_to_skip, plan.safe_resume_point)
+    )
+    preserved_stages_valid = (
+        int(state_manifest.get("completed_stage_count") or 0)
+        >= len(plan.stages_to_preserve)
+    )
+    provider_call_made = bool(
+        decision_record.provider_call_made
+        or selected_plan.provider_call_made
+        or state_plan.get("provider_call_made")
+    )
+    command_executed = bool(
+        decision_record.command_executed
+        or selected_plan.command_executed
+        or loaded_state.command_executed
+        or state_plan.get("command_executed")
+    )
+    command_execution_planned = bool(
+        selected_plan.command_execution_planned
+        or state_plan.get("command_execution_planned")
+    )
+    automatic_retry = bool(
+        selected_plan.automatic_retry
+        or state_plan.get("automatic_retry")
+    )
+    automatic_retry_used = bool(
+        decision_record.automatic_retry_used
+        or state_manifest.get("automatic_retry_used")
+    )
+    raw_provider_body_persisted = bool(
+        decision_record.raw_provider_body_persisted
+        or selected_plan.raw_provider_body_persisted
+        or loaded_state.raw_provider_body_persisted
+    )
+    raw_model_output_persisted = bool(
+        decision_record.raw_model_output_persisted
+        or selected_plan.raw_model_output_persisted
+        or loaded_state.raw_model_output_persisted
+    )
+    execution_started = decision_record.execution_started
+
+    blocked_reason = safety_blocked_reason
+    if not blocked_reason and provider_call_made:
+        blocked_reason = "provider_call_made_before_execution"
+    if not blocked_reason and command_execution_planned:
+        blocked_reason = "command_execution_planned"
+    if not blocked_reason and command_executed:
+        blocked_reason = "command_executed_before_execution"
+    if not blocked_reason and automatic_retry:
+        blocked_reason = "automatic_retry_planned"
+    if not blocked_reason and automatic_retry_used:
+        blocked_reason = "automatic_retry_used"
+    if not blocked_reason and execution_started:
+        blocked_reason = "execution_started"
+    if not blocked_reason and raw_provider_body_persisted:
+        blocked_reason = "raw_provider_body_persisted"
+    if not blocked_reason and raw_model_output_persisted:
+        blocked_reason = "raw_model_output_persisted"
+    if not blocked_reason and not decision.recovery_confirmation_decision_present:
+        blocked_reason = "decision_missing"
+    if not blocked_reason and decision.operator_cancelled:
+        blocked_reason = "operator_cancelled"
+    if not blocked_reason and decision.operator_deferred:
+        blocked_reason = "operator_deferred"
+    if (
+        not blocked_reason
+        and (
+            not plan.recovery_action_plan_present
+            or plan.plan_status != "ready_for_confirmation"
+        )
+    ):
+        blocked_reason = "plan_not_found"
+    if not blocked_reason and not decision_matches_plan:
+        blocked_reason = "decision_plan_mismatch"
+    if not blocked_reason and not plan_matches_loaded_state:
+        blocked_reason = "plan_state_mismatch"
+    if not blocked_reason and not target_stage_eligible:
+        blocked_reason = "target_stage_not_eligible"
+    if not blocked_reason and not preserved_stages_valid:
+        blocked_reason = "preserved_stage_invalid"
+    if (
+        not blocked_reason
+        and any(
+            (
+                decision_record.filesystem_search_used,
+                decision_record.files_copied,
+                decision_record.archive_created,
+                decision_record.upload_attempted,
+                decision_record.email_sent,
+                decision_record.file_opened,
+                decision_record.settings_persisted,
+                selected_plan.filesystem_search_used,
+                selected_plan.files_copied,
+                selected_plan.archive_created,
+                selected_plan.upload_attempted,
+                selected_plan.email_sent,
+                selected_plan.file_opened,
+                selected_plan.settings_persisted,
+                loaded_state.filesystem_search_used,
+                loaded_state.files_copied,
+                loaded_state.archive_created,
+                loaded_state.upload_attempted,
+                loaded_state.email_sent,
+                loaded_state.file_opened,
+                loaded_state.settings_persisted,
+                loaded_state.production_db_touched,
+                loaded_state.canonical_state_mutated,
+                loaded_state.review_enqueued,
+                loaded_state.table_loop_used,
+                loaded_state.behavior_memory_updated,
+            )
+        )
+    ):
+        blocked_reason = "safety_boundary_failed"
+
+    eligible = blocked_reason == ""
+    summary = (
+        "Confirmed retry plan is eligible for a future explicit execution "
+        "step, but no execution occurs in this phase."
+        if eligible
+        else f"Recovery execution is blocked: {blocked_reason}."
+    )
+    eligibility = RecoveryExecutionEligibility(
+        recovery_execution_eligibility_present=True,
+        eligible_for_future_execution=eligible,
+        eligibility_status=(
+            "eligible_not_executed" if eligible else "blocked"
+        ),
+        selected_decision_id=decision.decision_id,
+        selected_plan_id=plan.plan_id,
+        selected_action_id=plan.selected_action_id,
+        decision_confirmed=decision.operator_confirmed,
+        decision_cancelled=decision.operator_cancelled,
+        decision_deferred=decision.operator_deferred,
+        decision_matches_plan=decision_matches_plan,
+        plan_matches_loaded_state=plan_matches_loaded_state,
+        target_stage_eligible=target_stage_eligible,
+        preserved_stages_valid=preserved_stages_valid,
+        provider_call_planned=plan.provider_call_planned,
+        provider_call_made=provider_call_made,
+        command_execution_planned=command_execution_planned,
+        command_executed=command_executed,
+        automatic_retry=automatic_retry,
+        automatic_retry_used=automatic_retry_used,
+        execution_started=execution_started,
+        raw_provider_body_persisted=raw_provider_body_persisted,
+        raw_model_output_persisted=raw_model_output_persisted,
+        blocked_reason=blocked_reason,
+        public_safe_eligibility_summary=summary,
+        public_safe_eligibility_summary_present=True,
+        public_safe=(
+            decision.public_safe and plan.public_safe and state.public_safe
+        ),
+        dev_only=decision.dev_only and plan.dev_only and state.dev_only,
+        not_authoritative=(
+            decision.not_authoritative and plan.not_authoritative and state.not_authoritative
+        ),
+        production_db_touched=loaded_state.production_db_touched,
+        canonical_state_mutated=loaded_state.canonical_state_mutated,
+        review_enqueued=loaded_state.review_enqueued,
+        table_loop_used=loaded_state.table_loop_used,
+        behavior_memory_updated=loaded_state.behavior_memory_updated,
+    )
+    return sanitize_recovery_execution_eligibility(eligibility)
+
+
+def sanitize_recovery_execution_eligibility(
+    eligibility: RecoveryExecutionEligibility,
+) -> RecoveryExecutionEligibility:
+    text = json.dumps(eligibility.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_recovery_execution_eligibility()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_recovery_execution_eligibility()
+    if eligibility.schema_version != 1:
+        return _empty_recovery_execution_eligibility()
+    if eligibility.eligibility_status not in {"eligible_not_executed", "blocked"}:
+        return _empty_recovery_execution_eligibility()
+    if eligibility.eligible_for_future_execution and (
+        eligibility.eligibility_status != "eligible_not_executed"
+        or eligibility.blocked_reason
+    ):
+        return _empty_recovery_execution_eligibility()
+    if not eligibility.eligible_for_future_execution and (
+        eligibility.eligibility_status != "blocked"
+        or not eligibility.blocked_reason
+    ):
+        return _empty_recovery_execution_eligibility()
+    if eligibility.selected_decision_id and not re.fullmatch(
+        r"decision_(confirm|cancel|defer)_[a-z0-9_]+",
+        eligibility.selected_decision_id,
+    ):
+        return _empty_recovery_execution_eligibility()
+    if eligibility.selected_plan_id and not re.fullmatch(
+        r"[a-z0-9_]+",
+        eligibility.selected_plan_id,
+    ):
+        return _empty_recovery_execution_eligibility()
+    if eligibility.selected_action_id and not re.fullmatch(
+        r"[a-z0-9_]+",
+        eligibility.selected_action_id,
+    ):
+        return _empty_recovery_execution_eligibility()
+    if any(
+        (
+            eligibility.provider_call_made,
+            eligibility.command_execution_planned,
+            eligibility.command_executed,
+            eligibility.automatic_retry,
+            eligibility.automatic_retry_used,
+            eligibility.execution_started,
+            eligibility.raw_provider_body_persisted,
+            eligibility.raw_model_output_persisted,
+            eligibility.filesystem_search_used,
+            eligibility.files_copied,
+            eligibility.archive_created,
+            eligibility.upload_attempted,
+            eligibility.email_sent,
+            eligibility.file_opened,
+            eligibility.settings_persisted,
+            eligibility.production_db_touched,
+            eligibility.canonical_state_mutated,
+            eligibility.review_enqueued,
+            eligibility.table_loop_used,
+            eligibility.behavior_memory_updated,
+        )
+    ):
+        if eligibility.eligible_for_future_execution:
+            return _empty_recovery_execution_eligibility()
+    return eligibility
+
+
+def render_recovery_execution_eligibility_markdown(
+    eligibility: RecoveryExecutionEligibility,
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery Execution Eligibility / 恢复执行资格",
+            "",
+            "Eligible Not Executed / 可执行但未执行",
+            "Blocked / 已阻止",
+            f"eligibility_status={eligibility.eligibility_status}",
+            f"eligible_for_future_execution={str(eligibility.eligible_for_future_execution).lower()}",
+            f"selected_decision_id={eligibility.selected_decision_id}",
+            f"selected_plan_id={eligibility.selected_plan_id}",
+            f"selected_action_id={eligibility.selected_action_id}",
+            "Decision Matches Plan / 决定匹配计划",
+            f"decision_matches_plan={str(eligibility.decision_matches_plan).lower()}",
+            "Plan Matches Loaded State / 计划匹配已加载状态",
+            f"plan_matches_loaded_state={str(eligibility.plan_matches_loaded_state).lower()}",
+            "Target Stage Eligible / 目标阶段可用",
+            f"target_stage_eligible={str(eligibility.target_stage_eligible).lower()}",
+            "Preserved Stages Valid / 保留阶段有效",
+            f"preserved_stages_valid={str(eligibility.preserved_stages_valid).lower()}",
+            "Execution Not Started / 未开始执行",
+            "execution_started=false",
+            "Provider Call Made / 已调用 Provider",
+            f"provider_call_planned={str(eligibility.provider_call_planned).lower()}",
+            "provider_call_made=false",
+            "Command Executed / 已执行命令",
+            "command_executed=false",
+            "No Automatic Retry / 无自动重试",
+            "automatic_retry_used=false",
+            "Public-safe Eligibility Summary / 公开安全资格摘要",
+            eligibility.public_safe_eligibility_summary,
+            "Blocked Reason / 阻止原因",
+            f"blocked_reason={eligibility.blocked_reason or 'none'}",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_recovery_execution_eligibility_html(
+    eligibility: RecoveryExecutionEligibility,
+) -> str:
+    return (
+        '<section class="recovery-execution-eligibility" data-gate-only="true">'
+        "<h2>Recovery Execution Eligibility / 恢复执行资格</h2>"
+        f"<p>eligibility_status={escape(eligibility.eligibility_status)}; "
+        "Eligible Not Executed / 可执行但未执行; Blocked / 已阻止</p>"
+        f"<p>selected_decision_id={escape(eligibility.selected_decision_id)}; "
+        f"selected_plan_id={escape(eligibility.selected_plan_id)}; "
+        f"selected_action_id={escape(eligibility.selected_action_id)}</p>"
+        "<p>Decision Matches Plan / 决定匹配计划: "
+        f"{str(eligibility.decision_matches_plan).lower()}; "
+        "Plan Matches Loaded State / 计划匹配已加载状态: "
+        f"{str(eligibility.plan_matches_loaded_state).lower()}</p>"
+        "<p>Target Stage Eligible / 目标阶段可用: "
+        f"{str(eligibility.target_stage_eligible).lower()}; "
+        "Preserved Stages Valid / 保留阶段有效: "
+        f"{str(eligibility.preserved_stages_valid).lower()}</p>"
+        "<p>Execution Not Started / 未开始执行; "
+        "Provider Call Made / 已调用 Provider: false; "
+        "Command Executed / 已执行命令: false; "
+        "No Automatic Retry / 无自动重试</p>"
+        "<h3>Public-safe Eligibility Summary / 公开安全资格摘要</h3>"
+        f"<p>{escape(eligibility.public_safe_eligibility_summary)}</p>"
+        "<h3>Blocked Reason / 阻止原因</h3>"
+        f"<p>{escape(eligibility.blocked_reason or 'none')}</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def build_recovery_execution_eligibility_smoke_summary() -> JsonObject:
+    fixtures = build_recovery_failure_fixtures()
+    manifest = fixtures["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    retry_plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        retry_plan,
+        run_id="failure_fixture_run",
+    )
+    preview = build_recovery_confirmation_preview(state, retry_plan)
+    confirm = build_recovery_confirmation_decision(preview, "confirm")
+    cancel = build_recovery_confirmation_decision(preview, "cancel")
+    defer = build_recovery_confirmation_decision(preview, "defer")
+    eligible = build_recovery_execution_eligibility(confirm, retry_plan, state)
+    cancel_blocked = build_recovery_execution_eligibility(cancel, retry_plan, state)
+    defer_blocked = build_recovery_execution_eligibility(defer, retry_plan, state)
+    unknown_plan = build_recovery_action_plan(manifest, actions, "not_available")
+    unknown_blocked = build_recovery_execution_eligibility(
+        confirm,
+        unknown_plan,
+        state,
+    )
+    mismatch_decision = replace(
+        confirm,
+        selected_plan_id="plan_review_workspace",
+        selected_action_id="review_workspace",
+    )
+    mismatch_blocked = build_recovery_execution_eligibility(
+        mismatch_decision,
+        retry_plan,
+        state,
+    )
+    raw_body_blocked = build_recovery_execution_eligibility(
+        replace(confirm, raw_provider_body_persisted=True),
+        retry_plan,
+        state,
+    )
+    raw_model_blocked = build_recovery_execution_eligibility(
+        replace(confirm, raw_model_output_persisted=True),
+        retry_plan,
+        state,
+    )
+    provider_call_blocked = build_recovery_execution_eligibility(
+        replace(confirm, provider_call_made=True),
+        retry_plan,
+        state,
+    )
+    command_blocked = build_recovery_execution_eligibility(
+        replace(confirm, command_executed=True),
+        retry_plan,
+        state,
+    )
+    target_blocked = build_recovery_execution_eligibility(
+        confirm,
+        retry_plan,
+        replace(
+            state,
+            manifest={**dict(state.manifest), "failed_stage_id": "variant_3"},
+        ),
+    )
+    preserved_blocked = build_recovery_execution_eligibility(
+        confirm,
+        retry_plan,
+        replace(
+            state,
+            manifest={**dict(state.manifest), "completed_stage_count": 2},
+        ),
+    )
+    markdown = render_recovery_execution_eligibility_markdown(eligible)
+    html = render_recovery_execution_eligibility_html(eligible)
+    combined = (
+        json.dumps(eligible.as_payload(), ensure_ascii=False)
+        + json.dumps(cancel_blocked.as_payload(), ensure_ascii=False)
+        + json.dumps(defer_blocked.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_escape_check_passed = _recovery_execution_eligibility_html_escape_check(
+        eligible
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            eligible.recovery_execution_eligibility_present,
+            eligible.eligible_for_future_execution,
+            eligible.eligibility_status == "eligible_not_executed",
+            eligible.decision_confirmed,
+            eligible.decision_matches_plan,
+            eligible.plan_matches_loaded_state,
+            eligible.target_stage_eligible,
+            eligible.preserved_stages_valid,
+            eligible.provider_call_planned,
+            not eligible.provider_call_made,
+            not eligible.command_execution_planned,
+            not eligible.command_executed,
+            not eligible.automatic_retry,
+            not eligible.automatic_retry_used,
+            not eligible.execution_started,
+            cancel_blocked.blocked_reason == "operator_cancelled",
+            defer_blocked.blocked_reason == "operator_deferred",
+            unknown_blocked.blocked_reason == "plan_not_found",
+            mismatch_blocked.blocked_reason == "decision_plan_mismatch",
+            raw_body_blocked.blocked_reason == "raw_provider_body_persisted",
+            raw_model_blocked.blocked_reason == "raw_model_output_persisted",
+            provider_call_blocked.blocked_reason == "provider_call_made_before_execution",
+            command_blocked.blocked_reason == "command_executed_before_execution",
+            target_blocked.blocked_reason == "target_stage_not_eligible",
+            preserved_blocked.blocked_reason == "preserved_stage_invalid",
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "recovery_execution_eligibility_present": (
+            eligible.recovery_execution_eligibility_present
+        ),
+        "eligible_for_future_execution": eligible.eligible_for_future_execution,
+        "eligibility_status": eligible.eligibility_status,
+        "selected_decision_id": eligible.selected_decision_id,
+        "selected_plan_id": eligible.selected_plan_id,
+        "selected_action_id": eligible.selected_action_id,
+        "decision_confirmed": eligible.decision_confirmed,
+        "decision_cancelled": eligible.decision_cancelled,
+        "decision_deferred": eligible.decision_deferred,
+        "decision_matches_plan": eligible.decision_matches_plan,
+        "plan_matches_loaded_state": eligible.plan_matches_loaded_state,
+        "target_stage_eligible": eligible.target_stage_eligible,
+        "preserved_stages_valid": eligible.preserved_stages_valid,
+        "provider_call_planned": eligible.provider_call_planned,
+        "provider_call_made": eligible.provider_call_made,
+        "command_execution_planned": eligible.command_execution_planned,
+        "command_executed": eligible.command_executed,
+        "automatic_retry": eligible.automatic_retry,
+        "automatic_retry_used": eligible.automatic_retry_used,
+        "execution_started": eligible.execution_started,
+        "cancel_decision_blocked": bool(cancel_blocked.blocked_reason),
+        "defer_decision_blocked": bool(defer_blocked.blocked_reason),
+        "unknown_plan_blocked": bool(unknown_blocked.blocked_reason),
+        "mismatch_blocked": bool(mismatch_blocked.blocked_reason),
+        "raw_body_blocked": bool(raw_body_blocked.blocked_reason),
+        "raw_model_output_blocked": bool(raw_model_blocked.blocked_reason),
+        "provider_call_made_blocked": bool(provider_call_blocked.blocked_reason),
+        "command_executed_blocked": bool(command_blocked.blocked_reason),
+        "target_stage_not_eligible_blocked": bool(target_blocked.blocked_reason),
+        "preserved_stage_invalid_blocked": bool(preserved_blocked.blocked_reason),
+        "blocked_reason_present": bool(cancel_blocked.blocked_reason),
+        "public_safe_eligibility_summary_present": (
+            eligible.public_safe_eligibility_summary_present
+        ),
+        "raw_provider_body_persisted": eligible.raw_provider_body_persisted,
+        "raw_model_output_persisted": eligible.raw_model_output_persisted,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "forbidden_hits": forbidden_hits,
+        "eligibility": eligible.as_payload(),
+        "cancel_blocked": cancel_blocked.as_payload(),
+        "defer_blocked": defer_blocked.as_payload(),
+        "unknown_plan_blocked_report": unknown_blocked.as_payload(),
+        "mismatch_blocked_report": mismatch_blocked.as_payload(),
+        "raw_body_blocked_report": raw_body_blocked.as_payload(),
+        "raw_model_output_blocked_report": raw_model_blocked.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_recovery_execution_eligibility_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery execution eligibility smoke",
+            "",
+            "恢复执行资格 smoke",
+            "",
+            "Recovery Execution Eligibility / 恢复执行资格",
+            "Eligible Not Executed / 可执行但未执行",
+            "Blocked / 已阻止",
+            "Decision Matches Plan / 决定匹配计划",
+            "Plan Matches Loaded State / 计划匹配已加载状态",
+            "Target Stage Eligible / 目标阶段可用",
+            "Preserved Stages Valid / 保留阶段有效",
+            "Execution Not Started / 未开始执行",
+            "Provider Call Made / 已调用 Provider",
+            "Command Executed / 已执行命令",
+            "No Automatic Retry / 无自动重试",
+            "Public-safe Eligibility Summary / 公开安全资格摘要",
+            "Blocked Reason / 阻止原因",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -4065,6 +4693,25 @@ def _recovery_confirmation_decision_html_escape_check(
     )
 
 
+def _recovery_execution_eligibility_html_escape_check(
+    eligibility: RecoveryExecutionEligibility,
+) -> bool:
+    unsafe = replace(
+        eligibility,
+        selected_decision_id="decision_confirm_plan_<script>alert(1)</script>",
+        public_safe_eligibility_summary="<img src=x onerror=alert(1)>",
+        blocked_reason="<b>unsafe</b>",
+    )
+    html = render_recovery_execution_eligibility_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+    )
+
+
 def _empty_manifest() -> LocalProviderRunRecoveryManifest:
     return LocalProviderRunRecoveryManifest(
         run_recovery_manifest_present=False,
@@ -4142,4 +4789,16 @@ def _empty_recovery_confirmation_decision() -> RecoveryConfirmationDecision:
         public_safe_decision_summary=(
             "No recovery decision was recorded because validation failed."
         ),
+    )
+
+
+def _empty_recovery_execution_eligibility() -> RecoveryExecutionEligibility:
+    return RecoveryExecutionEligibility(
+        recovery_execution_eligibility_present=False,
+        eligibility_status="blocked",
+        blocked_reason="eligibility_validation_failed",
+        public_safe_eligibility_summary=(
+            "Recovery execution eligibility failed public-safe validation."
+        ),
+        public_safe_eligibility_summary_present=True,
     )

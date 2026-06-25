@@ -102,6 +102,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     RECOVERY_CONFIRMATION_DECISION_SMOKE_JSON_NAME,
     RECOVERY_CONFIRMATION_DECISION_SMOKE_MD_NAME,
     RECOVERY_CONFIRMATION_DECISION_PREVIEW_NAME,
+    RECOVERY_EXECUTION_ELIGIBILITY_SMOKE_JSON_NAME,
+    RECOVERY_EXECUTION_ELIGIBILITY_SMOKE_MD_NAME,
+    RECOVERY_EXECUTION_ELIGIBILITY_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -2215,6 +2218,53 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / RECOVERY_CONFIRMATION_DECISION_SMOKE_MD_NAME).exists()
     assert (tmp_path / RECOVERY_CONFIRMATION_DECISION_PREVIEW_NAME).exists()
     assert (tmp_path / "recovery-confirmation-decision.json").exists()
+    eligibility = payload["recovery_execution_eligibility_smoke_summary"]
+    assert eligibility["success"] is True
+    assert eligibility["recovery_execution_eligibility_present"] is True
+    assert eligibility["eligible_for_future_execution"] is True
+    assert eligibility["eligibility_status"] == "eligible_not_executed"
+    assert (
+        eligibility["selected_decision_id"]
+        == "decision_confirm_plan_retry_variant_2"
+    )
+    assert eligibility["selected_plan_id"] == "plan_retry_variant_2"
+    assert eligibility["selected_action_id"] == "retry_variant_2"
+    assert eligibility["decision_confirmed"] is True
+    assert eligibility["decision_cancelled"] is False
+    assert eligibility["decision_deferred"] is False
+    assert eligibility["decision_matches_plan"] is True
+    assert eligibility["plan_matches_loaded_state"] is True
+    assert eligibility["target_stage_eligible"] is True
+    assert eligibility["preserved_stages_valid"] is True
+    assert eligibility["provider_call_planned"] is True
+    assert eligibility["provider_call_made"] is False
+    assert eligibility["command_execution_planned"] is False
+    assert eligibility["command_executed"] is False
+    assert eligibility["automatic_retry"] is False
+    assert eligibility["automatic_retry_used"] is False
+    assert eligibility["execution_started"] is False
+    assert eligibility["cancel_decision_blocked"] is True
+    assert eligibility["defer_decision_blocked"] is True
+    assert eligibility["unknown_plan_blocked"] is True
+    assert eligibility["mismatch_blocked"] is True
+    assert eligibility["raw_body_blocked"] is True
+    assert eligibility["raw_model_output_blocked"] is True
+    assert eligibility["blocked_reason_present"] is True
+    assert eligibility["raw_provider_body_persisted"] is False
+    assert eligibility["raw_model_output_persisted"] is False
+    assert eligibility["filesystem_search_used"] is False
+    assert eligibility["files_copied"] is False
+    assert eligibility["archive_created"] is False
+    assert eligibility["upload_attempted"] is False
+    assert eligibility["email_sent"] is False
+    assert eligibility["canonical_state_mutated"] is False
+    assert eligibility["review_enqueued"] is False
+    assert eligibility["table_loop_used"] is False
+    assert eligibility["behavior_memory_updated"] is False
+    assert eligibility["forbidden_hits"] == []
+    assert (tmp_path / RECOVERY_EXECUTION_ELIGIBILITY_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / RECOVERY_EXECUTION_ELIGIBILITY_SMOKE_MD_NAME).exists()
+    assert (tmp_path / RECOVERY_EXECUTION_ELIGIBILITY_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -3497,6 +3547,47 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in decision_html.casefold()
     assert "http://" not in decision_html.casefold()
     assert "https://" not in decision_html.casefold()
+    eligibility_md = (
+        tmp_path / RECOVERY_EXECUTION_ELIGIBILITY_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    eligibility_html = (
+        tmp_path / RECOVERY_EXECUTION_ELIGIBILITY_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Recovery execution eligibility smoke",
+        "恢复执行资格 smoke",
+        "Recovery Execution Eligibility / 恢复执行资格",
+        "Eligible Not Executed / 可执行但未执行",
+        "Blocked / 已阻止",
+        "Decision Matches Plan / 决定匹配计划",
+        "Plan Matches Loaded State / 计划匹配已加载状态",
+        "Target Stage Eligible / 目标阶段可用",
+        "Preserved Stages Valid / 保留阶段有效",
+        "Execution Not Started / 未开始执行",
+        "Provider Call Made / 已调用 Provider",
+        "Command Executed / 已执行命令",
+        "No Automatic Retry / 无自动重试",
+        "Public-safe Eligibility Summary / 公开安全资格摘要",
+        "Blocked Reason / 阻止原因",
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+    ):
+        assert text in eligibility_md
+    assert "Recovery Execution Eligibility / 恢复执行资格" in eligibility_html
+    assert "Eligible Not Executed / 可执行但未执行" in eligibility_html
+    assert "<script" not in eligibility_html.casefold()
+    assert "src=" not in eligibility_html.casefold()
+    assert "http://" not in eligibility_html.casefold()
+    assert "https://" not in eligibility_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

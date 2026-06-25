@@ -215,6 +215,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_confirmation_decision,
     build_recovery_confirmation_decision_smoke_summary,
     build_recovery_confirmation_preview_smoke_summary,
+    build_recovery_execution_eligibility_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -238,6 +239,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_confirmation_decision_html,
     render_recovery_confirmation_decision_markdown,
     render_recovery_confirmation_decision_smoke_markdown,
+    render_recovery_execution_eligibility_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
@@ -468,6 +470,15 @@ RECOVERY_CONFIRMATION_DECISION_SMOKE_MD_NAME = (
 )
 RECOVERY_CONFIRMATION_DECISION_PREVIEW_NAME = (
     "recovery-confirmation-decision-preview.html"
+)
+RECOVERY_EXECUTION_ELIGIBILITY_SMOKE_JSON_NAME = (
+    "recovery-execution-eligibility-smoke.json"
+)
+RECOVERY_EXECUTION_ELIGIBILITY_SMOKE_MD_NAME = (
+    "recovery-execution-eligibility-smoke.md"
+)
+RECOVERY_EXECUTION_ELIGIBILITY_PREVIEW_NAME = (
+    "recovery-execution-eligibility-preview.html"
 )
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
@@ -1318,6 +1329,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     recovery_confirmation_decision_smoke = (
         build_recovery_confirmation_decision_smoke_summary(output_dir)
     )
+    recovery_execution_eligibility_smoke = (
+        build_recovery_execution_eligibility_smoke_summary()
+    )
     playback = build_observer_playback_summary(progress_summary, project_root=PROJECT_ROOT)
     replay_search = filter_observer_replay_items(
         playback,
@@ -1683,6 +1697,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     recovery_confirmation_decision_preview_path = (
         output_dir / RECOVERY_CONFIRMATION_DECISION_PREVIEW_NAME
     )
+    recovery_execution_eligibility_json_path = (
+        output_dir / RECOVERY_EXECUTION_ELIGIBILITY_SMOKE_JSON_NAME
+    )
+    recovery_execution_eligibility_md_path = (
+        output_dir / RECOVERY_EXECUTION_ELIGIBILITY_SMOKE_MD_NAME
+    )
+    recovery_execution_eligibility_preview_path = (
+        output_dir / RECOVERY_EXECUTION_ELIGIBILITY_PREVIEW_NAME
+    )
     workspace_recovery_plan_preview_json_path = (
         output_dir / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME
     )
@@ -1963,6 +1986,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["recovery_confirmation_decision_preview_path"] = str(
         recovery_confirmation_decision_preview_path
     )
+    report_payload["recovery_execution_eligibility_smoke_json_path"] = str(
+        recovery_execution_eligibility_json_path
+    )
+    report_payload["recovery_execution_eligibility_smoke_md_path"] = str(
+        recovery_execution_eligibility_md_path
+    )
+    report_payload["recovery_execution_eligibility_preview_path"] = str(
+        recovery_execution_eligibility_preview_path
+    )
     report_payload["workspace_recovery_plan_preview_smoke_json_path"] = str(
         workspace_recovery_plan_preview_json_path
     )
@@ -2240,6 +2272,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         )
         target_payload["recovery_confirmation_decision_smoke_summary"] = (
             recovery_confirmation_decision_smoke
+        )
+        target_payload["recovery_execution_eligibility_smoke_summary"] = (
+            recovery_execution_eligibility_smoke
         )
         target_payload["loaded_recovery_state_panel_summary"] = (
             loaded_recovery_state_panel.as_payload()
@@ -2756,6 +2791,25 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     recovery_confirmation_decision_preview_path.write_text(
         recovery_confirmation_decision_html,
+        encoding="utf-8",
+    )
+    recovery_execution_eligibility_json_path.write_text(
+        json.dumps(
+            recovery_execution_eligibility_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    recovery_execution_eligibility_md_path.write_text(
+        render_recovery_execution_eligibility_smoke_markdown(
+            recovery_execution_eligibility_smoke
+        ),
+        encoding="utf-8",
+    )
+    recovery_execution_eligibility_preview_path.write_text(
+        str(recovery_execution_eligibility_smoke.get("html_section") or ""),
         encoding="utf-8",
     )
     workspace_recovery_plan_preview_json_path.write_text(

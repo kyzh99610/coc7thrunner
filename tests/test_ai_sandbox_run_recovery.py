@@ -18,6 +18,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_confirmation_decision,
     build_recovery_confirmation_decision_smoke_summary,
     build_recovery_confirmation_preview_smoke_summary,
+    build_recovery_execution_eligibility,
+    build_recovery_execution_eligibility_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -40,6 +42,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_confirmation_decision_html,
     render_recovery_confirmation_decision_markdown,
     render_recovery_confirmation_decision_smoke_markdown,
+    render_recovery_execution_eligibility_html,
+    render_recovery_execution_eligibility_markdown,
+    render_recovery_execution_eligibility_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
@@ -1358,6 +1363,250 @@ def test_recovery_confirmation_decision_smoke_is_public_safe(
         "Command Executed / 已执行命令",
         "No Automatic Retry / 无自动重试",
         "Public-safe Decision Summary / 公开安全决定摘要",
+    ):
+        assert text in markdown
+
+
+def test_recovery_execution_eligibility_blocks_or_allows_without_execution() -> None:
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure-run",
+    )
+    preview = build_recovery_confirmation_preview(state, plan)
+    confirm = build_recovery_confirmation_decision(preview, "confirm")
+    cancel = build_recovery_confirmation_decision(preview, "cancel")
+    defer = build_recovery_confirmation_decision(preview, "defer")
+    eligibility = build_recovery_execution_eligibility(confirm, plan, state)
+
+    assert eligibility.recovery_execution_eligibility_present is True
+    assert eligibility.eligible_for_future_execution is True
+    assert eligibility.eligibility_status == "eligible_not_executed"
+    assert eligibility.selected_decision_id == "decision_confirm_plan_retry_variant_2"
+    assert eligibility.selected_plan_id == "plan_retry_variant_2"
+    assert eligibility.selected_action_id == "retry_variant_2"
+    assert eligibility.decision_confirmed is True
+    assert eligibility.decision_cancelled is False
+    assert eligibility.decision_deferred is False
+    assert eligibility.decision_matches_plan is True
+    assert eligibility.plan_matches_loaded_state is True
+    assert eligibility.target_stage_eligible is True
+    assert eligibility.preserved_stages_valid is True
+    assert eligibility.provider_call_planned is True
+    assert eligibility.provider_call_made is False
+    assert eligibility.command_execution_planned is False
+    assert eligibility.command_executed is False
+    assert eligibility.automatic_retry is False
+    assert eligibility.automatic_retry_used is False
+    assert eligibility.execution_started is False
+    assert eligibility.raw_provider_body_persisted is False
+    assert eligibility.raw_model_output_persisted is False
+    assert eligibility.blocked_reason == ""
+
+    assert (
+        build_recovery_execution_eligibility(cancel, plan, state).blocked_reason
+        == "operator_cancelled"
+    )
+    assert (
+        build_recovery_execution_eligibility(defer, plan, state).blocked_reason
+        == "operator_deferred"
+    )
+    unknown_plan = build_recovery_action_plan(manifest, actions, "not_available")
+    assert (
+        build_recovery_execution_eligibility(confirm, unknown_plan, state).blocked_reason
+        == "plan_not_found"
+    )
+    mismatch = replace(confirm, selected_plan_id="plan_review_workspace")
+    assert (
+        build_recovery_execution_eligibility(mismatch, plan, state).blocked_reason
+        == "decision_plan_mismatch"
+    )
+    assert (
+        build_recovery_execution_eligibility(
+            replace(confirm, provider_call_made=True),
+            plan,
+            state,
+        ).blocked_reason
+        == "provider_call_made_before_execution"
+    )
+    assert (
+        build_recovery_execution_eligibility(
+            replace(confirm, command_executed=True),
+            plan,
+            state,
+        ).blocked_reason
+        == "command_executed_before_execution"
+    )
+    assert (
+        build_recovery_execution_eligibility(
+            replace(confirm, raw_provider_body_persisted=True),
+            plan,
+            state,
+        ).blocked_reason
+        == "raw_provider_body_persisted"
+    )
+    assert (
+        build_recovery_execution_eligibility(
+            replace(confirm, raw_model_output_persisted=True),
+            plan,
+            state,
+        ).blocked_reason
+        == "raw_model_output_persisted"
+    )
+    assert (
+        build_recovery_execution_eligibility(
+            confirm,
+            plan,
+            replace(state, manifest={**dict(state.manifest), "failed_stage_id": "variant_3"}),
+        ).blocked_reason
+        == "target_stage_not_eligible"
+    )
+    assert (
+        build_recovery_execution_eligibility(
+            confirm,
+            plan,
+            replace(state, manifest={**dict(state.manifest), "completed_stage_count": 2}),
+        ).blocked_reason
+        == "preserved_stage_invalid"
+    )
+
+
+def test_recovery_execution_eligibility_smoke_is_public_safe() -> None:
+    smoke = build_recovery_execution_eligibility_smoke_summary()
+    markdown = render_recovery_execution_eligibility_smoke_markdown(smoke)
+    eligibility = build_recovery_execution_eligibility(
+        build_recovery_confirmation_decision(
+            build_recovery_confirmation_preview(
+                build_run_recovery_state(
+                    build_recovery_failure_fixtures()["invalid_json_mid_variant"],
+                    build_operator_recovery_actions(
+                        build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+                    ),
+                    build_recovery_action_plan(
+                        build_recovery_failure_fixtures()["invalid_json_mid_variant"],
+                        build_operator_recovery_actions(
+                            build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+                        ),
+                        "retry_variant_2",
+                    ),
+                    run_id="failure-run",
+                ),
+                build_recovery_action_plan(
+                    build_recovery_failure_fixtures()["invalid_json_mid_variant"],
+                    build_operator_recovery_actions(
+                        build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+                    ),
+                    "retry_variant_2",
+                ),
+            ),
+            "confirm",
+        ),
+        build_recovery_action_plan(
+            build_recovery_failure_fixtures()["invalid_json_mid_variant"],
+            build_operator_recovery_actions(
+                build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+            ),
+            "retry_variant_2",
+        ),
+        build_run_recovery_state(
+            build_recovery_failure_fixtures()["invalid_json_mid_variant"],
+            build_operator_recovery_actions(
+                build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+            ),
+            build_recovery_action_plan(
+                build_recovery_failure_fixtures()["invalid_json_mid_variant"],
+                build_operator_recovery_actions(
+                    build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+                ),
+                "retry_variant_2",
+            ),
+            run_id="failure-run",
+        ),
+    )
+    eligibility_markdown = render_recovery_execution_eligibility_markdown(
+        eligibility
+    )
+    eligibility_html = render_recovery_execution_eligibility_html(eligibility)
+    combined = json.dumps(smoke, ensure_ascii=False) + eligibility_markdown + eligibility_html
+
+    assert smoke["success"] is True
+    assert smoke["recovery_execution_eligibility_present"] is True
+    assert smoke["eligible_for_future_execution"] is True
+    assert smoke["eligibility_status"] == "eligible_not_executed"
+    assert smoke["selected_decision_id"] == "decision_confirm_plan_retry_variant_2"
+    assert smoke["selected_plan_id"] == "plan_retry_variant_2"
+    assert smoke["selected_action_id"] == "retry_variant_2"
+    assert smoke["decision_confirmed"] is True
+    assert smoke["decision_cancelled"] is False
+    assert smoke["decision_deferred"] is False
+    assert smoke["decision_matches_plan"] is True
+    assert smoke["plan_matches_loaded_state"] is True
+    assert smoke["target_stage_eligible"] is True
+    assert smoke["preserved_stages_valid"] is True
+    assert smoke["provider_call_planned"] is True
+    assert smoke["provider_call_made"] is False
+    assert smoke["command_execution_planned"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["automatic_retry"] is False
+    assert smoke["automatic_retry_used"] is False
+    assert smoke["execution_started"] is False
+    assert smoke["cancel_decision_blocked"] is True
+    assert smoke["defer_decision_blocked"] is True
+    assert smoke["unknown_plan_blocked"] is True
+    assert smoke["mismatch_blocked"] is True
+    assert smoke["raw_body_blocked"] is True
+    assert smoke["raw_model_output_blocked"] is True
+    assert smoke["blocked_reason_present"] is True
+    assert smoke["public_safe_eligibility_summary_present"] is True
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["raw_model_output_persisted"] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["production_db_path_included"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in eligibility_html.casefold()
+    assert "src=" not in eligibility_html.casefold()
+    assert "http://" not in eligibility_html.casefold()
+    assert "https://" not in eligibility_html.casefold()
+    assert "data/coc_runner.db" not in combined
+    for forbidden in (
+        "raw_provider_body=",
+        "raw_model_output=",
+        "private_notes",
+        "secret_state_refs",
+        "canonical_progression",
+    ):
+        assert forbidden not in combined
+    for text in (
+        "Recovery execution eligibility smoke",
+        "恢复执行资格 smoke",
+        "Recovery Execution Eligibility / 恢复执行资格",
+        "Eligible Not Executed / 可执行但未执行",
+        "Blocked / 已阻止",
+        "Decision Matches Plan / 决定匹配计划",
+        "Plan Matches Loaded State / 计划匹配已加载状态",
+        "Target Stage Eligible / 目标阶段可用",
+        "Preserved Stages Valid / 保留阶段有效",
+        "Execution Not Started / 未开始执行",
+        "Provider Call Made / 已调用 Provider",
+        "Command Executed / 已执行命令",
+        "No Automatic Retry / 无自动重试",
+        "Public-safe Eligibility Summary / 公开安全资格摘要",
+        "Blocked Reason / 阻止原因",
     ):
         assert text in markdown
 
