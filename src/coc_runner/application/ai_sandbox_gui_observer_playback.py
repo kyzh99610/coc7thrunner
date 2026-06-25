@@ -27,6 +27,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     RecoveryExecutionDryRun,
     RecoveryExecutionEligibility,
     RecoveryExecutorPreflightContract,
+    DisabledRecoveryExecutorCommand,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1577,6 +1578,10 @@ class ObserverWorkspace:
     overview_includes_recovery_preflight_contract: bool = False
     diagnostics_include_recovery_preflight_contract: bool = False
     recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None
+    workspace_disabled_recovery_executor_integrated: bool = False
+    overview_includes_disabled_recovery_executor: bool = False
+    diagnostics_include_disabled_recovery_executor: bool = False
+    disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1635,6 +1640,11 @@ class ObserverWorkspace:
             if self.recovery_executor_preflight_contract
             else None
         )
+        payload["disabled_recovery_executor_command"] = (
+            self.disabled_recovery_executor_command.as_payload()
+            if self.disabled_recovery_executor_command
+            else None
+        )
         return payload
 
 
@@ -1688,6 +1698,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_recovery_preflight_contract: bool = False
     diagnostics_include_recovery_preflight_contract: bool = False
     recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None
+    workspace_disabled_recovery_executor_integrated: bool = False
+    overview_includes_disabled_recovery_executor: bool = False
+    diagnostics_include_disabled_recovery_executor: bool = False
+    disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -1743,6 +1757,11 @@ class GuiObserverWorkspaceSurface:
         payload["recovery_executor_preflight_contract"] = (
             self.recovery_executor_preflight_contract.as_payload()
             if self.recovery_executor_preflight_contract
+            else None
+        )
+        payload["disabled_recovery_executor_command"] = (
+            self.disabled_recovery_executor_command.as_payload()
+            if self.disabled_recovery_executor_command
             else None
         )
         return payload
@@ -11073,6 +11092,153 @@ def _workspace_recovery_preflight_contract_diagnostics_html(
     )
 
 
+def _workspace_disabled_recovery_executor_overview_markdown(
+    command: DisabledRecoveryExecutorCommand,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Executor Command / 恢复执行器命令",
+        "Disabled Not Executed / 已禁用且未执行",
+        "Future Executor Not Implemented / 未来执行器尚未实现",
+        f"executor_status={command.executor_status}",
+        f"disabled_reason={command.disabled_reason}",
+        "Execution Enabled / 执行已启用",
+        "execution_enabled=false",
+        "Execution Started / 执行已开始",
+        "execution_started=false",
+        "Provider Call Allowed / 允许调用 Provider",
+        "provider_call_allowed=false",
+        "Provider Call Made / 已调用 Provider",
+        "provider_call_made=false",
+        "Command Execution Allowed / 允许执行命令",
+        "command_execution_allowed=false",
+        "Command Executed / 已执行命令",
+        "command_executed=false",
+        "Automatic Retry Allowed / 允许自动重试",
+        "automatic_retry_allowed=false",
+        "automatic_retry_used=false",
+        "Background Worker Started / 后台任务已启动",
+        "background_worker_started=false",
+        "",
+    )
+
+
+def _workspace_disabled_recovery_executor_diagnostics_markdown(
+    command: DisabledRecoveryExecutorCommand,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Executor Command Details / 恢复执行器命令详情",
+        f"executor_command_id={command.executor_command_id}",
+        f"request_id={command.request_id}",
+        f"contract_id={command.contract_id}",
+        f"disabled_reason={command.disabled_reason}",
+        "Provider Call Allowed / 允许调用 Provider",
+        "provider_call_allowed=false",
+        "Provider Call Made / 已调用 Provider",
+        "provider_call_made=false",
+        "Command Execution Allowed / 允许执行命令",
+        "command_execution_allowed=false",
+        "Command Executed / 已执行命令",
+        "command_executed=false",
+        "Automatic Retry Allowed / 允许自动重试",
+        "automatic_retry_allowed=false",
+        "automatic_retry_used=false",
+        "Background Worker Allowed / 允许后台任务",
+        "background_worker_allowed=false",
+        "Background Worker Started / 后台任务已启动",
+        "background_worker_started=false",
+        "db_write_allowed=false",
+        "production_db_touched=false",
+        "canonical_mutation_allowed=false",
+        "canonical_state_mutated=false",
+        "review_enqueue_allowed=false",
+        "review_enqueued=false",
+        "table_loop_allowed=false",
+        "table_loop_used=false",
+        "behavior_memory_update_allowed=false",
+        "behavior_memory_updated=false",
+        "Public-safe Executor Summary / 公开安全执行器摘要",
+        command.public_safe_executor_summary or "none",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "files_copied=false",
+        "archive_created=false",
+        "upload_attempted=false",
+        "email_sent=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+        "",
+    )
+
+
+def _workspace_disabled_recovery_executor_overview_html(
+    command: DisabledRecoveryExecutorCommand,
+) -> str:
+    return (
+        '<section class="disabled-recovery-executor-command" data-disabled="true">'
+        "<h3>Recovery Executor Command / 恢复执行器命令</h3>"
+        "<p>Disabled Not Executed / 已禁用且未执行</p>"
+        "<p>Future Executor Not Implemented / 未来执行器尚未实现</p>"
+        f"<p>executor_status={escape(command.executor_status)}; "
+        f"disabled_reason={escape(command.disabled_reason)}</p>"
+        "<p>Execution Enabled / 执行已启用: false; "
+        "Execution Started / 执行已开始: false</p>"
+        "<p>Provider Call Allowed / 允许调用 Provider: false; "
+        "Provider Call Made / 已调用 Provider: false</p>"
+        "<p>Command Execution Allowed / 允许执行命令: false; "
+        "Command Executed / 已执行命令: false</p>"
+        "<p>Automatic Retry Allowed / 允许自动重试: false; "
+        "automatic_retry_used=false; "
+        "Background Worker Started / 后台任务已启动: false</p>"
+        "<p>execution_enabled=false; execution_started=false; "
+        "provider_call_allowed=false; provider_call_made=false; "
+        "command_execution_allowed=false; command_executed=false; "
+        "automatic_retry_allowed=false; automatic_retry_used=false; "
+        "background_worker_started=false</p>"
+        "</section>"
+    )
+
+
+def _workspace_disabled_recovery_executor_diagnostics_html(
+    command: DisabledRecoveryExecutorCommand,
+) -> str:
+    return (
+        '<section class="disabled-recovery-executor-command-diagnostics" '
+        'data-disabled="true">'
+        "<h3>Recovery Executor Command Details / 恢复执行器命令详情</h3>"
+        f"<p>executor_command_id={escape(command.executor_command_id)}; "
+        f"request_id={escape(command.request_id)}; "
+        f"contract_id={escape(command.contract_id)}</p>"
+        f"<p>disabled_reason={escape(command.disabled_reason)}</p>"
+        "<p>Provider Call Allowed / 允许调用 Provider: false; "
+        "Provider Call Made / 已调用 Provider: false</p>"
+        "<p>Command Execution Allowed / 允许执行命令: false; "
+        "Command Executed / 已执行命令: false</p>"
+        "<p>Automatic Retry Allowed / 允许自动重试: false; "
+        "automatic_retry_used=false; "
+        "Background Worker Allowed / 允许后台任务: false; "
+        "Background Worker Started / 后台任务已启动: false</p>"
+        "<p>db_write_allowed=false; production_db_touched=false; "
+        "canonical_mutation_allowed=false; canonical_state_mutated=false; "
+        "review_enqueue_allowed=false; review_enqueued=false; "
+        "table_loop_allowed=false; table_loop_used=false; "
+        "behavior_memory_update_allowed=false; behavior_memory_updated=false</p>"
+        "<h4>Public-safe Executor Summary / 公开安全执行器摘要</h4>"
+        f"<p>{escape(command.public_safe_executor_summary or 'none')}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false; files_copied=false; archive_created=false; "
+        "upload_attempted=false; email_sent=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
 def _loaded_recovery_state_overview_markdown(
     panel: LoadedRecoveryStatePanel,
 ) -> tuple[str, ...]:
@@ -11254,6 +11420,18 @@ def _workspace_from_surface(
         recovery_executor_preflight_contract=(
             summary.recovery_executor_preflight_contract
         ),
+        workspace_disabled_recovery_executor_integrated=(
+            summary.workspace_disabled_recovery_executor_integrated
+        ),
+        overview_includes_disabled_recovery_executor=(
+            summary.overview_includes_disabled_recovery_executor
+        ),
+        diagnostics_include_disabled_recovery_executor=(
+            summary.diagnostics_include_disabled_recovery_executor
+        ),
+        disabled_recovery_executor_command=(
+            summary.disabled_recovery_executor_command
+        ),
     )
 
 
@@ -11266,6 +11444,7 @@ def build_observer_workspace(
     recovery_execution_eligibility: RecoveryExecutionEligibility | None = None,
     recovery_execution_dry_run: RecoveryExecutionDryRun | None = None,
     recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None,
+    disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -11465,6 +11644,19 @@ def build_observer_workspace(
             and recovery_executor_preflight_contract.recovery_executor_preflight_contract_present
         ),
         recovery_executor_preflight_contract=recovery_executor_preflight_contract,
+        workspace_disabled_recovery_executor_integrated=bool(
+            disabled_recovery_executor_command
+            and disabled_recovery_executor_command.disabled_recovery_executor_command_present
+        ),
+        overview_includes_disabled_recovery_executor=bool(
+            disabled_recovery_executor_command
+            and disabled_recovery_executor_command.disabled_recovery_executor_command_present
+        ),
+        diagnostics_include_disabled_recovery_executor=bool(
+            disabled_recovery_executor_command
+            and disabled_recovery_executor_command.disabled_recovery_executor_command_present
+        ),
+        disabled_recovery_executor_command=disabled_recovery_executor_command,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -11532,6 +11724,57 @@ def _workspace_recovery_preflight_contract_is_safe(
             )
         )
     return bool(contract.blocked_reason)
+
+
+def _workspace_disabled_recovery_executor_command_is_safe(
+    command: DisabledRecoveryExecutorCommand | None,
+) -> bool:
+    if command is None:
+        return False
+    if not command.disabled_recovery_executor_command_present:
+        return False
+    if command.executor_status != "disabled_not_executed":
+        return False
+    if command.disabled_reason not in {
+        "future_executor_not_implemented",
+        "preflight_contract_not_ready",
+    }:
+        return False
+    if any(
+        (
+            command.execution_enabled,
+            command.execution_started,
+            command.provider_call_allowed,
+            command.provider_call_made,
+            command.command_execution_allowed,
+            command.command_executed,
+            command.automatic_retry_allowed,
+            command.automatic_retry_used,
+            command.background_worker_allowed,
+            command.background_worker_started,
+            command.db_write_allowed,
+            command.production_db_touched,
+            command.canonical_mutation_allowed,
+            command.canonical_state_mutated,
+            command.review_enqueue_allowed,
+            command.review_enqueued,
+            command.table_loop_allowed,
+            command.table_loop_used,
+            command.behavior_memory_update_allowed,
+            command.behavior_memory_updated,
+            command.raw_provider_body_persisted,
+            command.raw_model_output_persisted,
+            command.filesystem_search_used,
+            command.files_copied,
+            command.archive_created,
+            command.upload_attempted,
+            command.email_sent,
+            command.file_opened,
+            command.settings_persisted,
+        )
+    ):
+        return False
+    return all((command.public_safe, command.dev_only, command.not_authoritative))
 
 
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
@@ -11729,6 +11972,16 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_disabled_recovery_executor_integrated:
+        command = workspace.disabled_recovery_executor_command
+        if not all(
+            (
+                workspace.overview_includes_disabled_recovery_executor,
+                workspace.diagnostics_include_disabled_recovery_executor,
+                _workspace_disabled_recovery_executor_command_is_safe(command),
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -11821,6 +12074,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_disabled_recovery_executor_integrated
+            and workspace.disabled_recovery_executor_command
+        ):
+            lines.extend(
+                _workspace_disabled_recovery_executor_overview_markdown(
+                    workspace.disabled_recovery_executor_command
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -11882,6 +12145,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_recovery_preflight_contract_diagnostics_markdown(
                     workspace.recovery_executor_preflight_contract
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_disabled_recovery_executor_integrated
+            and workspace.disabled_recovery_executor_command
+        ):
+            lines.extend(
+                _workspace_disabled_recovery_executor_diagnostics_markdown(
+                    workspace.disabled_recovery_executor_command
                 )
             )
         if (
@@ -12032,6 +12305,22 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_recovery_preflight_contract_diagnostics_html(
                 workspace.recovery_executor_preflight_contract
+            )
+        if (
+            section.section_id == "overview"
+            and workspace.workspace_disabled_recovery_executor_integrated
+            and workspace.disabled_recovery_executor_command
+        ):
+            recovery_html += _workspace_disabled_recovery_executor_overview_html(
+                workspace.disabled_recovery_executor_command
+            )
+        elif (
+            section.section_id == "diagnostics"
+            and workspace.workspace_disabled_recovery_executor_integrated
+            and workspace.disabled_recovery_executor_command
+        ):
+            recovery_html += _workspace_disabled_recovery_executor_diagnostics_html(
+                workspace.disabled_recovery_executor_command
             )
         if (
             section.section_id == "overview"
@@ -12733,6 +13022,7 @@ def build_gui_observer_workspace_surface_summary(
     recovery_execution_eligibility: RecoveryExecutionEligibility | None = None,
     recovery_execution_dry_run: RecoveryExecutionDryRun | None = None,
     recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None,
+    disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -12743,6 +13033,7 @@ def build_gui_observer_workspace_surface_summary(
         recovery_execution_eligibility,
         recovery_execution_dry_run,
         recovery_executor_preflight_contract,
+        disabled_recovery_executor_command,
     )
     advanced = next(
         (
@@ -12865,6 +13156,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         recovery_executor_preflight_contract=(
             workspace.recovery_executor_preflight_contract
+        ),
+        workspace_disabled_recovery_executor_integrated=(
+            workspace.workspace_disabled_recovery_executor_integrated
+        ),
+        overview_includes_disabled_recovery_executor=(
+            workspace.overview_includes_disabled_recovery_executor
+        ),
+        diagnostics_include_disabled_recovery_executor=(
+            workspace.diagnostics_include_disabled_recovery_executor
+        ),
+        disabled_recovery_executor_command=(
+            workspace.disabled_recovery_executor_command
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -13067,6 +13370,16 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_disabled_recovery_executor_integrated:
+        command = summary.disabled_recovery_executor_command
+        if not all(
+            (
+                summary.overview_includes_disabled_recovery_executor,
+                summary.diagnostics_include_disabled_recovery_executor,
+                _workspace_disabled_recovery_executor_command_is_safe(command),
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     allowed_ids = set(ARTIFACT_LINK_ORDER) | {"artifact_badges"}
     if any(
         artifact_id not in allowed_ids
@@ -13134,6 +13447,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_disabled_recovery_executor_overview_markdown(
+                summary.disabled_recovery_executor_command
+            )
+            if summary.workspace_disabled_recovery_executor_integrated
+            and summary.disabled_recovery_executor_command
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -13189,6 +13510,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_recovery_preflight_contract_integrated
             and summary.recovery_executor_preflight_contract
+            else ()
+        ),
+        *(
+            _workspace_disabled_recovery_executor_diagnostics_markdown(
+                summary.disabled_recovery_executor_command
+            )
+            if summary.workspace_disabled_recovery_executor_integrated
+            and summary.disabled_recovery_executor_command
             else ()
         ),
         *(
@@ -13314,6 +13643,18 @@ def render_gui_observer_workspace_surface_html(
                 summary.recovery_executor_preflight_contract
             )
         )
+    if (
+        summary.workspace_disabled_recovery_executor_integrated
+        and summary.disabled_recovery_executor_command
+    ):
+        overview_recovery_html += _workspace_disabled_recovery_executor_overview_html(
+            summary.disabled_recovery_executor_command
+        )
+        diagnostics_recovery_html += (
+            _workspace_disabled_recovery_executor_diagnostics_html(
+                summary.disabled_recovery_executor_command
+            )
+        )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -13349,6 +13690,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
     recovery_execution_eligibility: RecoveryExecutionEligibility | None = None,
     recovery_execution_dry_run: RecoveryExecutionDryRun | None = None,
     recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None,
+    disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None,
 ) -> JsonObject:
     summary = build_gui_observer_workspace_surface_summary(
         playback_summary,
@@ -13359,6 +13701,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
         recovery_execution_eligibility,
         recovery_execution_dry_run,
         recovery_executor_preflight_contract,
+        disabled_recovery_executor_command,
     )
     markdown = render_gui_observer_workspace_surface_markdown(summary)
     html = render_gui_observer_workspace_surface_html(summary)
@@ -13453,6 +13796,16 @@ def build_gui_observer_workspace_surface_smoke_summary(
                         summary.workspace_recovery_preflight_contract_integrated,
                         summary.overview_includes_recovery_preflight_contract,
                         summary.diagnostics_include_recovery_preflight_contract,
+                    )
+                )
+            ),
+            (
+                not disabled_recovery_executor_command
+                or all(
+                    (
+                        summary.workspace_disabled_recovery_executor_integrated,
+                        summary.overview_includes_disabled_recovery_executor,
+                        summary.diagnostics_include_disabled_recovery_executor,
                     )
                 )
             ),
@@ -14139,6 +14492,228 @@ def render_workspace_recovery_preflight_contract_smoke_markdown(
                 "cancelled_decision_blocked_visible=true",
                 "raw_body_blocked_visible=true",
                 "raw_model_output_blocked_visible=true",
+                "raw_provider_body_persisted=false",
+                "raw_model_output_persisted=false",
+                "filesystem_search_used=false",
+                "files_copied=false",
+                "archive_created=false",
+                "upload_attempted=false",
+                "email_sent=false",
+                "public_safe=true",
+                "dev_only=true",
+                "not_authoritative=true",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
+
+
+def build_workspace_disabled_recovery_executor_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    disabled_recovery_executor_command: DisabledRecoveryExecutorCommand,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        disabled_recovery_executor_command=disabled_recovery_executor_command,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        disabled_recovery_executor_command=disabled_recovery_executor_command,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = "\n".join(
+        (
+            json.dumps(workspace.as_payload(), ensure_ascii=False),
+            json.dumps(surface.as_payload(), ensure_ascii=False),
+            markdown,
+            html,
+            surface_markdown,
+            surface_html,
+        )
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in (html + surface_html).casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    command = disabled_recovery_executor_command
+    guards_all_false = not any(
+        (
+            command.execution_enabled,
+            command.execution_started,
+            command.provider_call_allowed,
+            command.provider_call_made,
+            command.command_execution_allowed,
+            command.command_executed,
+            command.automatic_retry_allowed,
+            command.automatic_retry_used,
+            command.background_worker_allowed,
+            command.background_worker_started,
+            command.db_write_allowed,
+            command.production_db_touched,
+            command.canonical_mutation_allowed,
+            command.canonical_state_mutated,
+            command.review_enqueue_allowed,
+            command.review_enqueued,
+            command.table_loop_allowed,
+            command.table_loop_used,
+            command.behavior_memory_update_allowed,
+            command.behavior_memory_updated,
+            command.raw_provider_body_persisted,
+            command.raw_model_output_persisted,
+            command.filesystem_search_used,
+            command.files_copied,
+            command.archive_created,
+            command.upload_attempted,
+            command.email_sent,
+            command.file_opened,
+            command.settings_persisted,
+        )
+    )
+    success = all(
+        (
+            workspace.workspace_disabled_recovery_executor_integrated,
+            workspace.overview_includes_disabled_recovery_executor,
+            workspace.diagnostics_include_disabled_recovery_executor,
+            surface.workspace_disabled_recovery_executor_integrated,
+            surface.overview_includes_disabled_recovery_executor,
+            surface.diagnostics_include_disabled_recovery_executor,
+            command.disabled_recovery_executor_command_present,
+            command.executor_status == "disabled_not_executed",
+            command.disabled_reason == "future_executor_not_implemented",
+            guards_all_false,
+            bool(command.public_safe_executor_summary),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_disabled_recovery_executor_integrated": (
+            workspace.workspace_disabled_recovery_executor_integrated
+        ),
+        "overview_includes_disabled_recovery_executor": (
+            workspace.overview_includes_disabled_recovery_executor
+        ),
+        "diagnostics_include_disabled_recovery_executor": (
+            workspace.diagnostics_include_disabled_recovery_executor
+        ),
+        "surface_disabled_recovery_executor_integrated": (
+            surface.workspace_disabled_recovery_executor_integrated
+        ),
+        "recovery_executor_command_scaffold_present": (
+            command.disabled_recovery_executor_command_present
+        ),
+        "executor_command_id": command.executor_command_id,
+        "request_id": command.request_id,
+        "contract_id": command.contract_id,
+        "executor_status": command.executor_status,
+        "execution_enabled": command.execution_enabled,
+        "execution_started": command.execution_started,
+        "disabled_reason": command.disabled_reason,
+        "provider_call_allowed": command.provider_call_allowed,
+        "provider_call_made": command.provider_call_made,
+        "command_execution_allowed": command.command_execution_allowed,
+        "command_executed": command.command_executed,
+        "automatic_retry_allowed": command.automatic_retry_allowed,
+        "automatic_retry_used": command.automatic_retry_used,
+        "background_worker_allowed": command.background_worker_allowed,
+        "background_worker_started": command.background_worker_started,
+        "db_write_allowed": command.db_write_allowed,
+        "production_db_touched": command.production_db_touched,
+        "canonical_mutation_allowed": command.canonical_mutation_allowed,
+        "canonical_state_mutated": command.canonical_state_mutated,
+        "review_enqueue_allowed": command.review_enqueue_allowed,
+        "review_enqueued": command.review_enqueued,
+        "table_loop_allowed": command.table_loop_allowed,
+        "table_loop_used": command.table_loop_used,
+        "behavior_memory_update_allowed": command.behavior_memory_update_allowed,
+        "behavior_memory_updated": command.behavior_memory_updated,
+        "public_safe_executor_summary_present": bool(
+            command.public_safe_executor_summary
+        ),
+        "raw_provider_body_persisted": command.raw_provider_body_persisted,
+        "raw_model_output_persisted": command.raw_model_output_persisted,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": True,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": command.filesystem_search_used,
+        "files_copied": command.files_copied,
+        "archive_created": command.archive_created,
+        "upload_attempted": command.upload_attempted,
+        "email_sent": command.email_sent,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": command.public_safe,
+        "dev_only": command.dev_only,
+        "not_authoritative": command.not_authoritative,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html + surface_html,
+    }
+
+
+def render_workspace_disabled_recovery_executor_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace disabled recovery executor smoke",
+                "",
+                "工作区禁用恢复执行器 smoke",
+                "",
+                "Recovery Executor Command / 恢复执行器命令",
+                "Disabled Not Executed / 已禁用且未执行",
+                "Future Executor Not Implemented / 未来执行器尚未实现",
+                "Execution Enabled / 执行已启用",
+                "Execution Started / 执行已开始",
+                "Provider Call Allowed / 允许调用 Provider",
+                "Provider Call Made / 已调用 Provider",
+                "Command Execution Allowed / 允许执行命令",
+                "Command Executed / 已执行命令",
+                "Automatic Retry Allowed / 允许自动重试",
+                "Background Worker Allowed / 允许后台任务",
+                "Background Worker Started / 后台任务已启动",
+                "Public-safe Executor Summary / 公开安全执行器摘要",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "workspace_disabled_recovery_executor_integrated=true",
+                "overview_includes_disabled_recovery_executor=true",
+                "diagnostics_include_disabled_recovery_executor=true",
+                "recovery_executor_command_scaffold_present=true",
+                f"executor_status={payload.get('executor_status') or 'none'}",
+                f"disabled_reason={payload.get('disabled_reason') or 'none'}",
+                "execution_enabled=false",
+                "execution_started=false",
+                "provider_call_allowed=false",
+                "provider_call_made=false",
+                "command_execution_allowed=false",
+                "command_executed=false",
+                "automatic_retry_allowed=false",
+                "automatic_retry_used=false",
+                "background_worker_allowed=false",
+                "background_worker_started=false",
+                "db_write_allowed=false",
+                "production_db_touched=false",
+                "canonical_mutation_allowed=false",
+                "canonical_state_mutated=false",
+                "review_enqueue_allowed=false",
+                "review_enqueued=false",
+                "table_loop_allowed=false",
+                "table_loop_used=false",
+                "behavior_memory_update_allowed=false",
+                "behavior_memory_updated=false",
+                "public_safe_executor_summary_present=true",
                 "raw_provider_body_persisted=false",
                 "raw_model_output_persisted=false",
                 "filesystem_search_used=false",

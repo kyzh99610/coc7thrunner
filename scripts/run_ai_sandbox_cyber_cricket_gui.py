@@ -114,6 +114,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_recovery_eligibility_smoke_summary,
     build_workspace_recovery_dry_run_smoke_summary,
     build_workspace_recovery_preflight_contract_smoke_summary,
+    build_workspace_disabled_recovery_executor_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_artifact_index_smoke_summary,
@@ -175,6 +176,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_recovery_eligibility_smoke_markdown,
     render_workspace_recovery_dry_run_smoke_markdown,
     render_workspace_recovery_preflight_contract_smoke_markdown,
+    render_workspace_disabled_recovery_executor_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -229,6 +231,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_execution_dry_run_smoke_summary,
     build_disabled_recovery_executor_command,
     build_disabled_recovery_executor_command_smoke_summary,
+    build_disabled_executor_invocation_receipt_smoke_summary,
     build_recovery_executor_preflight_contract,
     build_recovery_executor_preflight_contract_smoke_summary,
     build_recovery_failure_fixtures,
@@ -259,6 +262,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_execution_request_smoke_markdown,
     render_recovery_execution_dry_run_smoke_markdown,
     render_disabled_recovery_executor_command_smoke_markdown,
+    render_disabled_executor_invocation_receipt_smoke_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
@@ -554,6 +558,24 @@ DISABLED_RECOVERY_EXECUTOR_COMMAND_SMOKE_MD_NAME = (
 )
 DISABLED_RECOVERY_EXECUTOR_COMMAND_PREVIEW_NAME = (
     "disabled-recovery-executor-command-preview.html"
+)
+WORKSPACE_DISABLED_RECOVERY_EXECUTOR_SMOKE_JSON_NAME = (
+    "workspace-disabled-recovery-executor-smoke.json"
+)
+WORKSPACE_DISABLED_RECOVERY_EXECUTOR_SMOKE_MD_NAME = (
+    "workspace-disabled-recovery-executor-smoke.md"
+)
+WORKSPACE_DISABLED_RECOVERY_EXECUTOR_PREVIEW_NAME = (
+    "workspace-disabled-recovery-executor-preview.html"
+)
+DISABLED_EXECUTOR_INVOCATION_RECEIPT_SMOKE_JSON_NAME = (
+    "disabled-executor-invocation-receipt-smoke.json"
+)
+DISABLED_EXECUTOR_INVOCATION_RECEIPT_SMOKE_MD_NAME = (
+    "disabled-executor-invocation-receipt-smoke.md"
+)
+DISABLED_EXECUTOR_INVOCATION_RECEIPT_PREVIEW_NAME = (
+    "disabled-executor-invocation-receipt-preview.html"
 )
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
@@ -1904,6 +1926,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     disabled_recovery_executor_command_preview_path = (
         output_dir / DISABLED_RECOVERY_EXECUTOR_COMMAND_PREVIEW_NAME
     )
+    workspace_disabled_recovery_executor_json_path = (
+        output_dir / WORKSPACE_DISABLED_RECOVERY_EXECUTOR_SMOKE_JSON_NAME
+    )
+    workspace_disabled_recovery_executor_md_path = (
+        output_dir / WORKSPACE_DISABLED_RECOVERY_EXECUTOR_SMOKE_MD_NAME
+    )
+    workspace_disabled_recovery_executor_preview_path = (
+        output_dir / WORKSPACE_DISABLED_RECOVERY_EXECUTOR_PREVIEW_NAME
+    )
+    disabled_executor_invocation_receipt_json_path = (
+        output_dir / DISABLED_EXECUTOR_INVOCATION_RECEIPT_SMOKE_JSON_NAME
+    )
+    disabled_executor_invocation_receipt_md_path = (
+        output_dir / DISABLED_EXECUTOR_INVOCATION_RECEIPT_SMOKE_MD_NAME
+    )
+    disabled_executor_invocation_receipt_preview_path = (
+        output_dir / DISABLED_EXECUTOR_INVOCATION_RECEIPT_PREVIEW_NAME
+    )
     workspace_recovery_plan_preview_json_path = (
         output_dir / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME
     )
@@ -2256,6 +2296,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["disabled_recovery_executor_command_preview_path"] = str(
         disabled_recovery_executor_command_preview_path
     )
+    report_payload["workspace_disabled_recovery_executor_smoke_json_path"] = str(
+        workspace_disabled_recovery_executor_json_path
+    )
+    report_payload["workspace_disabled_recovery_executor_smoke_md_path"] = str(
+        workspace_disabled_recovery_executor_md_path
+    )
+    report_payload["workspace_disabled_recovery_executor_preview_path"] = str(
+        workspace_disabled_recovery_executor_preview_path
+    )
+    report_payload["disabled_executor_invocation_receipt_smoke_json_path"] = str(
+        disabled_executor_invocation_receipt_json_path
+    )
+    report_payload["disabled_executor_invocation_receipt_smoke_md_path"] = str(
+        disabled_executor_invocation_receipt_md_path
+    )
+    report_payload["disabled_executor_invocation_receipt_preview_path"] = str(
+        disabled_executor_invocation_receipt_preview_path
+    )
     report_payload["workspace_recovery_plan_preview_smoke_json_path"] = str(
         workspace_recovery_plan_preview_json_path
     )
@@ -2372,6 +2430,7 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         recovery_execution_eligibility,
         recovery_execution_dry_run,
         recovery_executor_preflight_contract,
+        disabled_recovery_executor_command,
     )
     observer_workspace_markdown = render_observer_workspace_markdown(
         observer_workspace
@@ -2413,6 +2472,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
             recovery_executor_preflight_contract,
         )
     )
+    workspace_disabled_recovery_executor_smoke = (
+        build_workspace_disabled_recovery_executor_smoke_summary(
+            playback,
+            disabled_recovery_executor_command,
+        )
+    )
+    disabled_executor_invocation_receipt_smoke = (
+        build_disabled_executor_invocation_receipt_smoke_summary(output_dir)
+    )
     observer_workspace_default = build_gui_observer_workspace_surface_summary(
         playback,
         recovery_actions,
@@ -2422,6 +2490,7 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         recovery_execution_eligibility,
         recovery_execution_dry_run,
         recovery_executor_preflight_contract,
+        disabled_recovery_executor_command,
     )
     observer_workspace_default_markdown = (
         render_gui_observer_workspace_surface_markdown(
@@ -2441,6 +2510,7 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
             recovery_execution_eligibility,
             recovery_execution_dry_run,
             recovery_executor_preflight_contract,
+            disabled_recovery_executor_command,
         )
     )
     for target_payload in (payload, report_payload):
@@ -2587,6 +2657,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         )
         target_payload["disabled_recovery_executor_command_smoke_summary"] = (
             disabled_recovery_executor_command_smoke
+        )
+        target_payload["workspace_disabled_recovery_executor_smoke_summary"] = (
+            workspace_disabled_recovery_executor_smoke
+        )
+        target_payload["disabled_executor_invocation_receipt_smoke_summary"] = (
+            disabled_executor_invocation_receipt_smoke
         )
         target_payload["loaded_recovery_state_panel_summary"] = (
             loaded_recovery_state_panel.as_payload()
@@ -3255,6 +3331,44 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     disabled_recovery_executor_command_preview_path.write_text(
         str(disabled_recovery_executor_command_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
+    workspace_disabled_recovery_executor_json_path.write_text(
+        json.dumps(
+            workspace_disabled_recovery_executor_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    workspace_disabled_recovery_executor_md_path.write_text(
+        render_workspace_disabled_recovery_executor_smoke_markdown(
+            workspace_disabled_recovery_executor_smoke
+        ),
+        encoding="utf-8",
+    )
+    workspace_disabled_recovery_executor_preview_path.write_text(
+        str(workspace_disabled_recovery_executor_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
+    disabled_executor_invocation_receipt_json_path.write_text(
+        json.dumps(
+            disabled_executor_invocation_receipt_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    disabled_executor_invocation_receipt_md_path.write_text(
+        render_disabled_executor_invocation_receipt_smoke_markdown(
+            disabled_executor_invocation_receipt_smoke
+        ),
+        encoding="utf-8",
+    )
+    disabled_executor_invocation_receipt_preview_path.write_text(
+        str(disabled_executor_invocation_receipt_smoke.get("html_section") or ""),
         encoding="utf-8",
     )
     workspace_recovery_plan_preview_json_path.write_text(
@@ -4452,6 +4566,18 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             _mapping(payload.get("disabled_recovery_executor_command_smoke_summary"))
         )
     )
+    workspace_disabled_recovery_executor_smoke_markdown = (
+        render_workspace_disabled_recovery_executor_smoke_markdown(
+            _mapping(payload.get("workspace_disabled_recovery_executor_smoke_summary"))
+        )
+    )
+    disabled_executor_invocation_receipt_smoke_markdown = (
+        render_disabled_executor_invocation_receipt_smoke_markdown(
+            _mapping(
+                payload.get("disabled_executor_invocation_receipt_smoke_summary")
+            )
+        )
+    )
     recovery_action_planner_smoke_markdown = (
         render_recovery_action_planner_smoke_markdown(
             _mapping(payload.get("recovery_action_planner_smoke_summary"))
@@ -4781,6 +4907,10 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             workspace_recovery_preflight_contract_smoke_markdown,
             "",
             disabled_recovery_executor_command_smoke_markdown,
+            "",
+            workspace_disabled_recovery_executor_smoke_markdown,
+            "",
+            disabled_executor_invocation_receipt_smoke_markdown,
             "",
             recovery_action_planner_smoke_markdown,
             "",

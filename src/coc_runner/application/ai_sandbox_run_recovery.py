@@ -13,6 +13,9 @@ JsonObject = dict[str, Any]
 RECOVERY_STATE_FILE_NAME = "recovery-state.json"
 RECOVERY_CONFIRMATION_DECISION_FILE_NAME = "recovery-confirmation-decision.json"
 RECOVERY_EXECUTION_REQUEST_FILE_NAME = "recovery-execution-request.json"
+DISABLED_RECOVERY_EXECUTOR_INVOCATION_RECEIPT_FILE_NAME = (
+    "disabled-recovery-executor-invocation-receipt.json"
+)
 
 STAGE_STATUS_VALUES = {"pending", "completed", "failed", "skipped", "blocked"}
 FAILURE_FIXTURES = {
@@ -700,6 +703,51 @@ class DisabledRecoveryExecutorCommand:
     file_opened: bool = False
     settings_persisted: bool = False
     public_safe_executor_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class DisabledExecutorInvocationReceipt:
+    disabled_executor_invocation_receipt_present: bool
+    schema_version: int = 1
+    receipt_id: str = ""
+    executor_command_id: str = ""
+    request_id: str = ""
+    invocation_status: str = "invocation_blocked_disabled"
+    executor_status: str = "disabled_not_executed"
+    execution_enabled: bool = False
+    execution_started: bool = False
+    disabled_reason: str = "future_executor_not_implemented"
+    provider_call_attempted: bool = False
+    provider_call_made: bool = False
+    command_execution_attempted: bool = False
+    command_executed: bool = False
+    automatic_retry_attempted: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    db_write_attempted: bool = False
+    production_db_touched: bool = False
+    canonical_mutation_attempted: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueue_attempted: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_invocation_summary: str = ""
     public_safe: bool = True
     dev_only: bool = True
     not_authoritative: bool = True
@@ -5711,6 +5759,502 @@ def render_disabled_recovery_executor_command_smoke_markdown(
     )
 
 
+def build_disabled_executor_invocation_receipt(
+    command: DisabledRecoveryExecutorCommand,
+) -> DisabledExecutorInvocationReceipt:
+    safe_command = sanitize_disabled_recovery_executor_command(command)
+    command_valid = (
+        safe_command.disabled_recovery_executor_command_present
+        and safe_command.executor_status == "disabled_not_executed"
+        and not safe_command.execution_enabled
+        and not safe_command.execution_started
+    )
+    receipt = DisabledExecutorInvocationReceipt(
+        disabled_executor_invocation_receipt_present=True,
+        receipt_id=(
+            f"receipt_{safe_command.executor_command_id.removeprefix('disabled_')}"
+            if command_valid
+            else "receipt_executor_command_unavailable"
+        ),
+        executor_command_id=safe_command.executor_command_id,
+        request_id=safe_command.request_id,
+        invocation_status=(
+            "invocation_blocked_disabled"
+            if command_valid
+            else "invocation_invalid_command"
+        ),
+        executor_status=safe_command.executor_status,
+        execution_enabled=False,
+        execution_started=False,
+        disabled_reason=safe_command.disabled_reason,
+        public_safe_invocation_summary=(
+            "Invocation was blocked because the recovery executor is disabled "
+            "in this phase; no execution occurred."
+            if command_valid
+            else "Invocation was not started because the disabled executor "
+            "command failed validation."
+        ),
+        public_safe=safe_command.public_safe,
+        dev_only=safe_command.dev_only,
+        not_authoritative=safe_command.not_authoritative,
+    )
+    return sanitize_disabled_executor_invocation_receipt(receipt)
+
+
+def sanitize_disabled_executor_invocation_receipt(
+    receipt: DisabledExecutorInvocationReceipt,
+) -> DisabledExecutorInvocationReceipt:
+    text = json.dumps(receipt.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_disabled_executor_invocation_receipt()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_disabled_executor_invocation_receipt()
+    if receipt.schema_version != 1:
+        return _empty_disabled_executor_invocation_receipt()
+    if receipt.invocation_status not in {
+        "invocation_blocked_disabled",
+        "invocation_not_started",
+        "invocation_invalid_command",
+    }:
+        return _empty_disabled_executor_invocation_receipt()
+    if receipt.executor_status != "disabled_not_executed":
+        return _empty_disabled_executor_invocation_receipt()
+    if not re.fullmatch(r"receipt_executor_command_[a-z0-9_]+", receipt.receipt_id):
+        return _empty_disabled_executor_invocation_receipt()
+    if not re.fullmatch(
+        r"disabled_executor_command_request_[a-z0-9_]+",
+        receipt.executor_command_id,
+    ):
+        return _empty_disabled_executor_invocation_receipt()
+    if not re.fullmatch(r"request_[a-z0-9_]+", receipt.request_id):
+        return _empty_disabled_executor_invocation_receipt()
+    if receipt.disabled_reason not in {
+        "future_executor_not_implemented",
+        "preflight_contract_not_ready",
+        "disabled_command_validation_failed",
+    }:
+        return _empty_disabled_executor_invocation_receipt()
+    if any(
+        (
+            receipt.execution_enabled,
+            receipt.execution_started,
+            receipt.provider_call_attempted,
+            receipt.provider_call_made,
+            receipt.command_execution_attempted,
+            receipt.command_executed,
+            receipt.automatic_retry_attempted,
+            receipt.automatic_retry_used,
+            receipt.background_worker_started,
+            receipt.db_write_attempted,
+            receipt.production_db_touched,
+            receipt.canonical_mutation_attempted,
+            receipt.canonical_state_mutated,
+            receipt.review_enqueue_attempted,
+            receipt.review_enqueued,
+            receipt.table_loop_used,
+            receipt.behavior_memory_updated,
+            receipt.raw_provider_body_persisted,
+            receipt.raw_model_output_persisted,
+            receipt.filesystem_search_used,
+            receipt.files_copied,
+            receipt.archive_created,
+            receipt.upload_attempted,
+            receipt.email_sent,
+            receipt.file_opened,
+            receipt.settings_persisted,
+        )
+    ):
+        return _empty_disabled_executor_invocation_receipt()
+    if not all((receipt.public_safe, receipt.dev_only, receipt.not_authoritative)):
+        return _empty_disabled_executor_invocation_receipt()
+    return receipt
+
+
+def write_disabled_executor_invocation_receipt(
+    output_dir: Path | str,
+    receipt: DisabledExecutorInvocationReceipt,
+    *,
+    receipt_file_name: str = DISABLED_RECOVERY_EXECUTOR_INVOCATION_RECEIPT_FILE_NAME,
+) -> Path | None:
+    target = _disabled_executor_invocation_receipt_path(output_dir, receipt_file_name)
+    safe_receipt = sanitize_disabled_executor_invocation_receipt(receipt)
+    if target is None or not safe_receipt.disabled_executor_invocation_receipt_present:
+        return None
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(safe_receipt.as_payload(), ensure_ascii=False, sort_keys=True, indent=2)
+        + "\n",
+        encoding="utf-8",
+    )
+    return target
+
+
+def read_disabled_executor_invocation_receipt(
+    output_dir: Path | str,
+    *,
+    receipt_file_name: str = DISABLED_RECOVERY_EXECUTOR_INVOCATION_RECEIPT_FILE_NAME,
+) -> DisabledExecutorInvocationReceipt:
+    target = _disabled_executor_invocation_receipt_path(output_dir, receipt_file_name)
+    if target is None or not target.is_file():
+        return _empty_disabled_executor_invocation_receipt()
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return _empty_disabled_executor_invocation_receipt()
+    if not isinstance(payload, Mapping):
+        return _empty_disabled_executor_invocation_receipt()
+    try:
+        receipt = DisabledExecutorInvocationReceipt(
+            disabled_executor_invocation_receipt_present=bool(
+                payload.get("disabled_executor_invocation_receipt_present")
+            ),
+            schema_version=int(payload.get("schema_version") or 0),
+            receipt_id=str(payload.get("receipt_id") or ""),
+            executor_command_id=str(payload.get("executor_command_id") or ""),
+            request_id=str(payload.get("request_id") or ""),
+            invocation_status=str(payload.get("invocation_status") or ""),
+            executor_status=str(payload.get("executor_status") or ""),
+            execution_enabled=bool(payload.get("execution_enabled")),
+            execution_started=bool(payload.get("execution_started")),
+            disabled_reason=str(payload.get("disabled_reason") or ""),
+            provider_call_attempted=bool(payload.get("provider_call_attempted")),
+            provider_call_made=bool(payload.get("provider_call_made")),
+            command_execution_attempted=bool(
+                payload.get("command_execution_attempted")
+            ),
+            command_executed=bool(payload.get("command_executed")),
+            automatic_retry_attempted=bool(
+                payload.get("automatic_retry_attempted")
+            ),
+            automatic_retry_used=bool(payload.get("automatic_retry_used")),
+            background_worker_started=bool(payload.get("background_worker_started")),
+            db_write_attempted=bool(payload.get("db_write_attempted")),
+            production_db_touched=bool(payload.get("production_db_touched")),
+            canonical_mutation_attempted=bool(
+                payload.get("canonical_mutation_attempted")
+            ),
+            canonical_state_mutated=bool(payload.get("canonical_state_mutated")),
+            review_enqueue_attempted=bool(payload.get("review_enqueue_attempted")),
+            review_enqueued=bool(payload.get("review_enqueued")),
+            table_loop_used=bool(payload.get("table_loop_used")),
+            behavior_memory_updated=bool(payload.get("behavior_memory_updated")),
+            raw_provider_body_persisted=bool(
+                payload.get("raw_provider_body_persisted")
+            ),
+            raw_model_output_persisted=bool(
+                payload.get("raw_model_output_persisted")
+            ),
+            filesystem_search_used=bool(payload.get("filesystem_search_used")),
+            files_copied=bool(payload.get("files_copied")),
+            archive_created=bool(payload.get("archive_created")),
+            upload_attempted=bool(payload.get("upload_attempted")),
+            email_sent=bool(payload.get("email_sent")),
+            file_opened=bool(payload.get("file_opened")),
+            settings_persisted=bool(payload.get("settings_persisted")),
+            public_safe_invocation_summary=str(
+                payload.get("public_safe_invocation_summary") or ""
+            ),
+            public_safe=bool(payload.get("public_safe", True)),
+            dev_only=bool(payload.get("dev_only", True)),
+            not_authoritative=bool(payload.get("not_authoritative", True)),
+        )
+    except (TypeError, ValueError):
+        return _empty_disabled_executor_invocation_receipt()
+    return sanitize_disabled_executor_invocation_receipt(receipt)
+
+
+def render_disabled_executor_invocation_receipt_markdown(
+    receipt: DisabledExecutorInvocationReceipt,
+) -> str:
+    return "\n".join(
+        (
+            "# Disabled Executor Invocation Receipt / 已禁用执行器调用回执",
+            "",
+            "Invocation Blocked Disabled / 调用被禁用阻止",
+            f"invocation_status={receipt.invocation_status}",
+            f"receipt_id={receipt.receipt_id}",
+            f"executor_command_id={receipt.executor_command_id}",
+            f"request_id={receipt.request_id}",
+            f"executor_status={receipt.executor_status}",
+            f"disabled_reason={receipt.disabled_reason}",
+            "Invocation Not Started / 调用未开始",
+            "Execution Enabled / 执行已启用",
+            "execution_enabled=false",
+            "Execution Started / 执行已开始",
+            "execution_started=false",
+            "Provider Call Attempted / 尝试调用 Provider",
+            "provider_call_attempted=false",
+            "Provider Call Made / 已调用 Provider",
+            "provider_call_made=false",
+            "Command Execution Attempted / 尝试执行命令",
+            "command_execution_attempted=false",
+            "Command Executed / 已执行命令",
+            "command_executed=false",
+            "Automatic Retry Attempted / 尝试自动重试",
+            "automatic_retry_attempted=false",
+            "automatic_retry_used=false",
+            "Background Worker Started / 后台任务已启动",
+            "background_worker_started=false",
+            "Public-safe Invocation Summary / 公开安全调用摘要",
+            receipt.public_safe_invocation_summary,
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_disabled_executor_invocation_receipt_html(
+    receipt: DisabledExecutorInvocationReceipt,
+) -> str:
+    return (
+        '<section class="disabled-executor-invocation-receipt" data-disabled="true">'
+        "<h2>Disabled Executor Invocation Receipt / 已禁用执行器调用回执</h2>"
+        "<p>Invocation Blocked Disabled / 调用被禁用阻止</p>"
+        f"<p>invocation_status={escape(receipt.invocation_status)}; "
+        f"receipt_id={escape(receipt.receipt_id)}</p>"
+        f"<p>executor_command_id={escape(receipt.executor_command_id)}; "
+        f"request_id={escape(receipt.request_id)}</p>"
+        f"<p>executor_status={escape(receipt.executor_status)}; "
+        f"disabled_reason={escape(receipt.disabled_reason)}</p>"
+        "<p>Invocation Not Started / 调用未开始; "
+        "Execution Enabled / 执行已启用; execution_enabled=false; "
+        "Execution Started / 执行已开始; execution_started=false</p>"
+        "<p>Provider Call Attempted / 尝试调用 Provider; "
+        "provider_call_attempted=false; "
+        "Provider Call Made / 已调用 Provider; provider_call_made=false</p>"
+        "<p>Command Execution Attempted / 尝试执行命令; "
+        "command_execution_attempted=false; "
+        "Command Executed / 已执行命令; command_executed=false</p>"
+        "<p>Automatic Retry Attempted / 尝试自动重试; "
+        "automatic_retry_attempted=false; "
+        "automatic_retry_used=false; "
+        "Background Worker Started / 后台任务已启动; "
+        "background_worker_started=false</p>"
+        "<h3>Public-safe Invocation Summary / 公开安全调用摘要</h3>"
+        f"<p>{escape(receipt.public_safe_invocation_summary)}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false; files_copied=false; archive_created=false; "
+        "upload_attempted=false; email_sent=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def build_disabled_executor_invocation_receipt_smoke_summary(
+    output_dir: Path | str,
+) -> JsonObject:
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    preview = build_recovery_confirmation_preview(state, plan)
+    decision = build_recovery_confirmation_decision(preview, "confirm")
+    eligibility = build_recovery_execution_eligibility(decision, plan, state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    written_path = write_disabled_executor_invocation_receipt(output_dir, receipt)
+    loaded_receipt = read_disabled_executor_invocation_receipt(output_dir)
+    path_traversal_rejected = (
+        write_disabled_executor_invocation_receipt(
+            output_dir,
+            receipt,
+            receipt_file_name="../disabled-recovery-executor-invocation-receipt.json",
+        )
+        is None
+    )
+    unsafe_absolute_target_rejected = (
+        write_disabled_executor_invocation_receipt(
+            output_dir,
+            receipt,
+            receipt_file_name=str(Path(output_dir).resolve().parent / "unsafe.json"),
+        )
+        is None
+    )
+    markdown = render_disabled_executor_invocation_receipt_markdown(receipt)
+    html = render_disabled_executor_invocation_receipt_html(receipt)
+    combined = "\n".join(
+        (
+            json.dumps(receipt.as_payload(), ensure_ascii=False),
+            json.dumps(loaded_receipt.as_payload(), ensure_ascii=False),
+            markdown,
+            html,
+        )
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_escape_check_passed = _disabled_executor_invocation_receipt_html_escape_check(
+        receipt
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            receipt.disabled_executor_invocation_receipt_present,
+            loaded_receipt.disabled_executor_invocation_receipt_present,
+            receipt.invocation_status == "invocation_blocked_disabled",
+            receipt.executor_status == "disabled_not_executed",
+            not receipt.execution_enabled,
+            not receipt.execution_started,
+            not receipt.provider_call_attempted,
+            not receipt.provider_call_made,
+            not receipt.command_execution_attempted,
+            not receipt.command_executed,
+            not receipt.automatic_retry_attempted,
+            not receipt.automatic_retry_used,
+            not receipt.background_worker_started,
+            not receipt.db_write_attempted,
+            not receipt.production_db_touched,
+            not receipt.canonical_mutation_attempted,
+            not receipt.canonical_state_mutated,
+            not receipt.review_enqueue_attempted,
+            not receipt.review_enqueued,
+            not receipt.table_loop_used,
+            not receipt.behavior_memory_updated,
+            written_path is not None,
+            path_traversal_rejected,
+            unsafe_absolute_target_rejected,
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "disabled_executor_invocation_receipt_present": (
+            receipt.disabled_executor_invocation_receipt_present
+        ),
+        "receipt_id": receipt.receipt_id,
+        "executor_command_id": receipt.executor_command_id,
+        "request_id": receipt.request_id,
+        "invocation_status": receipt.invocation_status,
+        "executor_status": receipt.executor_status,
+        "execution_enabled": receipt.execution_enabled,
+        "execution_started": receipt.execution_started,
+        "disabled_reason": receipt.disabled_reason,
+        "provider_call_attempted": receipt.provider_call_attempted,
+        "provider_call_made": receipt.provider_call_made,
+        "command_execution_attempted": receipt.command_execution_attempted,
+        "command_executed": receipt.command_executed,
+        "automatic_retry_attempted": receipt.automatic_retry_attempted,
+        "automatic_retry_used": receipt.automatic_retry_used,
+        "background_worker_started": receipt.background_worker_started,
+        "db_write_attempted": receipt.db_write_attempted,
+        "production_db_touched": receipt.production_db_touched,
+        "canonical_mutation_attempted": receipt.canonical_mutation_attempted,
+        "canonical_state_mutated": receipt.canonical_state_mutated,
+        "review_enqueue_attempted": receipt.review_enqueue_attempted,
+        "review_enqueued": receipt.review_enqueued,
+        "table_loop_used": receipt.table_loop_used,
+        "behavior_memory_updated": receipt.behavior_memory_updated,
+        "path_traversal_rejected": path_traversal_rejected,
+        "unsafe_absolute_target_rejected": unsafe_absolute_target_rejected,
+        "raw_provider_body_persisted": receipt.raw_provider_body_persisted,
+        "raw_model_output_persisted": receipt.raw_model_output_persisted,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": receipt.filesystem_search_used,
+        "files_copied": receipt.files_copied,
+        "archive_created": receipt.archive_created,
+        "upload_attempted": receipt.upload_attempted,
+        "email_sent": receipt.email_sent,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": receipt.public_safe,
+        "dev_only": receipt.dev_only,
+        "not_authoritative": receipt.not_authoritative,
+        "forbidden_hits": forbidden_hits,
+        "receipt_written": written_path is not None,
+        "receipt_path": str(written_path or ""),
+        "receipt": receipt.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_disabled_executor_invocation_receipt_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Disabled executor invocation receipt smoke",
+            "",
+            "已禁用执行器调用回执 smoke",
+            "",
+            "Disabled Executor Invocation Receipt / 已禁用执行器调用回执",
+            "Invocation Blocked Disabled / 调用被禁用阻止",
+            "Invocation Not Started / 调用未开始",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"invocation_status={payload.get('invocation_status') or 'none'}",
+            f"executor_status={payload.get('executor_status') or 'none'}",
+            "execution_enabled=false",
+            "execution_started=false",
+            "provider_call_attempted=false",
+            "provider_call_made=false",
+            "command_execution_attempted=false",
+            "command_executed=false",
+            "automatic_retry_attempted=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "db_write_attempted=false",
+            "production_db_touched=false",
+            "canonical_mutation_attempted=false",
+            "canonical_state_mutated=false",
+            "review_enqueue_attempted=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "path_traversal_rejected=true",
+            "unsafe_absolute_target_rejected=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "Public-safe Invocation Summary / 公开安全调用摘要",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -6814,6 +7358,27 @@ def _recovery_execution_request_path(
     return raw_dir / RECOVERY_EXECUTION_REQUEST_FILE_NAME
 
 
+def _disabled_executor_invocation_receipt_path(
+    output_dir: Path | str,
+    receipt_file_name: str,
+) -> Path | None:
+    raw_dir = Path(output_dir)
+    raw_name = Path(receipt_file_name)
+    if ".." in raw_dir.parts or ".." in raw_name.parts:
+        return None
+    if (
+        raw_name.is_absolute()
+        or raw_name.name != DISABLED_RECOVERY_EXECUTOR_INVOCATION_RECEIPT_FILE_NAME
+    ):
+        return None
+    if len(raw_name.parts) != 1:
+        return None
+    folded_dir = str(raw_dir).casefold().replace("/", "\\")
+    if "data\\coc_runner.db" in folded_dir:
+        return None
+    return raw_dir / DISABLED_RECOVERY_EXECUTOR_INVOCATION_RECEIPT_FILE_NAME
+
+
 def _recovery_execution_request_from_payload(
     payload: Mapping[str, Any],
 ) -> RecoveryExecutionRequest:
@@ -7216,6 +7781,23 @@ def _recovery_executor_preflight_contract_html_escape_check(
     )
 
 
+def _disabled_executor_invocation_receipt_html_escape_check(
+    receipt: DisabledExecutorInvocationReceipt,
+) -> bool:
+    unsafe = replace(
+        receipt,
+        receipt_id="receipt_executor_command_<script>alert(1)</script>",
+        public_safe_invocation_summary="<img src=x onerror=alert(1)>",
+    )
+    html = render_disabled_executor_invocation_receipt_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+    )
+
+
 def _empty_manifest() -> LocalProviderRunRecoveryManifest:
     return LocalProviderRunRecoveryManifest(
         run_recovery_manifest_present=False,
@@ -7358,5 +7940,20 @@ def _empty_disabled_recovery_executor_command() -> DisabledRecoveryExecutorComma
         disabled_reason="disabled_command_validation_failed",
         public_safe_executor_summary=(
             "Disabled recovery executor command failed public-safe validation."
+        ),
+    )
+
+
+def _empty_disabled_executor_invocation_receipt() -> DisabledExecutorInvocationReceipt:
+    return DisabledExecutorInvocationReceipt(
+        disabled_executor_invocation_receipt_present=False,
+        receipt_id="receipt_executor_command_unavailable",
+        executor_command_id="disabled_executor_command_request_plan_unavailable",
+        request_id="request_plan_unavailable",
+        invocation_status="invocation_invalid_command",
+        executor_status="disabled_not_executed",
+        disabled_reason="disabled_command_validation_failed",
+        public_safe_invocation_summary=(
+            "Disabled executor invocation receipt failed public-safe validation."
         ),
     )

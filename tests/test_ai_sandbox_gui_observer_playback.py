@@ -61,6 +61,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_recovery_eligibility_smoke_summary,
     build_workspace_recovery_dry_run_smoke_summary,
     build_workspace_recovery_preflight_contract_smoke_summary,
+    build_workspace_disabled_recovery_executor_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -129,6 +130,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_recovery_eligibility_smoke_markdown,
     render_workspace_recovery_dry_run_smoke_markdown,
     render_workspace_recovery_preflight_contract_smoke_markdown,
+    render_workspace_disabled_recovery_executor_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -177,6 +179,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_execution_request,
     build_recovery_execution_dry_run,
     build_recovery_executor_preflight_contract,
+    build_disabled_recovery_executor_command,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
     build_local_provider_run_recovery_manifest,
@@ -5565,6 +5568,127 @@ def test_observer_workspace_shows_recovery_preflight_contract(
         assert text in surface_html
         assert text in smoke_markdown
     assert "workspace_recovery_preflight_contract_integrated=true" in smoke_markdown
+    for rendered in (html, surface_html, str(smoke["html_section"])):
+        assert "<script" not in rendered.casefold()
+        assert "src=" not in rendered.casefold()
+        assert "http://" not in rendered.casefold()
+        assert "https://" not in rendered.casefold()
+
+
+def test_observer_workspace_shows_disabled_recovery_executor_command(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    preview = build_recovery_confirmation_preview(state, plan)
+    decision = build_recovery_confirmation_decision(preview, "confirm")
+    eligibility = build_recovery_execution_eligibility(decision, plan, state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+
+    workspace = build_observer_workspace(
+        playback,
+        disabled_recovery_executor_command=command,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        disabled_recovery_executor_command=command,
+    )
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_disabled_recovery_executor_smoke_summary(
+        playback,
+        command,
+    )
+    smoke_markdown = render_workspace_disabled_recovery_executor_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_disabled_recovery_executor_integrated is True
+    assert workspace.overview_includes_disabled_recovery_executor is True
+    assert workspace.diagnostics_include_disabled_recovery_executor is True
+    assert workspace.disabled_recovery_executor_command == command
+    assert surface.workspace_disabled_recovery_executor_integrated is True
+    assert surface.overview_includes_disabled_recovery_executor is True
+    assert surface.diagnostics_include_disabled_recovery_executor is True
+    assert smoke["success"] is True
+    assert smoke["workspace_disabled_recovery_executor_integrated"] is True
+    assert smoke["overview_includes_disabled_recovery_executor"] is True
+    assert smoke["diagnostics_include_disabled_recovery_executor"] is True
+    assert smoke["executor_status"] == "disabled_not_executed"
+    assert smoke["disabled_reason"] == "future_executor_not_implemented"
+    for key in (
+        "execution_enabled",
+        "execution_started",
+        "provider_call_allowed",
+        "provider_call_made",
+        "command_execution_allowed",
+        "command_executed",
+        "automatic_retry_allowed",
+        "automatic_retry_used",
+        "background_worker_allowed",
+        "background_worker_started",
+        "db_write_allowed",
+        "production_db_touched",
+        "canonical_mutation_allowed",
+        "canonical_state_mutated",
+        "review_enqueue_allowed",
+        "review_enqueued",
+        "table_loop_allowed",
+        "table_loop_used",
+        "behavior_memory_update_allowed",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+    ):
+        assert smoke[key] is False
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Recovery Executor Command / 恢复执行器命令",
+        "Disabled Not Executed / 已禁用且未执行",
+        "Future Executor Not Implemented / 未来执行器尚未实现",
+        "Execution Enabled / 执行已启用",
+        "Execution Started / 执行已开始",
+        "Provider Call Allowed / 允许调用 Provider",
+        "Provider Call Made / 已调用 Provider",
+        "Command Execution Allowed / 允许执行命令",
+        "Command Executed / 已执行命令",
+        "Automatic Retry Allowed / 允许自动重试",
+        "Background Worker Allowed / 允许后台任务",
+        "Background Worker Started / 后台任务已启动",
+        "Public-safe Executor Summary / 公开安全执行器摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    assert "workspace_disabled_recovery_executor_integrated=true" in smoke_markdown
     for rendered in (html, surface_html, str(smoke["html_section"])):
         assert "<script" not in rendered.casefold()
         assert "src=" not in rendered.casefold()

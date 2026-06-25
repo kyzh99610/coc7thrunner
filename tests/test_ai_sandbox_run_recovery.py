@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from coc_runner.application.ai_sandbox_run_recovery import (
+    DISABLED_RECOVERY_EXECUTOR_INVOCATION_RECEIPT_FILE_NAME,
     build_local_provider_run_recovery_manifest,
     build_recovery_failure_fixtures,
     build_run_recovery_smoke_summary,
@@ -26,6 +27,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_execution_dry_run_smoke_summary,
     build_disabled_recovery_executor_command,
     build_disabled_recovery_executor_command_smoke_summary,
+    build_disabled_executor_invocation_receipt,
+    build_disabled_executor_invocation_receipt_smoke_summary,
     build_recovery_executor_preflight_contract,
     build_recovery_executor_preflight_contract_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
@@ -62,6 +65,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_disabled_recovery_executor_command_html,
     render_disabled_recovery_executor_command_markdown,
     render_disabled_recovery_executor_command_smoke_markdown,
+    render_disabled_executor_invocation_receipt_html,
+    render_disabled_executor_invocation_receipt_markdown,
+    render_disabled_executor_invocation_receipt_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -73,9 +79,11 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_loaded_recovery_state_workspace_smoke_markdown,
     read_recovery_confirmation_decision,
     read_recovery_execution_request,
+    read_disabled_executor_invocation_receipt,
     read_run_recovery_state,
     write_recovery_confirmation_decision,
     write_recovery_execution_request,
+    write_disabled_executor_invocation_receipt,
     write_run_recovery_state,
 )
 
@@ -2375,6 +2383,162 @@ def test_disabled_recovery_executor_command_smoke_is_public_safe() -> None:
     ):
         assert text in markdown
     assert "Disabled Recovery Executor Command / 禁用的恢复执行器命令" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_disabled_executor_invocation_receipt_blocks_execution(
+    tmp_path: Path,
+) -> None:
+    _, _, _, state, _, decision, eligibility = _retry_execution_context()
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    written_path = write_disabled_executor_invocation_receipt(tmp_path, receipt)
+    loaded = read_disabled_executor_invocation_receipt(tmp_path)
+    traversal_path = write_disabled_executor_invocation_receipt(
+        tmp_path,
+        receipt,
+        receipt_file_name=f"..\\{DISABLED_RECOVERY_EXECUTOR_INVOCATION_RECEIPT_FILE_NAME}",
+    )
+    absolute_path = write_disabled_executor_invocation_receipt(
+        tmp_path,
+        receipt,
+        receipt_file_name=str(tmp_path.parent / "unsafe-receipt.json"),
+    )
+    markdown = render_disabled_executor_invocation_receipt_markdown(receipt)
+    html = render_disabled_executor_invocation_receipt_html(receipt)
+
+    assert written_path == tmp_path / DISABLED_RECOVERY_EXECUTOR_INVOCATION_RECEIPT_FILE_NAME
+    assert traversal_path is None
+    assert absolute_path is None
+    assert loaded.as_payload() == receipt.as_payload()
+    assert receipt.disabled_executor_invocation_receipt_present is True
+    assert receipt.invocation_status == "invocation_blocked_disabled"
+    assert receipt.executor_status == "disabled_not_executed"
+    assert receipt.disabled_reason == "future_executor_not_implemented"
+    assert receipt.executor_command_id == command.executor_command_id
+    assert receipt.request_id == command.request_id
+    for key_value in (
+        receipt.execution_enabled,
+        receipt.execution_started,
+        receipt.provider_call_attempted,
+        receipt.provider_call_made,
+        receipt.command_execution_attempted,
+        receipt.command_executed,
+        receipt.automatic_retry_attempted,
+        receipt.automatic_retry_used,
+        receipt.background_worker_started,
+        receipt.db_write_attempted,
+        receipt.production_db_touched,
+        receipt.canonical_mutation_attempted,
+        receipt.canonical_state_mutated,
+        receipt.review_enqueue_attempted,
+        receipt.review_enqueued,
+        receipt.table_loop_used,
+        receipt.behavior_memory_updated,
+        receipt.raw_provider_body_persisted,
+        receipt.raw_model_output_persisted,
+        receipt.filesystem_search_used,
+        receipt.files_copied,
+        receipt.archive_created,
+        receipt.upload_attempted,
+        receipt.email_sent,
+        receipt.file_opened,
+        receipt.settings_persisted,
+    ):
+        assert key_value is False
+    for text in (
+        "Disabled Executor Invocation Receipt / 已禁用执行器调用回执",
+        "Invocation Blocked Disabled / 调用被禁用阻止",
+        "Invocation Not Started / 调用未开始",
+        "Provider Call Attempted / 尝试调用 Provider",
+        "Command Execution Attempted / 尝试执行命令",
+        "Public-safe Invocation Summary / 公开安全调用摘要",
+        "execution_enabled=false",
+        "provider_call_attempted=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in markdown
+        assert text in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_disabled_executor_invocation_receipt_smoke_is_public_safe(
+    tmp_path: Path,
+) -> None:
+    smoke = build_disabled_executor_invocation_receipt_smoke_summary(tmp_path)
+    markdown = render_disabled_executor_invocation_receipt_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["disabled_executor_invocation_receipt_present"] is True
+    assert smoke["invocation_status"] == "invocation_blocked_disabled"
+    assert smoke["executor_status"] == "disabled_not_executed"
+    for key in (
+        "execution_enabled",
+        "execution_started",
+        "provider_call_attempted",
+        "provider_call_made",
+        "command_execution_attempted",
+        "command_executed",
+        "automatic_retry_attempted",
+        "automatic_retry_used",
+        "background_worker_started",
+        "db_write_attempted",
+        "production_db_touched",
+        "canonical_mutation_attempted",
+        "canonical_state_mutated",
+        "review_enqueue_attempted",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+    ):
+        assert smoke[key] is False
+    assert smoke["path_traversal_rejected"] is True
+    assert smoke["unsafe_absolute_target_rejected"] is True
+    assert smoke["receipt_written"] is True
+    assert (tmp_path / DISABLED_RECOVERY_EXECUTOR_INVOCATION_RECEIPT_FILE_NAME).exists()
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Disabled executor invocation receipt smoke",
+        "已禁用执行器调用回执 smoke",
+        "Disabled Executor Invocation Receipt / 已禁用执行器调用回执",
+        "Invocation Blocked Disabled / 调用被禁用阻止",
+        "Invocation Not Started / 调用未开始",
+        "execution_enabled=false",
+        "provider_call_attempted=false",
+        "command_execution_attempted=false",
+        "automatic_retry_attempted=false",
+        "path_traversal_rejected=true",
+        "unsafe_absolute_target_rejected=true",
+        "No production DB",
+    ):
+        assert text in markdown
+    assert "Disabled Executor Invocation Receipt / 已禁用执行器调用回执" in html
     assert "<script" not in html.casefold()
     assert "src=" not in html.casefold()
     assert "http://" not in html.casefold()
