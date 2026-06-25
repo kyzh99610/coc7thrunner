@@ -212,6 +212,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_action_plan,
     build_recovery_action_planner_smoke_summary,
     build_recovery_confirmation_preview,
+    build_recovery_confirmation_decision,
+    build_recovery_confirmation_decision_smoke_summary,
     build_recovery_confirmation_preview_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
@@ -233,6 +235,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_confirmation_preview_html,
     render_recovery_confirmation_preview_markdown,
     render_recovery_confirmation_preview_smoke_markdown,
+    render_recovery_confirmation_decision_html,
+    render_recovery_confirmation_decision_markdown,
+    render_recovery_confirmation_decision_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
@@ -455,6 +460,15 @@ RECOVERY_CONFIRMATION_PREVIEW_SMOKE_MD_NAME = (
     "recovery-confirmation-preview-smoke.md"
 )
 RECOVERY_CONFIRMATION_PREVIEW_NAME = "recovery-confirmation-preview.html"
+RECOVERY_CONFIRMATION_DECISION_SMOKE_JSON_NAME = (
+    "recovery-confirmation-decision-smoke.json"
+)
+RECOVERY_CONFIRMATION_DECISION_SMOKE_MD_NAME = (
+    "recovery-confirmation-decision-smoke.md"
+)
+RECOVERY_CONFIRMATION_DECISION_PREVIEW_NAME = (
+    "recovery-confirmation-decision-preview.html"
+)
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -1287,6 +1301,23 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     recovery_confirmation_smoke = (
         build_recovery_confirmation_preview_smoke_summary()
     )
+    recovery_confirmation_decision = build_recovery_confirmation_decision(
+        recovery_confirmation_preview,
+        "confirm",
+    )
+    recovery_confirmation_decision_markdown = (
+        render_recovery_confirmation_decision_markdown(
+            recovery_confirmation_decision
+        )
+    )
+    recovery_confirmation_decision_html = (
+        render_recovery_confirmation_decision_html(
+            recovery_confirmation_decision
+        )
+    )
+    recovery_confirmation_decision_smoke = (
+        build_recovery_confirmation_decision_smoke_summary(output_dir)
+    )
     playback = build_observer_playback_summary(progress_summary, project_root=PROJECT_ROOT)
     replay_search = filter_observer_replay_items(
         playback,
@@ -1643,6 +1674,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     recovery_confirmation_preview_path = (
         output_dir / RECOVERY_CONFIRMATION_PREVIEW_NAME
     )
+    recovery_confirmation_decision_json_path = (
+        output_dir / RECOVERY_CONFIRMATION_DECISION_SMOKE_JSON_NAME
+    )
+    recovery_confirmation_decision_md_path = (
+        output_dir / RECOVERY_CONFIRMATION_DECISION_SMOKE_MD_NAME
+    )
+    recovery_confirmation_decision_preview_path = (
+        output_dir / RECOVERY_CONFIRMATION_DECISION_PREVIEW_NAME
+    )
     workspace_recovery_plan_preview_json_path = (
         output_dir / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME
     )
@@ -1914,6 +1954,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["recovery_confirmation_preview_path"] = str(
         recovery_confirmation_preview_path
     )
+    report_payload["recovery_confirmation_decision_smoke_json_path"] = str(
+        recovery_confirmation_decision_json_path
+    )
+    report_payload["recovery_confirmation_decision_smoke_md_path"] = str(
+        recovery_confirmation_decision_md_path
+    )
+    report_payload["recovery_confirmation_decision_preview_path"] = str(
+        recovery_confirmation_decision_preview_path
+    )
     report_payload["workspace_recovery_plan_preview_smoke_json_path"] = str(
         workspace_recovery_plan_preview_json_path
     )
@@ -2179,6 +2228,18 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         )
         target_payload["recovery_confirmation_preview_smoke_summary"] = (
             recovery_confirmation_smoke
+        )
+        target_payload["recovery_confirmation_decision_summary"] = (
+            recovery_confirmation_decision.as_payload()
+        )
+        target_payload["recovery_confirmation_decision_markdown"] = (
+            recovery_confirmation_decision_markdown
+        )
+        target_payload["recovery_confirmation_decision_html"] = (
+            recovery_confirmation_decision_html
+        )
+        target_payload["recovery_confirmation_decision_smoke_summary"] = (
+            recovery_confirmation_decision_smoke
         )
         target_payload["loaded_recovery_state_panel_summary"] = (
             loaded_recovery_state_panel.as_payload()
@@ -2676,6 +2737,25 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     recovery_confirmation_preview_path.write_text(
         recovery_confirmation_html,
+        encoding="utf-8",
+    )
+    recovery_confirmation_decision_json_path.write_text(
+        json.dumps(
+            recovery_confirmation_decision_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    recovery_confirmation_decision_md_path.write_text(
+        render_recovery_confirmation_decision_smoke_markdown(
+            recovery_confirmation_decision_smoke
+        ),
+        encoding="utf-8",
+    )
+    recovery_confirmation_decision_preview_path.write_text(
+        recovery_confirmation_decision_html,
         encoding="utf-8",
     )
     workspace_recovery_plan_preview_json_path.write_text(

@@ -99,6 +99,9 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     RECOVERY_CONFIRMATION_PREVIEW_SMOKE_JSON_NAME,
     RECOVERY_CONFIRMATION_PREVIEW_SMOKE_MD_NAME,
     RECOVERY_CONFIRMATION_PREVIEW_NAME,
+    RECOVERY_CONFIRMATION_DECISION_SMOKE_JSON_NAME,
+    RECOVERY_CONFIRMATION_DECISION_SMOKE_MD_NAME,
+    RECOVERY_CONFIRMATION_DECISION_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -2175,6 +2178,43 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / RECOVERY_CONFIRMATION_PREVIEW_SMOKE_JSON_NAME).exists()
     assert (tmp_path / RECOVERY_CONFIRMATION_PREVIEW_SMOKE_MD_NAME).exists()
     assert (tmp_path / RECOVERY_CONFIRMATION_PREVIEW_NAME).exists()
+    decision = payload["recovery_confirmation_decision_smoke_summary"]
+    assert decision["success"] is True
+    assert decision["recovery_confirmation_decision_present"] is True
+    assert decision["decision_id"] == "decision_confirm_plan_review_workspace"
+    assert decision["confirmation_id"] == "confirm_plan_review_workspace"
+    assert decision["selected_plan_id"] == "plan_review_workspace"
+    assert decision["selected_action_id"] == "review_workspace"
+    assert decision["decision_status"] == "recorded_not_executed"
+    assert decision["operator_confirmed"] is True
+    assert decision["operator_cancelled"] is False
+    assert decision["operator_deferred"] is False
+    assert decision["execution_started"] is False
+    assert decision["executes_immediately"] is False
+    assert decision["provider_call_made"] is False
+    assert decision["command_executed"] is False
+    assert decision["automatic_retry_used"] is False
+    assert decision["retry_confirm_decision_present"] is True
+    assert decision["retry_decision_provider_call_planned"] is True
+    assert decision["retry_decision_provider_call_made"] is False
+    assert decision["path_traversal_rejected"] is True
+    assert decision["unsafe_absolute_target_rejected"] is True
+    assert decision["raw_provider_body_persisted"] is False
+    assert decision["raw_model_output_persisted"] is False
+    assert decision["filesystem_search_used"] is False
+    assert decision["files_copied"] is False
+    assert decision["archive_created"] is False
+    assert decision["upload_attempted"] is False
+    assert decision["email_sent"] is False
+    assert decision["canonical_state_mutated"] is False
+    assert decision["review_enqueued"] is False
+    assert decision["table_loop_used"] is False
+    assert decision["behavior_memory_updated"] is False
+    assert decision["forbidden_hits"] == []
+    assert (tmp_path / RECOVERY_CONFIRMATION_DECISION_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / RECOVERY_CONFIRMATION_DECISION_SMOKE_MD_NAME).exists()
+    assert (tmp_path / RECOVERY_CONFIRMATION_DECISION_PREVIEW_NAME).exists()
+    assert (tmp_path / "recovery-confirmation-decision.json").exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -3427,6 +3467,36 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in confirmation_html.casefold()
     assert "http://" not in confirmation_html.casefold()
     assert "https://" not in confirmation_html.casefold()
+    decision_md = (
+        tmp_path / RECOVERY_CONFIRMATION_DECISION_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    decision_html = (
+        tmp_path / RECOVERY_CONFIRMATION_DECISION_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Recovery confirmation decision smoke",
+        "恢复确认决定 smoke",
+        "Recovery Confirmation Decision / 恢复确认决定",
+        "Decision Recorded / 决定已记录",
+        "Recorded Not Executed / 已记录但未执行",
+        "Operator Confirmed / 操作员已确认",
+        "Operator Cancelled / 操作员已取消",
+        "Operator Deferred / 操作员已推迟",
+        "Execution Not Started / 未开始执行",
+        "Provider Call Made / 已调用 Provider",
+        "Command Executed / 已执行命令",
+        "No Automatic Retry / 无自动重试",
+        "Public-safe Decision Summary / 公开安全决定摘要",
+        "path_traversal_rejected=true",
+        "unsafe_absolute_target_rejected=true",
+    ):
+        assert text in decision_md
+    assert "Recovery Confirmation Decision / 恢复确认决定" in decision_html
+    assert "Recorded Not Executed / 已记录但未执行" in decision_html
+    assert "<script" not in decision_html.casefold()
+    assert "src=" not in decision_html.casefold()
+    assert "http://" not in decision_html.casefold()
+    assert "https://" not in decision_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

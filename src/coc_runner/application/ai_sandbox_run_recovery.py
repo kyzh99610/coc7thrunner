@@ -11,6 +11,7 @@ from typing import Any
 
 JsonObject = dict[str, Any]
 RECOVERY_STATE_FILE_NAME = "recovery-state.json"
+RECOVERY_CONFIRMATION_DECISION_FILE_NAME = "recovery-confirmation-decision.json"
 
 STAGE_STATUS_VALUES = {"pending", "completed", "failed", "skipped", "blocked"}
 FAILURE_FIXTURES = {
@@ -396,6 +397,57 @@ class RecoveryConfirmationPreview:
         payload["will_retry_stages"] = list(self.will_retry_stages)
         payload["will_skip_stages"] = list(self.will_skip_stages)
         payload["public_safe_warnings"] = list(self.public_safe_warnings)
+        return payload
+
+
+@dataclass(frozen=True)
+class RecoveryConfirmationDecision:
+    recovery_confirmation_decision_present: bool
+    schema_version: int = 1
+    decision_id: str = ""
+    confirmation_id: str = ""
+    selected_plan_id: str = ""
+    selected_action_id: str = ""
+    decision: str = "defer"
+    decision_status: str = "recorded_not_executed"
+    requires_operator_confirmation: bool = True
+    operator_confirmed: bool = False
+    operator_cancelled: bool = False
+    operator_deferred: bool = True
+    provider_call_planned: bool = False
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    executes_immediately: bool = False
+    execution_started: bool = False
+    will_preserve_stages: tuple[str, ...] = field(default_factory=tuple)
+    will_retry_stages: tuple[str, ...] = field(default_factory=tuple)
+    will_skip_stages: tuple[str, ...] = field(default_factory=tuple)
+    will_resume_from: str = ""
+    public_safe_decision_summary: str = ""
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["will_preserve_stages"] = list(self.will_preserve_stages)
+        payload["will_retry_stages"] = list(self.will_retry_stages)
+        payload["will_skip_stages"] = list(self.will_skip_stages)
         return payload
 
 
@@ -2165,6 +2217,520 @@ def render_recovery_confirmation_preview_smoke_markdown(
     )
 
 
+def build_recovery_confirmation_decision(
+    preview: RecoveryConfirmationPreview,
+    decision: str,
+) -> RecoveryConfirmationDecision:
+    normalized_decision = _safe_plan_id(decision)
+    if normalized_decision not in {"confirm", "cancel", "defer"}:
+        normalized_decision = "defer"
+    verb = {
+        "confirm": "confirmed",
+        "cancel": "cancelled",
+        "defer": "deferred",
+    }[normalized_decision]
+    summary = (
+        f"Operator {verb} the plan preview; execution is not performed in "
+        "this phase."
+    )
+    record = RecoveryConfirmationDecision(
+        recovery_confirmation_decision_present=(
+            preview.recovery_confirmation_preview_present
+        ),
+        decision_id=(
+            f"decision_{normalized_decision}_{preview.selected_plan_id}"
+        ),
+        confirmation_id=preview.confirmation_id,
+        selected_plan_id=preview.selected_plan_id,
+        selected_action_id=preview.selected_action_id,
+        decision=normalized_decision,
+        requires_operator_confirmation=preview.requires_operator_confirmation,
+        operator_confirmed=normalized_decision == "confirm",
+        operator_cancelled=normalized_decision == "cancel",
+        operator_deferred=normalized_decision == "defer",
+        provider_call_planned=preview.provider_call_planned,
+        will_preserve_stages=preview.will_preserve_stages,
+        will_retry_stages=preview.will_retry_stages,
+        will_skip_stages=preview.will_skip_stages,
+        will_resume_from=preview.will_resume_from,
+        public_safe_decision_summary=summary,
+        public_safe=preview.public_safe,
+        dev_only=preview.dev_only,
+        not_authoritative=preview.not_authoritative,
+    )
+    return sanitize_recovery_confirmation_decision(record)
+
+
+def sanitize_recovery_confirmation_decision(
+    decision_record: RecoveryConfirmationDecision,
+) -> RecoveryConfirmationDecision:
+    text = json.dumps(decision_record.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_recovery_confirmation_decision()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_recovery_confirmation_decision()
+    if decision_record.schema_version != 1:
+        return _empty_recovery_confirmation_decision()
+    if decision_record.decision not in {"confirm", "cancel", "defer"}:
+        return _empty_recovery_confirmation_decision()
+    if decision_record.decision_status != "recorded_not_executed":
+        return _empty_recovery_confirmation_decision()
+    if not re.fullmatch(
+        r"decision_(confirm|cancel|defer)_[a-z0-9_]+",
+        decision_record.decision_id,
+    ):
+        return _empty_recovery_confirmation_decision()
+    if not re.fullmatch(r"confirm_[a-z0-9_]+", decision_record.confirmation_id):
+        return _empty_recovery_confirmation_decision()
+    if decision_record.selected_plan_id and not re.fullmatch(
+        r"[a-z0-9_]+", decision_record.selected_plan_id
+    ):
+        return _empty_recovery_confirmation_decision()
+    if decision_record.selected_action_id and not re.fullmatch(
+        r"[a-z0-9_]+", decision_record.selected_action_id
+    ):
+        return _empty_recovery_confirmation_decision()
+    if (
+        sum(
+            (
+                decision_record.operator_confirmed,
+                decision_record.operator_cancelled,
+                decision_record.operator_deferred,
+            )
+        )
+        != 1
+    ):
+        return _empty_recovery_confirmation_decision()
+    if any(
+        (
+            decision_record.provider_call_made,
+            decision_record.command_executed,
+            decision_record.automatic_retry_used,
+            decision_record.executes_immediately,
+            decision_record.execution_started,
+            decision_record.raw_provider_body_persisted,
+            decision_record.raw_model_output_persisted,
+            decision_record.filesystem_search_used,
+            decision_record.files_copied,
+            decision_record.archive_created,
+            decision_record.upload_attempted,
+            decision_record.email_sent,
+            decision_record.file_opened,
+            decision_record.settings_persisted,
+            decision_record.production_db_touched,
+            decision_record.canonical_state_mutated,
+            decision_record.review_enqueued,
+            decision_record.table_loop_used,
+            decision_record.behavior_memory_updated,
+        )
+    ):
+        return _empty_recovery_confirmation_decision()
+    allowed_stages = {item[0] for item in _STAGE_DEFINITIONS}
+    stage_values = (
+        *decision_record.will_preserve_stages,
+        *decision_record.will_retry_stages,
+        *decision_record.will_skip_stages,
+    )
+    if any(stage_id not in allowed_stages for stage_id in stage_values):
+        return _empty_recovery_confirmation_decision()
+    if (
+        decision_record.will_resume_from
+        and decision_record.will_resume_from not in allowed_stages
+    ):
+        return _empty_recovery_confirmation_decision()
+    return decision_record
+
+
+def write_recovery_confirmation_decision(
+    output_dir: Path | str,
+    decision_record: RecoveryConfirmationDecision,
+    *,
+    decision_file_name: str = RECOVERY_CONFIRMATION_DECISION_FILE_NAME,
+) -> Path | None:
+    target = _recovery_confirmation_decision_path(
+        output_dir,
+        decision_file_name,
+    )
+    safe_decision = sanitize_recovery_confirmation_decision(decision_record)
+    if target is None or not safe_decision.recovery_confirmation_decision_present:
+        return None
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(
+            safe_decision.as_payload(),
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return target
+
+
+def read_recovery_confirmation_decision(
+    output_dir: Path | str,
+    *,
+    decision_file_name: str = RECOVERY_CONFIRMATION_DECISION_FILE_NAME,
+) -> RecoveryConfirmationDecision:
+    target = _recovery_confirmation_decision_path(
+        output_dir,
+        decision_file_name,
+    )
+    if target is None or not target.is_file():
+        return _empty_recovery_confirmation_decision()
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return _empty_recovery_confirmation_decision()
+    if not isinstance(payload, Mapping):
+        return _empty_recovery_confirmation_decision()
+    try:
+        record = RecoveryConfirmationDecision(
+            recovery_confirmation_decision_present=bool(
+                payload.get("recovery_confirmation_decision_present")
+            ),
+            schema_version=int(payload.get("schema_version") or 0),
+            decision_id=str(payload.get("decision_id") or ""),
+            confirmation_id=str(payload.get("confirmation_id") or ""),
+            selected_plan_id=str(payload.get("selected_plan_id") or ""),
+            selected_action_id=str(payload.get("selected_action_id") or ""),
+            decision=str(payload.get("decision") or ""),
+            decision_status=str(payload.get("decision_status") or ""),
+            requires_operator_confirmation=bool(
+                payload.get("requires_operator_confirmation")
+            ),
+            operator_confirmed=bool(payload.get("operator_confirmed")),
+            operator_cancelled=bool(payload.get("operator_cancelled")),
+            operator_deferred=bool(payload.get("operator_deferred")),
+            provider_call_planned=bool(payload.get("provider_call_planned")),
+            provider_call_made=bool(payload.get("provider_call_made")),
+            command_executed=bool(payload.get("command_executed")),
+            automatic_retry_used=bool(payload.get("automatic_retry_used")),
+            executes_immediately=bool(payload.get("executes_immediately")),
+            execution_started=bool(payload.get("execution_started")),
+            will_preserve_stages=tuple(
+                str(item) for item in _safe_sequence(payload.get("will_preserve_stages"))
+            ),
+            will_retry_stages=tuple(
+                str(item) for item in _safe_sequence(payload.get("will_retry_stages"))
+            ),
+            will_skip_stages=tuple(
+                str(item) for item in _safe_sequence(payload.get("will_skip_stages"))
+            ),
+            will_resume_from=str(payload.get("will_resume_from") or ""),
+            public_safe_decision_summary=str(
+                payload.get("public_safe_decision_summary") or ""
+            ),
+            raw_provider_body_persisted=bool(
+                payload.get("raw_provider_body_persisted")
+            ),
+            raw_model_output_persisted=bool(
+                payload.get("raw_model_output_persisted")
+            ),
+            filesystem_search_used=bool(payload.get("filesystem_search_used")),
+            files_copied=bool(payload.get("files_copied")),
+            archive_created=bool(payload.get("archive_created")),
+            upload_attempted=bool(payload.get("upload_attempted")),
+            email_sent=bool(payload.get("email_sent")),
+            file_opened=bool(payload.get("file_opened")),
+            settings_persisted=bool(payload.get("settings_persisted")),
+            public_safe=bool(payload.get("public_safe")),
+            dev_only=bool(payload.get("dev_only")),
+            not_authoritative=bool(payload.get("not_authoritative")),
+            production_db_touched=bool(payload.get("production_db_touched")),
+            canonical_state_mutated=bool(payload.get("canonical_state_mutated")),
+            review_enqueued=bool(payload.get("review_enqueued")),
+            table_loop_used=bool(payload.get("table_loop_used")),
+            behavior_memory_updated=bool(payload.get("behavior_memory_updated")),
+        )
+    except (TypeError, ValueError):
+        return _empty_recovery_confirmation_decision()
+    return sanitize_recovery_confirmation_decision(record)
+
+
+def render_recovery_confirmation_decision_markdown(
+    decision_record: RecoveryConfirmationDecision,
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery Confirmation Decision / 恢复确认决定",
+            "",
+            "Decision Recorded / 决定已记录",
+            "Recorded Not Executed / 已记录但未执行",
+            f"decision_id={decision_record.decision_id}",
+            f"confirmation_id={decision_record.confirmation_id}",
+            f"selected_plan_id={decision_record.selected_plan_id}",
+            f"selected_action_id={decision_record.selected_action_id}",
+            f"decision={decision_record.decision}",
+            f"decision_status={decision_record.decision_status}",
+            "Operator Confirmed / 操作员已确认",
+            f"operator_confirmed={str(decision_record.operator_confirmed).lower()}",
+            "Operator Cancelled / 操作员已取消",
+            f"operator_cancelled={str(decision_record.operator_cancelled).lower()}",
+            "Operator Deferred / 操作员已推迟",
+            f"operator_deferred={str(decision_record.operator_deferred).lower()}",
+            "Execution Not Started / 未开始执行",
+            "execution_started=false",
+            "Provider Call Made / 已调用 Provider",
+            "provider_call_made=false",
+            "Command Executed / 已执行命令",
+            "command_executed=false",
+            "No Automatic Retry / 无自动重试",
+            "automatic_retry_used=false",
+            "Public-safe Decision Summary / 公开安全决定摘要",
+            decision_record.public_safe_decision_summary or "none",
+            f"will_retry_stages={','.join(decision_record.will_retry_stages) or 'none'}",
+            f"provider_call_planned={str(decision_record.provider_call_planned).lower()}",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_recovery_confirmation_decision_html(
+    decision_record: RecoveryConfirmationDecision,
+) -> str:
+    return (
+        '<section class="recovery-confirmation-decision" data-record-only="true">'
+        "<h2>Recovery Confirmation Decision / 恢复确认决定</h2>"
+        "<p>Decision Recorded / 决定已记录; "
+        "Recorded Not Executed / 已记录但未执行</p>"
+        f"<p>decision_id={escape(decision_record.decision_id)}</p>"
+        f"<p>confirmation_id={escape(decision_record.confirmation_id)}</p>"
+        f"<p>selected_plan_id={escape(decision_record.selected_plan_id)}; "
+        f"selected_action_id={escape(decision_record.selected_action_id)}</p>"
+        f"<p>decision={escape(decision_record.decision)}; "
+        f"decision_status={escape(decision_record.decision_status)}</p>"
+        "<p>Operator Confirmed / 操作员已确认: "
+        f"{str(decision_record.operator_confirmed).lower()}</p>"
+        "<p>Operator Cancelled / 操作员已取消: "
+        f"{str(decision_record.operator_cancelled).lower()}</p>"
+        "<p>Operator Deferred / 操作员已推迟: "
+        f"{str(decision_record.operator_deferred).lower()}</p>"
+        "<p>Execution Not Started / 未开始执行; "
+        "Provider Call Made / 已调用 Provider: false; "
+        "Command Executed / 已执行命令: false; "
+        "No Automatic Retry / 无自动重试</p>"
+        "<h3>Public-safe Decision Summary / 公开安全决定摘要</h3>"
+        f"<p>{escape(decision_record.public_safe_decision_summary or 'none')}</p>"
+        f"<p>will_retry_stages={escape(','.join(decision_record.will_retry_stages) or 'none')}; "
+        "provider_call_planned="
+        f"{str(decision_record.provider_call_planned).lower()}</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def build_recovery_confirmation_decision_smoke_summary(
+    output_dir: Path | str,
+) -> JsonObject:
+    successful_preview = build_recovery_confirmation_preview_smoke_summary()[
+        "successful_preview"
+    ]
+    retry_preview = build_recovery_confirmation_preview_smoke_summary()[
+        "failure_preview"
+    ]
+    confirm_record = build_recovery_confirmation_decision(
+        _preview_from_payload(successful_preview),
+        "confirm",
+    )
+    cancel_record = build_recovery_confirmation_decision(
+        _preview_from_payload(successful_preview),
+        "cancel",
+    )
+    defer_record = build_recovery_confirmation_decision(
+        _preview_from_payload(successful_preview),
+        "defer",
+    )
+    retry_record = build_recovery_confirmation_decision(
+        _preview_from_payload(retry_preview),
+        "confirm",
+    )
+    written_path = write_recovery_confirmation_decision(
+        output_dir,
+        confirm_record,
+    )
+    loaded_record = read_recovery_confirmation_decision(output_dir)
+    traversal_rejected = (
+        write_recovery_confirmation_decision(
+            output_dir,
+            confirm_record,
+            decision_file_name="../recovery-confirmation-decision.json",
+        )
+        is None
+    )
+    unsafe_absolute_target_rejected = (
+        write_recovery_confirmation_decision(
+            output_dir,
+            confirm_record,
+            decision_file_name=str(
+                Path(output_dir).resolve()
+                / "unsafe-recovery-confirmation-decision.json"
+            ),
+        )
+        is None
+    )
+    markdown = render_recovery_confirmation_decision_markdown(confirm_record)
+    html = render_recovery_confirmation_decision_html(retry_record)
+    combined = (
+        json.dumps(confirm_record.as_payload(), ensure_ascii=False)
+        + json.dumps(cancel_record.as_payload(), ensure_ascii=False)
+        + json.dumps(defer_record.as_payload(), ensure_ascii=False)
+        + json.dumps(retry_record.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_escape_check_passed = _recovery_confirmation_decision_html_escape_check(
+        retry_record
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            confirm_record.recovery_confirmation_decision_present,
+            confirm_record.operator_confirmed,
+            cancel_record.operator_cancelled,
+            defer_record.operator_deferred,
+            confirm_record.decision_status == "recorded_not_executed",
+            not confirm_record.execution_started,
+            not confirm_record.executes_immediately,
+            not confirm_record.provider_call_made,
+            not confirm_record.command_executed,
+            not confirm_record.automatic_retry_used,
+            retry_record.provider_call_planned,
+            not retry_record.provider_call_made,
+            retry_record.will_retry_stages == ("variant_2",),
+            written_path is not None,
+            loaded_record.as_payload() == confirm_record.as_payload(),
+            traversal_rejected,
+            unsafe_absolute_target_rejected,
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "recovery_confirmation_decision_present": (
+            confirm_record.recovery_confirmation_decision_present
+        ),
+        "decision_id": confirm_record.decision_id,
+        "confirmation_id": confirm_record.confirmation_id,
+        "selected_plan_id": confirm_record.selected_plan_id,
+        "selected_action_id": confirm_record.selected_action_id,
+        "decision_status": confirm_record.decision_status,
+        "operator_confirmed": confirm_record.operator_confirmed,
+        "operator_cancelled": confirm_record.operator_cancelled,
+        "operator_deferred": confirm_record.operator_deferred,
+        "execution_started": confirm_record.execution_started,
+        "executes_immediately": confirm_record.executes_immediately,
+        "provider_call_made": confirm_record.provider_call_made,
+        "command_executed": confirm_record.command_executed,
+        "automatic_retry_used": confirm_record.automatic_retry_used,
+        "successful_confirm_decision_present": (
+            confirm_record.recovery_confirmation_decision_present
+        ),
+        "retry_confirm_decision_present": (
+            retry_record.recovery_confirmation_decision_present
+        ),
+        "cancel_decision_present": (
+            cancel_record.recovery_confirmation_decision_present
+        ),
+        "defer_decision_present": (
+            defer_record.recovery_confirmation_decision_present
+        ),
+        "retry_decision_provider_call_planned": (
+            retry_record.provider_call_planned
+        ),
+        "retry_decision_provider_call_made": retry_record.provider_call_made,
+        "retry_decision_will_retry_stages_present": bool(
+            retry_record.will_retry_stages
+        ),
+        "path_traversal_rejected": traversal_rejected,
+        "unsafe_absolute_target_rejected": unsafe_absolute_target_rejected,
+        "raw_provider_body_persisted": False,
+        "raw_model_output_persisted": False,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "forbidden_hits": forbidden_hits,
+        "decision_path": str(written_path or ""),
+        "successful_confirm_decision": confirm_record.as_payload(),
+        "retry_confirm_decision": retry_record.as_payload(),
+        "cancel_decision": cancel_record.as_payload(),
+        "defer_decision": defer_record.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_recovery_confirmation_decision_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery confirmation decision smoke",
+            "",
+            "恢复确认决定 smoke",
+            "",
+            "Recovery Confirmation Decision / 恢复确认决定",
+            "Decision Recorded / 决定已记录",
+            "Recorded Not Executed / 已记录但未执行",
+            "Operator Confirmed / 操作员已确认",
+            "Operator Cancelled / 操作员已取消",
+            "Operator Deferred / 操作员已推迟",
+            "Execution Not Started / 未开始执行",
+            "Provider Call Made / 已调用 Provider",
+            "Command Executed / 已执行命令",
+            "No Automatic Retry / 无自动重试",
+            "Public-safe Decision Summary / 公开安全决定摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            f"path_traversal_rejected={str(bool(payload.get('path_traversal_rejected'))).lower()}",
+            f"unsafe_absolute_target_rejected={str(bool(payload.get('unsafe_absolute_target_rejected'))).lower()}",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -3205,6 +3771,12 @@ def _safe_mapping(value: Any) -> Mapping[str, Any]:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
+def _safe_sequence(value: Any) -> tuple[Any, ...]:
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return tuple(value)
+    return ()
+
+
 def _recovery_state_path(
     output_dir: Path | str,
     state_file_name: str,
@@ -3221,6 +3793,107 @@ def _recovery_state_path(
     if "data\\coc_runner.db" in folded_dir:
         return None
     return raw_dir / RECOVERY_STATE_FILE_NAME
+
+
+def _recovery_confirmation_decision_path(
+    output_dir: Path | str,
+    decision_file_name: str,
+) -> Path | None:
+    raw_dir = Path(output_dir)
+    raw_name = Path(decision_file_name)
+    if ".." in raw_dir.parts or ".." in raw_name.parts:
+        return None
+    if (
+        raw_name.is_absolute()
+        or raw_name.name != RECOVERY_CONFIRMATION_DECISION_FILE_NAME
+    ):
+        return None
+    if len(raw_name.parts) != 1:
+        return None
+    folded_dir = str(raw_dir).casefold().replace("/", "\\")
+    if "data\\coc_runner.db" in folded_dir:
+        return None
+    return raw_dir / RECOVERY_CONFIRMATION_DECISION_FILE_NAME
+
+
+def _preview_from_payload(payload: Mapping[str, Any]) -> RecoveryConfirmationPreview:
+    try:
+        preview = RecoveryConfirmationPreview(
+            recovery_confirmation_preview_present=bool(
+                payload.get("recovery_confirmation_preview_present")
+            ),
+            title=str(payload.get("title") or ""),
+            confirmation_id=str(payload.get("confirmation_id") or ""),
+            selected_plan_id=str(payload.get("selected_plan_id") or ""),
+            selected_action_id=str(payload.get("selected_action_id") or ""),
+            action_type=str(payload.get("action_type") or ""),
+            target_stage_id=str(payload.get("target_stage_id") or ""),
+            confirmation_status=str(payload.get("confirmation_status") or ""),
+            requires_operator_confirmation=bool(
+                payload.get("requires_operator_confirmation")
+            ),
+            confirmation_label=str(payload.get("confirmation_label") or ""),
+            cancellation_label=str(payload.get("cancellation_label") or ""),
+            provider_call_planned=bool(payload.get("provider_call_planned")),
+            provider_call_made=bool(payload.get("provider_call_made")),
+            command_execution_planned=bool(
+                payload.get("command_execution_planned")
+            ),
+            command_executed=bool(payload.get("command_executed")),
+            automatic_retry=bool(payload.get("automatic_retry")),
+            automatic_retry_used=bool(payload.get("automatic_retry_used")),
+            executes_immediately=bool(payload.get("executes_immediately")),
+            will_preserve_stages=tuple(
+                str(item) for item in _safe_sequence(payload.get("will_preserve_stages"))
+            ),
+            will_retry_stages=tuple(
+                str(item) for item in _safe_sequence(payload.get("will_retry_stages"))
+            ),
+            will_skip_stages=tuple(
+                str(item) for item in _safe_sequence(payload.get("will_skip_stages"))
+            ),
+            will_resume_from=str(payload.get("will_resume_from") or ""),
+            will_not_persist_raw_provider_body=bool(
+                payload.get("will_not_persist_raw_provider_body", True)
+            ),
+            will_not_persist_raw_model_output=bool(
+                payload.get("will_not_persist_raw_model_output", True)
+            ),
+            public_safe_confirmation_summary=str(
+                payload.get("public_safe_confirmation_summary") or ""
+            ),
+            public_safe_confirmation_summary_present=bool(
+                payload.get("public_safe_confirmation_summary_present")
+            ),
+            public_safe_warnings=tuple(
+                str(item) for item in _safe_sequence(payload.get("public_safe_warnings"))
+            ),
+            blocked_reason=str(payload.get("blocked_reason") or ""),
+            raw_provider_body_persisted=bool(
+                payload.get("raw_provider_body_persisted")
+            ),
+            raw_model_output_persisted=bool(
+                payload.get("raw_model_output_persisted")
+            ),
+            filesystem_search_used=bool(payload.get("filesystem_search_used")),
+            files_copied=bool(payload.get("files_copied")),
+            archive_created=bool(payload.get("archive_created")),
+            upload_attempted=bool(payload.get("upload_attempted")),
+            email_sent=bool(payload.get("email_sent")),
+            file_opened=bool(payload.get("file_opened")),
+            settings_persisted=bool(payload.get("settings_persisted")),
+            public_safe=bool(payload.get("public_safe", True)),
+            dev_only=bool(payload.get("dev_only", True)),
+            not_authoritative=bool(payload.get("not_authoritative", True)),
+            production_db_touched=bool(payload.get("production_db_touched")),
+            canonical_state_mutated=bool(payload.get("canonical_state_mutated")),
+            review_enqueued=bool(payload.get("review_enqueued")),
+            table_loop_used=bool(payload.get("table_loop_used")),
+            behavior_memory_updated=bool(payload.get("behavior_memory_updated")),
+        )
+    except (TypeError, ValueError):
+        return _empty_recovery_confirmation_preview()
+    return sanitize_recovery_confirmation_preview(preview)
 
 
 def _forbidden_hits(text: str) -> list[str]:
@@ -3375,6 +4048,23 @@ def _recovery_confirmation_html_escape_check(
     )
 
 
+def _recovery_confirmation_decision_html_escape_check(
+    decision_record: RecoveryConfirmationDecision,
+) -> bool:
+    unsafe = replace(
+        decision_record,
+        decision_id="decision_confirm_plan_<script>alert(1)</script>",
+        public_safe_decision_summary="<img src=x onerror=alert(1)>",
+    )
+    html = render_recovery_confirmation_decision_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+    )
+
+
 def _empty_manifest() -> LocalProviderRunRecoveryManifest:
     return LocalProviderRunRecoveryManifest(
         run_recovery_manifest_present=False,
@@ -3436,4 +4126,20 @@ def _empty_recovery_confirmation_preview() -> RecoveryConfirmationPreview:
             "No recovery action will run from an invalid confirmation preview."
         ),
         public_safe_confirmation_summary_present=True,
+    )
+
+
+def _empty_recovery_confirmation_decision() -> RecoveryConfirmationDecision:
+    return RecoveryConfirmationDecision(
+        recovery_confirmation_decision_present=False,
+        decision_id="decision_defer_plan_unavailable",
+        confirmation_id="confirm_unavailable",
+        selected_plan_id="plan_unavailable",
+        selected_action_id="unavailable",
+        decision="defer",
+        decision_status="recorded_not_executed",
+        operator_deferred=True,
+        public_safe_decision_summary=(
+            "No recovery decision was recorded because validation failed."
+        ),
     )

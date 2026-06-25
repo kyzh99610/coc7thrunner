@@ -15,6 +15,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_action_plan,
     build_recovery_action_planner_smoke_summary,
     build_recovery_confirmation_preview,
+    build_recovery_confirmation_decision,
+    build_recovery_confirmation_decision_smoke_summary,
     build_recovery_confirmation_preview_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
@@ -35,13 +37,18 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_confirmation_preview_html,
     render_recovery_confirmation_preview_markdown,
     render_recovery_confirmation_preview_smoke_markdown,
+    render_recovery_confirmation_decision_html,
+    render_recovery_confirmation_decision_markdown,
+    render_recovery_confirmation_decision_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
     render_loaded_recovery_state_panel_html,
     render_loaded_recovery_state_panel_markdown,
     render_loaded_recovery_state_workspace_smoke_markdown,
+    read_recovery_confirmation_decision,
     read_run_recovery_state,
+    write_recovery_confirmation_decision,
     write_run_recovery_state,
 )
 
@@ -1162,6 +1169,195 @@ def test_recovery_confirmation_preview_renders_public_safe_smoke() -> None:
         "No Automatic Retry / 无自动重试",
         "Public-safe Confirmation Summary / 公开安全确认摘要",
         "Blocked Reason / 阻止原因",
+    ):
+        assert text in markdown
+
+
+def test_recovery_confirmation_decision_records_operator_choice_without_execution(
+    tmp_path: Path,
+) -> None:
+    manifest = build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(
+        manifest,
+        actions,
+        actions.default_action_id,
+    )
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="success-run",
+    )
+    preview = build_recovery_confirmation_preview(state, plan)
+    confirm = build_recovery_confirmation_decision(preview, "confirm")
+    cancel = build_recovery_confirmation_decision(preview, "cancel")
+    defer = build_recovery_confirmation_decision(preview, "defer")
+
+    assert confirm.recovery_confirmation_decision_present is True
+    assert confirm.decision_id == "decision_confirm_plan_review_workspace"
+    assert confirm.confirmation_id == "confirm_plan_review_workspace"
+    assert confirm.selected_plan_id == "plan_review_workspace"
+    assert confirm.selected_action_id == "review_workspace"
+    assert confirm.decision == "confirm"
+    assert confirm.decision_status == "recorded_not_executed"
+    assert confirm.operator_confirmed is True
+    assert confirm.operator_cancelled is False
+    assert confirm.operator_deferred is False
+    assert cancel.operator_cancelled is True
+    assert defer.operator_deferred is True
+    for record in (confirm, cancel, defer):
+        assert record.requires_operator_confirmation is True
+        assert record.provider_call_made is False
+        assert record.command_executed is False
+        assert record.automatic_retry_used is False
+        assert record.executes_immediately is False
+        assert record.execution_started is False
+        assert record.raw_provider_body_persisted is False
+        assert record.raw_model_output_persisted is False
+        assert record.production_db_touched is False
+        assert record.canonical_state_mutated is False
+        assert record.review_enqueued is False
+        assert record.table_loop_used is False
+        assert record.behavior_memory_updated is False
+
+    written = write_recovery_confirmation_decision(tmp_path, confirm)
+    loaded = read_recovery_confirmation_decision(tmp_path)
+
+    assert written == tmp_path / "recovery-confirmation-decision.json"
+    assert loaded.as_payload() == confirm.as_payload()
+    assert (
+        write_recovery_confirmation_decision(
+            tmp_path,
+            confirm,
+            decision_file_name="../recovery-confirmation-decision.json",
+        )
+        is None
+    )
+    assert (
+        write_recovery_confirmation_decision(
+            tmp_path,
+            confirm,
+            decision_file_name=str(tmp_path / "unsafe.json"),
+        )
+        is None
+    )
+
+
+def test_recovery_confirmation_decision_smoke_is_public_safe(
+    tmp_path: Path,
+) -> None:
+    smoke = build_recovery_confirmation_decision_smoke_summary(tmp_path)
+    markdown = render_recovery_confirmation_decision_smoke_markdown(smoke)
+    decision_markdown = render_recovery_confirmation_decision_markdown(
+        build_recovery_confirmation_decision(
+            build_recovery_confirmation_preview(
+                build_run_recovery_state(
+                    build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN),
+                    build_operator_recovery_actions(
+                        build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+                    ),
+                    build_recovery_action_plan(
+                        build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN),
+                        build_operator_recovery_actions(
+                            build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+                        ),
+                        "review_workspace",
+                    ),
+                    run_id="success-run",
+                )
+            ),
+            "confirm",
+        )
+    )
+    decision_html = render_recovery_confirmation_decision_html(
+        build_recovery_confirmation_decision(
+            build_recovery_confirmation_preview(
+                build_run_recovery_state(
+                    build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN),
+                    build_operator_recovery_actions(
+                        build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+                    ),
+                    build_recovery_action_plan(
+                        build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN),
+                        build_operator_recovery_actions(
+                            build_local_provider_run_recovery_manifest(SUCCESSFUL_RUN)
+                        ),
+                        "review_workspace",
+                    ),
+                    run_id="success-run",
+                )
+            ),
+            "confirm",
+        )
+    )
+    combined = json.dumps(smoke, ensure_ascii=False) + decision_markdown + decision_html
+
+    assert smoke["success"] is True
+    assert smoke["recovery_confirmation_decision_present"] is True
+    assert smoke["decision_id"] == "decision_confirm_plan_review_workspace"
+    assert smoke["decision_status"] == "recorded_not_executed"
+    assert smoke["operator_confirmed"] is True
+    assert smoke["operator_cancelled"] is False
+    assert smoke["operator_deferred"] is False
+    assert smoke["execution_started"] is False
+    assert smoke["executes_immediately"] is False
+    assert smoke["provider_call_made"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["automatic_retry_used"] is False
+    assert smoke["successful_confirm_decision_present"] is True
+    assert smoke["retry_confirm_decision_present"] is True
+    assert smoke["cancel_decision_present"] is True
+    assert smoke["defer_decision_present"] is True
+    assert smoke["retry_decision_provider_call_planned"] is True
+    assert smoke["retry_decision_provider_call_made"] is False
+    assert smoke["retry_decision_will_retry_stages_present"] is True
+    assert smoke["path_traversal_rejected"] is True
+    assert smoke["unsafe_absolute_target_rejected"] is True
+    assert smoke["raw_provider_body_persisted"] is False
+    assert smoke["raw_model_output_persisted"] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["filesystem_search_used"] is False
+    assert smoke["files_copied"] is False
+    assert smoke["archive_created"] is False
+    assert smoke["upload_attempted"] is False
+    assert smoke["email_sent"] is False
+    assert smoke["production_db_path_included"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
+    assert smoke["forbidden_hits"] == []
+    assert (tmp_path / "recovery-confirmation-decision.json").exists()
+    assert "<script" not in decision_html.casefold()
+    assert "src=" not in decision_html.casefold()
+    assert "http://" not in decision_html.casefold()
+    assert "https://" not in decision_html.casefold()
+    assert "data/coc_runner.db" not in combined
+    for forbidden in (
+        "raw_provider_body=",
+        "raw_model_output=",
+        "private_notes",
+        "secret_state_refs",
+        "canonical_progression",
+    ):
+        assert forbidden not in combined
+    for text in (
+        "Recovery confirmation decision smoke",
+        "恢复确认决定 smoke",
+        "Recovery Confirmation Decision / 恢复确认决定",
+        "Decision Recorded / 决定已记录",
+        "Recorded Not Executed / 已记录但未执行",
+        "Operator Confirmed / 操作员已确认",
+        "Operator Cancelled / 操作员已取消",
+        "Operator Deferred / 操作员已推迟",
+        "Execution Not Started / 未开始执行",
+        "Provider Call Made / 已调用 Provider",
+        "Command Executed / 已执行命令",
+        "No Automatic Retry / 无自动重试",
+        "Public-safe Decision Summary / 公开安全决定摘要",
     ):
         assert text in markdown
 
