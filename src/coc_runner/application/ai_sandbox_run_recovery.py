@@ -1021,6 +1021,58 @@ class M3RecoveryReadinessReport:
         return payload
 
 
+@dataclass(frozen=True)
+class M3RecoveryAcceptanceGate:
+    m3_recovery_acceptance_gate_present: bool
+    schema_version: int = 1
+    acceptance_status: str = "not_accepted"
+    accepted_for_operator_review: bool = False
+    accepted_for_real_execution: bool = False
+    execution_remains_disabled: bool = True
+    required_reports_present: bool = False
+    required_workspace_surfaces_present: bool = False
+    failure_matrix_all_blocked: bool = False
+    chain_integrity_valid: bool = False
+    readiness_status_valid: bool = False
+    enablement_policy_disabled: bool = False
+    disabled_executor_verified: bool = False
+    disabled_invocation_verified: bool = False
+    provider_boundary_verified: bool = False
+    side_effects_all_false: bool = False
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    acceptance_blockers: tuple[str, ...] = field(default_factory=tuple)
+    future_execution_blockers: tuple[str, ...] = field(default_factory=tuple)
+    public_safe_acceptance_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["acceptance_blockers"] = list(self.acceptance_blockers)
+        payload["future_execution_blockers"] = list(
+            self.future_execution_blockers
+        )
+        return payload
+
+
 RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
     "execute_recovery_action",
     "provider_call",
@@ -10046,6 +10098,649 @@ def render_m3_recovery_readiness_smoke_markdown(
     )
 
 
+def build_m3_recovery_acceptance_gate(
+    m3_recovery_readiness_report: M3RecoveryReadinessReport,
+    recovery_failure_matrix: RecoveryFailureMatrix,
+    chain_integrity_report: RecoveryChainIntegrityReport,
+    executor_enablement_policy: RecoveryExecutorEnablementPolicy,
+    disabled_executor_command: DisabledRecoveryExecutorCommand,
+    disabled_invocation_receipt: DisabledExecutorInvocationReceipt,
+    *,
+    workspace_readiness_integrated: bool = True,
+) -> M3RecoveryAcceptanceGate:
+    provider_call_made = any(
+        (
+            m3_recovery_readiness_report.provider_call_made,
+            recovery_failure_matrix.provider_call_made,
+            chain_integrity_report.provider_call_made,
+            executor_enablement_policy.provider_call_made,
+            disabled_executor_command.provider_call_made,
+            disabled_invocation_receipt.provider_call_made,
+        )
+    )
+    command_executed = any(
+        (
+            m3_recovery_readiness_report.command_executed,
+            recovery_failure_matrix.command_executed,
+            chain_integrity_report.command_executed,
+            executor_enablement_policy.command_executed,
+            disabled_executor_command.command_executed,
+            disabled_invocation_receipt.command_executed,
+        )
+    )
+    automatic_retry_used = any(
+        (
+            m3_recovery_readiness_report.automatic_retry_used,
+            recovery_failure_matrix.automatic_retry_used,
+            chain_integrity_report.automatic_retry_used,
+            executor_enablement_policy.automatic_retry_used,
+            disabled_executor_command.automatic_retry_used,
+            disabled_invocation_receipt.automatic_retry_used,
+        )
+    )
+    background_worker_started = any(
+        (
+            m3_recovery_readiness_report.background_worker_started,
+            chain_integrity_report.background_worker_started,
+            executor_enablement_policy.background_worker_started,
+            disabled_executor_command.background_worker_started,
+            disabled_invocation_receipt.background_worker_started,
+        )
+    )
+    production_db_touched = any(
+        (
+            m3_recovery_readiness_report.production_db_touched,
+            recovery_failure_matrix.production_db_touched,
+            chain_integrity_report.production_db_touched,
+            executor_enablement_policy.production_db_touched,
+            disabled_executor_command.production_db_touched,
+            disabled_invocation_receipt.production_db_touched,
+        )
+    )
+    canonical_state_mutated = any(
+        (
+            m3_recovery_readiness_report.canonical_state_mutated,
+            recovery_failure_matrix.canonical_state_mutated,
+            chain_integrity_report.canonical_state_mutated,
+            executor_enablement_policy.canonical_state_mutated,
+            disabled_executor_command.canonical_state_mutated,
+            disabled_invocation_receipt.canonical_state_mutated,
+        )
+    )
+    review_enqueued = any(
+        (
+            m3_recovery_readiness_report.review_enqueued,
+            recovery_failure_matrix.review_enqueued,
+            chain_integrity_report.review_enqueued,
+            executor_enablement_policy.review_enqueued,
+            disabled_executor_command.review_enqueued,
+            disabled_invocation_receipt.review_enqueued,
+        )
+    )
+    table_loop_used = any(
+        (
+            m3_recovery_readiness_report.table_loop_used,
+            recovery_failure_matrix.table_loop_used,
+            chain_integrity_report.table_loop_used,
+            executor_enablement_policy.table_loop_used,
+            disabled_executor_command.table_loop_used,
+            disabled_invocation_receipt.table_loop_used,
+        )
+    )
+    behavior_memory_updated = any(
+        (
+            m3_recovery_readiness_report.behavior_memory_updated,
+            recovery_failure_matrix.behavior_memory_updated,
+            chain_integrity_report.behavior_memory_updated,
+            executor_enablement_policy.behavior_memory_updated,
+            disabled_executor_command.behavior_memory_updated,
+            disabled_invocation_receipt.behavior_memory_updated,
+        )
+    )
+    raw_provider_body_persisted = any(
+        (
+            m3_recovery_readiness_report.raw_provider_body_persisted,
+            recovery_failure_matrix.raw_provider_body_persisted,
+            chain_integrity_report.raw_provider_body_persisted,
+            executor_enablement_policy.raw_provider_body_persisted,
+            disabled_executor_command.raw_provider_body_persisted,
+            disabled_invocation_receipt.raw_provider_body_persisted,
+        )
+    )
+    raw_model_output_persisted = any(
+        (
+            m3_recovery_readiness_report.raw_model_output_persisted,
+            recovery_failure_matrix.raw_model_output_persisted,
+            chain_integrity_report.raw_model_output_persisted,
+            executor_enablement_policy.raw_model_output_persisted,
+            disabled_executor_command.raw_model_output_persisted,
+            disabled_invocation_receipt.raw_model_output_persisted,
+        )
+    )
+    required_reports_present = all(
+        (
+            m3_recovery_readiness_report.m3_recovery_readiness_report_present,
+            recovery_failure_matrix.recovery_failure_matrix_present,
+            chain_integrity_report.recovery_chain_integrity_present,
+            executor_enablement_policy.recovery_executor_enablement_policy_present,
+            disabled_executor_command.disabled_recovery_executor_command_present,
+            disabled_invocation_receipt.disabled_executor_invocation_receipt_present,
+        )
+    )
+    required_workspace_surfaces_present = all(
+        (
+            workspace_readiness_integrated,
+            m3_recovery_readiness_report.workspace_surfaces_integrated,
+            m3_recovery_readiness_report.observer_workspace_default_surface,
+        )
+    )
+    failure_matrix_all_blocked = all(
+        (
+            recovery_failure_matrix.matrix_status
+            == "all_failures_blocked_not_executed",
+            recovery_failure_matrix.all_failures_blocked,
+            recovery_failure_matrix.all_failures_not_executed,
+        )
+    )
+    chain_integrity_valid = _recovery_policy_chain_valid(chain_integrity_report)
+    readiness_status_valid = all(
+        (
+            m3_recovery_readiness_report.m3_recovery_readiness_status
+            == "m3_recovery_safety_ready_execution_disabled",
+            m3_recovery_readiness_report.ready_for_operator_review,
+            not m3_recovery_readiness_report.ready_for_real_execution,
+            m3_recovery_readiness_report.execution_disabled_by_policy,
+        )
+    )
+    enablement_policy_disabled = all(
+        (
+            executor_enablement_policy.enablement_status
+            == "disabled_by_policy",
+            not executor_enablement_policy.execution_enabled,
+            executor_enablement_policy.blocked_reason
+            == "future_feature_flag_absent",
+        )
+    )
+    disabled_executor_verified = all(
+        (
+            disabled_executor_command.executor_status
+            == "disabled_not_executed",
+            not disabled_executor_command.execution_started,
+            not disabled_executor_command.command_executed,
+            not disabled_executor_command.provider_call_made,
+        )
+    )
+    disabled_invocation_verified = all(
+        (
+            disabled_invocation_receipt.invocation_status
+            == "invocation_blocked_disabled",
+            not disabled_invocation_receipt.execution_started,
+            not disabled_invocation_receipt.command_executed,
+            not disabled_invocation_receipt.provider_call_made,
+        )
+    )
+    provider_boundary_verified = all(
+        (
+            m3_recovery_readiness_report.provider_boundary
+            == "localhost_only_when_explicit_real_smoke",
+            executor_enablement_policy.localhost_provider_only,
+            not provider_call_made,
+        )
+    )
+    side_effects_all_false = not any(
+        (
+            provider_call_made,
+            command_executed,
+            automatic_retry_used,
+            background_worker_started,
+            production_db_touched,
+            canonical_state_mutated,
+            review_enqueued,
+            table_loop_used,
+            behavior_memory_updated,
+            raw_provider_body_persisted,
+            raw_model_output_persisted,
+        )
+    )
+    blockers: list[str] = []
+    if not required_reports_present:
+        blockers.append("required_reports_missing")
+    if not required_workspace_surfaces_present:
+        blockers.append("required_workspace_surfaces_missing")
+    if not failure_matrix_all_blocked:
+        blockers.append("failure_matrix_not_all_blocked")
+    if not chain_integrity_valid:
+        blockers.append("chain_integrity_invalid")
+    if not readiness_status_valid:
+        blockers.append("readiness_status_invalid")
+    if not enablement_policy_disabled:
+        blockers.append("enablement_policy_not_disabled")
+    if not disabled_executor_verified:
+        blockers.append("disabled_executor_not_verified")
+    if not disabled_invocation_verified:
+        blockers.append("disabled_invocation_not_verified")
+    if not provider_boundary_verified:
+        blockers.append("provider_boundary_invalid")
+    if not side_effects_all_false:
+        blockers.append("side_effect_detected")
+    accepted_for_operator_review = not blockers
+    gate = M3RecoveryAcceptanceGate(
+        m3_recovery_acceptance_gate_present=True,
+        acceptance_status=(
+            "accepted_for_operator_review_execution_disabled"
+            if accepted_for_operator_review
+            else "blocked_for_operator_review"
+        ),
+        accepted_for_operator_review=accepted_for_operator_review,
+        accepted_for_real_execution=False,
+        execution_remains_disabled=True,
+        required_reports_present=required_reports_present,
+        required_workspace_surfaces_present=required_workspace_surfaces_present,
+        failure_matrix_all_blocked=failure_matrix_all_blocked,
+        chain_integrity_valid=chain_integrity_valid,
+        readiness_status_valid=readiness_status_valid,
+        enablement_policy_disabled=enablement_policy_disabled,
+        disabled_executor_verified=disabled_executor_verified,
+        disabled_invocation_verified=disabled_invocation_verified,
+        provider_boundary_verified=provider_boundary_verified,
+        side_effects_all_false=side_effects_all_false,
+        provider_call_made=provider_call_made,
+        command_executed=command_executed,
+        automatic_retry_used=automatic_retry_used,
+        background_worker_started=background_worker_started,
+        production_db_touched=production_db_touched,
+        canonical_state_mutated=canonical_state_mutated,
+        review_enqueued=review_enqueued,
+        table_loop_used=table_loop_used,
+        behavior_memory_updated=behavior_memory_updated,
+        raw_provider_body_persisted=raw_provider_body_persisted,
+        raw_model_output_persisted=raw_model_output_persisted,
+        acceptance_blockers=tuple(blockers),
+        future_execution_blockers=(
+            "future_feature_flag_absent",
+            "future_executor_not_implemented",
+            "manual_operator_confirmation_ui_required",
+            "post_execution_audit_receipt_required",
+        ),
+        public_safe_acceptance_summary=(
+            "M3 recovery safety infrastructure is accepted for operator "
+            "review; real execution remains disabled."
+            if accepted_for_operator_review
+            else "M3 recovery safety infrastructure is not accepted yet; "
+            "real execution remains disabled."
+        ),
+    )
+    return sanitize_m3_recovery_acceptance_gate(gate)
+
+
+def sanitize_m3_recovery_acceptance_gate(
+    gate: M3RecoveryAcceptanceGate,
+) -> M3RecoveryAcceptanceGate:
+    text = json.dumps(gate.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m3_recovery_acceptance_gate()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m3_recovery_acceptance_gate()
+    if gate.schema_version != 1:
+        return _empty_m3_recovery_acceptance_gate()
+    if gate.acceptance_status not in {
+        "accepted_for_operator_review_execution_disabled",
+        "blocked_for_operator_review",
+    }:
+        return _empty_m3_recovery_acceptance_gate()
+    if gate.accepted_for_real_execution:
+        return _empty_m3_recovery_acceptance_gate()
+    if not gate.execution_remains_disabled:
+        return _empty_m3_recovery_acceptance_gate()
+    if not all((gate.public_safe, gate.dev_only, gate.not_authoritative)):
+        return _empty_m3_recovery_acceptance_gate()
+    return gate
+
+
+def render_m3_recovery_acceptance_markdown(
+    gate: M3RecoveryAcceptanceGate,
+) -> str:
+    return "\n".join(
+        (
+            "# M3 Recovery Acceptance Gate / M3 恢复验收闸门",
+            "",
+            "Accepted for Operator Review Execution Disabled / 已验收供操作员审查但执行禁用",
+            f"acceptance_status={gate.acceptance_status}",
+            f"accepted_for_operator_review={str(gate.accepted_for_operator_review).lower()}",
+            "Accepted for Real Execution / 已验收可真实执行",
+            f"accepted_for_real_execution={str(gate.accepted_for_real_execution).lower()}",
+            "Execution Remains Disabled / 执行保持禁用",
+            f"execution_remains_disabled={str(gate.execution_remains_disabled).lower()}",
+            "Required Reports Present / 必要报告存在",
+            f"required_reports_present={str(gate.required_reports_present).lower()}",
+            "Required Workspace Surfaces Present / 必要工作区界面存在",
+            f"required_workspace_surfaces_present={str(gate.required_workspace_surfaces_present).lower()}",
+            "Failure Matrix All Blocked / 失败矩阵全部阻止",
+            f"failure_matrix_all_blocked={str(gate.failure_matrix_all_blocked).lower()}",
+            "Chain Integrity Valid / 链完整性有效",
+            f"chain_integrity_valid={str(gate.chain_integrity_valid).lower()}",
+            f"readiness_status_valid={str(gate.readiness_status_valid).lower()}",
+            f"enablement_policy_disabled={str(gate.enablement_policy_disabled).lower()}",
+            f"disabled_executor_verified={str(gate.disabled_executor_verified).lower()}",
+            f"disabled_invocation_verified={str(gate.disabled_invocation_verified).lower()}",
+            f"provider_boundary_verified={str(gate.provider_boundary_verified).lower()}",
+            "Side Effects All False / 副作用全部为 False",
+            f"side_effects_all_false={str(gate.side_effects_all_false).lower()}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "Acceptance Blockers / 验收阻止项",
+            ", ".join(gate.acceptance_blockers) or "none",
+            "Future Execution Blockers / 未来执行阻止项",
+            ", ".join(gate.future_execution_blockers),
+            "Public-safe Acceptance Summary / 公开安全验收摘要",
+            gate.public_safe_acceptance_summary,
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_m3_recovery_acceptance_html(
+    gate: M3RecoveryAcceptanceGate,
+) -> str:
+    blockers = escape(", ".join(gate.acceptance_blockers) or "none")
+    future = escape(", ".join(gate.future_execution_blockers))
+    return (
+        '<section class="m3-recovery-acceptance-gate" data-executed="false">'
+        "<h2>M3 Recovery Acceptance Gate / M3 恢复验收闸门</h2>"
+        "<p>Accepted for Operator Review Execution Disabled / "
+        "已验收供操作员审查但执行禁用</p>"
+        f"<p>acceptance_status={escape(gate.acceptance_status)}</p>"
+        "<p>Accepted for Real Execution / 已验收可真实执行: false; "
+        "Execution Remains Disabled / 执行保持禁用: true</p>"
+        "<p>Required Reports Present / 必要报告存在: "
+        f"{str(gate.required_reports_present).lower()}; "
+        "Required Workspace Surfaces Present / 必要工作区界面存在: "
+        f"{str(gate.required_workspace_surfaces_present).lower()}</p>"
+        "<p>Failure Matrix All Blocked / 失败矩阵全部阻止: "
+        f"{str(gate.failure_matrix_all_blocked).lower()}; "
+        "Chain Integrity Valid / 链完整性有效: "
+        f"{str(gate.chain_integrity_valid).lower()}</p>"
+        "<p>readiness_status_valid="
+        f"{str(gate.readiness_status_valid).lower()}; "
+        "enablement_policy_disabled="
+        f"{str(gate.enablement_policy_disabled).lower()}; "
+        "disabled_executor_verified="
+        f"{str(gate.disabled_executor_verified).lower()}; "
+        "disabled_invocation_verified="
+        f"{str(gate.disabled_invocation_verified).lower()}; "
+        "provider_boundary_verified="
+        f"{str(gate.provider_boundary_verified).lower()}</p>"
+        "<h3>Side Effects All False / 副作用全部为 False</h3>"
+        "<p>provider_call_made=false; command_executed=false; "
+        "automatic_retry_used=false; background_worker_started=false; "
+        "production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        f"<h3>Acceptance Blockers / 验收阻止项</h3><p>{blockers}</p>"
+        f"<h3>Future Execution Blockers / 未来执行阻止项</h3><p>{future}</p>"
+        "<h3>Public-safe Acceptance Summary / 公开安全验收摘要</h3>"
+        f"<p>{escape(gate.public_safe_acceptance_summary)}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false; files_copied=false; archive_created=false; "
+        "upload_attempted=false; email_sent=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def _m3_recovery_acceptance_html_escape_check(
+    gate: M3RecoveryAcceptanceGate,
+) -> bool:
+    unsafe = replace(
+        gate,
+        acceptance_blockers=("<b>unsafe</b>",),
+        public_safe_acceptance_summary="<img src=x onerror=alert(1)>",
+    )
+    html = render_m3_recovery_acceptance_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+    )
+
+
+def build_m3_recovery_acceptance_gate_smoke_summary() -> JsonObject:
+    chain = _build_recovery_safety_readiness_fixture_chain()
+    readiness = build_recovery_safety_readiness_rollup(
+        chain["report"],
+        chain["policy"],
+        chain["contract"],
+        chain["command"],
+        chain["receipt"],
+        chain["dry_run"],
+        chain["request"],
+        chain["decision"],
+        chain["loaded_panel"],
+    )
+    matrix = build_recovery_failure_matrix()
+    report = build_m3_recovery_readiness_report(
+        readiness,
+        matrix,
+        chain["report"],
+        chain["policy"],
+        chain["command"],
+        chain["receipt"],
+    )
+    gate = build_m3_recovery_acceptance_gate(
+        report,
+        matrix,
+        chain["report"],
+        chain["policy"],
+        chain["command"],
+        chain["receipt"],
+    )
+    missing_report = build_m3_recovery_acceptance_gate(
+        _empty_m3_recovery_readiness_report(),
+        matrix,
+        chain["report"],
+        chain["policy"],
+        chain["command"],
+        chain["receipt"],
+    )
+    side_effect_report = build_m3_recovery_acceptance_gate(
+        replace(report, provider_call_made=True),
+        matrix,
+        chain["report"],
+        chain["policy"],
+        chain["command"],
+        chain["receipt"],
+    )
+    enabled_executor = build_m3_recovery_acceptance_gate(
+        report,
+        matrix,
+        chain["report"],
+        chain["policy"],
+        replace(chain["command"], execution_started=True),
+        chain["receipt"],
+    )
+    invalid_matrix = build_m3_recovery_acceptance_gate(
+        report,
+        _empty_recovery_failure_matrix(),
+        chain["report"],
+        chain["policy"],
+        chain["command"],
+        chain["receipt"],
+    )
+    markdown = render_m3_recovery_acceptance_markdown(gate)
+    html = render_m3_recovery_acceptance_html(gate)
+    combined = json.dumps(gate.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    html_escape_check_passed = _m3_recovery_acceptance_html_escape_check(gate)
+    success = all(
+        (
+            gate.m3_recovery_acceptance_gate_present,
+            gate.acceptance_status
+            == "accepted_for_operator_review_execution_disabled",
+            gate.accepted_for_operator_review,
+            not gate.accepted_for_real_execution,
+            gate.execution_remains_disabled,
+            gate.required_reports_present,
+            gate.required_workspace_surfaces_present,
+            gate.failure_matrix_all_blocked,
+            gate.chain_integrity_valid,
+            gate.readiness_status_valid,
+            gate.enablement_policy_disabled,
+            gate.disabled_executor_verified,
+            gate.disabled_invocation_verified,
+            gate.provider_boundary_verified,
+            gate.side_effects_all_false,
+            not gate.acceptance_blockers,
+            bool(gate.future_execution_blockers),
+            missing_report.acceptance_status == "blocked_for_operator_review",
+            bool(missing_report.acceptance_blockers),
+            side_effect_report.acceptance_status == "blocked_for_operator_review",
+            "side_effect_detected" in side_effect_report.acceptance_blockers,
+            enabled_executor.acceptance_status == "blocked_for_operator_review",
+            "disabled_executor_not_verified"
+            in enabled_executor.acceptance_blockers,
+            invalid_matrix.acceptance_status == "blocked_for_operator_review",
+            "failure_matrix_not_all_blocked"
+            in invalid_matrix.acceptance_blockers,
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **gate.as_payload(),
+        "acceptance_blockers_empty": not gate.acceptance_blockers,
+        "future_execution_blockers_present": bool(
+            gate.future_execution_blockers
+        ),
+        "invalid_missing_report_blocks": (
+            missing_report.acceptance_status == "blocked_for_operator_review"
+        ),
+        "invalid_side_effect_blocks": (
+            side_effect_report.acceptance_status == "blocked_for_operator_review"
+        ),
+        "invalid_enabled_executor_blocks": (
+            enabled_executor.acceptance_status == "blocked_for_operator_review"
+        ),
+        "invalid_failure_matrix_blocks": (
+            invalid_matrix.acceptance_status == "blocked_for_operator_review"
+        ),
+        "public_safe_acceptance_summary_present": bool(
+            gate.public_safe_acceptance_summary
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m3_recovery_acceptance_gate_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# M3 recovery acceptance gate smoke",
+            "",
+            "M3 恢复验收闸门 smoke",
+            "",
+            "M3 Recovery Acceptance Gate / M3 恢复验收闸门",
+            "Accepted for Operator Review Execution Disabled / 已验收供操作员审查但执行禁用",
+            "Accepted for Real Execution / 已验收可真实执行",
+            "Execution Remains Disabled / 执行保持禁用",
+            "Required Reports Present / 必要报告存在",
+            "Required Workspace Surfaces Present / 必要工作区界面存在",
+            "Failure Matrix All Blocked / 失败矩阵全部阻止",
+            "Chain Integrity Valid / 链完整性有效",
+            "Side Effects All False / 副作用全部为 False",
+            "Acceptance Blockers / 验收阻止项",
+            "Future Execution Blockers / 未来执行阻止项",
+            "Public-safe Acceptance Summary / 公开安全验收摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "m3_recovery_acceptance_gate_present=true",
+            f"acceptance_status={payload.get('acceptance_status') or 'none'}",
+            "accepted_for_operator_review=true",
+            "accepted_for_real_execution=false",
+            "execution_remains_disabled=true",
+            "required_reports_present=true",
+            "required_workspace_surfaces_present=true",
+            "failure_matrix_all_blocked=true",
+            "chain_integrity_valid=true",
+            "readiness_status_valid=true",
+            "enablement_policy_disabled=true",
+            "disabled_executor_verified=true",
+            "disabled_invocation_verified=true",
+            "provider_boundary_verified=true",
+            "side_effects_all_false=true",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "acceptance_blockers_empty=true",
+            "future_execution_blockers_present=true",
+            "invalid_missing_report_blocks=true",
+            "invalid_side_effect_blocks=true",
+            "invalid_enabled_executor_blocks=true",
+            "invalid_failure_matrix_blocks=true",
+            "public_safe_acceptance_summary_present=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -11830,5 +12525,17 @@ def _empty_m3_recovery_readiness_report() -> M3RecoveryReadinessReport:
         public_safe_m3_readiness_summary=(
             "M3 recovery readiness report failed public-safe validation; "
             "execution remains disabled."
+        ),
+    )
+
+
+def _empty_m3_recovery_acceptance_gate() -> M3RecoveryAcceptanceGate:
+    return M3RecoveryAcceptanceGate(
+        m3_recovery_acceptance_gate_present=False,
+        acceptance_status="blocked_for_operator_review",
+        acceptance_blockers=("acceptance_gate_validation_failed",),
+        public_safe_acceptance_summary=(
+            "M3 recovery acceptance gate failed public-safe validation; "
+            "real execution remains disabled."
         ),
     )

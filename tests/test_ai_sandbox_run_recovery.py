@@ -41,6 +41,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_failure_matrix_smoke_summary,
     build_m3_recovery_readiness_report,
     build_m3_recovery_readiness_smoke_summary,
+    build_m3_recovery_acceptance_gate,
+    build_m3_recovery_acceptance_gate_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -93,6 +95,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m3_recovery_readiness_html,
     render_m3_recovery_readiness_markdown,
     render_m3_recovery_readiness_smoke_markdown,
+    render_m3_recovery_acceptance_html,
+    render_m3_recovery_acceptance_markdown,
+    render_m3_recovery_acceptance_gate_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -3759,6 +3764,271 @@ def test_m3_recovery_readiness_smoke_is_public_safe() -> None:
     ):
         assert text in markdown
     assert "M3 Recovery Readiness / M3 恢复就绪度" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def _accepted_m3_recovery_chain():
+    manifest, actions, plan, state, preview, decision, eligibility = (
+        _retry_execution_context()
+    )
+    loaded_panel = build_loaded_recovery_state_panel(state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    report = build_recovery_chain_integrity_report(
+        manifest,
+        actions,
+        plan,
+        state,
+        loaded_panel,
+        preview,
+        decision,
+        eligibility,
+        request,
+        dry_run,
+        contract,
+        command,
+        receipt,
+    )
+    policy = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        decision,
+    )
+    readiness = build_recovery_safety_readiness_rollup(
+        report,
+        policy,
+        contract,
+        command,
+        receipt,
+        dry_run,
+        request,
+        decision,
+        loaded_panel,
+    )
+    matrix = build_recovery_failure_matrix()
+    m3 = build_m3_recovery_readiness_report(
+        readiness,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    return m3, matrix, report, policy, command, receipt
+
+
+def test_m3_recovery_acceptance_gate_accepts_operator_review_only() -> None:
+    m3, matrix, report, policy, command, receipt = _accepted_m3_recovery_chain()
+    gate = build_m3_recovery_acceptance_gate(
+        m3,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    markdown = render_m3_recovery_acceptance_markdown(gate)
+    html = render_m3_recovery_acceptance_html(gate)
+
+    assert gate.m3_recovery_acceptance_gate_present is True
+    assert (
+        gate.acceptance_status
+        == "accepted_for_operator_review_execution_disabled"
+    )
+    assert gate.accepted_for_operator_review is True
+    assert gate.accepted_for_real_execution is False
+    assert gate.execution_remains_disabled is True
+    assert gate.required_reports_present is True
+    assert gate.required_workspace_surfaces_present is True
+    assert gate.failure_matrix_all_blocked is True
+    assert gate.chain_integrity_valid is True
+    assert gate.readiness_status_valid is True
+    assert gate.enablement_policy_disabled is True
+    assert gate.disabled_executor_verified is True
+    assert gate.disabled_invocation_verified is True
+    assert gate.provider_boundary_verified is True
+    assert gate.side_effects_all_false is True
+    assert gate.acceptance_blockers == ()
+    assert "future_feature_flag_absent" in gate.future_execution_blockers
+    assert "future_executor_not_implemented" in gate.future_execution_blockers
+    assert "manual_operator_confirmation_ui_required" in (
+        gate.future_execution_blockers
+    )
+    for key_value in (
+        gate.provider_call_made,
+        gate.command_executed,
+        gate.automatic_retry_used,
+        gate.background_worker_started,
+        gate.production_db_touched,
+        gate.canonical_state_mutated,
+        gate.review_enqueued,
+        gate.table_loop_used,
+        gate.behavior_memory_updated,
+    ):
+        assert key_value is False
+    for text in (
+        "M3 Recovery Acceptance Gate / M3 恢复验收闸门",
+        "Accepted for Operator Review Execution Disabled / 已验收供操作员审查但执行禁用",
+        "Accepted for Real Execution / 已验收可真实执行",
+        "Execution Remains Disabled / 执行保持禁用",
+        "Required Reports Present / 必要报告存在",
+        "Required Workspace Surfaces Present / 必要工作区界面存在",
+        "Failure Matrix All Blocked / 失败矩阵全部阻止",
+        "Chain Integrity Valid / 链完整性有效",
+        "Side Effects All False / 副作用全部为 False",
+        "Acceptance Blockers / 验收阻止项",
+        "Future Execution Blockers / 未来执行阻止项",
+        "Public-safe Acceptance Summary / 公开安全验收摘要",
+    ):
+        assert text in markdown
+        assert text in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_m3_recovery_acceptance_gate_blocks_invalid_inputs() -> None:
+    m3, matrix, report, policy, command, receipt = _accepted_m3_recovery_chain()
+
+    missing = build_m3_recovery_acceptance_gate(
+        replace(m3, m3_recovery_readiness_report_present=False),
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    side_effect = build_m3_recovery_acceptance_gate(
+        replace(m3, provider_call_made=True),
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    enabled = build_m3_recovery_acceptance_gate(
+        m3,
+        matrix,
+        report,
+        policy,
+        replace(command, execution_started=True),
+        receipt,
+    )
+    invalid_matrix = build_m3_recovery_acceptance_gate(
+        m3,
+        replace(matrix, all_failures_blocked=False),
+        report,
+        policy,
+        command,
+        receipt,
+    )
+
+    assert missing.acceptance_status == "blocked_for_operator_review"
+    assert "required_reports_missing" in missing.acceptance_blockers
+    assert side_effect.acceptance_status == "blocked_for_operator_review"
+    assert "side_effect_detected" in side_effect.acceptance_blockers
+    assert enabled.acceptance_status == "blocked_for_operator_review"
+    assert "disabled_executor_not_verified" in enabled.acceptance_blockers
+    assert invalid_matrix.acceptance_status == "blocked_for_operator_review"
+    assert "failure_matrix_not_all_blocked" in invalid_matrix.acceptance_blockers
+    for gate in (missing, side_effect, enabled, invalid_matrix):
+        assert gate.accepted_for_real_execution is False
+        assert gate.execution_remains_disabled is True
+
+
+def test_m3_recovery_acceptance_gate_smoke_is_public_safe() -> None:
+    smoke = build_m3_recovery_acceptance_gate_smoke_summary()
+    markdown = render_m3_recovery_acceptance_gate_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["m3_recovery_acceptance_gate_present"] is True
+    assert smoke["acceptance_status"] == (
+        "accepted_for_operator_review_execution_disabled"
+    )
+    for key in (
+        "accepted_for_operator_review",
+        "execution_remains_disabled",
+        "required_reports_present",
+        "required_workspace_surfaces_present",
+        "failure_matrix_all_blocked",
+        "chain_integrity_valid",
+        "readiness_status_valid",
+        "enablement_policy_disabled",
+        "disabled_executor_verified",
+        "disabled_invocation_verified",
+        "provider_boundary_verified",
+        "side_effects_all_false",
+        "acceptance_blockers_empty",
+        "future_execution_blockers_present",
+        "invalid_missing_report_blocks",
+        "invalid_side_effect_blocks",
+        "invalid_enabled_executor_blocks",
+        "invalid_failure_matrix_blocks",
+        "public_safe_acceptance_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "accepted_for_real_execution",
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert smoke[key] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "M3 recovery acceptance gate smoke",
+        "M3 Recovery Acceptance Gate / M3 恢复验收闸门",
+        "acceptance_status=accepted_for_operator_review_execution_disabled",
+        "accepted_for_operator_review=true",
+        "accepted_for_real_execution=false",
+        "execution_remains_disabled=true",
+        "required_reports_present=true",
+        "required_workspace_surfaces_present=true",
+        "side_effects_all_false=true",
+        "invalid_missing_report_blocks=true",
+        "invalid_side_effect_blocks=true",
+        "No production DB",
+    ):
+        assert text in markdown
+    assert "M3 Recovery Acceptance Gate / M3 恢复验收闸门" in html
     assert "<script" not in html.casefold()
     assert "src=" not in html.casefold()
     assert "http://" not in html.casefold()

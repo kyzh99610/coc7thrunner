@@ -65,6 +65,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_disabled_invocation_receipt_smoke_summary,
     build_workspace_recovery_chain_integrity_smoke_summary,
     build_workspace_recovery_executor_enablement_policy_smoke_summary,
+    build_workspace_m3_recovery_readiness_smoke_summary,
+    build_workspace_m3_recovery_acceptance_gate_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -137,6 +139,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_disabled_invocation_receipt_smoke_markdown,
     render_workspace_recovery_chain_integrity_smoke_markdown,
     render_workspace_recovery_executor_enablement_policy_smoke_markdown,
+    render_workspace_m3_recovery_readiness_smoke_markdown,
+    render_workspace_m3_recovery_acceptance_gate_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -189,6 +193,10 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_disabled_executor_invocation_receipt,
     build_recovery_chain_integrity_report,
     build_recovery_executor_enablement_policy,
+    build_recovery_safety_readiness_rollup,
+    build_recovery_failure_matrix,
+    build_m3_recovery_readiness_report,
+    build_m3_recovery_acceptance_gate,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
     build_local_provider_run_recovery_manifest,
@@ -6530,6 +6538,224 @@ def test_playback_render_prefers_human_labels_and_keeps_machine_clue_ids(
     assert narration_section.count("下一轮") == 1
     assert "下一幕" not in narration_section
     assert "\n\n" in text
+
+
+def test_workspace_m3_recovery_readiness_is_visible(tmp_path: Path) -> None:
+    playback = _playback(tmp_path)
+    m3, _gate = _m3_recovery_workspace_inputs()
+    workspace = build_observer_workspace(
+        playback,
+        m3_recovery_readiness_report=m3,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    smoke = build_workspace_m3_recovery_readiness_smoke_summary(playback, m3)
+    smoke_markdown = render_workspace_m3_recovery_readiness_smoke_markdown(smoke)
+
+    assert workspace.workspace_m3_recovery_readiness_integrated is True
+    assert workspace.overview_includes_m3_recovery_readiness is True
+    assert workspace.diagnostics_include_m3_recovery_readiness is True
+    assert smoke["success"] is True
+    for key in (
+        "workspace_m3_recovery_readiness_integrated",
+        "overview_includes_m3_recovery_readiness",
+        "diagnostics_include_m3_recovery_readiness",
+        "m3_recovery_readiness_report_present",
+        "ready_for_operator_review",
+        "execution_disabled_by_policy",
+        "future_executor_required",
+        "completed_recovery_capabilities_visible",
+        "intentionally_disabled_visible",
+        "future_required_work_visible",
+        "provider_boundary_visible",
+        "no_side_effects_visible",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "ready_for_real_execution",
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    for text in (
+        "M3 Recovery Readiness / M3 恢复就绪度",
+        "Recovery Safety Ready Execution Disabled / 恢复安全已就绪但执行禁用",
+        "Ready for Operator Review / 可供操作员审查",
+        "Ready for Real Execution / 可真实执行",
+        "Execution Disabled By Policy / 执行因策略禁用",
+        "Completed Recovery Capabilities / 已完成恢复能力",
+        "Intentionally Disabled / 有意禁用",
+        "Future Required Work / 未来必要工作",
+        "Localhost Only Provider Boundary / 仅 localhost Provider 边界",
+        "No Side Effects / 无副作用",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in smoke_markdown
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_workspace_m3_recovery_acceptance_gate_is_visible(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    _m3, gate = _m3_recovery_workspace_inputs()
+    workspace = build_observer_workspace(
+        playback,
+        m3_recovery_acceptance_gate=gate,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    smoke = build_workspace_m3_recovery_acceptance_gate_smoke_summary(
+        playback,
+        gate,
+    )
+    smoke_markdown = render_workspace_m3_recovery_acceptance_gate_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_m3_recovery_acceptance_gate_integrated is True
+    assert workspace.overview_includes_m3_recovery_acceptance_gate is True
+    assert workspace.diagnostics_include_m3_recovery_acceptance_gate is True
+    assert smoke["success"] is True
+    for key in (
+        "workspace_m3_recovery_acceptance_gate_integrated",
+        "overview_includes_m3_recovery_acceptance_gate",
+        "diagnostics_include_m3_recovery_acceptance_gate",
+        "m3_recovery_acceptance_gate_present",
+        "accepted_for_operator_review",
+        "execution_remains_disabled",
+        "required_reports_present",
+        "required_workspace_surfaces_present",
+        "failure_matrix_all_blocked",
+        "chain_integrity_valid",
+        "side_effects_all_false",
+        "acceptance_blockers_empty",
+        "future_execution_blockers_present",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "accepted_for_real_execution",
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    for text in (
+        "M3 Recovery Acceptance Gate / M3 恢复验收闸门",
+        "Accepted for Operator Review Execution Disabled / 已验收供操作员审查但执行禁用",
+        "Accepted for Real Execution / 已验收可真实执行",
+        "Execution Remains Disabled / 执行保持禁用",
+        "Required Reports Present / 必要报告存在",
+        "Required Workspace Surfaces Present / 必要工作区界面存在",
+        "Failure Matrix All Blocked / 失败矩阵全部阻止",
+        "Chain Integrity Valid / 链完整性有效",
+        "Side Effects All False / 副作用全部为 False",
+        "Acceptance Blockers / 验收阻止项",
+        "Future Execution Blockers / 未来执行阻止项",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in smoke_markdown
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def _m3_recovery_workspace_inputs():
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    loaded_panel = build_loaded_recovery_state_panel(state)
+    preview = build_recovery_confirmation_preview(state, plan)
+    decision = build_recovery_confirmation_decision(preview, "confirm")
+    eligibility = build_recovery_execution_eligibility(decision, plan, state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    report = build_recovery_chain_integrity_report(
+        manifest,
+        actions,
+        plan,
+        state,
+        loaded_panel,
+        preview,
+        decision,
+        eligibility,
+        request,
+        dry_run,
+        contract,
+        command,
+        receipt,
+    )
+    policy = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        decision,
+    )
+    readiness = build_recovery_safety_readiness_rollup(
+        report,
+        policy,
+        contract,
+        command,
+        receipt,
+        dry_run,
+        request,
+        decision,
+        loaded_panel,
+    )
+    matrix = build_recovery_failure_matrix()
+    m3 = build_m3_recovery_readiness_report(
+        readiness,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    gate = build_m3_recovery_acceptance_gate(
+        m3,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    return m3, gate
 
 
 def _playback(
