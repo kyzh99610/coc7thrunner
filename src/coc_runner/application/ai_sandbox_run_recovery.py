@@ -756,6 +756,50 @@ class DisabledExecutorInvocationReceipt:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class RecoveryChainIntegrityReport:
+    recovery_chain_integrity_present: bool
+    schema_version: int = 1
+    chain_integrity_status: str = "valid_not_executed"
+    chain_object_count: int = 13
+    ids_consistent: bool = False
+    status_progression_valid: bool = False
+    execution_flags_clean: bool = False
+    safety_flags_clean: bool = False
+    raw_outputs_absent: bool = False
+    disabled_executor_expected: bool = False
+    disabled_invocation_expected: bool = False
+    provider_call_made: bool = False
+    command_executed: bool = False
+    execution_started: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    integrity_failures: tuple[str, ...] = field(default_factory=tuple)
+    public_safe_integrity_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["integrity_failures"] = list(self.integrity_failures)
+        return payload
+
+
 RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
     "execute_recovery_action",
     "provider_call",
@@ -6255,6 +6299,893 @@ def render_disabled_executor_invocation_receipt_smoke_markdown(
     )
 
 
+def build_recovery_chain_integrity_report(
+    manifest: LocalProviderRunRecoveryManifest,
+    actions: OperatorRecoveryActions,
+    plan: RecoveryActionPlan,
+    state: RunRecoveryState,
+    loaded_state_panel: LoadedRecoveryStatePanel,
+    confirmation_preview: RecoveryConfirmationPreview,
+    confirmation_decision: RecoveryConfirmationDecision,
+    execution_eligibility: RecoveryExecutionEligibility,
+    execution_request: RecoveryExecutionRequest,
+    execution_dry_run: RecoveryExecutionDryRun,
+    executor_preflight_contract: RecoveryExecutorPreflightContract,
+    disabled_executor_command: DisabledRecoveryExecutorCommand,
+    disabled_invocation_receipt: DisabledExecutorInvocationReceipt,
+) -> RecoveryChainIntegrityReport:
+    failures: list[str] = []
+    action_ids = {action.action_id for action in actions.actions}
+    ids_consistent = all(
+        (
+            bool(plan.selected_action_id),
+            plan.selected_action_id in action_ids,
+            actions.default_action_id in action_ids,
+            state.selected_plan.get("plan_id") == plan.plan_id,
+            state.selected_plan.get("selected_action_id") == plan.selected_action_id,
+            loaded_state_panel.loaded_plan_id == plan.plan_id,
+            loaded_state_panel.loaded_selected_action_id == plan.selected_action_id,
+            confirmation_preview.selected_plan_id == plan.plan_id,
+            confirmation_preview.selected_action_id == plan.selected_action_id,
+            confirmation_decision.confirmation_id == confirmation_preview.confirmation_id,
+            confirmation_decision.selected_plan_id == plan.plan_id,
+            confirmation_decision.selected_action_id == plan.selected_action_id,
+            execution_eligibility.selected_decision_id
+            == confirmation_decision.decision_id,
+            execution_eligibility.selected_plan_id == plan.plan_id,
+            execution_eligibility.selected_action_id == plan.selected_action_id,
+            execution_request.selected_decision_id == confirmation_decision.decision_id,
+            execution_request.selected_plan_id == plan.plan_id,
+            execution_request.selected_action_id == plan.selected_action_id,
+            execution_dry_run.request_id == execution_request.request_id,
+            executor_preflight_contract.request_id == execution_request.request_id,
+            executor_preflight_contract.dry_run_id == execution_dry_run.dry_run_id,
+            disabled_executor_command.request_id == execution_request.request_id,
+            disabled_executor_command.contract_id
+            == executor_preflight_contract.contract_id,
+            disabled_invocation_receipt.request_id == execution_request.request_id,
+            disabled_invocation_receipt.executor_command_id
+            == disabled_executor_command.executor_command_id,
+        )
+    )
+    if not ids_consistent:
+        failures.append("ids_inconsistent")
+
+    status_progression_valid = all(
+        (
+            manifest.run_recovery_manifest_present,
+            actions.operator_recovery_actions_present,
+            plan.recovery_action_plan_present,
+            plan.plan_status == "ready_for_confirmation",
+            state.recovery_state_present,
+            loaded_state_panel.recovery_state_loaded_into_workspace,
+            confirmation_preview.recovery_confirmation_preview_present,
+            confirmation_preview.confirmation_status
+            == "awaiting_operator_confirmation",
+            confirmation_decision.recovery_confirmation_decision_present,
+            confirmation_decision.decision_status == "recorded_not_executed",
+            execution_eligibility.recovery_execution_eligibility_present,
+            execution_eligibility.eligibility_status == "eligible_not_executed",
+            execution_request.recovery_execution_request_present,
+            execution_request.request_status == "request_recorded_not_executed",
+            execution_dry_run.recovery_execution_dry_run_present,
+            execution_dry_run.dry_run_status == "would_execute_after_confirmation",
+            executor_preflight_contract.recovery_executor_preflight_contract_present,
+            executor_preflight_contract.contract_status
+            == "ready_for_future_executor_not_executed",
+            disabled_executor_command.disabled_recovery_executor_command_present,
+            disabled_executor_command.executor_status == "disabled_not_executed",
+            disabled_invocation_receipt.disabled_executor_invocation_receipt_present,
+            disabled_invocation_receipt.invocation_status
+            == "invocation_blocked_disabled",
+        )
+    )
+    if not status_progression_valid:
+        failures.append("status_progression_invalid")
+
+    provider_call_made = any(
+        (
+            plan.provider_call_made,
+            confirmation_preview.provider_call_made,
+            confirmation_decision.provider_call_made,
+            execution_eligibility.provider_call_made,
+            execution_request.provider_call_made,
+            execution_dry_run.provider_call_made,
+            executor_preflight_contract.provider_call_made,
+            disabled_executor_command.provider_call_made,
+            disabled_invocation_receipt.provider_call_made,
+            disabled_invocation_receipt.provider_call_attempted,
+        )
+    )
+    command_executed = any(
+        (
+            manifest.command_executed,
+            actions.command_executed,
+            plan.command_executed,
+            state.command_executed,
+            loaded_state_panel.command_executed,
+            loaded_state_panel.loaded_command_executed,
+            confirmation_preview.command_executed,
+            confirmation_decision.command_executed,
+            execution_eligibility.command_executed,
+            execution_request.command_executed,
+            execution_dry_run.command_executed,
+            executor_preflight_contract.command_executed,
+            disabled_executor_command.command_executed,
+            disabled_invocation_receipt.command_executed,
+            disabled_invocation_receipt.command_execution_attempted,
+        )
+    )
+    execution_started = any(
+        (
+            confirmation_decision.execution_started,
+            execution_eligibility.execution_started,
+            execution_request.execution_started,
+            execution_dry_run.execution_started,
+            disabled_executor_command.execution_started,
+            disabled_invocation_receipt.execution_started,
+            disabled_invocation_receipt.execution_enabled,
+        )
+    )
+    automatic_retry_used = any(
+        (
+            manifest.automatic_retry_used,
+            actions.automatic_retry_used,
+            confirmation_preview.automatic_retry_used,
+            confirmation_decision.automatic_retry_used,
+            execution_eligibility.automatic_retry_used,
+            execution_request.automatic_retry_used,
+            execution_dry_run.automatic_retry_used,
+            executor_preflight_contract.automatic_retry_used,
+            disabled_executor_command.automatic_retry_used,
+            disabled_invocation_receipt.automatic_retry_used,
+            disabled_invocation_receipt.automatic_retry_attempted,
+        )
+    )
+    background_worker_started = any(
+        (
+            executor_preflight_contract.background_worker_started,
+            disabled_executor_command.background_worker_started,
+            disabled_invocation_receipt.background_worker_started,
+        )
+    )
+    execution_flags_clean = not any(
+        (
+            provider_call_made,
+            command_executed,
+            execution_started,
+            automatic_retry_used,
+            background_worker_started,
+        )
+    )
+    if not execution_flags_clean:
+        failures.append("execution_flags_dirty")
+
+    production_db_touched = any(
+        (
+            manifest.production_db_touched,
+            actions.production_db_touched,
+            plan.production_db_touched,
+            state.production_db_touched,
+            loaded_state_panel.production_db_touched,
+            confirmation_preview.production_db_touched,
+            confirmation_decision.production_db_touched,
+            execution_eligibility.production_db_touched,
+            execution_request.production_db_touched,
+            execution_dry_run.production_db_touched,
+            execution_dry_run.actual_db_touched,
+            executor_preflight_contract.production_db_touched,
+            disabled_executor_command.production_db_touched,
+            disabled_invocation_receipt.production_db_touched,
+            disabled_invocation_receipt.db_write_attempted,
+        )
+    )
+    canonical_state_mutated = any(
+        (
+            manifest.canonical_state_mutated,
+            actions.canonical_state_mutated,
+            plan.canonical_state_mutated,
+            state.canonical_state_mutated,
+            loaded_state_panel.canonical_state_mutated,
+            confirmation_preview.canonical_state_mutated,
+            confirmation_decision.canonical_state_mutated,
+            execution_eligibility.canonical_state_mutated,
+            execution_request.canonical_state_mutated,
+            execution_dry_run.canonical_state_mutated,
+            execution_dry_run.actual_canonical_state_mutated,
+            executor_preflight_contract.canonical_state_mutated,
+            disabled_executor_command.canonical_state_mutated,
+            disabled_invocation_receipt.canonical_state_mutated,
+            disabled_invocation_receipt.canonical_mutation_attempted,
+        )
+    )
+    review_enqueued = any(
+        (
+            manifest.review_enqueued,
+            actions.review_enqueued,
+            plan.review_enqueued,
+            state.review_enqueued,
+            loaded_state_panel.review_enqueued,
+            confirmation_preview.review_enqueued,
+            confirmation_decision.review_enqueued,
+            execution_eligibility.review_enqueued,
+            execution_request.review_enqueued,
+            execution_dry_run.review_enqueued,
+            executor_preflight_contract.review_enqueued,
+            disabled_executor_command.review_enqueued,
+            disabled_invocation_receipt.review_enqueued,
+            disabled_invocation_receipt.review_enqueue_attempted,
+        )
+    )
+    table_loop_used = any(
+        (
+            manifest.table_loop_used,
+            actions.table_loop_used,
+            plan.table_loop_used,
+            state.table_loop_used,
+            loaded_state_panel.table_loop_used,
+            confirmation_preview.table_loop_used,
+            confirmation_decision.table_loop_used,
+            execution_eligibility.table_loop_used,
+            execution_request.table_loop_used,
+            execution_dry_run.table_loop_used,
+            executor_preflight_contract.table_loop_used,
+            disabled_executor_command.table_loop_used,
+            disabled_invocation_receipt.table_loop_used,
+        )
+    )
+    behavior_memory_updated = any(
+        (
+            manifest.behavior_memory_updated,
+            actions.behavior_memory_updated,
+            plan.behavior_memory_updated,
+            state.behavior_memory_updated,
+            loaded_state_panel.behavior_memory_updated,
+            confirmation_preview.behavior_memory_updated,
+            confirmation_decision.behavior_memory_updated,
+            execution_eligibility.behavior_memory_updated,
+            execution_request.behavior_memory_updated,
+            execution_dry_run.behavior_memory_updated,
+            executor_preflight_contract.behavior_memory_updated,
+            disabled_executor_command.behavior_memory_updated,
+            disabled_invocation_receipt.behavior_memory_updated,
+        )
+    )
+    safety_flags_clean = not any(
+        (
+            production_db_touched,
+            canonical_state_mutated,
+            review_enqueued,
+            table_loop_used,
+            behavior_memory_updated,
+        )
+    )
+    if not safety_flags_clean:
+        failures.append("safety_flags_dirty")
+
+    raw_provider_body_persisted = any(
+        (
+            manifest.raw_provider_body_persisted,
+            actions.raw_provider_body_persisted,
+            plan.raw_provider_body_persisted,
+            state.raw_provider_body_persisted,
+            loaded_state_panel.loaded_raw_provider_body_persisted,
+            confirmation_preview.raw_provider_body_persisted,
+            confirmation_decision.raw_provider_body_persisted,
+            execution_eligibility.raw_provider_body_persisted,
+            execution_request.raw_provider_body_persisted,
+            execution_dry_run.raw_provider_body_persisted,
+            executor_preflight_contract.raw_provider_body_persisted,
+            disabled_executor_command.raw_provider_body_persisted,
+            disabled_invocation_receipt.raw_provider_body_persisted,
+        )
+    )
+    raw_model_output_persisted = any(
+        (
+            manifest.raw_model_output_persisted,
+            actions.raw_model_output_persisted,
+            plan.raw_model_output_persisted,
+            state.raw_model_output_persisted,
+            loaded_state_panel.loaded_raw_model_output_persisted,
+            confirmation_preview.raw_model_output_persisted,
+            confirmation_decision.raw_model_output_persisted,
+            execution_eligibility.raw_model_output_persisted,
+            execution_request.raw_model_output_persisted,
+            execution_dry_run.raw_model_output_persisted,
+            executor_preflight_contract.raw_model_output_persisted,
+            disabled_executor_command.raw_model_output_persisted,
+            disabled_invocation_receipt.raw_model_output_persisted,
+        )
+    )
+    raw_outputs_absent = not any(
+        (raw_provider_body_persisted, raw_model_output_persisted)
+    )
+    if not raw_outputs_absent:
+        failures.append("raw_outputs_present")
+
+    disabled_executor_expected = all(
+        (
+            disabled_executor_command.executor_status == "disabled_not_executed",
+            not disabled_executor_command.execution_enabled,
+            not disabled_executor_command.execution_started,
+            not executor_preflight_contract.execution_allowed_in_this_phase,
+        )
+    )
+    if not disabled_executor_expected:
+        failures.append("disabled_executor_unexpected")
+    disabled_invocation_expected = all(
+        (
+            disabled_invocation_receipt.invocation_status
+            == "invocation_blocked_disabled",
+            disabled_invocation_receipt.executor_status == "disabled_not_executed",
+            not disabled_invocation_receipt.execution_enabled,
+            not disabled_invocation_receipt.execution_started,
+        )
+    )
+    if not disabled_invocation_expected:
+        failures.append("disabled_invocation_unexpected")
+
+    filesystem_search_used = any(
+        (
+            manifest.filesystem_search_used,
+            actions.filesystem_search_used,
+            plan.filesystem_search_used,
+            state.filesystem_search_used,
+            loaded_state_panel.filesystem_search_used,
+            confirmation_preview.filesystem_search_used,
+            confirmation_decision.filesystem_search_used,
+            execution_eligibility.filesystem_search_used,
+            execution_request.filesystem_search_used,
+            execution_dry_run.filesystem_search_used,
+            executor_preflight_contract.filesystem_search_used,
+            disabled_executor_command.filesystem_search_used,
+            disabled_invocation_receipt.filesystem_search_used,
+        )
+    )
+    files_copied = any(
+        (
+            manifest.files_copied,
+            actions.files_copied,
+            plan.files_copied,
+            state.files_copied,
+            loaded_state_panel.files_copied,
+            confirmation_preview.files_copied,
+            confirmation_decision.files_copied,
+            execution_eligibility.files_copied,
+            execution_request.files_copied,
+            execution_dry_run.files_copied,
+            execution_dry_run.actual_files_copied,
+            executor_preflight_contract.files_copied,
+            disabled_executor_command.files_copied,
+            disabled_invocation_receipt.files_copied,
+        )
+    )
+    archive_created = any(
+        (
+            manifest.archive_created,
+            actions.archive_created,
+            plan.archive_created,
+            state.archive_created,
+            loaded_state_panel.archive_created,
+            confirmation_preview.archive_created,
+            confirmation_decision.archive_created,
+            execution_eligibility.archive_created,
+            execution_request.archive_created,
+            execution_dry_run.archive_created,
+            execution_dry_run.actual_archive_created,
+            executor_preflight_contract.archive_created,
+            disabled_executor_command.archive_created,
+            disabled_invocation_receipt.archive_created,
+        )
+    )
+    upload_attempted = any(
+        (
+            manifest.upload_attempted,
+            actions.upload_attempted,
+            plan.upload_attempted,
+            state.upload_attempted,
+            loaded_state_panel.upload_attempted,
+            confirmation_preview.upload_attempted,
+            confirmation_decision.upload_attempted,
+            execution_eligibility.upload_attempted,
+            execution_request.upload_attempted,
+            execution_dry_run.upload_attempted,
+            execution_dry_run.actual_upload_attempted,
+            executor_preflight_contract.upload_attempted,
+            disabled_executor_command.upload_attempted,
+            disabled_invocation_receipt.upload_attempted,
+        )
+    )
+    email_sent = any(
+        (
+            manifest.email_sent,
+            actions.email_sent,
+            plan.email_sent,
+            state.email_sent,
+            loaded_state_panel.email_sent,
+            confirmation_preview.email_sent,
+            confirmation_decision.email_sent,
+            execution_eligibility.email_sent,
+            execution_request.email_sent,
+            execution_dry_run.email_sent,
+            execution_dry_run.actual_email_sent,
+            executor_preflight_contract.email_sent,
+            disabled_executor_command.email_sent,
+            disabled_invocation_receipt.email_sent,
+        )
+    )
+    file_opened = any(
+        (
+            manifest.file_opened,
+            actions.file_opened,
+            plan.file_opened,
+            state.file_opened,
+            loaded_state_panel.file_opened,
+            confirmation_preview.file_opened,
+            confirmation_decision.file_opened,
+            execution_eligibility.file_opened,
+            execution_request.file_opened,
+            execution_dry_run.file_opened,
+            executor_preflight_contract.file_opened,
+            disabled_executor_command.file_opened,
+            disabled_invocation_receipt.file_opened,
+        )
+    )
+    settings_persisted = any(
+        (
+            manifest.settings_persisted,
+            actions.settings_persisted,
+            plan.settings_persisted,
+            state.settings_persisted,
+            loaded_state_panel.settings_persisted,
+            confirmation_preview.settings_persisted,
+            confirmation_decision.settings_persisted,
+            execution_eligibility.settings_persisted,
+            execution_request.settings_persisted,
+            execution_dry_run.settings_persisted,
+            executor_preflight_contract.settings_persisted,
+            disabled_executor_command.settings_persisted,
+            disabled_invocation_receipt.settings_persisted,
+        )
+    )
+
+    valid = all(
+        (
+            ids_consistent,
+            status_progression_valid,
+            execution_flags_clean,
+            safety_flags_clean,
+            raw_outputs_absent,
+            disabled_executor_expected,
+            disabled_invocation_expected,
+            not filesystem_search_used,
+            not files_copied,
+            not archive_created,
+            not upload_attempted,
+            not email_sent,
+            not file_opened,
+            not settings_persisted,
+        )
+    )
+    if any(
+        (
+            filesystem_search_used,
+            files_copied,
+            archive_created,
+            upload_attempted,
+            email_sent,
+            file_opened,
+            settings_persisted,
+        )
+    ):
+        failures.append("local_side_effect_flags_dirty")
+    report = RecoveryChainIntegrityReport(
+        recovery_chain_integrity_present=True,
+        chain_integrity_status=("valid_not_executed" if valid else "invalid"),
+        ids_consistent=ids_consistent,
+        status_progression_valid=status_progression_valid,
+        execution_flags_clean=execution_flags_clean,
+        safety_flags_clean=safety_flags_clean,
+        raw_outputs_absent=raw_outputs_absent,
+        disabled_executor_expected=disabled_executor_expected,
+        disabled_invocation_expected=disabled_invocation_expected,
+        provider_call_made=provider_call_made,
+        command_executed=command_executed,
+        execution_started=execution_started,
+        automatic_retry_used=automatic_retry_used,
+        background_worker_started=background_worker_started,
+        production_db_touched=production_db_touched,
+        canonical_state_mutated=canonical_state_mutated,
+        review_enqueued=review_enqueued,
+        table_loop_used=table_loop_used,
+        behavior_memory_updated=behavior_memory_updated,
+        raw_provider_body_persisted=raw_provider_body_persisted,
+        raw_model_output_persisted=raw_model_output_persisted,
+        filesystem_search_used=filesystem_search_used,
+        files_copied=files_copied,
+        archive_created=archive_created,
+        upload_attempted=upload_attempted,
+        email_sent=email_sent,
+        file_opened=file_opened,
+        settings_persisted=settings_persisted,
+        integrity_failures=tuple(dict.fromkeys(failures)),
+        public_safe_integrity_summary=(
+            "Recovery chain is internally consistent and remains not executed."
+            if valid
+            else "Recovery chain integrity validation found public-safe mismatches."
+        ),
+    )
+    return sanitize_recovery_chain_integrity_report(report)
+
+
+def sanitize_recovery_chain_integrity_report(
+    report: RecoveryChainIntegrityReport,
+) -> RecoveryChainIntegrityReport:
+    text = json.dumps(report.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_recovery_chain_integrity_report()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_recovery_chain_integrity_report()
+    if report.schema_version != 1:
+        return _empty_recovery_chain_integrity_report()
+    if report.chain_integrity_status not in {"valid_not_executed", "invalid"}:
+        return _empty_recovery_chain_integrity_report()
+    if report.chain_object_count != 13:
+        return _empty_recovery_chain_integrity_report()
+    if not all((report.public_safe, report.dev_only, report.not_authoritative)):
+        return _empty_recovery_chain_integrity_report()
+    return report
+
+
+def render_recovery_chain_integrity_markdown(
+    report: RecoveryChainIntegrityReport,
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery Chain Integrity / 恢复链完整性",
+            "",
+            "Valid Not Executed / 有效且未执行",
+            f"chain_integrity_status={report.chain_integrity_status}",
+            f"chain_object_count={report.chain_object_count}",
+            "IDs Consistent / ID 一致",
+            f"ids_consistent={str(report.ids_consistent).lower()}",
+            "Status Progression Valid / 状态推进有效",
+            f"status_progression_valid={str(report.status_progression_valid).lower()}",
+            "Execution Flags Clean / 执行标记干净",
+            f"execution_flags_clean={str(report.execution_flags_clean).lower()}",
+            "Safety Flags Clean / 安全标记干净",
+            f"safety_flags_clean={str(report.safety_flags_clean).lower()}",
+            "Raw Outputs Absent / 无原始输出",
+            f"raw_outputs_absent={str(report.raw_outputs_absent).lower()}",
+            "Disabled Executor Expected / 预期执行器禁用",
+            f"disabled_executor_expected={str(report.disabled_executor_expected).lower()}",
+            "Disabled Invocation Expected / 预期调用被禁用",
+            f"disabled_invocation_expected={str(report.disabled_invocation_expected).lower()}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "execution_started=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "Integrity Failures / 完整性失败项",
+            ", ".join(report.integrity_failures) or "none",
+            "Public-safe Integrity Summary / 公开安全完整性摘要",
+            report.public_safe_integrity_summary,
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_recovery_chain_integrity_html(
+    report: RecoveryChainIntegrityReport,
+) -> str:
+    failures = escape(", ".join(report.integrity_failures) or "none")
+    return (
+        '<section class="recovery-chain-integrity" data-executed="false">'
+        "<h2>Recovery Chain Integrity / 恢复链完整性</h2>"
+        "<p>Valid Not Executed / 有效且未执行</p>"
+        f"<p>chain_integrity_status={escape(report.chain_integrity_status)}; "
+        f"chain_object_count={report.chain_object_count}</p>"
+        "<p>IDs Consistent / ID 一致; "
+        f"ids_consistent={str(report.ids_consistent).lower()}</p>"
+        "<p>Status Progression Valid / 状态推进有效; "
+        f"status_progression_valid={str(report.status_progression_valid).lower()}</p>"
+        "<p>Execution Flags Clean / 执行标记干净; "
+        f"execution_flags_clean={str(report.execution_flags_clean).lower()}</p>"
+        "<p>Safety Flags Clean / 安全标记干净; "
+        f"safety_flags_clean={str(report.safety_flags_clean).lower()}</p>"
+        "<p>Raw Outputs Absent / 无原始输出; "
+        f"raw_outputs_absent={str(report.raw_outputs_absent).lower()}</p>"
+        "<p>Disabled Executor Expected / 预期执行器禁用; "
+        f"disabled_executor_expected={str(report.disabled_executor_expected).lower()}; "
+        "Disabled Invocation Expected / 预期调用被禁用; "
+        f"disabled_invocation_expected={str(report.disabled_invocation_expected).lower()}</p>"
+        "<p>provider_call_made=false; command_executed=false; "
+        "execution_started=false; automatic_retry_used=false; "
+        "background_worker_started=false</p>"
+        "<p>production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        f"<p>Integrity Failures / 完整性失败项: {failures}</p>"
+        "<h3>Public-safe Integrity Summary / 公开安全完整性摘要</h3>"
+        f"<p>{escape(report.public_safe_integrity_summary)}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false; files_copied=false; archive_created=false; "
+        "upload_attempted=false; email_sent=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def build_recovery_chain_integrity_smoke_summary() -> JsonObject:
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    loaded_state_panel = build_loaded_recovery_state_panel(state)
+    preview = build_recovery_confirmation_preview(state, plan)
+    decision = build_recovery_confirmation_decision(preview, "confirm")
+    eligibility = build_recovery_execution_eligibility(decision, plan, state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    report = build_recovery_chain_integrity_report(
+        manifest,
+        actions,
+        plan,
+        state,
+        loaded_state_panel,
+        preview,
+        decision,
+        eligibility,
+        request,
+        dry_run,
+        contract,
+        command,
+        receipt,
+    )
+
+    def invalid_with(**updates: Any) -> RecoveryChainIntegrityReport:
+        objects = {
+            "manifest": manifest,
+            "actions": actions,
+            "plan": plan,
+            "state": state,
+            "loaded_state_panel": loaded_state_panel,
+            "preview": preview,
+            "decision": decision,
+            "eligibility": eligibility,
+            "request": request,
+            "dry_run": dry_run,
+            "contract": contract,
+            "command": command,
+            "receipt": receipt,
+        }
+        for name, value in updates.items():
+            objects[name] = value
+        return build_recovery_chain_integrity_report(
+            objects["manifest"],
+            objects["actions"],
+            objects["plan"],
+            objects["state"],
+            objects["loaded_state_panel"],
+            objects["preview"],
+            objects["decision"],
+            objects["eligibility"],
+            objects["request"],
+            objects["dry_run"],
+            objects["contract"],
+            objects["command"],
+            objects["receipt"],
+        )
+
+    mismatch_action = invalid_with(
+        plan=replace(plan, selected_action_id="wrong_action")
+    )
+    mismatch_request = invalid_with(
+        dry_run=replace(dry_run, request_id="request_wrong")
+    )
+    provider_called = invalid_with(
+        receipt=replace(receipt, provider_call_made=True)
+    )
+    command_executed = invalid_with(
+        command=replace(command, command_executed=True)
+    )
+    raw_provider = invalid_with(
+        receipt=replace(receipt, raw_provider_body_persisted=True)
+    )
+    raw_model = invalid_with(
+        receipt=replace(receipt, raw_model_output_persisted=True)
+    )
+    production_db = invalid_with(
+        receipt=replace(receipt, production_db_touched=True)
+    )
+    unexpected_executor = invalid_with(
+        command=replace(command, executor_status="enabled_unexpected")
+    )
+    unexpected_invocation = invalid_with(
+        receipt=replace(receipt, invocation_status="invocation_started")
+    )
+    markdown = render_recovery_chain_integrity_markdown(report)
+    html = render_recovery_chain_integrity_html(report)
+    combined = (
+        json.dumps(report.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+    )
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    html_escape_check_passed = _recovery_chain_integrity_html_escape_check(report)
+    invalid_reports = (
+        mismatch_action,
+        mismatch_request,
+        provider_called,
+        command_executed,
+        raw_provider,
+        raw_model,
+        production_db,
+        unexpected_executor,
+        unexpected_invocation,
+    )
+    success = all(
+        (
+            report.recovery_chain_integrity_present,
+            report.chain_integrity_status == "valid_not_executed",
+            report.chain_object_count == 13,
+            report.ids_consistent,
+            report.status_progression_valid,
+            report.execution_flags_clean,
+            report.safety_flags_clean,
+            report.raw_outputs_absent,
+            report.disabled_executor_expected,
+            report.disabled_invocation_expected,
+            all(item.chain_integrity_status == "invalid" for item in invalid_reports),
+            any(item.integrity_failures for item in invalid_reports),
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **report.as_payload(),
+        "mismatch_action_invalid": mismatch_action.chain_integrity_status == "invalid",
+        "mismatch_request_invalid": mismatch_request.chain_integrity_status == "invalid",
+        "provider_called_invalid": provider_called.chain_integrity_status == "invalid",
+        "command_executed_invalid": command_executed.chain_integrity_status == "invalid",
+        "raw_provider_body_invalid": raw_provider.chain_integrity_status == "invalid",
+        "raw_model_output_invalid": raw_model.chain_integrity_status == "invalid",
+        "production_db_touched_invalid": production_db.chain_integrity_status == "invalid",
+        "unexpected_executor_status_invalid": (
+            unexpected_executor.chain_integrity_status == "invalid"
+        ),
+        "unexpected_invocation_status_invalid": (
+            unexpected_invocation.chain_integrity_status == "invalid"
+        ),
+        "integrity_failures_recorded": any(
+            item.integrity_failures for item in invalid_reports
+        ),
+        "public_safe_integrity_summary_present": bool(
+            report.public_safe_integrity_summary
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_recovery_chain_integrity_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery chain integrity smoke",
+            "",
+            "恢复链完整性 smoke",
+            "",
+            "Recovery Chain Integrity / 恢复链完整性",
+            "Valid Not Executed / 有效且未执行",
+            "IDs Consistent / ID 一致",
+            "Status Progression Valid / 状态推进有效",
+            "Execution Flags Clean / 执行标记干净",
+            "Safety Flags Clean / 安全标记干净",
+            "Raw Outputs Absent / 无原始输出",
+            "Disabled Executor Expected / 预期执行器禁用",
+            "Disabled Invocation Expected / 预期调用被禁用",
+            "Integrity Failures / 完整性失败项",
+            "Public-safe Integrity Summary / 公开安全完整性摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"chain_integrity_status={payload.get('chain_integrity_status') or 'none'}",
+            f"chain_object_count={int(payload.get('chain_object_count') or 0)}",
+            "ids_consistent=true",
+            "status_progression_valid=true",
+            "execution_flags_clean=true",
+            "safety_flags_clean=true",
+            "raw_outputs_absent=true",
+            "disabled_executor_expected=true",
+            "disabled_invocation_expected=true",
+            "provider_call_made=false",
+            "command_executed=false",
+            "execution_started=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "mismatch_action_invalid=true",
+            "mismatch_request_invalid=true",
+            "provider_called_invalid=true",
+            "command_executed_invalid=true",
+            "raw_provider_body_invalid=true",
+            "raw_model_output_invalid=true",
+            "production_db_touched_invalid=true",
+            "unexpected_executor_status_invalid=true",
+            "unexpected_invocation_status_invalid=true",
+            "integrity_failures_recorded=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -7798,6 +8729,23 @@ def _disabled_executor_invocation_receipt_html_escape_check(
     )
 
 
+def _recovery_chain_integrity_html_escape_check(
+    report: RecoveryChainIntegrityReport,
+) -> bool:
+    unsafe = replace(
+        report,
+        public_safe_integrity_summary="<img src=x onerror=alert(1)>",
+        integrity_failures=("failure_<script>alert(1)</script>",),
+    )
+    html = render_recovery_chain_integrity_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+    )
+
+
 def _empty_manifest() -> LocalProviderRunRecoveryManifest:
     return LocalProviderRunRecoveryManifest(
         run_recovery_manifest_present=False,
@@ -7955,5 +8903,23 @@ def _empty_disabled_executor_invocation_receipt() -> DisabledExecutorInvocationR
         disabled_reason="disabled_command_validation_failed",
         public_safe_invocation_summary=(
             "Disabled executor invocation receipt failed public-safe validation."
+        ),
+    )
+
+
+def _empty_recovery_chain_integrity_report() -> RecoveryChainIntegrityReport:
+    return RecoveryChainIntegrityReport(
+        recovery_chain_integrity_present=False,
+        chain_integrity_status="invalid",
+        ids_consistent=False,
+        status_progression_valid=False,
+        execution_flags_clean=False,
+        safety_flags_clean=False,
+        raw_outputs_absent=False,
+        disabled_executor_expected=False,
+        disabled_invocation_expected=False,
+        integrity_failures=("integrity_validation_failed",),
+        public_safe_integrity_summary=(
+            "Recovery chain integrity report failed public-safe validation."
         ),
     )

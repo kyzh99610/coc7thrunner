@@ -29,6 +29,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_disabled_recovery_executor_command_smoke_summary,
     build_disabled_executor_invocation_receipt,
     build_disabled_executor_invocation_receipt_smoke_summary,
+    build_recovery_chain_integrity_report,
+    build_recovery_chain_integrity_smoke_summary,
     build_recovery_executor_preflight_contract,
     build_recovery_executor_preflight_contract_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
@@ -68,6 +70,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_disabled_executor_invocation_receipt_html,
     render_disabled_executor_invocation_receipt_markdown,
     render_disabled_executor_invocation_receipt_smoke_markdown,
+    render_recovery_chain_integrity_html,
+    render_recovery_chain_integrity_markdown,
+    render_recovery_chain_integrity_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -2539,6 +2544,255 @@ def test_disabled_executor_invocation_receipt_smoke_is_public_safe(
     ):
         assert text in markdown
     assert "Disabled Executor Invocation Receipt / 已禁用执行器调用回执" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_recovery_chain_integrity_report_validates_not_executed_chain() -> None:
+    manifest, actions, plan, state, preview, decision, eligibility = (
+        _retry_execution_context()
+    )
+    loaded_panel = build_loaded_recovery_state_panel(state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+
+    report = build_recovery_chain_integrity_report(
+        manifest,
+        actions,
+        plan,
+        state,
+        loaded_panel,
+        preview,
+        decision,
+        eligibility,
+        request,
+        dry_run,
+        contract,
+        command,
+        receipt,
+    )
+    markdown = render_recovery_chain_integrity_markdown(report)
+    html = render_recovery_chain_integrity_html(report)
+
+    assert report.recovery_chain_integrity_present is True
+    assert report.chain_integrity_status == "valid_not_executed"
+    assert report.chain_object_count == 13
+    assert report.ids_consistent is True
+    assert report.status_progression_valid is True
+    assert report.execution_flags_clean is True
+    assert report.safety_flags_clean is True
+    assert report.raw_outputs_absent is True
+    assert report.disabled_executor_expected is True
+    assert report.disabled_invocation_expected is True
+    assert report.integrity_failures == ()
+    for key_value in (
+        report.provider_call_made,
+        report.command_executed,
+        report.execution_started,
+        report.automatic_retry_used,
+        report.background_worker_started,
+        report.production_db_touched,
+        report.canonical_state_mutated,
+        report.review_enqueued,
+        report.table_loop_used,
+        report.behavior_memory_updated,
+        report.raw_provider_body_persisted,
+        report.raw_model_output_persisted,
+        report.filesystem_search_used,
+        report.files_copied,
+        report.archive_created,
+        report.upload_attempted,
+        report.email_sent,
+    ):
+        assert key_value is False
+    for text in (
+        "Recovery Chain Integrity / 恢复链完整性",
+        "Valid Not Executed / 有效且未执行",
+        "IDs Consistent / ID 一致",
+        "Status Progression Valid / 状态推进有效",
+        "Execution Flags Clean / 执行标记干净",
+        "Safety Flags Clean / 安全标记干净",
+        "Raw Outputs Absent / 无原始输出",
+        "Disabled Executor Expected / 预期执行器禁用",
+        "Disabled Invocation Expected / 预期调用被禁用",
+        "Integrity Failures / 完整性失败项",
+        "Public-safe Integrity Summary / 公开安全完整性摘要",
+        "provider_call_made=false",
+        "command_executed=false",
+        "execution_started=false",
+    ):
+        assert text in markdown
+        assert text in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_recovery_chain_integrity_report_rejects_mismatches() -> None:
+    manifest, actions, plan, state, preview, decision, eligibility = (
+        _retry_execution_context()
+    )
+    loaded_panel = build_loaded_recovery_state_panel(state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+
+    def report_with(**updates):
+        values = {
+            "manifest": manifest,
+            "actions": actions,
+            "plan": plan,
+            "state": state,
+            "loaded_panel": loaded_panel,
+            "preview": preview,
+            "decision": decision,
+            "eligibility": eligibility,
+            "request": request,
+            "dry_run": dry_run,
+            "contract": contract,
+            "command": command,
+            "receipt": receipt,
+        }
+        values.update(updates)
+        return build_recovery_chain_integrity_report(
+            values["manifest"],
+            values["actions"],
+            values["plan"],
+            values["state"],
+            values["loaded_panel"],
+            values["preview"],
+            values["decision"],
+            values["eligibility"],
+            values["request"],
+            values["dry_run"],
+            values["contract"],
+            values["command"],
+            values["receipt"],
+        )
+
+    invalid_reports = (
+        report_with(plan=replace(plan, selected_action_id="wrong_action")),
+        report_with(dry_run=replace(dry_run, request_id="request_wrong")),
+        report_with(receipt=replace(receipt, provider_call_made=True)),
+        report_with(command=replace(command, command_executed=True)),
+        report_with(receipt=replace(receipt, raw_provider_body_persisted=True)),
+        report_with(receipt=replace(receipt, raw_model_output_persisted=True)),
+        report_with(receipt=replace(receipt, production_db_touched=True)),
+        report_with(command=replace(command, executor_status="enabled_unexpected")),
+        report_with(receipt=replace(receipt, invocation_status="invocation_started")),
+    )
+
+    assert all(report.chain_integrity_status == "invalid" for report in invalid_reports)
+    assert all(report.integrity_failures for report in invalid_reports)
+    assert invalid_reports[0].ids_consistent is False
+    assert invalid_reports[1].ids_consistent is False
+    assert invalid_reports[2].provider_call_made is True
+    assert invalid_reports[3].command_executed is True
+    assert invalid_reports[4].raw_outputs_absent is False
+    assert invalid_reports[5].raw_outputs_absent is False
+    assert invalid_reports[6].safety_flags_clean is False
+    assert invalid_reports[7].disabled_executor_expected is False
+    assert invalid_reports[8].disabled_invocation_expected is False
+
+
+def test_recovery_chain_integrity_smoke_is_public_safe() -> None:
+    smoke = build_recovery_chain_integrity_smoke_summary()
+    markdown = render_recovery_chain_integrity_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["recovery_chain_integrity_present"] is True
+    assert smoke["chain_integrity_status"] == "valid_not_executed"
+    assert smoke["chain_object_count"] == 13
+    for key in (
+        "ids_consistent",
+        "status_progression_valid",
+        "execution_flags_clean",
+        "safety_flags_clean",
+        "raw_outputs_absent",
+        "disabled_executor_expected",
+        "disabled_invocation_expected",
+        "mismatch_action_invalid",
+        "mismatch_request_invalid",
+        "provider_called_invalid",
+        "command_executed_invalid",
+        "raw_provider_body_invalid",
+        "raw_model_output_invalid",
+        "production_db_touched_invalid",
+        "unexpected_executor_status_invalid",
+        "unexpected_invocation_status_invalid",
+        "integrity_failures_recorded",
+        "public_safe_integrity_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "provider_call_made",
+        "command_executed",
+        "execution_started",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+    ):
+        assert smoke[key] is False
+    assert smoke["integrity_failures"] == []
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Recovery chain integrity smoke",
+        "恢复链完整性 smoke",
+        "Recovery Chain Integrity / 恢复链完整性",
+        "Valid Not Executed / 有效且未执行",
+        "ids_consistent=true",
+        "status_progression_valid=true",
+        "execution_flags_clean=true",
+        "safety_flags_clean=true",
+        "raw_outputs_absent=true",
+        "disabled_executor_expected=true",
+        "disabled_invocation_expected=true",
+        "mismatch_action_invalid=true",
+        "unexpected_invocation_status_invalid=true",
+        "No production DB",
+    ):
+        assert text in markdown
+    assert "Recovery Chain Integrity / 恢复链完整性" in html
     assert "<script" not in html.casefold()
     assert "src=" not in html.casefold()
     assert "http://" not in html.casefold()

@@ -132,6 +132,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     DISABLED_EXECUTOR_INVOCATION_RECEIPT_SMOKE_JSON_NAME,
     DISABLED_EXECUTOR_INVOCATION_RECEIPT_SMOKE_MD_NAME,
     DISABLED_EXECUTOR_INVOCATION_RECEIPT_PREVIEW_NAME,
+    WORKSPACE_DISABLED_INVOCATION_RECEIPT_SMOKE_JSON_NAME,
+    WORKSPACE_DISABLED_INVOCATION_RECEIPT_SMOKE_MD_NAME,
+    WORKSPACE_DISABLED_INVOCATION_RECEIPT_PREVIEW_NAME,
+    RECOVERY_CHAIN_INTEGRITY_SMOKE_JSON_NAME,
+    RECOVERY_CHAIN_INTEGRITY_SMOKE_MD_NAME,
+    RECOVERY_CHAIN_INTEGRITY_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -2723,6 +2729,128 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (
         tmp_path / "disabled-recovery-executor-invocation-receipt.json"
     ).exists()
+    workspace_invocation_receipt = payload[
+        "workspace_disabled_invocation_receipt_smoke_summary"
+    ]
+    assert workspace_invocation_receipt["success"] is True
+    assert (
+        workspace_invocation_receipt[
+            "workspace_disabled_invocation_receipt_integrated"
+        ]
+        is True
+    )
+    assert (
+        workspace_invocation_receipt[
+            "overview_includes_disabled_invocation_receipt"
+        ]
+        is True
+    )
+    assert (
+        workspace_invocation_receipt[
+            "diagnostics_include_disabled_invocation_receipt"
+        ]
+        is True
+    )
+    assert (
+        workspace_invocation_receipt[
+            "disabled_executor_invocation_receipt_present"
+        ]
+        is True
+    )
+    assert (
+        workspace_invocation_receipt["invocation_status"]
+        == "invocation_blocked_disabled"
+    )
+    assert (
+        workspace_invocation_receipt["executor_status"]
+        == "disabled_not_executed"
+    )
+    for key in (
+        "execution_enabled",
+        "execution_started",
+        "provider_call_attempted",
+        "provider_call_made",
+        "command_execution_attempted",
+        "command_executed",
+        "automatic_retry_attempted",
+        "automatic_retry_used",
+        "background_worker_started",
+        "db_write_attempted",
+        "production_db_touched",
+        "canonical_mutation_attempted",
+        "canonical_state_mutated",
+        "review_enqueue_attempted",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+    ):
+        assert workspace_invocation_receipt[key] is False
+    assert workspace_invocation_receipt["forbidden_hits"] == []
+    assert (
+        tmp_path / WORKSPACE_DISABLED_INVOCATION_RECEIPT_SMOKE_JSON_NAME
+    ).exists()
+    assert (tmp_path / WORKSPACE_DISABLED_INVOCATION_RECEIPT_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_DISABLED_INVOCATION_RECEIPT_PREVIEW_NAME).exists()
+    chain_integrity = payload["recovery_chain_integrity_smoke_summary"]
+    assert chain_integrity["success"] is True
+    assert chain_integrity["recovery_chain_integrity_present"] is True
+    assert chain_integrity["chain_integrity_status"] == "valid_not_executed"
+    assert chain_integrity["chain_object_count"] == 13
+    for key in (
+        "ids_consistent",
+        "status_progression_valid",
+        "execution_flags_clean",
+        "safety_flags_clean",
+        "raw_outputs_absent",
+        "disabled_executor_expected",
+        "disabled_invocation_expected",
+        "mismatch_action_invalid",
+        "mismatch_request_invalid",
+        "provider_called_invalid",
+        "command_executed_invalid",
+        "raw_provider_body_invalid",
+        "raw_model_output_invalid",
+        "production_db_touched_invalid",
+        "unexpected_executor_status_invalid",
+        "unexpected_invocation_status_invalid",
+        "integrity_failures_recorded",
+    ):
+        assert chain_integrity[key] is True
+    for key in (
+        "provider_call_made",
+        "command_executed",
+        "execution_started",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+    ):
+        assert chain_integrity[key] is False
+    assert chain_integrity["forbidden_hits"] == []
+    assert (tmp_path / RECOVERY_CHAIN_INTEGRITY_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / RECOVERY_CHAIN_INTEGRITY_SMOKE_MD_NAME).exists()
+    assert (tmp_path / RECOVERY_CHAIN_INTEGRITY_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -4437,6 +4565,84 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in invocation_receipt_html.casefold()
     assert "http://" not in invocation_receipt_html.casefold()
     assert "https://" not in invocation_receipt_html.casefold()
+    workspace_invocation_receipt_md = (
+        tmp_path / WORKSPACE_DISABLED_INVOCATION_RECEIPT_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_invocation_receipt_html = (
+        tmp_path / WORKSPACE_DISABLED_INVOCATION_RECEIPT_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Workspace disabled invocation receipt smoke",
+        "工作区已禁用调用回执 smoke",
+        "Disabled Executor Invocation Receipt / 已禁用执行器调用回执",
+        "Invocation Blocked Disabled / 调用被禁用阻止",
+        "Invocation Not Started / 调用未开始",
+        "Execution Enabled / 执行已启用",
+        "Execution Started / 执行已开始",
+        "Provider Call Attempted / 尝试调用 Provider",
+        "Command Execution Attempted / 尝试执行命令",
+        "Automatic Retry Attempted / 尝试自动重试",
+        "Background Worker Started / 后台任务已启动",
+        "workspace_disabled_invocation_receipt_integrated=true",
+        "invocation_status=invocation_blocked_disabled",
+        "executor_status=disabled_not_executed",
+        "execution_enabled=false",
+        "provider_call_attempted=false",
+        "command_execution_attempted=false",
+        "automatic_retry_attempted=false",
+        "background_worker_started=false",
+        "No production DB",
+    ):
+        assert text in workspace_invocation_receipt_md
+    assert (
+        "Disabled Executor Invocation Receipt / 已禁用执行器调用回执"
+        in workspace_invocation_receipt_html
+    )
+    assert (
+        "Invocation Blocked Disabled / 调用被禁用阻止"
+        in workspace_invocation_receipt_html
+    )
+    assert "<script" not in workspace_invocation_receipt_html.casefold()
+    assert "src=" not in workspace_invocation_receipt_html.casefold()
+    assert "http://" not in workspace_invocation_receipt_html.casefold()
+    assert "https://" not in workspace_invocation_receipt_html.casefold()
+    chain_integrity_md = (
+        tmp_path / RECOVERY_CHAIN_INTEGRITY_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    chain_integrity_html = (
+        tmp_path / RECOVERY_CHAIN_INTEGRITY_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Recovery chain integrity smoke",
+        "恢复链完整性 smoke",
+        "Recovery Chain Integrity / 恢复链完整性",
+        "Valid Not Executed / 有效且未执行",
+        "IDs Consistent / ID 一致",
+        "Status Progression Valid / 状态推进有效",
+        "Execution Flags Clean / 执行标记干净",
+        "Safety Flags Clean / 安全标记干净",
+        "Raw Outputs Absent / 无原始输出",
+        "Disabled Executor Expected / 预期执行器禁用",
+        "Disabled Invocation Expected / 预期调用被禁用",
+        "chain_integrity_status=valid_not_executed",
+        "chain_object_count=13",
+        "ids_consistent=true",
+        "status_progression_valid=true",
+        "execution_flags_clean=true",
+        "safety_flags_clean=true",
+        "raw_outputs_absent=true",
+        "mismatch_action_invalid=true",
+        "unexpected_executor_status_invalid=true",
+        "unexpected_invocation_status_invalid=true",
+        "No production DB",
+    ):
+        assert text in chain_integrity_md
+    assert "Recovery Chain Integrity / 恢复链完整性" in chain_integrity_html
+    assert "Valid Not Executed / 有效且未执行" in chain_integrity_html
+    assert "<script" not in chain_integrity_html.casefold()
+    assert "src=" not in chain_integrity_html.casefold()
+    assert "http://" not in chain_integrity_html.casefold()
+    assert "https://" not in chain_integrity_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

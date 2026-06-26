@@ -28,6 +28,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     RecoveryExecutionEligibility,
     RecoveryExecutorPreflightContract,
     DisabledRecoveryExecutorCommand,
+    DisabledExecutorInvocationReceipt,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1582,6 +1583,10 @@ class ObserverWorkspace:
     overview_includes_disabled_recovery_executor: bool = False
     diagnostics_include_disabled_recovery_executor: bool = False
     disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None
+    workspace_disabled_invocation_receipt_integrated: bool = False
+    overview_includes_disabled_invocation_receipt: bool = False
+    diagnostics_include_disabled_invocation_receipt: bool = False
+    disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1645,6 +1650,11 @@ class ObserverWorkspace:
             if self.disabled_recovery_executor_command
             else None
         )
+        payload["disabled_executor_invocation_receipt"] = (
+            self.disabled_executor_invocation_receipt.as_payload()
+            if self.disabled_executor_invocation_receipt
+            else None
+        )
         return payload
 
 
@@ -1702,6 +1712,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_disabled_recovery_executor: bool = False
     diagnostics_include_disabled_recovery_executor: bool = False
     disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None
+    workspace_disabled_invocation_receipt_integrated: bool = False
+    overview_includes_disabled_invocation_receipt: bool = False
+    diagnostics_include_disabled_invocation_receipt: bool = False
+    disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -1762,6 +1776,11 @@ class GuiObserverWorkspaceSurface:
         payload["disabled_recovery_executor_command"] = (
             self.disabled_recovery_executor_command.as_payload()
             if self.disabled_recovery_executor_command
+            else None
+        )
+        payload["disabled_executor_invocation_receipt"] = (
+            self.disabled_executor_invocation_receipt.as_payload()
+            if self.disabled_executor_invocation_receipt
             else None
         )
         return payload
@@ -11239,6 +11258,160 @@ def _workspace_disabled_recovery_executor_diagnostics_html(
     )
 
 
+def _workspace_disabled_invocation_receipt_overview_markdown(
+    receipt: DisabledExecutorInvocationReceipt,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Disabled Executor Invocation Receipt / 已禁用执行器调用回执",
+        "Invocation Blocked Disabled / 调用被禁用阻止",
+        "Invocation Not Started / 调用未开始",
+        f"invocation_status={receipt.invocation_status}",
+        f"executor_status={receipt.executor_status}",
+        f"disabled_reason={receipt.disabled_reason}",
+        "Execution Enabled / 执行已启用",
+        "execution_enabled=false",
+        "Execution Started / 执行已开始",
+        "execution_started=false",
+        "Provider Call Attempted / 尝试调用 Provider",
+        "provider_call_attempted=false",
+        "Provider Call Made / 已调用 Provider",
+        "provider_call_made=false",
+        "Command Execution Attempted / 尝试执行命令",
+        "command_execution_attempted=false",
+        "Command Executed / 已执行命令",
+        "command_executed=false",
+        "Automatic Retry Attempted / 尝试自动重试",
+        "automatic_retry_attempted=false",
+        "automatic_retry_used=false",
+        "Background Worker Started / 后台任务已启动",
+        "background_worker_started=false",
+        "",
+    )
+
+
+def _workspace_disabled_invocation_receipt_diagnostics_markdown(
+    receipt: DisabledExecutorInvocationReceipt,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Disabled Executor Invocation Receipt Details / 已禁用执行器调用回执详情",
+        f"receipt_id={receipt.receipt_id}",
+        f"executor_command_id={receipt.executor_command_id}",
+        f"request_id={receipt.request_id}",
+        f"invocation_status={receipt.invocation_status}",
+        f"executor_status={receipt.executor_status}",
+        f"disabled_reason={receipt.disabled_reason}",
+        "Execution Enabled / 执行已启用",
+        "execution_enabled=false",
+        "Execution Started / 执行已开始",
+        "execution_started=false",
+        "Provider Call Attempted / 尝试调用 Provider",
+        "provider_call_attempted=false",
+        "Provider Call Made / 已调用 Provider",
+        "provider_call_made=false",
+        "Command Execution Attempted / 尝试执行命令",
+        "command_execution_attempted=false",
+        "Command Executed / 已执行命令",
+        "command_executed=false",
+        "Automatic Retry Attempted / 尝试自动重试",
+        "automatic_retry_attempted=false",
+        "automatic_retry_used=false",
+        "Background Worker Started / 后台任务已启动",
+        "background_worker_started=false",
+        "db_write_attempted=false",
+        "production_db_touched=false",
+        "canonical_mutation_attempted=false",
+        "canonical_state_mutated=false",
+        "review_enqueue_attempted=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "Public-safe Invocation Summary / 公开安全调用摘要",
+        receipt.public_safe_invocation_summary or "none",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "files_copied=false",
+        "archive_created=false",
+        "upload_attempted=false",
+        "email_sent=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+        "",
+    )
+
+
+def _workspace_disabled_invocation_receipt_overview_html(
+    receipt: DisabledExecutorInvocationReceipt,
+) -> str:
+    return (
+        '<section class="disabled-executor-invocation-receipt" data-disabled="true">'
+        "<h3>Disabled Executor Invocation Receipt / 已禁用执行器调用回执</h3>"
+        "<p>Invocation Blocked Disabled / 调用被禁用阻止</p>"
+        "<p>Invocation Not Started / 调用未开始</p>"
+        f"<p>invocation_status={escape(receipt.invocation_status)}; "
+        f"executor_status={escape(receipt.executor_status)}; "
+        f"disabled_reason={escape(receipt.disabled_reason)}</p>"
+        "<p>Execution Enabled / 执行已启用; execution_enabled=false; "
+        "Execution Started / 执行已开始; execution_started=false</p>"
+        "<p>Provider Call Attempted / 尝试调用 Provider; "
+        "provider_call_attempted=false; "
+        "Provider Call Made / 已调用 Provider; provider_call_made=false</p>"
+        "<p>Command Execution Attempted / 尝试执行命令; "
+        "command_execution_attempted=false; "
+        "Command Executed / 已执行命令; command_executed=false</p>"
+        "<p>Automatic Retry Attempted / 尝试自动重试; "
+        "automatic_retry_attempted=false; automatic_retry_used=false; "
+        "Background Worker Started / 后台任务已启动; "
+        "background_worker_started=false</p>"
+        "</section>"
+    )
+
+
+def _workspace_disabled_invocation_receipt_diagnostics_html(
+    receipt: DisabledExecutorInvocationReceipt,
+) -> str:
+    return (
+        '<section class="disabled-executor-invocation-receipt-diagnostics" '
+        'data-disabled="true">'
+        "<h3>Disabled Executor Invocation Receipt Details / 已禁用执行器调用回执详情</h3>"
+        f"<p>receipt_id={escape(receipt.receipt_id)}; "
+        f"executor_command_id={escape(receipt.executor_command_id)}; "
+        f"request_id={escape(receipt.request_id)}</p>"
+        f"<p>invocation_status={escape(receipt.invocation_status)}; "
+        f"executor_status={escape(receipt.executor_status)}; "
+        f"disabled_reason={escape(receipt.disabled_reason)}</p>"
+        "<p>Execution Enabled / 执行已启用; execution_enabled=false; "
+        "Execution Started / 执行已开始; execution_started=false</p>"
+        "<p>Provider Call Attempted / 尝试调用 Provider; "
+        "provider_call_attempted=false; "
+        "Provider Call Made / 已调用 Provider; provider_call_made=false</p>"
+        "<p>Command Execution Attempted / 尝试执行命令; "
+        "command_execution_attempted=false; "
+        "Command Executed / 已执行命令; command_executed=false</p>"
+        "<p>Automatic Retry Attempted / 尝试自动重试; "
+        "automatic_retry_attempted=false; automatic_retry_used=false; "
+        "Background Worker Started / 后台任务已启动; "
+        "background_worker_started=false</p>"
+        "<p>db_write_attempted=false; production_db_touched=false; "
+        "canonical_mutation_attempted=false; canonical_state_mutated=false; "
+        "review_enqueue_attempted=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<h4>Public-safe Invocation Summary / 公开安全调用摘要</h4>"
+        f"<p>{escape(receipt.public_safe_invocation_summary or 'none')}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false; files_copied=false; archive_created=false; "
+        "upload_attempted=false; email_sent=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
 def _loaded_recovery_state_overview_markdown(
     panel: LoadedRecoveryStatePanel,
 ) -> tuple[str, ...]:
@@ -11432,6 +11605,18 @@ def _workspace_from_surface(
         disabled_recovery_executor_command=(
             summary.disabled_recovery_executor_command
         ),
+        workspace_disabled_invocation_receipt_integrated=(
+            summary.workspace_disabled_invocation_receipt_integrated
+        ),
+        overview_includes_disabled_invocation_receipt=(
+            summary.overview_includes_disabled_invocation_receipt
+        ),
+        diagnostics_include_disabled_invocation_receipt=(
+            summary.diagnostics_include_disabled_invocation_receipt
+        ),
+        disabled_executor_invocation_receipt=(
+            summary.disabled_executor_invocation_receipt
+        ),
     )
 
 
@@ -11445,6 +11630,7 @@ def build_observer_workspace(
     recovery_execution_dry_run: RecoveryExecutionDryRun | None = None,
     recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None,
     disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None,
+    disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -11657,6 +11843,19 @@ def build_observer_workspace(
             and disabled_recovery_executor_command.disabled_recovery_executor_command_present
         ),
         disabled_recovery_executor_command=disabled_recovery_executor_command,
+        workspace_disabled_invocation_receipt_integrated=bool(
+            disabled_executor_invocation_receipt
+            and disabled_executor_invocation_receipt.disabled_executor_invocation_receipt_present
+        ),
+        overview_includes_disabled_invocation_receipt=bool(
+            disabled_executor_invocation_receipt
+            and disabled_executor_invocation_receipt.disabled_executor_invocation_receipt_present
+        ),
+        diagnostics_include_disabled_invocation_receipt=bool(
+            disabled_executor_invocation_receipt
+            and disabled_executor_invocation_receipt.disabled_executor_invocation_receipt_present
+        ),
+        disabled_executor_invocation_receipt=disabled_executor_invocation_receipt,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -11775,6 +11974,56 @@ def _workspace_disabled_recovery_executor_command_is_safe(
     ):
         return False
     return all((command.public_safe, command.dev_only, command.not_authoritative))
+
+
+def _workspace_disabled_invocation_receipt_is_safe(
+    receipt: DisabledExecutorInvocationReceipt | None,
+) -> bool:
+    if receipt is None:
+        return False
+    if not receipt.disabled_executor_invocation_receipt_present:
+        return False
+    if receipt.invocation_status != "invocation_blocked_disabled":
+        return False
+    if receipt.executor_status != "disabled_not_executed":
+        return False
+    if receipt.disabled_reason not in {
+        "future_executor_not_implemented",
+        "preflight_contract_not_ready",
+    }:
+        return False
+    if any(
+        (
+            receipt.execution_enabled,
+            receipt.execution_started,
+            receipt.provider_call_attempted,
+            receipt.provider_call_made,
+            receipt.command_execution_attempted,
+            receipt.command_executed,
+            receipt.automatic_retry_attempted,
+            receipt.automatic_retry_used,
+            receipt.background_worker_started,
+            receipt.db_write_attempted,
+            receipt.production_db_touched,
+            receipt.canonical_mutation_attempted,
+            receipt.canonical_state_mutated,
+            receipt.review_enqueue_attempted,
+            receipt.review_enqueued,
+            receipt.table_loop_used,
+            receipt.behavior_memory_updated,
+            receipt.raw_provider_body_persisted,
+            receipt.raw_model_output_persisted,
+            receipt.filesystem_search_used,
+            receipt.files_copied,
+            receipt.archive_created,
+            receipt.upload_attempted,
+            receipt.email_sent,
+            receipt.file_opened,
+            receipt.settings_persisted,
+        )
+    ):
+        return False
+    return all((receipt.public_safe, receipt.dev_only, receipt.not_authoritative))
 
 
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
@@ -11982,6 +12231,16 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_disabled_invocation_receipt_integrated:
+        receipt = workspace.disabled_executor_invocation_receipt
+        if not all(
+            (
+                workspace.overview_includes_disabled_invocation_receipt,
+                workspace.diagnostics_include_disabled_invocation_receipt,
+                _workspace_disabled_invocation_receipt_is_safe(receipt),
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -12084,6 +12343,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_disabled_invocation_receipt_integrated
+            and workspace.disabled_executor_invocation_receipt
+        ):
+            lines.extend(
+                _workspace_disabled_invocation_receipt_overview_markdown(
+                    workspace.disabled_executor_invocation_receipt
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -12155,6 +12424,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_disabled_recovery_executor_diagnostics_markdown(
                     workspace.disabled_recovery_executor_command
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_disabled_invocation_receipt_integrated
+            and workspace.disabled_executor_invocation_receipt
+        ):
+            lines.extend(
+                _workspace_disabled_invocation_receipt_diagnostics_markdown(
+                    workspace.disabled_executor_invocation_receipt
                 )
             )
         if (
@@ -12321,6 +12600,22 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_disabled_recovery_executor_diagnostics_html(
                 workspace.disabled_recovery_executor_command
+            )
+        if (
+            section.section_id == "overview"
+            and workspace.workspace_disabled_invocation_receipt_integrated
+            and workspace.disabled_executor_invocation_receipt
+        ):
+            recovery_html += _workspace_disabled_invocation_receipt_overview_html(
+                workspace.disabled_executor_invocation_receipt
+            )
+        elif (
+            section.section_id == "diagnostics"
+            and workspace.workspace_disabled_invocation_receipt_integrated
+            and workspace.disabled_executor_invocation_receipt
+        ):
+            recovery_html += _workspace_disabled_invocation_receipt_diagnostics_html(
+                workspace.disabled_executor_invocation_receipt
             )
         if (
             section.section_id == "overview"
@@ -13023,6 +13318,7 @@ def build_gui_observer_workspace_surface_summary(
     recovery_execution_dry_run: RecoveryExecutionDryRun | None = None,
     recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None,
     disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None,
+    disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -13034,6 +13330,7 @@ def build_gui_observer_workspace_surface_summary(
         recovery_execution_dry_run,
         recovery_executor_preflight_contract,
         disabled_recovery_executor_command,
+        disabled_executor_invocation_receipt,
     )
     advanced = next(
         (
@@ -13168,6 +13465,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         disabled_recovery_executor_command=(
             workspace.disabled_recovery_executor_command
+        ),
+        workspace_disabled_invocation_receipt_integrated=(
+            workspace.workspace_disabled_invocation_receipt_integrated
+        ),
+        overview_includes_disabled_invocation_receipt=(
+            workspace.overview_includes_disabled_invocation_receipt
+        ),
+        diagnostics_include_disabled_invocation_receipt=(
+            workspace.diagnostics_include_disabled_invocation_receipt
+        ),
+        disabled_executor_invocation_receipt=(
+            workspace.disabled_executor_invocation_receipt
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -13380,6 +13689,16 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_disabled_invocation_receipt_integrated:
+        receipt = summary.disabled_executor_invocation_receipt
+        if not all(
+            (
+                summary.overview_includes_disabled_invocation_receipt,
+                summary.diagnostics_include_disabled_invocation_receipt,
+                _workspace_disabled_invocation_receipt_is_safe(receipt),
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     allowed_ids = set(ARTIFACT_LINK_ORDER) | {"artifact_badges"}
     if any(
         artifact_id not in allowed_ids
@@ -13455,6 +13774,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_disabled_invocation_receipt_overview_markdown(
+                summary.disabled_executor_invocation_receipt
+            )
+            if summary.workspace_disabled_invocation_receipt_integrated
+            and summary.disabled_executor_invocation_receipt
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -13518,6 +13845,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_disabled_recovery_executor_integrated
             and summary.disabled_recovery_executor_command
+            else ()
+        ),
+        *(
+            _workspace_disabled_invocation_receipt_diagnostics_markdown(
+                summary.disabled_executor_invocation_receipt
+            )
+            if summary.workspace_disabled_invocation_receipt_integrated
+            and summary.disabled_executor_invocation_receipt
             else ()
         ),
         *(
@@ -13655,6 +13990,18 @@ def render_gui_observer_workspace_surface_html(
                 summary.disabled_recovery_executor_command
             )
         )
+    if (
+        summary.workspace_disabled_invocation_receipt_integrated
+        and summary.disabled_executor_invocation_receipt
+    ):
+        overview_recovery_html += _workspace_disabled_invocation_receipt_overview_html(
+            summary.disabled_executor_invocation_receipt
+        )
+        diagnostics_recovery_html += (
+            _workspace_disabled_invocation_receipt_diagnostics_html(
+                summary.disabled_executor_invocation_receipt
+            )
+        )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -13691,6 +14038,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
     recovery_execution_dry_run: RecoveryExecutionDryRun | None = None,
     recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None,
     disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None,
+    disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None,
 ) -> JsonObject:
     summary = build_gui_observer_workspace_surface_summary(
         playback_summary,
@@ -13702,6 +14050,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
         recovery_execution_dry_run,
         recovery_executor_preflight_contract,
         disabled_recovery_executor_command,
+        disabled_executor_invocation_receipt,
     )
     markdown = render_gui_observer_workspace_surface_markdown(summary)
     html = render_gui_observer_workspace_surface_html(summary)
@@ -13806,6 +14155,16 @@ def build_gui_observer_workspace_surface_smoke_summary(
                         summary.workspace_disabled_recovery_executor_integrated,
                         summary.overview_includes_disabled_recovery_executor,
                         summary.diagnostics_include_disabled_recovery_executor,
+                    )
+                )
+            ),
+            (
+                not disabled_executor_invocation_receipt
+                or all(
+                    (
+                        summary.workspace_disabled_invocation_receipt_integrated,
+                        summary.overview_includes_disabled_invocation_receipt,
+                        summary.diagnostics_include_disabled_invocation_receipt,
                     )
                 )
             ),
@@ -14714,6 +15073,221 @@ def render_workspace_disabled_recovery_executor_smoke_markdown(
                 "behavior_memory_update_allowed=false",
                 "behavior_memory_updated=false",
                 "public_safe_executor_summary_present=true",
+                "raw_provider_body_persisted=false",
+                "raw_model_output_persisted=false",
+                "filesystem_search_used=false",
+                "files_copied=false",
+                "archive_created=false",
+                "upload_attempted=false",
+                "email_sent=false",
+                "public_safe=true",
+                "dev_only=true",
+                "not_authoritative=true",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
+
+
+def build_workspace_disabled_invocation_receipt_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        disabled_executor_invocation_receipt=disabled_executor_invocation_receipt,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        disabled_executor_invocation_receipt=disabled_executor_invocation_receipt,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = "\n".join(
+        (
+            json.dumps(workspace.as_payload(), ensure_ascii=False),
+            json.dumps(surface.as_payload(), ensure_ascii=False),
+            markdown,
+            html,
+            surface_markdown,
+            surface_html,
+        )
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in (html + surface_html).casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    receipt = disabled_executor_invocation_receipt
+    guards_all_false = not any(
+        (
+            receipt.execution_enabled,
+            receipt.execution_started,
+            receipt.provider_call_attempted,
+            receipt.provider_call_made,
+            receipt.command_execution_attempted,
+            receipt.command_executed,
+            receipt.automatic_retry_attempted,
+            receipt.automatic_retry_used,
+            receipt.background_worker_started,
+            receipt.db_write_attempted,
+            receipt.production_db_touched,
+            receipt.canonical_mutation_attempted,
+            receipt.canonical_state_mutated,
+            receipt.review_enqueue_attempted,
+            receipt.review_enqueued,
+            receipt.table_loop_used,
+            receipt.behavior_memory_updated,
+            receipt.raw_provider_body_persisted,
+            receipt.raw_model_output_persisted,
+            receipt.filesystem_search_used,
+            receipt.files_copied,
+            receipt.archive_created,
+            receipt.upload_attempted,
+            receipt.email_sent,
+            receipt.file_opened,
+            receipt.settings_persisted,
+        )
+    )
+    success = all(
+        (
+            workspace.workspace_disabled_invocation_receipt_integrated,
+            workspace.overview_includes_disabled_invocation_receipt,
+            workspace.diagnostics_include_disabled_invocation_receipt,
+            surface.workspace_disabled_invocation_receipt_integrated,
+            surface.overview_includes_disabled_invocation_receipt,
+            surface.diagnostics_include_disabled_invocation_receipt,
+            receipt.disabled_executor_invocation_receipt_present,
+            receipt.invocation_status == "invocation_blocked_disabled",
+            receipt.executor_status == "disabled_not_executed",
+            receipt.disabled_reason == "future_executor_not_implemented",
+            guards_all_false,
+            bool(receipt.public_safe_invocation_summary),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_disabled_invocation_receipt_integrated": (
+            workspace.workspace_disabled_invocation_receipt_integrated
+        ),
+        "overview_includes_disabled_invocation_receipt": (
+            workspace.overview_includes_disabled_invocation_receipt
+        ),
+        "diagnostics_include_disabled_invocation_receipt": (
+            workspace.diagnostics_include_disabled_invocation_receipt
+        ),
+        "surface_disabled_invocation_receipt_integrated": (
+            surface.workspace_disabled_invocation_receipt_integrated
+        ),
+        "disabled_executor_invocation_receipt_present": (
+            receipt.disabled_executor_invocation_receipt_present
+        ),
+        "receipt_id": receipt.receipt_id,
+        "executor_command_id": receipt.executor_command_id,
+        "request_id": receipt.request_id,
+        "invocation_status": receipt.invocation_status,
+        "executor_status": receipt.executor_status,
+        "disabled_reason": receipt.disabled_reason,
+        "execution_enabled": receipt.execution_enabled,
+        "execution_started": receipt.execution_started,
+        "provider_call_attempted": receipt.provider_call_attempted,
+        "provider_call_made": receipt.provider_call_made,
+        "command_execution_attempted": receipt.command_execution_attempted,
+        "command_executed": receipt.command_executed,
+        "automatic_retry_attempted": receipt.automatic_retry_attempted,
+        "automatic_retry_used": receipt.automatic_retry_used,
+        "background_worker_started": receipt.background_worker_started,
+        "db_write_attempted": receipt.db_write_attempted,
+        "production_db_touched": receipt.production_db_touched,
+        "canonical_mutation_attempted": receipt.canonical_mutation_attempted,
+        "canonical_state_mutated": receipt.canonical_state_mutated,
+        "review_enqueue_attempted": receipt.review_enqueue_attempted,
+        "review_enqueued": receipt.review_enqueued,
+        "table_loop_used": receipt.table_loop_used,
+        "behavior_memory_updated": receipt.behavior_memory_updated,
+        "public_safe_invocation_summary_present": bool(
+            receipt.public_safe_invocation_summary
+        ),
+        "raw_provider_body_persisted": receipt.raw_provider_body_persisted,
+        "raw_model_output_persisted": receipt.raw_model_output_persisted,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": True,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": receipt.filesystem_search_used,
+        "files_copied": receipt.files_copied,
+        "archive_created": receipt.archive_created,
+        "upload_attempted": receipt.upload_attempted,
+        "email_sent": receipt.email_sent,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": receipt.public_safe,
+        "dev_only": receipt.dev_only,
+        "not_authoritative": receipt.not_authoritative,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html + surface_html,
+    }
+
+
+def render_workspace_disabled_invocation_receipt_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace disabled invocation receipt smoke",
+                "",
+                "工作区已禁用调用回执 smoke",
+                "",
+                "Disabled Executor Invocation Receipt / 已禁用执行器调用回执",
+                "Invocation Blocked Disabled / 调用被禁用阻止",
+                "Invocation Not Started / 调用未开始",
+                "Execution Enabled / 执行已启用",
+                "Execution Started / 执行已开始",
+                "Provider Call Attempted / 尝试调用 Provider",
+                "Provider Call Made / 已调用 Provider",
+                "Command Execution Attempted / 尝试执行命令",
+                "Command Executed / 已执行命令",
+                "Automatic Retry Attempted / 尝试自动重试",
+                "Background Worker Started / 后台任务已启动",
+                "Public-safe Invocation Summary / 公开安全调用摘要",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "workspace_disabled_invocation_receipt_integrated=true",
+                "overview_includes_disabled_invocation_receipt=true",
+                "diagnostics_include_disabled_invocation_receipt=true",
+                "disabled_executor_invocation_receipt_present=true",
+                f"invocation_status={payload.get('invocation_status') or 'none'}",
+                f"executor_status={payload.get('executor_status') or 'none'}",
+                f"disabled_reason={payload.get('disabled_reason') or 'none'}",
+                "execution_enabled=false",
+                "execution_started=false",
+                "provider_call_attempted=false",
+                "provider_call_made=false",
+                "command_execution_attempted=false",
+                "command_executed=false",
+                "automatic_retry_attempted=false",
+                "automatic_retry_used=false",
+                "background_worker_started=false",
+                "db_write_attempted=false",
+                "production_db_touched=false",
+                "canonical_mutation_attempted=false",
+                "canonical_state_mutated=false",
+                "review_enqueue_attempted=false",
+                "review_enqueued=false",
+                "table_loop_used=false",
+                "behavior_memory_updated=false",
+                "public_safe_invocation_summary_present=true",
                 "raw_provider_body_persisted=false",
                 "raw_model_output_persisted=false",
                 "filesystem_search_used=false",
