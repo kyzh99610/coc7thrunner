@@ -168,6 +168,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_JSON_NAME,
     M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_MD_NAME,
     M3_RECOVERY_HANDOFF_SUMMARY_PREVIEW_NAME,
+    M3_RECOVERY_CLOSURE_RECORD_SMOKE_JSON_NAME,
+    M3_RECOVERY_CLOSURE_RECORD_SMOKE_MD_NAME,
+    M3_RECOVERY_CLOSURE_RECORD_PREVIEW_NAME,
+    FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_SMOKE_JSON_NAME,
+    FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_SMOKE_MD_NAME,
+    FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -3415,6 +3421,76 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_JSON_NAME).exists()
     assert (tmp_path / M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_MD_NAME).exists()
     assert (tmp_path / M3_RECOVERY_HANDOFF_SUMMARY_PREVIEW_NAME).exists()
+    closure = payload["m3_recovery_closure_record_smoke_summary"]
+    assert closure["success"] is True
+    assert closure["m3_recovery_closure_record_present"] is True
+    assert closure["closure_id"] == "m3_recovery_safety_closure"
+    assert closure["closure_status"] == (
+        "closed_for_operator_review_execution_disabled"
+    )
+    assert closure["m3_closed"] is True
+    assert closure["operator_review_ready"] is True
+    assert closure["real_execution_ready"] is False
+    assert closure["execution_disabled_by_policy"] is True
+    assert closure["handoff_valid"] is True
+    assert closure["acceptance_gate_valid"] is True
+    assert closure["readiness_report_valid"] is True
+    assert closure["failure_matrix_valid"] is True
+    assert closure["chain_integrity_valid"] is True
+    assert closure["enablement_policy_valid"] is True
+    assert closure["workspace_surfaces_valid"] is True
+    assert closure["closure_evidence_present"] is True
+    assert closure["accepted_limitations_present"] is True
+    assert closure["future_m4_prerequisites_present"] is True
+    assert closure["provider_call_made"] is False
+    assert closure["command_executed"] is False
+    assert closure["automatic_retry_used"] is False
+    assert closure["background_worker_started"] is False
+    assert closure["production_db_touched"] is False
+    assert closure["canonical_state_mutated"] is False
+    assert closure["review_enqueued"] is False
+    assert closure["table_loop_used"] is False
+    assert closure["behavior_memory_updated"] is False
+    assert closure["forbidden_hits"] == []
+    assert (tmp_path / M3_RECOVERY_CLOSURE_RECORD_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M3_RECOVERY_CLOSURE_RECORD_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M3_RECOVERY_CLOSURE_RECORD_PREVIEW_NAME).exists()
+    constraints = payload[
+        "future_recovery_executor_design_constraints_smoke_summary"
+    ]
+    assert constraints["success"] is True
+    assert constraints[
+        "future_recovery_executor_design_constraints_present"
+    ] is True
+    assert constraints["constraints_id"] == "future_recovery_executor_constraints_v1"
+    assert constraints["constraints_status"] == "draft_constraints_execution_disabled"
+    assert constraints["execution_enabled_now"] is False
+    assert constraints["future_execution_requires_feature_flag"] is True
+    assert (
+        constraints["future_execution_requires_manual_operator_confirmation"]
+        is True
+    )
+    assert constraints["future_execution_requires_valid_chain_integrity"] is True
+    assert constraints["future_execution_requires_preflight_contract"] is True
+    assert constraints["future_execution_requires_safety_readiness"] is True
+    assert constraints["future_execution_requires_failure_matrix_clean"] is True
+    assert constraints["future_execution_requires_localhost_provider"] is True
+    assert constraints["future_execution_requires_post_execution_audit"] is True
+    assert constraints["forbidden_by_default_present"] is True
+    assert constraints["allowed_future_modes_present"] is True
+    assert constraints["provider_call_made"] is False
+    assert constraints["command_executed"] is False
+    assert constraints["automatic_retry_used"] is False
+    assert constraints["background_worker_started"] is False
+    assert constraints["production_db_touched"] is False
+    assert constraints["canonical_state_mutated"] is False
+    assert constraints["review_enqueued"] is False
+    assert constraints["table_loop_used"] is False
+    assert constraints["behavior_memory_updated"] is False
+    assert constraints["forbidden_hits"] == []
+    assert (tmp_path / FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_SMOKE_MD_NAME).exists()
+    assert (tmp_path / FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -5598,6 +5674,65 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in handoff_html.casefold()
     assert "http://" not in handoff_html.casefold()
     assert "https://" not in handoff_html.casefold()
+    closure_md = (
+        tmp_path / M3_RECOVERY_CLOSURE_RECORD_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    closure_html = (
+        tmp_path / M3_RECOVERY_CLOSURE_RECORD_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "M3 recovery closure record smoke",
+        "M3 Recovery Closure / M3 恢复封口",
+        "Closed for Operator Review Execution Disabled / 已封口供操作员审查但执行禁用",
+        "M3 Closed / M3 已封口",
+        "Closure Evidence / 封口证据",
+        "Accepted Limitations / 已接受限制",
+        "Future M4 Prerequisites / 未来 M4 前置条件",
+        "closure_status=closed_for_operator_review_execution_disabled",
+        "m3_closed=true",
+        "real_execution_ready=false",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in closure_md
+    assert "M3 Recovery Closure / M3 恢复封口" in closure_html
+    assert "<script" not in closure_html.casefold()
+    assert "src=" not in closure_html.casefold()
+    assert "http://" not in closure_html.casefold()
+    assert "https://" not in closure_html.casefold()
+    constraints_md = (
+        tmp_path / FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    constraints_html = (
+        tmp_path / FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Future recovery executor constraints smoke",
+        "Future Recovery Executor Design Constraints / 未来恢复执行器设计约束",
+        "Draft Constraints Execution Disabled / 约束草案且执行禁用",
+        "Execution Enabled Now / 当前执行已启用",
+        "Requires Feature Flag / 需要功能开关",
+        "Requires Manual Operator Confirmation / 需要手动操作员确认",
+        "Requires Localhost Provider / 需要 localhost Provider",
+        "Requires Post-execution Audit / 需要执行后审计",
+        "Forbidden By Default / 默认禁止",
+        "Allowed Future Modes / 未来允许模式",
+        "constraints_status=draft_constraints_execution_disabled",
+        "execution_enabled_now=false",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in constraints_md
+    assert (
+        "Future Recovery Executor Design Constraints / 未来恢复执行器设计约束"
+        in constraints_html
+    )
+    assert "<script" not in constraints_html.casefold()
+    assert "src=" not in constraints_html.casefold()
+    assert "http://" not in constraints_html.casefold()
+    assert "https://" not in constraints_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

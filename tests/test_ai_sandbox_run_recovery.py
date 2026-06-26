@@ -45,6 +45,10 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m3_recovery_acceptance_gate_smoke_summary,
     build_m3_recovery_handoff_summary,
     build_m3_recovery_handoff_summary_smoke_summary,
+    build_m3_recovery_closure_record,
+    build_m3_recovery_closure_record_smoke_summary,
+    build_future_recovery_executor_design_constraints,
+    build_future_recovery_executor_design_constraints_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -103,6 +107,12 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m3_recovery_handoff_html,
     render_m3_recovery_handoff_markdown,
     render_m3_recovery_handoff_summary_smoke_markdown,
+    render_m3_recovery_closure_html,
+    render_m3_recovery_closure_markdown,
+    render_m3_recovery_closure_record_smoke_markdown,
+    render_future_recovery_executor_design_constraints_html,
+    render_future_recovery_executor_design_constraints_markdown,
+    render_future_recovery_executor_design_constraints_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -4193,6 +4203,233 @@ def test_m3_recovery_handoff_summary_smoke_is_public_safe() -> None:
     assert "src=" not in html.casefold()
     assert "http://" not in html.casefold()
     assert "https://" not in html.casefold()
+
+
+def test_m3_recovery_closure_record_closes_operator_review_milestone() -> None:
+    m3, matrix, report, policy, command, receipt = _accepted_m3_recovery_chain()
+    gate = build_m3_recovery_acceptance_gate(
+        m3,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    handoff = build_m3_recovery_handoff_summary(gate, m3, matrix, report)
+    closure = build_m3_recovery_closure_record(
+        handoff,
+        gate,
+        m3,
+        matrix,
+        report,
+        policy,
+    )
+    markdown = render_m3_recovery_closure_markdown(closure)
+    html = render_m3_recovery_closure_html(closure)
+
+    assert closure.m3_recovery_closure_record_present is True
+    assert closure.closure_id == "m3_recovery_safety_closure"
+    assert closure.closure_status == "closed_for_operator_review_execution_disabled"
+    assert closure.m3_closed is True
+    assert closure.operator_review_ready is True
+    assert closure.real_execution_ready is False
+    assert closure.execution_disabled_by_policy is True
+    assert closure.handoff_valid is True
+    assert closure.acceptance_gate_valid is True
+    assert closure.readiness_report_valid is True
+    assert closure.failure_matrix_valid is True
+    assert closure.chain_integrity_valid is True
+    assert closure.enablement_policy_valid is True
+    assert closure.workspace_surfaces_valid is True
+    assert "handoff_summary" in closure.closure_evidence
+    assert "acceptance_gate" in closure.closure_evidence
+    assert "failure_matrix" in closure.closure_evidence
+    assert "real_recovery_execution_disabled" in closure.accepted_limitations
+    assert "provider_retry_execution_disabled" in closure.accepted_limitations
+    assert "automatic_retry_disabled" in closure.accepted_limitations
+    assert "production_db_write_disabled" in closure.accepted_limitations
+    assert "explicit_executor_feature_flag" in closure.future_m4_prerequisites
+    assert "manual_operator_confirmation_ui" in closure.future_m4_prerequisites
+    assert "localhost_provider_execution_path" in closure.future_m4_prerequisites
+    assert "post_execution_audit_receipt" in closure.future_m4_prerequisites
+    for value in (
+        closure.provider_call_made,
+        closure.command_executed,
+        closure.automatic_retry_used,
+        closure.background_worker_started,
+        closure.production_db_touched,
+        closure.canonical_state_mutated,
+        closure.review_enqueued,
+        closure.table_loop_used,
+        closure.behavior_memory_updated,
+    ):
+        assert value is False
+    assert "M3 Recovery Closure / M3 恢复封口" in markdown
+    assert "Closed for Operator Review Execution Disabled" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+
+
+def test_m3_recovery_closure_record_smoke_is_public_safe() -> None:
+    smoke = build_m3_recovery_closure_record_smoke_summary()
+    markdown = render_m3_recovery_closure_record_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["m3_recovery_closure_record_present"] is True
+    assert smoke["closure_status"] == "closed_for_operator_review_execution_disabled"
+    for key in (
+        "m3_closed",
+        "operator_review_ready",
+        "execution_disabled_by_policy",
+        "handoff_valid",
+        "acceptance_gate_valid",
+        "readiness_report_valid",
+        "failure_matrix_valid",
+        "chain_integrity_valid",
+        "enablement_policy_valid",
+        "workspace_surfaces_valid",
+        "closure_evidence_present",
+        "accepted_limitations_present",
+        "future_m4_prerequisites_present",
+        "public_safe_closure_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "real_execution_ready",
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert smoke[key] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    assert "closure_status=closed_for_operator_review_execution_disabled" in markdown
+    assert "M3 Recovery Closure / M3 恢复封口" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+
+
+def test_future_recovery_executor_design_constraints_are_disabled_now() -> None:
+    smoke = build_future_recovery_executor_design_constraints_smoke_summary()
+    markdown = render_future_recovery_executor_design_constraints_smoke_markdown(
+        smoke
+    )
+    html = str(smoke["html_section"])
+
+    assert smoke["future_recovery_executor_design_constraints_present"] is True
+    assert smoke["constraints_status"] == "draft_constraints_execution_disabled"
+    assert smoke["execution_enabled_now"] is False
+    assert smoke["future_execution_requires_feature_flag"] is True
+    assert smoke["future_execution_requires_manual_operator_confirmation"] is True
+    assert smoke["future_execution_requires_valid_chain_integrity"] is True
+    assert smoke["future_execution_requires_preflight_contract"] is True
+    assert smoke["future_execution_requires_safety_readiness"] is True
+    assert smoke["future_execution_requires_failure_matrix_clean"] is True
+    assert smoke["future_execution_requires_localhost_provider"] is True
+    assert smoke["future_execution_requires_post_execution_audit"] is True
+    assert "automatic_retry_without_operator" in smoke["forbidden_by_default"]
+    assert "background_worker_execution" in smoke["forbidden_by_default"]
+    assert "production_db_write" in smoke["forbidden_by_default"]
+    assert "canonical_mutation_without_audit" in smoke["forbidden_by_default"]
+    assert "raw_provider_body_persistence" in smoke["forbidden_by_default"]
+    assert "raw_model_output_persistence" in smoke["forbidden_by_default"]
+    assert "non_localhost_provider_execution" in smoke["forbidden_by_default"]
+    assert (
+        "manual_operator_confirmed_localhost_retry"
+        in smoke["allowed_future_modes"]
+    )
+    assert (
+        "manual_operator_confirmed_skip_with_audit"
+        in smoke["allowed_future_modes"]
+    )
+    assert smoke["provider_call_made"] is False
+    assert smoke["command_executed"] is False
+    assert "Future Recovery Executor Design Constraints" in markdown
+    assert "Draft Constraints Execution Disabled" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+
+
+def test_future_recovery_executor_design_constraints_smoke_is_public_safe() -> None:
+    smoke = build_future_recovery_executor_design_constraints_smoke_summary()
+    markdown = render_future_recovery_executor_design_constraints_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["future_recovery_executor_design_constraints_present"] is True
+    assert smoke["constraints_status"] == "draft_constraints_execution_disabled"
+    for key in (
+        "future_execution_requires_feature_flag",
+        "future_execution_requires_manual_operator_confirmation",
+        "future_execution_requires_valid_chain_integrity",
+        "future_execution_requires_preflight_contract",
+        "future_execution_requires_safety_readiness",
+        "future_execution_requires_failure_matrix_clean",
+        "future_execution_requires_localhost_provider",
+        "future_execution_requires_post_execution_audit",
+        "forbidden_by_default_present",
+        "allowed_future_modes_present",
+        "public_safe_constraints_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "execution_enabled_now",
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert smoke[key] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    assert "constraints_status=draft_constraints_execution_disabled" in markdown
+    assert "Future Recovery Executor Design Constraints" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
 
 
 def test_recovery_module_has_no_runtime_side_effect_implementation() -> None:

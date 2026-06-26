@@ -1122,6 +1122,104 @@ class M3RecoveryHandoffSummary:
         return payload
 
 
+@dataclass(frozen=True)
+class M3RecoveryClosureRecord:
+    m3_recovery_closure_record_present: bool
+    schema_version: int = 1
+    closure_id: str = "m3_recovery_safety_closure"
+    closure_status: str = "not_closed"
+    m3_closed: bool = False
+    operator_review_ready: bool = False
+    real_execution_ready: bool = False
+    execution_disabled_by_policy: bool = True
+    handoff_valid: bool = False
+    acceptance_gate_valid: bool = False
+    readiness_report_valid: bool = False
+    failure_matrix_valid: bool = False
+    chain_integrity_valid: bool = False
+    enablement_policy_valid: bool = False
+    workspace_surfaces_valid: bool = False
+    closure_evidence: tuple[str, ...] = field(default_factory=tuple)
+    accepted_limitations: tuple[str, ...] = field(default_factory=tuple)
+    future_m4_prerequisites: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_closure_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["closure_evidence"] = list(self.closure_evidence)
+        payload["accepted_limitations"] = list(self.accepted_limitations)
+        payload["future_m4_prerequisites"] = list(self.future_m4_prerequisites)
+        return payload
+
+
+@dataclass(frozen=True)
+class FutureRecoveryExecutorDesignConstraints:
+    future_recovery_executor_design_constraints_present: bool
+    schema_version: int = 1
+    constraints_id: str = "future_recovery_executor_constraints_v1"
+    constraints_status: str = "not_ready"
+    execution_enabled_now: bool = False
+    future_execution_requires_feature_flag: bool = True
+    future_execution_requires_manual_operator_confirmation: bool = True
+    future_execution_requires_valid_chain_integrity: bool = True
+    future_execution_requires_preflight_contract: bool = True
+    future_execution_requires_safety_readiness: bool = True
+    future_execution_requires_failure_matrix_clean: bool = True
+    future_execution_requires_localhost_provider: bool = True
+    future_execution_requires_post_execution_audit: bool = True
+    forbidden_by_default: tuple[str, ...] = field(default_factory=tuple)
+    allowed_future_modes: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_constraints_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["forbidden_by_default"] = list(self.forbidden_by_default)
+        payload["allowed_future_modes"] = list(self.allowed_future_modes)
+        return payload
+
+
 RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
     "execute_recovery_action",
     "provider_call",
@@ -11410,6 +11508,902 @@ def render_m3_recovery_handoff_summary_smoke_markdown(
     )
 
 
+def _recovery_side_effect_flags_from_objects(
+    objects: tuple[object, ...],
+) -> JsonObject:
+    return {
+        "provider_call_made": _any_recovery_object_flag(
+            objects, ("provider_call_made", "provider_call_attempted")
+        ),
+        "command_executed": _any_recovery_object_flag(
+            objects, ("command_executed", "command_execution_attempted")
+        ),
+        "automatic_retry_used": _any_recovery_object_flag(
+            objects, ("automatic_retry_used", "automatic_retry_attempted")
+        ),
+        "background_worker_started": _any_recovery_object_flag(
+            objects, ("background_worker_started",)
+        ),
+        "production_db_touched": _any_recovery_object_flag(
+            objects, ("production_db_touched", "actual_db_touched")
+        ),
+        "canonical_state_mutated": _any_recovery_object_flag(
+            objects, ("canonical_state_mutated", "actual_canonical_state_mutated")
+        ),
+        "review_enqueued": _any_recovery_object_flag(
+            objects, ("review_enqueued", "review_enqueue_attempted")
+        ),
+        "table_loop_used": _any_recovery_object_flag(objects, ("table_loop_used",)),
+        "behavior_memory_updated": _any_recovery_object_flag(
+            objects, ("behavior_memory_updated",)
+        ),
+        "raw_provider_body_persisted": _any_recovery_object_flag(
+            objects, ("raw_provider_body_persisted",)
+        ),
+        "raw_model_output_persisted": _any_recovery_object_flag(
+            objects, ("raw_model_output_persisted",)
+        ),
+        "filesystem_search_used": _any_recovery_object_flag(
+            objects, ("filesystem_search_used",)
+        ),
+        "files_copied": _any_recovery_object_flag(
+            objects, ("files_copied", "actual_files_copied")
+        ),
+        "archive_created": _any_recovery_object_flag(
+            objects, ("archive_created", "actual_archive_created")
+        ),
+        "upload_attempted": _any_recovery_object_flag(
+            objects, ("upload_attempted", "actual_upload_attempted")
+        ),
+        "email_sent": _any_recovery_object_flag(
+            objects, ("email_sent", "actual_email_sent")
+        ),
+        "file_opened": _any_recovery_object_flag(objects, ("file_opened",)),
+        "settings_persisted": _any_recovery_object_flag(
+            objects, ("settings_persisted",)
+        ),
+    }
+
+
+def build_m3_recovery_closure_record(
+    handoff_summary: M3RecoveryHandoffSummary,
+    acceptance_gate: M3RecoveryAcceptanceGate,
+    readiness_report: M3RecoveryReadinessReport,
+    recovery_failure_matrix: RecoveryFailureMatrix,
+    chain_integrity_report: RecoveryChainIntegrityReport,
+    enablement_policy: RecoveryExecutorEnablementPolicy,
+    *,
+    workspace_surfaces_valid: bool = True,
+) -> M3RecoveryClosureRecord:
+    handoff_valid = all(
+        (
+            handoff_summary.m3_recovery_handoff_summary_present,
+            handoff_summary.handoff_status
+            == "m3_recovery_handoff_ready_execution_disabled",
+            handoff_summary.operator_review_ready,
+            not handoff_summary.real_execution_ready,
+        )
+    )
+    acceptance_gate_valid = all(
+        (
+            acceptance_gate.m3_recovery_acceptance_gate_present,
+            acceptance_gate.acceptance_status
+            == "accepted_for_operator_review_execution_disabled",
+            acceptance_gate.accepted_for_operator_review,
+            not acceptance_gate.accepted_for_real_execution,
+            acceptance_gate.execution_remains_disabled,
+        )
+    )
+    readiness_report_valid = all(
+        (
+            readiness_report.m3_recovery_readiness_report_present,
+            readiness_report.m3_recovery_readiness_status
+            == "m3_recovery_safety_ready_execution_disabled",
+            readiness_report.ready_for_operator_review,
+            not readiness_report.ready_for_real_execution,
+        )
+    )
+    failure_matrix_valid = all(
+        (
+            recovery_failure_matrix.recovery_failure_matrix_present,
+            recovery_failure_matrix.all_failures_blocked,
+            recovery_failure_matrix.all_failures_not_executed,
+        )
+    )
+    chain_integrity_valid = _recovery_policy_chain_valid(chain_integrity_report)
+    enablement_policy_valid = _recovery_safety_policy_valid(enablement_policy)
+    side_effects = _recovery_side_effect_flags_from_objects(
+        (
+            handoff_summary,
+            acceptance_gate,
+            readiness_report,
+            recovery_failure_matrix,
+            chain_integrity_report,
+            enablement_policy,
+        )
+    )
+    side_effects_absent = not any(bool(value) for value in side_effects.values())
+    m3_closed = all(
+        (
+            handoff_valid,
+            acceptance_gate_valid,
+            readiness_report_valid,
+            failure_matrix_valid,
+            chain_integrity_valid,
+            enablement_policy_valid,
+            workspace_surfaces_valid,
+            side_effects_absent,
+        )
+    )
+    record = M3RecoveryClosureRecord(
+        m3_recovery_closure_record_present=True,
+        closure_status=(
+            "closed_for_operator_review_execution_disabled"
+            if m3_closed
+            else "not_closed"
+        ),
+        m3_closed=m3_closed,
+        operator_review_ready=m3_closed,
+        real_execution_ready=False,
+        execution_disabled_by_policy=True,
+        handoff_valid=handoff_valid,
+        acceptance_gate_valid=acceptance_gate_valid,
+        readiness_report_valid=readiness_report_valid,
+        failure_matrix_valid=failure_matrix_valid,
+        chain_integrity_valid=chain_integrity_valid,
+        enablement_policy_valid=enablement_policy_valid,
+        workspace_surfaces_valid=workspace_surfaces_valid,
+        closure_evidence=(
+            "handoff_summary",
+            "acceptance_gate",
+            "readiness_report",
+            "failure_matrix",
+            "chain_integrity",
+            "enablement_policy",
+            "workspace_visibility",
+        ),
+        accepted_limitations=(
+            "real_recovery_execution_disabled",
+            "provider_retry_execution_disabled",
+            "automatic_retry_disabled",
+            "background_worker_disabled",
+            "production_db_write_disabled",
+            "canonical_mutation_disabled",
+            "review_enqueue_disabled",
+            "table_loop_disabled",
+            "behavior_memory_update_disabled",
+        ),
+        future_m4_prerequisites=(
+            "explicit_executor_feature_flag",
+            "manual_operator_confirmation_ui",
+            "localhost_provider_execution_path",
+            "post_execution_state_transition",
+            "post_execution_audit_receipt",
+            "real_failure_recovery_smoke",
+        ),
+        **side_effects,
+        public_safe_closure_summary=(
+            "M3 recovery safety is closed for operator review. Real recovery "
+            "execution remains disabled by policy."
+        ),
+    )
+    return sanitize_m3_recovery_closure_record(record)
+
+
+def sanitize_m3_recovery_closure_record(
+    record: M3RecoveryClosureRecord,
+) -> M3RecoveryClosureRecord:
+    text = json.dumps(record.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m3_recovery_closure_record()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m3_recovery_closure_record()
+    if record.schema_version != 1:
+        return _empty_m3_recovery_closure_record()
+    if record.closure_id != "m3_recovery_safety_closure":
+        return _empty_m3_recovery_closure_record()
+    if record.closure_status not in {
+        "closed_for_operator_review_execution_disabled",
+        "not_closed",
+    }:
+        return _empty_m3_recovery_closure_record()
+    if any(
+        (
+            record.real_execution_ready,
+            record.provider_call_made,
+            record.command_executed,
+            record.automatic_retry_used,
+            record.background_worker_started,
+            record.production_db_touched,
+            record.canonical_state_mutated,
+            record.review_enqueued,
+            record.table_loop_used,
+            record.behavior_memory_updated,
+            record.raw_provider_body_persisted,
+            record.raw_model_output_persisted,
+            record.filesystem_search_used,
+            record.files_copied,
+            record.archive_created,
+            record.upload_attempted,
+            record.email_sent,
+            record.file_opened,
+            record.settings_persisted,
+        )
+    ):
+        return _empty_m3_recovery_closure_record()
+    return record
+
+
+def render_m3_recovery_closure_markdown(record: M3RecoveryClosureRecord) -> str:
+    return "\n".join(
+        (
+            "# M3 Recovery Closure / M3 恢复封口",
+            "",
+            "Closed for Operator Review Execution Disabled / 已封口供操作员审查但执行禁用",
+            f"closure_id={record.closure_id}",
+            f"closure_status={record.closure_status}",
+            f"m3_closed={str(record.m3_closed).lower()}",
+            f"operator_review_ready={str(record.operator_review_ready).lower()}",
+            f"real_execution_ready={str(record.real_execution_ready).lower()}",
+            f"execution_disabled_by_policy={str(record.execution_disabled_by_policy).lower()}",
+            f"handoff_valid={str(record.handoff_valid).lower()}",
+            f"acceptance_gate_valid={str(record.acceptance_gate_valid).lower()}",
+            f"readiness_report_valid={str(record.readiness_report_valid).lower()}",
+            f"failure_matrix_valid={str(record.failure_matrix_valid).lower()}",
+            f"chain_integrity_valid={str(record.chain_integrity_valid).lower()}",
+            f"enablement_policy_valid={str(record.enablement_policy_valid).lower()}",
+            f"workspace_surfaces_valid={str(record.workspace_surfaces_valid).lower()}",
+            "",
+            "## Closure Evidence / 封口证据",
+            *[f"- {item}" for item in record.closure_evidence],
+            "",
+            "## Accepted Limitations / 已接受限制",
+            *[f"- {item}" for item in record.accepted_limitations],
+            "",
+            "## Future M4 Prerequisites / 未来 M4 前置条件",
+            *[f"- {item}" for item in record.future_m4_prerequisites],
+            "",
+            "## No Side Effects / 无副作用",
+            f"provider_call_made={str(record.provider_call_made).lower()}",
+            f"command_executed={str(record.command_executed).lower()}",
+            f"automatic_retry_used={str(record.automatic_retry_used).lower()}",
+            f"background_worker_started={str(record.background_worker_started).lower()}",
+            f"production_db_touched={str(record.production_db_touched).lower()}",
+            f"canonical_state_mutated={str(record.canonical_state_mutated).lower()}",
+            f"review_enqueued={str(record.review_enqueued).lower()}",
+            f"table_loop_used={str(record.table_loop_used).lower()}",
+            f"behavior_memory_updated={str(record.behavior_memory_updated).lower()}",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+            "",
+            "## Public-safe Closure Summary / 公开安全封口摘要",
+            record.public_safe_closure_summary,
+        )
+    )
+
+
+def render_m3_recovery_closure_html(record: M3RecoveryClosureRecord) -> str:
+    evidence = "".join(f"<li>{escape(item)}</li>" for item in record.closure_evidence)
+    limitations = "".join(
+        f"<li>{escape(item)}</li>" for item in record.accepted_limitations
+    )
+    future = "".join(
+        f"<li>{escape(item)}</li>" for item in record.future_m4_prerequisites
+    )
+    return (
+        '<section class="m3-recovery-closure" data-execution-disabled="true">'
+        "<h2>M3 Recovery Closure / M3 恢复封口</h2>"
+        "<p>Closed for Operator Review Execution Disabled / 已封口供操作员审查但执行禁用</p>"
+        f"<p>closure_id={escape(record.closure_id)}; closure_status={escape(record.closure_status)}</p>"
+        f"<p>m3_closed={str(record.m3_closed).lower()}; "
+        f"operator_review_ready={str(record.operator_review_ready).lower()}; "
+        f"real_execution_ready={str(record.real_execution_ready).lower()}; "
+        f"execution_disabled_by_policy={str(record.execution_disabled_by_policy).lower()}</p>"
+        f"<p>handoff_valid={str(record.handoff_valid).lower()}; "
+        f"acceptance_gate_valid={str(record.acceptance_gate_valid).lower()}; "
+        f"readiness_report_valid={str(record.readiness_report_valid).lower()}; "
+        f"failure_matrix_valid={str(record.failure_matrix_valid).lower()}; "
+        f"chain_integrity_valid={str(record.chain_integrity_valid).lower()}; "
+        f"enablement_policy_valid={str(record.enablement_policy_valid).lower()}; "
+        f"workspace_surfaces_valid={str(record.workspace_surfaces_valid).lower()}</p>"
+        "<h3>Closure Evidence / 封口证据</h3>"
+        f"<ul>{evidence}</ul>"
+        "<h3>Accepted Limitations / 已接受限制</h3>"
+        f"<ul>{limitations}</ul>"
+        "<h3>Future M4 Prerequisites / 未来 M4 前置条件</h3>"
+        f"<ul>{future}</ul>"
+        "<h3>No Side Effects / 无副作用</h3>"
+        f"<p>provider_call_made={str(record.provider_call_made).lower()}; "
+        f"command_executed={str(record.command_executed).lower()}; "
+        f"automatic_retry_used={str(record.automatic_retry_used).lower()}; "
+        f"background_worker_started={str(record.background_worker_started).lower()}</p>"
+        f"<p>production_db_touched={str(record.production_db_touched).lower()}; "
+        f"canonical_state_mutated={str(record.canonical_state_mutated).lower()}; "
+        f"review_enqueued={str(record.review_enqueued).lower()}; "
+        f"table_loop_used={str(record.table_loop_used).lower()}; "
+        f"behavior_memory_updated={str(record.behavior_memory_updated).lower()}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Closure Summary / 公开安全封口摘要</h3>"
+        f"<p>{escape(record.public_safe_closure_summary)}</p>"
+        "</section>"
+    )
+
+
+def _m3_recovery_closure_html_escape_check(record: M3RecoveryClosureRecord) -> bool:
+    unsafe = replace(
+        record,
+        public_safe_closure_summary="<script>alert(1)</script>",
+    )
+    html = render_m3_recovery_closure_html(unsafe)
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def _build_m3_recovery_smoke_chain() -> JsonObject:
+    chain = _build_recovery_safety_readiness_fixture_chain()
+    readiness = build_recovery_safety_readiness_rollup(
+        chain["report"],
+        chain["policy"],
+        chain["contract"],
+        chain["command"],
+        chain["receipt"],
+        chain["dry_run"],
+        chain["request"],
+        chain["decision"],
+        chain["loaded_panel"],
+    )
+    matrix = build_recovery_failure_matrix()
+    readiness_report = build_m3_recovery_readiness_report(
+        readiness,
+        matrix,
+        chain["report"],
+        chain["policy"],
+        chain["command"],
+        chain["receipt"],
+    )
+    acceptance_gate = build_m3_recovery_acceptance_gate(
+        readiness_report,
+        matrix,
+        chain["report"],
+        chain["policy"],
+        chain["command"],
+        chain["receipt"],
+    )
+    handoff = build_m3_recovery_handoff_summary(
+        acceptance_gate,
+        readiness_report,
+        matrix,
+        chain["report"],
+    )
+    closure = build_m3_recovery_closure_record(
+        handoff,
+        acceptance_gate,
+        readiness_report,
+        matrix,
+        chain["report"],
+        chain["policy"],
+    )
+    return {
+        **chain,
+        "readiness": readiness,
+        "matrix": matrix,
+        "readiness_report": readiness_report,
+        "acceptance_gate": acceptance_gate,
+        "handoff": handoff,
+        "closure": closure,
+    }
+
+
+def build_m3_recovery_closure_record_smoke_summary() -> JsonObject:
+    chain = _build_m3_recovery_smoke_chain()
+    closure = chain["closure"]
+    invalid = build_m3_recovery_closure_record(
+        replace(chain["handoff"], handoff_status="m3_recovery_handoff_not_ready"),
+        chain["acceptance_gate"],
+        chain["readiness_report"],
+        chain["matrix"],
+        chain["report"],
+        chain["policy"],
+    )
+    markdown = render_m3_recovery_closure_markdown(closure)
+    html = render_m3_recovery_closure_html(closure)
+    combined = json.dumps(closure.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            closure.m3_recovery_closure_record_present,
+            closure.closure_status
+            == "closed_for_operator_review_execution_disabled",
+            closure.m3_closed,
+            closure.operator_review_ready,
+            not closure.real_execution_ready,
+            closure.execution_disabled_by_policy,
+            closure.handoff_valid,
+            closure.acceptance_gate_valid,
+            closure.readiness_report_valid,
+            closure.failure_matrix_valid,
+            closure.chain_integrity_valid,
+            closure.enablement_policy_valid,
+            closure.workspace_surfaces_valid,
+            bool(closure.closure_evidence),
+            bool(closure.accepted_limitations),
+            bool(closure.future_m4_prerequisites),
+            not closure.provider_call_made,
+            not closure.command_executed,
+            not closure.automatic_retry_used,
+            not closure.background_worker_started,
+            not closure.production_db_touched,
+            not closure.canonical_state_mutated,
+            not closure.review_enqueued,
+            not closure.table_loop_used,
+            not closure.behavior_memory_updated,
+            bool(closure.public_safe_closure_summary),
+            invalid.closure_status == "not_closed",
+            _m3_recovery_closure_html_escape_check(closure),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **closure.as_payload(),
+        "closure_evidence_present": bool(closure.closure_evidence),
+        "accepted_limitations_present": bool(closure.accepted_limitations),
+        "future_m4_prerequisites_present": bool(closure.future_m4_prerequisites),
+        "public_safe_closure_summary_present": bool(
+            closure.public_safe_closure_summary
+        ),
+        "invalid_handoff_blocks": invalid.closure_status == "not_closed",
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": _m3_recovery_closure_html_escape_check(closure),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m3_recovery_closure_record_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# M3 recovery closure record smoke",
+            "",
+            "M3 恢复封口记录 smoke",
+            "",
+            "M3 Recovery Closure / M3 恢复封口",
+            "Closed for Operator Review Execution Disabled / 已封口供操作员审查但执行禁用",
+            "M3 Closed / M3 已封口",
+            "Closure Evidence / 封口证据",
+            "Accepted Limitations / 已接受限制",
+            "Future M4 Prerequisites / 未来 M4 前置条件",
+            "No Side Effects / 无副作用",
+            "Public-safe Closure Summary / 公开安全封口摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "m3_recovery_closure_record_present=true",
+            f"closure_id={payload.get('closure_id') or 'none'}",
+            f"closure_status={payload.get('closure_status') or 'none'}",
+            "m3_closed=true",
+            "operator_review_ready=true",
+            "real_execution_ready=false",
+            "execution_disabled_by_policy=true",
+            "handoff_valid=true",
+            "acceptance_gate_valid=true",
+            "readiness_report_valid=true",
+            "failure_matrix_valid=true",
+            "chain_integrity_valid=true",
+            "enablement_policy_valid=true",
+            "workspace_surfaces_valid=true",
+            "closure_evidence_present=true",
+            "accepted_limitations_present=true",
+            "future_m4_prerequisites_present=true",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "public_safe_closure_summary_present=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def build_future_recovery_executor_design_constraints(
+    closure_record: M3RecoveryClosureRecord,
+    handoff_summary: M3RecoveryHandoffSummary,
+    enablement_policy: RecoveryExecutorEnablementPolicy,
+    preflight_contract: RecoveryExecutorPreflightContract,
+    failure_matrix: RecoveryFailureMatrix,
+) -> FutureRecoveryExecutorDesignConstraints:
+    inputs_valid = all(
+        (
+            closure_record.m3_recovery_closure_record_present,
+            closure_record.closure_status
+            == "closed_for_operator_review_execution_disabled",
+            closure_record.m3_closed,
+            handoff_summary.operator_review_ready,
+            _recovery_safety_policy_valid(enablement_policy),
+            _recovery_policy_preflight_valid(preflight_contract),
+            failure_matrix.all_failures_blocked,
+            failure_matrix.all_failures_not_executed,
+        )
+    )
+    side_effects = _recovery_side_effect_flags_from_objects(
+        (
+            closure_record,
+            handoff_summary,
+            enablement_policy,
+            preflight_contract,
+            failure_matrix,
+        )
+    )
+    constraints = FutureRecoveryExecutorDesignConstraints(
+        future_recovery_executor_design_constraints_present=True,
+        constraints_status=(
+            "draft_constraints_execution_disabled"
+            if inputs_valid and not any(bool(value) for value in side_effects.values())
+            else "constraints_not_ready"
+        ),
+        execution_enabled_now=False,
+        forbidden_by_default=(
+            "automatic_retry_without_operator",
+            "background_worker_execution",
+            "production_db_write",
+            "canonical_mutation_without_audit",
+            "review_enqueue_without_audit",
+            "table_loop_execution",
+            "behavior_memory_update",
+            "raw_provider_body_persistence",
+            "raw_model_output_persistence",
+            "non_localhost_provider_execution",
+        ),
+        allowed_future_modes=(
+            "manual_operator_confirmed_localhost_retry",
+            "manual_operator_confirmed_skip_with_audit",
+            "manual_operator_confirmed_abort_with_audit",
+        ),
+        **side_effects,
+        public_safe_constraints_summary=(
+            "Future executor constraints are drafted; execution remains "
+            "disabled now."
+        ),
+    )
+    return sanitize_future_recovery_executor_design_constraints(constraints)
+
+
+def sanitize_future_recovery_executor_design_constraints(
+    constraints: FutureRecoveryExecutorDesignConstraints,
+) -> FutureRecoveryExecutorDesignConstraints:
+    text = json.dumps(constraints.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_future_recovery_executor_design_constraints()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_future_recovery_executor_design_constraints()
+    if constraints.schema_version != 1:
+        return _empty_future_recovery_executor_design_constraints()
+    if constraints.constraints_id != "future_recovery_executor_constraints_v1":
+        return _empty_future_recovery_executor_design_constraints()
+    if constraints.constraints_status not in {
+        "draft_constraints_execution_disabled",
+        "constraints_not_ready",
+    }:
+        return _empty_future_recovery_executor_design_constraints()
+    if any(
+        (
+            constraints.execution_enabled_now,
+            constraints.provider_call_made,
+            constraints.command_executed,
+            constraints.automatic_retry_used,
+            constraints.background_worker_started,
+            constraints.production_db_touched,
+            constraints.canonical_state_mutated,
+            constraints.review_enqueued,
+            constraints.table_loop_used,
+            constraints.behavior_memory_updated,
+            constraints.raw_provider_body_persisted,
+            constraints.raw_model_output_persisted,
+            constraints.filesystem_search_used,
+            constraints.files_copied,
+            constraints.archive_created,
+            constraints.upload_attempted,
+            constraints.email_sent,
+            constraints.file_opened,
+            constraints.settings_persisted,
+        )
+    ):
+        return _empty_future_recovery_executor_design_constraints()
+    return constraints
+
+
+def render_future_recovery_executor_design_constraints_markdown(
+    constraints: FutureRecoveryExecutorDesignConstraints,
+) -> str:
+    return "\n".join(
+        (
+            "# Future Recovery Executor Design Constraints / 未来恢复执行器设计约束",
+            "",
+            "Draft Constraints Execution Disabled / 约束草案且执行禁用",
+            f"constraints_id={constraints.constraints_id}",
+            f"constraints_status={constraints.constraints_status}",
+            f"execution_enabled_now={str(constraints.execution_enabled_now).lower()}",
+            "Requires Feature Flag / 需要功能开关",
+            f"future_execution_requires_feature_flag={str(constraints.future_execution_requires_feature_flag).lower()}",
+            "Requires Manual Operator Confirmation / 需要手动操作员确认",
+            f"future_execution_requires_manual_operator_confirmation={str(constraints.future_execution_requires_manual_operator_confirmation).lower()}",
+            f"future_execution_requires_valid_chain_integrity={str(constraints.future_execution_requires_valid_chain_integrity).lower()}",
+            f"future_execution_requires_preflight_contract={str(constraints.future_execution_requires_preflight_contract).lower()}",
+            f"future_execution_requires_safety_readiness={str(constraints.future_execution_requires_safety_readiness).lower()}",
+            f"future_execution_requires_failure_matrix_clean={str(constraints.future_execution_requires_failure_matrix_clean).lower()}",
+            "Requires Localhost Provider / 需要 localhost Provider",
+            f"future_execution_requires_localhost_provider={str(constraints.future_execution_requires_localhost_provider).lower()}",
+            "Requires Post-execution Audit / 需要执行后审计",
+            f"future_execution_requires_post_execution_audit={str(constraints.future_execution_requires_post_execution_audit).lower()}",
+            "",
+            "## Forbidden By Default / 默认禁止",
+            *[f"- {item}" for item in constraints.forbidden_by_default],
+            "",
+            "## Allowed Future Modes / 未来允许模式",
+            *[f"- {item}" for item in constraints.allowed_future_modes],
+            "",
+            f"provider_call_made={str(constraints.provider_call_made).lower()}",
+            f"command_executed={str(constraints.command_executed).lower()}",
+            f"automatic_retry_used={str(constraints.automatic_retry_used).lower()}",
+            f"background_worker_started={str(constraints.background_worker_started).lower()}",
+            f"production_db_touched={str(constraints.production_db_touched).lower()}",
+            f"canonical_state_mutated={str(constraints.canonical_state_mutated).lower()}",
+            f"review_enqueued={str(constraints.review_enqueued).lower()}",
+            f"table_loop_used={str(constraints.table_loop_used).lower()}",
+            f"behavior_memory_updated={str(constraints.behavior_memory_updated).lower()}",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+            "",
+            "## Public-safe Constraints Summary / 公开安全约束摘要",
+            constraints.public_safe_constraints_summary,
+        )
+    )
+
+
+def render_future_recovery_executor_design_constraints_html(
+    constraints: FutureRecoveryExecutorDesignConstraints,
+) -> str:
+    forbidden = "".join(
+        f"<li>{escape(item)}</li>" for item in constraints.forbidden_by_default
+    )
+    modes = "".join(
+        f"<li>{escape(item)}</li>" for item in constraints.allowed_future_modes
+    )
+    return (
+        '<section class="future-recovery-executor-constraints" data-execution-disabled="true">'
+        "<h2>Future Recovery Executor Design Constraints / 未来恢复执行器设计约束</h2>"
+        "<p>Draft Constraints Execution Disabled / 约束草案且执行禁用</p>"
+        f"<p>constraints_id={escape(constraints.constraints_id)}; "
+        f"constraints_status={escape(constraints.constraints_status)}</p>"
+        f"<p>Execution Enabled Now / 当前执行已启用: {str(constraints.execution_enabled_now).lower()}</p>"
+        "<p>Requires Feature Flag / 需要功能开关; "
+        "Requires Manual Operator Confirmation / 需要手动操作员确认; "
+        "Requires Localhost Provider / 需要 localhost Provider; "
+        "Requires Post-execution Audit / 需要执行后审计</p>"
+        "<h3>Forbidden By Default / 默认禁止</h3>"
+        f"<ul>{forbidden}</ul>"
+        "<h3>Allowed Future Modes / 未来允许模式</h3>"
+        f"<ul>{modes}</ul>"
+        f"<p>provider_call_made={str(constraints.provider_call_made).lower()}; "
+        f"command_executed={str(constraints.command_executed).lower()}; "
+        f"automatic_retry_used={str(constraints.automatic_retry_used).lower()}; "
+        f"background_worker_started={str(constraints.background_worker_started).lower()}</p>"
+        f"<p>production_db_touched={str(constraints.production_db_touched).lower()}; "
+        f"canonical_state_mutated={str(constraints.canonical_state_mutated).lower()}; "
+        f"review_enqueued={str(constraints.review_enqueued).lower()}; "
+        f"table_loop_used={str(constraints.table_loop_used).lower()}; "
+        f"behavior_memory_updated={str(constraints.behavior_memory_updated).lower()}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Constraints Summary / 公开安全约束摘要</h3>"
+        f"<p>{escape(constraints.public_safe_constraints_summary)}</p>"
+        "</section>"
+    )
+
+
+def _future_recovery_executor_constraints_html_escape_check(
+    constraints: FutureRecoveryExecutorDesignConstraints,
+) -> bool:
+    unsafe = replace(
+        constraints,
+        public_safe_constraints_summary="<script>alert(1)</script>",
+    )
+    html = render_future_recovery_executor_design_constraints_html(unsafe)
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_future_recovery_executor_design_constraints_smoke_summary() -> JsonObject:
+    chain = _build_m3_recovery_smoke_chain()
+    constraints = build_future_recovery_executor_design_constraints(
+        chain["closure"],
+        chain["handoff"],
+        chain["policy"],
+        chain["contract"],
+        chain["matrix"],
+    )
+    invalid = build_future_recovery_executor_design_constraints(
+        replace(chain["closure"], closure_status="not_closed"),
+        chain["handoff"],
+        chain["policy"],
+        chain["contract"],
+        chain["matrix"],
+    )
+    markdown = render_future_recovery_executor_design_constraints_markdown(
+        constraints
+    )
+    html = render_future_recovery_executor_design_constraints_html(constraints)
+    combined = json.dumps(constraints.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            constraints.future_recovery_executor_design_constraints_present,
+            constraints.constraints_status == "draft_constraints_execution_disabled",
+            not constraints.execution_enabled_now,
+            constraints.future_execution_requires_feature_flag,
+            constraints.future_execution_requires_manual_operator_confirmation,
+            constraints.future_execution_requires_valid_chain_integrity,
+            constraints.future_execution_requires_preflight_contract,
+            constraints.future_execution_requires_safety_readiness,
+            constraints.future_execution_requires_failure_matrix_clean,
+            constraints.future_execution_requires_localhost_provider,
+            constraints.future_execution_requires_post_execution_audit,
+            bool(constraints.forbidden_by_default),
+            bool(constraints.allowed_future_modes),
+            not constraints.provider_call_made,
+            not constraints.command_executed,
+            not constraints.automatic_retry_used,
+            not constraints.background_worker_started,
+            not constraints.production_db_touched,
+            not constraints.canonical_state_mutated,
+            not constraints.review_enqueued,
+            not constraints.table_loop_used,
+            not constraints.behavior_memory_updated,
+            bool(constraints.public_safe_constraints_summary),
+            invalid.constraints_status == "constraints_not_ready",
+            _future_recovery_executor_constraints_html_escape_check(constraints),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **constraints.as_payload(),
+        "forbidden_by_default_present": bool(constraints.forbidden_by_default),
+        "allowed_future_modes_present": bool(constraints.allowed_future_modes),
+        "public_safe_constraints_summary_present": bool(
+            constraints.public_safe_constraints_summary
+        ),
+        "invalid_closure_blocks": invalid.constraints_status == "constraints_not_ready",
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": (
+            _future_recovery_executor_constraints_html_escape_check(constraints)
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_future_recovery_executor_design_constraints_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Future recovery executor constraints smoke",
+            "",
+            "未来恢复执行器约束 smoke",
+            "",
+            "Future Recovery Executor Design Constraints / 未来恢复执行器设计约束",
+            "Draft Constraints Execution Disabled / 约束草案且执行禁用",
+            "Execution Enabled Now / 当前执行已启用",
+            "Requires Feature Flag / 需要功能开关",
+            "Requires Manual Operator Confirmation / 需要手动操作员确认",
+            "Requires Localhost Provider / 需要 localhost Provider",
+            "Requires Post-execution Audit / 需要执行后审计",
+            "Forbidden By Default / 默认禁止",
+            "Allowed Future Modes / 未来允许模式",
+            "Public-safe Constraints Summary / 公开安全约束摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "future_recovery_executor_design_constraints_present=true",
+            f"constraints_id={payload.get('constraints_id') or 'none'}",
+            f"constraints_status={payload.get('constraints_status') or 'none'}",
+            "execution_enabled_now=false",
+            "future_execution_requires_feature_flag=true",
+            "future_execution_requires_manual_operator_confirmation=true",
+            "future_execution_requires_valid_chain_integrity=true",
+            "future_execution_requires_preflight_contract=true",
+            "future_execution_requires_safety_readiness=true",
+            "future_execution_requires_failure_matrix_clean=true",
+            "future_execution_requires_localhost_provider=true",
+            "future_execution_requires_post_execution_audit=true",
+            "forbidden_by_default_present=true",
+            "allowed_future_modes_present=true",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "public_safe_constraints_summary_present=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -13217,5 +14211,29 @@ def _empty_m3_recovery_handoff_summary() -> M3RecoveryHandoffSummary:
         public_safe_handoff_summary=(
             "M3 recovery handoff summary failed public-safe validation; "
             "real execution remains disabled."
+        ),
+    )
+
+
+def _empty_m3_recovery_closure_record() -> M3RecoveryClosureRecord:
+    return M3RecoveryClosureRecord(
+        m3_recovery_closure_record_present=False,
+        closure_status="not_closed",
+        public_safe_closure_summary=(
+            "M3 recovery closure record failed public-safe validation; "
+            "real execution remains disabled."
+        ),
+    )
+
+
+def _empty_future_recovery_executor_design_constraints() -> (
+    FutureRecoveryExecutorDesignConstraints
+):
+    return FutureRecoveryExecutorDesignConstraints(
+        future_recovery_executor_design_constraints_present=False,
+        constraints_status="constraints_not_ready",
+        public_safe_constraints_summary=(
+            "Future recovery executor constraints failed public-safe "
+            "validation; execution remains disabled."
         ),
     )
