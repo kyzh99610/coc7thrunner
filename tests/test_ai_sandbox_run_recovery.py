@@ -31,6 +31,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_disabled_executor_invocation_receipt_smoke_summary,
     build_recovery_chain_integrity_report,
     build_recovery_chain_integrity_smoke_summary,
+    build_recovery_executor_enablement_policy,
+    build_recovery_executor_enablement_policy_smoke_summary,
     build_recovery_executor_preflight_contract,
     build_recovery_executor_preflight_contract_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
@@ -73,6 +75,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_chain_integrity_html,
     render_recovery_chain_integrity_markdown,
     render_recovery_chain_integrity_smoke_markdown,
+    render_recovery_executor_enablement_policy_html,
+    render_recovery_executor_enablement_policy_markdown,
+    render_recovery_executor_enablement_policy_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -2793,6 +2798,289 @@ def test_recovery_chain_integrity_smoke_is_public_safe() -> None:
     ):
         assert text in markdown
     assert "Recovery Chain Integrity / 恢复链完整性" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_recovery_executor_enablement_policy_stays_disabled() -> None:
+    manifest, actions, plan, state, preview, decision, eligibility = (
+        _retry_execution_context()
+    )
+    loaded_panel = build_loaded_recovery_state_panel(state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    report = build_recovery_chain_integrity_report(
+        manifest,
+        actions,
+        plan,
+        state,
+        loaded_panel,
+        preview,
+        decision,
+        eligibility,
+        request,
+        dry_run,
+        contract,
+        command,
+        receipt,
+    )
+
+    policy = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        decision,
+    )
+    invalid_chain = build_recovery_executor_enablement_policy(
+        replace(report, ids_consistent=False),
+        contract,
+        dry_run,
+        decision,
+    )
+    invalid_preflight = build_recovery_executor_enablement_policy(
+        report,
+        replace(
+            contract,
+            contract_status="preflight_contract_blocked",
+            required_inputs_present=False,
+            blocked_reason="preflight_contract_invalid",
+        ),
+        dry_run,
+        decision,
+    )
+    invalid_dry_run = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        replace(
+            dry_run,
+            dry_run_status="dry_run_blocked",
+            provider_call_would_be_made=False,
+            blocked_reason="dry_run_invalid",
+        ),
+        decision,
+    )
+    missing_confirmation = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        build_recovery_confirmation_decision(preview, "defer"),
+    )
+    non_localhost = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        decision,
+        localhost_provider_only=False,
+    )
+    raw_provider = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        replace(dry_run, raw_provider_body_persisted=True),
+        decision,
+    )
+    raw_model = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        replace(dry_run, raw_model_output_persisted=True),
+        decision,
+    )
+    markdown = render_recovery_executor_enablement_policy_markdown(policy)
+    html = render_recovery_executor_enablement_policy_html(policy)
+
+    assert policy.recovery_executor_enablement_policy_present is True
+    assert policy.policy_id == "policy_disabled_executor_enablement_v1"
+    assert policy.enablement_status == "disabled_by_policy"
+    assert policy.execution_enabled is False
+    assert policy.future_enablement_possible is True
+    assert policy.future_feature_flag_required is True
+    assert policy.future_feature_flag_present is False
+    assert policy.chain_integrity_required is True
+    assert policy.chain_integrity_valid is True
+    assert policy.preflight_contract_required is True
+    assert policy.preflight_contract_valid is True
+    assert policy.dry_run_required is True
+    assert policy.dry_run_valid is True
+    assert policy.operator_confirmation_required is True
+    assert policy.operator_confirmation_recorded is True
+    assert policy.localhost_provider_only is True
+    assert policy.blocked_reason == "future_feature_flag_absent"
+    for key_value in (
+        policy.provider_call_allowed_now,
+        policy.provider_call_made,
+        policy.command_execution_allowed_now,
+        policy.command_executed,
+        policy.automatic_retry_allowed_now,
+        policy.automatic_retry_used,
+        policy.background_worker_allowed_now,
+        policy.background_worker_started,
+        policy.raw_provider_body_persisted,
+        policy.raw_model_output_persisted,
+        policy.filesystem_search_used,
+        policy.files_copied,
+        policy.archive_created,
+        policy.upload_attempted,
+        policy.email_sent,
+        policy.file_opened,
+        policy.settings_persisted,
+        policy.production_db_touched,
+        policy.canonical_state_mutated,
+        policy.review_enqueued,
+        policy.table_loop_used,
+        policy.behavior_memory_updated,
+    ):
+        assert key_value is False
+    assert invalid_chain.blocked_reason == "chain_integrity_invalid"
+    assert invalid_preflight.blocked_reason == "preflight_contract_invalid"
+    assert invalid_dry_run.blocked_reason == "dry_run_invalid"
+    assert missing_confirmation.blocked_reason == "operator_confirmation_missing"
+    assert non_localhost.blocked_reason == "non_localhost_provider_policy"
+    assert raw_provider.blocked_reason == "raw_provider_body_persisted"
+    assert raw_model.blocked_reason == "raw_model_output_persisted"
+    for candidate in (
+        invalid_chain,
+        invalid_preflight,
+        invalid_dry_run,
+        missing_confirmation,
+        non_localhost,
+        raw_provider,
+        raw_model,
+    ):
+        assert candidate.enablement_status == "disabled_by_policy"
+        assert candidate.execution_enabled is False
+        assert candidate.provider_call_allowed_now is False
+        assert candidate.command_execution_allowed_now is False
+    for text in (
+        "Recovery Executor Enablement Policy / 恢复执行器启用策略",
+        "Disabled By Policy / 因策略禁用",
+        "Future Enablement Possible / 未来可启用",
+        "Future Feature Flag Required / 需要未来功能开关",
+        "Future Feature Flag Present / 未来功能开关存在",
+        "Chain Integrity Required / 需要链完整性",
+        "Preflight Contract Required / 需要预检契约",
+        "Dry Run Required / 需要预演",
+        "Operator Confirmation Required / 需要操作员确认",
+        "Localhost Provider Only / 仅允许 localhost Provider",
+        "Provider Call Allowed Now / 当前允许调用 Provider",
+        "Command Execution Allowed Now / 当前允许执行命令",
+        "Automatic Retry Allowed Now / 当前允许自动重试",
+        "Background Worker Allowed Now / 当前允许后台任务",
+        "Public-safe Enablement Summary / 公开安全启用摘要",
+        "Blocked Reason / 阻止原因",
+        "execution_enabled=false",
+        "provider_call_allowed_now=false",
+        "command_execution_allowed_now=false",
+    ):
+        assert text in markdown
+        assert text in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_recovery_executor_enablement_policy_smoke_is_public_safe() -> None:
+    smoke = build_recovery_executor_enablement_policy_smoke_summary()
+    markdown = render_recovery_executor_enablement_policy_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["recovery_executor_enablement_policy_present"] is True
+    assert smoke["policy_id"] == "policy_disabled_executor_enablement_v1"
+    assert smoke["enablement_status"] == "disabled_by_policy"
+    assert smoke["execution_enabled"] is False
+    for key in (
+        "future_enablement_possible",
+        "future_feature_flag_required",
+        "chain_integrity_required",
+        "chain_integrity_valid",
+        "preflight_contract_required",
+        "preflight_contract_valid",
+        "dry_run_required",
+        "dry_run_valid",
+        "operator_confirmation_required",
+        "operator_confirmation_recorded",
+        "localhost_provider_only",
+        "invalid_chain_disabled",
+        "invalid_preflight_disabled",
+        "invalid_dry_run_disabled",
+        "missing_confirmation_disabled",
+        "non_localhost_policy_disabled",
+        "raw_provider_body_disabled",
+        "raw_model_output_disabled",
+        "public_safe_enablement_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "future_feature_flag_present",
+        "provider_call_allowed_now",
+        "provider_call_made",
+        "command_execution_allowed_now",
+        "command_executed",
+        "automatic_retry_allowed_now",
+        "automatic_retry_used",
+        "background_worker_allowed_now",
+        "background_worker_started",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "production_db_path_included",
+    ):
+        assert smoke[key] is False
+    assert smoke["blocked_reason"] == "future_feature_flag_absent"
+    assert smoke["invalid_chain_blocked_reason"] == "chain_integrity_invalid"
+    assert smoke["invalid_preflight_blocked_reason"] == "preflight_contract_invalid"
+    assert smoke["invalid_dry_run_blocked_reason"] == "dry_run_invalid"
+    assert smoke["missing_confirmation_blocked_reason"] == (
+        "operator_confirmation_missing"
+    )
+    assert smoke["non_localhost_blocked_reason"] == "non_localhost_provider_policy"
+    assert smoke["raw_provider_body_blocked_reason"] == "raw_provider_body_persisted"
+    assert smoke["raw_model_output_blocked_reason"] == "raw_model_output_persisted"
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Recovery executor enablement policy smoke",
+        "恢复执行器启用策略 smoke",
+        "Recovery Executor Enablement Policy / 恢复执行器启用策略",
+        "Disabled By Policy / 因策略禁用",
+        "Future Feature Flag Required / 需要未来功能开关",
+        "execution_enabled=false",
+        "provider_call_allowed_now=false",
+        "command_execution_allowed_now=false",
+        "invalid_chain_disabled=true",
+        "raw_provider_body_disabled=true",
+        "No production DB",
+    ):
+        assert text in markdown
+    assert "Recovery Executor Enablement Policy / 恢复执行器启用策略" in html
     assert "<script" not in html.casefold()
     assert "src=" not in html.casefold()
     assert "http://" not in html.casefold()

@@ -116,6 +116,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_recovery_preflight_contract_smoke_summary,
     build_workspace_disabled_recovery_executor_smoke_summary,
     build_workspace_disabled_invocation_receipt_smoke_summary,
+    build_workspace_recovery_chain_integrity_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_artifact_index_smoke_summary,
@@ -179,6 +180,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_recovery_preflight_contract_smoke_markdown,
     render_workspace_disabled_recovery_executor_smoke_markdown,
     render_workspace_disabled_invocation_receipt_smoke_markdown,
+    render_workspace_recovery_chain_integrity_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -235,7 +237,10 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_disabled_recovery_executor_command_smoke_summary,
     build_disabled_executor_invocation_receipt,
     build_disabled_executor_invocation_receipt_smoke_summary,
+    build_recovery_chain_integrity_report,
     build_recovery_chain_integrity_smoke_summary,
+    build_recovery_executor_enablement_policy,
+    build_recovery_executor_enablement_policy_smoke_summary,
     build_recovery_executor_preflight_contract,
     build_recovery_executor_preflight_contract_smoke_summary,
     build_recovery_failure_fixtures,
@@ -268,6 +273,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_disabled_recovery_executor_command_smoke_markdown,
     render_disabled_executor_invocation_receipt_smoke_markdown,
     render_recovery_chain_integrity_smoke_markdown,
+    render_recovery_executor_enablement_policy_smoke_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
@@ -594,6 +600,24 @@ WORKSPACE_DISABLED_INVOCATION_RECEIPT_PREVIEW_NAME = (
 RECOVERY_CHAIN_INTEGRITY_SMOKE_JSON_NAME = "recovery-chain-integrity-smoke.json"
 RECOVERY_CHAIN_INTEGRITY_SMOKE_MD_NAME = "recovery-chain-integrity-smoke.md"
 RECOVERY_CHAIN_INTEGRITY_PREVIEW_NAME = "recovery-chain-integrity-preview.html"
+WORKSPACE_RECOVERY_CHAIN_INTEGRITY_SMOKE_JSON_NAME = (
+    "workspace-recovery-chain-integrity-smoke.json"
+)
+WORKSPACE_RECOVERY_CHAIN_INTEGRITY_SMOKE_MD_NAME = (
+    "workspace-recovery-chain-integrity-smoke.md"
+)
+WORKSPACE_RECOVERY_CHAIN_INTEGRITY_PREVIEW_NAME = (
+    "workspace-recovery-chain-integrity-preview.html"
+)
+RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_JSON_NAME = (
+    "recovery-executor-enablement-policy-smoke.json"
+)
+RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_MD_NAME = (
+    "recovery-executor-enablement-policy-smoke.md"
+)
+RECOVERY_EXECUTOR_ENABLEMENT_POLICY_PREVIEW_NAME = (
+    "recovery-executor-enablement-policy-preview.html"
+)
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -1497,6 +1521,27 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     disabled_executor_invocation_receipt = build_disabled_executor_invocation_receipt(
         disabled_recovery_executor_command
     )
+    recovery_chain_integrity_report = build_recovery_chain_integrity_report(
+        recovery_eligibility_manifest,
+        recovery_eligibility_actions,
+        recovery_eligibility_plan,
+        recovery_eligibility_state,
+        build_loaded_recovery_state_panel(recovery_eligibility_state),
+        recovery_eligibility_preview,
+        recovery_eligibility_decision,
+        recovery_execution_eligibility,
+        recovery_execution_request,
+        recovery_execution_dry_run,
+        recovery_executor_preflight_contract,
+        disabled_recovery_executor_command,
+        disabled_executor_invocation_receipt,
+    )
+    recovery_executor_enablement_policy = build_recovery_executor_enablement_policy(
+        recovery_chain_integrity_report,
+        recovery_executor_preflight_contract,
+        recovery_execution_dry_run,
+        recovery_eligibility_decision,
+    )
     recovery_execution_request_smoke = build_recovery_execution_request_smoke_summary(
         output_dir
     )
@@ -1982,6 +2027,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     recovery_chain_integrity_preview_path = (
         output_dir / RECOVERY_CHAIN_INTEGRITY_PREVIEW_NAME
     )
+    workspace_recovery_chain_integrity_json_path = (
+        output_dir / WORKSPACE_RECOVERY_CHAIN_INTEGRITY_SMOKE_JSON_NAME
+    )
+    workspace_recovery_chain_integrity_md_path = (
+        output_dir / WORKSPACE_RECOVERY_CHAIN_INTEGRITY_SMOKE_MD_NAME
+    )
+    workspace_recovery_chain_integrity_preview_path = (
+        output_dir / WORKSPACE_RECOVERY_CHAIN_INTEGRITY_PREVIEW_NAME
+    )
+    recovery_executor_enablement_policy_json_path = (
+        output_dir / RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_JSON_NAME
+    )
+    recovery_executor_enablement_policy_md_path = (
+        output_dir / RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_MD_NAME
+    )
+    recovery_executor_enablement_policy_preview_path = (
+        output_dir / RECOVERY_EXECUTOR_ENABLEMENT_POLICY_PREVIEW_NAME
+    )
     workspace_recovery_plan_preview_json_path = (
         output_dir / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME
     )
@@ -2370,6 +2433,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["recovery_chain_integrity_preview_path"] = str(
         recovery_chain_integrity_preview_path
     )
+    report_payload["workspace_recovery_chain_integrity_smoke_json_path"] = str(
+        workspace_recovery_chain_integrity_json_path
+    )
+    report_payload["workspace_recovery_chain_integrity_smoke_md_path"] = str(
+        workspace_recovery_chain_integrity_md_path
+    )
+    report_payload["workspace_recovery_chain_integrity_preview_path"] = str(
+        workspace_recovery_chain_integrity_preview_path
+    )
+    report_payload["recovery_executor_enablement_policy_smoke_json_path"] = str(
+        recovery_executor_enablement_policy_json_path
+    )
+    report_payload["recovery_executor_enablement_policy_smoke_md_path"] = str(
+        recovery_executor_enablement_policy_md_path
+    )
+    report_payload["recovery_executor_enablement_policy_preview_path"] = str(
+        recovery_executor_enablement_policy_preview_path
+    )
     report_payload["workspace_recovery_plan_preview_smoke_json_path"] = str(
         workspace_recovery_plan_preview_json_path
     )
@@ -2545,6 +2626,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         build_disabled_executor_invocation_receipt_smoke_summary(output_dir)
     )
     recovery_chain_integrity_smoke = build_recovery_chain_integrity_smoke_summary()
+    workspace_recovery_chain_integrity_smoke = (
+        build_workspace_recovery_chain_integrity_smoke_summary(
+            playback,
+            recovery_chain_integrity_report,
+        )
+    )
+    recovery_executor_enablement_policy_smoke = (
+        build_recovery_executor_enablement_policy_smoke_summary()
+    )
     observer_workspace_default = build_gui_observer_workspace_surface_summary(
         playback,
         recovery_actions,
@@ -2556,6 +2646,7 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         recovery_executor_preflight_contract,
         disabled_recovery_executor_command,
         disabled_executor_invocation_receipt,
+        recovery_chain_integrity_report=recovery_chain_integrity_report,
     )
     observer_workspace_default_markdown = (
         render_gui_observer_workspace_surface_markdown(
@@ -2573,12 +2664,13 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
             loaded_recovery_state_panel,
             recovery_confirmation_preview,
             recovery_execution_eligibility,
-                recovery_execution_dry_run,
-                recovery_executor_preflight_contract,
-                disabled_recovery_executor_command,
-                disabled_executor_invocation_receipt,
-            )
+            recovery_execution_dry_run,
+            recovery_executor_preflight_contract,
+            disabled_recovery_executor_command,
+            disabled_executor_invocation_receipt,
+            recovery_chain_integrity_report=recovery_chain_integrity_report,
         )
+    )
     for target_payload in (payload, report_payload):
         target_payload["observer_artifact_toc_summary"] = artifact_toc.as_payload()
         target_payload["observer_artifact_toc_markdown"] = artifact_toc_markdown
@@ -2735,6 +2827,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         )
         target_payload["recovery_chain_integrity_smoke_summary"] = (
             recovery_chain_integrity_smoke
+        )
+        target_payload["workspace_recovery_chain_integrity_smoke_summary"] = (
+            workspace_recovery_chain_integrity_smoke
+        )
+        target_payload["recovery_executor_enablement_policy_smoke_summary"] = (
+            recovery_executor_enablement_policy_smoke
         )
         target_payload["loaded_recovery_state_panel_summary"] = (
             loaded_recovery_state_panel.as_payload()
@@ -3479,6 +3577,44 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     recovery_chain_integrity_preview_path.write_text(
         str(recovery_chain_integrity_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
+    workspace_recovery_chain_integrity_json_path.write_text(
+        json.dumps(
+            workspace_recovery_chain_integrity_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    workspace_recovery_chain_integrity_md_path.write_text(
+        render_workspace_recovery_chain_integrity_smoke_markdown(
+            workspace_recovery_chain_integrity_smoke
+        ),
+        encoding="utf-8",
+    )
+    workspace_recovery_chain_integrity_preview_path.write_text(
+        str(workspace_recovery_chain_integrity_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
+    recovery_executor_enablement_policy_json_path.write_text(
+        json.dumps(
+            recovery_executor_enablement_policy_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    recovery_executor_enablement_policy_md_path.write_text(
+        render_recovery_executor_enablement_policy_smoke_markdown(
+            recovery_executor_enablement_policy_smoke
+        ),
+        encoding="utf-8",
+    )
+    recovery_executor_enablement_policy_preview_path.write_text(
+        str(recovery_executor_enablement_policy_smoke.get("html_section") or ""),
         encoding="utf-8",
     )
     workspace_recovery_plan_preview_json_path.write_text(
@@ -4700,6 +4836,18 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             _mapping(payload.get("recovery_chain_integrity_smoke_summary"))
         )
     )
+    workspace_recovery_chain_integrity_smoke_markdown = (
+        render_workspace_recovery_chain_integrity_smoke_markdown(
+            _mapping(payload.get("workspace_recovery_chain_integrity_smoke_summary"))
+        )
+    )
+    recovery_executor_enablement_policy_smoke_markdown = (
+        render_recovery_executor_enablement_policy_smoke_markdown(
+            _mapping(
+                payload.get("recovery_executor_enablement_policy_smoke_summary")
+            )
+        )
+    )
     recovery_action_planner_smoke_markdown = (
         render_recovery_action_planner_smoke_markdown(
             _mapping(payload.get("recovery_action_planner_smoke_summary"))
@@ -5037,6 +5185,10 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             workspace_disabled_invocation_receipt_smoke_markdown,
             "",
             recovery_chain_integrity_smoke_markdown,
+            "",
+            workspace_recovery_chain_integrity_smoke_markdown,
+            "",
+            recovery_executor_enablement_policy_smoke_markdown,
             "",
             recovery_action_planner_smoke_markdown,
             "",

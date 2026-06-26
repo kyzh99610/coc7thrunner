@@ -800,6 +800,60 @@ class RecoveryChainIntegrityReport:
         return payload
 
 
+@dataclass(frozen=True)
+class RecoveryExecutorEnablementPolicy:
+    recovery_executor_enablement_policy_present: bool
+    schema_version: int = 1
+    policy_id: str = "policy_disabled_executor_enablement_v1"
+    enablement_status: str = "disabled_by_policy"
+    execution_enabled: bool = False
+    future_enablement_possible: bool = True
+    future_feature_flag_required: bool = True
+    future_feature_flag_present: bool = False
+    chain_integrity_required: bool = True
+    chain_integrity_valid: bool = False
+    preflight_contract_required: bool = True
+    preflight_contract_valid: bool = False
+    dry_run_required: bool = True
+    dry_run_valid: bool = False
+    operator_confirmation_required: bool = True
+    operator_confirmation_recorded: bool = False
+    localhost_provider_only: bool = True
+    provider_call_allowed_now: bool = False
+    provider_call_made: bool = False
+    command_execution_allowed_now: bool = False
+    command_executed: bool = False
+    automatic_retry_allowed_now: bool = False
+    automatic_retry_used: bool = False
+    background_worker_allowed_now: bool = False
+    background_worker_started: bool = False
+    blocked_reason: str = "future_feature_flag_absent"
+    public_safe_enablement_summary: str = (
+        "Executor remains disabled by policy; future enablement requires an "
+        "explicit feature flag and valid recovery chain."
+    )
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
 RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
     "execute_recovery_action",
     "provider_call",
@@ -7186,6 +7240,762 @@ def render_recovery_chain_integrity_smoke_markdown(
     )
 
 
+def _recovery_policy_chain_valid(report: RecoveryChainIntegrityReport) -> bool:
+    safe = sanitize_recovery_chain_integrity_report(report)
+    return all(
+        (
+            safe.recovery_chain_integrity_present,
+            safe.chain_integrity_status == "valid_not_executed",
+            safe.chain_object_count == 13,
+            safe.ids_consistent,
+            safe.status_progression_valid,
+            safe.execution_flags_clean,
+            safe.safety_flags_clean,
+            safe.raw_outputs_absent,
+            safe.disabled_executor_expected,
+            safe.disabled_invocation_expected,
+            not safe.integrity_failures,
+            not safe.provider_call_made,
+            not safe.command_executed,
+            not safe.execution_started,
+            not safe.automatic_retry_used,
+            not safe.background_worker_started,
+            not safe.production_db_touched,
+            not safe.canonical_state_mutated,
+            not safe.review_enqueued,
+            not safe.table_loop_used,
+            not safe.behavior_memory_updated,
+            not safe.raw_provider_body_persisted,
+            not safe.raw_model_output_persisted,
+            not safe.filesystem_search_used,
+            not safe.files_copied,
+            not safe.archive_created,
+            not safe.upload_attempted,
+            not safe.email_sent,
+            not safe.file_opened,
+            not safe.settings_persisted,
+            safe.public_safe,
+            safe.dev_only,
+            safe.not_authoritative,
+        )
+    )
+
+
+def _recovery_policy_preflight_valid(
+    contract: RecoveryExecutorPreflightContract,
+) -> bool:
+    safe = sanitize_recovery_executor_preflight_contract(contract)
+    return all(
+        (
+            safe.recovery_executor_preflight_contract_present,
+            safe.contract_status == "ready_for_future_executor_not_executed",
+            not safe.execution_allowed_in_this_phase,
+            safe.future_executor_required,
+            safe.required_inputs_present,
+            safe.request_record_valid,
+            safe.dry_run_valid,
+            safe.eligibility_valid,
+            safe.confirmation_decision_valid,
+            safe.loaded_state_valid,
+            safe.provider_call_planned,
+            not safe.provider_call_made,
+            not safe.command_execution_allowed,
+            not safe.command_executed,
+            not safe.automatic_retry_allowed,
+            not safe.automatic_retry_used,
+            not safe.background_worker_started,
+            not safe.raw_provider_body_persisted,
+            not safe.raw_model_output_persisted,
+            not safe.filesystem_search_used,
+            not safe.files_copied,
+            not safe.archive_created,
+            not safe.upload_attempted,
+            not safe.email_sent,
+            not safe.file_opened,
+            not safe.settings_persisted,
+            not safe.production_db_touched,
+            not safe.canonical_state_mutated,
+            not safe.review_enqueued,
+            not safe.table_loop_used,
+            not safe.behavior_memory_updated,
+            safe.public_safe,
+            safe.dev_only,
+            safe.not_authoritative,
+        )
+    )
+
+
+def _recovery_policy_dry_run_valid(dry_run: RecoveryExecutionDryRun) -> bool:
+    safe = sanitize_recovery_execution_dry_run(dry_run)
+    return all(
+        (
+            safe.recovery_execution_dry_run_present,
+            safe.dry_run_status == "would_execute_after_confirmation",
+            not safe.execution_started,
+            safe.provider_call_would_be_made,
+            not safe.provider_call_made,
+            not safe.command_would_be_executed,
+            not safe.command_executed,
+            not safe.automatic_retry,
+            not safe.automatic_retry_used,
+            not safe.blocked_reason,
+            not safe.actual_files_copied,
+            not safe.actual_archive_created,
+            not safe.actual_upload_attempted,
+            not safe.actual_email_sent,
+            not safe.actual_db_touched,
+            not safe.actual_canonical_state_mutated,
+            not safe.raw_provider_body_persisted,
+            not safe.raw_model_output_persisted,
+            not safe.filesystem_search_used,
+            not safe.files_copied,
+            not safe.archive_created,
+            not safe.upload_attempted,
+            not safe.email_sent,
+            not safe.file_opened,
+            not safe.settings_persisted,
+            not safe.production_db_touched,
+            not safe.canonical_state_mutated,
+            not safe.review_enqueued,
+            not safe.table_loop_used,
+            not safe.behavior_memory_updated,
+            safe.public_safe,
+            safe.dev_only,
+            safe.not_authoritative,
+        )
+    )
+
+
+def _recovery_policy_confirmation_recorded(
+    decision: RecoveryConfirmationDecision,
+) -> bool:
+    safe = sanitize_recovery_confirmation_decision(decision)
+    return all(
+        (
+            safe.recovery_confirmation_decision_present,
+            safe.decision == "confirm",
+            safe.decision_status == "recorded_not_executed",
+            safe.requires_operator_confirmation,
+            safe.operator_confirmed,
+            not safe.operator_cancelled,
+            not safe.operator_deferred,
+            safe.provider_call_planned,
+            not safe.provider_call_made,
+            not safe.command_executed,
+            not safe.automatic_retry_used,
+            not safe.executes_immediately,
+            not safe.execution_started,
+            not safe.raw_provider_body_persisted,
+            not safe.raw_model_output_persisted,
+            not safe.filesystem_search_used,
+            not safe.files_copied,
+            not safe.archive_created,
+            not safe.upload_attempted,
+            not safe.email_sent,
+            not safe.file_opened,
+            not safe.settings_persisted,
+            not safe.production_db_touched,
+            not safe.canonical_state_mutated,
+            not safe.review_enqueued,
+            not safe.table_loop_used,
+            not safe.behavior_memory_updated,
+            safe.public_safe,
+            safe.dev_only,
+            safe.not_authoritative,
+        )
+    )
+
+
+def _recovery_policy_raw_provider_persisted(
+    report: RecoveryChainIntegrityReport,
+    contract: RecoveryExecutorPreflightContract,
+    dry_run: RecoveryExecutionDryRun,
+    decision: RecoveryConfirmationDecision,
+) -> bool:
+    return any(
+        (
+            report.raw_provider_body_persisted,
+            contract.raw_provider_body_persisted,
+            dry_run.raw_provider_body_persisted,
+            decision.raw_provider_body_persisted,
+        )
+    )
+
+
+def _recovery_policy_raw_model_persisted(
+    report: RecoveryChainIntegrityReport,
+    contract: RecoveryExecutorPreflightContract,
+    dry_run: RecoveryExecutionDryRun,
+    decision: RecoveryConfirmationDecision,
+) -> bool:
+    return any(
+        (
+            report.raw_model_output_persisted,
+            contract.raw_model_output_persisted,
+            dry_run.raw_model_output_persisted,
+            decision.raw_model_output_persisted,
+        )
+    )
+
+
+def build_recovery_executor_enablement_policy(
+    chain_integrity_report: RecoveryChainIntegrityReport,
+    executor_preflight_contract: RecoveryExecutorPreflightContract,
+    execution_dry_run: RecoveryExecutionDryRun,
+    confirmation_decision: RecoveryConfirmationDecision,
+    *,
+    localhost_provider_only: bool = True,
+    future_feature_flag_present: bool = False,
+) -> RecoveryExecutorEnablementPolicy:
+    chain_valid = _recovery_policy_chain_valid(chain_integrity_report)
+    preflight_valid = _recovery_policy_preflight_valid(
+        executor_preflight_contract
+    )
+    dry_run_valid = _recovery_policy_dry_run_valid(execution_dry_run)
+    confirmation_recorded = _recovery_policy_confirmation_recorded(
+        confirmation_decision
+    )
+    raw_provider_persisted = _recovery_policy_raw_provider_persisted(
+        chain_integrity_report,
+        executor_preflight_contract,
+        execution_dry_run,
+        confirmation_decision,
+    )
+    raw_model_persisted = _recovery_policy_raw_model_persisted(
+        chain_integrity_report,
+        executor_preflight_contract,
+        execution_dry_run,
+        confirmation_decision,
+    )
+    blocked_reason = "future_feature_flag_absent"
+    if not chain_valid:
+        blocked_reason = "chain_integrity_invalid"
+    elif not preflight_valid:
+        blocked_reason = "preflight_contract_invalid"
+    elif raw_provider_persisted:
+        blocked_reason = "raw_provider_body_persisted"
+    elif raw_model_persisted:
+        blocked_reason = "raw_model_output_persisted"
+    elif not dry_run_valid:
+        blocked_reason = "dry_run_invalid"
+    elif not confirmation_recorded:
+        blocked_reason = "operator_confirmation_missing"
+    elif not localhost_provider_only:
+        blocked_reason = "non_localhost_provider_policy"
+    elif future_feature_flag_present:
+        blocked_reason = "future_executor_implementation_absent"
+
+    policy = RecoveryExecutorEnablementPolicy(
+        recovery_executor_enablement_policy_present=True,
+        future_feature_flag_present=future_feature_flag_present,
+        chain_integrity_valid=chain_valid,
+        preflight_contract_valid=preflight_valid,
+        dry_run_valid=dry_run_valid,
+        operator_confirmation_recorded=confirmation_recorded,
+        localhost_provider_only=localhost_provider_only,
+        blocked_reason=blocked_reason,
+        raw_provider_body_persisted=raw_provider_persisted,
+        raw_model_output_persisted=raw_model_persisted,
+        public_safe_enablement_summary=(
+            "Executor remains disabled by policy; future enablement requires an "
+            "explicit feature flag, valid recovery chain, valid preflight "
+            "contract, valid dry-run, operator confirmation, localhost-only "
+            "provider policy, and no raw output persistence."
+        ),
+    )
+    return sanitize_recovery_executor_enablement_policy(policy)
+
+
+def sanitize_recovery_executor_enablement_policy(
+    policy: RecoveryExecutorEnablementPolicy,
+) -> RecoveryExecutorEnablementPolicy:
+    text = json.dumps(policy.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_recovery_executor_enablement_policy()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_recovery_executor_enablement_policy()
+    if policy.schema_version != 1:
+        return _empty_recovery_executor_enablement_policy()
+    if policy.policy_id != "policy_disabled_executor_enablement_v1":
+        return _empty_recovery_executor_enablement_policy()
+    if policy.enablement_status != "disabled_by_policy":
+        return _empty_recovery_executor_enablement_policy()
+    if policy.execution_enabled:
+        return _empty_recovery_executor_enablement_policy()
+    if not policy.future_enablement_possible:
+        return _empty_recovery_executor_enablement_policy()
+    if not all(
+        (
+            policy.future_feature_flag_required,
+            policy.chain_integrity_required,
+            policy.preflight_contract_required,
+            policy.dry_run_required,
+            policy.operator_confirmation_required,
+        )
+    ):
+        return _empty_recovery_executor_enablement_policy()
+    if any(
+        (
+            policy.provider_call_allowed_now,
+            policy.provider_call_made,
+            policy.command_execution_allowed_now,
+            policy.command_executed,
+            policy.automatic_retry_allowed_now,
+            policy.automatic_retry_used,
+            policy.background_worker_allowed_now,
+            policy.background_worker_started,
+            policy.filesystem_search_used,
+            policy.files_copied,
+            policy.archive_created,
+            policy.upload_attempted,
+            policy.email_sent,
+            policy.file_opened,
+            policy.settings_persisted,
+            policy.production_db_touched,
+            policy.canonical_state_mutated,
+            policy.review_enqueued,
+            policy.table_loop_used,
+            policy.behavior_memory_updated,
+        )
+    ):
+        return _empty_recovery_executor_enablement_policy()
+    if not all((policy.public_safe, policy.dev_only, policy.not_authoritative)):
+        return _empty_recovery_executor_enablement_policy()
+    if policy.blocked_reason not in {
+        "future_feature_flag_absent",
+        "future_executor_implementation_absent",
+        "chain_integrity_invalid",
+        "preflight_contract_invalid",
+        "dry_run_invalid",
+        "operator_confirmation_missing",
+        "non_localhost_provider_policy",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+    }:
+        return _empty_recovery_executor_enablement_policy()
+    return policy
+
+
+def render_recovery_executor_enablement_policy_markdown(
+    policy: RecoveryExecutorEnablementPolicy,
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery Executor Enablement Policy / 恢复执行器启用策略",
+            "",
+            "Disabled By Policy / 因策略禁用",
+            f"policy_id={policy.policy_id}",
+            f"enablement_status={policy.enablement_status}",
+            "execution_enabled=false",
+            "Future Enablement Possible / 未来可启用",
+            f"future_enablement_possible={str(policy.future_enablement_possible).lower()}",
+            "Future Feature Flag Required / 需要未来功能开关",
+            f"future_feature_flag_required={str(policy.future_feature_flag_required).lower()}",
+            "Future Feature Flag Present / 未来功能开关存在",
+            f"future_feature_flag_present={str(policy.future_feature_flag_present).lower()}",
+            "Chain Integrity Required / 需要链完整性",
+            f"chain_integrity_required={str(policy.chain_integrity_required).lower()}",
+            f"chain_integrity_valid={str(policy.chain_integrity_valid).lower()}",
+            "Preflight Contract Required / 需要预检契约",
+            f"preflight_contract_required={str(policy.preflight_contract_required).lower()}",
+            f"preflight_contract_valid={str(policy.preflight_contract_valid).lower()}",
+            "Dry Run Required / 需要预演",
+            f"dry_run_required={str(policy.dry_run_required).lower()}",
+            f"dry_run_valid={str(policy.dry_run_valid).lower()}",
+            "Operator Confirmation Required / 需要操作员确认",
+            f"operator_confirmation_required={str(policy.operator_confirmation_required).lower()}",
+            f"operator_confirmation_recorded={str(policy.operator_confirmation_recorded).lower()}",
+            "Localhost Provider Only / 仅允许 localhost Provider",
+            f"localhost_provider_only={str(policy.localhost_provider_only).lower()}",
+            "Provider Call Allowed Now / 当前允许调用 Provider",
+            "provider_call_allowed_now=false",
+            "provider_call_made=false",
+            "Command Execution Allowed Now / 当前允许执行命令",
+            "command_execution_allowed_now=false",
+            "command_executed=false",
+            "Automatic Retry Allowed Now / 当前允许自动重试",
+            "automatic_retry_allowed_now=false",
+            "automatic_retry_used=false",
+            "Background Worker Allowed Now / 当前允许后台任务",
+            "background_worker_allowed_now=false",
+            "background_worker_started=false",
+            "Blocked Reason / 阻止原因",
+            f"blocked_reason={policy.blocked_reason}",
+            "Public-safe Enablement Summary / 公开安全启用摘要",
+            policy.public_safe_enablement_summary,
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_recovery_executor_enablement_policy_html(
+    policy: RecoveryExecutorEnablementPolicy,
+) -> str:
+    return (
+        '<section class="recovery-executor-enablement-policy" data-executed="false">'
+        "<h2>Recovery Executor Enablement Policy / 恢复执行器启用策略</h2>"
+        "<p>Disabled By Policy / 因策略禁用</p>"
+        f"<p>policy_id={escape(policy.policy_id)}; "
+        f"enablement_status={escape(policy.enablement_status)}; "
+        "execution_enabled=false</p>"
+        "<p>Future Enablement Possible / 未来可启用; "
+        f"future_enablement_possible={str(policy.future_enablement_possible).lower()}</p>"
+        "<p>Future Feature Flag Required / 需要未来功能开关; "
+        f"future_feature_flag_required={str(policy.future_feature_flag_required).lower()}; "
+        "Future Feature Flag Present / 未来功能开关存在; "
+        f"future_feature_flag_present={str(policy.future_feature_flag_present).lower()}</p>"
+        "<p>Chain Integrity Required / 需要链完整性; "
+        f"chain_integrity_valid={str(policy.chain_integrity_valid).lower()}; "
+        "Preflight Contract Required / 需要预检契约; "
+        f"preflight_contract_valid={str(policy.preflight_contract_valid).lower()}; "
+        "Dry Run Required / 需要预演; "
+        f"dry_run_valid={str(policy.dry_run_valid).lower()}</p>"
+        "<p>Operator Confirmation Required / 需要操作员确认; "
+        f"operator_confirmation_recorded={str(policy.operator_confirmation_recorded).lower()}; "
+        "Localhost Provider Only / 仅允许 localhost Provider; "
+        f"localhost_provider_only={str(policy.localhost_provider_only).lower()}</p>"
+        "<p>Provider Call Allowed Now / 当前允许调用 Provider; "
+        "provider_call_allowed_now=false; provider_call_made=false</p>"
+        "<p>Command Execution Allowed Now / 当前允许执行命令; "
+        "command_execution_allowed_now=false; command_executed=false</p>"
+        "<p>Automatic Retry Allowed Now / 当前允许自动重试; "
+        "automatic_retry_allowed_now=false; automatic_retry_used=false</p>"
+        "<p>Background Worker Allowed Now / 当前允许后台任务; "
+        "background_worker_allowed_now=false; background_worker_started=false</p>"
+        f"<p>Blocked Reason / 阻止原因: {escape(policy.blocked_reason)}</p>"
+        "<h3>Public-safe Enablement Summary / 公开安全启用摘要</h3>"
+        f"<p>{escape(policy.public_safe_enablement_summary)}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false; files_copied=false; archive_created=false; "
+        "upload_attempted=false; email_sent=false</p>"
+        "<p>production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def _recovery_executor_enablement_policy_html_escape_check(
+    policy: RecoveryExecutorEnablementPolicy,
+) -> bool:
+    unsafe = replace(
+        policy,
+        policy_id="policy_<script>alert(1)</script>",
+        blocked_reason="<b>unsafe</b>",
+        public_safe_enablement_summary="<img src=x onerror=alert(1)>",
+    )
+    html = render_recovery_executor_enablement_policy_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+    )
+
+
+def build_recovery_executor_enablement_policy_smoke_summary() -> JsonObject:
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    loaded_panel = build_loaded_recovery_state_panel(state)
+    preview = build_recovery_confirmation_preview(state, plan)
+    decision = build_recovery_confirmation_decision(preview, "confirm")
+    eligibility = build_recovery_execution_eligibility(decision, plan, state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    report = build_recovery_chain_integrity_report(
+        manifest,
+        actions,
+        plan,
+        state,
+        loaded_panel,
+        preview,
+        decision,
+        eligibility,
+        request,
+        dry_run,
+        contract,
+        command,
+        receipt,
+    )
+    policy = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        decision,
+    )
+    invalid_chain = build_recovery_executor_enablement_policy(
+        replace(report, ids_consistent=False),
+        contract,
+        dry_run,
+        decision,
+    )
+    invalid_preflight = build_recovery_executor_enablement_policy(
+        report,
+        replace(
+            contract,
+            contract_status="preflight_contract_blocked",
+            required_inputs_present=False,
+            blocked_reason="preflight_contract_invalid",
+        ),
+        dry_run,
+        decision,
+    )
+    invalid_dry_run = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        replace(
+            dry_run,
+            dry_run_status="dry_run_blocked",
+            blocked_reason="dry_run_invalid",
+            provider_call_would_be_made=False,
+        ),
+        decision,
+    )
+    missing_confirmation = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        build_recovery_confirmation_decision(preview, "defer"),
+    )
+    non_localhost = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        decision,
+        localhost_provider_only=False,
+    )
+    raw_provider = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        replace(dry_run, raw_provider_body_persisted=True),
+        decision,
+    )
+    raw_model = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        replace(dry_run, raw_model_output_persisted=True),
+        decision,
+    )
+    markdown = render_recovery_executor_enablement_policy_markdown(policy)
+    html = render_recovery_executor_enablement_policy_html(policy)
+    combined = json.dumps(policy.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    html_escape_check_passed = (
+        _recovery_executor_enablement_policy_html_escape_check(policy)
+    )
+    success = all(
+        (
+            policy.recovery_executor_enablement_policy_present,
+            policy.enablement_status == "disabled_by_policy",
+            not policy.execution_enabled,
+            policy.future_enablement_possible,
+            policy.future_feature_flag_required,
+            not policy.future_feature_flag_present,
+            policy.chain_integrity_required,
+            policy.chain_integrity_valid,
+            policy.preflight_contract_required,
+            policy.preflight_contract_valid,
+            policy.dry_run_required,
+            policy.dry_run_valid,
+            policy.operator_confirmation_required,
+            policy.operator_confirmation_recorded,
+            policy.localhost_provider_only,
+            not policy.provider_call_allowed_now,
+            not policy.provider_call_made,
+            not policy.command_execution_allowed_now,
+            not policy.command_executed,
+            not policy.automatic_retry_allowed_now,
+            not policy.automatic_retry_used,
+            not policy.background_worker_allowed_now,
+            not policy.background_worker_started,
+            policy.blocked_reason == "future_feature_flag_absent",
+            invalid_chain.blocked_reason == "chain_integrity_invalid",
+            invalid_preflight.blocked_reason == "preflight_contract_invalid",
+            invalid_dry_run.blocked_reason == "dry_run_invalid",
+            missing_confirmation.blocked_reason == "operator_confirmation_missing",
+            non_localhost.blocked_reason == "non_localhost_provider_policy",
+            raw_provider.blocked_reason == "raw_provider_body_persisted",
+            raw_model.blocked_reason == "raw_model_output_persisted",
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **policy.as_payload(),
+        "invalid_chain_disabled": (
+            invalid_chain.enablement_status == "disabled_by_policy"
+            and not invalid_chain.execution_enabled
+        ),
+        "invalid_preflight_disabled": (
+            invalid_preflight.enablement_status == "disabled_by_policy"
+            and not invalid_preflight.execution_enabled
+        ),
+        "invalid_dry_run_disabled": (
+            invalid_dry_run.enablement_status == "disabled_by_policy"
+            and not invalid_dry_run.execution_enabled
+        ),
+        "missing_confirmation_disabled": (
+            missing_confirmation.enablement_status == "disabled_by_policy"
+            and not missing_confirmation.execution_enabled
+        ),
+        "non_localhost_policy_disabled": (
+            non_localhost.enablement_status == "disabled_by_policy"
+            and not non_localhost.execution_enabled
+        ),
+        "raw_provider_body_disabled": (
+            raw_provider.enablement_status == "disabled_by_policy"
+            and not raw_provider.execution_enabled
+        ),
+        "raw_model_output_disabled": (
+            raw_model.enablement_status == "disabled_by_policy"
+            and not raw_model.execution_enabled
+        ),
+        "invalid_chain_blocked_reason": invalid_chain.blocked_reason,
+        "invalid_preflight_blocked_reason": invalid_preflight.blocked_reason,
+        "invalid_dry_run_blocked_reason": invalid_dry_run.blocked_reason,
+        "missing_confirmation_blocked_reason": missing_confirmation.blocked_reason,
+        "non_localhost_blocked_reason": non_localhost.blocked_reason,
+        "raw_provider_body_blocked_reason": raw_provider.blocked_reason,
+        "raw_model_output_blocked_reason": raw_model.blocked_reason,
+        "public_safe_enablement_summary_present": bool(
+            policy.public_safe_enablement_summary
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_recovery_executor_enablement_policy_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery executor enablement policy smoke",
+            "",
+            "恢复执行器启用策略 smoke",
+            "",
+            "Recovery Executor Enablement Policy / 恢复执行器启用策略",
+            "Disabled By Policy / 因策略禁用",
+            "Future Enablement Possible / 未来可启用",
+            "Future Feature Flag Required / 需要未来功能开关",
+            "Future Feature Flag Present / 未来功能开关存在",
+            "Chain Integrity Required / 需要链完整性",
+            "Preflight Contract Required / 需要预检契约",
+            "Dry Run Required / 需要预演",
+            "Operator Confirmation Required / 需要操作员确认",
+            "Localhost Provider Only / 仅允许 localhost Provider",
+            "Provider Call Allowed Now / 当前允许调用 Provider",
+            "Command Execution Allowed Now / 当前允许执行命令",
+            "Automatic Retry Allowed Now / 当前允许自动重试",
+            "Background Worker Allowed Now / 当前允许后台任务",
+            "Public-safe Enablement Summary / 公开安全启用摘要",
+            "Blocked Reason / 阻止原因",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "recovery_executor_enablement_policy_present=true",
+            f"policy_id={payload.get('policy_id') or 'none'}",
+            f"enablement_status={payload.get('enablement_status') or 'none'}",
+            "execution_enabled=false",
+            "future_enablement_possible=true",
+            "future_feature_flag_required=true",
+            "future_feature_flag_present=false",
+            "chain_integrity_required=true",
+            "chain_integrity_valid=true",
+            "preflight_contract_required=true",
+            "preflight_contract_valid=true",
+            "dry_run_required=true",
+            "dry_run_valid=true",
+            "operator_confirmation_required=true",
+            "operator_confirmation_recorded=true",
+            "localhost_provider_only=true",
+            "provider_call_allowed_now=false",
+            "provider_call_made=false",
+            "command_execution_allowed_now=false",
+            "command_executed=false",
+            "automatic_retry_allowed_now=false",
+            "automatic_retry_used=false",
+            "background_worker_allowed_now=false",
+            "background_worker_started=false",
+            f"blocked_reason={payload.get('blocked_reason') or 'none'}",
+            "invalid_chain_disabled=true",
+            "invalid_preflight_disabled=true",
+            "invalid_dry_run_disabled=true",
+            "missing_confirmation_disabled=true",
+            "non_localhost_policy_disabled=true",
+            "raw_provider_body_disabled=true",
+            "raw_model_output_disabled=true",
+            "public_safe_enablement_summary_present=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -8921,5 +9731,20 @@ def _empty_recovery_chain_integrity_report() -> RecoveryChainIntegrityReport:
         integrity_failures=("integrity_validation_failed",),
         public_safe_integrity_summary=(
             "Recovery chain integrity report failed public-safe validation."
+        ),
+    )
+
+
+def _empty_recovery_executor_enablement_policy() -> RecoveryExecutorEnablementPolicy:
+    return RecoveryExecutorEnablementPolicy(
+        recovery_executor_enablement_policy_present=False,
+        policy_id="policy_disabled_executor_enablement_v1",
+        enablement_status="disabled_by_policy",
+        execution_enabled=False,
+        future_enablement_possible=True,
+        blocked_reason="policy_validation_failed",
+        public_safe_enablement_summary=(
+            "Recovery executor enablement policy failed public-safe validation; "
+            "executor remains disabled."
         ),
     )

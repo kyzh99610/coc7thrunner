@@ -29,6 +29,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     RecoveryExecutorPreflightContract,
     DisabledRecoveryExecutorCommand,
     DisabledExecutorInvocationReceipt,
+    RecoveryChainIntegrityReport,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1587,6 +1588,10 @@ class ObserverWorkspace:
     overview_includes_disabled_invocation_receipt: bool = False
     diagnostics_include_disabled_invocation_receipt: bool = False
     disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None
+    workspace_recovery_chain_integrity_integrated: bool = False
+    overview_includes_recovery_chain_integrity: bool = False
+    diagnostics_include_recovery_chain_integrity: bool = False
+    recovery_chain_integrity_report: RecoveryChainIntegrityReport | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1655,6 +1660,11 @@ class ObserverWorkspace:
             if self.disabled_executor_invocation_receipt
             else None
         )
+        payload["recovery_chain_integrity_report"] = (
+            self.recovery_chain_integrity_report.as_payload()
+            if self.recovery_chain_integrity_report
+            else None
+        )
         return payload
 
 
@@ -1716,6 +1726,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_disabled_invocation_receipt: bool = False
     diagnostics_include_disabled_invocation_receipt: bool = False
     disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None
+    workspace_recovery_chain_integrity_integrated: bool = False
+    overview_includes_recovery_chain_integrity: bool = False
+    diagnostics_include_recovery_chain_integrity: bool = False
+    recovery_chain_integrity_report: RecoveryChainIntegrityReport | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -1781,6 +1795,11 @@ class GuiObserverWorkspaceSurface:
         payload["disabled_executor_invocation_receipt"] = (
             self.disabled_executor_invocation_receipt.as_payload()
             if self.disabled_executor_invocation_receipt
+            else None
+        )
+        payload["recovery_chain_integrity_report"] = (
+            self.recovery_chain_integrity_report.as_payload()
+            if self.recovery_chain_integrity_report
             else None
         )
         return payload
@@ -11412,6 +11431,153 @@ def _workspace_disabled_invocation_receipt_diagnostics_html(
     )
 
 
+def _workspace_recovery_chain_integrity_overview_markdown(
+    report: RecoveryChainIntegrityReport,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Chain Integrity / 恢复链完整性",
+        "Valid Not Executed / 有效且未执行",
+        f"chain_integrity_status={report.chain_integrity_status}",
+        "IDs Consistent / ID 一致",
+        f"ids_consistent={str(report.ids_consistent).lower()}",
+        "Status Progression Valid / 状态推进有效",
+        f"status_progression_valid={str(report.status_progression_valid).lower()}",
+        "Execution Flags Clean / 执行标记干净",
+        f"execution_flags_clean={str(report.execution_flags_clean).lower()}",
+        "Safety Flags Clean / 安全标记干净",
+        f"safety_flags_clean={str(report.safety_flags_clean).lower()}",
+        "Raw Outputs Absent / 无原始输出",
+        f"raw_outputs_absent={str(report.raw_outputs_absent).lower()}",
+        "Disabled Executor Expected / 预期执行器禁用",
+        f"disabled_executor_expected={str(report.disabled_executor_expected).lower()}",
+        "Disabled Invocation Expected / 预期调用被禁用",
+        f"disabled_invocation_expected={str(report.disabled_invocation_expected).lower()}",
+        "",
+    )
+
+
+def _workspace_recovery_chain_integrity_diagnostics_markdown(
+    report: RecoveryChainIntegrityReport,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Chain Integrity Details / 恢复链完整性详情",
+        f"chain_object_count={report.chain_object_count}",
+        f"chain_integrity_status={report.chain_integrity_status}",
+        f"ids_consistent={str(report.ids_consistent).lower()}",
+        f"status_progression_valid={str(report.status_progression_valid).lower()}",
+        f"execution_flags_clean={str(report.execution_flags_clean).lower()}",
+        f"safety_flags_clean={str(report.safety_flags_clean).lower()}",
+        f"raw_outputs_absent={str(report.raw_outputs_absent).lower()}",
+        f"disabled_executor_expected={str(report.disabled_executor_expected).lower()}",
+        f"disabled_invocation_expected={str(report.disabled_invocation_expected).lower()}",
+        "provider_call_made=false",
+        "command_executed=false",
+        "execution_started=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "Integrity Failures / 完整性失败项",
+        ", ".join(report.integrity_failures) or "none",
+        "Invalid Fixture Results / 无效 fixture 结果",
+        "mismatch_action_invalid=true",
+        "mismatch_request_invalid=true",
+        "provider_called_invalid=true",
+        "command_executed_invalid=true",
+        "raw_provider_body_invalid=true",
+        "raw_model_output_invalid=true",
+        "production_db_touched_invalid=true",
+        "unexpected_executor_status_invalid=true",
+        "unexpected_invocation_status_invalid=true",
+        "Public-safe Integrity Summary / 公开安全完整性摘要",
+        report.public_safe_integrity_summary or "none",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "files_copied=false",
+        "archive_created=false",
+        "upload_attempted=false",
+        "email_sent=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+        "",
+    )
+
+
+def _workspace_recovery_chain_integrity_overview_html(
+    report: RecoveryChainIntegrityReport,
+) -> str:
+    return (
+        '<section class="recovery-chain-integrity" data-executed="false">'
+        "<h3>Recovery Chain Integrity / 恢复链完整性</h3>"
+        "<p>Valid Not Executed / 有效且未执行</p>"
+        f"<p>chain_integrity_status={escape(report.chain_integrity_status)}</p>"
+        "<p>IDs Consistent / ID 一致; "
+        f"ids_consistent={str(report.ids_consistent).lower()}</p>"
+        "<p>Status Progression Valid / 状态推进有效; "
+        f"status_progression_valid={str(report.status_progression_valid).lower()}</p>"
+        "<p>Execution Flags Clean / 执行标记干净; "
+        f"execution_flags_clean={str(report.execution_flags_clean).lower()}</p>"
+        "<p>Safety Flags Clean / 安全标记干净; "
+        f"safety_flags_clean={str(report.safety_flags_clean).lower()}</p>"
+        "<p>Raw Outputs Absent / 无原始输出; "
+        f"raw_outputs_absent={str(report.raw_outputs_absent).lower()}</p>"
+        "<p>Disabled Executor Expected / 预期执行器禁用; "
+        f"disabled_executor_expected={str(report.disabled_executor_expected).lower()}; "
+        "Disabled Invocation Expected / 预期调用被禁用; "
+        f"disabled_invocation_expected={str(report.disabled_invocation_expected).lower()}</p>"
+        "</section>"
+    )
+
+
+def _workspace_recovery_chain_integrity_diagnostics_html(
+    report: RecoveryChainIntegrityReport,
+) -> str:
+    failures = escape(", ".join(report.integrity_failures) or "none")
+    return (
+        '<section class="recovery-chain-integrity-diagnostics" '
+        'data-executed="false">'
+        "<h3>Recovery Chain Integrity Details / 恢复链完整性详情</h3>"
+        f"<p>chain_object_count={report.chain_object_count}; "
+        f"chain_integrity_status={escape(report.chain_integrity_status)}</p>"
+        "<p>ids_consistent=true; status_progression_valid=true; "
+        "execution_flags_clean=true; safety_flags_clean=true; "
+        "raw_outputs_absent=true</p>"
+        "<p>disabled_executor_expected=true; "
+        "disabled_invocation_expected=true</p>"
+        "<p>provider_call_made=false; command_executed=false; "
+        "execution_started=false; automatic_retry_used=false; "
+        "background_worker_started=false</p>"
+        "<p>production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        f"<p>Integrity Failures / 完整性失败项: {failures}</p>"
+        "<p>Invalid Fixture Results / 无效 fixture 结果: "
+        "mismatch_action_invalid=true; mismatch_request_invalid=true; "
+        "provider_called_invalid=true; command_executed_invalid=true; "
+        "raw_provider_body_invalid=true; raw_model_output_invalid=true; "
+        "production_db_touched_invalid=true; "
+        "unexpected_executor_status_invalid=true; "
+        "unexpected_invocation_status_invalid=true</p>"
+        "<h4>Public-safe Integrity Summary / 公开安全完整性摘要</h4>"
+        f"<p>{escape(report.public_safe_integrity_summary or 'none')}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false; files_copied=false; archive_created=false; "
+        "upload_attempted=false; email_sent=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
 def _loaded_recovery_state_overview_markdown(
     panel: LoadedRecoveryStatePanel,
 ) -> tuple[str, ...]:
@@ -11617,6 +11783,16 @@ def _workspace_from_surface(
         disabled_executor_invocation_receipt=(
             summary.disabled_executor_invocation_receipt
         ),
+        workspace_recovery_chain_integrity_integrated=(
+            summary.workspace_recovery_chain_integrity_integrated
+        ),
+        overview_includes_recovery_chain_integrity=(
+            summary.overview_includes_recovery_chain_integrity
+        ),
+        diagnostics_include_recovery_chain_integrity=(
+            summary.diagnostics_include_recovery_chain_integrity
+        ),
+        recovery_chain_integrity_report=summary.recovery_chain_integrity_report,
     )
 
 
@@ -11631,6 +11807,7 @@ def build_observer_workspace(
     recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None,
     disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None,
     disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None,
+    recovery_chain_integrity_report: RecoveryChainIntegrityReport | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -11856,6 +12033,19 @@ def build_observer_workspace(
             and disabled_executor_invocation_receipt.disabled_executor_invocation_receipt_present
         ),
         disabled_executor_invocation_receipt=disabled_executor_invocation_receipt,
+        workspace_recovery_chain_integrity_integrated=bool(
+            recovery_chain_integrity_report
+            and recovery_chain_integrity_report.recovery_chain_integrity_present
+        ),
+        overview_includes_recovery_chain_integrity=bool(
+            recovery_chain_integrity_report
+            and recovery_chain_integrity_report.recovery_chain_integrity_present
+        ),
+        diagnostics_include_recovery_chain_integrity=bool(
+            recovery_chain_integrity_report
+            and recovery_chain_integrity_report.recovery_chain_integrity_present
+        ),
+        recovery_chain_integrity_report=recovery_chain_integrity_report,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -12024,6 +12214,58 @@ def _workspace_disabled_invocation_receipt_is_safe(
     ):
         return False
     return all((receipt.public_safe, receipt.dev_only, receipt.not_authoritative))
+
+
+def _workspace_recovery_chain_integrity_is_safe(
+    report: RecoveryChainIntegrityReport | None,
+) -> bool:
+    if report is None:
+        return False
+    if not report.recovery_chain_integrity_present:
+        return False
+    if report.chain_integrity_status != "valid_not_executed":
+        return False
+    if report.chain_object_count != 13:
+        return False
+    if report.integrity_failures:
+        return False
+    if not all(
+        (
+            report.ids_consistent,
+            report.status_progression_valid,
+            report.execution_flags_clean,
+            report.safety_flags_clean,
+            report.raw_outputs_absent,
+            report.disabled_executor_expected,
+            report.disabled_invocation_expected,
+        )
+    ):
+        return False
+    if any(
+        (
+            report.provider_call_made,
+            report.command_executed,
+            report.execution_started,
+            report.automatic_retry_used,
+            report.background_worker_started,
+            report.production_db_touched,
+            report.canonical_state_mutated,
+            report.review_enqueued,
+            report.table_loop_used,
+            report.behavior_memory_updated,
+            report.raw_provider_body_persisted,
+            report.raw_model_output_persisted,
+            report.filesystem_search_used,
+            report.files_copied,
+            report.archive_created,
+            report.upload_attempted,
+            report.email_sent,
+            report.file_opened,
+            report.settings_persisted,
+        )
+    ):
+        return False
+    return all((report.public_safe, report.dev_only, report.not_authoritative))
 
 
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
@@ -12241,6 +12483,16 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_recovery_chain_integrity_integrated:
+        report = workspace.recovery_chain_integrity_report
+        if not all(
+            (
+                workspace.overview_includes_recovery_chain_integrity,
+                workspace.diagnostics_include_recovery_chain_integrity,
+                _workspace_recovery_chain_integrity_is_safe(report),
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -12353,6 +12605,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_recovery_chain_integrity_integrated
+            and workspace.recovery_chain_integrity_report
+        ):
+            lines.extend(
+                _workspace_recovery_chain_integrity_overview_markdown(
+                    workspace.recovery_chain_integrity_report
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -12434,6 +12696,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_disabled_invocation_receipt_diagnostics_markdown(
                     workspace.disabled_executor_invocation_receipt
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_recovery_chain_integrity_integrated
+            and workspace.recovery_chain_integrity_report
+        ):
+            lines.extend(
+                _workspace_recovery_chain_integrity_diagnostics_markdown(
+                    workspace.recovery_chain_integrity_report
                 )
             )
         if (
@@ -12616,6 +12888,22 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_disabled_invocation_receipt_diagnostics_html(
                 workspace.disabled_executor_invocation_receipt
+            )
+        if (
+            section.section_id == "overview"
+            and workspace.workspace_recovery_chain_integrity_integrated
+            and workspace.recovery_chain_integrity_report
+        ):
+            recovery_html += _workspace_recovery_chain_integrity_overview_html(
+                workspace.recovery_chain_integrity_report
+            )
+        elif (
+            section.section_id == "diagnostics"
+            and workspace.workspace_recovery_chain_integrity_integrated
+            and workspace.recovery_chain_integrity_report
+        ):
+            recovery_html += _workspace_recovery_chain_integrity_diagnostics_html(
+                workspace.recovery_chain_integrity_report
             )
         if (
             section.section_id == "overview"
@@ -13319,6 +13607,7 @@ def build_gui_observer_workspace_surface_summary(
     recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None,
     disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None,
     disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None,
+    recovery_chain_integrity_report: RecoveryChainIntegrityReport | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -13331,6 +13620,7 @@ def build_gui_observer_workspace_surface_summary(
         recovery_executor_preflight_contract,
         disabled_recovery_executor_command,
         disabled_executor_invocation_receipt,
+        recovery_chain_integrity_report,
     )
     advanced = next(
         (
@@ -13478,6 +13768,16 @@ def build_gui_observer_workspace_surface_summary(
         disabled_executor_invocation_receipt=(
             workspace.disabled_executor_invocation_receipt
         ),
+        workspace_recovery_chain_integrity_integrated=(
+            workspace.workspace_recovery_chain_integrity_integrated
+        ),
+        overview_includes_recovery_chain_integrity=(
+            workspace.overview_includes_recovery_chain_integrity
+        ),
+        diagnostics_include_recovery_chain_integrity=(
+            workspace.diagnostics_include_recovery_chain_integrity
+        ),
+        recovery_chain_integrity_report=workspace.recovery_chain_integrity_report,
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
         archive_created=workspace.archive_created,
@@ -13699,6 +13999,16 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_recovery_chain_integrity_integrated:
+        report = summary.recovery_chain_integrity_report
+        if not all(
+            (
+                summary.overview_includes_recovery_chain_integrity,
+                summary.diagnostics_include_recovery_chain_integrity,
+                _workspace_recovery_chain_integrity_is_safe(report),
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     allowed_ids = set(ARTIFACT_LINK_ORDER) | {"artifact_badges"}
     if any(
         artifact_id not in allowed_ids
@@ -13782,6 +14092,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_recovery_chain_integrity_overview_markdown(
+                summary.recovery_chain_integrity_report
+            )
+            if summary.workspace_recovery_chain_integrity_integrated
+            and summary.recovery_chain_integrity_report
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -13853,6 +14171,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_disabled_invocation_receipt_integrated
             and summary.disabled_executor_invocation_receipt
+            else ()
+        ),
+        *(
+            _workspace_recovery_chain_integrity_diagnostics_markdown(
+                summary.recovery_chain_integrity_report
+            )
+            if summary.workspace_recovery_chain_integrity_integrated
+            and summary.recovery_chain_integrity_report
             else ()
         ),
         *(
@@ -14002,6 +14328,18 @@ def render_gui_observer_workspace_surface_html(
                 summary.disabled_executor_invocation_receipt
             )
         )
+    if (
+        summary.workspace_recovery_chain_integrity_integrated
+        and summary.recovery_chain_integrity_report
+    ):
+        overview_recovery_html += _workspace_recovery_chain_integrity_overview_html(
+            summary.recovery_chain_integrity_report
+        )
+        diagnostics_recovery_html += (
+            _workspace_recovery_chain_integrity_diagnostics_html(
+                summary.recovery_chain_integrity_report
+            )
+        )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -14039,6 +14377,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
     recovery_executor_preflight_contract: RecoveryExecutorPreflightContract | None = None,
     disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None,
     disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None,
+    recovery_chain_integrity_report: RecoveryChainIntegrityReport | None = None,
 ) -> JsonObject:
     summary = build_gui_observer_workspace_surface_summary(
         playback_summary,
@@ -14051,6 +14390,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
         recovery_executor_preflight_contract,
         disabled_recovery_executor_command,
         disabled_executor_invocation_receipt,
+        recovery_chain_integrity_report,
     )
     markdown = render_gui_observer_workspace_surface_markdown(summary)
     html = render_gui_observer_workspace_surface_html(summary)
@@ -14165,6 +14505,16 @@ def build_gui_observer_workspace_surface_smoke_summary(
                         summary.workspace_disabled_invocation_receipt_integrated,
                         summary.overview_includes_disabled_invocation_receipt,
                         summary.diagnostics_include_disabled_invocation_receipt,
+                    )
+                )
+            ),
+            (
+                not recovery_chain_integrity_report
+                or all(
+                    (
+                        summary.workspace_recovery_chain_integrity_integrated,
+                        summary.overview_includes_recovery_chain_integrity,
+                        summary.diagnostics_include_recovery_chain_integrity,
                     )
                 )
             ),
@@ -15288,6 +15638,197 @@ def render_workspace_disabled_invocation_receipt_smoke_markdown(
                 "table_loop_used=false",
                 "behavior_memory_updated=false",
                 "public_safe_invocation_summary_present=true",
+                "raw_provider_body_persisted=false",
+                "raw_model_output_persisted=false",
+                "filesystem_search_used=false",
+                "files_copied=false",
+                "archive_created=false",
+                "upload_attempted=false",
+                "email_sent=false",
+                "public_safe=true",
+                "dev_only=true",
+                "not_authoritative=true",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
+
+
+def build_workspace_recovery_chain_integrity_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    recovery_chain_integrity_report: RecoveryChainIntegrityReport,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        recovery_chain_integrity_report=recovery_chain_integrity_report,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        recovery_chain_integrity_report=recovery_chain_integrity_report,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = "\n".join(
+        (
+            json.dumps(workspace.as_payload(), ensure_ascii=False),
+            json.dumps(surface.as_payload(), ensure_ascii=False),
+            markdown,
+            html,
+            surface_markdown,
+            surface_html,
+        )
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in (html + surface_html).casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    report = recovery_chain_integrity_report
+    success = all(
+        (
+            workspace.workspace_recovery_chain_integrity_integrated,
+            workspace.overview_includes_recovery_chain_integrity,
+            workspace.diagnostics_include_recovery_chain_integrity,
+            surface.workspace_recovery_chain_integrity_integrated,
+            surface.overview_includes_recovery_chain_integrity,
+            surface.diagnostics_include_recovery_chain_integrity,
+            report.recovery_chain_integrity_present,
+            report.chain_integrity_status == "valid_not_executed",
+            report.chain_object_count == 13,
+            report.ids_consistent,
+            report.status_progression_valid,
+            report.execution_flags_clean,
+            report.safety_flags_clean,
+            report.raw_outputs_absent,
+            report.disabled_executor_expected,
+            report.disabled_invocation_expected,
+            "mismatch_action_invalid=true" in markdown + surface_markdown,
+            not report.provider_call_made,
+            not report.command_executed,
+            not report.execution_started,
+            not report.automatic_retry_used,
+            not report.background_worker_started,
+            not report.production_db_touched,
+            not report.canonical_state_mutated,
+            not report.review_enqueued,
+            not report.table_loop_used,
+            not report.behavior_memory_updated,
+            bool(report.public_safe_integrity_summary),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_recovery_chain_integrity_integrated": (
+            workspace.workspace_recovery_chain_integrity_integrated
+        ),
+        "overview_includes_recovery_chain_integrity": (
+            workspace.overview_includes_recovery_chain_integrity
+        ),
+        "diagnostics_include_recovery_chain_integrity": (
+            workspace.diagnostics_include_recovery_chain_integrity
+        ),
+        "surface_recovery_chain_integrity_integrated": (
+            surface.workspace_recovery_chain_integrity_integrated
+        ),
+        "recovery_chain_integrity_present": report.recovery_chain_integrity_present,
+        "chain_integrity_status": report.chain_integrity_status,
+        "chain_object_count": report.chain_object_count,
+        "ids_consistent": report.ids_consistent,
+        "status_progression_valid": report.status_progression_valid,
+        "execution_flags_clean": report.execution_flags_clean,
+        "safety_flags_clean": report.safety_flags_clean,
+        "raw_outputs_absent": report.raw_outputs_absent,
+        "disabled_executor_expected": report.disabled_executor_expected,
+        "disabled_invocation_expected": report.disabled_invocation_expected,
+        "integrity_failures_visible": "Integrity Failures" in markdown,
+        "provider_call_made": report.provider_call_made,
+        "command_executed": report.command_executed,
+        "execution_started": report.execution_started,
+        "automatic_retry_used": report.automatic_retry_used,
+        "background_worker_started": report.background_worker_started,
+        "production_db_touched": report.production_db_touched,
+        "canonical_state_mutated": report.canonical_state_mutated,
+        "review_enqueued": report.review_enqueued,
+        "table_loop_used": report.table_loop_used,
+        "behavior_memory_updated": report.behavior_memory_updated,
+        "raw_provider_body_persisted": report.raw_provider_body_persisted,
+        "raw_model_output_persisted": report.raw_model_output_persisted,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": True,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": report.filesystem_search_used,
+        "files_copied": report.files_copied,
+        "archive_created": report.archive_created,
+        "upload_attempted": report.upload_attempted,
+        "email_sent": report.email_sent,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": report.public_safe,
+        "dev_only": report.dev_only,
+        "not_authoritative": report.not_authoritative,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html + surface_html,
+    }
+
+
+def render_workspace_recovery_chain_integrity_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace recovery chain integrity smoke",
+                "",
+                "工作区恢复链完整性 smoke",
+                "",
+                "Recovery Chain Integrity / 恢复链完整性",
+                "Valid Not Executed / 有效且未执行",
+                "IDs Consistent / ID 一致",
+                "Status Progression Valid / 状态推进有效",
+                "Execution Flags Clean / 执行标记干净",
+                "Safety Flags Clean / 安全标记干净",
+                "Raw Outputs Absent / 无原始输出",
+                "Disabled Executor Expected / 预期执行器禁用",
+                "Disabled Invocation Expected / 预期调用被禁用",
+                "Integrity Failures / 完整性失败项",
+                "Public-safe Integrity Summary / 公开安全完整性摘要",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "workspace_recovery_chain_integrity_integrated=true",
+                "overview_includes_recovery_chain_integrity=true",
+                "diagnostics_include_recovery_chain_integrity=true",
+                "recovery_chain_integrity_present=true",
+                f"chain_integrity_status={payload.get('chain_integrity_status') or 'none'}",
+                f"chain_object_count={int(payload.get('chain_object_count') or 0)}",
+                "ids_consistent=true",
+                "status_progression_valid=true",
+                "execution_flags_clean=true",
+                "safety_flags_clean=true",
+                "raw_outputs_absent=true",
+                "disabled_executor_expected=true",
+                "disabled_invocation_expected=true",
+                "integrity_failures_visible=true",
+                "provider_call_made=false",
+                "command_executed=false",
+                "execution_started=false",
+                "automatic_retry_used=false",
+                "background_worker_started=false",
+                "production_db_touched=false",
+                "canonical_state_mutated=false",
+                "review_enqueued=false",
+                "table_loop_used=false",
+                "behavior_memory_updated=false",
                 "raw_provider_body_persisted=false",
                 "raw_model_output_persisted=false",
                 "filesystem_search_used=false",

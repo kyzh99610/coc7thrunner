@@ -138,6 +138,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     RECOVERY_CHAIN_INTEGRITY_SMOKE_JSON_NAME,
     RECOVERY_CHAIN_INTEGRITY_SMOKE_MD_NAME,
     RECOVERY_CHAIN_INTEGRITY_PREVIEW_NAME,
+    WORKSPACE_RECOVERY_CHAIN_INTEGRITY_SMOKE_JSON_NAME,
+    WORKSPACE_RECOVERY_CHAIN_INTEGRITY_SMOKE_MD_NAME,
+    WORKSPACE_RECOVERY_CHAIN_INTEGRITY_PREVIEW_NAME,
+    RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_JSON_NAME,
+    RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_MD_NAME,
+    RECOVERY_EXECUTOR_ENABLEMENT_POLICY_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -2851,6 +2857,141 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / RECOVERY_CHAIN_INTEGRITY_SMOKE_JSON_NAME).exists()
     assert (tmp_path / RECOVERY_CHAIN_INTEGRITY_SMOKE_MD_NAME).exists()
     assert (tmp_path / RECOVERY_CHAIN_INTEGRITY_PREVIEW_NAME).exists()
+    workspace_chain_integrity = payload[
+        "workspace_recovery_chain_integrity_smoke_summary"
+    ]
+    assert workspace_chain_integrity["success"] is True
+    assert (
+        workspace_chain_integrity["workspace_recovery_chain_integrity_integrated"]
+        is True
+    )
+    assert (
+        workspace_chain_integrity["overview_includes_recovery_chain_integrity"]
+        is True
+    )
+    assert (
+        workspace_chain_integrity["diagnostics_include_recovery_chain_integrity"]
+        is True
+    )
+    assert workspace_chain_integrity["recovery_chain_integrity_present"] is True
+    assert workspace_chain_integrity["chain_integrity_status"] == "valid_not_executed"
+    assert workspace_chain_integrity["chain_object_count"] == 13
+    for key in (
+        "ids_consistent",
+        "status_progression_valid",
+        "execution_flags_clean",
+        "safety_flags_clean",
+        "raw_outputs_absent",
+        "disabled_executor_expected",
+        "disabled_invocation_expected",
+        "integrity_failures_visible",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert workspace_chain_integrity[key] is True
+    for key in (
+        "provider_call_made",
+        "command_executed",
+        "execution_started",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert workspace_chain_integrity[key] is False
+    assert workspace_chain_integrity["unsafe_path_hits"] == []
+    assert workspace_chain_integrity["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_RECOVERY_CHAIN_INTEGRITY_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_RECOVERY_CHAIN_INTEGRITY_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_RECOVERY_CHAIN_INTEGRITY_PREVIEW_NAME).exists()
+    enablement_policy = payload[
+        "recovery_executor_enablement_policy_smoke_summary"
+    ]
+    assert enablement_policy["success"] is True
+    assert enablement_policy["recovery_executor_enablement_policy_present"] is True
+    assert enablement_policy["policy_id"] == (
+        "policy_disabled_executor_enablement_v1"
+    )
+    assert enablement_policy["enablement_status"] == "disabled_by_policy"
+    assert enablement_policy["execution_enabled"] is False
+    assert enablement_policy["blocked_reason"] == "future_feature_flag_absent"
+    for key in (
+        "future_enablement_possible",
+        "future_feature_flag_required",
+        "chain_integrity_required",
+        "chain_integrity_valid",
+        "preflight_contract_required",
+        "preflight_contract_valid",
+        "dry_run_required",
+        "dry_run_valid",
+        "operator_confirmation_required",
+        "operator_confirmation_recorded",
+        "localhost_provider_only",
+        "invalid_chain_disabled",
+        "invalid_preflight_disabled",
+        "invalid_dry_run_disabled",
+        "missing_confirmation_disabled",
+        "non_localhost_policy_disabled",
+        "raw_provider_body_disabled",
+        "raw_model_output_disabled",
+        "public_safe_enablement_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert enablement_policy[key] is True
+    for key in (
+        "future_feature_flag_present",
+        "provider_call_allowed_now",
+        "provider_call_made",
+        "command_execution_allowed_now",
+        "command_executed",
+        "automatic_retry_allowed_now",
+        "automatic_retry_used",
+        "background_worker_allowed_now",
+        "background_worker_started",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "production_db_path_included",
+    ):
+        assert enablement_policy[key] is False
+    assert enablement_policy["unsafe_path_hits"] == []
+    assert enablement_policy["forbidden_hits"] == []
+    assert (tmp_path / RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_MD_NAME).exists()
+    assert (tmp_path / RECOVERY_EXECUTOR_ENABLEMENT_POLICY_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -4643,6 +4784,95 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in chain_integrity_html.casefold()
     assert "http://" not in chain_integrity_html.casefold()
     assert "https://" not in chain_integrity_html.casefold()
+    workspace_chain_integrity_md = (
+        tmp_path / WORKSPACE_RECOVERY_CHAIN_INTEGRITY_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_chain_integrity_html = (
+        tmp_path / WORKSPACE_RECOVERY_CHAIN_INTEGRITY_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Workspace recovery chain integrity smoke",
+        "工作区恢复链完整性 smoke",
+        "Recovery Chain Integrity / 恢复链完整性",
+        "Valid Not Executed / 有效且未执行",
+        "IDs Consistent / ID 一致",
+        "Status Progression Valid / 状态推进有效",
+        "Execution Flags Clean / 执行标记干净",
+        "Safety Flags Clean / 安全标记干净",
+        "Raw Outputs Absent / 无原始输出",
+        "Disabled Executor Expected / 预期执行器禁用",
+        "Disabled Invocation Expected / 预期调用被禁用",
+        "workspace_recovery_chain_integrity_integrated=true",
+        "overview_includes_recovery_chain_integrity=true",
+        "diagnostics_include_recovery_chain_integrity=true",
+        "chain_integrity_status=valid_not_executed",
+        "chain_object_count=13",
+        "ids_consistent=true",
+        "status_progression_valid=true",
+        "execution_flags_clean=true",
+        "safety_flags_clean=true",
+        "raw_outputs_absent=true",
+        "No production DB",
+    ):
+        assert text in workspace_chain_integrity_md
+    assert (
+        "Recovery Chain Integrity / 恢复链完整性"
+        in workspace_chain_integrity_html
+    )
+    assert "Valid Not Executed / 有效且未执行" in workspace_chain_integrity_html
+    assert "<script" not in workspace_chain_integrity_html.casefold()
+    assert "src=" not in workspace_chain_integrity_html.casefold()
+    assert "http://" not in workspace_chain_integrity_html.casefold()
+    assert "https://" not in workspace_chain_integrity_html.casefold()
+    enablement_policy_md = (
+        tmp_path / RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    enablement_policy_html = (
+        tmp_path / RECOVERY_EXECUTOR_ENABLEMENT_POLICY_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Recovery executor enablement policy smoke",
+        "恢复执行器启用策略 smoke",
+        "Recovery Executor Enablement Policy / 恢复执行器启用策略",
+        "Disabled By Policy / 因策略禁用",
+        "Future Enablement Possible / 未来可启用",
+        "Future Feature Flag Required / 需要未来功能开关",
+        "Future Feature Flag Present / 未来功能开关存在",
+        "Chain Integrity Required / 需要链完整性",
+        "Preflight Contract Required / 需要预检契约",
+        "Dry Run Required / 需要预演",
+        "Operator Confirmation Required / 需要操作员确认",
+        "Localhost Provider Only / 仅允许 localhost Provider",
+        "Provider Call Allowed Now / 当前允许调用 Provider",
+        "Command Execution Allowed Now / 当前允许执行命令",
+        "Automatic Retry Allowed Now / 当前允许自动重试",
+        "Background Worker Allowed Now / 当前允许后台任务",
+        "Public-safe Enablement Summary / 公开安全启用摘要",
+        "Blocked Reason / 阻止原因",
+        "enablement_status=disabled_by_policy",
+        "execution_enabled=false",
+        "future_feature_flag_present=false",
+        "chain_integrity_valid=true",
+        "preflight_contract_valid=true",
+        "dry_run_valid=true",
+        "operator_confirmation_recorded=true",
+        "provider_call_allowed_now=false",
+        "command_execution_allowed_now=false",
+        "invalid_chain_disabled=true",
+        "non_localhost_policy_disabled=true",
+        "raw_provider_body_disabled=true",
+        "No production DB",
+    ):
+        assert text in enablement_policy_md
+    assert (
+        "Recovery Executor Enablement Policy / 恢复执行器启用策略"
+        in enablement_policy_html
+    )
+    assert "Disabled By Policy / 因策略禁用" in enablement_policy_html
+    assert "<script" not in enablement_policy_html.casefold()
+    assert "src=" not in enablement_policy_html.casefold()
+    assert "http://" not in enablement_policy_html.casefold()
+    assert "https://" not in enablement_policy_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")
