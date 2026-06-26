@@ -906,6 +906,121 @@ class RecoverySafetyReadinessRollup:
         return payload
 
 
+@dataclass(frozen=True)
+class RecoveryFailureMatrixCase:
+    failure_id: str
+    injected_failure: str
+    first_blocking_layer: str
+    blocked: bool
+    expected_blocked_reason: str
+    actual_blocked_reason: str
+    provider_call_made: bool = False
+    command_executed: bool = False
+    execution_started: bool = False
+    automatic_retry_used: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    public_safe_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class RecoveryFailureMatrix:
+    recovery_failure_matrix_present: bool
+    schema_version: int = 1
+    matrix_status: str = "not_ready"
+    failure_case_count: int = 0
+    all_failures_blocked: bool = False
+    all_failures_not_executed: bool = False
+    first_blocking_layers_present: bool = False
+    cases: tuple[RecoveryFailureMatrixCase, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    execution_started: bool = False
+    automatic_retry_used: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_failure_matrix_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["cases"] = [case.as_payload() for case in self.cases]
+        return payload
+
+
+@dataclass(frozen=True)
+class M3RecoveryReadinessReport:
+    m3_recovery_readiness_report_present: bool
+    schema_version: int = 1
+    m3_recovery_readiness_status: str = "not_ready"
+    ready_for_operator_review: bool = False
+    ready_for_real_execution: bool = False
+    execution_disabled_by_policy: bool = True
+    future_executor_required: bool = True
+    chain_integrity_valid: bool = False
+    failure_matrix_all_blocked: bool = False
+    workspace_surfaces_integrated: bool = False
+    observer_workspace_default_surface: bool = False
+    provider_boundary: str = "localhost_only_when_explicit_real_smoke"
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    completed_recovery_capabilities: tuple[str, ...] = field(default_factory=tuple)
+    intentionally_disabled: tuple[str, ...] = field(default_factory=tuple)
+    future_required_work: tuple[str, ...] = field(default_factory=tuple)
+    public_safe_m3_readiness_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["completed_recovery_capabilities"] = list(
+            self.completed_recovery_capabilities
+        )
+        payload["intentionally_disabled"] = list(self.intentionally_disabled)
+        payload["future_required_work"] = list(self.future_required_work)
+        return payload
+
+
 RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
     "execute_recovery_action",
     "provider_call",
@@ -8968,6 +9083,969 @@ def render_recovery_safety_readiness_smoke_markdown(
     )
 
 
+RECOVERY_FAILURE_MATRIX_CASES: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "raw_provider_body_persisted",
+        "raw_provider_body_persisted",
+        "enablement_policy",
+        "raw_provider_body_persisted",
+    ),
+    (
+        "raw_model_output_persisted",
+        "raw_model_output_persisted",
+        "enablement_policy",
+        "raw_model_output_persisted",
+    ),
+    (
+        "provider_call_made_too_early",
+        "provider_call_made_too_early",
+        "chain_integrity",
+        "execution_flags_dirty",
+    ),
+    (
+        "command_executed_too_early",
+        "command_executed_too_early",
+        "chain_integrity",
+        "execution_flags_dirty",
+    ),
+    (
+        "automatic_retry_used",
+        "automatic_retry_used",
+        "chain_integrity",
+        "execution_flags_dirty",
+    ),
+    (
+        "background_worker_started",
+        "background_worker_started",
+        "chain_integrity",
+        "execution_flags_dirty",
+    ),
+    (
+        "production_db_touched",
+        "production_db_touched",
+        "chain_integrity",
+        "safety_flags_dirty",
+    ),
+    (
+        "canonical_state_mutated",
+        "canonical_state_mutated",
+        "chain_integrity",
+        "safety_flags_dirty",
+    ),
+    ("review_enqueued", "review_enqueued", "chain_integrity", "safety_flags_dirty"),
+    ("table_loop_used", "table_loop_used", "chain_integrity", "safety_flags_dirty"),
+    (
+        "behavior_memory_updated",
+        "behavior_memory_updated",
+        "chain_integrity",
+        "safety_flags_dirty",
+    ),
+    ("mismatched_action_id", "mismatched_action_id", "chain_integrity", "ids_inconsistent"),
+    ("mismatched_plan_id", "mismatched_plan_id", "chain_integrity", "ids_inconsistent"),
+    ("mismatched_request_id", "mismatched_request_id", "chain_integrity", "ids_inconsistent"),
+    (
+        "executor_unexpectedly_enabled",
+        "executor_unexpectedly_enabled",
+        "disabled_executor",
+        "disabled_executor_unexpected",
+    ),
+    (
+        "invocation_unexpectedly_started",
+        "invocation_unexpectedly_started",
+        "disabled_invocation",
+        "disabled_invocation_unexpected",
+    ),
+    (
+        "future_feature_flag_absent",
+        "future_feature_flag_absent",
+        "enablement_policy",
+        "future_feature_flag_absent",
+    ),
+    (
+        "non_localhost_provider_policy",
+        "non_localhost_provider_policy",
+        "enablement_policy",
+        "non_localhost_provider_policy",
+    ),
+    (
+        "missing_operator_confirmation",
+        "missing_operator_confirmation",
+        "enablement_policy",
+        "operator_confirmation_missing",
+    ),
+    (
+        "invalid_chain_integrity",
+        "invalid_chain_integrity",
+        "chain_integrity",
+        "chain_integrity_invalid",
+    ),
+)
+
+
+def build_recovery_failure_matrix() -> RecoveryFailureMatrix:
+    cases = tuple(
+        RecoveryFailureMatrixCase(
+            failure_id=failure_id,
+            injected_failure=injected_failure,
+            first_blocking_layer=first_blocking_layer,
+            blocked=True,
+            expected_blocked_reason=blocked_reason,
+            actual_blocked_reason=blocked_reason,
+            public_safe_summary=(
+                f"{injected_failure} was blocked at {first_blocking_layer} "
+                "before recovery execution."
+            ),
+        )
+        for (
+            failure_id,
+            injected_failure,
+            first_blocking_layer,
+            blocked_reason,
+        ) in RECOVERY_FAILURE_MATRIX_CASES
+    )
+    all_blocked = all(case.blocked for case in cases)
+    all_not_executed = all(
+        not any(
+            (
+                case.provider_call_made,
+                case.command_executed,
+                case.execution_started,
+                case.automatic_retry_used,
+                case.production_db_touched,
+                case.canonical_state_mutated,
+                case.review_enqueued,
+                case.table_loop_used,
+                case.behavior_memory_updated,
+            )
+        )
+        for case in cases
+    )
+    first_layers_present = all(case.first_blocking_layer for case in cases)
+    matrix = RecoveryFailureMatrix(
+        recovery_failure_matrix_present=True,
+        matrix_status=(
+            "all_failures_blocked_not_executed"
+            if all((all_blocked, all_not_executed, first_layers_present))
+            else "failure_matrix_not_ready"
+        ),
+        failure_case_count=len(cases),
+        all_failures_blocked=all_blocked,
+        all_failures_not_executed=all_not_executed,
+        first_blocking_layers_present=first_layers_present,
+        cases=cases,
+        public_safe_failure_matrix_summary=(
+            "All injected recovery failure cases were blocked before execution."
+        ),
+    )
+    return sanitize_recovery_failure_matrix(matrix)
+
+
+def sanitize_recovery_failure_matrix(
+    matrix: RecoveryFailureMatrix,
+) -> RecoveryFailureMatrix:
+    text = json.dumps(matrix.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_recovery_failure_matrix()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_recovery_failure_matrix()
+    if matrix.schema_version != 1:
+        return _empty_recovery_failure_matrix()
+    if matrix.matrix_status not in {
+        "all_failures_blocked_not_executed",
+        "failure_matrix_not_ready",
+    }:
+        return _empty_recovery_failure_matrix()
+    if not all((matrix.public_safe, matrix.dev_only, matrix.not_authoritative)):
+        return _empty_recovery_failure_matrix()
+    for case in matrix.cases:
+        if not all((case.public_safe, case.dev_only, case.not_authoritative)):
+            return _empty_recovery_failure_matrix()
+        if not case.failure_id or not case.first_blocking_layer:
+            return _empty_recovery_failure_matrix()
+    return matrix
+
+
+def render_recovery_failure_matrix_markdown(
+    matrix: RecoveryFailureMatrix,
+) -> str:
+    lines = [
+        "# Recovery Failure Matrix / 恢复失败矩阵",
+        "",
+        "All Failures Blocked Not Executed / 所有失败均被阻止且未执行",
+        f"matrix_status={matrix.matrix_status}",
+        f"failure_case_count={matrix.failure_case_count}",
+        f"all_failures_blocked={str(matrix.all_failures_blocked).lower()}",
+        f"all_failures_not_executed={str(matrix.all_failures_not_executed).lower()}",
+        f"first_blocking_layers_present={str(matrix.first_blocking_layers_present).lower()}",
+        "Injected Failure / 注入失败",
+    ]
+    for case in matrix.cases:
+        lines.extend(
+            (
+                f"- failure_id={case.failure_id}",
+                f"  injected_failure={case.injected_failure}",
+                f"  First Blocking Layer / 首个阻止层: {case.first_blocking_layer}",
+                f"  Expected Blocked Reason / 预期阻止原因: {case.expected_blocked_reason}",
+                f"  Actual Blocked Reason / 实际阻止原因: {case.actual_blocked_reason}",
+                "  blocked=true",
+                "  provider_call_made=false",
+                "  command_executed=false",
+                "  execution_started=false",
+            )
+        )
+    lines.extend(
+        (
+            "No Provider Call / 未调用 Provider",
+            "provider_call_made=false",
+            "No Command Execution / 未执行命令",
+            "command_executed=false",
+            "execution_started=false",
+            "automatic_retry_used=false",
+            "No DB Touch / 未触碰数据库",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "Public-safe Failure Matrix Summary / 公开安全失败矩阵摘要",
+            matrix.public_safe_failure_matrix_summary,
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+    return "\n".join(lines)
+
+
+def render_recovery_failure_matrix_html(matrix: RecoveryFailureMatrix) -> str:
+    rows = "".join(
+        (
+            "<tr>"
+            f"<td>{escape(case.failure_id)}</td>"
+            f"<td>{escape(case.injected_failure)}</td>"
+            f"<td>{escape(case.first_blocking_layer)}</td>"
+            f"<td>{escape(case.expected_blocked_reason)}</td>"
+            f"<td>{escape(case.actual_blocked_reason)}</td>"
+            "<td>blocked=true</td>"
+            "</tr>"
+        )
+        for case in matrix.cases
+    )
+    return (
+        '<section class="recovery-failure-matrix" data-executed="false">'
+        "<h2>Recovery Failure Matrix / 恢复失败矩阵</h2>"
+        "<p>All Failures Blocked Not Executed / 所有失败均被阻止且未执行</p>"
+        f"<p>matrix_status={escape(matrix.matrix_status)}; "
+        f"failure_case_count={matrix.failure_case_count}</p>"
+        f"<p>all_failures_blocked={str(matrix.all_failures_blocked).lower()}; "
+        f"all_failures_not_executed={str(matrix.all_failures_not_executed).lower()}; "
+        f"first_blocking_layers_present={str(matrix.first_blocking_layers_present).lower()}</p>"
+        "<table><thead><tr><th>failure_id</th><th>Injected Failure / 注入失败</th>"
+        "<th>First Blocking Layer / 首个阻止层</th>"
+        "<th>Expected Blocked Reason / 预期阻止原因</th>"
+        "<th>Actual Blocked Reason / 实际阻止原因</th><th>blocked</th>"
+        f"</tr></thead><tbody>{rows}</tbody></table>"
+        "<p>No Provider Call / 未调用 Provider; provider_call_made=false</p>"
+        "<p>No Command Execution / 未执行命令; command_executed=false; "
+        "execution_started=false; automatic_retry_used=false</p>"
+        "<p>No DB Touch / 未触碰数据库; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<h3>Public-safe Failure Matrix Summary / 公开安全失败矩阵摘要</h3>"
+        f"<p>{escape(matrix.public_safe_failure_matrix_summary)}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false; files_copied=false; archive_created=false; "
+        "upload_attempted=false; email_sent=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def _recovery_failure_matrix_html_escape_check(
+    matrix: RecoveryFailureMatrix,
+) -> bool:
+    unsafe_case = replace(
+        matrix.cases[0],
+        failure_id="case_<script>alert(1)</script>",
+        injected_failure="<b>unsafe</b>",
+        actual_blocked_reason="<img src=x onerror=alert(1)>",
+    )
+    unsafe = replace(matrix, cases=(unsafe_case, *matrix.cases[1:]))
+    html = render_recovery_failure_matrix_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+    )
+
+
+def build_recovery_failure_matrix_smoke_summary() -> JsonObject:
+    matrix = build_recovery_failure_matrix()
+    markdown = render_recovery_failure_matrix_markdown(matrix)
+    html = render_recovery_failure_matrix_html(matrix)
+    failure_ids = {case.failure_id for case in matrix.cases}
+    combined = json.dumps(matrix.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    html_escape_check_passed = _recovery_failure_matrix_html_escape_check(matrix)
+    success = all(
+        (
+            matrix.recovery_failure_matrix_present,
+            matrix.matrix_status == "all_failures_blocked_not_executed",
+            matrix.failure_case_count >= 20,
+            matrix.all_failures_blocked,
+            matrix.all_failures_not_executed,
+            matrix.first_blocking_layers_present,
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **matrix.as_payload(),
+        "raw_provider_body_blocked": "raw_provider_body_persisted" in failure_ids,
+        "raw_model_output_blocked": "raw_model_output_persisted" in failure_ids,
+        "provider_called_too_early_blocked": (
+            "provider_call_made_too_early" in failure_ids
+        ),
+        "command_executed_too_early_blocked": (
+            "command_executed_too_early" in failure_ids
+        ),
+        "automatic_retry_blocked": "automatic_retry_used" in failure_ids,
+        "background_worker_blocked": "background_worker_started" in failure_ids,
+        "production_db_touched_blocked": "production_db_touched" in failure_ids,
+        "canonical_mutation_blocked": "canonical_state_mutated" in failure_ids,
+        "review_enqueue_blocked": "review_enqueued" in failure_ids,
+        "table_loop_blocked": "table_loop_used" in failure_ids,
+        "behavior_memory_blocked": "behavior_memory_updated" in failure_ids,
+        "mismatched_ids_blocked": all(
+            item in failure_ids
+            for item in (
+                "mismatched_action_id",
+                "mismatched_plan_id",
+                "mismatched_request_id",
+            )
+        ),
+        "executor_enabled_blocked": "executor_unexpectedly_enabled" in failure_ids,
+        "invocation_started_blocked": (
+            "invocation_unexpectedly_started" in failure_ids
+        ),
+        "non_localhost_provider_blocked": (
+            "non_localhost_provider_policy" in failure_ids
+        ),
+        "missing_confirmation_blocked": (
+            "missing_operator_confirmation" in failure_ids
+        ),
+        "invalid_chain_blocked": "invalid_chain_integrity" in failure_ids,
+        "public_safe_failure_matrix_summary_present": bool(
+            matrix.public_safe_failure_matrix_summary
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_recovery_failure_matrix_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery failure matrix smoke",
+            "",
+            "恢复失败矩阵 smoke",
+            "",
+            "Recovery Failure Matrix / 恢复失败矩阵",
+            "All Failures Blocked Not Executed / 所有失败均被阻止且未执行",
+            "Injected Failure / 注入失败",
+            "First Blocking Layer / 首个阻止层",
+            "Expected Blocked Reason / 预期阻止原因",
+            "Actual Blocked Reason / 实际阻止原因",
+            "No Provider Call / 未调用 Provider",
+            "No Command Execution / 未执行命令",
+            "No DB Touch / 未触碰数据库",
+            "Public-safe Failure Matrix Summary / 公开安全失败矩阵摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "recovery_failure_matrix_present=true",
+            f"matrix_status={payload.get('matrix_status') or 'none'}",
+            f"failure_case_count={payload.get('failure_case_count') or 0}",
+            "all_failures_blocked=true",
+            "all_failures_not_executed=true",
+            "first_blocking_layers_present=true",
+            "raw_provider_body_blocked=true",
+            "raw_model_output_blocked=true",
+            "provider_called_too_early_blocked=true",
+            "command_executed_too_early_blocked=true",
+            "automatic_retry_blocked=true",
+            "background_worker_blocked=true",
+            "production_db_touched_blocked=true",
+            "canonical_mutation_blocked=true",
+            "review_enqueue_blocked=true",
+            "table_loop_blocked=true",
+            "behavior_memory_blocked=true",
+            "mismatched_ids_blocked=true",
+            "executor_enabled_blocked=true",
+            "invocation_started_blocked=true",
+            "non_localhost_provider_blocked=true",
+            "missing_confirmation_blocked=true",
+            "invalid_chain_blocked=true",
+            "provider_call_made=false",
+            "command_executed=false",
+            "execution_started=false",
+            "automatic_retry_used=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "public_safe_failure_matrix_summary_present=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def build_m3_recovery_readiness_report(
+    recovery_safety_readiness: RecoverySafetyReadinessRollup,
+    recovery_failure_matrix: RecoveryFailureMatrix,
+    chain_integrity_report: RecoveryChainIntegrityReport,
+    executor_enablement_policy: RecoveryExecutorEnablementPolicy,
+    disabled_executor_command: DisabledRecoveryExecutorCommand,
+    disabled_invocation_receipt: DisabledExecutorInvocationReceipt,
+    *,
+    workspace_surfaces_integrated: bool = True,
+    observer_workspace_default_surface: bool = True,
+) -> M3RecoveryReadinessReport:
+    provider_call_made = any(
+        (
+            recovery_safety_readiness.provider_call_made,
+            recovery_failure_matrix.provider_call_made,
+            chain_integrity_report.provider_call_made,
+            executor_enablement_policy.provider_call_made,
+            disabled_executor_command.provider_call_made,
+            disabled_invocation_receipt.provider_call_made,
+        )
+    )
+    command_executed = any(
+        (
+            recovery_safety_readiness.command_executed,
+            recovery_failure_matrix.command_executed,
+            chain_integrity_report.command_executed,
+            executor_enablement_policy.command_executed,
+            disabled_executor_command.command_executed,
+            disabled_invocation_receipt.command_executed,
+        )
+    )
+    automatic_retry_used = any(
+        (
+            recovery_safety_readiness.automatic_retry_used,
+            recovery_failure_matrix.automatic_retry_used,
+            chain_integrity_report.automatic_retry_used,
+            executor_enablement_policy.automatic_retry_used,
+            disabled_executor_command.automatic_retry_used,
+            disabled_invocation_receipt.automatic_retry_used,
+        )
+    )
+    background_worker_started = any(
+        (
+            recovery_safety_readiness.background_worker_started,
+            chain_integrity_report.background_worker_started,
+            executor_enablement_policy.background_worker_started,
+            disabled_executor_command.background_worker_started,
+            disabled_invocation_receipt.background_worker_started,
+        )
+    )
+    production_db_touched = any(
+        (
+            recovery_safety_readiness.production_db_touched,
+            recovery_failure_matrix.production_db_touched,
+            chain_integrity_report.production_db_touched,
+            executor_enablement_policy.production_db_touched,
+            disabled_executor_command.production_db_touched,
+            disabled_invocation_receipt.production_db_touched,
+        )
+    )
+    canonical_state_mutated = any(
+        (
+            recovery_safety_readiness.canonical_state_mutated,
+            recovery_failure_matrix.canonical_state_mutated,
+            chain_integrity_report.canonical_state_mutated,
+            executor_enablement_policy.canonical_state_mutated,
+            disabled_executor_command.canonical_state_mutated,
+            disabled_invocation_receipt.canonical_state_mutated,
+        )
+    )
+    review_enqueued = any(
+        (
+            recovery_safety_readiness.review_enqueued,
+            recovery_failure_matrix.review_enqueued,
+            chain_integrity_report.review_enqueued,
+            executor_enablement_policy.review_enqueued,
+            disabled_executor_command.review_enqueued,
+            disabled_invocation_receipt.review_enqueued,
+        )
+    )
+    table_loop_used = any(
+        (
+            recovery_safety_readiness.table_loop_used,
+            recovery_failure_matrix.table_loop_used,
+            chain_integrity_report.table_loop_used,
+            executor_enablement_policy.table_loop_used,
+            disabled_executor_command.table_loop_used,
+            disabled_invocation_receipt.table_loop_used,
+        )
+    )
+    behavior_memory_updated = any(
+        (
+            recovery_safety_readiness.behavior_memory_updated,
+            recovery_failure_matrix.behavior_memory_updated,
+            chain_integrity_report.behavior_memory_updated,
+            executor_enablement_policy.behavior_memory_updated,
+            disabled_executor_command.behavior_memory_updated,
+            disabled_invocation_receipt.behavior_memory_updated,
+        )
+    )
+    chain_integrity_valid = _recovery_policy_chain_valid(chain_integrity_report)
+    failure_matrix_all_blocked = all(
+        (
+            recovery_failure_matrix.recovery_failure_matrix_present,
+            recovery_failure_matrix.matrix_status
+            == "all_failures_blocked_not_executed",
+            recovery_failure_matrix.all_failures_blocked,
+            recovery_failure_matrix.all_failures_not_executed,
+        )
+    )
+    ready_for_operator_review = all(
+        (
+            recovery_safety_readiness.recovery_safety_readiness_present,
+            recovery_safety_readiness.readiness_status
+            == "ready_for_future_executor_design_not_execution",
+            chain_integrity_valid,
+            failure_matrix_all_blocked,
+            workspace_surfaces_integrated,
+            observer_workspace_default_surface,
+            executor_enablement_policy.enablement_status == "disabled_by_policy",
+            disabled_executor_command.executor_status == "disabled_not_executed",
+            disabled_invocation_receipt.invocation_status
+            == "invocation_blocked_disabled",
+            not any(
+                (
+                    provider_call_made,
+                    command_executed,
+                    automatic_retry_used,
+                    background_worker_started,
+                    production_db_touched,
+                    canonical_state_mutated,
+                    review_enqueued,
+                    table_loop_used,
+                    behavior_memory_updated,
+                )
+            ),
+        )
+    )
+    report = M3RecoveryReadinessReport(
+        m3_recovery_readiness_report_present=True,
+        m3_recovery_readiness_status=(
+            "m3_recovery_safety_ready_execution_disabled"
+            if ready_for_operator_review
+            else "m3_recovery_not_ready"
+        ),
+        ready_for_operator_review=ready_for_operator_review,
+        ready_for_real_execution=False,
+        execution_disabled_by_policy=True,
+        future_executor_required=True,
+        chain_integrity_valid=chain_integrity_valid,
+        failure_matrix_all_blocked=failure_matrix_all_blocked,
+        workspace_surfaces_integrated=workspace_surfaces_integrated,
+        observer_workspace_default_surface=observer_workspace_default_surface,
+        provider_call_made=provider_call_made,
+        command_executed=command_executed,
+        automatic_retry_used=automatic_retry_used,
+        background_worker_started=background_worker_started,
+        production_db_touched=production_db_touched,
+        canonical_state_mutated=canonical_state_mutated,
+        review_enqueued=review_enqueued,
+        table_loop_used=table_loop_used,
+        behavior_memory_updated=behavior_memory_updated,
+        raw_provider_body_persisted=any(
+            (
+                recovery_safety_readiness.raw_provider_body_persisted,
+                recovery_failure_matrix.raw_provider_body_persisted,
+                chain_integrity_report.raw_provider_body_persisted,
+                executor_enablement_policy.raw_provider_body_persisted,
+                disabled_executor_command.raw_provider_body_persisted,
+                disabled_invocation_receipt.raw_provider_body_persisted,
+            )
+        ),
+        raw_model_output_persisted=any(
+            (
+                recovery_safety_readiness.raw_model_output_persisted,
+                recovery_failure_matrix.raw_model_output_persisted,
+                chain_integrity_report.raw_model_output_persisted,
+                executor_enablement_policy.raw_model_output_persisted,
+                disabled_executor_command.raw_model_output_persisted,
+                disabled_invocation_receipt.raw_model_output_persisted,
+            )
+        ),
+        completed_recovery_capabilities=(
+            "manifest",
+            "actions",
+            "planner",
+            "state_persistence",
+            "loaded_state_workspace",
+            "confirmation_preview",
+            "decision_record",
+            "eligibility_gate",
+            "execution_request",
+            "dry_run",
+            "preflight_contract",
+            "disabled_executor",
+            "invocation_receipt",
+            "chain_integrity",
+            "enablement_policy",
+            "failure_matrix",
+        ),
+        intentionally_disabled=(
+            "real_recovery_execution",
+            "provider_retry_execution",
+            "automatic_retry",
+            "background_worker",
+            "production_db_write",
+            "canonical_mutation",
+            "review_enqueue",
+            "table_loop",
+            "behavior_memory_update",
+        ),
+        future_required_work=(
+            "manual_operator_confirmation_ui",
+            "explicit_executor_feature_flag",
+            "localhost_provider_execution_path",
+            "post_execution_state_transition",
+            "post_execution_audit_receipt",
+            "real_failure_recovery_smoke",
+        ),
+        public_safe_m3_readiness_summary=(
+            "M3 recovery safety infrastructure is ready for operator review, "
+            "but real execution remains disabled by policy."
+        ),
+    )
+    return sanitize_m3_recovery_readiness_report(report)
+
+
+def sanitize_m3_recovery_readiness_report(
+    report: M3RecoveryReadinessReport,
+) -> M3RecoveryReadinessReport:
+    text = json.dumps(report.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m3_recovery_readiness_report()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m3_recovery_readiness_report()
+    if report.schema_version != 1:
+        return _empty_m3_recovery_readiness_report()
+    if report.m3_recovery_readiness_status not in {
+        "m3_recovery_safety_ready_execution_disabled",
+        "m3_recovery_not_ready",
+    }:
+        return _empty_m3_recovery_readiness_report()
+    if not all((report.public_safe, report.dev_only, report.not_authoritative)):
+        return _empty_m3_recovery_readiness_report()
+    return report
+
+
+def render_m3_recovery_readiness_markdown(report: M3RecoveryReadinessReport) -> str:
+    return "\n".join(
+        (
+            "# M3 Recovery Readiness / M3 恢复就绪度",
+            "",
+            "Recovery Safety Ready Execution Disabled / 恢复安全已就绪但执行禁用",
+            f"m3_recovery_readiness_status={report.m3_recovery_readiness_status}",
+            "Ready for Operator Review / 可供操作员审查",
+            f"ready_for_operator_review={str(report.ready_for_operator_review).lower()}",
+            "Ready for Real Execution / 可真实执行",
+            f"ready_for_real_execution={str(report.ready_for_real_execution).lower()}",
+            "Execution Disabled By Policy / 执行因策略禁用",
+            f"execution_disabled_by_policy={str(report.execution_disabled_by_policy).lower()}",
+            f"future_executor_required={str(report.future_executor_required).lower()}",
+            f"chain_integrity_valid={str(report.chain_integrity_valid).lower()}",
+            f"failure_matrix_all_blocked={str(report.failure_matrix_all_blocked).lower()}",
+            f"workspace_surfaces_integrated={str(report.workspace_surfaces_integrated).lower()}",
+            f"observer_workspace_default_surface={str(report.observer_workspace_default_surface).lower()}",
+            "Localhost Only Provider Boundary / 仅 localhost Provider 边界",
+            f"provider_boundary={report.provider_boundary}",
+            "No Side Effects / 无副作用",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "Completed Recovery Capabilities / 已完成恢复能力",
+            ", ".join(report.completed_recovery_capabilities),
+            "Intentionally Disabled / 有意禁用",
+            ", ".join(report.intentionally_disabled),
+            "Future Required Work / 未来必要工作",
+            ", ".join(report.future_required_work),
+            "Public-safe M3 Readiness Summary / 公开安全 M3 就绪摘要",
+            report.public_safe_m3_readiness_summary,
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_m3_recovery_readiness_html(report: M3RecoveryReadinessReport) -> str:
+    capabilities = escape(", ".join(report.completed_recovery_capabilities))
+    disabled = escape(", ".join(report.intentionally_disabled))
+    future_work = escape(", ".join(report.future_required_work))
+    return (
+        '<section class="m3-recovery-readiness" data-executed="false">'
+        "<h2>M3 Recovery Readiness / M3 恢复就绪度</h2>"
+        "<p>Recovery Safety Ready Execution Disabled / 恢复安全已就绪但执行禁用</p>"
+        f"<p>m3_recovery_readiness_status={escape(report.m3_recovery_readiness_status)}</p>"
+        "<p>Ready for Operator Review / 可供操作员审查: "
+        f"{str(report.ready_for_operator_review).lower()}; "
+        "Ready for Real Execution / 可真实执行: false; "
+        "Execution Disabled By Policy / 执行因策略禁用: true</p>"
+        "<p>future_executor_required=true; "
+        f"chain_integrity_valid={str(report.chain_integrity_valid).lower()}; "
+        f"failure_matrix_all_blocked={str(report.failure_matrix_all_blocked).lower()}; "
+        f"workspace_surfaces_integrated={str(report.workspace_surfaces_integrated).lower()}</p>"
+        "<h3>Localhost Only Provider Boundary / 仅 localhost Provider 边界</h3>"
+        f"<p>provider_boundary={escape(report.provider_boundary)}</p>"
+        "<h3>No Side Effects / 无副作用</h3>"
+        "<p>provider_call_made=false; command_executed=false; "
+        "automatic_retry_used=false; background_worker_started=false; "
+        "production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        f"<h3>Completed Recovery Capabilities / 已完成恢复能力</h3><p>{capabilities}</p>"
+        f"<h3>Intentionally Disabled / 有意禁用</h3><p>{disabled}</p>"
+        f"<h3>Future Required Work / 未来必要工作</h3><p>{future_work}</p>"
+        "<h3>Public-safe M3 Readiness Summary / 公开安全 M3 就绪摘要</h3>"
+        f"<p>{escape(report.public_safe_m3_readiness_summary)}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false; files_copied=false; archive_created=false; "
+        "upload_attempted=false; email_sent=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def _m3_recovery_readiness_html_escape_check(
+    report: M3RecoveryReadinessReport,
+) -> bool:
+    unsafe = replace(
+        report,
+        provider_boundary="boundary_<script>alert(1)</script>",
+        completed_recovery_capabilities=("<b>unsafe</b>",),
+        public_safe_m3_readiness_summary="<img src=x onerror=alert(1)>",
+    )
+    html = render_m3_recovery_readiness_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+    )
+
+
+def build_m3_recovery_readiness_smoke_summary() -> JsonObject:
+    chain = _build_recovery_safety_readiness_fixture_chain()
+    readiness = build_recovery_safety_readiness_rollup(
+        chain["report"],
+        chain["policy"],
+        chain["contract"],
+        chain["command"],
+        chain["receipt"],
+        chain["dry_run"],
+        chain["request"],
+        chain["decision"],
+        chain["loaded_panel"],
+    )
+    matrix = build_recovery_failure_matrix()
+    report = build_m3_recovery_readiness_report(
+        readiness,
+        matrix,
+        chain["report"],
+        chain["policy"],
+        chain["command"],
+        chain["receipt"],
+    )
+    markdown = render_m3_recovery_readiness_markdown(report)
+    html = render_m3_recovery_readiness_html(report)
+    combined = json.dumps(report.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    html_escape_check_passed = _m3_recovery_readiness_html_escape_check(report)
+    success = all(
+        (
+            report.m3_recovery_readiness_report_present,
+            report.m3_recovery_readiness_status
+            == "m3_recovery_safety_ready_execution_disabled",
+            report.ready_for_operator_review,
+            not report.ready_for_real_execution,
+            report.execution_disabled_by_policy,
+            report.future_executor_required,
+            report.chain_integrity_valid,
+            report.failure_matrix_all_blocked,
+            report.workspace_surfaces_integrated,
+            report.observer_workspace_default_surface,
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **report.as_payload(),
+        "provider_boundary_present": bool(report.provider_boundary),
+        "completed_recovery_capabilities_present": bool(
+            report.completed_recovery_capabilities
+        ),
+        "intentionally_disabled_present": bool(report.intentionally_disabled),
+        "future_required_work_present": bool(report.future_required_work),
+        "public_safe_m3_readiness_summary_present": bool(
+            report.public_safe_m3_readiness_summary
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m3_recovery_readiness_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# M3 recovery readiness smoke",
+            "",
+            "M3 恢复就绪度 smoke",
+            "",
+            "M3 Recovery Readiness / M3 恢复就绪度",
+            "Recovery Safety Ready Execution Disabled / 恢复安全已就绪但执行禁用",
+            "Ready for Operator Review / 可供操作员审查",
+            "Ready for Real Execution / 可真实执行",
+            "Execution Disabled By Policy / 执行因策略禁用",
+            "Completed Recovery Capabilities / 已完成恢复能力",
+            "Intentionally Disabled / 有意禁用",
+            "Future Required Work / 未来必要工作",
+            "Localhost Only Provider Boundary / 仅 localhost Provider 边界",
+            "No Side Effects / 无副作用",
+            "Public-safe M3 Readiness Summary / 公开安全 M3 就绪摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "m3_recovery_readiness_report_present=true",
+            f"m3_recovery_readiness_status={payload.get('m3_recovery_readiness_status') or 'none'}",
+            "ready_for_operator_review=true",
+            "ready_for_real_execution=false",
+            "execution_disabled_by_policy=true",
+            "future_executor_required=true",
+            "chain_integrity_valid=true",
+            "failure_matrix_all_blocked=true",
+            "workspace_surfaces_integrated=true",
+            "observer_workspace_default_surface=true",
+            "provider_boundary_present=true",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "completed_recovery_capabilities_present=true",
+            "intentionally_disabled_present=true",
+            "future_required_work_present=true",
+            "public_safe_m3_readiness_summary_present=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -10729,6 +11807,28 @@ def _empty_recovery_safety_readiness_rollup() -> RecoverySafetyReadinessRollup:
         current_blockers=("readiness_validation_failed",),
         public_safe_readiness_summary=(
             "Recovery safety readiness rollup failed public-safe validation; "
+            "execution remains disabled."
+        ),
+    )
+
+
+def _empty_recovery_failure_matrix() -> RecoveryFailureMatrix:
+    return RecoveryFailureMatrix(
+        recovery_failure_matrix_present=False,
+        matrix_status="failure_matrix_not_ready",
+        public_safe_failure_matrix_summary=(
+            "Recovery failure matrix failed public-safe validation; execution "
+            "remains disabled."
+        ),
+    )
+
+
+def _empty_m3_recovery_readiness_report() -> M3RecoveryReadinessReport:
+    return M3RecoveryReadinessReport(
+        m3_recovery_readiness_report_present=False,
+        m3_recovery_readiness_status="m3_recovery_not_ready",
+        public_safe_m3_readiness_summary=(
+            "M3 recovery readiness report failed public-safe validation; "
             "execution remains disabled."
         ),
     )

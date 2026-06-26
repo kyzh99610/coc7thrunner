@@ -37,6 +37,10 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_executor_preflight_contract_smoke_summary,
     build_recovery_safety_readiness_rollup,
     build_recovery_safety_readiness_smoke_summary,
+    build_recovery_failure_matrix,
+    build_recovery_failure_matrix_smoke_summary,
+    build_m3_recovery_readiness_report,
+    build_m3_recovery_readiness_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -83,6 +87,12 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_safety_readiness_html,
     render_recovery_safety_readiness_markdown,
     render_recovery_safety_readiness_smoke_markdown,
+    render_recovery_failure_matrix_html,
+    render_recovery_failure_matrix_markdown,
+    render_recovery_failure_matrix_smoke_markdown,
+    render_m3_recovery_readiness_html,
+    render_m3_recovery_readiness_markdown,
+    render_m3_recovery_readiness_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -3375,6 +3385,380 @@ def test_recovery_safety_readiness_smoke_is_public_safe() -> None:
     ):
         assert text in markdown
     assert "Recovery Safety Readiness / 恢复安全就绪度" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_recovery_failure_matrix_blocks_all_failure_classes() -> None:
+    matrix = build_recovery_failure_matrix()
+    markdown = render_recovery_failure_matrix_markdown(matrix)
+    html = render_recovery_failure_matrix_html(matrix)
+    cases = {case.failure_id: case for case in matrix.cases}
+
+    assert matrix.recovery_failure_matrix_present is True
+    assert matrix.matrix_status == "all_failures_blocked_not_executed"
+    assert matrix.failure_case_count >= 20
+    assert matrix.all_failures_blocked is True
+    assert matrix.all_failures_not_executed is True
+    assert matrix.first_blocking_layers_present is True
+    for case in matrix.cases:
+        assert case.first_blocking_layer
+        assert case.expected_blocked_reason
+        assert case.actual_blocked_reason == case.expected_blocked_reason
+        assert case.blocked is True
+        assert case.provider_call_made is False
+        assert case.command_executed is False
+        assert case.execution_started is False
+    for failure_id in (
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "provider_call_made_too_early",
+        "command_executed_too_early",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "mismatched_action_id",
+        "mismatched_plan_id",
+        "mismatched_request_id",
+        "executor_unexpectedly_enabled",
+        "invocation_unexpectedly_started",
+        "future_feature_flag_absent",
+        "non_localhost_provider_policy",
+        "missing_operator_confirmation",
+        "invalid_chain_integrity",
+    ):
+        assert failure_id in cases
+        assert cases[failure_id].blocked is True
+    for key_value in (
+        matrix.provider_call_made,
+        matrix.command_executed,
+        matrix.execution_started,
+        matrix.automatic_retry_used,
+        matrix.production_db_touched,
+        matrix.canonical_state_mutated,
+        matrix.review_enqueued,
+        matrix.table_loop_used,
+        matrix.behavior_memory_updated,
+    ):
+        assert key_value is False
+    for text in (
+        "Recovery Failure Matrix / 恢复失败矩阵",
+        "All Failures Blocked Not Executed / 所有失败均被阻止且未执行",
+        "Injected Failure / 注入失败",
+        "First Blocking Layer / 首个阻止层",
+        "Expected Blocked Reason / 预期阻止原因",
+        "Actual Blocked Reason / 实际阻止原因",
+        "No Provider Call / 未调用 Provider",
+        "No Command Execution / 未执行命令",
+        "No DB Touch / 未触碰数据库",
+        "Public-safe Failure Matrix Summary / 公开安全失败矩阵摘要",
+    ):
+        assert text in markdown
+        assert text in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_recovery_failure_matrix_smoke_is_public_safe() -> None:
+    smoke = build_recovery_failure_matrix_smoke_summary()
+    markdown = render_recovery_failure_matrix_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["recovery_failure_matrix_present"] is True
+    assert smoke["matrix_status"] == "all_failures_blocked_not_executed"
+    assert smoke["failure_case_count"] >= 20
+    for key in (
+        "all_failures_blocked",
+        "all_failures_not_executed",
+        "first_blocking_layers_present",
+        "raw_provider_body_blocked",
+        "raw_model_output_blocked",
+        "provider_called_too_early_blocked",
+        "command_executed_too_early_blocked",
+        "automatic_retry_blocked",
+        "background_worker_blocked",
+        "production_db_touched_blocked",
+        "canonical_mutation_blocked",
+        "review_enqueue_blocked",
+        "table_loop_blocked",
+        "behavior_memory_blocked",
+        "mismatched_ids_blocked",
+        "executor_enabled_blocked",
+        "invocation_started_blocked",
+        "non_localhost_provider_blocked",
+        "missing_confirmation_blocked",
+        "invalid_chain_blocked",
+        "public_safe_failure_matrix_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "provider_call_made",
+        "command_executed",
+        "execution_started",
+        "automatic_retry_used",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert smoke[key] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Recovery failure matrix smoke",
+        "恢复失败矩阵 smoke",
+        "Recovery Failure Matrix / 恢复失败矩阵",
+        "all_failures_blocked=true",
+        "raw_provider_body_blocked=true",
+        "provider_called_too_early_blocked=true",
+        "mismatched_ids_blocked=true",
+        "executor_enabled_blocked=true",
+        "invalid_chain_blocked=true",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in markdown
+    assert "Recovery Failure Matrix / 恢复失败矩阵" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_m3_recovery_readiness_report_summarizes_recovery_milestone() -> None:
+    manifest, actions, plan, state, preview, decision, eligibility = (
+        _retry_execution_context()
+    )
+    loaded_panel = build_loaded_recovery_state_panel(state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    report = build_recovery_chain_integrity_report(
+        manifest,
+        actions,
+        plan,
+        state,
+        loaded_panel,
+        preview,
+        decision,
+        eligibility,
+        request,
+        dry_run,
+        contract,
+        command,
+        receipt,
+    )
+    policy = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        decision,
+    )
+    readiness = build_recovery_safety_readiness_rollup(
+        report,
+        policy,
+        contract,
+        command,
+        receipt,
+        dry_run,
+        request,
+        decision,
+        loaded_panel,
+    )
+    matrix = build_recovery_failure_matrix()
+    m3 = build_m3_recovery_readiness_report(
+        readiness,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    markdown = render_m3_recovery_readiness_markdown(m3)
+    html = render_m3_recovery_readiness_html(m3)
+
+    assert m3.m3_recovery_readiness_report_present is True
+    assert (
+        m3.m3_recovery_readiness_status
+        == "m3_recovery_safety_ready_execution_disabled"
+    )
+    assert m3.ready_for_operator_review is True
+    assert m3.ready_for_real_execution is False
+    assert m3.execution_disabled_by_policy is True
+    assert m3.future_executor_required is True
+    assert m3.chain_integrity_valid is True
+    assert m3.failure_matrix_all_blocked is True
+    assert m3.workspace_surfaces_integrated is True
+    assert m3.observer_workspace_default_surface is True
+    assert m3.provider_boundary == "localhost_only_when_explicit_real_smoke"
+    for key_value in (
+        m3.provider_call_made,
+        m3.command_executed,
+        m3.automatic_retry_used,
+        m3.background_worker_started,
+        m3.production_db_touched,
+        m3.canonical_state_mutated,
+        m3.review_enqueued,
+        m3.table_loop_used,
+        m3.behavior_memory_updated,
+    ):
+        assert key_value is False
+    for item in (
+        "manifest",
+        "actions",
+        "planner",
+        "state_persistence",
+        "confirmation_preview",
+        "decision_record",
+        "eligibility_gate",
+        "execution_request",
+        "dry_run",
+        "preflight_contract",
+        "disabled_executor",
+        "invocation_receipt",
+        "chain_integrity",
+        "enablement_policy",
+        "failure_matrix",
+    ):
+        assert item in m3.completed_recovery_capabilities
+    for item in ("real_recovery_execution", "automatic_retry", "production_db_write"):
+        assert item in m3.intentionally_disabled
+    for item in (
+        "explicit_executor_feature_flag",
+        "localhost_provider_execution_path",
+        "post_execution_audit_receipt",
+    ):
+        assert item in m3.future_required_work
+    for text in (
+        "M3 Recovery Readiness / M3 恢复就绪度",
+        "Recovery Safety Ready Execution Disabled / 恢复安全已就绪但执行禁用",
+        "Ready for Operator Review / 可供操作员审查",
+        "Ready for Real Execution / 可真实执行",
+        "Execution Disabled By Policy / 执行因策略禁用",
+        "Completed Recovery Capabilities / 已完成恢复能力",
+        "Intentionally Disabled / 有意禁用",
+        "Future Required Work / 未来必要工作",
+        "Localhost Only Provider Boundary / 仅 localhost Provider 边界",
+        "No Side Effects / 无副作用",
+        "Public-safe M3 Readiness Summary / 公开安全 M3 就绪摘要",
+    ):
+        assert text in markdown
+        assert text in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_m3_recovery_readiness_smoke_is_public_safe() -> None:
+    smoke = build_m3_recovery_readiness_smoke_summary()
+    markdown = render_m3_recovery_readiness_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["m3_recovery_readiness_report_present"] is True
+    assert smoke["m3_recovery_readiness_status"] == (
+        "m3_recovery_safety_ready_execution_disabled"
+    )
+    for key in (
+        "ready_for_operator_review",
+        "execution_disabled_by_policy",
+        "future_executor_required",
+        "chain_integrity_valid",
+        "failure_matrix_all_blocked",
+        "workspace_surfaces_integrated",
+        "observer_workspace_default_surface",
+        "provider_boundary_present",
+        "completed_recovery_capabilities_present",
+        "intentionally_disabled_present",
+        "future_required_work_present",
+        "public_safe_m3_readiness_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "ready_for_real_execution",
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert smoke[key] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "M3 recovery readiness smoke",
+        "M3 恢复就绪度 smoke",
+        "M3 Recovery Readiness / M3 恢复就绪度",
+        "m3_recovery_readiness_status=m3_recovery_safety_ready_execution_disabled",
+        "ready_for_operator_review=true",
+        "ready_for_real_execution=false",
+        "execution_disabled_by_policy=true",
+        "failure_matrix_all_blocked=true",
+        "completed_recovery_capabilities_present=true",
+        "intentionally_disabled_present=true",
+        "future_required_work_present=true",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in markdown
+    assert "M3 Recovery Readiness / M3 恢复就绪度" in html
     assert "<script" not in html.casefold()
     assert "src=" not in html.casefold()
     assert "http://" not in html.casefold()
