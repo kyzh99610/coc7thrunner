@@ -174,6 +174,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_SMOKE_JSON_NAME,
     FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_SMOKE_MD_NAME,
     FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_PREVIEW_NAME,
+    WORKSPACE_M3_CLOSURE_CONSTRAINTS_SMOKE_JSON_NAME,
+    WORKSPACE_M3_CLOSURE_CONSTRAINTS_SMOKE_MD_NAME,
+    WORKSPACE_M3_CLOSURE_CONSTRAINTS_PREVIEW_NAME,
+    M4_RECOVERY_EXECUTOR_PLANNING_SMOKE_JSON_NAME,
+    M4_RECOVERY_EXECUTOR_PLANNING_SMOKE_MD_NAME,
+    M4_RECOVERY_EXECUTOR_PLANNING_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -3491,6 +3497,72 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_SMOKE_JSON_NAME).exists()
     assert (tmp_path / FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_SMOKE_MD_NAME).exists()
     assert (tmp_path / FUTURE_RECOVERY_EXECUTOR_CONSTRAINTS_PREVIEW_NAME).exists()
+    workspace_closure_constraints = payload[
+        "workspace_m3_closure_constraints_smoke_summary"
+    ]
+    assert workspace_closure_constraints["success"] is True
+    assert workspace_closure_constraints["workspace_m3_closure_integrated"] is True
+    assert (
+        workspace_closure_constraints[
+            "workspace_future_executor_constraints_integrated"
+        ]
+        is True
+    )
+    assert workspace_closure_constraints["overview_includes_m3_closure"] is True
+    assert (
+        workspace_closure_constraints[
+            "overview_includes_future_executor_constraints"
+        ]
+        is True
+    )
+    assert workspace_closure_constraints["diagnostics_include_m3_closure"] is True
+    assert (
+        workspace_closure_constraints[
+            "diagnostics_include_future_executor_constraints"
+        ]
+        is True
+    )
+    assert workspace_closure_constraints["closure_status"] == (
+        "closed_for_operator_review_execution_disabled"
+    )
+    assert workspace_closure_constraints["constraints_status"] == (
+        "draft_constraints_execution_disabled"
+    )
+    assert workspace_closure_constraints["execution_enabled_now"] is False
+    assert workspace_closure_constraints["real_execution_ready"] is False
+    assert workspace_closure_constraints["provider_call_made"] is False
+    assert workspace_closure_constraints["command_executed"] is False
+    assert workspace_closure_constraints["automatic_retry_used"] is False
+    assert workspace_closure_constraints["background_worker_started"] is False
+    assert workspace_closure_constraints["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_M3_CLOSURE_CONSTRAINTS_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_M3_CLOSURE_CONSTRAINTS_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_M3_CLOSURE_CONSTRAINTS_PREVIEW_NAME).exists()
+    m4_planning = payload["m4_recovery_executor_planning_manifest_smoke_summary"]
+    assert m4_planning["success"] is True
+    assert m4_planning["m4_recovery_executor_planning_manifest_present"] is True
+    assert m4_planning["planning_manifest_id"] == (
+        "m4_recovery_executor_planning_manifest"
+    )
+    assert m4_planning["planning_status"] == (
+        "planned_not_active_execution_disabled"
+    )
+    assert m4_planning["m4_executor_active"] is False
+    assert m4_planning["execution_enabled_now"] is False
+    assert m4_planning["m3_closure_valid"] is True
+    assert m4_planning["future_constraints_valid"] is True
+    assert m4_planning["planned_scope_present"] is True
+    assert m4_planning["non_goals_present"] is True
+    assert m4_planning["required_gates_present"] is True
+    assert m4_planning["first_future_slices_present"] is True
+    assert m4_planning["provider_call_made"] is False
+    assert m4_planning["command_executed"] is False
+    assert m4_planning["automatic_retry_used"] is False
+    assert m4_planning["background_worker_started"] is False
+    assert m4_planning["forbidden_hits"] == []
+    assert (tmp_path / M4_RECOVERY_EXECUTOR_PLANNING_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M4_RECOVERY_EXECUTOR_PLANNING_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M4_RECOVERY_EXECUTOR_PLANNING_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -5733,6 +5805,75 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in constraints_html.casefold()
     assert "http://" not in constraints_html.casefold()
     assert "https://" not in constraints_html.casefold()
+    workspace_closure_md = (
+        tmp_path / WORKSPACE_M3_CLOSURE_CONSTRAINTS_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_closure_html = (
+        tmp_path / WORKSPACE_M3_CLOSURE_CONSTRAINTS_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Workspace M3 closure constraints smoke",
+        "M3 Recovery Closure / M3 恢复封口",
+        "Future Recovery Executor Design Constraints / 未来恢复执行器设计约束",
+        "Closed for Operator Review Execution Disabled / 已封口供操作员审查但执行禁用",
+        "Draft Constraints Execution Disabled / 约束草案且执行禁用",
+        "Future M4 Prerequisites / 未来 M4 前置条件",
+        "Forbidden By Default / 默认禁止",
+        "Allowed Future Modes / 未来允许模式",
+        "Requires Feature Flag / 需要功能开关",
+        "Requires Manual Operator Confirmation / 需要手动操作员确认",
+        "Requires Localhost Provider / 需要 localhost Provider",
+        "Requires Post-execution Audit / 需要执行后审计",
+        "workspace_m3_closure_integrated=true",
+        "workspace_future_executor_constraints_integrated=true",
+        "execution_enabled_now=false",
+        "real_execution_ready=false",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in workspace_closure_md
+    assert "M3 Recovery Closure / M3 恢复封口" in workspace_closure_html
+    assert (
+        "Future Recovery Executor Design Constraints / 未来恢复执行器设计约束"
+        in workspace_closure_html
+    )
+    assert "<script" not in workspace_closure_html.casefold()
+    assert "src=" not in workspace_closure_html.casefold()
+    assert "http://" not in workspace_closure_html.casefold()
+    assert "https://" not in workspace_closure_html.casefold()
+    m4_planning_md = (
+        tmp_path / M4_RECOVERY_EXECUTOR_PLANNING_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    m4_planning_html = (
+        tmp_path / M4_RECOVERY_EXECUTOR_PLANNING_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "M4 recovery executor planning smoke",
+        "M4 Recovery Executor Planning Manifest / M4 恢复执行器规划清单",
+        "Planned Not Active Execution Disabled / 已规划但未激活且执行禁用",
+        "M4 Executor Active / M4 执行器已激活",
+        "Planned Scope / 规划范围",
+        "Non-goals / 非目标",
+        "Required Gates / 必要闸门",
+        "First Future Slices / 首批未来切片",
+        "Public-safe Planning Summary / 公开安全规划摘要",
+        "planning_status=planned_not_active_execution_disabled",
+        "m4_executor_active=false",
+        "execution_enabled_now=false",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in m4_planning_md
+    assert (
+        "M4 Recovery Executor Planning Manifest / M4 恢复执行器规划清单"
+        in m4_planning_html
+    )
+    assert "<script" not in m4_planning_html.casefold()
+    assert "src=" not in m4_planning_html.casefold()
+    assert "http://" not in m4_planning_html.casefold()
+    assert "https://" not in m4_planning_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

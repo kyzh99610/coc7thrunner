@@ -49,6 +49,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m3_recovery_closure_record_smoke_summary,
     build_future_recovery_executor_design_constraints,
     build_future_recovery_executor_design_constraints_smoke_summary,
+    build_m4_recovery_executor_planning_manifest,
+    build_m4_recovery_executor_planning_manifest_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -113,6 +115,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_future_recovery_executor_design_constraints_html,
     render_future_recovery_executor_design_constraints_markdown,
     render_future_recovery_executor_design_constraints_smoke_markdown,
+    render_m4_recovery_executor_planning_html,
+    render_m4_recovery_executor_planning_markdown,
+    render_m4_recovery_executor_planning_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -3845,6 +3850,90 @@ def _accepted_m3_recovery_chain():
     return m3, matrix, report, policy, command, receipt
 
 
+def _accepted_m4_planning_inputs():
+    manifest, actions, plan, state, preview, decision, eligibility = (
+        _retry_execution_context()
+    )
+    loaded_panel = build_loaded_recovery_state_panel(state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    report = build_recovery_chain_integrity_report(
+        manifest,
+        actions,
+        plan,
+        state,
+        loaded_panel,
+        preview,
+        decision,
+        eligibility,
+        request,
+        dry_run,
+        contract,
+        command,
+        receipt,
+    )
+    policy = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        decision,
+    )
+    readiness = build_recovery_safety_readiness_rollup(
+        report,
+        policy,
+        contract,
+        command,
+        receipt,
+        dry_run,
+        request,
+        decision,
+        loaded_panel,
+    )
+    matrix = build_recovery_failure_matrix()
+    m3 = build_m3_recovery_readiness_report(
+        readiness,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    gate = build_m3_recovery_acceptance_gate(
+        m3,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    handoff = build_m3_recovery_handoff_summary(gate, m3, matrix, report)
+    closure = build_m3_recovery_closure_record(
+        handoff,
+        gate,
+        m3,
+        matrix,
+        report,
+        policy,
+    )
+    constraints = build_future_recovery_executor_design_constraints(
+        closure,
+        handoff,
+        policy,
+        contract,
+        matrix,
+    )
+    return closure, constraints, handoff, gate
+
+
 def test_m3_recovery_acceptance_gate_accepts_operator_review_only() -> None:
     m3, matrix, report, policy, command, receipt = _accepted_m3_recovery_chain()
     gate = build_m3_recovery_acceptance_gate(
@@ -4428,6 +4517,490 @@ def test_future_recovery_executor_design_constraints_smoke_is_public_safe() -> N
     assert smoke["forbidden_hits"] == []
     assert "constraints_status=draft_constraints_execution_disabled" in markdown
     assert "Future Recovery Executor Design Constraints" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+
+
+def test_m4_recovery_executor_planning_manifest_is_inactive() -> None:
+    m3, matrix, report, policy, command, receipt = _accepted_m3_recovery_chain()
+    gate = build_m3_recovery_acceptance_gate(
+        m3,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    handoff = build_m3_recovery_handoff_summary(gate, m3, matrix, report)
+    closure = build_m3_recovery_closure_record(
+        handoff,
+        gate,
+        m3,
+        matrix,
+        report,
+        policy,
+    )
+    constraints = build_future_recovery_executor_design_constraints(
+        closure,
+        handoff,
+        policy,
+        build_recovery_executor_preflight_contract(
+            build_recovery_execution_request(
+                build_recovery_confirmation_decision(
+                    build_recovery_confirmation_preview(
+                        build_run_recovery_state(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ],
+                            build_operator_recovery_actions(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ]
+                            ),
+                            build_recovery_action_plan(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ],
+                                build_operator_recovery_actions(
+                                    build_recovery_failure_fixtures()[
+                                        "invalid_json_mid_variant"
+                                    ]
+                                ),
+                                "retry_variant_2",
+                            ),
+                            run_id="m4_manifest_test",
+                        ),
+                        build_recovery_action_plan(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ],
+                            build_operator_recovery_actions(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ]
+                            ),
+                            "retry_variant_2",
+                        ),
+                    ),
+                    "confirm",
+                ),
+                build_recovery_execution_eligibility(
+                    build_recovery_confirmation_decision(
+                        build_recovery_confirmation_preview(
+                            build_run_recovery_state(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ],
+                                build_operator_recovery_actions(
+                                    build_recovery_failure_fixtures()[
+                                        "invalid_json_mid_variant"
+                                    ]
+                                ),
+                                build_recovery_action_plan(
+                                    build_recovery_failure_fixtures()[
+                                        "invalid_json_mid_variant"
+                                    ],
+                                    build_operator_recovery_actions(
+                                        build_recovery_failure_fixtures()[
+                                            "invalid_json_mid_variant"
+                                        ]
+                                    ),
+                                    "retry_variant_2",
+                                ),
+                                run_id="m4_manifest_test",
+                            ),
+                            build_recovery_action_plan(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ],
+                                build_operator_recovery_actions(
+                                    build_recovery_failure_fixtures()[
+                                        "invalid_json_mid_variant"
+                                    ]
+                                ),
+                                "retry_variant_2",
+                            ),
+                        ),
+                        "confirm",
+                    ),
+                    build_recovery_action_plan(
+                        build_recovery_failure_fixtures()[
+                            "invalid_json_mid_variant"
+                        ],
+                        build_operator_recovery_actions(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ]
+                        ),
+                        "retry_variant_2",
+                    ),
+                    build_run_recovery_state(
+                        build_recovery_failure_fixtures()[
+                            "invalid_json_mid_variant"
+                        ],
+                        build_operator_recovery_actions(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ]
+                        ),
+                        build_recovery_action_plan(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ],
+                            build_operator_recovery_actions(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ]
+                            ),
+                            "retry_variant_2",
+                        ),
+                        run_id="m4_manifest_test",
+                    ),
+                ),
+            ),
+            build_recovery_execution_dry_run(
+                build_recovery_execution_request(
+                    build_recovery_confirmation_decision(
+                        build_recovery_confirmation_preview(
+                            build_run_recovery_state(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ],
+                                build_operator_recovery_actions(
+                                    build_recovery_failure_fixtures()[
+                                        "invalid_json_mid_variant"
+                                    ]
+                                ),
+                                build_recovery_action_plan(
+                                    build_recovery_failure_fixtures()[
+                                        "invalid_json_mid_variant"
+                                    ],
+                                    build_operator_recovery_actions(
+                                        build_recovery_failure_fixtures()[
+                                            "invalid_json_mid_variant"
+                                        ]
+                                    ),
+                                    "retry_variant_2",
+                                ),
+                                run_id="m4_manifest_test",
+                            ),
+                            build_recovery_action_plan(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ],
+                                build_operator_recovery_actions(
+                                    build_recovery_failure_fixtures()[
+                                        "invalid_json_mid_variant"
+                                    ]
+                                ),
+                                "retry_variant_2",
+                            ),
+                        ),
+                        "confirm",
+                    ),
+                    build_recovery_execution_eligibility(
+                        build_recovery_confirmation_decision(
+                            build_recovery_confirmation_preview(
+                                build_run_recovery_state(
+                                    build_recovery_failure_fixtures()[
+                                        "invalid_json_mid_variant"
+                                    ],
+                                    build_operator_recovery_actions(
+                                        build_recovery_failure_fixtures()[
+                                            "invalid_json_mid_variant"
+                                        ]
+                                    ),
+                                    build_recovery_action_plan(
+                                        build_recovery_failure_fixtures()[
+                                            "invalid_json_mid_variant"
+                                        ],
+                                        build_operator_recovery_actions(
+                                            build_recovery_failure_fixtures()[
+                                                "invalid_json_mid_variant"
+                                            ]
+                                        ),
+                                        "retry_variant_2",
+                                    ),
+                                    run_id="m4_manifest_test",
+                                ),
+                                build_recovery_action_plan(
+                                    build_recovery_failure_fixtures()[
+                                        "invalid_json_mid_variant"
+                                    ],
+                                    build_operator_recovery_actions(
+                                        build_recovery_failure_fixtures()[
+                                            "invalid_json_mid_variant"
+                                        ]
+                                    ),
+                                    "retry_variant_2",
+                                ),
+                            ),
+                            "confirm",
+                        ),
+                        build_recovery_action_plan(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ],
+                            build_operator_recovery_actions(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ]
+                            ),
+                            "retry_variant_2",
+                        ),
+                        build_run_recovery_state(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ],
+                            build_operator_recovery_actions(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ]
+                            ),
+                            build_recovery_action_plan(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ],
+                                build_operator_recovery_actions(
+                                    build_recovery_failure_fixtures()[
+                                        "invalid_json_mid_variant"
+                                    ]
+                                ),
+                                "retry_variant_2",
+                            ),
+                            run_id="m4_manifest_test",
+                        ),
+                    ),
+                )
+            ),
+            build_recovery_execution_eligibility(
+                build_recovery_confirmation_decision(
+                    build_recovery_confirmation_preview(
+                        build_run_recovery_state(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ],
+                            build_operator_recovery_actions(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ]
+                            ),
+                            build_recovery_action_plan(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ],
+                                build_operator_recovery_actions(
+                                    build_recovery_failure_fixtures()[
+                                        "invalid_json_mid_variant"
+                                    ]
+                                ),
+                                "retry_variant_2",
+                            ),
+                            run_id="m4_manifest_test",
+                        ),
+                        build_recovery_action_plan(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ],
+                            build_operator_recovery_actions(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ]
+                            ),
+                            "retry_variant_2",
+                        ),
+                    ),
+                    "confirm",
+                ),
+                build_recovery_action_plan(
+                    build_recovery_failure_fixtures()["invalid_json_mid_variant"],
+                    build_operator_recovery_actions(
+                        build_recovery_failure_fixtures()[
+                            "invalid_json_mid_variant"
+                        ]
+                    ),
+                    "retry_variant_2",
+                ),
+                build_run_recovery_state(
+                    build_recovery_failure_fixtures()["invalid_json_mid_variant"],
+                    build_operator_recovery_actions(
+                        build_recovery_failure_fixtures()[
+                            "invalid_json_mid_variant"
+                        ]
+                    ),
+                    build_recovery_action_plan(
+                        build_recovery_failure_fixtures()[
+                            "invalid_json_mid_variant"
+                        ],
+                        build_operator_recovery_actions(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ]
+                        ),
+                        "retry_variant_2",
+                    ),
+                    run_id="m4_manifest_test",
+                ),
+            ),
+            build_recovery_confirmation_decision(
+                build_recovery_confirmation_preview(
+                    build_run_recovery_state(
+                        build_recovery_failure_fixtures()[
+                            "invalid_json_mid_variant"
+                        ],
+                        build_operator_recovery_actions(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ]
+                        ),
+                        build_recovery_action_plan(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ],
+                            build_operator_recovery_actions(
+                                build_recovery_failure_fixtures()[
+                                    "invalid_json_mid_variant"
+                                ]
+                            ),
+                            "retry_variant_2",
+                        ),
+                        run_id="m4_manifest_test",
+                    ),
+                    build_recovery_action_plan(
+                        build_recovery_failure_fixtures()[
+                            "invalid_json_mid_variant"
+                        ],
+                        build_operator_recovery_actions(
+                            build_recovery_failure_fixtures()[
+                                "invalid_json_mid_variant"
+                            ]
+                        ),
+                        "retry_variant_2",
+                    ),
+                ),
+                "confirm",
+            ),
+            build_run_recovery_state(
+                build_recovery_failure_fixtures()["invalid_json_mid_variant"],
+                build_operator_recovery_actions(
+                    build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+                ),
+                build_recovery_action_plan(
+                    build_recovery_failure_fixtures()["invalid_json_mid_variant"],
+                    build_operator_recovery_actions(
+                        build_recovery_failure_fixtures()[
+                            "invalid_json_mid_variant"
+                        ]
+                    ),
+                    "retry_variant_2",
+                ),
+                run_id="m4_manifest_test",
+            ),
+        ),
+        matrix,
+    )
+    manifest = build_m4_recovery_executor_planning_manifest(
+        closure,
+        constraints,
+        handoff,
+        gate,
+    )
+    markdown = render_m4_recovery_executor_planning_markdown(manifest)
+    html = render_m4_recovery_executor_planning_html(manifest)
+
+    assert manifest.m4_recovery_executor_planning_manifest_present is True
+    assert manifest.planning_status == "planned_not_active_execution_disabled"
+    assert manifest.m4_executor_active is False
+    assert manifest.execution_enabled_now is False
+    assert manifest.m3_closure_required is True
+    assert manifest.m3_closure_valid is True
+    assert manifest.future_constraints_required is True
+    assert manifest.future_constraints_valid is True
+    assert "manual_operator_confirmed_localhost_retry" in manifest.planned_scope
+    assert "manual_operator_confirmed_skip_with_audit" in manifest.planned_scope
+    assert "post_execution_audit_receipt" in manifest.planned_scope
+    assert "automatic_retry" in manifest.non_goals
+    assert "background_worker_execution" in manifest.non_goals
+    assert "non_localhost_provider_execution" in manifest.non_goals
+    assert "explicit_executor_feature_flag" in manifest.required_gates
+    assert "manual_operator_confirmation_ui" in manifest.required_gates
+    assert "valid_chain_integrity" in manifest.required_gates
+    assert "localhost_provider_only" in manifest.required_gates
+    assert "post_execution_audit_receipt" in manifest.required_gates
+    assert "operator confirmation UI stub" in manifest.first_future_slices
+    assert "post execution audit receipt schema" in manifest.first_future_slices
+    for value in (
+        manifest.provider_call_made,
+        manifest.command_executed,
+        manifest.automatic_retry_used,
+        manifest.background_worker_started,
+        manifest.production_db_touched,
+        manifest.canonical_state_mutated,
+        manifest.review_enqueued,
+        manifest.table_loop_used,
+        manifest.behavior_memory_updated,
+    ):
+        assert value is False
+    assert "M4 Recovery Executor Planning Manifest" in markdown
+    assert "Planned Not Active Execution Disabled" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+
+
+def test_m4_recovery_executor_planning_smoke_is_public_safe() -> None:
+    smoke = build_m4_recovery_executor_planning_manifest_smoke_summary()
+    markdown = render_m4_recovery_executor_planning_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["m4_recovery_executor_planning_manifest_present"] is True
+    assert smoke["planning_status"] == "planned_not_active_execution_disabled"
+    for key in (
+        "m3_closure_required",
+        "m3_closure_valid",
+        "future_constraints_required",
+        "future_constraints_valid",
+        "planned_scope_present",
+        "non_goals_present",
+        "required_gates_present",
+        "first_future_slices_present",
+        "public_safe_planning_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "m4_executor_active",
+        "execution_enabled_now",
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert smoke[key] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    assert "planning_status=planned_not_active_execution_disabled" in markdown
+    assert "M4 Recovery Executor Planning Manifest" in html
     assert "<script" not in html.casefold()
     assert "src=" not in html.casefold()
 

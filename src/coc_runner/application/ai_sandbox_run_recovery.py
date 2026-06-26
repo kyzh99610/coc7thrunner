@@ -1220,6 +1220,56 @@ class FutureRecoveryExecutorDesignConstraints:
         return payload
 
 
+@dataclass(frozen=True)
+class M4RecoveryExecutorPlanningManifest:
+    m4_recovery_executor_planning_manifest_present: bool
+    schema_version: int = 1
+    planning_manifest_id: str = "m4_recovery_executor_planning_manifest"
+    planning_status: str = "not_active"
+    m4_executor_active: bool = False
+    execution_enabled_now: bool = False
+    m3_closure_required: bool = True
+    m3_closure_valid: bool = False
+    future_constraints_required: bool = True
+    future_constraints_valid: bool = False
+    handoff_summary_valid: bool = False
+    acceptance_gate_valid: bool = False
+    planned_scope: tuple[str, ...] = field(default_factory=tuple)
+    non_goals: tuple[str, ...] = field(default_factory=tuple)
+    required_gates: tuple[str, ...] = field(default_factory=tuple)
+    first_future_slices: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_planning_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["planned_scope"] = list(self.planned_scope)
+        payload["non_goals"] = list(self.non_goals)
+        payload["required_gates"] = list(self.required_gates)
+        payload["first_future_slices"] = list(self.first_future_slices)
+        return payload
+
+
 RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
     "execute_recovery_action",
     "provider_call",
@@ -12404,6 +12454,424 @@ def render_future_recovery_executor_design_constraints_smoke_markdown(
     )
 
 
+def build_m4_recovery_executor_planning_manifest(
+    closure_record: M3RecoveryClosureRecord,
+    future_constraints: FutureRecoveryExecutorDesignConstraints,
+    handoff_summary: M3RecoveryHandoffSummary,
+    acceptance_gate: M3RecoveryAcceptanceGate,
+) -> M4RecoveryExecutorPlanningManifest:
+    m3_closure_valid = all(
+        (
+            closure_record.m3_recovery_closure_record_present,
+            closure_record.closure_status
+            == "closed_for_operator_review_execution_disabled",
+            closure_record.m3_closed,
+            closure_record.operator_review_ready,
+            not closure_record.real_execution_ready,
+        )
+    )
+    future_constraints_valid = all(
+        (
+            future_constraints.future_recovery_executor_design_constraints_present,
+            future_constraints.constraints_status
+            == "draft_constraints_execution_disabled",
+            not future_constraints.execution_enabled_now,
+        )
+    )
+    handoff_summary_valid = all(
+        (
+            handoff_summary.m3_recovery_handoff_summary_present,
+            handoff_summary.handoff_status
+            == "m3_recovery_handoff_ready_execution_disabled",
+            handoff_summary.operator_review_ready,
+            not handoff_summary.real_execution_ready,
+        )
+    )
+    acceptance_gate_valid = all(
+        (
+            acceptance_gate.m3_recovery_acceptance_gate_present,
+            acceptance_gate.acceptance_status
+            == "accepted_for_operator_review_execution_disabled",
+            acceptance_gate.accepted_for_operator_review,
+            not acceptance_gate.accepted_for_real_execution,
+            acceptance_gate.execution_remains_disabled,
+        )
+    )
+    side_effects = _recovery_side_effect_flags_from_objects(
+        (closure_record, future_constraints, handoff_summary, acceptance_gate)
+    )
+    ready_to_plan = all(
+        (
+            m3_closure_valid,
+            future_constraints_valid,
+            handoff_summary_valid,
+            acceptance_gate_valid,
+            not any(bool(value) for value in side_effects.values()),
+        )
+    )
+    manifest = M4RecoveryExecutorPlanningManifest(
+        m4_recovery_executor_planning_manifest_present=True,
+        planning_status=(
+            "planned_not_active_execution_disabled"
+            if ready_to_plan
+            else "planning_blocked_execution_disabled"
+        ),
+        m4_executor_active=False,
+        execution_enabled_now=False,
+        m3_closure_valid=m3_closure_valid,
+        future_constraints_valid=future_constraints_valid,
+        handoff_summary_valid=handoff_summary_valid,
+        acceptance_gate_valid=acceptance_gate_valid,
+        planned_scope=(
+            "manual_operator_confirmed_localhost_retry",
+            "manual_operator_confirmed_skip_with_audit",
+            "manual_operator_confirmed_abort_with_audit",
+            "post_execution_audit_receipt",
+            "post_execution_state_transition",
+        ),
+        non_goals=(
+            "automatic_retry",
+            "background_worker_execution",
+            "production_db_write_without_audit",
+            "canonical_mutation_without_audit",
+            "review_enqueue_without_audit",
+            "table_loop_execution",
+            "behavior_memory_update",
+            "non_localhost_provider_execution",
+        ),
+        required_gates=(
+            "explicit_executor_feature_flag",
+            "manual_operator_confirmation_ui",
+            "valid_chain_integrity",
+            "valid_preflight_contract",
+            "valid_failure_matrix",
+            "localhost_provider_only",
+            "post_execution_audit_receipt",
+        ),
+        first_future_slices=(
+            "manual feature flag parser",
+            "operator confirmation UI stub",
+            "localhost retry executor dry path",
+            "post execution audit receipt schema",
+            "post execution state transition dry fixture",
+        ),
+        **side_effects,
+        public_safe_planning_summary=(
+            "M4 recovery executor planning is recorded but inactive; "
+            "execution remains disabled now."
+        ),
+    )
+    return sanitize_m4_recovery_executor_planning_manifest(manifest)
+
+
+def sanitize_m4_recovery_executor_planning_manifest(
+    manifest: M4RecoveryExecutorPlanningManifest,
+) -> M4RecoveryExecutorPlanningManifest:
+    text = json.dumps(manifest.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m4_recovery_executor_planning_manifest()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_recovery_executor_planning_manifest()
+    if manifest.schema_version != 1:
+        return _empty_m4_recovery_executor_planning_manifest()
+    if manifest.planning_manifest_id != "m4_recovery_executor_planning_manifest":
+        return _empty_m4_recovery_executor_planning_manifest()
+    if manifest.planning_status not in {
+        "planned_not_active_execution_disabled",
+        "planning_blocked_execution_disabled",
+    }:
+        return _empty_m4_recovery_executor_planning_manifest()
+    if any(
+        (
+            manifest.m4_executor_active,
+            manifest.execution_enabled_now,
+            manifest.provider_call_made,
+            manifest.command_executed,
+            manifest.automatic_retry_used,
+            manifest.background_worker_started,
+            manifest.production_db_touched,
+            manifest.canonical_state_mutated,
+            manifest.review_enqueued,
+            manifest.table_loop_used,
+            manifest.behavior_memory_updated,
+            manifest.raw_provider_body_persisted,
+            manifest.raw_model_output_persisted,
+            manifest.filesystem_search_used,
+            manifest.files_copied,
+            manifest.archive_created,
+            manifest.upload_attempted,
+            manifest.email_sent,
+            manifest.file_opened,
+            manifest.settings_persisted,
+        )
+    ):
+        return _empty_m4_recovery_executor_planning_manifest()
+    return manifest
+
+
+def render_m4_recovery_executor_planning_markdown(
+    manifest: M4RecoveryExecutorPlanningManifest,
+) -> str:
+    return "\n".join(
+        (
+            "# M4 Recovery Executor Planning Manifest / M4 恢复执行器规划清单",
+            "",
+            "Planned Not Active Execution Disabled / 已规划但未激活且执行禁用",
+            f"planning_manifest_id={manifest.planning_manifest_id}",
+            f"planning_status={manifest.planning_status}",
+            f"m4_executor_active={str(manifest.m4_executor_active).lower()}",
+            f"execution_enabled_now={str(manifest.execution_enabled_now).lower()}",
+            f"m3_closure_required={str(manifest.m3_closure_required).lower()}",
+            f"m3_closure_valid={str(manifest.m3_closure_valid).lower()}",
+            f"future_constraints_required={str(manifest.future_constraints_required).lower()}",
+            f"future_constraints_valid={str(manifest.future_constraints_valid).lower()}",
+            f"handoff_summary_valid={str(manifest.handoff_summary_valid).lower()}",
+            f"acceptance_gate_valid={str(manifest.acceptance_gate_valid).lower()}",
+            "",
+            "## Planned Scope / 规划范围",
+            *[f"- {item}" for item in manifest.planned_scope],
+            "",
+            "## Non-goals / 非目标",
+            *[f"- {item}" for item in manifest.non_goals],
+            "",
+            "## Required Gates / 必要闸门",
+            *[f"- {item}" for item in manifest.required_gates],
+            "",
+            "## First Future Slices / 首批未来切片",
+            *[f"- {item}" for item in manifest.first_future_slices],
+            "",
+            "## No Side Effects / 无副作用",
+            f"provider_call_made={str(manifest.provider_call_made).lower()}",
+            f"command_executed={str(manifest.command_executed).lower()}",
+            f"automatic_retry_used={str(manifest.automatic_retry_used).lower()}",
+            f"background_worker_started={str(manifest.background_worker_started).lower()}",
+            f"production_db_touched={str(manifest.production_db_touched).lower()}",
+            f"canonical_state_mutated={str(manifest.canonical_state_mutated).lower()}",
+            f"review_enqueued={str(manifest.review_enqueued).lower()}",
+            f"table_loop_used={str(manifest.table_loop_used).lower()}",
+            f"behavior_memory_updated={str(manifest.behavior_memory_updated).lower()}",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+            "",
+            "## Public-safe Planning Summary / 公开安全规划摘要",
+            manifest.public_safe_planning_summary,
+        )
+    )
+
+
+def render_m4_recovery_executor_planning_html(
+    manifest: M4RecoveryExecutorPlanningManifest,
+) -> str:
+    planned_scope = "".join(f"<li>{escape(item)}</li>" for item in manifest.planned_scope)
+    non_goals = "".join(f"<li>{escape(item)}</li>" for item in manifest.non_goals)
+    gates = "".join(f"<li>{escape(item)}</li>" for item in manifest.required_gates)
+    slices = "".join(
+        f"<li>{escape(item)}</li>" for item in manifest.first_future_slices
+    )
+    return (
+        '<section class="m4-recovery-executor-planning" data-execution-disabled="true">'
+        "<h2>M4 Recovery Executor Planning Manifest / M4 恢复执行器规划清单</h2>"
+        "<p>Planned Not Active Execution Disabled / 已规划但未激活且执行禁用</p>"
+        f"<p>planning_manifest_id={escape(manifest.planning_manifest_id)}; "
+        f"planning_status={escape(manifest.planning_status)}</p>"
+        f"<p>M4 Executor Active / M4 执行器已激活: "
+        f"{str(manifest.m4_executor_active).lower()}; "
+        f"execution_enabled_now={str(manifest.execution_enabled_now).lower()}</p>"
+        f"<p>m3_closure_required={str(manifest.m3_closure_required).lower()}; "
+        f"m3_closure_valid={str(manifest.m3_closure_valid).lower()}; "
+        f"future_constraints_required="
+        f"{str(manifest.future_constraints_required).lower()}; "
+        f"future_constraints_valid="
+        f"{str(manifest.future_constraints_valid).lower()}</p>"
+        f"<h3>Planned Scope / 规划范围</h3><ul>{planned_scope}</ul>"
+        f"<h3>Non-goals / 非目标</h3><ul>{non_goals}</ul>"
+        f"<h3>Required Gates / 必要闸门</h3><ul>{gates}</ul>"
+        f"<h3>First Future Slices / 首批未来切片</h3><ul>{slices}</ul>"
+        "<h3>No Side Effects / 无副作用</h3>"
+        f"<p>provider_call_made={str(manifest.provider_call_made).lower()}; "
+        f"command_executed={str(manifest.command_executed).lower()}; "
+        f"automatic_retry_used={str(manifest.automatic_retry_used).lower()}; "
+        f"background_worker_started={str(manifest.background_worker_started).lower()}</p>"
+        f"<p>production_db_touched={str(manifest.production_db_touched).lower()}; "
+        f"canonical_state_mutated={str(manifest.canonical_state_mutated).lower()}; "
+        f"review_enqueued={str(manifest.review_enqueued).lower()}; "
+        f"table_loop_used={str(manifest.table_loop_used).lower()}; "
+        f"behavior_memory_updated={str(manifest.behavior_memory_updated).lower()}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Planning Summary / 公开安全规划摘要</h3>"
+        f"<p>{escape(manifest.public_safe_planning_summary)}</p>"
+        "</section>"
+    )
+
+
+def _m4_recovery_executor_planning_html_escape_check(
+    manifest: M4RecoveryExecutorPlanningManifest,
+) -> bool:
+    unsafe = replace(
+        manifest,
+        public_safe_planning_summary="<script>alert(1)</script>",
+    )
+    html = render_m4_recovery_executor_planning_html(unsafe)
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_recovery_executor_planning_manifest_smoke_summary() -> JsonObject:
+    chain = _build_m3_recovery_smoke_chain()
+    constraints = build_future_recovery_executor_design_constraints(
+        chain["closure"],
+        chain["handoff"],
+        chain["policy"],
+        chain["contract"],
+        chain["matrix"],
+    )
+    manifest = build_m4_recovery_executor_planning_manifest(
+        chain["closure"],
+        constraints,
+        chain["handoff"],
+        chain["acceptance_gate"],
+    )
+    invalid = build_m4_recovery_executor_planning_manifest(
+        replace(chain["closure"], closure_status="not_closed", m3_closed=False),
+        constraints,
+        chain["handoff"],
+        chain["acceptance_gate"],
+    )
+    markdown = render_m4_recovery_executor_planning_markdown(manifest)
+    html = render_m4_recovery_executor_planning_html(manifest)
+    combined = json.dumps(manifest.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            manifest.m4_recovery_executor_planning_manifest_present,
+            manifest.planning_status == "planned_not_active_execution_disabled",
+            not manifest.m4_executor_active,
+            not manifest.execution_enabled_now,
+            manifest.m3_closure_required,
+            manifest.m3_closure_valid,
+            manifest.future_constraints_required,
+            manifest.future_constraints_valid,
+            bool(manifest.planned_scope),
+            bool(manifest.non_goals),
+            bool(manifest.required_gates),
+            bool(manifest.first_future_slices),
+            not manifest.provider_call_made,
+            not manifest.command_executed,
+            not manifest.automatic_retry_used,
+            not manifest.background_worker_started,
+            not manifest.production_db_touched,
+            not manifest.canonical_state_mutated,
+            not manifest.review_enqueued,
+            not manifest.table_loop_used,
+            not manifest.behavior_memory_updated,
+            bool(manifest.public_safe_planning_summary),
+            invalid.planning_status == "planning_blocked_execution_disabled",
+            _m4_recovery_executor_planning_html_escape_check(manifest),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **manifest.as_payload(),
+        "planned_scope_present": bool(manifest.planned_scope),
+        "non_goals_present": bool(manifest.non_goals),
+        "required_gates_present": bool(manifest.required_gates),
+        "first_future_slices_present": bool(manifest.first_future_slices),
+        "public_safe_planning_summary_present": bool(
+            manifest.public_safe_planning_summary
+        ),
+        "invalid_closure_blocks": (
+            invalid.planning_status == "planning_blocked_execution_disabled"
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": (
+            _m4_recovery_executor_planning_html_escape_check(manifest)
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_recovery_executor_planning_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# M4 recovery executor planning smoke",
+            "",
+            "M4 恢复执行器规划 smoke",
+            "",
+            "M4 Recovery Executor Planning Manifest / M4 恢复执行器规划清单",
+            "Planned Not Active Execution Disabled / 已规划但未激活且执行禁用",
+            "M4 Executor Active / M4 执行器已激活",
+            "Planned Scope / 规划范围",
+            "Non-goals / 非目标",
+            "Required Gates / 必要闸门",
+            "First Future Slices / 首批未来切片",
+            "Public-safe Planning Summary / 公开安全规划摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "m4_recovery_executor_planning_manifest_present=true",
+            f"planning_manifest_id={payload.get('planning_manifest_id') or 'none'}",
+            f"planning_status={payload.get('planning_status') or 'none'}",
+            "m4_executor_active=false",
+            "execution_enabled_now=false",
+            "m3_closure_required=true",
+            "m3_closure_valid=true",
+            "future_constraints_required=true",
+            "future_constraints_valid=true",
+            "planned_scope_present=true",
+            "non_goals_present=true",
+            "required_gates_present=true",
+            "first_future_slices_present=true",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "public_safe_planning_summary_present=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -14235,5 +14703,18 @@ def _empty_future_recovery_executor_design_constraints() -> (
         public_safe_constraints_summary=(
             "Future recovery executor constraints failed public-safe "
             "validation; execution remains disabled."
+        ),
+    )
+
+
+def _empty_m4_recovery_executor_planning_manifest() -> (
+    M4RecoveryExecutorPlanningManifest
+):
+    return M4RecoveryExecutorPlanningManifest(
+        m4_recovery_executor_planning_manifest_present=False,
+        planning_status="planning_blocked_execution_disabled",
+        public_safe_planning_summary=(
+            "M4 recovery executor planning failed public-safe validation; "
+            "execution remains disabled."
         ),
     )

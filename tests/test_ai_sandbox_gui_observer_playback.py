@@ -67,6 +67,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_recovery_executor_enablement_policy_smoke_summary,
     build_workspace_m3_recovery_readiness_smoke_summary,
     build_workspace_m3_recovery_acceptance_gate_smoke_summary,
+    build_workspace_m3_closure_constraints_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -141,6 +142,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_recovery_executor_enablement_policy_smoke_markdown,
     render_workspace_m3_recovery_readiness_smoke_markdown,
     render_workspace_m3_recovery_acceptance_gate_smoke_markdown,
+    render_workspace_m3_closure_constraints_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -197,6 +199,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_failure_matrix,
     build_m3_recovery_readiness_report,
     build_m3_recovery_acceptance_gate,
+    build_m3_recovery_handoff_summary,
+    build_m3_recovery_closure_record,
+    build_future_recovery_executor_design_constraints,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
     build_local_provider_run_recovery_manifest,
@@ -6681,6 +6686,100 @@ def test_workspace_m3_recovery_acceptance_gate_is_visible(
     assert "https://" not in html.casefold()
 
 
+def test_workspace_m3_closure_constraints_are_visible(tmp_path: Path) -> None:
+    playback = _playback(tmp_path)
+    closure, constraints = _m3_recovery_closure_workspace_inputs()
+    workspace = build_observer_workspace(
+        playback,
+        m3_recovery_closure_record=closure,
+        future_recovery_executor_constraints=constraints,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    smoke = build_workspace_m3_closure_constraints_smoke_summary(
+        playback,
+        closure,
+        constraints,
+    )
+    smoke_markdown = render_workspace_m3_closure_constraints_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_m3_recovery_closure_integrated is True
+    assert workspace.workspace_future_executor_constraints_integrated is True
+    assert workspace.overview_includes_m3_recovery_closure is True
+    assert workspace.overview_includes_future_executor_constraints is True
+    assert workspace.diagnostics_include_m3_recovery_closure is True
+    assert workspace.diagnostics_include_future_executor_constraints is True
+    assert smoke["success"] is True
+    for key in (
+        "workspace_m3_closure_integrated",
+        "workspace_future_executor_constraints_integrated",
+        "overview_includes_m3_closure",
+        "overview_includes_future_executor_constraints",
+        "diagnostics_include_m3_closure",
+        "diagnostics_include_future_executor_constraints",
+        "m3_closed",
+        "future_feature_flag_required_visible",
+        "manual_operator_confirmation_required_visible",
+        "localhost_provider_required_visible",
+        "post_execution_audit_required_visible",
+        "forbidden_by_default_visible",
+        "allowed_future_modes_visible",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "execution_enabled_now",
+        "real_execution_ready",
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+    ):
+        assert smoke[key] is False
+    assert smoke["closure_status"] == "closed_for_operator_review_execution_disabled"
+    assert smoke["constraints_status"] == "draft_constraints_execution_disabled"
+    for text in (
+        "M3 Recovery Closure / M3 恢复封口",
+        "Closed for Operator Review Execution Disabled / 已封口供操作员审查但执行禁用",
+        "Future Recovery Executor Design Constraints / 未来恢复执行器设计约束",
+        "Draft Constraints Execution Disabled / 约束草案且执行禁用",
+        "Future M4 Prerequisites / 未来 M4 前置条件",
+        "Forbidden By Default / 默认禁止",
+        "Allowed Future Modes / 未来允许模式",
+        "Requires Feature Flag / 需要功能开关",
+        "Requires Manual Operator Confirmation / 需要手动操作员确认",
+        "Requires Localhost Provider / 需要 localhost Provider",
+        "Requires Post-execution Audit / 需要执行后审计",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in smoke_markdown
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
 def _m3_recovery_workspace_inputs():
     manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
     actions = build_operator_recovery_actions(manifest)
@@ -6756,6 +6855,99 @@ def _m3_recovery_workspace_inputs():
         receipt,
     )
     return m3, gate
+
+
+def _m3_recovery_closure_workspace_inputs():
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    loaded_panel = build_loaded_recovery_state_panel(state)
+    preview = build_recovery_confirmation_preview(state, plan)
+    decision = build_recovery_confirmation_decision(preview, "confirm")
+    eligibility = build_recovery_execution_eligibility(decision, plan, state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    report = build_recovery_chain_integrity_report(
+        manifest,
+        actions,
+        plan,
+        state,
+        loaded_panel,
+        preview,
+        decision,
+        eligibility,
+        request,
+        dry_run,
+        contract,
+        command,
+        receipt,
+    )
+    policy = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        decision,
+    )
+    readiness = build_recovery_safety_readiness_rollup(
+        report,
+        policy,
+        contract,
+        command,
+        receipt,
+        dry_run,
+        request,
+        decision,
+        loaded_panel,
+    )
+    matrix = build_recovery_failure_matrix()
+    m3 = build_m3_recovery_readiness_report(
+        readiness,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    gate = build_m3_recovery_acceptance_gate(
+        m3,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    handoff = build_m3_recovery_handoff_summary(gate, m3, matrix, report)
+    closure = build_m3_recovery_closure_record(
+        handoff,
+        gate,
+        m3,
+        matrix,
+        report,
+        policy,
+    )
+    constraints = build_future_recovery_executor_design_constraints(
+        closure,
+        handoff,
+        policy,
+        contract,
+        matrix,
+    )
+    return closure, constraints
 
 
 def _playback(
