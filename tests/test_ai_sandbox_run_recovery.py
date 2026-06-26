@@ -43,6 +43,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m3_recovery_readiness_smoke_summary,
     build_m3_recovery_acceptance_gate,
     build_m3_recovery_acceptance_gate_smoke_summary,
+    build_m3_recovery_handoff_summary,
+    build_m3_recovery_handoff_summary_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -98,6 +100,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m3_recovery_acceptance_html,
     render_m3_recovery_acceptance_markdown,
     render_m3_recovery_acceptance_gate_smoke_markdown,
+    render_m3_recovery_handoff_html,
+    render_m3_recovery_handoff_markdown,
+    render_m3_recovery_handoff_summary_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -4029,6 +4034,161 @@ def test_m3_recovery_acceptance_gate_smoke_is_public_safe() -> None:
     ):
         assert text in markdown
     assert "M3 Recovery Acceptance Gate / M3 恢复验收闸门" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_m3_recovery_handoff_summary_accepts_review_ready_chain() -> None:
+    m3, matrix, report, policy, command, receipt = _accepted_m3_recovery_chain()
+    gate = build_m3_recovery_acceptance_gate(
+        m3,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    summary = build_m3_recovery_handoff_summary(gate, m3, matrix, report)
+    markdown = render_m3_recovery_handoff_markdown(summary)
+    html = render_m3_recovery_handoff_html(summary)
+
+    assert summary.m3_recovery_handoff_summary_present is True
+    assert summary.handoff_status == "m3_recovery_handoff_ready_execution_disabled"
+    assert summary.operator_review_ready is True
+    assert summary.real_execution_ready is False
+    assert summary.execution_disabled_by_policy is True
+    assert summary.acceptance_gate_valid is True
+    assert summary.readiness_report_valid is True
+    assert summary.failure_matrix_valid is True
+    assert summary.chain_integrity_valid is True
+    assert summary.workspace_surfaces_valid is True
+    assert "recovery planning" in summary.completed_summary
+    assert "eligibility gate" in summary.completed_summary
+    assert "execution dry-run" in summary.completed_summary
+    assert "disabled executor scaffold" in summary.completed_summary
+    assert "failure matrix" in summary.completed_summary
+    assert "M3 acceptance gate" in summary.completed_summary
+    assert "real recovery execution" in summary.intentionally_disabled_summary
+    assert "provider retry execution" in summary.intentionally_disabled_summary
+    assert "automatic retry" in summary.intentionally_disabled_summary
+    assert "production DB write" in summary.intentionally_disabled_summary
+    assert "canonical mutation" in summary.intentionally_disabled_summary
+    assert "explicit executor feature flag" in summary.future_work_summary
+    assert "manual operator confirmation UI" in summary.future_work_summary
+    assert "localhost provider execution path" in summary.future_work_summary
+    assert "post-execution audit receipt" in summary.future_work_summary
+    for value in (
+        summary.provider_call_made,
+        summary.command_executed,
+        summary.automatic_retry_used,
+        summary.background_worker_started,
+        summary.production_db_touched,
+        summary.canonical_state_mutated,
+        summary.review_enqueued,
+        summary.table_loop_used,
+        summary.behavior_memory_updated,
+    ):
+        assert value is False
+    assert "M3 Recovery Handoff Summary / M3 恢复交接摘要" in markdown
+    assert "Handoff Ready Execution Disabled / 交接就绪但执行禁用" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+
+
+def test_m3_recovery_handoff_summary_blocks_invalid_acceptance_gate() -> None:
+    m3, matrix, report, policy, command, receipt = _accepted_m3_recovery_chain()
+    gate = build_m3_recovery_acceptance_gate(
+        m3,
+        matrix,
+        report,
+        policy,
+        command,
+        receipt,
+    )
+    blocked = build_m3_recovery_handoff_summary(
+        replace(gate, acceptance_status="blocked_for_operator_review"),
+        m3,
+        matrix,
+        report,
+    )
+
+    assert blocked.m3_recovery_handoff_summary_present is True
+    assert blocked.handoff_status == "m3_recovery_handoff_not_ready"
+    assert blocked.operator_review_ready is False
+    assert blocked.real_execution_ready is False
+
+
+def test_m3_recovery_handoff_summary_smoke_is_public_safe() -> None:
+    smoke = build_m3_recovery_handoff_summary_smoke_summary()
+    markdown = render_m3_recovery_handoff_summary_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["m3_recovery_handoff_summary_present"] is True
+    assert smoke["handoff_status"] == (
+        "m3_recovery_handoff_ready_execution_disabled"
+    )
+    for key in (
+        "operator_review_ready",
+        "execution_disabled_by_policy",
+        "acceptance_gate_valid",
+        "readiness_report_valid",
+        "failure_matrix_valid",
+        "chain_integrity_valid",
+        "workspace_surfaces_valid",
+        "completed_summary_present",
+        "intentionally_disabled_summary_present",
+        "future_work_summary_present",
+        "public_safe_handoff_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "real_execution_ready",
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert smoke[key] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "M3 recovery handoff summary smoke",
+        "M3 Recovery Handoff Summary / M3 恢复交接摘要",
+        "handoff_status=m3_recovery_handoff_ready_execution_disabled",
+        "operator_review_ready=true",
+        "real_execution_ready=false",
+        "acceptance_gate_valid=true",
+        "completed_summary_present=true",
+        "intentionally_disabled_summary_present=true",
+        "future_work_summary_present=true",
+        "No production DB",
+    ):
+        assert text in markdown
+    assert "M3 Recovery Handoff Summary / M3 恢复交接摘要" in html
     assert "<script" not in html.casefold()
     assert "src=" not in html.casefold()
     assert "http://" not in html.casefold()

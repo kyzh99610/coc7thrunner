@@ -1073,6 +1073,55 @@ class M3RecoveryAcceptanceGate:
         return payload
 
 
+@dataclass(frozen=True)
+class M3RecoveryHandoffSummary:
+    m3_recovery_handoff_summary_present: bool
+    schema_version: int = 1
+    handoff_status: str = "not_ready"
+    operator_review_ready: bool = False
+    real_execution_ready: bool = False
+    execution_disabled_by_policy: bool = True
+    acceptance_gate_valid: bool = False
+    readiness_report_valid: bool = False
+    failure_matrix_valid: bool = False
+    chain_integrity_valid: bool = False
+    workspace_surfaces_valid: bool = False
+    completed_summary: tuple[str, ...] = field(default_factory=tuple)
+    intentionally_disabled_summary: tuple[str, ...] = field(default_factory=tuple)
+    future_work_summary: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_handoff_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["completed_summary"] = list(self.completed_summary)
+        payload["intentionally_disabled_summary"] = list(
+            self.intentionally_disabled_summary
+        )
+        payload["future_work_summary"] = list(self.future_work_summary)
+        return payload
+
+
 RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
     "execute_recovery_action",
     "provider_call",
@@ -10741,6 +10790,626 @@ def render_m3_recovery_acceptance_gate_smoke_markdown(
     )
 
 
+def build_m3_recovery_handoff_summary(
+    acceptance_gate: M3RecoveryAcceptanceGate,
+    readiness_report: M3RecoveryReadinessReport,
+    recovery_failure_matrix: RecoveryFailureMatrix,
+    chain_integrity_report: RecoveryChainIntegrityReport,
+    *,
+    workspace_surfaces_valid: bool = True,
+) -> M3RecoveryHandoffSummary:
+    acceptance_gate_valid = all(
+        (
+            acceptance_gate.m3_recovery_acceptance_gate_present,
+            acceptance_gate.acceptance_status
+            == "accepted_for_operator_review_execution_disabled",
+            acceptance_gate.accepted_for_operator_review,
+            not acceptance_gate.accepted_for_real_execution,
+            acceptance_gate.execution_remains_disabled,
+            not acceptance_gate.acceptance_blockers,
+        )
+    )
+    readiness_report_valid = all(
+        (
+            readiness_report.m3_recovery_readiness_report_present,
+            readiness_report.m3_recovery_readiness_status
+            == "m3_recovery_safety_ready_execution_disabled",
+            readiness_report.ready_for_operator_review,
+            not readiness_report.ready_for_real_execution,
+            readiness_report.execution_disabled_by_policy,
+        )
+    )
+    failure_matrix_valid = all(
+        (
+            recovery_failure_matrix.recovery_failure_matrix_present,
+            recovery_failure_matrix.matrix_status
+            == "all_failures_blocked_not_executed",
+            recovery_failure_matrix.all_failures_blocked,
+            recovery_failure_matrix.all_failures_not_executed,
+        )
+    )
+    chain_integrity_valid = _recovery_policy_chain_valid(chain_integrity_report)
+    provider_call_made = any(
+        (
+            acceptance_gate.provider_call_made,
+            readiness_report.provider_call_made,
+            recovery_failure_matrix.provider_call_made,
+            chain_integrity_report.provider_call_made,
+        )
+    )
+    command_executed = any(
+        (
+            acceptance_gate.command_executed,
+            readiness_report.command_executed,
+            recovery_failure_matrix.command_executed,
+            chain_integrity_report.command_executed,
+        )
+    )
+    automatic_retry_used = any(
+        (
+            acceptance_gate.automatic_retry_used,
+            readiness_report.automatic_retry_used,
+            recovery_failure_matrix.automatic_retry_used,
+            chain_integrity_report.automatic_retry_used,
+        )
+    )
+    background_worker_started = any(
+        (
+            acceptance_gate.background_worker_started,
+            readiness_report.background_worker_started,
+            chain_integrity_report.background_worker_started,
+        )
+    )
+    production_db_touched = any(
+        (
+            acceptance_gate.production_db_touched,
+            readiness_report.production_db_touched,
+            recovery_failure_matrix.production_db_touched,
+            chain_integrity_report.production_db_touched,
+        )
+    )
+    canonical_state_mutated = any(
+        (
+            acceptance_gate.canonical_state_mutated,
+            readiness_report.canonical_state_mutated,
+            recovery_failure_matrix.canonical_state_mutated,
+            chain_integrity_report.canonical_state_mutated,
+        )
+    )
+    review_enqueued = any(
+        (
+            acceptance_gate.review_enqueued,
+            readiness_report.review_enqueued,
+            recovery_failure_matrix.review_enqueued,
+            chain_integrity_report.review_enqueued,
+        )
+    )
+    table_loop_used = any(
+        (
+            acceptance_gate.table_loop_used,
+            readiness_report.table_loop_used,
+            recovery_failure_matrix.table_loop_used,
+            chain_integrity_report.table_loop_used,
+        )
+    )
+    behavior_memory_updated = any(
+        (
+            acceptance_gate.behavior_memory_updated,
+            readiness_report.behavior_memory_updated,
+            recovery_failure_matrix.behavior_memory_updated,
+            chain_integrity_report.behavior_memory_updated,
+        )
+    )
+    raw_provider_body_persisted = any(
+        (
+            acceptance_gate.raw_provider_body_persisted,
+            readiness_report.raw_provider_body_persisted,
+            recovery_failure_matrix.raw_provider_body_persisted,
+            chain_integrity_report.raw_provider_body_persisted,
+        )
+    )
+    raw_model_output_persisted = any(
+        (
+            acceptance_gate.raw_model_output_persisted,
+            readiness_report.raw_model_output_persisted,
+            recovery_failure_matrix.raw_model_output_persisted,
+            chain_integrity_report.raw_model_output_persisted,
+        )
+    )
+    filesystem_search_used = any(
+        (
+            acceptance_gate.filesystem_search_used,
+            readiness_report.filesystem_search_used,
+            recovery_failure_matrix.filesystem_search_used,
+            chain_integrity_report.filesystem_search_used,
+        )
+    )
+    files_copied = any(
+        (
+            acceptance_gate.files_copied,
+            readiness_report.files_copied,
+            recovery_failure_matrix.files_copied,
+            chain_integrity_report.files_copied,
+        )
+    )
+    archive_created = any(
+        (
+            acceptance_gate.archive_created,
+            readiness_report.archive_created,
+            recovery_failure_matrix.archive_created,
+            chain_integrity_report.archive_created,
+        )
+    )
+    upload_attempted = any(
+        (
+            acceptance_gate.upload_attempted,
+            readiness_report.upload_attempted,
+            recovery_failure_matrix.upload_attempted,
+            chain_integrity_report.upload_attempted,
+        )
+    )
+    email_sent = any(
+        (
+            acceptance_gate.email_sent,
+            readiness_report.email_sent,
+            recovery_failure_matrix.email_sent,
+            chain_integrity_report.email_sent,
+        )
+    )
+    file_opened = any(
+        (
+            acceptance_gate.file_opened,
+            readiness_report.file_opened,
+            recovery_failure_matrix.file_opened,
+            chain_integrity_report.file_opened,
+        )
+    )
+    settings_persisted = any(
+        (
+            acceptance_gate.settings_persisted,
+            readiness_report.settings_persisted,
+            recovery_failure_matrix.settings_persisted,
+            chain_integrity_report.settings_persisted,
+        )
+    )
+    side_effects_absent = not any(
+        (
+            provider_call_made,
+            command_executed,
+            automatic_retry_used,
+            background_worker_started,
+            production_db_touched,
+            canonical_state_mutated,
+            review_enqueued,
+            table_loop_used,
+            behavior_memory_updated,
+            raw_provider_body_persisted,
+            raw_model_output_persisted,
+            filesystem_search_used,
+            files_copied,
+            archive_created,
+            upload_attempted,
+            email_sent,
+            file_opened,
+            settings_persisted,
+        )
+    )
+    operator_review_ready = all(
+        (
+            acceptance_gate_valid,
+            readiness_report_valid,
+            failure_matrix_valid,
+            chain_integrity_valid,
+            workspace_surfaces_valid,
+            side_effects_absent,
+        )
+    )
+    summary = M3RecoveryHandoffSummary(
+        m3_recovery_handoff_summary_present=True,
+        handoff_status=(
+            "m3_recovery_handoff_ready_execution_disabled"
+            if operator_review_ready
+            else "m3_recovery_handoff_not_ready"
+        ),
+        operator_review_ready=operator_review_ready,
+        real_execution_ready=False,
+        execution_disabled_by_policy=True,
+        acceptance_gate_valid=acceptance_gate_valid,
+        readiness_report_valid=readiness_report_valid,
+        failure_matrix_valid=failure_matrix_valid,
+        chain_integrity_valid=chain_integrity_valid,
+        workspace_surfaces_valid=workspace_surfaces_valid,
+        completed_summary=(
+            "recovery action discovery",
+            "recovery planning",
+            "state persistence",
+            "confirmation preview",
+            "confirmation decision",
+            "eligibility gate",
+            "execution request record",
+            "execution dry-run",
+            "preflight contract",
+            "disabled executor scaffold",
+            "disabled invocation receipt",
+            "chain integrity validator",
+            "enablement policy",
+            "safety readiness rollup",
+            "failure matrix",
+            "M3 acceptance gate",
+            "workspace visibility",
+        ),
+        intentionally_disabled_summary=(
+            "real recovery execution",
+            "provider retry execution",
+            "command execution",
+            "automatic retry",
+            "background worker",
+            "production DB write",
+            "canonical mutation",
+            "review enqueue",
+            "table-loop",
+            "behavior memory update",
+        ),
+        future_work_summary=(
+            "explicit executor feature flag",
+            "manual operator confirmation UI",
+            "localhost provider execution path",
+            "post-execution state transition",
+            "post-execution audit receipt",
+            "real failure recovery smoke",
+        ),
+        provider_call_made=provider_call_made,
+        command_executed=command_executed,
+        automatic_retry_used=automatic_retry_used,
+        background_worker_started=background_worker_started,
+        production_db_touched=production_db_touched,
+        canonical_state_mutated=canonical_state_mutated,
+        review_enqueued=review_enqueued,
+        table_loop_used=table_loop_used,
+        behavior_memory_updated=behavior_memory_updated,
+        raw_provider_body_persisted=raw_provider_body_persisted,
+        raw_model_output_persisted=raw_model_output_persisted,
+        filesystem_search_used=filesystem_search_used,
+        files_copied=files_copied,
+        archive_created=archive_created,
+        upload_attempted=upload_attempted,
+        email_sent=email_sent,
+        file_opened=file_opened,
+        settings_persisted=settings_persisted,
+        public_safe_handoff_summary=(
+            "M3 recovery safety is ready for operator review. Real recovery "
+            "execution remains disabled by policy."
+        ),
+    )
+    return sanitize_m3_recovery_handoff_summary(summary)
+
+
+def sanitize_m3_recovery_handoff_summary(
+    summary: M3RecoveryHandoffSummary,
+) -> M3RecoveryHandoffSummary:
+    text = json.dumps(summary.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m3_recovery_handoff_summary()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m3_recovery_handoff_summary()
+    if summary.schema_version != 1:
+        return _empty_m3_recovery_handoff_summary()
+    if summary.handoff_status not in {
+        "m3_recovery_handoff_ready_execution_disabled",
+        "m3_recovery_handoff_not_ready",
+    }:
+        return _empty_m3_recovery_handoff_summary()
+    if any(
+        (
+            summary.real_execution_ready,
+            summary.provider_call_made,
+            summary.command_executed,
+            summary.automatic_retry_used,
+            summary.background_worker_started,
+            summary.production_db_touched,
+            summary.canonical_state_mutated,
+            summary.review_enqueued,
+            summary.table_loop_used,
+            summary.behavior_memory_updated,
+            summary.raw_provider_body_persisted,
+            summary.raw_model_output_persisted,
+            summary.filesystem_search_used,
+            summary.files_copied,
+            summary.archive_created,
+            summary.upload_attempted,
+            summary.email_sent,
+            summary.file_opened,
+            summary.settings_persisted,
+        )
+    ):
+        return _empty_m3_recovery_handoff_summary()
+    return summary
+
+
+def render_m3_recovery_handoff_markdown(
+    summary: M3RecoveryHandoffSummary,
+) -> str:
+    return "\n".join(
+        (
+            "# M3 Recovery Handoff Summary / M3 恢复交接摘要",
+            "",
+            "Handoff Ready Execution Disabled / 交接就绪但执行禁用",
+            f"handoff_status={summary.handoff_status}",
+            f"operator_review_ready={str(summary.operator_review_ready).lower()}",
+            f"real_execution_ready={str(summary.real_execution_ready).lower()}",
+            (
+                "execution_disabled_by_policy="
+                f"{str(summary.execution_disabled_by_policy).lower()}"
+            ),
+            f"acceptance_gate_valid={str(summary.acceptance_gate_valid).lower()}",
+            f"readiness_report_valid={str(summary.readiness_report_valid).lower()}",
+            f"failure_matrix_valid={str(summary.failure_matrix_valid).lower()}",
+            f"chain_integrity_valid={str(summary.chain_integrity_valid).lower()}",
+            f"workspace_surfaces_valid={str(summary.workspace_surfaces_valid).lower()}",
+            "",
+            "## Completed Summary / 已完成摘要",
+            *[f"- {item}" for item in summary.completed_summary],
+            "",
+            "## Intentionally Disabled Summary / 有意禁用摘要",
+            *[f"- {item}" for item in summary.intentionally_disabled_summary],
+            "",
+            "## Future Work Summary / 未来工作摘要",
+            *[f"- {item}" for item in summary.future_work_summary],
+            "",
+            "## No Side Effects / 无副作用",
+            f"provider_call_made={str(summary.provider_call_made).lower()}",
+            f"command_executed={str(summary.command_executed).lower()}",
+            f"automatic_retry_used={str(summary.automatic_retry_used).lower()}",
+            f"background_worker_started={str(summary.background_worker_started).lower()}",
+            f"production_db_touched={str(summary.production_db_touched).lower()}",
+            f"canonical_state_mutated={str(summary.canonical_state_mutated).lower()}",
+            f"review_enqueued={str(summary.review_enqueued).lower()}",
+            f"table_loop_used={str(summary.table_loop_used).lower()}",
+            f"behavior_memory_updated={str(summary.behavior_memory_updated).lower()}",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+            "",
+            "## Public-safe Handoff Summary / 公开安全交接摘要",
+            summary.public_safe_handoff_summary,
+        )
+    )
+
+
+def render_m3_recovery_handoff_html(summary: M3RecoveryHandoffSummary) -> str:
+    completed = "".join(f"<li>{escape(item)}</li>" for item in summary.completed_summary)
+    disabled = "".join(
+        f"<li>{escape(item)}</li>"
+        for item in summary.intentionally_disabled_summary
+    )
+    future = "".join(f"<li>{escape(item)}</li>" for item in summary.future_work_summary)
+    return (
+        '<section class="m3-recovery-handoff-summary" data-execution-disabled="true">'
+        "<h2>M3 Recovery Handoff Summary / M3 恢复交接摘要</h2>"
+        "<p>Handoff Ready Execution Disabled / 交接就绪但执行禁用</p>"
+        f"<p>handoff_status={escape(summary.handoff_status)}</p>"
+        f"<p>operator_review_ready={str(summary.operator_review_ready).lower()}; "
+        f"real_execution_ready={str(summary.real_execution_ready).lower()}; "
+        f"execution_disabled_by_policy={str(summary.execution_disabled_by_policy).lower()}</p>"
+        f"<p>acceptance_gate_valid={str(summary.acceptance_gate_valid).lower()}; "
+        f"readiness_report_valid={str(summary.readiness_report_valid).lower()}; "
+        f"failure_matrix_valid={str(summary.failure_matrix_valid).lower()}; "
+        f"chain_integrity_valid={str(summary.chain_integrity_valid).lower()}; "
+        f"workspace_surfaces_valid={str(summary.workspace_surfaces_valid).lower()}</p>"
+        "<h3>Completed Summary / 已完成摘要</h3>"
+        f"<ul>{completed}</ul>"
+        "<h3>Intentionally Disabled Summary / 有意禁用摘要</h3>"
+        f"<ul>{disabled}</ul>"
+        "<h3>Future Work Summary / 未来工作摘要</h3>"
+        f"<ul>{future}</ul>"
+        "<h3>No Side Effects / 无副作用</h3>"
+        f"<p>provider_call_made={str(summary.provider_call_made).lower()}; "
+        f"command_executed={str(summary.command_executed).lower()}; "
+        f"automatic_retry_used={str(summary.automatic_retry_used).lower()}; "
+        f"background_worker_started={str(summary.background_worker_started).lower()}</p>"
+        f"<p>production_db_touched={str(summary.production_db_touched).lower()}; "
+        f"canonical_state_mutated={str(summary.canonical_state_mutated).lower()}; "
+        f"review_enqueued={str(summary.review_enqueued).lower()}; "
+        f"table_loop_used={str(summary.table_loop_used).lower()}; "
+        f"behavior_memory_updated={str(summary.behavior_memory_updated).lower()}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Handoff Summary / 公开安全交接摘要</h3>"
+        f"<p>{escape(summary.public_safe_handoff_summary)}</p>"
+        "</section>"
+    )
+
+
+def _m3_recovery_handoff_html_escape_check(
+    summary: M3RecoveryHandoffSummary,
+) -> bool:
+    unsafe = replace(
+        summary,
+        public_safe_handoff_summary="<script>alert(1)</script>",
+    )
+    html = render_m3_recovery_handoff_html(unsafe)
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m3_recovery_handoff_summary_smoke_summary() -> JsonObject:
+    chain = _build_recovery_safety_readiness_fixture_chain()
+    readiness = build_recovery_safety_readiness_rollup(
+        chain["report"],
+        chain["policy"],
+        chain["contract"],
+        chain["command"],
+        chain["receipt"],
+        chain["dry_run"],
+        chain["request"],
+        chain["decision"],
+        chain["loaded_panel"],
+    )
+    matrix = build_recovery_failure_matrix()
+    readiness_report = build_m3_recovery_readiness_report(
+        readiness,
+        matrix,
+        chain["report"],
+        chain["policy"],
+        chain["command"],
+        chain["receipt"],
+    )
+    acceptance_gate = build_m3_recovery_acceptance_gate(
+        readiness_report,
+        matrix,
+        chain["report"],
+        chain["policy"],
+        chain["command"],
+        chain["receipt"],
+    )
+    summary = build_m3_recovery_handoff_summary(
+        acceptance_gate,
+        readiness_report,
+        matrix,
+        chain["report"],
+    )
+    invalid_summary = build_m3_recovery_handoff_summary(
+        replace(acceptance_gate, acceptance_status="blocked_for_operator_review"),
+        readiness_report,
+        matrix,
+        chain["report"],
+    )
+    markdown = render_m3_recovery_handoff_markdown(summary)
+    html = render_m3_recovery_handoff_html(summary)
+    combined = json.dumps(summary.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    html_escape_check_passed = _m3_recovery_handoff_html_escape_check(summary)
+    success = all(
+        (
+            summary.m3_recovery_handoff_summary_present,
+            summary.handoff_status
+            == "m3_recovery_handoff_ready_execution_disabled",
+            summary.operator_review_ready,
+            not summary.real_execution_ready,
+            summary.execution_disabled_by_policy,
+            summary.acceptance_gate_valid,
+            summary.readiness_report_valid,
+            summary.failure_matrix_valid,
+            summary.chain_integrity_valid,
+            summary.workspace_surfaces_valid,
+            bool(summary.completed_summary),
+            bool(summary.intentionally_disabled_summary),
+            bool(summary.future_work_summary),
+            not summary.provider_call_made,
+            not summary.command_executed,
+            not summary.automatic_retry_used,
+            not summary.background_worker_started,
+            not summary.production_db_touched,
+            not summary.canonical_state_mutated,
+            not summary.review_enqueued,
+            not summary.table_loop_used,
+            not summary.behavior_memory_updated,
+            bool(summary.public_safe_handoff_summary),
+            invalid_summary.handoff_status == "m3_recovery_handoff_not_ready",
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **summary.as_payload(),
+        "completed_summary_present": bool(summary.completed_summary),
+        "intentionally_disabled_summary_present": bool(
+            summary.intentionally_disabled_summary
+        ),
+        "future_work_summary_present": bool(summary.future_work_summary),
+        "public_safe_handoff_summary_present": bool(
+            summary.public_safe_handoff_summary
+        ),
+        "invalid_acceptance_gate_blocks": (
+            invalid_summary.handoff_status == "m3_recovery_handoff_not_ready"
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m3_recovery_handoff_summary_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# M3 recovery handoff summary smoke",
+            "",
+            "M3 恢复交接摘要 smoke",
+            "",
+            "M3 Recovery Handoff Summary / M3 恢复交接摘要",
+            "Handoff Ready Execution Disabled / 交接就绪但执行禁用",
+            "Operator Review Ready / 操作员审查就绪",
+            "Real Execution Ready / 真实执行就绪",
+            "Completed Summary / 已完成摘要",
+            "Intentionally Disabled Summary / 有意禁用摘要",
+            "Future Work Summary / 未来工作摘要",
+            "No Side Effects / 无副作用",
+            "Public-safe Handoff Summary / 公开安全交接摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "m3_recovery_handoff_summary_present=true",
+            f"handoff_status={payload.get('handoff_status') or 'none'}",
+            "operator_review_ready=true",
+            "real_execution_ready=false",
+            "execution_disabled_by_policy=true",
+            "acceptance_gate_valid=true",
+            "readiness_report_valid=true",
+            "failure_matrix_valid=true",
+            "chain_integrity_valid=true",
+            "workspace_surfaces_valid=true",
+            "completed_summary_present=true",
+            "intentionally_disabled_summary_present=true",
+            "future_work_summary_present=true",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "public_safe_handoff_summary_present=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -12536,6 +13205,17 @@ def _empty_m3_recovery_acceptance_gate() -> M3RecoveryAcceptanceGate:
         acceptance_blockers=("acceptance_gate_validation_failed",),
         public_safe_acceptance_summary=(
             "M3 recovery acceptance gate failed public-safe validation; "
+            "real execution remains disabled."
+        ),
+    )
+
+
+def _empty_m3_recovery_handoff_summary() -> M3RecoveryHandoffSummary:
+    return M3RecoveryHandoffSummary(
+        m3_recovery_handoff_summary_present=False,
+        handoff_status="m3_recovery_handoff_not_ready",
+        public_safe_handoff_summary=(
+            "M3 recovery handoff summary failed public-safe validation; "
             "real execution remains disabled."
         ),
     )

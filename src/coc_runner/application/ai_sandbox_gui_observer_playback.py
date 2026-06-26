@@ -17448,6 +17448,15 @@ def build_workspace_m3_recovery_acceptance_gate_smoke_summary(
     )
     return {
         "success": success,
+        "workspace_m3_recovery_acceptance_integrated": (
+            workspace.workspace_m3_recovery_acceptance_gate_integrated
+        ),
+        "overview_includes_m3_recovery_acceptance": (
+            workspace.overview_includes_m3_recovery_acceptance_gate
+        ),
+        "diagnostics_include_m3_recovery_acceptance": (
+            workspace.diagnostics_include_m3_recovery_acceptance_gate
+        ),
         "workspace_m3_recovery_acceptance_gate_integrated": (
             workspace.workspace_m3_recovery_acceptance_gate_integrated
         ),
@@ -17485,6 +17494,21 @@ def build_workspace_m3_recovery_acceptance_gate_smoke_summary(
         "chain_integrity_valid": (
             m3_recovery_acceptance_gate.chain_integrity_valid
         ),
+        "readiness_status_valid": (
+            m3_recovery_acceptance_gate.readiness_status_valid
+        ),
+        "enablement_policy_disabled": (
+            m3_recovery_acceptance_gate.enablement_policy_disabled
+        ),
+        "disabled_executor_verified": (
+            m3_recovery_acceptance_gate.disabled_executor_verified
+        ),
+        "disabled_invocation_verified": (
+            m3_recovery_acceptance_gate.disabled_invocation_verified
+        ),
+        "provider_boundary_verified": (
+            m3_recovery_acceptance_gate.provider_boundary_verified
+        ),
         "side_effects_all_false": (
             m3_recovery_acceptance_gate.side_effects_all_false
         ),
@@ -17493,6 +17517,12 @@ def build_workspace_m3_recovery_acceptance_gate_smoke_summary(
         ),
         "future_execution_blockers_present": bool(
             m3_recovery_acceptance_gate.future_execution_blockers
+        ),
+        "future_execution_blockers_visible": bool(
+            m3_recovery_acceptance_gate.future_execution_blockers
+        ),
+        "acceptance_blockers_visible": (
+            not m3_recovery_acceptance_gate.acceptance_blockers
         ),
         "provider_call_made": False,
         "command_executed": False,

@@ -162,6 +162,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M3_RECOVERY_ACCEPTANCE_GATE_SMOKE_JSON_NAME,
     M3_RECOVERY_ACCEPTANCE_GATE_SMOKE_MD_NAME,
     M3_RECOVERY_ACCEPTANCE_GATE_PREVIEW_NAME,
+    WORKSPACE_M3_RECOVERY_ACCEPTANCE_SMOKE_JSON_NAME,
+    WORKSPACE_M3_RECOVERY_ACCEPTANCE_SMOKE_MD_NAME,
+    WORKSPACE_M3_RECOVERY_ACCEPTANCE_PREVIEW_NAME,
+    M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_JSON_NAME,
+    M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_MD_NAME,
+    M3_RECOVERY_HANDOFF_SUMMARY_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -3334,6 +3340,18 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     ]
     assert workspace_acceptance_gate["success"] is True
     assert (
+        workspace_acceptance_gate["workspace_m3_recovery_acceptance_integrated"]
+        is True
+    )
+    assert (
+        workspace_acceptance_gate["overview_includes_m3_recovery_acceptance"]
+        is True
+    )
+    assert (
+        workspace_acceptance_gate["diagnostics_include_m3_recovery_acceptance"]
+        is True
+    )
+    assert (
         workspace_acceptance_gate[
             "workspace_m3_recovery_acceptance_gate_integrated"
         ]
@@ -3354,9 +3372,49 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert workspace_acceptance_gate["accepted_for_operator_review"] is True
     assert workspace_acceptance_gate["accepted_for_real_execution"] is False
     assert workspace_acceptance_gate["execution_remains_disabled"] is True
+    assert workspace_acceptance_gate["readiness_status_valid"] is True
+    assert workspace_acceptance_gate["enablement_policy_disabled"] is True
+    assert workspace_acceptance_gate["disabled_executor_verified"] is True
+    assert workspace_acceptance_gate["disabled_invocation_verified"] is True
+    assert workspace_acceptance_gate["provider_boundary_verified"] is True
+    assert workspace_acceptance_gate["future_execution_blockers_visible"] is True
+    assert workspace_acceptance_gate["acceptance_blockers_visible"] is True
     assert workspace_acceptance_gate["provider_call_made"] is False
     assert workspace_acceptance_gate["command_executed"] is False
     assert workspace_acceptance_gate["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_M3_RECOVERY_ACCEPTANCE_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_M3_RECOVERY_ACCEPTANCE_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_M3_RECOVERY_ACCEPTANCE_PREVIEW_NAME).exists()
+    handoff = payload["m3_recovery_handoff_summary_smoke_summary"]
+    assert handoff["success"] is True
+    assert handoff["m3_recovery_handoff_summary_present"] is True
+    assert handoff["handoff_status"] == (
+        "m3_recovery_handoff_ready_execution_disabled"
+    )
+    assert handoff["operator_review_ready"] is True
+    assert handoff["real_execution_ready"] is False
+    assert handoff["execution_disabled_by_policy"] is True
+    assert handoff["acceptance_gate_valid"] is True
+    assert handoff["readiness_report_valid"] is True
+    assert handoff["failure_matrix_valid"] is True
+    assert handoff["chain_integrity_valid"] is True
+    assert handoff["workspace_surfaces_valid"] is True
+    assert handoff["completed_summary_present"] is True
+    assert handoff["intentionally_disabled_summary_present"] is True
+    assert handoff["future_work_summary_present"] is True
+    assert handoff["provider_call_made"] is False
+    assert handoff["command_executed"] is False
+    assert handoff["automatic_retry_used"] is False
+    assert handoff["background_worker_started"] is False
+    assert handoff["production_db_touched"] is False
+    assert handoff["canonical_state_mutated"] is False
+    assert handoff["review_enqueued"] is False
+    assert handoff["table_loop_used"] is False
+    assert handoff["behavior_memory_updated"] is False
+    assert handoff["forbidden_hits"] == []
+    assert (tmp_path / M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M3_RECOVERY_HANDOFF_SUMMARY_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -5476,6 +5534,70 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in acceptance_gate_html.casefold()
     assert "http://" not in acceptance_gate_html.casefold()
     assert "https://" not in acceptance_gate_html.casefold()
+    workspace_acceptance_md = (
+        tmp_path / WORKSPACE_M3_RECOVERY_ACCEPTANCE_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_acceptance_html = (
+        tmp_path / WORKSPACE_M3_RECOVERY_ACCEPTANCE_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Workspace M3 recovery acceptance gate smoke",
+        "工作区 M3 恢复验收闸门 smoke",
+        "M3 Recovery Acceptance Gate / M3 恢复验收闸门",
+        "Accepted for Operator Review Execution Disabled / 已验收供操作员审查但执行禁用",
+        "Accepted for Real Execution / 已验收可真实执行",
+        "Execution Remains Disabled / 执行保持禁用",
+        "workspace_m3_recovery_acceptance_gate_integrated=true",
+        "overview_includes_m3_recovery_acceptance_gate=true",
+        "diagnostics_include_m3_recovery_acceptance_gate=true",
+        "m3_recovery_acceptance_gate_present=true",
+        "acceptance_status=accepted_for_operator_review_execution_disabled",
+        "accepted_for_operator_review=true",
+        "accepted_for_real_execution=false",
+        "execution_remains_disabled=true",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in workspace_acceptance_md
+    assert (
+        "M3 Recovery Acceptance Gate / M3 恢复验收闸门"
+        in workspace_acceptance_html
+    )
+    assert "<script" not in workspace_acceptance_html.casefold()
+    assert "src=" not in workspace_acceptance_html.casefold()
+    assert "http://" not in workspace_acceptance_html.casefold()
+    assert "https://" not in workspace_acceptance_html.casefold()
+    handoff_md = (
+        tmp_path / M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    handoff_html = (
+        tmp_path / M3_RECOVERY_HANDOFF_SUMMARY_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "M3 recovery handoff summary smoke",
+        "M3 恢复交接摘要 smoke",
+        "M3 Recovery Handoff Summary / M3 恢复交接摘要",
+        "Handoff Ready Execution Disabled / 交接就绪但执行禁用",
+        "Operator Review Ready / 操作员审查就绪",
+        "Real Execution Ready / 真实执行就绪",
+        "Completed Summary / 已完成摘要",
+        "Intentionally Disabled Summary / 有意禁用摘要",
+        "Future Work Summary / 未来工作摘要",
+        "No Side Effects / 无副作用",
+        "handoff_status=m3_recovery_handoff_ready_execution_disabled",
+        "operator_review_ready=true",
+        "real_execution_ready=false",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in handoff_md
+    assert "M3 Recovery Handoff Summary / M3 恢复交接摘要" in handoff_html
+    assert "<script" not in handoff_html.casefold()
+    assert "src=" not in handoff_html.casefold()
+    assert "http://" not in handoff_html.casefold()
+    assert "https://" not in handoff_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

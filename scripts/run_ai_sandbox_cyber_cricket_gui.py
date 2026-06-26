@@ -257,6 +257,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m3_recovery_readiness_smoke_summary,
     build_m3_recovery_acceptance_gate,
     build_m3_recovery_acceptance_gate_smoke_summary,
+    build_m3_recovery_handoff_summary,
+    build_m3_recovery_handoff_summary_smoke_summary,
     build_recovery_failure_fixtures,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
@@ -295,6 +297,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m3_recovery_acceptance_html,
     render_m3_recovery_acceptance_markdown,
     render_m3_recovery_acceptance_gate_smoke_markdown,
+    render_m3_recovery_handoff_html,
+    render_m3_recovery_handoff_markdown,
+    render_m3_recovery_handoff_summary_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
@@ -675,6 +680,24 @@ M3_RECOVERY_ACCEPTANCE_GATE_SMOKE_MD_NAME = (
 )
 M3_RECOVERY_ACCEPTANCE_GATE_PREVIEW_NAME = (
     "m3-recovery-acceptance-gate-preview.html"
+)
+WORKSPACE_M3_RECOVERY_ACCEPTANCE_SMOKE_JSON_NAME = (
+    "workspace-m3-recovery-acceptance-smoke.json"
+)
+WORKSPACE_M3_RECOVERY_ACCEPTANCE_SMOKE_MD_NAME = (
+    "workspace-m3-recovery-acceptance-smoke.md"
+)
+WORKSPACE_M3_RECOVERY_ACCEPTANCE_PREVIEW_NAME = (
+    "workspace-m3-recovery-acceptance-preview.html"
+)
+M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_JSON_NAME = (
+    "m3-recovery-handoff-summary-smoke.json"
+)
+M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_MD_NAME = (
+    "m3-recovery-handoff-summary-smoke.md"
+)
+M3_RECOVERY_HANDOFF_SUMMARY_PREVIEW_NAME = (
+    "m3-recovery-handoff-summary-preview.html"
 )
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
@@ -2147,6 +2170,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     m3_recovery_acceptance_gate_preview_path = (
         output_dir / M3_RECOVERY_ACCEPTANCE_GATE_PREVIEW_NAME
     )
+    workspace_m3_recovery_acceptance_json_path = (
+        output_dir / WORKSPACE_M3_RECOVERY_ACCEPTANCE_SMOKE_JSON_NAME
+    )
+    workspace_m3_recovery_acceptance_md_path = (
+        output_dir / WORKSPACE_M3_RECOVERY_ACCEPTANCE_SMOKE_MD_NAME
+    )
+    workspace_m3_recovery_acceptance_preview_path = (
+        output_dir / WORKSPACE_M3_RECOVERY_ACCEPTANCE_PREVIEW_NAME
+    )
+    m3_recovery_handoff_summary_json_path = (
+        output_dir / M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_JSON_NAME
+    )
+    m3_recovery_handoff_summary_md_path = (
+        output_dir / M3_RECOVERY_HANDOFF_SUMMARY_SMOKE_MD_NAME
+    )
+    m3_recovery_handoff_summary_preview_path = (
+        output_dir / M3_RECOVERY_HANDOFF_SUMMARY_PREVIEW_NAME
+    )
     workspace_recovery_plan_preview_json_path = (
         output_dir / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME
     )
@@ -2607,6 +2648,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["m3_recovery_acceptance_gate_preview_path"] = str(
         m3_recovery_acceptance_gate_preview_path
     )
+    report_payload["workspace_m3_recovery_acceptance_smoke_json_path"] = str(
+        workspace_m3_recovery_acceptance_json_path
+    )
+    report_payload["workspace_m3_recovery_acceptance_smoke_md_path"] = str(
+        workspace_m3_recovery_acceptance_md_path
+    )
+    report_payload["workspace_m3_recovery_acceptance_preview_path"] = str(
+        workspace_m3_recovery_acceptance_preview_path
+    )
+    report_payload["m3_recovery_handoff_summary_smoke_json_path"] = str(
+        m3_recovery_handoff_summary_json_path
+    )
+    report_payload["m3_recovery_handoff_summary_smoke_md_path"] = str(
+        m3_recovery_handoff_summary_md_path
+    )
+    report_payload["m3_recovery_handoff_summary_preview_path"] = str(
+        m3_recovery_handoff_summary_preview_path
+    )
     report_payload["workspace_recovery_plan_preview_smoke_json_path"] = str(
         workspace_recovery_plan_preview_json_path
     )
@@ -2851,6 +2910,21 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
             m3_recovery_acceptance_gate,
         )
     )
+    m3_recovery_handoff_summary = build_m3_recovery_handoff_summary(
+        m3_recovery_acceptance_gate,
+        m3_recovery_readiness_report,
+        recovery_failure_matrix,
+        recovery_chain_integrity_report,
+    )
+    m3_recovery_handoff_markdown = render_m3_recovery_handoff_markdown(
+        m3_recovery_handoff_summary
+    )
+    m3_recovery_handoff_html = render_m3_recovery_handoff_html(
+        m3_recovery_handoff_summary
+    )
+    m3_recovery_handoff_summary_smoke = (
+        build_m3_recovery_handoff_summary_smoke_summary()
+    )
     observer_workspace_default = build_gui_observer_workspace_surface_summary(
         playback,
         recovery_actions,
@@ -3092,6 +3166,16 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         )
         target_payload["workspace_m3_recovery_acceptance_gate_smoke_summary"] = (
             workspace_m3_recovery_acceptance_gate_smoke
+        )
+        target_payload["m3_recovery_handoff_summary"] = (
+            m3_recovery_handoff_summary.as_payload()
+        )
+        target_payload["m3_recovery_handoff_markdown"] = (
+            m3_recovery_handoff_markdown
+        )
+        target_payload["m3_recovery_handoff_html"] = m3_recovery_handoff_html
+        target_payload["m3_recovery_handoff_summary_smoke_summary"] = (
+            m3_recovery_handoff_summary_smoke
         )
         target_payload["loaded_recovery_state_panel_summary"] = (
             loaded_recovery_state_panel.as_payload()
@@ -3986,6 +4070,44 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     m3_recovery_acceptance_gate_preview_path.write_text(
         m3_recovery_acceptance_gate_html,
+        encoding="utf-8",
+    )
+    workspace_m3_recovery_acceptance_json_path.write_text(
+        json.dumps(
+            workspace_m3_recovery_acceptance_gate_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    workspace_m3_recovery_acceptance_md_path.write_text(
+        render_workspace_m3_recovery_acceptance_gate_smoke_markdown(
+            workspace_m3_recovery_acceptance_gate_smoke
+        ),
+        encoding="utf-8",
+    )
+    workspace_m3_recovery_acceptance_preview_path.write_text(
+        str(workspace_m3_recovery_acceptance_gate_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
+    m3_recovery_handoff_summary_json_path.write_text(
+        json.dumps(
+            m3_recovery_handoff_summary_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    m3_recovery_handoff_summary_md_path.write_text(
+        render_m3_recovery_handoff_summary_smoke_markdown(
+            m3_recovery_handoff_summary_smoke
+        ),
+        encoding="utf-8",
+    )
+    m3_recovery_handoff_summary_preview_path.write_text(
+        m3_recovery_handoff_html,
         encoding="utf-8",
     )
     workspace_recovery_plan_preview_json_path.write_text(
@@ -5262,6 +5384,11 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             )
         )
     )
+    m3_recovery_handoff_summary_smoke_markdown = (
+        render_m3_recovery_handoff_summary_smoke_markdown(
+            _mapping(payload.get("m3_recovery_handoff_summary_smoke_summary"))
+        )
+    )
     recovery_action_planner_smoke_markdown = (
         render_recovery_action_planner_smoke_markdown(
             _mapping(payload.get("recovery_action_planner_smoke_summary"))
@@ -5617,6 +5744,8 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             m3_recovery_acceptance_gate_smoke_markdown,
             "",
             workspace_m3_recovery_acceptance_gate_smoke_markdown,
+            "",
+            m3_recovery_handoff_summary_smoke_markdown,
             "",
             recovery_action_planner_smoke_markdown,
             "",
