@@ -64,6 +64,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_disabled_recovery_executor_smoke_summary,
     build_workspace_disabled_invocation_receipt_smoke_summary,
     build_workspace_recovery_chain_integrity_smoke_summary,
+    build_workspace_recovery_executor_enablement_policy_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -135,6 +136,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_disabled_recovery_executor_smoke_markdown,
     render_workspace_disabled_invocation_receipt_smoke_markdown,
     render_workspace_recovery_chain_integrity_smoke_markdown,
+    render_workspace_recovery_executor_enablement_policy_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -186,6 +188,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_disabled_recovery_executor_command,
     build_disabled_executor_invocation_receipt,
     build_recovery_chain_integrity_report,
+    build_recovery_executor_enablement_policy,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
     build_local_provider_run_recovery_manifest,
@@ -5964,6 +5967,183 @@ def test_observer_workspace_shows_recovery_chain_integrity(
         assert text in smoke_markdown
     assert "workspace_recovery_chain_integrity_integrated=true" in smoke_markdown
     assert "chain_integrity_status=valid_not_executed" in smoke_markdown
+    for rendered in (html, surface_html, str(smoke["html_section"])):
+        assert "<script" not in rendered.casefold()
+        assert "src=" not in rendered.casefold()
+        assert "http://" not in rendered.casefold()
+        assert "https://" not in rendered.casefold()
+        assert "raw_provider_envelope" not in rendered
+        assert '"raw_model_output":' not in rendered
+        assert "raw_model_output:" not in rendered
+
+
+def test_observer_workspace_shows_executor_enablement_policy(
+    tmp_path: Path,
+) -> None:
+    output_dir = _completed_output_with_readme(tmp_path)
+    progress = build_gui_progress_summary(output_dir, project_root=tmp_path)
+    playback = build_observer_playback_summary(progress, project_root=tmp_path)
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    loaded_panel = build_loaded_recovery_state_panel(state)
+    preview = build_recovery_confirmation_preview(state, plan)
+    decision = build_recovery_confirmation_decision(preview, "confirm")
+    eligibility = build_recovery_execution_eligibility(decision, plan, state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    report = build_recovery_chain_integrity_report(
+        manifest,
+        actions,
+        plan,
+        state,
+        loaded_panel,
+        preview,
+        decision,
+        eligibility,
+        request,
+        dry_run,
+        contract,
+        command,
+        receipt,
+    )
+    policy = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        decision,
+    )
+
+    workspace = build_observer_workspace(
+        playback,
+        recovery_executor_enablement_policy=policy,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        recovery_executor_enablement_policy=policy,
+    )
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_recovery_executor_enablement_policy_smoke_summary(
+        playback,
+        policy,
+    )
+    smoke_markdown = (
+        render_workspace_recovery_executor_enablement_policy_smoke_markdown(
+            smoke
+        )
+    )
+
+    assert workspace.workspace_recovery_executor_enablement_policy_integrated is True
+    assert workspace.overview_includes_recovery_executor_enablement_policy is True
+    assert workspace.diagnostics_include_recovery_executor_enablement_policy is True
+    assert workspace.recovery_executor_enablement_policy == policy
+    assert surface.workspace_recovery_executor_enablement_policy_integrated is True
+    assert surface.overview_includes_recovery_executor_enablement_policy is True
+    assert surface.diagnostics_include_recovery_executor_enablement_policy is True
+    assert smoke["success"] is True
+    assert smoke["workspace_executor_enablement_policy_integrated"] is True
+    assert smoke["overview_includes_executor_enablement_policy"] is True
+    assert smoke["diagnostics_include_executor_enablement_policy"] is True
+    assert smoke["recovery_executor_enablement_policy_present"] is True
+    assert smoke["enablement_status"] == "disabled_by_policy"
+    assert smoke["blocked_reason"] == "future_feature_flag_absent"
+    for key in (
+        "future_enablement_possible",
+        "future_feature_flag_required",
+        "chain_integrity_required",
+        "chain_integrity_valid",
+        "preflight_contract_required",
+        "preflight_contract_valid",
+        "dry_run_required",
+        "dry_run_valid",
+        "operator_confirmation_required",
+        "operator_confirmation_recorded",
+        "localhost_provider_only",
+        "blocked_policy_fixtures_visible",
+        "public_safe_enablement_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "execution_enabled",
+        "future_feature_flag_present",
+        "provider_call_allowed_now",
+        "provider_call_made",
+        "command_execution_allowed_now",
+        "command_executed",
+        "automatic_retry_allowed_now",
+        "automatic_retry_used",
+        "background_worker_allowed_now",
+        "background_worker_started",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Recovery Executor Enablement Policy / 恢复执行器启用策略",
+        "Disabled By Policy / 因策略禁用",
+        "Future Enablement Possible / 未来可启用",
+        "Future Feature Flag Required / 需要未来功能开关",
+        "Future Feature Flag Present / 未来功能开关存在",
+        "Chain Integrity Required / 需要链完整性",
+        "Preflight Contract Required / 需要预检契约",
+        "Dry Run Required / 需要预演",
+        "Operator Confirmation Required / 需要操作员确认",
+        "Localhost Provider Only / 仅允许 localhost Provider",
+        "Provider Call Allowed Now / 当前允许调用 Provider",
+        "Command Execution Allowed Now / 当前允许执行命令",
+        "Automatic Retry Allowed Now / 当前允许自动重试",
+        "Background Worker Allowed Now / 当前允许后台任务",
+        "Public-safe Enablement Summary / 公开安全启用摘要",
+        "Blocked Reason / 阻止原因",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    assert "workspace_executor_enablement_policy_integrated=true" in smoke_markdown
+    assert "enablement_status=disabled_by_policy" in smoke_markdown
+    assert "blocked_reason=future_feature_flag_absent" in markdown
+    assert "invalid_chain_blocked_reason=chain_integrity_invalid" in markdown
     for rendered in (html, surface_html, str(smoke["html_section"])):
         assert "<script" not in rendered.casefold()
         assert "src=" not in rendered.casefold()

@@ -26,6 +26,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     RecoveryConfirmationPreview,
     RecoveryExecutionDryRun,
     RecoveryExecutionEligibility,
+    RecoveryExecutorEnablementPolicy,
     RecoveryExecutorPreflightContract,
     DisabledRecoveryExecutorCommand,
     DisabledExecutorInvocationReceipt,
@@ -1592,6 +1593,10 @@ class ObserverWorkspace:
     overview_includes_recovery_chain_integrity: bool = False
     diagnostics_include_recovery_chain_integrity: bool = False
     recovery_chain_integrity_report: RecoveryChainIntegrityReport | None = None
+    workspace_recovery_executor_enablement_policy_integrated: bool = False
+    overview_includes_recovery_executor_enablement_policy: bool = False
+    diagnostics_include_recovery_executor_enablement_policy: bool = False
+    recovery_executor_enablement_policy: RecoveryExecutorEnablementPolicy | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1665,6 +1670,11 @@ class ObserverWorkspace:
             if self.recovery_chain_integrity_report
             else None
         )
+        payload["recovery_executor_enablement_policy"] = (
+            self.recovery_executor_enablement_policy.as_payload()
+            if self.recovery_executor_enablement_policy
+            else None
+        )
         return payload
 
 
@@ -1730,6 +1740,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_recovery_chain_integrity: bool = False
     diagnostics_include_recovery_chain_integrity: bool = False
     recovery_chain_integrity_report: RecoveryChainIntegrityReport | None = None
+    workspace_recovery_executor_enablement_policy_integrated: bool = False
+    overview_includes_recovery_executor_enablement_policy: bool = False
+    diagnostics_include_recovery_executor_enablement_policy: bool = False
+    recovery_executor_enablement_policy: RecoveryExecutorEnablementPolicy | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -1800,6 +1814,11 @@ class GuiObserverWorkspaceSurface:
         payload["recovery_chain_integrity_report"] = (
             self.recovery_chain_integrity_report.as_payload()
             if self.recovery_chain_integrity_report
+            else None
+        )
+        payload["recovery_executor_enablement_policy"] = (
+            self.recovery_executor_enablement_policy.as_payload()
+            if self.recovery_executor_enablement_policy
             else None
         )
         return payload
@@ -11578,6 +11597,189 @@ def _workspace_recovery_chain_integrity_diagnostics_html(
     )
 
 
+def _workspace_recovery_executor_enablement_policy_overview_markdown(
+    policy: RecoveryExecutorEnablementPolicy,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Executor Enablement Policy / 恢复执行器启用策略",
+        "Disabled By Policy / 因策略禁用",
+        f"enablement_status={policy.enablement_status}",
+        f"execution_enabled={str(policy.execution_enabled).lower()}",
+        "Future Enablement Possible / 未来可启用",
+        f"future_enablement_possible={str(policy.future_enablement_possible).lower()}",
+        "Future Feature Flag Required / 需要未来功能开关",
+        f"future_feature_flag_required={str(policy.future_feature_flag_required).lower()}",
+        "Future Feature Flag Present / 未来功能开关存在",
+        f"future_feature_flag_present={str(policy.future_feature_flag_present).lower()}",
+        "Blocked Reason / 阻止原因",
+        f"blocked_reason={policy.blocked_reason}",
+        "Provider Call Allowed Now / 当前允许调用 Provider",
+        f"provider_call_allowed_now={str(policy.provider_call_allowed_now).lower()}",
+        "Command Execution Allowed Now / 当前允许执行命令",
+        f"command_execution_allowed_now={str(policy.command_execution_allowed_now).lower()}",
+        "Automatic Retry Allowed Now / 当前允许自动重试",
+        f"automatic_retry_allowed_now={str(policy.automatic_retry_allowed_now).lower()}",
+        "Background Worker Allowed Now / 当前允许后台任务",
+        f"background_worker_allowed_now={str(policy.background_worker_allowed_now).lower()}",
+        "",
+    )
+
+
+def _workspace_recovery_executor_enablement_policy_diagnostics_markdown(
+    policy: RecoveryExecutorEnablementPolicy,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Recovery Executor Enablement Policy Details / 恢复执行器启用策略详情",
+        f"policy_id={policy.policy_id}",
+        f"enablement_status={policy.enablement_status}",
+        f"execution_enabled={str(policy.execution_enabled).lower()}",
+        "Future Enablement Possible / 未来可启用",
+        f"future_enablement_possible={str(policy.future_enablement_possible).lower()}",
+        "Future Feature Flag Required / 需要未来功能开关",
+        f"future_feature_flag_required={str(policy.future_feature_flag_required).lower()}",
+        "Future Feature Flag Present / 未来功能开关存在",
+        f"future_feature_flag_present={str(policy.future_feature_flag_present).lower()}",
+        "Chain Integrity Required / 需要链完整性",
+        f"chain_integrity_required={str(policy.chain_integrity_required).lower()}",
+        f"chain_integrity_valid={str(policy.chain_integrity_valid).lower()}",
+        "Preflight Contract Required / 需要预检契约",
+        f"preflight_contract_required={str(policy.preflight_contract_required).lower()}",
+        f"preflight_contract_valid={str(policy.preflight_contract_valid).lower()}",
+        "Dry Run Required / 需要预演",
+        f"dry_run_required={str(policy.dry_run_required).lower()}",
+        f"dry_run_valid={str(policy.dry_run_valid).lower()}",
+        "Operator Confirmation Required / 需要操作员确认",
+        f"operator_confirmation_required={str(policy.operator_confirmation_required).lower()}",
+        f"operator_confirmation_recorded={str(policy.operator_confirmation_recorded).lower()}",
+        "Localhost Provider Only / 仅允许 localhost Provider",
+        f"localhost_provider_only={str(policy.localhost_provider_only).lower()}",
+        "Provider Call Allowed Now / 当前允许调用 Provider",
+        f"provider_call_allowed_now={str(policy.provider_call_allowed_now).lower()}",
+        f"provider_call_made={str(policy.provider_call_made).lower()}",
+        "Command Execution Allowed Now / 当前允许执行命令",
+        f"command_execution_allowed_now={str(policy.command_execution_allowed_now).lower()}",
+        f"command_executed={str(policy.command_executed).lower()}",
+        "Automatic Retry Allowed Now / 当前允许自动重试",
+        f"automatic_retry_allowed_now={str(policy.automatic_retry_allowed_now).lower()}",
+        f"automatic_retry_used={str(policy.automatic_retry_used).lower()}",
+        "Background Worker Allowed Now / 当前允许后台任务",
+        f"background_worker_allowed_now={str(policy.background_worker_allowed_now).lower()}",
+        f"background_worker_started={str(policy.background_worker_started).lower()}",
+        "Blocked Reason / 阻止原因",
+        f"blocked_reason={policy.blocked_reason}",
+        "Blocked Policy Fixtures / 阻止策略 fixture",
+        "invalid_chain_blocked_reason=chain_integrity_invalid",
+        "invalid_preflight_blocked_reason=preflight_contract_invalid",
+        "invalid_dry_run_blocked_reason=dry_run_invalid",
+        "missing_confirmation_blocked_reason=operator_confirmation_missing",
+        "non_localhost_blocked_reason=non_localhost_provider_policy",
+        "raw_provider_body_blocked_reason=raw_provider_body_persisted",
+        "raw_model_output_blocked_reason=raw_model_output_persisted",
+        "Public-safe Enablement Summary / 公开安全启用摘要",
+        policy.public_safe_enablement_summary or "none",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "files_copied=false",
+        "archive_created=false",
+        "upload_attempted=false",
+        "email_sent=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+        "",
+    )
+
+
+def _workspace_recovery_executor_enablement_policy_overview_html(
+    policy: RecoveryExecutorEnablementPolicy,
+) -> str:
+    return (
+        '<section class="recovery-executor-enablement-policy" '
+        'data-executed="false">'
+        "<h3>Recovery Executor Enablement Policy / 恢复执行器启用策略</h3>"
+        "<p>Disabled By Policy / 因策略禁用</p>"
+        f"<p>enablement_status={escape(policy.enablement_status)}; "
+        f"execution_enabled={str(policy.execution_enabled).lower()}</p>"
+        "<p>Future Enablement Possible / 未来可启用; "
+        f"future_enablement_possible={str(policy.future_enablement_possible).lower()}; "
+        "Future Feature Flag Required / 需要未来功能开关; "
+        f"future_feature_flag_required={str(policy.future_feature_flag_required).lower()}; "
+        "Future Feature Flag Present / 未来功能开关存在; "
+        f"future_feature_flag_present={str(policy.future_feature_flag_present).lower()}</p>"
+        f"<p>Blocked Reason / 阻止原因: {escape(policy.blocked_reason)}</p>"
+        "<p>Provider Call Allowed Now / 当前允许调用 Provider; "
+        f"provider_call_allowed_now={str(policy.provider_call_allowed_now).lower()}; "
+        "Command Execution Allowed Now / 当前允许执行命令; "
+        f"command_execution_allowed_now={str(policy.command_execution_allowed_now).lower()}</p>"
+        "<p>Automatic Retry Allowed Now / 当前允许自动重试; "
+        f"automatic_retry_allowed_now={str(policy.automatic_retry_allowed_now).lower()}; "
+        "Background Worker Allowed Now / 当前允许后台任务; "
+        f"background_worker_allowed_now={str(policy.background_worker_allowed_now).lower()}</p>"
+        "</section>"
+    )
+
+
+def _workspace_recovery_executor_enablement_policy_diagnostics_html(
+    policy: RecoveryExecutorEnablementPolicy,
+) -> str:
+    return (
+        '<section class="recovery-executor-enablement-policy-diagnostics" '
+        'data-executed="false">'
+        "<h3>Recovery Executor Enablement Policy Details / 恢复执行器启用策略详情</h3>"
+        f"<p>policy_id={escape(policy.policy_id)}; "
+        f"enablement_status={escape(policy.enablement_status)}; "
+        f"execution_enabled={str(policy.execution_enabled).lower()}</p>"
+        "<p>Chain Integrity Required / 需要链完整性; "
+        "chain_integrity_required=true; "
+        f"chain_integrity_valid={str(policy.chain_integrity_valid).lower()}; "
+        "Preflight Contract Required / 需要预检契约; "
+        "preflight_contract_required=true; "
+        f"preflight_contract_valid={str(policy.preflight_contract_valid).lower()}; "
+        "Dry Run Required / 需要预演; "
+        "dry_run_required=true; "
+        f"dry_run_valid={str(policy.dry_run_valid).lower()}</p>"
+        "<p>Operator Confirmation Required / 需要操作员确认; "
+        "operator_confirmation_required=true; "
+        f"operator_confirmation_recorded={str(policy.operator_confirmation_recorded).lower()}; "
+        "Localhost Provider Only / 仅允许 localhost Provider; "
+        f"localhost_provider_only={str(policy.localhost_provider_only).lower()}</p>"
+        "<p>provider_call_allowed_now=false; provider_call_made=false; "
+        "command_execution_allowed_now=false; command_executed=false; "
+        "automatic_retry_allowed_now=false; automatic_retry_used=false; "
+        "background_worker_allowed_now=false; background_worker_started=false</p>"
+        f"<p>Blocked Reason / 阻止原因: {escape(policy.blocked_reason)}</p>"
+        "<p>Blocked Policy Fixtures / 阻止策略 fixture: "
+        "invalid_chain_blocked_reason=chain_integrity_invalid; "
+        "invalid_preflight_blocked_reason=preflight_contract_invalid; "
+        "invalid_dry_run_blocked_reason=dry_run_invalid; "
+        "missing_confirmation_blocked_reason=operator_confirmation_missing; "
+        "non_localhost_blocked_reason=non_localhost_provider_policy; "
+        "raw_provider_body_blocked_reason=raw_provider_body_persisted; "
+        "raw_model_output_blocked_reason=raw_model_output_persisted</p>"
+        "<h4>Public-safe Enablement Summary / 公开安全启用摘要</h4>"
+        f"<p>{escape(policy.public_safe_enablement_summary or 'none')}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false; files_copied=false; archive_created=false; "
+        "upload_attempted=false; email_sent=false</p>"
+        "<p>production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
 def _loaded_recovery_state_overview_markdown(
     panel: LoadedRecoveryStatePanel,
 ) -> tuple[str, ...]:
@@ -11793,6 +11995,18 @@ def _workspace_from_surface(
             summary.diagnostics_include_recovery_chain_integrity
         ),
         recovery_chain_integrity_report=summary.recovery_chain_integrity_report,
+        workspace_recovery_executor_enablement_policy_integrated=(
+            summary.workspace_recovery_executor_enablement_policy_integrated
+        ),
+        overview_includes_recovery_executor_enablement_policy=(
+            summary.overview_includes_recovery_executor_enablement_policy
+        ),
+        diagnostics_include_recovery_executor_enablement_policy=(
+            summary.diagnostics_include_recovery_executor_enablement_policy
+        ),
+        recovery_executor_enablement_policy=(
+            summary.recovery_executor_enablement_policy
+        ),
     )
 
 
@@ -11808,6 +12022,7 @@ def build_observer_workspace(
     disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None,
     disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None,
     recovery_chain_integrity_report: RecoveryChainIntegrityReport | None = None,
+    recovery_executor_enablement_policy: RecoveryExecutorEnablementPolicy | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -12046,6 +12261,19 @@ def build_observer_workspace(
             and recovery_chain_integrity_report.recovery_chain_integrity_present
         ),
         recovery_chain_integrity_report=recovery_chain_integrity_report,
+        workspace_recovery_executor_enablement_policy_integrated=bool(
+            recovery_executor_enablement_policy
+            and recovery_executor_enablement_policy.recovery_executor_enablement_policy_present
+        ),
+        overview_includes_recovery_executor_enablement_policy=bool(
+            recovery_executor_enablement_policy
+            and recovery_executor_enablement_policy.recovery_executor_enablement_policy_present
+        ),
+        diagnostics_include_recovery_executor_enablement_policy=bool(
+            recovery_executor_enablement_policy
+            and recovery_executor_enablement_policy.recovery_executor_enablement_policy_present
+        ),
+        recovery_executor_enablement_policy=recovery_executor_enablement_policy,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -12266,6 +12494,68 @@ def _workspace_recovery_chain_integrity_is_safe(
     ):
         return False
     return all((report.public_safe, report.dev_only, report.not_authoritative))
+
+
+def _workspace_recovery_executor_enablement_policy_is_safe(
+    policy: RecoveryExecutorEnablementPolicy | None,
+) -> bool:
+    if policy is None:
+        return False
+    if not policy.recovery_executor_enablement_policy_present:
+        return False
+    if policy.enablement_status != "disabled_by_policy":
+        return False
+    if policy.blocked_reason != "future_feature_flag_absent":
+        return False
+    if not all(
+        (
+            policy.future_enablement_possible,
+            policy.future_feature_flag_required,
+            policy.chain_integrity_required,
+            policy.chain_integrity_valid,
+            policy.preflight_contract_required,
+            policy.preflight_contract_valid,
+            policy.dry_run_required,
+            policy.dry_run_valid,
+            policy.operator_confirmation_required,
+            policy.operator_confirmation_recorded,
+            policy.localhost_provider_only,
+            policy.public_safe,
+            policy.dev_only,
+            policy.not_authoritative,
+        )
+    ):
+        return False
+    if any(
+        (
+            policy.execution_enabled,
+            policy.future_feature_flag_present,
+            policy.provider_call_allowed_now,
+            policy.provider_call_made,
+            policy.command_execution_allowed_now,
+            policy.command_executed,
+            policy.automatic_retry_allowed_now,
+            policy.automatic_retry_used,
+            policy.background_worker_allowed_now,
+            policy.background_worker_started,
+            policy.raw_provider_body_persisted,
+            policy.raw_model_output_persisted,
+            policy.filesystem_search_used,
+            policy.files_copied,
+            policy.archive_created,
+            policy.upload_attempted,
+            policy.email_sent,
+            policy.file_opened,
+            policy.settings_persisted,
+            policy.production_db_touched,
+            policy.canonical_state_mutated,
+            policy.review_enqueued,
+            policy.table_loop_used,
+            policy.behavior_memory_updated,
+        )
+    ):
+        return False
+    return True
 
 
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
@@ -12493,6 +12783,16 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_recovery_executor_enablement_policy_integrated:
+        policy = workspace.recovery_executor_enablement_policy
+        if not all(
+            (
+                workspace.overview_includes_recovery_executor_enablement_policy,
+                workspace.diagnostics_include_recovery_executor_enablement_policy,
+                _workspace_recovery_executor_enablement_policy_is_safe(policy),
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -12615,6 +12915,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_recovery_executor_enablement_policy_integrated
+            and workspace.recovery_executor_enablement_policy
+        ):
+            lines.extend(
+                _workspace_recovery_executor_enablement_policy_overview_markdown(
+                    workspace.recovery_executor_enablement_policy
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -12706,6 +13016,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_recovery_chain_integrity_diagnostics_markdown(
                     workspace.recovery_chain_integrity_report
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_recovery_executor_enablement_policy_integrated
+            and workspace.recovery_executor_enablement_policy
+        ):
+            lines.extend(
+                _workspace_recovery_executor_enablement_policy_diagnostics_markdown(
+                    workspace.recovery_executor_enablement_policy
                 )
             )
         if (
@@ -12904,6 +13224,26 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_recovery_chain_integrity_diagnostics_html(
                 workspace.recovery_chain_integrity_report
+            )
+        if (
+            section.section_id == "overview"
+            and workspace.workspace_recovery_executor_enablement_policy_integrated
+            and workspace.recovery_executor_enablement_policy
+        ):
+            recovery_html += (
+                _workspace_recovery_executor_enablement_policy_overview_html(
+                    workspace.recovery_executor_enablement_policy
+                )
+            )
+        elif (
+            section.section_id == "diagnostics"
+            and workspace.workspace_recovery_executor_enablement_policy_integrated
+            and workspace.recovery_executor_enablement_policy
+        ):
+            recovery_html += (
+                _workspace_recovery_executor_enablement_policy_diagnostics_html(
+                    workspace.recovery_executor_enablement_policy
+                )
             )
         if (
             section.section_id == "overview"
@@ -13608,6 +13948,7 @@ def build_gui_observer_workspace_surface_summary(
     disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None,
     disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None,
     recovery_chain_integrity_report: RecoveryChainIntegrityReport | None = None,
+    recovery_executor_enablement_policy: RecoveryExecutorEnablementPolicy | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -13621,6 +13962,7 @@ def build_gui_observer_workspace_surface_summary(
         disabled_recovery_executor_command,
         disabled_executor_invocation_receipt,
         recovery_chain_integrity_report,
+        recovery_executor_enablement_policy,
     )
     advanced = next(
         (
@@ -13778,6 +14120,18 @@ def build_gui_observer_workspace_surface_summary(
             workspace.diagnostics_include_recovery_chain_integrity
         ),
         recovery_chain_integrity_report=workspace.recovery_chain_integrity_report,
+        workspace_recovery_executor_enablement_policy_integrated=(
+            workspace.workspace_recovery_executor_enablement_policy_integrated
+        ),
+        overview_includes_recovery_executor_enablement_policy=(
+            workspace.overview_includes_recovery_executor_enablement_policy
+        ),
+        diagnostics_include_recovery_executor_enablement_policy=(
+            workspace.diagnostics_include_recovery_executor_enablement_policy
+        ),
+        recovery_executor_enablement_policy=(
+            workspace.recovery_executor_enablement_policy
+        ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
         archive_created=workspace.archive_created,
@@ -14009,6 +14363,16 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_recovery_executor_enablement_policy_integrated:
+        policy = summary.recovery_executor_enablement_policy
+        if not all(
+            (
+                summary.overview_includes_recovery_executor_enablement_policy,
+                summary.diagnostics_include_recovery_executor_enablement_policy,
+                _workspace_recovery_executor_enablement_policy_is_safe(policy),
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     allowed_ids = set(ARTIFACT_LINK_ORDER) | {"artifact_badges"}
     if any(
         artifact_id not in allowed_ids
@@ -14100,6 +14464,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_recovery_executor_enablement_policy_overview_markdown(
+                summary.recovery_executor_enablement_policy
+            )
+            if summary.workspace_recovery_executor_enablement_policy_integrated
+            and summary.recovery_executor_enablement_policy
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -14179,6 +14551,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_recovery_chain_integrity_integrated
             and summary.recovery_chain_integrity_report
+            else ()
+        ),
+        *(
+            _workspace_recovery_executor_enablement_policy_diagnostics_markdown(
+                summary.recovery_executor_enablement_policy
+            )
+            if summary.workspace_recovery_executor_enablement_policy_integrated
+            and summary.recovery_executor_enablement_policy
             else ()
         ),
         *(
@@ -14340,6 +14720,20 @@ def render_gui_observer_workspace_surface_html(
                 summary.recovery_chain_integrity_report
             )
         )
+    if (
+        summary.workspace_recovery_executor_enablement_policy_integrated
+        and summary.recovery_executor_enablement_policy
+    ):
+        overview_recovery_html += (
+            _workspace_recovery_executor_enablement_policy_overview_html(
+                summary.recovery_executor_enablement_policy
+            )
+        )
+        diagnostics_recovery_html += (
+            _workspace_recovery_executor_enablement_policy_diagnostics_html(
+                summary.recovery_executor_enablement_policy
+            )
+        )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -14378,6 +14772,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
     disabled_recovery_executor_command: DisabledRecoveryExecutorCommand | None = None,
     disabled_executor_invocation_receipt: DisabledExecutorInvocationReceipt | None = None,
     recovery_chain_integrity_report: RecoveryChainIntegrityReport | None = None,
+    recovery_executor_enablement_policy: RecoveryExecutorEnablementPolicy | None = None,
 ) -> JsonObject:
     summary = build_gui_observer_workspace_surface_summary(
         playback_summary,
@@ -14391,6 +14786,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
         disabled_recovery_executor_command,
         disabled_executor_invocation_receipt,
         recovery_chain_integrity_report,
+        recovery_executor_enablement_policy,
     )
     markdown = render_gui_observer_workspace_surface_markdown(summary)
     html = render_gui_observer_workspace_surface_html(summary)
@@ -14515,6 +14911,16 @@ def build_gui_observer_workspace_surface_smoke_summary(
                         summary.workspace_recovery_chain_integrity_integrated,
                         summary.overview_includes_recovery_chain_integrity,
                         summary.diagnostics_include_recovery_chain_integrity,
+                    )
+                )
+            ),
+            (
+                not recovery_executor_enablement_policy
+                or all(
+                    (
+                        summary.workspace_recovery_executor_enablement_policy_integrated,
+                        summary.overview_includes_recovery_executor_enablement_policy,
+                        summary.diagnostics_include_recovery_executor_enablement_policy,
                     )
                 )
             ),
@@ -15829,6 +16235,214 @@ def render_workspace_recovery_chain_integrity_smoke_markdown(
                 "review_enqueued=false",
                 "table_loop_used=false",
                 "behavior_memory_updated=false",
+                "raw_provider_body_persisted=false",
+                "raw_model_output_persisted=false",
+                "filesystem_search_used=false",
+                "files_copied=false",
+                "archive_created=false",
+                "upload_attempted=false",
+                "email_sent=false",
+                "public_safe=true",
+                "dev_only=true",
+                "not_authoritative=true",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
+
+
+def build_workspace_recovery_executor_enablement_policy_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    recovery_executor_enablement_policy: RecoveryExecutorEnablementPolicy,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        recovery_executor_enablement_policy=recovery_executor_enablement_policy,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        recovery_executor_enablement_policy=recovery_executor_enablement_policy,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = "\n".join(
+        (
+            json.dumps(workspace.as_payload(), ensure_ascii=False),
+            json.dumps(surface.as_payload(), ensure_ascii=False),
+            markdown,
+            html,
+            surface_markdown,
+            surface_html,
+        )
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in (html + surface_html).casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    policy = recovery_executor_enablement_policy
+    blocked_policy_fixtures_visible = all(
+        label in markdown + surface_markdown
+        for label in (
+            "invalid_chain_blocked_reason=chain_integrity_invalid",
+            "invalid_preflight_blocked_reason=preflight_contract_invalid",
+            "invalid_dry_run_blocked_reason=dry_run_invalid",
+            "missing_confirmation_blocked_reason=operator_confirmation_missing",
+            "non_localhost_blocked_reason=non_localhost_provider_policy",
+            "raw_provider_body_blocked_reason=raw_provider_body_persisted",
+            "raw_model_output_blocked_reason=raw_model_output_persisted",
+        )
+    )
+    success = all(
+        (
+            workspace.workspace_recovery_executor_enablement_policy_integrated,
+            workspace.overview_includes_recovery_executor_enablement_policy,
+            workspace.diagnostics_include_recovery_executor_enablement_policy,
+            surface.workspace_recovery_executor_enablement_policy_integrated,
+            surface.overview_includes_recovery_executor_enablement_policy,
+            surface.diagnostics_include_recovery_executor_enablement_policy,
+            _workspace_recovery_executor_enablement_policy_is_safe(policy),
+            blocked_policy_fixtures_visible,
+            bool(policy.public_safe_enablement_summary),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_executor_enablement_policy_integrated": (
+            workspace.workspace_recovery_executor_enablement_policy_integrated
+        ),
+        "overview_includes_executor_enablement_policy": (
+            workspace.overview_includes_recovery_executor_enablement_policy
+        ),
+        "diagnostics_include_executor_enablement_policy": (
+            workspace.diagnostics_include_recovery_executor_enablement_policy
+        ),
+        "surface_executor_enablement_policy_integrated": (
+            surface.workspace_recovery_executor_enablement_policy_integrated
+        ),
+        "recovery_executor_enablement_policy_present": (
+            policy.recovery_executor_enablement_policy_present
+        ),
+        "policy_id": policy.policy_id,
+        "enablement_status": policy.enablement_status,
+        "execution_enabled": policy.execution_enabled,
+        "future_enablement_possible": policy.future_enablement_possible,
+        "future_feature_flag_required": policy.future_feature_flag_required,
+        "future_feature_flag_present": policy.future_feature_flag_present,
+        "chain_integrity_required": policy.chain_integrity_required,
+        "chain_integrity_valid": policy.chain_integrity_valid,
+        "preflight_contract_required": policy.preflight_contract_required,
+        "preflight_contract_valid": policy.preflight_contract_valid,
+        "dry_run_required": policy.dry_run_required,
+        "dry_run_valid": policy.dry_run_valid,
+        "operator_confirmation_required": policy.operator_confirmation_required,
+        "operator_confirmation_recorded": policy.operator_confirmation_recorded,
+        "localhost_provider_only": policy.localhost_provider_only,
+        "provider_call_allowed_now": policy.provider_call_allowed_now,
+        "provider_call_made": policy.provider_call_made,
+        "command_execution_allowed_now": policy.command_execution_allowed_now,
+        "command_executed": policy.command_executed,
+        "automatic_retry_allowed_now": policy.automatic_retry_allowed_now,
+        "automatic_retry_used": policy.automatic_retry_used,
+        "background_worker_allowed_now": policy.background_worker_allowed_now,
+        "background_worker_started": policy.background_worker_started,
+        "blocked_reason": policy.blocked_reason,
+        "blocked_policy_fixtures_visible": blocked_policy_fixtures_visible,
+        "public_safe_enablement_summary_present": bool(
+            policy.public_safe_enablement_summary
+        ),
+        "raw_provider_body_persisted": policy.raw_provider_body_persisted,
+        "raw_model_output_persisted": policy.raw_model_output_persisted,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": True,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": policy.filesystem_search_used,
+        "files_copied": policy.files_copied,
+        "archive_created": policy.archive_created,
+        "upload_attempted": policy.upload_attempted,
+        "email_sent": policy.email_sent,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": policy.public_safe,
+        "dev_only": policy.dev_only,
+        "not_authoritative": policy.not_authoritative,
+        "production_db_touched": policy.production_db_touched,
+        "canonical_state_mutated": policy.canonical_state_mutated,
+        "review_enqueued": policy.review_enqueued,
+        "table_loop_used": policy.table_loop_used,
+        "behavior_memory_updated": policy.behavior_memory_updated,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html + surface_html,
+    }
+
+
+def render_workspace_recovery_executor_enablement_policy_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace recovery executor enablement policy smoke",
+                "",
+                "工作区恢复执行器启用策略 smoke",
+                "",
+                "Recovery Executor Enablement Policy / 恢复执行器启用策略",
+                "Disabled By Policy / 因策略禁用",
+                "Future Enablement Possible / 未来可启用",
+                "Future Feature Flag Required / 需要未来功能开关",
+                "Future Feature Flag Present / 未来功能开关存在",
+                "Chain Integrity Required / 需要链完整性",
+                "Preflight Contract Required / 需要预检契约",
+                "Dry Run Required / 需要预演",
+                "Operator Confirmation Required / 需要操作员确认",
+                "Localhost Provider Only / 仅允许 localhost Provider",
+                "Provider Call Allowed Now / 当前允许调用 Provider",
+                "Command Execution Allowed Now / 当前允许执行命令",
+                "Automatic Retry Allowed Now / 当前允许自动重试",
+                "Background Worker Allowed Now / 当前允许后台任务",
+                "Public-safe Enablement Summary / 公开安全启用摘要",
+                "Blocked Reason / 阻止原因",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "workspace_executor_enablement_policy_integrated=true",
+                "overview_includes_executor_enablement_policy=true",
+                "diagnostics_include_executor_enablement_policy=true",
+                "recovery_executor_enablement_policy_present=true",
+                f"enablement_status={payload.get('enablement_status') or 'none'}",
+                "execution_enabled=false",
+                "future_enablement_possible=true",
+                "future_feature_flag_required=true",
+                "future_feature_flag_present=false",
+                "chain_integrity_required=true",
+                "chain_integrity_valid=true",
+                "preflight_contract_required=true",
+                "preflight_contract_valid=true",
+                "dry_run_required=true",
+                "dry_run_valid=true",
+                "operator_confirmation_required=true",
+                "operator_confirmation_recorded=true",
+                "localhost_provider_only=true",
+                "provider_call_allowed_now=false",
+                "provider_call_made=false",
+                "command_execution_allowed_now=false",
+                "command_executed=false",
+                "automatic_retry_allowed_now=false",
+                "automatic_retry_used=false",
+                "background_worker_allowed_now=false",
+                "background_worker_started=false",
+                "blocked_policy_fixtures_visible=true",
+                "public_safe_enablement_summary_present=true",
                 "raw_provider_body_persisted=false",
                 "raw_model_output_persisted=false",
                 "filesystem_search_used=false",

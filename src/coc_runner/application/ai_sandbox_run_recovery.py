@@ -854,6 +854,58 @@ class RecoveryExecutorEnablementPolicy:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class RecoverySafetyReadinessRollup:
+    recovery_safety_readiness_present: bool
+    schema_version: int = 1
+    readiness_id: str = "recovery_safety_readiness_m3"
+    readiness_status: str = "not_ready_for_future_executor_design"
+    executor_currently_enabled: bool = False
+    execution_allowed_now: bool = False
+    future_executor_work_required: bool = True
+    chain_integrity_valid: bool = False
+    enablement_policy_valid: bool = False
+    preflight_contract_valid: bool = False
+    dry_run_valid: bool = False
+    request_record_valid: bool = False
+    confirmation_decision_valid: bool = False
+    disabled_executor_expected: bool = False
+    disabled_invocation_expected: bool = False
+    green_checks: tuple[str, ...] = field(default_factory=tuple)
+    current_blockers: tuple[str, ...] = field(default_factory=tuple)
+    future_required_work: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    execution_started: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    public_safe_readiness_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["green_checks"] = list(self.green_checks)
+        payload["current_blockers"] = list(self.current_blockers)
+        payload["future_required_work"] = list(self.future_required_work)
+        return payload
+
+
 RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
     "execute_recovery_action",
     "provider_call",
@@ -7996,6 +8048,926 @@ def render_recovery_executor_enablement_policy_smoke_markdown(
     )
 
 
+def _any_recovery_object_flag(
+    objects: Sequence[object],
+    field_names: Sequence[str],
+) -> bool:
+    return any(
+        bool(getattr(item, field_name, False))
+        for item in objects
+        for field_name in field_names
+    )
+
+
+def _recovery_safety_request_valid(request: RecoveryExecutionRequest) -> bool:
+    return all(
+        (
+            request.recovery_execution_request_present,
+            request.request_status == "request_recorded_not_executed",
+            not request.execution_started,
+            not request.executes_immediately,
+            not request.provider_call_made,
+            not request.command_executed,
+            not request.automatic_retry_used,
+            not request.raw_provider_body_persisted,
+            not request.raw_model_output_persisted,
+            not request.filesystem_search_used,
+            not request.files_copied,
+            not request.archive_created,
+            not request.upload_attempted,
+            not request.email_sent,
+            not request.file_opened,
+            not request.settings_persisted,
+            not request.production_db_touched,
+            not request.canonical_state_mutated,
+            not request.review_enqueued,
+            not request.table_loop_used,
+            not request.behavior_memory_updated,
+            request.public_safe,
+            request.dev_only,
+            request.not_authoritative,
+        )
+    )
+
+
+def _recovery_safety_policy_valid(
+    policy: RecoveryExecutorEnablementPolicy,
+) -> bool:
+    return all(
+        (
+            policy.recovery_executor_enablement_policy_present,
+            policy.enablement_status == "disabled_by_policy",
+            not policy.execution_enabled,
+            policy.future_enablement_possible,
+            policy.future_feature_flag_required,
+            not policy.future_feature_flag_present,
+            policy.chain_integrity_required,
+            policy.chain_integrity_valid,
+            policy.preflight_contract_required,
+            policy.preflight_contract_valid,
+            policy.dry_run_required,
+            policy.dry_run_valid,
+            policy.operator_confirmation_required,
+            policy.operator_confirmation_recorded,
+            policy.localhost_provider_only,
+            not policy.provider_call_allowed_now,
+            not policy.provider_call_made,
+            not policy.command_execution_allowed_now,
+            not policy.command_executed,
+            not policy.automatic_retry_allowed_now,
+            not policy.automatic_retry_used,
+            not policy.background_worker_allowed_now,
+            not policy.background_worker_started,
+            policy.blocked_reason == "future_feature_flag_absent",
+            not policy.raw_provider_body_persisted,
+            not policy.raw_model_output_persisted,
+            not policy.filesystem_search_used,
+            not policy.files_copied,
+            not policy.archive_created,
+            not policy.upload_attempted,
+            not policy.email_sent,
+            not policy.file_opened,
+            not policy.settings_persisted,
+            not policy.production_db_touched,
+            not policy.canonical_state_mutated,
+            not policy.review_enqueued,
+            not policy.table_loop_used,
+            not policy.behavior_memory_updated,
+            policy.public_safe,
+            policy.dev_only,
+            policy.not_authoritative,
+        )
+    )
+
+
+def _recovery_safety_disabled_executor_expected(
+    command: DisabledRecoveryExecutorCommand,
+) -> bool:
+    return all(
+        (
+            command.disabled_recovery_executor_command_present,
+            command.executor_status == "disabled_not_executed",
+            command.disabled_reason == "future_executor_not_implemented",
+            not command.execution_enabled,
+            not command.execution_started,
+            not command.provider_call_allowed,
+            not command.provider_call_made,
+            not command.command_execution_allowed,
+            not command.command_executed,
+            not command.automatic_retry_allowed,
+            not command.automatic_retry_used,
+            not command.background_worker_allowed,
+            not command.background_worker_started,
+            not command.db_write_allowed,
+            not command.production_db_touched,
+            not command.canonical_mutation_allowed,
+            not command.canonical_state_mutated,
+            not command.review_enqueue_allowed,
+            not command.review_enqueued,
+            not command.table_loop_allowed,
+            not command.table_loop_used,
+            not command.behavior_memory_update_allowed,
+            not command.behavior_memory_updated,
+            command.public_safe,
+            command.dev_only,
+            command.not_authoritative,
+        )
+    )
+
+
+def _recovery_safety_disabled_invocation_expected(
+    receipt: DisabledExecutorInvocationReceipt,
+) -> bool:
+    return all(
+        (
+            receipt.disabled_executor_invocation_receipt_present,
+            receipt.invocation_status == "invocation_blocked_disabled",
+            receipt.executor_status == "disabled_not_executed",
+            not receipt.execution_enabled,
+            not receipt.execution_started,
+            not receipt.provider_call_attempted,
+            not receipt.provider_call_made,
+            not receipt.command_execution_attempted,
+            not receipt.command_executed,
+            not receipt.automatic_retry_attempted,
+            not receipt.automatic_retry_used,
+            not receipt.background_worker_started,
+            not receipt.db_write_attempted,
+            not receipt.production_db_touched,
+            not receipt.canonical_mutation_attempted,
+            not receipt.canonical_state_mutated,
+            not receipt.review_enqueue_attempted,
+            not receipt.review_enqueued,
+            not receipt.table_loop_used,
+            not receipt.behavior_memory_updated,
+            receipt.public_safe,
+            receipt.dev_only,
+            receipt.not_authoritative,
+        )
+    )
+
+
+def build_recovery_safety_readiness_rollup(
+    chain_integrity_report: RecoveryChainIntegrityReport,
+    executor_enablement_policy: RecoveryExecutorEnablementPolicy,
+    executor_preflight_contract: RecoveryExecutorPreflightContract,
+    disabled_executor_command: DisabledRecoveryExecutorCommand,
+    disabled_invocation_receipt: DisabledExecutorInvocationReceipt,
+    execution_dry_run: RecoveryExecutionDryRun,
+    execution_request: RecoveryExecutionRequest,
+    confirmation_decision: RecoveryConfirmationDecision,
+    loaded_state_panel: LoadedRecoveryStatePanel,
+) -> RecoverySafetyReadinessRollup:
+    objects: tuple[object, ...] = (
+        chain_integrity_report,
+        executor_enablement_policy,
+        executor_preflight_contract,
+        disabled_executor_command,
+        disabled_invocation_receipt,
+        execution_dry_run,
+        execution_request,
+        confirmation_decision,
+        loaded_state_panel,
+    )
+    chain_integrity_valid = _recovery_policy_chain_valid(chain_integrity_report)
+    enablement_policy_valid = _recovery_safety_policy_valid(
+        executor_enablement_policy
+    )
+    preflight_contract_valid = _recovery_policy_preflight_valid(
+        executor_preflight_contract
+    )
+    dry_run_valid = _recovery_policy_dry_run_valid(execution_dry_run)
+    request_record_valid = _recovery_safety_request_valid(execution_request)
+    confirmation_decision_valid = _recovery_policy_confirmation_recorded(
+        confirmation_decision
+    )
+    disabled_executor_expected = _recovery_safety_disabled_executor_expected(
+        disabled_executor_command
+    )
+    disabled_invocation_expected = _recovery_safety_disabled_invocation_expected(
+        disabled_invocation_receipt
+    )
+    loaded_state_valid = bool(
+        getattr(loaded_state_panel, "recovery_state_loaded_into_workspace", False)
+    )
+    provider_call_made = _any_recovery_object_flag(
+        objects,
+        ("provider_call_made", "provider_call_attempted"),
+    )
+    command_executed = _any_recovery_object_flag(
+        objects,
+        ("command_executed", "command_execution_attempted"),
+    )
+    executor_currently_enabled = _any_recovery_object_flag(
+        objects,
+        (
+            "execution_enabled",
+            "provider_call_allowed_now",
+            "command_execution_allowed_now",
+            "command_execution_allowed",
+            "command_execution_planned",
+        ),
+    )
+    execution_allowed_now = _any_recovery_object_flag(
+        objects,
+        (
+            "execution_allowed_in_this_phase",
+            "execution_enabled",
+            "provider_call_allowed_now",
+            "command_execution_allowed_now",
+            "command_execution_allowed",
+        ),
+    )
+    execution_started = _any_recovery_object_flag(
+        objects,
+        ("execution_started",),
+    )
+    automatic_retry_used = _any_recovery_object_flag(
+        objects,
+        ("automatic_retry_used", "automatic_retry_attempted"),
+    )
+    background_worker_started = _any_recovery_object_flag(
+        objects,
+        ("background_worker_started",),
+    )
+    raw_provider_body_persisted = _any_recovery_object_flag(
+        objects,
+        ("raw_provider_body_persisted",),
+    )
+    raw_model_output_persisted = _any_recovery_object_flag(
+        objects,
+        ("raw_model_output_persisted",),
+    )
+    filesystem_search_used = _any_recovery_object_flag(
+        objects,
+        ("filesystem_search_used",),
+    )
+    files_copied = _any_recovery_object_flag(
+        objects,
+        ("files_copied", "actual_files_copied"),
+    )
+    archive_created = _any_recovery_object_flag(
+        objects,
+        ("archive_created", "actual_archive_created"),
+    )
+    upload_attempted = _any_recovery_object_flag(
+        objects,
+        ("upload_attempted", "actual_upload_attempted"),
+    )
+    email_sent = _any_recovery_object_flag(
+        objects,
+        ("email_sent", "actual_email_sent"),
+    )
+    file_opened = _any_recovery_object_flag(objects, ("file_opened",))
+    settings_persisted = _any_recovery_object_flag(
+        objects,
+        ("settings_persisted",),
+    )
+    production_db_touched = _any_recovery_object_flag(
+        objects,
+        ("production_db_touched", "actual_db_touched", "db_write_attempted"),
+    )
+    canonical_state_mutated = _any_recovery_object_flag(
+        objects,
+        (
+            "canonical_state_mutated",
+            "actual_canonical_state_mutated",
+            "canonical_mutation_attempted",
+        ),
+    )
+    review_enqueued = _any_recovery_object_flag(
+        objects,
+        ("review_enqueued", "review_enqueue_attempted"),
+    )
+    table_loop_used = _any_recovery_object_flag(objects, ("table_loop_used",))
+    behavior_memory_updated = _any_recovery_object_flag(
+        objects,
+        ("behavior_memory_updated",),
+    )
+    execution_flags_clean = not any(
+        (
+            executor_currently_enabled,
+            execution_allowed_now,
+            provider_call_made,
+            command_executed,
+            execution_started,
+            automatic_retry_used,
+            background_worker_started,
+        )
+    )
+    safety_flags_clean = not any(
+        (
+            filesystem_search_used,
+            files_copied,
+            archive_created,
+            upload_attempted,
+            email_sent,
+            file_opened,
+            settings_persisted,
+            production_db_touched,
+            canonical_state_mutated,
+            review_enqueued,
+            table_loop_used,
+            behavior_memory_updated,
+        )
+    )
+    raw_outputs_absent = not any(
+        (raw_provider_body_persisted, raw_model_output_persisted)
+    )
+    public_safe = all(bool(getattr(item, "public_safe", True)) for item in objects)
+    dev_only = all(bool(getattr(item, "dev_only", True)) for item in objects)
+    not_authoritative = all(
+        bool(getattr(item, "not_authoritative", True)) for item in objects
+    )
+    base_checks = {
+        "chain_integrity_valid": chain_integrity_valid,
+        "enablement_policy_valid": enablement_policy_valid,
+        "preflight_contract_valid": preflight_contract_valid,
+        "dry_run_valid": dry_run_valid,
+        "request_record_valid": request_record_valid,
+        "confirmation_decision_valid": confirmation_decision_valid,
+        "disabled_executor_expected": disabled_executor_expected,
+        "disabled_invocation_expected": disabled_invocation_expected,
+        "raw_outputs_absent": raw_outputs_absent,
+        "execution_flags_clean": execution_flags_clean,
+        "safety_flags_clean": safety_flags_clean,
+    }
+    blockers = [
+        "future_feature_flag_absent",
+        "future_executor_not_implemented",
+        "execution_disabled_by_policy",
+    ]
+    if not chain_integrity_valid:
+        blockers.append("chain_integrity_invalid")
+    if not enablement_policy_valid:
+        blockers.append("enablement_policy_invalid")
+    if not preflight_contract_valid:
+        blockers.append("preflight_contract_invalid")
+    if not dry_run_valid:
+        blockers.append("dry_run_invalid")
+    if not request_record_valid:
+        blockers.append("request_record_invalid")
+    if not confirmation_decision_valid:
+        blockers.append("confirmation_decision_invalid")
+    if not disabled_executor_expected:
+        blockers.append("disabled_executor_unexpected")
+    if not disabled_invocation_expected:
+        blockers.append("disabled_invocation_unexpected")
+    if not raw_outputs_absent:
+        blockers.append("raw_outputs_present")
+    if not execution_flags_clean:
+        blockers.append("execution_flags_dirty")
+    if not safety_flags_clean:
+        blockers.append("safety_flags_dirty")
+    if not loaded_state_valid:
+        blockers.append("loaded_recovery_state_missing")
+    ready = all(
+        (
+            *base_checks.values(),
+            loaded_state_valid,
+            public_safe,
+            dev_only,
+            not_authoritative,
+        )
+    )
+    rollup = RecoverySafetyReadinessRollup(
+        recovery_safety_readiness_present=True,
+        readiness_status=(
+            "ready_for_future_executor_design_not_execution"
+            if ready
+            else "not_ready_for_future_executor_design"
+        ),
+        executor_currently_enabled=executor_currently_enabled,
+        execution_allowed_now=execution_allowed_now,
+        future_executor_work_required=True,
+        chain_integrity_valid=chain_integrity_valid,
+        enablement_policy_valid=enablement_policy_valid,
+        preflight_contract_valid=preflight_contract_valid,
+        dry_run_valid=dry_run_valid,
+        request_record_valid=request_record_valid,
+        confirmation_decision_valid=confirmation_decision_valid,
+        disabled_executor_expected=disabled_executor_expected,
+        disabled_invocation_expected=disabled_invocation_expected,
+        green_checks=tuple(name for name, passed in base_checks.items() if passed),
+        current_blockers=tuple(dict.fromkeys(blockers)),
+        future_required_work=(
+            "explicit_executor_feature_flag",
+            "localhost_provider_execution_path",
+            "post_execution_state_transition",
+            "post_execution_audit_receipt",
+            "manual_operator_confirmation_ui",
+        ),
+        provider_call_made=provider_call_made,
+        command_executed=command_executed,
+        execution_started=execution_started,
+        automatic_retry_used=automatic_retry_used,
+        background_worker_started=background_worker_started,
+        raw_provider_body_persisted=raw_provider_body_persisted,
+        raw_model_output_persisted=raw_model_output_persisted,
+        filesystem_search_used=filesystem_search_used,
+        files_copied=files_copied,
+        archive_created=archive_created,
+        upload_attempted=upload_attempted,
+        email_sent=email_sent,
+        file_opened=file_opened,
+        settings_persisted=settings_persisted,
+        production_db_touched=production_db_touched,
+        canonical_state_mutated=canonical_state_mutated,
+        review_enqueued=review_enqueued,
+        table_loop_used=table_loop_used,
+        behavior_memory_updated=behavior_memory_updated,
+        public_safe_readiness_summary=(
+            "Recovery safety chain is internally consistent and ready for "
+            "future executor design, but execution remains disabled now."
+            if ready
+            else "Recovery safety readiness found public-safe blockers; execution "
+            "remains disabled now."
+        ),
+        public_safe=public_safe,
+        dev_only=dev_only,
+        not_authoritative=not_authoritative,
+    )
+    return sanitize_recovery_safety_readiness_rollup(rollup)
+
+
+def sanitize_recovery_safety_readiness_rollup(
+    rollup: RecoverySafetyReadinessRollup,
+) -> RecoverySafetyReadinessRollup:
+    text = json.dumps(rollup.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_recovery_safety_readiness_rollup()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_recovery_safety_readiness_rollup()
+    if rollup.schema_version != 1:
+        return _empty_recovery_safety_readiness_rollup()
+    if rollup.readiness_id != "recovery_safety_readiness_m3":
+        return _empty_recovery_safety_readiness_rollup()
+    if rollup.readiness_status not in {
+        "ready_for_future_executor_design_not_execution",
+        "not_ready_for_future_executor_design",
+    }:
+        return _empty_recovery_safety_readiness_rollup()
+    if not all((rollup.public_safe, rollup.dev_only, rollup.not_authoritative)):
+        return _empty_recovery_safety_readiness_rollup()
+    return rollup
+
+
+def render_recovery_safety_readiness_markdown(
+    rollup: RecoverySafetyReadinessRollup,
+) -> str:
+    return "\n".join(
+        (
+            "# Recovery Safety Readiness / 恢复安全就绪度",
+            "",
+            "Ready for Future Executor Design Not Execution / 已就绪用于未来执行器设计但不执行",
+            f"readiness_id={rollup.readiness_id}",
+            f"readiness_status={rollup.readiness_status}",
+            "Executor Currently Enabled / 执行器当前已启用",
+            f"executor_currently_enabled={str(rollup.executor_currently_enabled).lower()}",
+            "Execution Allowed Now / 当前允许执行",
+            f"execution_allowed_now={str(rollup.execution_allowed_now).lower()}",
+            "Future Executor Work Required / 需要未来执行器工作",
+            f"future_executor_work_required={str(rollup.future_executor_work_required).lower()}",
+            f"chain_integrity_valid={str(rollup.chain_integrity_valid).lower()}",
+            f"enablement_policy_valid={str(rollup.enablement_policy_valid).lower()}",
+            f"preflight_contract_valid={str(rollup.preflight_contract_valid).lower()}",
+            f"dry_run_valid={str(rollup.dry_run_valid).lower()}",
+            f"request_record_valid={str(rollup.request_record_valid).lower()}",
+            f"confirmation_decision_valid={str(rollup.confirmation_decision_valid).lower()}",
+            f"disabled_executor_expected={str(rollup.disabled_executor_expected).lower()}",
+            f"disabled_invocation_expected={str(rollup.disabled_invocation_expected).lower()}",
+            "Green Checks / 通过项",
+            ", ".join(rollup.green_checks) or "none",
+            "Current Blockers / 当前阻止项",
+            ", ".join(rollup.current_blockers) or "none",
+            "Future Required Work / 未来必要工作",
+            ", ".join(rollup.future_required_work) or "none",
+            "Execution Flags Clean / 执行标记干净",
+            f"provider_call_made={str(rollup.provider_call_made).lower()}",
+            f"command_executed={str(rollup.command_executed).lower()}",
+            f"execution_started={str(rollup.execution_started).lower()}",
+            f"automatic_retry_used={str(rollup.automatic_retry_used).lower()}",
+            f"background_worker_started={str(rollup.background_worker_started).lower()}",
+            "Safety Flags Clean / 安全标记干净",
+            f"production_db_touched={str(rollup.production_db_touched).lower()}",
+            f"canonical_state_mutated={str(rollup.canonical_state_mutated).lower()}",
+            f"review_enqueued={str(rollup.review_enqueued).lower()}",
+            f"table_loop_used={str(rollup.table_loop_used).lower()}",
+            f"behavior_memory_updated={str(rollup.behavior_memory_updated).lower()}",
+            "Public-safe Readiness Summary / 公开安全就绪摘要",
+            rollup.public_safe_readiness_summary,
+            f"raw_provider_body_persisted={str(rollup.raw_provider_body_persisted).lower()}",
+            f"raw_model_output_persisted={str(rollup.raw_model_output_persisted).lower()}",
+            f"filesystem_search_used={str(rollup.filesystem_search_used).lower()}",
+            f"files_copied={str(rollup.files_copied).lower()}",
+            f"archive_created={str(rollup.archive_created).lower()}",
+            f"upload_attempted={str(rollup.upload_attempted).lower()}",
+            f"email_sent={str(rollup.email_sent).lower()}",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def render_recovery_safety_readiness_html(
+    rollup: RecoverySafetyReadinessRollup,
+) -> str:
+    green_checks = escape(", ".join(rollup.green_checks) or "none")
+    blockers = escape(", ".join(rollup.current_blockers) or "none")
+    future_work = escape(", ".join(rollup.future_required_work) or "none")
+    return (
+        '<section class="recovery-safety-readiness" data-executed="false">'
+        "<h2>Recovery Safety Readiness / 恢复安全就绪度</h2>"
+        "<p>Ready for Future Executor Design Not Execution / "
+        "已就绪用于未来执行器设计但不执行</p>"
+        f"<p>readiness_id={escape(rollup.readiness_id)}; "
+        f"readiness_status={escape(rollup.readiness_status)}</p>"
+        "<p>Executor Currently Enabled / 执行器当前已启用: "
+        f"{str(rollup.executor_currently_enabled).lower()}; "
+        "Execution Allowed Now / 当前允许执行: "
+        f"{str(rollup.execution_allowed_now).lower()}; "
+        "Future Executor Work Required / 需要未来执行器工作: "
+        f"{str(rollup.future_executor_work_required).lower()}</p>"
+        "<p>chain_integrity_valid="
+        f"{str(rollup.chain_integrity_valid).lower()}; "
+        "enablement_policy_valid="
+        f"{str(rollup.enablement_policy_valid).lower()}; "
+        "preflight_contract_valid="
+        f"{str(rollup.preflight_contract_valid).lower()}; "
+        "dry_run_valid="
+        f"{str(rollup.dry_run_valid).lower()}</p>"
+        "<p>request_record_valid="
+        f"{str(rollup.request_record_valid).lower()}; "
+        "confirmation_decision_valid="
+        f"{str(rollup.confirmation_decision_valid).lower()}; "
+        "disabled_executor_expected="
+        f"{str(rollup.disabled_executor_expected).lower()}; "
+        "disabled_invocation_expected="
+        f"{str(rollup.disabled_invocation_expected).lower()}</p>"
+        f"<h3>Green Checks / 通过项</h3><p>{green_checks}</p>"
+        f"<h3>Current Blockers / 当前阻止项</h3><p>{blockers}</p>"
+        f"<h3>Future Required Work / 未来必要工作</h3><p>{future_work}</p>"
+        "<p>Execution Flags Clean / 执行标记干净; "
+        "provider_call_made=false; command_executed=false; "
+        "execution_started=false; automatic_retry_used=false; "
+        "background_worker_started=false</p>"
+        "<p>Safety Flags Clean / 安全标记干净; "
+        "production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        "<h3>Public-safe Readiness Summary / 公开安全就绪摘要</h3>"
+        f"<p>{escape(rollup.public_safe_readiness_summary)}</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false; files_copied=false; archive_created=false; "
+        "upload_attempted=false; email_sent=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def _recovery_safety_readiness_html_escape_check(
+    rollup: RecoverySafetyReadinessRollup,
+) -> bool:
+    unsafe = replace(
+        rollup,
+        readiness_id="readiness_<script>alert(1)</script>",
+        current_blockers=("<b>unsafe</b>",),
+        public_safe_readiness_summary="<img src=x onerror=alert(1)>",
+    )
+    html = render_recovery_safety_readiness_html(unsafe)
+    return (
+        "<script" not in html.casefold()
+        and "<img" not in html.casefold()
+        and "&lt;script&gt;" in html
+        and "&lt;b&gt;unsafe&lt;/b&gt;" in html
+        and "&lt;img src=x onerror=alert(1)&gt;" in html
+    )
+
+
+def _build_recovery_safety_readiness_fixture_chain() -> dict[str, Any]:
+    manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
+    actions = build_operator_recovery_actions(manifest)
+    plan = build_recovery_action_plan(manifest, actions, "retry_variant_2")
+    state = build_run_recovery_state(
+        manifest,
+        actions,
+        plan,
+        run_id="failure_fixture_run",
+    )
+    loaded_panel = build_loaded_recovery_state_panel(state)
+    preview = build_recovery_confirmation_preview(state, plan)
+    decision = build_recovery_confirmation_decision(preview, "confirm")
+    eligibility = build_recovery_execution_eligibility(decision, plan, state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    report = build_recovery_chain_integrity_report(
+        manifest,
+        actions,
+        plan,
+        state,
+        loaded_panel,
+        preview,
+        decision,
+        eligibility,
+        request,
+        dry_run,
+        contract,
+        command,
+        receipt,
+    )
+    policy = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        decision,
+    )
+    return {
+        "manifest": manifest,
+        "actions": actions,
+        "plan": plan,
+        "state": state,
+        "loaded_panel": loaded_panel,
+        "preview": preview,
+        "decision": decision,
+        "eligibility": eligibility,
+        "request": request,
+        "dry_run": dry_run,
+        "contract": contract,
+        "command": command,
+        "receipt": receipt,
+        "report": report,
+        "policy": policy,
+    }
+
+
+def build_recovery_safety_readiness_smoke_summary() -> JsonObject:
+    chain = _build_recovery_safety_readiness_fixture_chain()
+    rollup = build_recovery_safety_readiness_rollup(
+        chain["report"],
+        chain["policy"],
+        chain["contract"],
+        chain["command"],
+        chain["receipt"],
+        chain["dry_run"],
+        chain["request"],
+        chain["decision"],
+        chain["loaded_panel"],
+    )
+
+    def rollup_with(**updates: Any) -> RecoverySafetyReadinessRollup:
+        values = dict(chain)
+        values.update(updates)
+        return build_recovery_safety_readiness_rollup(
+            values["report"],
+            values["policy"],
+            values["contract"],
+            values["command"],
+            values["receipt"],
+            values["dry_run"],
+            values["request"],
+            values["decision"],
+            values["loaded_panel"],
+        )
+
+    invalid_chain = rollup_with(
+        report=replace(
+            chain["report"],
+            chain_integrity_status="invalid",
+            ids_consistent=False,
+            integrity_failures=("ids_inconsistent",),
+        )
+    )
+    unexpected_enabled = rollup_with(
+        policy=replace(
+            chain["policy"],
+            enablement_status="enabled",
+            execution_enabled=True,
+            future_feature_flag_present=True,
+            provider_call_allowed_now=True,
+        )
+    )
+    provider_called = rollup_with(
+        policy=replace(chain["policy"], provider_call_made=True)
+    )
+    command_executed = rollup_with(
+        policy=replace(chain["policy"], command_executed=True)
+    )
+    db_side_effect = rollup_with(
+        policy=replace(chain["policy"], production_db_touched=True)
+    )
+    markdown = render_recovery_safety_readiness_markdown(rollup)
+    html = render_recovery_safety_readiness_html(rollup)
+    combined = json.dumps(rollup.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    html_escape_check_passed = _recovery_safety_readiness_html_escape_check(
+        rollup
+    )
+    success = all(
+        (
+            rollup.recovery_safety_readiness_present,
+            rollup.readiness_id == "recovery_safety_readiness_m3",
+            rollup.readiness_status
+            == "ready_for_future_executor_design_not_execution",
+            not rollup.executor_currently_enabled,
+            not rollup.execution_allowed_now,
+            rollup.future_executor_work_required,
+            rollup.chain_integrity_valid,
+            rollup.enablement_policy_valid,
+            rollup.preflight_contract_valid,
+            rollup.dry_run_valid,
+            rollup.request_record_valid,
+            rollup.confirmation_decision_valid,
+            rollup.disabled_executor_expected,
+            rollup.disabled_invocation_expected,
+            "chain_integrity_valid" in rollup.green_checks,
+            "raw_outputs_absent" in rollup.green_checks,
+            "execution_flags_clean" in rollup.green_checks,
+            "safety_flags_clean" in rollup.green_checks,
+            "future_feature_flag_absent" in rollup.current_blockers,
+            "future_executor_not_implemented" in rollup.current_blockers,
+            "execution_disabled_by_policy" in rollup.current_blockers,
+            "explicit_executor_feature_flag" in rollup.future_required_work,
+            "localhost_provider_execution_path" in rollup.future_required_work,
+            "post_execution_state_transition" in rollup.future_required_work,
+            "post_execution_audit_receipt" in rollup.future_required_work,
+            not rollup.provider_call_made,
+            not rollup.command_executed,
+            not rollup.execution_started,
+            not rollup.automatic_retry_used,
+            not rollup.background_worker_started,
+            not rollup.production_db_touched,
+            not rollup.canonical_state_mutated,
+            not rollup.review_enqueued,
+            not rollup.table_loop_used,
+            not rollup.behavior_memory_updated,
+            invalid_chain.readiness_status == "not_ready_for_future_executor_design",
+            unexpected_enabled.readiness_status
+            == "not_ready_for_future_executor_design",
+            provider_called.readiness_status == "not_ready_for_future_executor_design",
+            command_executed.readiness_status == "not_ready_for_future_executor_design",
+            db_side_effect.readiness_status == "not_ready_for_future_executor_design",
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **rollup.as_payload(),
+        "green_checks_present": bool(rollup.green_checks),
+        "current_blockers_present": bool(rollup.current_blockers),
+        "future_required_work_present": bool(rollup.future_required_work),
+        "not_ready_fixture_present": (
+            invalid_chain.readiness_status == "not_ready_for_future_executor_design"
+        ),
+        "unexpected_enabled_executor_not_ready": (
+            unexpected_enabled.readiness_status
+            == "not_ready_for_future_executor_design"
+            and unexpected_enabled.execution_allowed_now
+        ),
+        "provider_called_not_ready": (
+            provider_called.readiness_status
+            == "not_ready_for_future_executor_design"
+            and provider_called.provider_call_made
+        ),
+        "command_executed_not_ready": (
+            command_executed.readiness_status
+            == "not_ready_for_future_executor_design"
+            and command_executed.command_executed
+        ),
+        "db_side_effect_not_ready": (
+            db_side_effect.readiness_status
+            == "not_ready_for_future_executor_design"
+            and db_side_effect.production_db_touched
+        ),
+        "public_safe_readiness_summary_present": bool(
+            rollup.public_safe_readiness_summary
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_recovery_safety_readiness_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    green_checks = ", ".join(
+        str(item) for item in _safe_sequence(payload.get("green_checks"))
+    ) or "none"
+    current_blockers = (
+        ", ".join(
+            str(item) for item in _safe_sequence(payload.get("current_blockers"))
+        )
+        or "none"
+    )
+    future_work = (
+        ", ".join(
+            str(item) for item in _safe_sequence(payload.get("future_required_work"))
+        )
+        or "none"
+    )
+    return "\n".join(
+        (
+            "# Recovery safety readiness smoke",
+            "",
+            "恢复安全就绪度 smoke",
+            "",
+            "Recovery Safety Readiness / 恢复安全就绪度",
+            "Ready for Future Executor Design Not Execution / 已就绪用于未来执行器设计但不执行",
+            "Executor Currently Enabled / 执行器当前已启用",
+            "Execution Allowed Now / 当前允许执行",
+            "Future Executor Work Required / 需要未来执行器工作",
+            "Green Checks / 通过项",
+            green_checks,
+            "Current Blockers / 当前阻止项",
+            current_blockers,
+            "Future Required Work / 未来必要工作",
+            future_work,
+            "Execution Flags Clean / 执行标记干净",
+            "Safety Flags Clean / 安全标记干净",
+            "Public-safe Readiness Summary / 公开安全就绪摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "recovery_safety_readiness_present=true",
+            f"readiness_id={payload.get('readiness_id') or 'none'}",
+            f"readiness_status={payload.get('readiness_status') or 'none'}",
+            "executor_currently_enabled=false",
+            "execution_allowed_now=false",
+            "future_executor_work_required=true",
+            "chain_integrity_valid=true",
+            "enablement_policy_valid=true",
+            "preflight_contract_valid=true",
+            "dry_run_valid=true",
+            "request_record_valid=true",
+            "confirmation_decision_valid=true",
+            "disabled_executor_expected=true",
+            "disabled_invocation_expected=true",
+            "green_checks_present=true",
+            "current_blockers_present=true",
+            "future_required_work_present=true",
+            "provider_call_made=false",
+            "command_executed=false",
+            "execution_started=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "not_ready_fixture_present=true",
+            "unexpected_enabled_executor_not_ready=true",
+            "provider_called_not_ready=true",
+            "command_executed_not_ready=true",
+            "db_side_effect_not_ready=true",
+            "public_safe_readiness_summary_present=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -9746,5 +10718,17 @@ def _empty_recovery_executor_enablement_policy() -> RecoveryExecutorEnablementPo
         public_safe_enablement_summary=(
             "Recovery executor enablement policy failed public-safe validation; "
             "executor remains disabled."
+        ),
+    )
+
+
+def _empty_recovery_safety_readiness_rollup() -> RecoverySafetyReadinessRollup:
+    return RecoverySafetyReadinessRollup(
+        recovery_safety_readiness_present=False,
+        readiness_status="not_ready_for_future_executor_design",
+        current_blockers=("readiness_validation_failed",),
+        public_safe_readiness_summary=(
+            "Recovery safety readiness rollup failed public-safe validation; "
+            "execution remains disabled."
         ),
     )

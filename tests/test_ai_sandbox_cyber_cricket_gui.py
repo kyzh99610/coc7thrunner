@@ -144,6 +144,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_JSON_NAME,
     RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_MD_NAME,
     RECOVERY_EXECUTOR_ENABLEMENT_POLICY_PREVIEW_NAME,
+    WORKSPACE_EXECUTOR_ENABLEMENT_POLICY_SMOKE_JSON_NAME,
+    WORKSPACE_EXECUTOR_ENABLEMENT_POLICY_SMOKE_MD_NAME,
+    WORKSPACE_EXECUTOR_ENABLEMENT_POLICY_PREVIEW_NAME,
+    RECOVERY_SAFETY_READINESS_SMOKE_JSON_NAME,
+    RECOVERY_SAFETY_READINESS_SMOKE_MD_NAME,
+    RECOVERY_SAFETY_READINESS_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -2992,6 +2998,158 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_JSON_NAME).exists()
     assert (tmp_path / RECOVERY_EXECUTOR_ENABLEMENT_POLICY_SMOKE_MD_NAME).exists()
     assert (tmp_path / RECOVERY_EXECUTOR_ENABLEMENT_POLICY_PREVIEW_NAME).exists()
+    workspace_enablement_policy = payload[
+        "workspace_executor_enablement_policy_smoke_summary"
+    ]
+    assert workspace_enablement_policy["success"] is True
+    assert (
+        workspace_enablement_policy[
+            "workspace_executor_enablement_policy_integrated"
+        ]
+        is True
+    )
+    assert (
+        workspace_enablement_policy[
+            "overview_includes_executor_enablement_policy"
+        ]
+        is True
+    )
+    assert (
+        workspace_enablement_policy[
+            "diagnostics_include_executor_enablement_policy"
+        ]
+        is True
+    )
+    assert (
+        workspace_enablement_policy[
+            "recovery_executor_enablement_policy_present"
+        ]
+        is True
+    )
+    assert workspace_enablement_policy["policy_id"] == (
+        "policy_disabled_executor_enablement_v1"
+    )
+    assert workspace_enablement_policy["enablement_status"] == "disabled_by_policy"
+    assert workspace_enablement_policy["blocked_reason"] == "future_feature_flag_absent"
+    for key in (
+        "future_enablement_possible",
+        "future_feature_flag_required",
+        "chain_integrity_required",
+        "chain_integrity_valid",
+        "preflight_contract_required",
+        "preflight_contract_valid",
+        "dry_run_required",
+        "dry_run_valid",
+        "operator_confirmation_required",
+        "operator_confirmation_recorded",
+        "localhost_provider_only",
+        "blocked_policy_fixtures_visible",
+        "public_safe_enablement_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert workspace_enablement_policy[key] is True
+    for key in (
+        "execution_enabled",
+        "future_feature_flag_present",
+        "provider_call_allowed_now",
+        "provider_call_made",
+        "command_execution_allowed_now",
+        "command_executed",
+        "automatic_retry_allowed_now",
+        "automatic_retry_used",
+        "background_worker_allowed_now",
+        "background_worker_started",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "production_db_path_included",
+    ):
+        assert workspace_enablement_policy[key] is False
+    assert workspace_enablement_policy["unsafe_path_hits"] == []
+    assert workspace_enablement_policy["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_EXECUTOR_ENABLEMENT_POLICY_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_EXECUTOR_ENABLEMENT_POLICY_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_EXECUTOR_ENABLEMENT_POLICY_PREVIEW_NAME).exists()
+    readiness = payload["recovery_safety_readiness_smoke_summary"]
+    assert readiness["success"] is True
+    assert readiness["recovery_safety_readiness_present"] is True
+    assert readiness["readiness_id"] == "recovery_safety_readiness_m3"
+    assert readiness["readiness_status"] == (
+        "ready_for_future_executor_design_not_execution"
+    )
+    for key in (
+        "future_executor_work_required",
+        "chain_integrity_valid",
+        "enablement_policy_valid",
+        "preflight_contract_valid",
+        "dry_run_valid",
+        "request_record_valid",
+        "confirmation_decision_valid",
+        "disabled_executor_expected",
+        "disabled_invocation_expected",
+        "green_checks_present",
+        "current_blockers_present",
+        "future_required_work_present",
+        "not_ready_fixture_present",
+        "unexpected_enabled_executor_not_ready",
+        "provider_called_not_ready",
+        "command_executed_not_ready",
+        "db_side_effect_not_ready",
+        "public_safe_readiness_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert readiness[key] is True
+    for key in (
+        "executor_currently_enabled",
+        "execution_allowed_now",
+        "provider_call_made",
+        "command_executed",
+        "execution_started",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert readiness[key] is False
+    assert readiness["unsafe_path_hits"] == []
+    assert readiness["forbidden_hits"] == []
+    assert (tmp_path / RECOVERY_SAFETY_READINESS_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / RECOVERY_SAFETY_READINESS_SMOKE_MD_NAME).exists()
+    assert (tmp_path / RECOVERY_SAFETY_READINESS_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -4873,6 +5031,110 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in enablement_policy_html.casefold()
     assert "http://" not in enablement_policy_html.casefold()
     assert "https://" not in enablement_policy_html.casefold()
+    workspace_enablement_policy_md = (
+        tmp_path / WORKSPACE_EXECUTOR_ENABLEMENT_POLICY_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_enablement_policy_html = (
+        tmp_path / WORKSPACE_EXECUTOR_ENABLEMENT_POLICY_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Workspace recovery executor enablement policy smoke",
+        "工作区恢复执行器启用策略 smoke",
+        "Recovery Executor Enablement Policy / 恢复执行器启用策略",
+        "Disabled By Policy / 因策略禁用",
+        "Future Enablement Possible / 未来可启用",
+        "Future Feature Flag Required / 需要未来功能开关",
+        "Future Feature Flag Present / 未来功能开关存在",
+        "Chain Integrity Required / 需要链完整性",
+        "Preflight Contract Required / 需要预检契约",
+        "Dry Run Required / 需要预演",
+        "Operator Confirmation Required / 需要操作员确认",
+        "Localhost Provider Only / 仅允许 localhost Provider",
+        "Provider Call Allowed Now / 当前允许调用 Provider",
+        "Command Execution Allowed Now / 当前允许执行命令",
+        "Automatic Retry Allowed Now / 当前允许自动重试",
+        "Background Worker Allowed Now / 当前允许后台任务",
+        "Public-safe Enablement Summary / 公开安全启用摘要",
+        "Blocked Reason / 阻止原因",
+        "workspace_executor_enablement_policy_integrated=true",
+        "overview_includes_executor_enablement_policy=true",
+        "diagnostics_include_executor_enablement_policy=true",
+        "enablement_status=disabled_by_policy",
+        "execution_enabled=false",
+        "future_feature_flag_present=false",
+        "chain_integrity_valid=true",
+        "preflight_contract_valid=true",
+        "dry_run_valid=true",
+        "operator_confirmation_recorded=true",
+        "provider_call_allowed_now=false",
+        "command_execution_allowed_now=false",
+        "blocked_policy_fixtures_visible=true",
+        "No production DB",
+    ):
+        assert text in workspace_enablement_policy_md
+    assert (
+        "Recovery Executor Enablement Policy / 恢复执行器启用策略"
+        in workspace_enablement_policy_html
+    )
+    assert "Disabled By Policy / 因策略禁用" in workspace_enablement_policy_html
+    assert "<script" not in workspace_enablement_policy_html.casefold()
+    assert "src=" not in workspace_enablement_policy_html.casefold()
+    assert "http://" not in workspace_enablement_policy_html.casefold()
+    assert "https://" not in workspace_enablement_policy_html.casefold()
+    readiness_md = (
+        tmp_path / RECOVERY_SAFETY_READINESS_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    readiness_html = (
+        tmp_path / RECOVERY_SAFETY_READINESS_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Recovery safety readiness smoke",
+        "恢复安全就绪度 smoke",
+        "Recovery Safety Readiness / 恢复安全就绪度",
+        "Ready for Future Executor Design Not Execution / 已就绪用于未来执行器设计但不执行",
+        "Executor Currently Enabled / 执行器当前已启用",
+        "Execution Allowed Now / 当前允许执行",
+        "Future Executor Work Required / 需要未来执行器工作",
+        "Green Checks / 通过项",
+        "Current Blockers / 当前阻止项",
+        "Future Required Work / 未来必要工作",
+        "Execution Flags Clean / 执行标记干净",
+        "Safety Flags Clean / 安全标记干净",
+        "Public-safe Readiness Summary / 公开安全就绪摘要",
+        "readiness_status=ready_for_future_executor_design_not_execution",
+        "executor_currently_enabled=false",
+        "execution_allowed_now=false",
+        "future_executor_work_required=true",
+        "chain_integrity_valid=true",
+        "enablement_policy_valid=true",
+        "preflight_contract_valid=true",
+        "dry_run_valid=true",
+        "request_record_valid=true",
+        "confirmation_decision_valid=true",
+        "disabled_executor_expected=true",
+        "disabled_invocation_expected=true",
+        "green_checks_present=true",
+        "current_blockers_present=true",
+        "future_required_work_present=true",
+        "provider_call_made=false",
+        "command_executed=false",
+        "not_ready_fixture_present=true",
+        "unexpected_enabled_executor_not_ready=true",
+        "provider_called_not_ready=true",
+        "command_executed_not_ready=true",
+        "db_side_effect_not_ready=true",
+        "No production DB",
+    ):
+        assert text in readiness_md
+    assert "Recovery Safety Readiness / 恢复安全就绪度" in readiness_html
+    assert (
+        "Ready for Future Executor Design Not Execution / 已就绪用于未来执行器设计但不执行"
+        in readiness_html
+    )
+    assert "<script" not in readiness_html.casefold()
+    assert "src=" not in readiness_html.casefold()
+    assert "http://" not in readiness_html.casefold()
+    assert "https://" not in readiness_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

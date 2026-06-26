@@ -35,6 +35,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_recovery_executor_enablement_policy_smoke_summary,
     build_recovery_executor_preflight_contract,
     build_recovery_executor_preflight_contract_smoke_summary,
+    build_recovery_safety_readiness_rollup,
+    build_recovery_safety_readiness_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -78,6 +80,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_recovery_executor_enablement_policy_html,
     render_recovery_executor_enablement_policy_markdown,
     render_recovery_executor_enablement_policy_smoke_markdown,
+    render_recovery_safety_readiness_html,
+    render_recovery_safety_readiness_markdown,
+    render_recovery_safety_readiness_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -3081,6 +3086,295 @@ def test_recovery_executor_enablement_policy_smoke_is_public_safe() -> None:
     ):
         assert text in markdown
     assert "Recovery Executor Enablement Policy / 恢复执行器启用策略" in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_recovery_safety_readiness_rollup_summarizes_disabled_chain() -> None:
+    manifest, actions, plan, state, preview, decision, eligibility = (
+        _retry_execution_context()
+    )
+    loaded_panel = build_loaded_recovery_state_panel(state)
+    request = build_recovery_execution_request(decision, eligibility)
+    dry_run = build_recovery_execution_dry_run(request)
+    contract = build_recovery_executor_preflight_contract(
+        request,
+        dry_run,
+        eligibility,
+        decision,
+        state,
+    )
+    command = build_disabled_recovery_executor_command(request, contract)
+    receipt = build_disabled_executor_invocation_receipt(command)
+    report = build_recovery_chain_integrity_report(
+        manifest,
+        actions,
+        plan,
+        state,
+        loaded_panel,
+        preview,
+        decision,
+        eligibility,
+        request,
+        dry_run,
+        contract,
+        command,
+        receipt,
+    )
+    policy = build_recovery_executor_enablement_policy(
+        report,
+        contract,
+        dry_run,
+        decision,
+    )
+    rollup = build_recovery_safety_readiness_rollup(
+        report,
+        policy,
+        contract,
+        command,
+        receipt,
+        dry_run,
+        request,
+        decision,
+        loaded_panel,
+    )
+    invalid_chain = build_recovery_safety_readiness_rollup(
+        replace(report, chain_integrity_status="invalid", ids_consistent=False),
+        policy,
+        contract,
+        command,
+        receipt,
+        dry_run,
+        request,
+        decision,
+        loaded_panel,
+    )
+    unexpected_enabled = build_recovery_safety_readiness_rollup(
+        report,
+        replace(
+            policy,
+            enablement_status="enabled",
+            execution_enabled=True,
+            provider_call_allowed_now=True,
+        ),
+        contract,
+        command,
+        receipt,
+        dry_run,
+        request,
+        decision,
+        loaded_panel,
+    )
+    provider_called = build_recovery_safety_readiness_rollup(
+        report,
+        replace(policy, provider_call_made=True),
+        contract,
+        command,
+        receipt,
+        dry_run,
+        request,
+        decision,
+        loaded_panel,
+    )
+    command_executed = build_recovery_safety_readiness_rollup(
+        report,
+        replace(policy, command_executed=True),
+        contract,
+        command,
+        receipt,
+        dry_run,
+        request,
+        decision,
+        loaded_panel,
+    )
+    db_side_effect = build_recovery_safety_readiness_rollup(
+        report,
+        replace(policy, production_db_touched=True),
+        contract,
+        command,
+        receipt,
+        dry_run,
+        request,
+        decision,
+        loaded_panel,
+    )
+    markdown = render_recovery_safety_readiness_markdown(rollup)
+    html = render_recovery_safety_readiness_html(rollup)
+
+    assert rollup.recovery_safety_readiness_present is True
+    assert rollup.readiness_id == "recovery_safety_readiness_m3"
+    assert (
+        rollup.readiness_status
+        == "ready_for_future_executor_design_not_execution"
+    )
+    assert rollup.executor_currently_enabled is False
+    assert rollup.execution_allowed_now is False
+    assert rollup.future_executor_work_required is True
+    assert rollup.chain_integrity_valid is True
+    assert rollup.enablement_policy_valid is True
+    assert rollup.preflight_contract_valid is True
+    assert rollup.dry_run_valid is True
+    assert rollup.request_record_valid is True
+    assert rollup.confirmation_decision_valid is True
+    assert rollup.disabled_executor_expected is True
+    assert rollup.disabled_invocation_expected is True
+    for item in (
+        "chain_integrity_valid",
+        "raw_outputs_absent",
+        "execution_flags_clean",
+        "safety_flags_clean",
+    ):
+        assert item in rollup.green_checks
+    for item in (
+        "future_feature_flag_absent",
+        "future_executor_not_implemented",
+        "execution_disabled_by_policy",
+    ):
+        assert item in rollup.current_blockers
+    for item in (
+        "explicit_executor_feature_flag",
+        "localhost_provider_execution_path",
+        "post_execution_state_transition",
+        "post_execution_audit_receipt",
+    ):
+        assert item in rollup.future_required_work
+    for key_value in (
+        rollup.provider_call_made,
+        rollup.command_executed,
+        rollup.execution_started,
+        rollup.automatic_retry_used,
+        rollup.background_worker_started,
+        rollup.production_db_touched,
+        rollup.canonical_state_mutated,
+        rollup.review_enqueued,
+        rollup.table_loop_used,
+        rollup.behavior_memory_updated,
+    ):
+        assert key_value is False
+    assert invalid_chain.readiness_status == "not_ready_for_future_executor_design"
+    assert unexpected_enabled.readiness_status == (
+        "not_ready_for_future_executor_design"
+    )
+    assert unexpected_enabled.execution_allowed_now is True
+    assert provider_called.readiness_status == "not_ready_for_future_executor_design"
+    assert provider_called.provider_call_made is True
+    assert command_executed.readiness_status == "not_ready_for_future_executor_design"
+    assert command_executed.command_executed is True
+    assert db_side_effect.readiness_status == "not_ready_for_future_executor_design"
+    assert db_side_effect.production_db_touched is True
+    for text in (
+        "Recovery Safety Readiness / 恢复安全就绪度",
+        "Ready for Future Executor Design Not Execution / 已就绪用于未来执行器设计但不执行",
+        "Executor Currently Enabled / 执行器当前已启用",
+        "Execution Allowed Now / 当前允许执行",
+        "Future Executor Work Required / 需要未来执行器工作",
+        "Green Checks / 通过项",
+        "Current Blockers / 当前阻止项",
+        "Future Required Work / 未来必要工作",
+        "Execution Flags Clean / 执行标记干净",
+        "Safety Flags Clean / 安全标记干净",
+        "Public-safe Readiness Summary / 公开安全就绪摘要",
+    ):
+        assert text in markdown
+        assert text in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_recovery_safety_readiness_smoke_is_public_safe() -> None:
+    smoke = build_recovery_safety_readiness_smoke_summary()
+    markdown = render_recovery_safety_readiness_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["recovery_safety_readiness_present"] is True
+    assert smoke["readiness_id"] == "recovery_safety_readiness_m3"
+    assert smoke["readiness_status"] == (
+        "ready_for_future_executor_design_not_execution"
+    )
+    for key in (
+        "future_executor_work_required",
+        "chain_integrity_valid",
+        "enablement_policy_valid",
+        "preflight_contract_valid",
+        "dry_run_valid",
+        "request_record_valid",
+        "confirmation_decision_valid",
+        "disabled_executor_expected",
+        "disabled_invocation_expected",
+        "green_checks_present",
+        "current_blockers_present",
+        "future_required_work_present",
+        "not_ready_fixture_present",
+        "unexpected_enabled_executor_not_ready",
+        "provider_called_not_ready",
+        "command_executed_not_ready",
+        "db_side_effect_not_ready",
+        "public_safe_readiness_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "executor_currently_enabled",
+        "execution_allowed_now",
+        "provider_call_made",
+        "command_executed",
+        "execution_started",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert smoke[key] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "Recovery safety readiness smoke",
+        "恢复安全就绪度 smoke",
+        "Recovery Safety Readiness / 恢复安全就绪度",
+        "Ready for Future Executor Design Not Execution / 已就绪用于未来执行器设计但不执行",
+        "executor_currently_enabled=false",
+        "execution_allowed_now=false",
+        "future_executor_work_required=true",
+        "chain_integrity_valid=true",
+        "enablement_policy_valid=true",
+        "preflight_contract_valid=true",
+        "dry_run_valid=true",
+        "request_record_valid=true",
+        "confirmation_decision_valid=true",
+        "disabled_executor_expected=true",
+        "disabled_invocation_expected=true",
+        "provider_call_made=false",
+        "command_executed=false",
+        "not_ready_fixture_present=true",
+        "provider_called_not_ready=true",
+        "db_side_effect_not_ready=true",
+        "No production DB",
+    ):
+        assert text in markdown
+    assert "Recovery Safety Readiness / 恢复安全就绪度" in html
     assert "<script" not in html.casefold()
     assert "src=" not in html.casefold()
     assert "http://" not in html.casefold()
