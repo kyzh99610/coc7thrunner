@@ -180,6 +180,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_RECOVERY_EXECUTOR_PLANNING_SMOKE_JSON_NAME,
     M4_RECOVERY_EXECUTOR_PLANNING_SMOKE_MD_NAME,
     M4_RECOVERY_EXECUTOR_PLANNING_PREVIEW_NAME,
+    WORKSPACE_M4_RECOVERY_PLANNING_SMOKE_JSON_NAME,
+    WORKSPACE_M4_RECOVERY_PLANNING_SMOKE_MD_NAME,
+    WORKSPACE_M4_RECOVERY_PLANNING_PREVIEW_NAME,
+    M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_JSON_NAME,
+    M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_MD_NAME,
+    M4_RECOVERY_EXECUTOR_ENTRY_GATE_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -3563,6 +3569,35 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / M4_RECOVERY_EXECUTOR_PLANNING_SMOKE_JSON_NAME).exists()
     assert (tmp_path / M4_RECOVERY_EXECUTOR_PLANNING_SMOKE_MD_NAME).exists()
     assert (tmp_path / M4_RECOVERY_EXECUTOR_PLANNING_PREVIEW_NAME).exists()
+    workspace_m4 = payload["workspace_m4_recovery_planning_smoke_summary"]
+    assert workspace_m4["success"] is True
+    assert workspace_m4["workspace_m4_recovery_planning_integrated"] is True
+    assert workspace_m4["overview_includes_m4_recovery_planning"] is True
+    assert workspace_m4["diagnostics_include_m4_recovery_planning"] is True
+    assert workspace_m4["planning_status"] == (
+        "planned_not_active_execution_disabled"
+    )
+    assert workspace_m4["m4_executor_active"] is False
+    assert workspace_m4["execution_enabled_now"] is False
+    assert workspace_m4["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_M4_RECOVERY_PLANNING_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_RECOVERY_PLANNING_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_RECOVERY_PLANNING_PREVIEW_NAME).exists()
+    entry_gate = payload["m4_recovery_executor_entry_gate_smoke_summary"]
+    assert entry_gate["success"] is True
+    assert entry_gate["m4_recovery_executor_entry_gate_present"] is True
+    assert entry_gate["entry_gate_status"] == (
+        "blocked_feature_flag_absent_execution_disabled"
+    )
+    assert entry_gate["entry_allowed_now"] is False
+    assert entry_gate["future_feature_flag_present"] is False
+    assert entry_gate["planning_manifest_valid"] is True
+    assert entry_gate["blocked_reason"] == "future_feature_flag_absent"
+    assert entry_gate["blocking_fixtures_present"] is True
+    assert entry_gate["forbidden_hits"] == []
+    assert (tmp_path / M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M4_RECOVERY_EXECUTOR_ENTRY_GATE_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -5874,6 +5909,66 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in m4_planning_html.casefold()
     assert "http://" not in m4_planning_html.casefold()
     assert "https://" not in m4_planning_html.casefold()
+    workspace_m4_md = (
+        tmp_path / WORKSPACE_M4_RECOVERY_PLANNING_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_m4_html = (
+        tmp_path / WORKSPACE_M4_RECOVERY_PLANNING_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Workspace M4 recovery planning smoke",
+        "M4 Recovery Executor Planning Manifest / M4 恢复执行器规划清单",
+        "Planned Not Active Execution Disabled / 已规划但未激活且执行禁用",
+        "workspace_m4_recovery_planning_integrated=true",
+        "overview_includes_m4_recovery_planning=true",
+        "diagnostics_include_m4_recovery_planning=true",
+        "planning_status=planned_not_active_execution_disabled",
+        "m4_executor_active=false",
+        "execution_enabled_now=false",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in workspace_m4_md
+    assert (
+        "M4 Recovery Executor Planning Manifest / M4 恢复执行器规划清单"
+        in workspace_m4_html
+    )
+    assert "<script" not in workspace_m4_html.casefold()
+    assert "src=" not in workspace_m4_html.casefold()
+    assert "http://" not in workspace_m4_html.casefold()
+    assert "https://" not in workspace_m4_html.casefold()
+    entry_gate_md = (
+        tmp_path / M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    entry_gate_html = (
+        tmp_path / M4_RECOVERY_EXECUTOR_ENTRY_GATE_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "M4 recovery executor entry gate smoke",
+        "M4 Recovery Executor Entry Gate / M4 恢复执行器入口闸门",
+        "Blocked Feature Flag Absent Execution Disabled / 因功能开关缺失被阻止且执行禁用",
+        "entry_gate_status=blocked_feature_flag_absent_execution_disabled",
+        "entry_allowed_now=false",
+        "future_feature_flag_present=false",
+        "planning_manifest_valid=true",
+        "blocked_reason=future_feature_flag_absent",
+        "blocking_fixtures_present=true",
+        "provider_called_blocks=true",
+        "command_executed_blocks=true",
+        "automatic_retry_blocks=true",
+        "background_worker_blocks=true",
+        "No production DB",
+    ):
+        assert text in entry_gate_md
+    assert (
+        "M4 Recovery Executor Entry Gate / M4 恢复执行器入口闸门"
+        in entry_gate_html
+    )
+    assert "<script" not in entry_gate_html.casefold()
+    assert "src=" not in entry_gate_html.casefold()
+    assert "http://" not in entry_gate_html.casefold()
+    assert "https://" not in entry_gate_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

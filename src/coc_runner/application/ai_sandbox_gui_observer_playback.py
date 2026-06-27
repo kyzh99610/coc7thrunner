@@ -35,6 +35,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M3RecoveryClosureRecord,
     M3RecoveryReadinessReport,
     FutureRecoveryExecutorDesignConstraints,
+    M4RecoveryExecutorPlanningManifest,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1619,6 +1620,12 @@ class ObserverWorkspace:
     future_recovery_executor_constraints: (
         FutureRecoveryExecutorDesignConstraints | None
     ) = None
+    workspace_m4_recovery_planning_integrated: bool = False
+    overview_includes_m4_recovery_planning: bool = False
+    diagnostics_include_m4_recovery_planning: bool = False
+    m4_recovery_executor_planning_manifest: (
+        M4RecoveryExecutorPlanningManifest | None
+    ) = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1717,6 +1724,11 @@ class ObserverWorkspace:
             if self.future_recovery_executor_constraints
             else None
         )
+        payload["m4_recovery_executor_planning_manifest"] = (
+            self.m4_recovery_executor_planning_manifest.as_payload()
+            if self.m4_recovery_executor_planning_manifest
+            else None
+        )
         return payload
 
 
@@ -1803,6 +1815,12 @@ class GuiObserverWorkspaceSurface:
     diagnostics_include_future_executor_constraints: bool = False
     future_recovery_executor_constraints: (
         FutureRecoveryExecutorDesignConstraints | None
+    ) = None
+    workspace_m4_recovery_planning_integrated: bool = False
+    overview_includes_m4_recovery_planning: bool = False
+    diagnostics_include_m4_recovery_planning: bool = False
+    m4_recovery_executor_planning_manifest: (
+        M4RecoveryExecutorPlanningManifest | None
     ) = None
     filesystem_search_used: bool = False
     files_copied: bool = False
@@ -1899,6 +1917,11 @@ class GuiObserverWorkspaceSurface:
         payload["future_recovery_executor_constraints"] = (
             self.future_recovery_executor_constraints.as_payload()
             if self.future_recovery_executor_constraints
+            else None
+        )
+        payload["m4_recovery_executor_planning_manifest"] = (
+            self.m4_recovery_executor_planning_manifest.as_payload()
+            if self.m4_recovery_executor_planning_manifest
             else None
         )
         return payload
@@ -12354,6 +12377,63 @@ def _workspace_future_executor_constraints_diagnostics_markdown(
     )
 
 
+def _workspace_m4_recovery_planning_overview_markdown(
+    manifest: M4RecoveryExecutorPlanningManifest,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### M4 Recovery Executor Planning Manifest / M4 恢复执行器规划清单",
+        "Planned Not Active Execution Disabled / 已规划但未激活且执行禁用",
+        f"planning_status={manifest.planning_status}",
+        "M4 Executor Active / M4 执行器已激活",
+        f"m4_executor_active={str(manifest.m4_executor_active).lower()}",
+        "Execution Enabled Now / 当前执行已启用",
+        f"execution_enabled_now={str(manifest.execution_enabled_now).lower()}",
+        "Public-safe Planning Summary / 公开安全规划摘要",
+        manifest.public_safe_planning_summary or "none",
+        "",
+    )
+
+
+def _workspace_m4_recovery_planning_diagnostics_markdown(
+    manifest: M4RecoveryExecutorPlanningManifest,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### M4 Recovery Executor Planning Details / M4 恢复执行器规划详情",
+        "Planned Scope / 规划范围",
+        ", ".join(manifest.planned_scope) or "none",
+        "Non-goals / 非目标",
+        ", ".join(manifest.non_goals) or "none",
+        "Required Gates / 必要闸门",
+        ", ".join(manifest.required_gates) or "none",
+        "First Future Slices / 首批未来切片",
+        ", ".join(manifest.first_future_slices) or "none",
+        f"m3_closure_valid={str(manifest.m3_closure_valid).lower()}",
+        f"future_constraints_valid={str(manifest.future_constraints_valid).lower()}",
+        f"handoff_summary_valid={str(manifest.handoff_summary_valid).lower()}",
+        f"acceptance_gate_valid={str(manifest.acceptance_gate_valid).lower()}",
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+        "",
+    )
+
+
 def _workspace_m3_recovery_closure_overview_html(
     record: M3RecoveryClosureRecord,
 ) -> str:
@@ -12447,6 +12527,60 @@ def _workspace_future_executor_constraints_diagnostics_html(
         f"{str(constraints.future_execution_requires_safety_readiness).lower()}; "
         f"future_execution_requires_failure_matrix_clean="
         f"{str(constraints.future_execution_requires_failure_matrix_clean).lower()}</p>"
+        "<p>No Side Effects / 无副作用: provider_call_made=false; "
+        "command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def _workspace_m4_recovery_planning_overview_html(
+    manifest: M4RecoveryExecutorPlanningManifest,
+) -> str:
+    return (
+        '<section class="workspace-m4-recovery-planning" '
+        'data-executed="false">'
+        "<h3>M4 Recovery Executor Planning Manifest / "
+        "M4 恢复执行器规划清单</h3>"
+        "<p>Planned Not Active Execution Disabled / "
+        "已规划但未激活且执行禁用</p>"
+        f"<p>planning_status={escape(manifest.planning_status)}; "
+        "M4 Executor Active / M4 执行器已激活: "
+        f"{str(manifest.m4_executor_active).lower()}; "
+        "Execution Enabled Now / 当前执行已启用: "
+        f"{str(manifest.execution_enabled_now).lower()}</p>"
+        "<h4>Public-safe Planning Summary / 公开安全规划摘要</h4>"
+        f"<p>{escape(manifest.public_safe_planning_summary or 'none')}</p>"
+        "</section>"
+    )
+
+
+def _workspace_m4_recovery_planning_diagnostics_html(
+    manifest: M4RecoveryExecutorPlanningManifest,
+) -> str:
+    scope = escape(", ".join(manifest.planned_scope) or "none")
+    non_goals = escape(", ".join(manifest.non_goals) or "none")
+    gates = escape(", ".join(manifest.required_gates) or "none")
+    slices = escape(", ".join(manifest.first_future_slices) or "none")
+    return (
+        '<section class="workspace-m4-recovery-planning-diagnostics" '
+        'data-executed="false">'
+        "<h3>M4 Recovery Executor Planning Details / "
+        "M4 恢复执行器规划详情</h3>"
+        f"<p>Planned Scope / 规划范围: {scope}</p>"
+        f"<p>Non-goals / 非目标: {non_goals}</p>"
+        f"<p>Required Gates / 必要闸门: {gates}</p>"
+        f"<p>First Future Slices / 首批未来切片: {slices}</p>"
+        f"<p>m3_closure_valid={str(manifest.m3_closure_valid).lower()}; "
+        f"future_constraints_valid={str(manifest.future_constraints_valid).lower()}; "
+        f"handoff_summary_valid={str(manifest.handoff_summary_valid).lower()}; "
+        f"acceptance_gate_valid={str(manifest.acceptance_gate_valid).lower()}</p>"
         "<p>No Side Effects / 无副作用: provider_call_made=false; "
         "command_executed=false; automatic_retry_used=false; "
         "background_worker_started=false; production_db_touched=false; "
@@ -12636,6 +12770,18 @@ def _workspace_from_surface(
         future_recovery_executor_constraints=(
             summary.future_recovery_executor_constraints
         ),
+        workspace_m4_recovery_planning_integrated=(
+            summary.workspace_m4_recovery_planning_integrated
+        ),
+        overview_includes_m4_recovery_planning=(
+            summary.overview_includes_m4_recovery_planning
+        ),
+        diagnostics_include_m4_recovery_planning=(
+            summary.diagnostics_include_m4_recovery_planning
+        ),
+        m4_recovery_executor_planning_manifest=(
+            summary.m4_recovery_executor_planning_manifest
+        ),
     )
 
 
@@ -12657,6 +12803,9 @@ def build_observer_workspace(
     m3_recovery_closure_record: M3RecoveryClosureRecord | None = None,
     future_recovery_executor_constraints: (
         FutureRecoveryExecutorDesignConstraints | None
+    ) = None,
+    m4_recovery_executor_planning_manifest: (
+        M4RecoveryExecutorPlanningManifest | None
     ) = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
@@ -12961,6 +13110,21 @@ def build_observer_workspace(
             and future_recovery_executor_constraints.future_recovery_executor_design_constraints_present
         ),
         future_recovery_executor_constraints=future_recovery_executor_constraints,
+        workspace_m4_recovery_planning_integrated=bool(
+            m4_recovery_executor_planning_manifest
+            and m4_recovery_executor_planning_manifest.m4_recovery_executor_planning_manifest_present
+        ),
+        overview_includes_m4_recovery_planning=bool(
+            m4_recovery_executor_planning_manifest
+            and m4_recovery_executor_planning_manifest.m4_recovery_executor_planning_manifest_present
+        ),
+        diagnostics_include_m4_recovery_planning=bool(
+            m4_recovery_executor_planning_manifest
+            and m4_recovery_executor_planning_manifest.m4_recovery_executor_planning_manifest_present
+        ),
+        m4_recovery_executor_planning_manifest=(
+            m4_recovery_executor_planning_manifest
+        ),
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -13471,6 +13635,62 @@ def _workspace_future_executor_constraints_is_safe(
     return True
 
 
+def _workspace_m4_recovery_planning_manifest_is_safe(
+    manifest: M4RecoveryExecutorPlanningManifest | None,
+) -> bool:
+    if manifest is None:
+        return False
+    if not manifest.m4_recovery_executor_planning_manifest_present:
+        return False
+    if manifest.planning_status != "planned_not_active_execution_disabled":
+        return False
+    if not all(
+        (
+            not manifest.m4_executor_active,
+            not manifest.execution_enabled_now,
+            manifest.m3_closure_required,
+            manifest.m3_closure_valid,
+            manifest.future_constraints_required,
+            manifest.future_constraints_valid,
+            manifest.handoff_summary_valid,
+            manifest.acceptance_gate_valid,
+            bool(manifest.planned_scope),
+            bool(manifest.non_goals),
+            bool(manifest.required_gates),
+            bool(manifest.first_future_slices),
+            bool(manifest.public_safe_planning_summary),
+            manifest.public_safe,
+            manifest.dev_only,
+            manifest.not_authoritative,
+        )
+    ):
+        return False
+    if any(
+        (
+            manifest.provider_call_made,
+            manifest.command_executed,
+            manifest.automatic_retry_used,
+            manifest.background_worker_started,
+            manifest.production_db_touched,
+            manifest.canonical_state_mutated,
+            manifest.review_enqueued,
+            manifest.table_loop_used,
+            manifest.behavior_memory_updated,
+            manifest.raw_provider_body_persisted,
+            manifest.raw_model_output_persisted,
+            manifest.filesystem_search_used,
+            manifest.files_copied,
+            manifest.archive_created,
+            manifest.upload_attempted,
+            manifest.email_sent,
+            manifest.file_opened,
+            manifest.settings_persisted,
+        )
+    ):
+        return False
+    return True
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -13746,6 +13966,16 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_recovery_planning_integrated:
+        manifest = workspace.m4_recovery_executor_planning_manifest
+        if not all(
+            (
+                workspace.overview_includes_m4_recovery_planning,
+                workspace.diagnostics_include_m4_recovery_planning,
+                _workspace_m4_recovery_planning_manifest_is_safe(manifest),
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -13918,6 +14148,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_m4_recovery_planning_integrated
+            and workspace.m4_recovery_executor_planning_manifest
+        ):
+            lines.extend(
+                _workspace_m4_recovery_planning_overview_markdown(
+                    workspace.m4_recovery_executor_planning_manifest
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -14059,6 +14299,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_future_executor_constraints_diagnostics_markdown(
                     workspace.future_recovery_executor_constraints
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_recovery_planning_integrated
+            and workspace.m4_recovery_executor_planning_manifest
+        ):
+            lines.extend(
+                _workspace_m4_recovery_planning_diagnostics_markdown(
+                    workspace.m4_recovery_executor_planning_manifest
                 )
             )
         if (
@@ -14334,13 +14584,29 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
             recovery_html += _workspace_future_executor_constraints_overview_html(
                 workspace.future_recovery_executor_constraints
             )
-        elif (
+        if (
+            section.section_id == "overview"
+            and workspace.workspace_m4_recovery_planning_integrated
+            and workspace.m4_recovery_executor_planning_manifest
+        ):
+            recovery_html += _workspace_m4_recovery_planning_overview_html(
+                workspace.m4_recovery_executor_planning_manifest
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
         ):
             recovery_html += _workspace_future_executor_constraints_diagnostics_html(
                 workspace.future_recovery_executor_constraints
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_recovery_planning_integrated
+            and workspace.m4_recovery_executor_planning_manifest
+        ):
+            recovery_html += _workspace_m4_recovery_planning_diagnostics_html(
+                workspace.m4_recovery_executor_planning_manifest
             )
         if (
             section.section_id == "overview"
@@ -15052,6 +15318,9 @@ def build_gui_observer_workspace_surface_summary(
     future_recovery_executor_constraints: (
         FutureRecoveryExecutorDesignConstraints | None
     ) = None,
+    m4_recovery_executor_planning_manifest: (
+        M4RecoveryExecutorPlanningManifest | None
+    ) = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -15070,6 +15339,7 @@ def build_gui_observer_workspace_surface_summary(
         m3_recovery_acceptance_gate,
         m3_recovery_closure_record,
         future_recovery_executor_constraints,
+        m4_recovery_executor_planning_manifest,
     )
     advanced = next(
         (
@@ -15280,6 +15550,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         future_recovery_executor_constraints=(
             workspace.future_recovery_executor_constraints
+        ),
+        workspace_m4_recovery_planning_integrated=(
+            workspace.workspace_m4_recovery_planning_integrated
+        ),
+        overview_includes_m4_recovery_planning=(
+            workspace.overview_includes_m4_recovery_planning
+        ),
+        diagnostics_include_m4_recovery_planning=(
+            workspace.diagnostics_include_m4_recovery_planning
+        ),
+        m4_recovery_executor_planning_manifest=(
+            workspace.m4_recovery_executor_planning_manifest
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -15568,6 +15850,16 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_recovery_planning_integrated:
+        manifest = summary.m4_recovery_executor_planning_manifest
+        if not all(
+            (
+                summary.overview_includes_m4_recovery_planning,
+                summary.diagnostics_include_m4_recovery_planning,
+                _workspace_m4_recovery_planning_manifest_is_safe(manifest),
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -15693,6 +15985,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_m4_recovery_planning_overview_markdown(
+                summary.m4_recovery_executor_planning_manifest
+            )
+            if summary.workspace_m4_recovery_planning_integrated
+            and summary.m4_recovery_executor_planning_manifest
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -15812,6 +16112,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_future_executor_constraints_integrated
             and summary.future_recovery_executor_constraints
+            else ()
+        ),
+        *(
+            _workspace_m4_recovery_planning_diagnostics_markdown(
+                summary.m4_recovery_executor_planning_manifest
+            )
+            if summary.workspace_m4_recovery_planning_integrated
+            and summary.m4_recovery_executor_planning_manifest
             else ()
         ),
         *(
@@ -16033,6 +16341,18 @@ def render_gui_observer_workspace_surface_html(
                 summary.future_recovery_executor_constraints
             )
         )
+    if (
+        summary.workspace_m4_recovery_planning_integrated
+        and summary.m4_recovery_executor_planning_manifest
+    ):
+        overview_recovery_html += _workspace_m4_recovery_planning_overview_html(
+            summary.m4_recovery_executor_planning_manifest
+        )
+        diagnostics_recovery_html += (
+            _workspace_m4_recovery_planning_diagnostics_html(
+                summary.m4_recovery_executor_planning_manifest
+            )
+        )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -16078,6 +16398,9 @@ def build_gui_observer_workspace_surface_smoke_summary(
     future_recovery_executor_constraints: (
         FutureRecoveryExecutorDesignConstraints | None
     ) = None,
+    m4_recovery_executor_planning_manifest: (
+        M4RecoveryExecutorPlanningManifest | None
+    ) = None,
 ) -> JsonObject:
     summary = build_gui_observer_workspace_surface_summary(
         playback_summary,
@@ -16096,6 +16419,7 @@ def build_gui_observer_workspace_surface_smoke_summary(
         m3_recovery_acceptance_gate,
         m3_recovery_closure_record,
         future_recovery_executor_constraints,
+        m4_recovery_executor_planning_manifest,
     )
     markdown = render_gui_observer_workspace_surface_markdown(summary)
     html = render_gui_observer_workspace_surface_html(summary)
@@ -16270,6 +16594,16 @@ def build_gui_observer_workspace_surface_smoke_summary(
                         summary.workspace_future_executor_constraints_integrated,
                         summary.overview_includes_future_executor_constraints,
                         summary.diagnostics_include_future_executor_constraints,
+                    )
+                )
+            ),
+            (
+                not m4_recovery_executor_planning_manifest
+                or all(
+                    (
+                        summary.workspace_m4_recovery_planning_integrated,
+                        summary.overview_includes_m4_recovery_planning,
+                        summary.diagnostics_include_m4_recovery_planning,
                     )
                 )
             ),
@@ -18458,6 +18792,206 @@ def render_workspace_m3_closure_constraints_smoke_markdown(
                 "post_execution_audit_required_visible=true",
                 "forbidden_by_default_visible=true",
                 "allowed_future_modes_visible=true",
+                "provider_call_made=false",
+                "command_executed=false",
+                "automatic_retry_used=false",
+                "background_worker_started=false",
+                "production_db_touched=false",
+                "canonical_state_mutated=false",
+                "review_enqueued=false",
+                "table_loop_used=false",
+                "behavior_memory_updated=false",
+                "raw_provider_body_persisted=false",
+                "raw_model_output_persisted=false",
+                "filesystem_search_used=false",
+                "files_copied=false",
+                "archive_created=false",
+                "upload_attempted=false",
+                "email_sent=false",
+                "public_safe=true",
+                "dev_only=true",
+                "not_authoritative=true",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
+
+
+def build_workspace_m4_recovery_planning_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    manifest: M4RecoveryExecutorPlanningManifest,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        m4_recovery_executor_planning_manifest=manifest,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        m4_recovery_executor_planning_manifest=manifest,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+        + surface_markdown
+        + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in (html + surface_html).casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    required_text = (
+        "M4 Recovery Executor Planning Manifest / M4 恢复执行器规划清单",
+        "Planned Not Active Execution Disabled / 已规划但未激活且执行禁用",
+        "M4 Executor Active / M4 执行器已激活",
+        "Execution Enabled Now / 当前执行已启用",
+        "Planned Scope / 规划范围",
+        "Non-goals / 非目标",
+        "Required Gates / 必要闸门",
+        "First Future Slices / 首批未来切片",
+        "Public-safe Planning Summary / 公开安全规划摘要",
+    )
+    required_text_visible = all(
+        text in markdown
+        and text in html
+        and text in surface_markdown
+        and text in surface_html
+        for text in required_text
+    )
+    unsafe_manifest = replace(
+        manifest,
+        public_safe_planning_summary="<script>alert(1)</script>",
+    )
+    unsafe_workspace = build_observer_workspace(
+        playback_summary,
+        m4_recovery_executor_planning_manifest=unsafe_manifest,
+    )
+    unsafe_html = render_observer_workspace_html(unsafe_workspace)
+    html_escape_check_passed = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    success = all(
+        (
+            workspace.workspace_m4_recovery_planning_integrated,
+            workspace.overview_includes_m4_recovery_planning,
+            workspace.diagnostics_include_m4_recovery_planning,
+            surface.workspace_m4_recovery_planning_integrated,
+            surface.overview_includes_m4_recovery_planning,
+            surface.diagnostics_include_m4_recovery_planning,
+            _workspace_m4_recovery_planning_manifest_is_safe(manifest),
+            required_text_visible,
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_m4_recovery_planning_integrated": (
+            workspace.workspace_m4_recovery_planning_integrated
+        ),
+        "overview_includes_m4_recovery_planning": (
+            workspace.overview_includes_m4_recovery_planning
+        ),
+        "diagnostics_include_m4_recovery_planning": (
+            workspace.diagnostics_include_m4_recovery_planning
+        ),
+        "m4_recovery_executor_planning_manifest_present": (
+            manifest.m4_recovery_executor_planning_manifest_present
+        ),
+        "planning_status": manifest.planning_status,
+        "m4_executor_active": manifest.m4_executor_active,
+        "execution_enabled_now": manifest.execution_enabled_now,
+        "m3_closure_valid": manifest.m3_closure_valid,
+        "future_constraints_valid": manifest.future_constraints_valid,
+        "planned_scope_visible": bool(manifest.planned_scope),
+        "non_goals_visible": bool(manifest.non_goals),
+        "required_gates_visible": bool(manifest.required_gates),
+        "first_future_slices_visible": bool(manifest.first_future_slices),
+        "public_safe_planning_summary_visible": bool(
+            manifest.public_safe_planning_summary
+        ),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "raw_provider_body_persisted": False,
+        "raw_model_output_persisted": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_m4_recovery_planning_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace M4 recovery planning smoke",
+                "",
+                "工作区 M4 恢复执行器规划 smoke",
+                "",
+                "M4 Recovery Executor Planning Manifest / M4 恢复执行器规划清单",
+                "Planned Not Active Execution Disabled / 已规划但未激活且执行禁用",
+                "M4 Executor Active / M4 执行器已激活",
+                "Execution Enabled Now / 当前执行已启用",
+                "Planned Scope / 规划范围",
+                "Non-goals / 非目标",
+                "Required Gates / 必要闸门",
+                "First Future Slices / 首批未来切片",
+                "Public-safe Planning Summary / 公开安全规划摘要",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "workspace_m4_recovery_planning_integrated=true",
+                "overview_includes_m4_recovery_planning=true",
+                "diagnostics_include_m4_recovery_planning=true",
+                "m4_recovery_executor_planning_manifest_present=true",
+                f"planning_status={payload.get('planning_status') or 'none'}",
+                "m4_executor_active=false",
+                "execution_enabled_now=false",
+                "m3_closure_valid=true",
+                "future_constraints_valid=true",
+                "planned_scope_visible=true",
+                "non_goals_visible=true",
+                "required_gates_visible=true",
+                "first_future_slices_visible=true",
                 "provider_call_made=false",
                 "command_executed=false",
                 "automatic_retry_used=false",

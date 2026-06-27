@@ -68,6 +68,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m3_recovery_readiness_smoke_summary,
     build_workspace_m3_recovery_acceptance_gate_smoke_summary,
     build_workspace_m3_closure_constraints_smoke_summary,
+    build_workspace_m4_recovery_planning_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -143,6 +144,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m3_recovery_readiness_smoke_markdown,
     render_workspace_m3_recovery_acceptance_gate_smoke_markdown,
     render_workspace_m3_closure_constraints_smoke_markdown,
+    render_workspace_m4_recovery_planning_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -184,6 +186,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     ObserverDashboardCompactView,
 )
 from coc_runner.application.ai_sandbox_run_recovery import (
+    M4RecoveryExecutorPlanningManifest,
     build_recovery_action_plan,
     build_recovery_confirmation_decision,
     build_recovery_confirmation_preview,
@@ -6780,6 +6783,100 @@ def test_workspace_m3_closure_constraints_are_visible(tmp_path: Path) -> None:
     assert "https://" not in html.casefold()
 
 
+def test_workspace_m4_recovery_planning_is_visible(tmp_path: Path) -> None:
+    playback = _playback(tmp_path)
+    manifest = _m4_recovery_planning_workspace_input()
+    workspace = build_observer_workspace(
+        playback,
+        m4_recovery_executor_planning_manifest=manifest,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        m4_recovery_executor_planning_manifest=manifest,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_m4_recovery_planning_smoke_summary(
+        playback,
+        manifest,
+    )
+    smoke_markdown = render_workspace_m4_recovery_planning_smoke_markdown(smoke)
+
+    assert workspace.workspace_m4_recovery_planning_integrated is True
+    assert workspace.overview_includes_m4_recovery_planning is True
+    assert workspace.diagnostics_include_m4_recovery_planning is True
+    assert surface.workspace_m4_recovery_planning_integrated is True
+    assert smoke["success"] is True
+    for key in (
+        "workspace_m4_recovery_planning_integrated",
+        "overview_includes_m4_recovery_planning",
+        "diagnostics_include_m4_recovery_planning",
+        "m4_recovery_executor_planning_manifest_present",
+        "m3_closure_valid",
+        "future_constraints_valid",
+        "planned_scope_visible",
+        "non_goals_visible",
+        "required_gates_visible",
+        "first_future_slices_visible",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "m4_executor_active",
+        "execution_enabled_now",
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert smoke[key] is False
+    for text in (
+        "M4 Recovery Executor Planning Manifest / M4 恢复执行器规划清单",
+        "Planned Not Active Execution Disabled / 已规划但未激活且执行禁用",
+        "M4 Executor Active / M4 执行器已激活",
+        "Execution Enabled Now / 当前执行已启用",
+        "Planned Scope / 规划范围",
+        "Non-goals / 非目标",
+        "Required Gates / 必要闸门",
+        "First Future Slices / 首批未来切片",
+        "Public-safe Planning Summary / 公开安全规划摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    assert smoke["planning_status"] == "planned_not_active_execution_disabled"
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
 def _m3_recovery_workspace_inputs():
     manifest = build_recovery_failure_fixtures()["invalid_json_mid_variant"]
     actions = build_operator_recovery_actions(manifest)
@@ -6948,6 +7045,27 @@ def _m3_recovery_closure_workspace_inputs():
         matrix,
     )
     return closure, constraints
+
+
+def _m4_recovery_planning_workspace_input() -> M4RecoveryExecutorPlanningManifest:
+    return M4RecoveryExecutorPlanningManifest(
+        m4_recovery_executor_planning_manifest_present=True,
+        planning_status="planned_not_active_execution_disabled",
+        m4_executor_active=False,
+        execution_enabled_now=False,
+        m3_closure_valid=True,
+        future_constraints_valid=True,
+        handoff_summary_valid=True,
+        acceptance_gate_valid=True,
+        planned_scope=("manual_operator_confirmed_localhost_retry",),
+        non_goals=("automatic_retry",),
+        required_gates=("explicit_executor_feature_flag",),
+        first_future_slices=("manual feature flag parser",),
+        public_safe_planning_summary=(
+            "M4 recovery executor planning is recorded but inactive; "
+            "execution remains disabled now."
+        ),
+    )
 
 
 def _playback(

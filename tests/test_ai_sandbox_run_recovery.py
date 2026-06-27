@@ -51,6 +51,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_future_recovery_executor_design_constraints_smoke_summary,
     build_m4_recovery_executor_planning_manifest,
     build_m4_recovery_executor_planning_manifest_smoke_summary,
+    build_m4_recovery_executor_entry_gate_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -118,6 +119,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_recovery_executor_planning_html,
     render_m4_recovery_executor_planning_markdown,
     render_m4_recovery_executor_planning_smoke_markdown,
+    render_m4_recovery_executor_entry_gate_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -5003,6 +5005,103 @@ def test_m4_recovery_executor_planning_smoke_is_public_safe() -> None:
     assert "M4 Recovery Executor Planning Manifest" in html
     assert "<script" not in html.casefold()
     assert "src=" not in html.casefold()
+
+
+def test_m4_recovery_executor_entry_gate_blocks_every_fixture() -> None:
+    smoke = build_m4_recovery_executor_entry_gate_smoke_summary()
+    markdown = render_m4_recovery_executor_entry_gate_smoke_markdown(smoke)
+    html = str(smoke["html_section"])
+
+    assert smoke["success"] is True
+    assert smoke["m4_recovery_executor_entry_gate_present"] is True
+    assert smoke["entry_gate_id"] == "m4_recovery_executor_entry_gate_v1"
+    assert (
+        smoke["entry_gate_status"]
+        == "blocked_feature_flag_absent_execution_disabled"
+    )
+    assert smoke["blocked_reason"] == "future_feature_flag_absent"
+    for key in (
+        "future_feature_flag_required",
+        "manual_operator_confirmation_required",
+        "planning_manifest_valid",
+        "m3_closure_valid",
+        "future_constraints_valid",
+        "enablement_policy_valid",
+        "acceptance_gate_valid",
+        "failure_matrix_valid",
+        "localhost_provider_required",
+        "blocking_fixtures_present",
+        "feature_flag_absent_blocks",
+        "operator_ui_absent_blocks",
+        "invalid_planning_blocks",
+        "invalid_closure_blocks",
+        "invalid_constraints_blocks",
+        "invalid_enablement_policy_blocks",
+        "invalid_acceptance_gate_blocks",
+        "invalid_failure_matrix_blocks",
+        "non_localhost_provider_blocks",
+        "provider_called_blocks",
+        "command_executed_blocks",
+        "automatic_retry_blocks",
+        "background_worker_blocks",
+        "public_safe_entry_gate_summary_present",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "entry_allowed_now",
+        "m4_executor_active",
+        "execution_enabled_now",
+        "future_feature_flag_present",
+        "manual_operator_confirmation_ui_present",
+        "provider_call_allowed_now",
+        "provider_call_made",
+        "command_execution_allowed_now",
+        "command_executed",
+        "automatic_retry_allowed_now",
+        "automatic_retry_used",
+        "background_worker_allowed_now",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert smoke[key] is False
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    for text in (
+        "M4 Recovery Executor Entry Gate / M4 恢复执行器入口闸门",
+        "Blocked Feature Flag Absent Execution Disabled / 因功能开关缺失被阻止且执行禁用",
+        "Future Feature Flag Required / 需要未来功能开关",
+        "Manual Operator Confirmation Required / 需要手动操作员确认",
+        "Planning Manifest Valid / 规划清单有效",
+        "Localhost Provider Required / 需要 localhost Provider",
+        "Blocked Reason / 阻止原因",
+        "Public-safe Entry Gate Summary / 公开安全入口闸门摘要",
+    ):
+        assert text in markdown
+        assert text in html
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
 
 
 def test_recovery_module_has_no_runtime_side_effect_implementation() -> None:

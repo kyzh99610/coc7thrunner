@@ -121,6 +121,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m3_recovery_readiness_smoke_summary,
     build_workspace_m3_recovery_acceptance_gate_smoke_summary,
     build_workspace_m3_closure_constraints_smoke_summary,
+    build_workspace_m4_recovery_planning_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_artifact_index_smoke_summary,
@@ -189,6 +190,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m3_recovery_readiness_smoke_markdown,
     render_workspace_m3_recovery_acceptance_gate_smoke_markdown,
     render_workspace_m3_closure_constraints_smoke_markdown,
+    render_workspace_m4_recovery_planning_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -267,6 +269,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_future_recovery_executor_design_constraints_smoke_summary,
     build_m4_recovery_executor_planning_manifest,
     build_m4_recovery_executor_planning_manifest_smoke_summary,
+    build_m4_recovery_executor_entry_gate,
+    build_m4_recovery_executor_entry_gate_smoke_summary,
     build_recovery_failure_fixtures,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
@@ -317,6 +321,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_recovery_executor_planning_html,
     render_m4_recovery_executor_planning_markdown,
     render_m4_recovery_executor_planning_smoke_markdown,
+    render_m4_recovery_executor_entry_gate_html,
+    render_m4_recovery_executor_entry_gate_markdown,
+    render_m4_recovery_executor_entry_gate_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
@@ -751,6 +758,24 @@ M4_RECOVERY_EXECUTOR_PLANNING_SMOKE_MD_NAME = (
 )
 M4_RECOVERY_EXECUTOR_PLANNING_PREVIEW_NAME = (
     "m4-recovery-executor-planning-preview.html"
+)
+WORKSPACE_M4_RECOVERY_PLANNING_SMOKE_JSON_NAME = (
+    "workspace-m4-recovery-planning-smoke.json"
+)
+WORKSPACE_M4_RECOVERY_PLANNING_SMOKE_MD_NAME = (
+    "workspace-m4-recovery-planning-smoke.md"
+)
+WORKSPACE_M4_RECOVERY_PLANNING_PREVIEW_NAME = (
+    "workspace-m4-recovery-planning-preview.html"
+)
+M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_JSON_NAME = (
+    "m4-recovery-executor-entry-gate-smoke.json"
+)
+M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_MD_NAME = (
+    "m4-recovery-executor-entry-gate-smoke.md"
+)
+M4_RECOVERY_EXECUTOR_ENTRY_GATE_PREVIEW_NAME = (
+    "m4-recovery-executor-entry-gate-preview.html"
 )
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
@@ -2277,6 +2302,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     m4_recovery_executor_planning_preview_path = (
         output_dir / M4_RECOVERY_EXECUTOR_PLANNING_PREVIEW_NAME
     )
+    workspace_m4_recovery_planning_json_path = (
+        output_dir / WORKSPACE_M4_RECOVERY_PLANNING_SMOKE_JSON_NAME
+    )
+    workspace_m4_recovery_planning_md_path = (
+        output_dir / WORKSPACE_M4_RECOVERY_PLANNING_SMOKE_MD_NAME
+    )
+    workspace_m4_recovery_planning_preview_path = (
+        output_dir / WORKSPACE_M4_RECOVERY_PLANNING_PREVIEW_NAME
+    )
+    m4_recovery_executor_entry_gate_json_path = (
+        output_dir / M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_JSON_NAME
+    )
+    m4_recovery_executor_entry_gate_md_path = (
+        output_dir / M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_MD_NAME
+    )
+    m4_recovery_executor_entry_gate_preview_path = (
+        output_dir / M4_RECOVERY_EXECUTOR_ENTRY_GATE_PREVIEW_NAME
+    )
     workspace_recovery_plan_preview_json_path = (
         output_dir / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME
     )
@@ -2791,6 +2834,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["m4_recovery_executor_planning_preview_path"] = str(
         m4_recovery_executor_planning_preview_path
     )
+    report_payload["workspace_m4_recovery_planning_smoke_json_path"] = str(
+        workspace_m4_recovery_planning_json_path
+    )
+    report_payload["workspace_m4_recovery_planning_smoke_md_path"] = str(
+        workspace_m4_recovery_planning_md_path
+    )
+    report_payload["workspace_m4_recovery_planning_preview_path"] = str(
+        workspace_m4_recovery_planning_preview_path
+    )
+    report_payload["m4_recovery_executor_entry_gate_smoke_json_path"] = str(
+        m4_recovery_executor_entry_gate_json_path
+    )
+    report_payload["m4_recovery_executor_entry_gate_smoke_md_path"] = str(
+        m4_recovery_executor_entry_gate_md_path
+    )
+    report_payload["m4_recovery_executor_entry_gate_preview_path"] = str(
+        m4_recovery_executor_entry_gate_preview_path
+    )
     report_payload["workspace_recovery_plan_preview_smoke_json_path"] = str(
         workspace_recovery_plan_preview_json_path
     )
@@ -3115,6 +3176,33 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     m4_recovery_executor_planning_smoke = (
         build_m4_recovery_executor_planning_manifest_smoke_summary()
     )
+    workspace_m4_recovery_planning_smoke = (
+        build_workspace_m4_recovery_planning_smoke_summary(
+            playback,
+            m4_recovery_executor_planning_manifest,
+        )
+    )
+    m4_recovery_executor_entry_gate = build_m4_recovery_executor_entry_gate(
+        m4_recovery_executor_planning_manifest,
+        m3_recovery_closure_record,
+        future_recovery_executor_constraints,
+        recovery_executor_enablement_policy,
+        m3_recovery_acceptance_gate,
+        recovery_failure_matrix,
+    )
+    m4_recovery_executor_entry_gate_markdown = (
+        render_m4_recovery_executor_entry_gate_markdown(
+            m4_recovery_executor_entry_gate
+        )
+    )
+    m4_recovery_executor_entry_gate_html = (
+        render_m4_recovery_executor_entry_gate_html(
+            m4_recovery_executor_entry_gate
+        )
+    )
+    m4_recovery_executor_entry_gate_smoke = (
+        build_m4_recovery_executor_entry_gate_smoke_summary()
+    )
     observer_workspace_default = build_gui_observer_workspace_surface_summary(
         playback,
         recovery_actions,
@@ -3132,6 +3220,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         m3_recovery_acceptance_gate=m3_recovery_acceptance_gate,
         m3_recovery_closure_record=m3_recovery_closure_record,
         future_recovery_executor_constraints=future_recovery_executor_constraints,
+        m4_recovery_executor_planning_manifest=(
+            m4_recovery_executor_planning_manifest
+        ),
     )
     observer_workspace_default_markdown = (
         render_gui_observer_workspace_surface_markdown(
@@ -3155,6 +3246,13 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
             disabled_executor_invocation_receipt,
             recovery_chain_integrity_report=recovery_chain_integrity_report,
             recovery_executor_enablement_policy=recovery_executor_enablement_policy,
+            m3_recovery_closure_record=m3_recovery_closure_record,
+            future_recovery_executor_constraints=(
+                future_recovery_executor_constraints
+            ),
+            m4_recovery_executor_planning_manifest=(
+                m4_recovery_executor_planning_manifest
+            ),
         )
     )
     for target_payload in (payload, report_payload):
@@ -3405,6 +3503,21 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         )
         target_payload["m4_recovery_executor_planning_manifest_smoke_summary"] = (
             m4_recovery_executor_planning_smoke
+        )
+        target_payload["workspace_m4_recovery_planning_smoke_summary"] = (
+            workspace_m4_recovery_planning_smoke
+        )
+        target_payload["m4_recovery_executor_entry_gate"] = (
+            m4_recovery_executor_entry_gate.as_payload()
+        )
+        target_payload["m4_recovery_executor_entry_gate_markdown"] = (
+            m4_recovery_executor_entry_gate_markdown
+        )
+        target_payload["m4_recovery_executor_entry_gate_html"] = (
+            m4_recovery_executor_entry_gate_html
+        )
+        target_payload["m4_recovery_executor_entry_gate_smoke_summary"] = (
+            m4_recovery_executor_entry_gate_smoke
         )
         target_payload["loaded_recovery_state_panel_summary"] = (
             loaded_recovery_state_panel.as_payload()
@@ -4413,6 +4526,44 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     m4_recovery_executor_planning_preview_path.write_text(
         m4_recovery_executor_planning_html,
+        encoding="utf-8",
+    )
+    workspace_m4_recovery_planning_json_path.write_text(
+        json.dumps(
+            workspace_m4_recovery_planning_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    workspace_m4_recovery_planning_md_path.write_text(
+        render_workspace_m4_recovery_planning_smoke_markdown(
+            workspace_m4_recovery_planning_smoke
+        ),
+        encoding="utf-8",
+    )
+    workspace_m4_recovery_planning_preview_path.write_text(
+        str(workspace_m4_recovery_planning_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
+    m4_recovery_executor_entry_gate_json_path.write_text(
+        json.dumps(
+            m4_recovery_executor_entry_gate_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    m4_recovery_executor_entry_gate_md_path.write_text(
+        render_m4_recovery_executor_entry_gate_smoke_markdown(
+            m4_recovery_executor_entry_gate_smoke
+        ),
+        encoding="utf-8",
+    )
+    m4_recovery_executor_entry_gate_preview_path.write_text(
+        m4_recovery_executor_entry_gate_html,
         encoding="utf-8",
     )
     workspace_recovery_plan_preview_json_path.write_text(
@@ -5722,6 +5873,16 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             )
         )
     )
+    workspace_m4_recovery_planning_smoke_markdown = (
+        render_workspace_m4_recovery_planning_smoke_markdown(
+            _mapping(payload.get("workspace_m4_recovery_planning_smoke_summary"))
+        )
+    )
+    m4_recovery_executor_entry_gate_smoke_markdown = (
+        render_m4_recovery_executor_entry_gate_smoke_markdown(
+            _mapping(payload.get("m4_recovery_executor_entry_gate_smoke_summary"))
+        )
+    )
     recovery_action_planner_smoke_markdown = (
         render_recovery_action_planner_smoke_markdown(
             _mapping(payload.get("recovery_action_planner_smoke_summary"))
@@ -6087,6 +6248,10 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             workspace_m3_closure_constraints_smoke_markdown,
             "",
             m4_recovery_executor_planning_smoke_markdown,
+            "",
+            workspace_m4_recovery_planning_smoke_markdown,
+            "",
+            m4_recovery_executor_entry_gate_smoke_markdown,
             "",
             recovery_action_planner_smoke_markdown,
             "",

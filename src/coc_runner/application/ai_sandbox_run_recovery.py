@@ -1270,6 +1270,58 @@ class M4RecoveryExecutorPlanningManifest:
         return payload
 
 
+@dataclass(frozen=True)
+class M4RecoveryExecutorEntryGate:
+    m4_recovery_executor_entry_gate_present: bool
+    schema_version: int = 1
+    entry_gate_id: str = "m4_recovery_executor_entry_gate_v1"
+    entry_gate_status: str = "blocked_feature_flag_absent_execution_disabled"
+    entry_allowed_now: bool = False
+    m4_executor_active: bool = False
+    execution_enabled_now: bool = False
+    future_feature_flag_required: bool = True
+    future_feature_flag_present: bool = False
+    manual_operator_confirmation_required: bool = True
+    manual_operator_confirmation_ui_present: bool = False
+    planning_manifest_valid: bool = False
+    m3_closure_valid: bool = False
+    future_constraints_valid: bool = False
+    enablement_policy_valid: bool = False
+    acceptance_gate_valid: bool = False
+    failure_matrix_valid: bool = False
+    localhost_provider_required: bool = True
+    provider_call_allowed_now: bool = False
+    provider_call_made: bool = False
+    command_execution_allowed_now: bool = False
+    command_executed: bool = False
+    automatic_retry_allowed_now: bool = False
+    automatic_retry_used: bool = False
+    background_worker_allowed_now: bool = False
+    background_worker_started: bool = False
+    blocked_reason: str = "future_feature_flag_absent"
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_entry_gate_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
 RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
     "execute_recovery_action",
     "provider_call",
@@ -12872,6 +12924,660 @@ def render_m4_recovery_executor_planning_smoke_markdown(
     )
 
 
+def build_m4_recovery_executor_entry_gate(
+    planning_manifest: M4RecoveryExecutorPlanningManifest,
+    closure_record: M3RecoveryClosureRecord,
+    future_constraints: FutureRecoveryExecutorDesignConstraints,
+    enablement_policy: RecoveryExecutorEnablementPolicy,
+    acceptance_gate: M3RecoveryAcceptanceGate,
+    failure_matrix: RecoveryFailureMatrix,
+    *,
+    future_feature_flag_present: bool = False,
+    manual_operator_confirmation_ui_present: bool = False,
+    provider_policy: str = "localhost_only",
+) -> M4RecoveryExecutorEntryGate:
+    planning_manifest_valid = all(
+        (
+            planning_manifest.m4_recovery_executor_planning_manifest_present,
+            planning_manifest.planning_status
+            == "planned_not_active_execution_disabled",
+            not planning_manifest.m4_executor_active,
+            not planning_manifest.execution_enabled_now,
+            planning_manifest.m3_closure_valid,
+            planning_manifest.future_constraints_valid,
+            planning_manifest.handoff_summary_valid,
+            planning_manifest.acceptance_gate_valid,
+        )
+    )
+    m3_closure_valid = all(
+        (
+            closure_record.m3_recovery_closure_record_present,
+            closure_record.closure_status
+            == "closed_for_operator_review_execution_disabled",
+            closure_record.m3_closed,
+            closure_record.operator_review_ready,
+            not closure_record.real_execution_ready,
+            closure_record.execution_disabled_by_policy,
+        )
+    )
+    future_constraints_valid = all(
+        (
+            future_constraints.future_recovery_executor_design_constraints_present,
+            future_constraints.constraints_status
+            == "draft_constraints_execution_disabled",
+            not future_constraints.execution_enabled_now,
+            future_constraints.future_execution_requires_feature_flag,
+            future_constraints.future_execution_requires_manual_operator_confirmation,
+            future_constraints.future_execution_requires_localhost_provider,
+            future_constraints.future_execution_requires_post_execution_audit,
+        )
+    )
+    enablement_policy_valid = all(
+        (
+            enablement_policy.recovery_executor_enablement_policy_present,
+            enablement_policy.enablement_status == "disabled_by_policy",
+            not enablement_policy.execution_enabled,
+            enablement_policy.future_feature_flag_required,
+            enablement_policy.operator_confirmation_required,
+            enablement_policy.localhost_provider_only,
+            not enablement_policy.provider_call_allowed_now,
+            not enablement_policy.command_execution_allowed_now,
+            not enablement_policy.automatic_retry_allowed_now,
+            not enablement_policy.background_worker_allowed_now,
+        )
+    )
+    acceptance_gate_valid = all(
+        (
+            acceptance_gate.m3_recovery_acceptance_gate_present,
+            acceptance_gate.acceptance_status
+            == "accepted_for_operator_review_execution_disabled",
+            acceptance_gate.accepted_for_operator_review,
+            not acceptance_gate.accepted_for_real_execution,
+            acceptance_gate.execution_remains_disabled,
+            acceptance_gate.side_effects_all_false,
+        )
+    )
+    failure_matrix_valid = all(
+        (
+            failure_matrix.recovery_failure_matrix_present,
+            failure_matrix.matrix_status
+            == "all_failures_blocked_not_executed",
+            failure_matrix.all_failures_blocked,
+            failure_matrix.all_failures_not_executed,
+            failure_matrix.first_blocking_layers_present,
+        )
+    )
+    side_effects = _recovery_side_effect_flags_from_objects(
+        (
+            planning_manifest,
+            closure_record,
+            future_constraints,
+            enablement_policy,
+            acceptance_gate,
+            failure_matrix,
+        )
+    )
+    if any(bool(value) for value in side_effects.values()):
+        status = "blocked_side_effect_detected_execution_disabled"
+        blocked_reason = "side_effect_detected"
+    elif not planning_manifest_valid:
+        status = "blocked_invalid_planning_execution_disabled"
+        blocked_reason = "invalid_planning_manifest"
+    elif not m3_closure_valid:
+        status = "blocked_invalid_m3_closure_execution_disabled"
+        blocked_reason = "invalid_m3_closure"
+    elif not future_constraints_valid:
+        status = "blocked_invalid_future_constraints_execution_disabled"
+        blocked_reason = "invalid_future_constraints"
+    elif not enablement_policy_valid:
+        status = "blocked_invalid_enablement_policy_execution_disabled"
+        blocked_reason = "invalid_enablement_policy"
+    elif not acceptance_gate_valid:
+        status = "blocked_invalid_acceptance_gate_execution_disabled"
+        blocked_reason = "invalid_acceptance_gate"
+    elif not failure_matrix_valid:
+        status = "blocked_invalid_failure_matrix_execution_disabled"
+        blocked_reason = "invalid_failure_matrix"
+    elif provider_policy != "localhost_only":
+        status = "blocked_non_localhost_provider_execution_disabled"
+        blocked_reason = "non_localhost_provider_policy"
+    elif not future_feature_flag_present:
+        status = "blocked_feature_flag_absent_execution_disabled"
+        blocked_reason = "future_feature_flag_absent"
+    elif not manual_operator_confirmation_ui_present:
+        status = "blocked_operator_confirmation_ui_absent_execution_disabled"
+        blocked_reason = "manual_operator_confirmation_ui_absent"
+    else:
+        status = "blocked_executor_not_implemented_execution_disabled"
+        blocked_reason = "m4_executor_not_implemented"
+    gate = M4RecoveryExecutorEntryGate(
+        m4_recovery_executor_entry_gate_present=True,
+        entry_gate_status=status,
+        entry_allowed_now=False,
+        m4_executor_active=False,
+        execution_enabled_now=False,
+        future_feature_flag_present=future_feature_flag_present,
+        manual_operator_confirmation_ui_present=(
+            manual_operator_confirmation_ui_present
+        ),
+        planning_manifest_valid=planning_manifest_valid,
+        m3_closure_valid=m3_closure_valid,
+        future_constraints_valid=future_constraints_valid,
+        enablement_policy_valid=enablement_policy_valid,
+        acceptance_gate_valid=acceptance_gate_valid,
+        failure_matrix_valid=failure_matrix_valid,
+        localhost_provider_required=True,
+        provider_call_allowed_now=False,
+        command_execution_allowed_now=False,
+        automatic_retry_allowed_now=False,
+        background_worker_allowed_now=False,
+        blocked_reason=blocked_reason,
+        **side_effects,
+        public_safe_entry_gate_summary=(
+            "M4 recovery executor entry is blocked because "
+            f"{blocked_reason.replace('_', ' ')}; no execution occurs."
+        ),
+    )
+    return sanitize_m4_recovery_executor_entry_gate(gate)
+
+
+def sanitize_m4_recovery_executor_entry_gate(
+    gate: M4RecoveryExecutorEntryGate,
+) -> M4RecoveryExecutorEntryGate:
+    text = json.dumps(gate.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m4_recovery_executor_entry_gate()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_recovery_executor_entry_gate()
+    if gate.schema_version != 1:
+        return _empty_m4_recovery_executor_entry_gate()
+    if gate.entry_gate_id != "m4_recovery_executor_entry_gate_v1":
+        return _empty_m4_recovery_executor_entry_gate()
+    if gate.entry_gate_status not in {
+        "blocked_feature_flag_absent_execution_disabled",
+        "blocked_operator_confirmation_ui_absent_execution_disabled",
+        "blocked_invalid_planning_execution_disabled",
+        "blocked_invalid_m3_closure_execution_disabled",
+        "blocked_invalid_future_constraints_execution_disabled",
+        "blocked_invalid_enablement_policy_execution_disabled",
+        "blocked_invalid_acceptance_gate_execution_disabled",
+        "blocked_invalid_failure_matrix_execution_disabled",
+        "blocked_non_localhost_provider_execution_disabled",
+        "blocked_side_effect_detected_execution_disabled",
+        "blocked_executor_not_implemented_execution_disabled",
+    }:
+        return _empty_m4_recovery_executor_entry_gate()
+    if any(
+        (
+            gate.entry_allowed_now,
+            gate.m4_executor_active,
+            gate.execution_enabled_now,
+            gate.provider_call_allowed_now,
+            gate.command_execution_allowed_now,
+            gate.automatic_retry_allowed_now,
+            gate.background_worker_allowed_now,
+            gate.provider_call_made,
+            gate.command_executed,
+            gate.automatic_retry_used,
+            gate.background_worker_started,
+            gate.production_db_touched,
+            gate.canonical_state_mutated,
+            gate.review_enqueued,
+            gate.table_loop_used,
+            gate.behavior_memory_updated,
+            gate.raw_provider_body_persisted,
+            gate.raw_model_output_persisted,
+            gate.filesystem_search_used,
+            gate.files_copied,
+            gate.archive_created,
+            gate.upload_attempted,
+            gate.email_sent,
+            gate.file_opened,
+            gate.settings_persisted,
+        )
+    ):
+        return replace(
+            _empty_m4_recovery_executor_entry_gate(),
+            entry_gate_status="blocked_side_effect_detected_execution_disabled",
+            blocked_reason="side_effect_detected",
+        )
+    if not all(
+        (
+            gate.m4_recovery_executor_entry_gate_present,
+            gate.future_feature_flag_required,
+            gate.manual_operator_confirmation_required,
+            gate.localhost_provider_required,
+            bool(gate.blocked_reason),
+            bool(gate.public_safe_entry_gate_summary),
+            gate.public_safe,
+            gate.dev_only,
+            gate.not_authoritative,
+        )
+    ):
+        return _empty_m4_recovery_executor_entry_gate()
+    return gate
+
+
+def render_m4_recovery_executor_entry_gate_markdown(
+    gate: M4RecoveryExecutorEntryGate,
+) -> str:
+    return "\n".join(
+        (
+            "# M4 Recovery Executor Entry Gate / M4 恢复执行器入口闸门",
+            "",
+            "Blocked Feature Flag Absent Execution Disabled / "
+            "因功能开关缺失被阻止且执行禁用",
+            f"entry_gate_id={gate.entry_gate_id}",
+            f"entry_gate_status={gate.entry_gate_status}",
+            "Entry Allowed Now / 当前允许进入",
+            f"entry_allowed_now={str(gate.entry_allowed_now).lower()}",
+            f"m4_executor_active={str(gate.m4_executor_active).lower()}",
+            f"execution_enabled_now={str(gate.execution_enabled_now).lower()}",
+            "Future Feature Flag Required / 需要未来功能开关",
+            f"future_feature_flag_required={str(gate.future_feature_flag_required).lower()}",
+            "Future Feature Flag Present / 未来功能开关存在",
+            f"future_feature_flag_present={str(gate.future_feature_flag_present).lower()}",
+            "Manual Operator Confirmation Required / 需要手动操作员确认",
+            f"manual_operator_confirmation_required={str(gate.manual_operator_confirmation_required).lower()}",
+            "Manual Operator Confirmation UI Present / 操作员确认 UI 存在",
+            f"manual_operator_confirmation_ui_present={str(gate.manual_operator_confirmation_ui_present).lower()}",
+            "Planning Manifest Valid / 规划清单有效",
+            f"planning_manifest_valid={str(gate.planning_manifest_valid).lower()}",
+            f"m3_closure_valid={str(gate.m3_closure_valid).lower()}",
+            f"future_constraints_valid={str(gate.future_constraints_valid).lower()}",
+            f"enablement_policy_valid={str(gate.enablement_policy_valid).lower()}",
+            f"acceptance_gate_valid={str(gate.acceptance_gate_valid).lower()}",
+            f"failure_matrix_valid={str(gate.failure_matrix_valid).lower()}",
+            "Localhost Provider Required / 需要 localhost Provider",
+            f"localhost_provider_required={str(gate.localhost_provider_required).lower()}",
+            "Provider Call Allowed Now / 当前允许调用 Provider",
+            f"provider_call_allowed_now={str(gate.provider_call_allowed_now).lower()}",
+            "Command Execution Allowed Now / 当前允许执行命令",
+            f"command_execution_allowed_now={str(gate.command_execution_allowed_now).lower()}",
+            f"automatic_retry_allowed_now={str(gate.automatic_retry_allowed_now).lower()}",
+            f"background_worker_allowed_now={str(gate.background_worker_allowed_now).lower()}",
+            "Blocked Reason / 阻止原因",
+            f"blocked_reason={gate.blocked_reason}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+            "",
+            "## Public-safe Entry Gate Summary / 公开安全入口闸门摘要",
+            gate.public_safe_entry_gate_summary,
+        )
+    )
+
+
+def render_m4_recovery_executor_entry_gate_html(
+    gate: M4RecoveryExecutorEntryGate,
+) -> str:
+    return (
+        '<section class="m4-recovery-executor-entry-gate" '
+        'data-execution-disabled="true">'
+        "<h2>M4 Recovery Executor Entry Gate / M4 恢复执行器入口闸门</h2>"
+        "<p>Blocked Feature Flag Absent Execution Disabled / "
+        "因功能开关缺失被阻止且执行禁用</p>"
+        f"<p>entry_gate_id={escape(gate.entry_gate_id)}; "
+        f"entry_gate_status={escape(gate.entry_gate_status)}</p>"
+        "<p>Entry Allowed Now / 当前允许进入: "
+        f"{str(gate.entry_allowed_now).lower()}; "
+        f"m4_executor_active={str(gate.m4_executor_active).lower()}; "
+        f"execution_enabled_now={str(gate.execution_enabled_now).lower()}</p>"
+        "<p>Future Feature Flag Required / 需要未来功能开关: "
+        f"{str(gate.future_feature_flag_required).lower()}; "
+        "Future Feature Flag Present / 未来功能开关存在: "
+        f"{str(gate.future_feature_flag_present).lower()}</p>"
+        "<p>Manual Operator Confirmation Required / 需要手动操作员确认: "
+        f"{str(gate.manual_operator_confirmation_required).lower()}; "
+        "Manual Operator Confirmation UI Present / 操作员确认 UI 存在: "
+        f"{str(gate.manual_operator_confirmation_ui_present).lower()}</p>"
+        "<p>Planning Manifest Valid / 规划清单有效: "
+        f"{str(gate.planning_manifest_valid).lower()}; "
+        f"m3_closure_valid={str(gate.m3_closure_valid).lower()}; "
+        f"future_constraints_valid={str(gate.future_constraints_valid).lower()}; "
+        f"enablement_policy_valid={str(gate.enablement_policy_valid).lower()}; "
+        f"acceptance_gate_valid={str(gate.acceptance_gate_valid).lower()}; "
+        f"failure_matrix_valid={str(gate.failure_matrix_valid).lower()}</p>"
+        "<p>Localhost Provider Required / 需要 localhost Provider: "
+        f"{str(gate.localhost_provider_required).lower()}; "
+        "Provider Call Allowed Now / 当前允许调用 Provider: "
+        f"{str(gate.provider_call_allowed_now).lower()}; "
+        "Command Execution Allowed Now / 当前允许执行命令: "
+        f"{str(gate.command_execution_allowed_now).lower()}</p>"
+        "<p>Blocked Reason / 阻止原因: "
+        f"{escape(gate.blocked_reason)}</p>"
+        "<p>No Side Effects / 无副作用: provider_call_made=false; "
+        "command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Entry Gate Summary / 公开安全入口闸门摘要</h3>"
+        f"<p>{escape(gate.public_safe_entry_gate_summary)}</p>"
+        "</section>"
+    )
+
+
+def _m4_recovery_executor_entry_gate_html_escape_check(
+    gate: M4RecoveryExecutorEntryGate,
+) -> bool:
+    unsafe = replace(
+        gate,
+        public_safe_entry_gate_summary="<script>alert(1)</script>",
+    )
+    html = render_m4_recovery_executor_entry_gate_html(unsafe)
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_recovery_executor_entry_gate_smoke_summary() -> JsonObject:
+    chain = _build_m3_recovery_smoke_chain()
+    constraints = build_future_recovery_executor_design_constraints(
+        chain["closure"],
+        chain["handoff"],
+        chain["policy"],
+        chain["contract"],
+        chain["matrix"],
+    )
+    planning = build_m4_recovery_executor_planning_manifest(
+        chain["closure"],
+        constraints,
+        chain["handoff"],
+        chain["acceptance_gate"],
+    )
+
+    def build(
+        *,
+        planning_manifest: M4RecoveryExecutorPlanningManifest = planning,
+        closure_record: M3RecoveryClosureRecord = chain["closure"],
+        future_constraints: FutureRecoveryExecutorDesignConstraints = constraints,
+        enablement_policy: RecoveryExecutorEnablementPolicy = chain["policy"],
+        acceptance_gate: M3RecoveryAcceptanceGate = chain["acceptance_gate"],
+        failure_matrix: RecoveryFailureMatrix = chain["matrix"],
+        feature_flag: bool = False,
+        confirmation_ui: bool = False,
+        provider_policy: str = "localhost_only",
+    ) -> M4RecoveryExecutorEntryGate:
+        return build_m4_recovery_executor_entry_gate(
+            planning_manifest,
+            closure_record,
+            future_constraints,
+            enablement_policy,
+            acceptance_gate,
+            failure_matrix,
+            future_feature_flag_present=feature_flag,
+            manual_operator_confirmation_ui_present=confirmation_ui,
+            provider_policy=provider_policy,
+        )
+
+    gate = build()
+    fixtures = {
+        "feature_flag_absent": gate,
+        "operator_ui_absent": build(feature_flag=True),
+        "invalid_planning": build(
+            planning_manifest=replace(
+                planning,
+                planning_status="planning_blocked_execution_disabled",
+            )
+        ),
+        "invalid_closure": build(
+            closure_record=replace(
+                chain["closure"],
+                closure_status="not_closed",
+                m3_closed=False,
+            )
+        ),
+        "invalid_constraints": build(
+            future_constraints=replace(
+                constraints,
+                constraints_status="constraints_not_ready",
+            )
+        ),
+        "invalid_enablement_policy": build(
+            enablement_policy=replace(chain["policy"], enablement_status="enabled")
+        ),
+        "invalid_acceptance_gate": build(
+            acceptance_gate=replace(
+                chain["acceptance_gate"],
+                acceptance_status="blocked_for_operator_review",
+            )
+        ),
+        "invalid_failure_matrix": build(
+            failure_matrix=replace(
+                chain["matrix"],
+                matrix_status="failure_matrix_not_ready",
+            )
+        ),
+        "non_localhost_provider": build(provider_policy="remote_provider"),
+        "provider_called": build(
+            planning_manifest=replace(planning, provider_call_made=True)
+        ),
+        "command_executed": build(
+            planning_manifest=replace(planning, command_executed=True)
+        ),
+        "automatic_retry": build(
+            planning_manifest=replace(planning, automatic_retry_used=True)
+        ),
+        "background_worker": build(
+            planning_manifest=replace(planning, background_worker_started=True)
+        ),
+    }
+    markdown = render_m4_recovery_executor_entry_gate_markdown(gate)
+    html = render_m4_recovery_executor_entry_gate_html(gate)
+    combined = json.dumps(gate.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    fixture_checks = {
+        "feature_flag_absent_blocks": (
+            fixtures["feature_flag_absent"].blocked_reason
+            == "future_feature_flag_absent"
+        ),
+        "operator_ui_absent_blocks": (
+            fixtures["operator_ui_absent"].blocked_reason
+            == "manual_operator_confirmation_ui_absent"
+        ),
+        "invalid_planning_blocks": (
+            fixtures["invalid_planning"].blocked_reason
+            == "invalid_planning_manifest"
+        ),
+        "invalid_closure_blocks": (
+            fixtures["invalid_closure"].blocked_reason == "invalid_m3_closure"
+        ),
+        "invalid_constraints_blocks": (
+            fixtures["invalid_constraints"].blocked_reason
+            == "invalid_future_constraints"
+        ),
+        "invalid_enablement_policy_blocks": (
+            fixtures["invalid_enablement_policy"].blocked_reason
+            == "invalid_enablement_policy"
+        ),
+        "invalid_acceptance_gate_blocks": (
+            fixtures["invalid_acceptance_gate"].blocked_reason
+            == "invalid_acceptance_gate"
+        ),
+        "invalid_failure_matrix_blocks": (
+            fixtures["invalid_failure_matrix"].blocked_reason
+            == "invalid_failure_matrix"
+        ),
+        "non_localhost_provider_blocks": (
+            fixtures["non_localhost_provider"].blocked_reason
+            == "non_localhost_provider_policy"
+        ),
+        "provider_called_blocks": (
+            fixtures["provider_called"].blocked_reason == "side_effect_detected"
+        ),
+        "command_executed_blocks": (
+            fixtures["command_executed"].blocked_reason == "side_effect_detected"
+        ),
+        "automatic_retry_blocks": (
+            fixtures["automatic_retry"].blocked_reason == "side_effect_detected"
+        ),
+        "background_worker_blocks": (
+            fixtures["background_worker"].blocked_reason
+            == "side_effect_detected"
+        ),
+    }
+    success = all(
+        (
+            gate.m4_recovery_executor_entry_gate_present,
+            gate.entry_gate_status
+            == "blocked_feature_flag_absent_execution_disabled",
+            not gate.entry_allowed_now,
+            not gate.m4_executor_active,
+            not gate.execution_enabled_now,
+            gate.future_feature_flag_required,
+            not gate.future_feature_flag_present,
+            gate.manual_operator_confirmation_required,
+            not gate.manual_operator_confirmation_ui_present,
+            gate.planning_manifest_valid,
+            gate.m3_closure_valid,
+            gate.future_constraints_valid,
+            gate.enablement_policy_valid,
+            gate.acceptance_gate_valid,
+            gate.failure_matrix_valid,
+            gate.localhost_provider_required,
+            not gate.provider_call_allowed_now,
+            not gate.provider_call_made,
+            not gate.command_execution_allowed_now,
+            not gate.command_executed,
+            not gate.automatic_retry_allowed_now,
+            not gate.automatic_retry_used,
+            not gate.background_worker_allowed_now,
+            not gate.background_worker_started,
+            gate.blocked_reason == "future_feature_flag_absent",
+            all(fixture_checks.values()),
+            bool(gate.public_safe_entry_gate_summary),
+            _m4_recovery_executor_entry_gate_html_escape_check(gate),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **gate.as_payload(),
+        "blocking_fixtures_present": len(fixtures) == 13,
+        **fixture_checks,
+        "public_safe_entry_gate_summary_present": bool(
+            gate.public_safe_entry_gate_summary
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": (
+            _m4_recovery_executor_entry_gate_html_escape_check(gate)
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_recovery_executor_entry_gate_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# M4 recovery executor entry gate smoke",
+            "",
+            "M4 恢复执行器入口闸门 smoke",
+            "",
+            "M4 Recovery Executor Entry Gate / M4 恢复执行器入口闸门",
+            "Blocked Feature Flag Absent Execution Disabled / 因功能开关缺失被阻止且执行禁用",
+            "Entry Allowed Now / 当前允许进入",
+            "Future Feature Flag Required / 需要未来功能开关",
+            "Future Feature Flag Present / 未来功能开关存在",
+            "Manual Operator Confirmation Required / 需要手动操作员确认",
+            "Manual Operator Confirmation UI Present / 操作员确认 UI 存在",
+            "Planning Manifest Valid / 规划清单有效",
+            "Localhost Provider Required / 需要 localhost Provider",
+            "Provider Call Allowed Now / 当前允许调用 Provider",
+            "Command Execution Allowed Now / 当前允许执行命令",
+            "Blocked Reason / 阻止原因",
+            "Public-safe Entry Gate Summary / 公开安全入口闸门摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            "m4_recovery_executor_entry_gate_present=true",
+            f"entry_gate_id={payload.get('entry_gate_id') or 'none'}",
+            f"entry_gate_status={payload.get('entry_gate_status') or 'none'}",
+            "entry_allowed_now=false",
+            "m4_executor_active=false",
+            "execution_enabled_now=false",
+            "future_feature_flag_required=true",
+            "future_feature_flag_present=false",
+            "manual_operator_confirmation_required=true",
+            "manual_operator_confirmation_ui_present=false",
+            "planning_manifest_valid=true",
+            "m3_closure_valid=true",
+            "future_constraints_valid=true",
+            "enablement_policy_valid=true",
+            "acceptance_gate_valid=true",
+            "failure_matrix_valid=true",
+            "localhost_provider_required=true",
+            "provider_call_allowed_now=false",
+            "provider_call_made=false",
+            "command_execution_allowed_now=false",
+            "command_executed=false",
+            "automatic_retry_allowed_now=false",
+            "automatic_retry_used=false",
+            "background_worker_allowed_now=false",
+            "background_worker_started=false",
+            "blocked_reason=future_feature_flag_absent",
+            "blocking_fixtures_present=true",
+            "feature_flag_absent_blocks=true",
+            "operator_ui_absent_blocks=true",
+            "invalid_planning_blocks=true",
+            "invalid_closure_blocks=true",
+            "invalid_constraints_blocks=true",
+            "invalid_enablement_policy_blocks=true",
+            "invalid_acceptance_gate_blocks=true",
+            "invalid_failure_matrix_blocks=true",
+            "non_localhost_provider_blocks=true",
+            "provider_called_blocks=true",
+            "command_executed_blocks=true",
+            "automatic_retry_blocks=true",
+            "background_worker_blocks=true",
+            "public_safe_entry_gate_summary_present=true",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "files_copied=false",
+            "archive_created=false",
+            "upload_attempted=false",
+            "email_sent=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -14715,6 +15421,18 @@ def _empty_m4_recovery_executor_planning_manifest() -> (
         planning_status="planning_blocked_execution_disabled",
         public_safe_planning_summary=(
             "M4 recovery executor planning failed public-safe validation; "
+            "execution remains disabled."
+        ),
+    )
+
+
+def _empty_m4_recovery_executor_entry_gate() -> M4RecoveryExecutorEntryGate:
+    return M4RecoveryExecutorEntryGate(
+        m4_recovery_executor_entry_gate_present=False,
+        entry_gate_status="blocked_invalid_planning_execution_disabled",
+        blocked_reason="entry_gate_validation_failed",
+        public_safe_entry_gate_summary=(
+            "M4 recovery executor entry gate failed public-safe validation; "
             "execution remains disabled."
         ),
     )
