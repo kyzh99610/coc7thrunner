@@ -1449,6 +1449,58 @@ class M4PostExecutionAuditReceiptSchemaStub:
         return payload
 
 
+@dataclass(frozen=True)
+class M4PostExecutionStateTransitionSchemaStub:
+    m4_post_execution_state_transition_schema_stub_present: bool
+    schema_version: int = 1
+    transition_schema_id: str = "m4_post_execution_state_transition_schema_v1"
+    transition_schema_status: str = "draft_not_applied"
+    real_state_transition_applied: bool = False
+    execution_enabled_now: bool = False
+    future_executor_required: bool = True
+    audit_receipt_required: bool = True
+    required_transition_fields: tuple[str, ...] = field(default_factory=tuple)
+    forbidden_transition_fields: tuple[str, ...] = field(default_factory=tuple)
+    allowed_future_transition_statuses: tuple[str, ...] = field(default_factory=tuple)
+    provider_policy_required: str = "localhost_only"
+    manual_operator_confirmation_required: bool = True
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_transition_schema_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["required_transition_fields"] = list(
+            self.required_transition_fields
+        )
+        payload["forbidden_transition_fields"] = list(
+            self.forbidden_transition_fields
+        )
+        payload["allowed_future_transition_statuses"] = list(
+            self.allowed_future_transition_statuses
+        )
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -1469,6 +1521,32 @@ M4_POST_EXECUTION_FORBIDDEN_AUDIT_FIELDS: tuple[str, ...] = (
     "private_notes",
     "secret_state",
     "production_db_payload",
+)
+
+M4_POST_EXECUTION_REQUIRED_TRANSITION_FIELDS: tuple[str, ...] = (
+    "transition_id",
+    "executor_command_id",
+    "operator_confirmation_id",
+    "pre_execution_state_id",
+    "post_execution_state_id",
+    "transition_result_status",
+    "audit_receipt_id",
+    "public_safe_transition_summary",
+)
+
+M4_POST_EXECUTION_FORBIDDEN_TRANSITION_FIELDS: tuple[str, ...] = (
+    "raw_provider_body",
+    "raw_model_output",
+    "private_notes",
+    "secret_state",
+    "production_db_payload",
+)
+
+M4_ALLOWED_FUTURE_TRANSITION_STATUSES: tuple[str, ...] = (
+    "retry_completed_with_audit",
+    "skip_completed_with_audit",
+    "abort_completed_with_audit",
+    "no_op_completed_with_audit",
 )
 
 
@@ -14614,6 +14692,329 @@ def render_m4_post_execution_audit_receipt_schema_stub_smoke_markdown(
     )
 
 
+def _m4_transition_schema_forbidden_hits(text: str) -> list[str]:
+    schema_text = text
+    for field_name in M4_POST_EXECUTION_FORBIDDEN_TRANSITION_FIELDS:
+        schema_text = schema_text.replace(field_name, "declared_forbidden_field")
+    return _forbidden_hits(schema_text)
+
+
+def build_m4_post_execution_state_transition_schema_stub() -> (
+    M4PostExecutionStateTransitionSchemaStub
+):
+    stub = M4PostExecutionStateTransitionSchemaStub(
+        m4_post_execution_state_transition_schema_stub_present=True,
+        required_transition_fields=M4_POST_EXECUTION_REQUIRED_TRANSITION_FIELDS,
+        forbidden_transition_fields=M4_POST_EXECUTION_FORBIDDEN_TRANSITION_FIELDS,
+        allowed_future_transition_statuses=M4_ALLOWED_FUTURE_TRANSITION_STATUSES,
+        public_safe_transition_schema_summary=(
+            "Post-execution state transition schema is drafted for future "
+            "executor work; no transition is applied now."
+        ),
+    )
+    return sanitize_m4_post_execution_state_transition_schema_stub(stub)
+
+
+def sanitize_m4_post_execution_state_transition_schema_stub(
+    stub: M4PostExecutionStateTransitionSchemaStub,
+) -> M4PostExecutionStateTransitionSchemaStub:
+    text = json.dumps(stub.as_payload(), ensure_ascii=False)
+    if _m4_transition_schema_forbidden_hits(text):
+        return _empty_m4_post_execution_state_transition_schema_stub()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_post_execution_state_transition_schema_stub()
+    if stub.schema_version != 1:
+        return _empty_m4_post_execution_state_transition_schema_stub()
+    if stub.transition_schema_id != "m4_post_execution_state_transition_schema_v1":
+        return _empty_m4_post_execution_state_transition_schema_stub()
+    if stub.transition_schema_status != "draft_not_applied":
+        return _empty_m4_post_execution_state_transition_schema_stub()
+    if tuple(stub.required_transition_fields) != M4_POST_EXECUTION_REQUIRED_TRANSITION_FIELDS:
+        return _empty_m4_post_execution_state_transition_schema_stub()
+    if tuple(stub.forbidden_transition_fields) != M4_POST_EXECUTION_FORBIDDEN_TRANSITION_FIELDS:
+        return _empty_m4_post_execution_state_transition_schema_stub()
+    if tuple(stub.allowed_future_transition_statuses) != M4_ALLOWED_FUTURE_TRANSITION_STATUSES:
+        return _empty_m4_post_execution_state_transition_schema_stub()
+    if any(
+        (
+            stub.real_state_transition_applied,
+            stub.execution_enabled_now,
+            stub.provider_call_made,
+            stub.command_executed,
+            stub.automatic_retry_used,
+            stub.background_worker_started,
+            stub.production_db_touched,
+            stub.canonical_state_mutated,
+            stub.review_enqueued,
+            stub.table_loop_used,
+            stub.behavior_memory_updated,
+            stub.raw_provider_body_persisted,
+            stub.raw_model_output_persisted,
+            stub.filesystem_search_used,
+            stub.files_copied,
+            stub.archive_created,
+            stub.upload_attempted,
+            stub.email_sent,
+            stub.file_opened,
+            stub.settings_persisted,
+        )
+    ):
+        return _empty_m4_post_execution_state_transition_schema_stub()
+    if not all(
+        (
+            stub.m4_post_execution_state_transition_schema_stub_present,
+            stub.future_executor_required,
+            stub.audit_receipt_required,
+            stub.provider_policy_required == "localhost_only",
+            stub.manual_operator_confirmation_required,
+            bool(stub.public_safe_transition_schema_summary),
+            stub.public_safe,
+            stub.dev_only,
+            stub.not_authoritative,
+        )
+    ):
+        return _empty_m4_post_execution_state_transition_schema_stub()
+    return stub
+
+
+def render_m4_post_execution_state_transition_schema_stub_markdown(
+    stub: M4PostExecutionStateTransitionSchemaStub,
+) -> str:
+    required = "\n".join(f"- {value}" for value in stub.required_transition_fields)
+    forbidden = "\n".join(f"- {value}" for value in stub.forbidden_transition_fields)
+    statuses = "\n".join(
+        f"- {value}" for value in stub.allowed_future_transition_statuses
+    )
+    return "\n".join(
+        (
+            "# Post-execution State Transition Schema Stub / 执行后状态转换 Schema 桩",
+            "",
+            "Draft Not Applied / 草案且未应用",
+            f"transition_schema_id={stub.transition_schema_id}",
+            f"transition_schema_status={stub.transition_schema_status}",
+            "Real State Transition Applied / 真实状态转换已应用",
+            f"real_state_transition_applied={str(stub.real_state_transition_applied).lower()}",
+            f"execution_enabled_now={str(stub.execution_enabled_now).lower()}",
+            f"future_executor_required={str(stub.future_executor_required).lower()}",
+            "Audit Receipt Required / 需要审计回执",
+            f"audit_receipt_required={str(stub.audit_receipt_required).lower()}",
+            "",
+            "## Required Transition Fields / 必要转换字段",
+            required,
+            "",
+            "## Sensitive Transition Payload Excluded / 敏感转换载荷已排除",
+            forbidden,
+            "",
+            "## Allowed Future Transition Statuses / 未来允许转换状态",
+            statuses,
+            "",
+            f"provider_policy_required={stub.provider_policy_required}",
+            f"manual_operator_confirmation_required={str(stub.manual_operator_confirmation_required).lower()}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+            "",
+            "## Public-safe Transition Schema Summary / 公开安全转换 Schema 摘要",
+            stub.public_safe_transition_schema_summary,
+        )
+    )
+
+
+def render_m4_post_execution_state_transition_schema_stub_html(
+    stub: M4PostExecutionStateTransitionSchemaStub,
+) -> str:
+    required = "".join(
+        f"<li>{escape(value)}</li>" for value in stub.required_transition_fields
+    )
+    forbidden = "".join(
+        f"<li>{escape(value)}</li>" for value in stub.forbidden_transition_fields
+    )
+    statuses = "".join(
+        f"<li>{escape(value)}</li>"
+        for value in stub.allowed_future_transition_statuses
+    )
+    return (
+        '<section class="m4-post-execution-transition-schema-stub" '
+        'data-execution-disabled="true">'
+        "<h2>Post-execution State Transition Schema Stub / "
+        "执行后状态转换 Schema 桩</h2>"
+        "<p>Draft Not Applied / 草案且未应用</p>"
+        f"<p>transition_schema_id={escape(stub.transition_schema_id)}; "
+        f"transition_schema_status={escape(stub.transition_schema_status)}</p>"
+        "<p>Real State Transition Applied / 真实状态转换已应用: "
+        f"{str(stub.real_state_transition_applied).lower()}; "
+        f"execution_enabled_now={str(stub.execution_enabled_now).lower()}; "
+        f"future_executor_required={str(stub.future_executor_required).lower()}; "
+        "Audit Receipt Required / 需要审计回执: "
+        f"{str(stub.audit_receipt_required).lower()}</p>"
+        "<h3>Required Transition Fields / 必要转换字段</h3>"
+        f"<ul>{required}</ul>"
+        "<h3>Sensitive Transition Payload Excluded / 敏感转换载荷已排除</h3>"
+        f"<ul>{forbidden}</ul>"
+        "<h3>Allowed Future Transition Statuses / 未来允许转换状态</h3>"
+        f"<ul>{statuses}</ul>"
+        f"<p>provider_policy_required={escape(stub.provider_policy_required)}; "
+        f"manual_operator_confirmation_required={str(stub.manual_operator_confirmation_required).lower()}</p>"
+        "<p>No Side Effects / 无副作用: provider_call_made=false; "
+        "command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Transition Schema Summary / 公开安全转换 Schema 摘要</h3>"
+        f"<p>{escape(stub.public_safe_transition_schema_summary)}</p>"
+        "</section>"
+    )
+
+
+def _m4_post_execution_transition_schema_html_escape_check(
+    stub: M4PostExecutionStateTransitionSchemaStub,
+) -> bool:
+    unsafe = replace(
+        stub,
+        public_safe_transition_schema_summary="<script>alert(1)</script>",
+    )
+    html = render_m4_post_execution_state_transition_schema_stub_html(unsafe)
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_post_execution_state_transition_schema_stub_smoke_summary() -> (
+    JsonObject
+):
+    stub = build_m4_post_execution_state_transition_schema_stub()
+    markdown = render_m4_post_execution_state_transition_schema_stub_markdown(stub)
+    html = render_m4_post_execution_state_transition_schema_stub_html(stub)
+    combined = json.dumps(stub.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _m4_transition_schema_forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            stub.m4_post_execution_state_transition_schema_stub_present,
+            stub.transition_schema_status == "draft_not_applied",
+            not stub.real_state_transition_applied,
+            not stub.execution_enabled_now,
+            stub.future_executor_required,
+            stub.audit_receipt_required,
+            tuple(stub.required_transition_fields)
+            == M4_POST_EXECUTION_REQUIRED_TRANSITION_FIELDS,
+            tuple(stub.forbidden_transition_fields)
+            == M4_POST_EXECUTION_FORBIDDEN_TRANSITION_FIELDS,
+            tuple(stub.allowed_future_transition_statuses)
+            == M4_ALLOWED_FUTURE_TRANSITION_STATUSES,
+            stub.provider_policy_required == "localhost_only",
+            stub.manual_operator_confirmation_required,
+            not stub.provider_call_made,
+            not stub.command_executed,
+            not stub.automatic_retry_used,
+            not stub.background_worker_started,
+            not stub.production_db_touched,
+            not stub.canonical_state_mutated,
+            not stub.review_enqueued,
+            not stub.table_loop_used,
+            not stub.behavior_memory_updated,
+            _m4_post_execution_transition_schema_html_escape_check(stub),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **stub.as_payload(),
+        "required_transition_fields_present": bool(stub.required_transition_fields),
+        "forbidden_transition_fields_present": bool(
+            stub.forbidden_transition_fields
+        ),
+        "allowed_future_transition_statuses_present": bool(
+            stub.allowed_future_transition_statuses
+        ),
+        "public_safe_transition_schema_summary_present": bool(
+            stub.public_safe_transition_schema_summary
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": (
+            _m4_post_execution_transition_schema_html_escape_check(stub)
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_post_execution_state_transition_schema_stub_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    required = payload.get("required_transition_fields") or []
+    forbidden = payload.get("forbidden_transition_fields") or []
+    statuses = payload.get("allowed_future_transition_statuses") or []
+    return "\n".join(
+        (
+            "# M4 post-execution state transition schema stub smoke",
+            "",
+            "M4 执行后状态转换 Schema 桩 smoke",
+            "",
+            "Post-execution State Transition Schema Stub / 执行后状态转换 Schema 桩",
+            "Draft Not Applied / 草案且未应用",
+            "Real State Transition Applied / 真实状态转换已应用",
+            "Required Transition Fields / 必要转换字段",
+            *(f"- {value}" for value in required),
+            "Sensitive Transition Payload Excluded / 敏感转换载荷已排除",
+            *(f"- {value}" for value in forbidden),
+            "Allowed Future Transition Statuses / 未来允许转换状态",
+            *(f"- {value}" for value in statuses),
+            "Audit Receipt Required / 需要审计回执",
+            "Public-safe Transition Schema Summary / 公开安全转换 Schema 摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"transition_schema_id={payload.get('transition_schema_id') or 'none'}",
+            f"transition_schema_status={payload.get('transition_schema_status') or 'none'}",
+            "m4_post_execution_state_transition_schema_stub_present=true",
+            "real_state_transition_applied=false",
+            "execution_enabled_now=false",
+            "future_executor_required=true",
+            "audit_receipt_required=true",
+            "provider_policy_required=localhost_only",
+            "manual_operator_confirmation_required=true",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -16510,5 +16911,18 @@ def _empty_m4_post_execution_audit_receipt_schema_stub() -> (
         public_safe_audit_schema_summary=(
             "Post-execution audit receipt schema stub failed public-safe "
             "validation; no execution or audit emission occurs."
+        ),
+    )
+
+
+def _empty_m4_post_execution_state_transition_schema_stub() -> (
+    M4PostExecutionStateTransitionSchemaStub
+):
+    return M4PostExecutionStateTransitionSchemaStub(
+        m4_post_execution_state_transition_schema_stub_present=False,
+        transition_schema_status="draft_invalid_not_applied",
+        public_safe_transition_schema_summary=(
+            "Post-execution state transition schema stub failed public-safe "
+            "validation; no transition is applied."
         ),
     )

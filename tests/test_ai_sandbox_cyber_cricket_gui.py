@@ -196,6 +196,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_JSON_NAME,
     M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_MD_NAME,
     M4_POST_EXECUTION_AUDIT_SCHEMA_PREVIEW_NAME,
+    WORKSPACE_M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_JSON_NAME,
+    WORKSPACE_M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_MD_NAME,
+    WORKSPACE_M4_POST_EXECUTION_AUDIT_SCHEMA_PREVIEW_NAME,
+    M4_POST_EXECUTION_STATE_TRANSITION_SCHEMA_SMOKE_JSON_NAME,
+    M4_POST_EXECUTION_STATE_TRANSITION_SCHEMA_SMOKE_MD_NAME,
+    M4_POST_EXECUTION_STATE_TRANSITION_SCHEMA_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -3689,6 +3695,68 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_JSON_NAME).exists()
     assert (tmp_path / M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_MD_NAME).exists()
     assert (tmp_path / M4_POST_EXECUTION_AUDIT_SCHEMA_PREVIEW_NAME).exists()
+    workspace_audit = payload[
+        "workspace_m4_post_execution_audit_schema_smoke_summary"
+    ]
+    assert workspace_audit["success"] is True
+    assert workspace_audit[
+        "workspace_m4_post_execution_audit_schema_integrated"
+    ] is True
+    assert workspace_audit["schema_stub_status"] == (
+        "draft_not_emitted_by_executor"
+    )
+    assert workspace_audit["real_audit_receipt_emitted"] is False
+    assert workspace_audit["execution_enabled_now"] is False
+    assert workspace_audit["future_executor_required"] is True
+    assert workspace_audit["sensitive_payload_fields_excluded"] is True
+    assert workspace_audit["provider_call_made"] is False
+    assert workspace_audit["command_executed"] is False
+    assert workspace_audit["forbidden_hits"] == []
+    assert (
+        tmp_path / WORKSPACE_M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_M4_POST_EXECUTION_AUDIT_SCHEMA_PREVIEW_NAME
+    ).exists()
+    transition_schema = payload[
+        "m4_post_execution_state_transition_schema_smoke_summary"
+    ]
+    assert transition_schema["success"] is True
+    assert transition_schema["transition_schema_status"] == "draft_not_applied"
+    assert transition_schema["real_state_transition_applied"] is False
+    assert transition_schema["execution_enabled_now"] is False
+    assert transition_schema["future_executor_required"] is True
+    assert transition_schema["audit_receipt_required"] is True
+    assert "transition_id" in transition_schema["required_transition_fields"]
+    assert "executor_command_id" in transition_schema["required_transition_fields"]
+    assert "operator_confirmation_id" in transition_schema[
+        "required_transition_fields"
+    ]
+    assert "audit_receipt_id" in transition_schema["required_transition_fields"]
+    assert "raw_provider_body" in transition_schema["forbidden_transition_fields"]
+    assert "raw_model_output" in transition_schema["forbidden_transition_fields"]
+    assert "retry_completed_with_audit" in transition_schema[
+        "allowed_future_transition_statuses"
+    ]
+    assert "skip_completed_with_audit" in transition_schema[
+        "allowed_future_transition_statuses"
+    ]
+    assert transition_schema["provider_policy_required"] == "localhost_only"
+    assert transition_schema["provider_call_made"] is False
+    assert transition_schema["command_executed"] is False
+    assert transition_schema["forbidden_hits"] == []
+    assert (
+        tmp_path / M4_POST_EXECUTION_STATE_TRANSITION_SCHEMA_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / M4_POST_EXECUTION_STATE_TRANSITION_SCHEMA_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path / M4_POST_EXECUTION_STATE_TRANSITION_SCHEMA_PREVIEW_NAME
+    ).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -6166,6 +6234,80 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in audit_schema_html.casefold()
     assert "http://" not in audit_schema_html.casefold()
     assert "https://" not in audit_schema_html.casefold()
+    workspace_audit_md = (
+        tmp_path / WORKSPACE_M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_audit_html = (
+        tmp_path / WORKSPACE_M4_POST_EXECUTION_AUDIT_SCHEMA_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Post-execution Audit Receipt Schema Stub / 执行后审计回执 Schema 桩",
+        "Draft Not Emitted By Executor / 草案且未由执行器产出",
+        "Real Audit Receipt Emitted / 真实审计回执已产出",
+        "Required Audit Fields / 必要审计字段",
+        "Sensitive Payload Fields Excluded / 敏感载荷字段已排除",
+        "Post-execution State Transition Required / 需要执行后状态转换",
+        "Localhost-only Provider Policy / 仅 localhost Provider 策略",
+        "Public-safe Audit Schema Summary / 公开安全审计 Schema 摘要",
+        "schema_stub_status=draft_not_emitted_by_executor",
+        "real_audit_receipt_emitted=false",
+        "execution_enabled_now=false",
+        "future_executor_required=true",
+        "provider_policy_required=localhost_only",
+        "sensitive_payload_fields_excluded=true",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in workspace_audit_md
+    for output in (workspace_audit_md, workspace_audit_html):
+        assert "private_notes" not in output
+        assert "secret_state" not in output
+        assert "production_db_payload" not in output
+        assert "raw_provider_body=" not in output
+        assert "raw_model_output=" not in output
+    assert "<script" not in workspace_audit_html.casefold()
+    assert "src=" not in workspace_audit_html.casefold()
+    assert "http://" not in workspace_audit_html.casefold()
+    assert "https://" not in workspace_audit_html.casefold()
+    transition_schema_md = (
+        tmp_path / M4_POST_EXECUTION_STATE_TRANSITION_SCHEMA_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    transition_schema_html = (
+        tmp_path / M4_POST_EXECUTION_STATE_TRANSITION_SCHEMA_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Post-execution State Transition Schema Stub / 执行后状态转换 Schema 桩",
+        "Draft Not Applied / 草案且未应用",
+        "Real State Transition Applied / 真实状态转换已应用",
+        "Required Transition Fields / 必要转换字段",
+        "Sensitive Transition Payload Excluded / 敏感转换载荷已排除",
+        "Allowed Future Transition Statuses / 未来允许转换状态",
+        "Audit Receipt Required / 需要审计回执",
+        "Public-safe Transition Schema Summary / 公开安全转换 Schema 摘要",
+        "transition_schema_status=draft_not_applied",
+        "real_state_transition_applied=false",
+        "execution_enabled_now=false",
+        "audit_receipt_required=true",
+        "transition_id",
+        "executor_command_id",
+        "operator_confirmation_id",
+        "audit_receipt_id",
+        "raw_provider_body",
+        "raw_model_output",
+        "retry_completed_with_audit",
+        "skip_completed_with_audit",
+        "abort_completed_with_audit",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in transition_schema_md
+    assert "Post-execution State Transition Schema Stub" in transition_schema_html
+    assert "<script" not in transition_schema_html.casefold()
+    assert "src=" not in transition_schema_html.casefold()
+    assert "http://" not in transition_schema_html.casefold()
+    assert "https://" not in transition_schema_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

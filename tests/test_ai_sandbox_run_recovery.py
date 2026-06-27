@@ -58,6 +58,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_manual_operator_confirmation_ui_stub_smoke_summary,
     build_m4_post_execution_audit_receipt_schema_stub,
     build_m4_post_execution_audit_receipt_schema_stub_smoke_summary,
+    build_m4_post_execution_state_transition_schema_stub,
+    build_m4_post_execution_state_transition_schema_stub_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -135,6 +137,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_post_execution_audit_receipt_schema_stub_html,
     render_m4_post_execution_audit_receipt_schema_stub_markdown,
     render_m4_post_execution_audit_receipt_schema_stub_smoke_markdown,
+    render_m4_post_execution_state_transition_schema_stub_html,
+    render_m4_post_execution_state_transition_schema_stub_markdown,
+    render_m4_post_execution_state_transition_schema_stub_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -5267,6 +5272,70 @@ def test_m4_post_execution_audit_schema_stub_is_draft_only() -> None:
     assert smoke["html_escape_check_passed"] is True
     assert "Post-execution Audit Receipt Schema Stub" in markdown
     assert "schema_stub_status=draft_not_emitted_by_executor" in smoke_markdown
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_m4_post_execution_state_transition_schema_is_draft_only() -> None:
+    stub = build_m4_post_execution_state_transition_schema_stub()
+    smoke = build_m4_post_execution_state_transition_schema_stub_smoke_summary()
+    markdown = render_m4_post_execution_state_transition_schema_stub_markdown(stub)
+    html = render_m4_post_execution_state_transition_schema_stub_html(
+        replace(
+            stub,
+            public_safe_transition_schema_summary="<script>alert(1)</script>",
+        )
+    )
+    smoke_markdown = (
+        render_m4_post_execution_state_transition_schema_stub_smoke_markdown(smoke)
+    )
+
+    assert stub.m4_post_execution_state_transition_schema_stub_present is True
+    assert stub.transition_schema_id == "m4_post_execution_state_transition_schema_v1"
+    assert stub.transition_schema_status == "draft_not_applied"
+    assert stub.real_state_transition_applied is False
+    assert stub.execution_enabled_now is False
+    assert stub.future_executor_required is True
+    assert stub.audit_receipt_required is True
+    for field_name in (
+        "transition_id",
+        "executor_command_id",
+        "operator_confirmation_id",
+        "audit_receipt_id",
+        "public_safe_transition_summary",
+    ):
+        assert field_name in stub.required_transition_fields
+    for field_name in ("raw_provider_body", "raw_model_output"):
+        assert field_name in stub.forbidden_transition_fields
+    for status in (
+        "retry_completed_with_audit",
+        "skip_completed_with_audit",
+        "abort_completed_with_audit",
+    ):
+        assert status in stub.allowed_future_transition_statuses
+    assert stub.provider_policy_required == "localhost_only"
+    assert stub.manual_operator_confirmation_required is True
+    for value in (
+        stub.provider_call_made,
+        stub.command_executed,
+        stub.automatic_retry_used,
+        stub.background_worker_started,
+        stub.production_db_touched,
+        stub.canonical_state_mutated,
+        stub.review_enqueued,
+        stub.table_loop_used,
+        stub.behavior_memory_updated,
+        stub.filesystem_search_used,
+    ):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["required_transition_fields_present"] is True
+    assert smoke["forbidden_transition_fields_present"] is True
+    assert smoke["allowed_future_transition_statuses_present"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "Post-execution State Transition Schema Stub" in markdown
+    assert "transition_schema_status=draft_not_applied" in smoke_markdown
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 

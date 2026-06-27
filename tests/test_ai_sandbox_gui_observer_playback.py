@@ -70,6 +70,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m3_closure_constraints_smoke_summary,
     build_workspace_m4_recovery_planning_smoke_summary,
     build_workspace_m4_activation_stubs_smoke_summary,
+    build_workspace_m4_post_execution_audit_schema_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -147,6 +148,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m3_closure_constraints_smoke_markdown,
     render_workspace_m4_recovery_planning_smoke_markdown,
     render_workspace_m4_activation_stubs_smoke_markdown,
+    render_workspace_m4_post_execution_audit_schema_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -191,6 +193,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4RecoveryExecutorPlanningManifest,
     build_m4_recovery_executor_feature_flag_stub,
     build_m4_manual_operator_confirmation_ui_stub,
+    build_m4_post_execution_audit_receipt_schema_stub,
     build_recovery_action_plan,
     build_recovery_confirmation_decision,
     build_recovery_confirmation_preview,
@@ -6984,6 +6987,80 @@ def test_workspace_m4_activation_stubs_are_visible_and_disabled(
     assert "src=" not in html.casefold()
     assert "http://" not in html.casefold()
     assert "https://" not in html.casefold()
+
+
+def test_workspace_m4_audit_schema_is_public_safe_and_visible(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    audit_stub = build_m4_post_execution_audit_receipt_schema_stub()
+    workspace = build_observer_workspace(
+        playback,
+        m4_post_execution_audit_schema_stub=audit_stub,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        m4_post_execution_audit_schema_stub=audit_stub,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_m4_post_execution_audit_schema_smoke_summary(
+        playback,
+        audit_stub,
+    )
+    smoke_markdown = render_workspace_m4_post_execution_audit_schema_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_m4_post_execution_audit_schema_integrated is True
+    assert workspace.overview_includes_m4_post_execution_audit_schema is True
+    assert workspace.diagnostics_include_m4_post_execution_audit_schema is True
+    assert surface.workspace_m4_post_execution_audit_schema_integrated is True
+    assert smoke["success"] is True
+    assert smoke["schema_stub_status"] == "draft_not_emitted_by_executor"
+    assert smoke["real_audit_receipt_emitted"] is False
+    assert smoke["execution_enabled_now"] is False
+    assert smoke["future_executor_required"] is True
+    assert smoke["post_execution_state_transition_required"] is True
+    assert smoke["provider_policy_required"] == "localhost_only"
+    assert smoke["manual_operator_confirmation_required"] is True
+    assert smoke["sensitive_payload_fields_excluded"] is True
+    assert smoke["public_safe_sensitive_payload_exclusion_summary_visible"] is True
+    for text in (
+        "Post-execution Audit Receipt Schema Stub / 执行后审计回执 Schema 桩",
+        "Draft Not Emitted By Executor / 草案且未由执行器产出",
+        "Real Audit Receipt Emitted / 真实审计回执已产出",
+        "Required Audit Fields / 必要审计字段",
+        "Sensitive Payload Fields Excluded / 敏感载荷字段已排除",
+        "Post-execution State Transition Required / 需要执行后状态转换",
+        "Localhost-only Provider Policy / 仅 localhost Provider 策略",
+        "Public-safe Audit Schema Summary / 公开安全审计 Schema 摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    for output in (markdown, html, surface_markdown, surface_html, smoke_markdown):
+        assert "private_notes" not in output
+        assert "secret_state" not in output
+        assert "production_db_payload" not in output
+        assert "raw_provider_body=" not in output
+        assert "raw_model_output=" not in output
+    assert smoke["provider_call_made"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["automatic_retry_used"] is False
+    assert smoke["background_worker_started"] is False
+    assert smoke["production_db_touched"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
 
 
 def _m3_recovery_workspace_inputs():
