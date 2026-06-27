@@ -36,6 +36,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M3RecoveryReadinessReport,
     FutureRecoveryExecutorDesignConstraints,
     M4RecoveryExecutorPlanningManifest,
+    M4RecoveryExecutorFeatureFlagStub,
+    M4ManualOperatorConfirmationUIStub,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1626,6 +1628,16 @@ class ObserverWorkspace:
     m4_recovery_executor_planning_manifest: (
         M4RecoveryExecutorPlanningManifest | None
     ) = None
+    workspace_m4_activation_stubs_integrated: bool = False
+    overview_includes_m4_feature_flag_stub: bool = False
+    overview_includes_m4_operator_ui_stub: bool = False
+    diagnostics_include_m4_activation_stubs: bool = False
+    m4_recovery_executor_feature_flag_stub: (
+        M4RecoveryExecutorFeatureFlagStub | None
+    ) = None
+    m4_manual_operator_confirmation_ui_stub: (
+        M4ManualOperatorConfirmationUIStub | None
+    ) = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1729,6 +1741,16 @@ class ObserverWorkspace:
             if self.m4_recovery_executor_planning_manifest
             else None
         )
+        payload["m4_recovery_executor_feature_flag_stub"] = (
+            self.m4_recovery_executor_feature_flag_stub.as_payload()
+            if self.m4_recovery_executor_feature_flag_stub
+            else None
+        )
+        payload["m4_manual_operator_confirmation_ui_stub"] = (
+            self.m4_manual_operator_confirmation_ui_stub.as_payload()
+            if self.m4_manual_operator_confirmation_ui_stub
+            else None
+        )
         return payload
 
 
@@ -1821,6 +1843,16 @@ class GuiObserverWorkspaceSurface:
     diagnostics_include_m4_recovery_planning: bool = False
     m4_recovery_executor_planning_manifest: (
         M4RecoveryExecutorPlanningManifest | None
+    ) = None
+    workspace_m4_activation_stubs_integrated: bool = False
+    overview_includes_m4_feature_flag_stub: bool = False
+    overview_includes_m4_operator_ui_stub: bool = False
+    diagnostics_include_m4_activation_stubs: bool = False
+    m4_recovery_executor_feature_flag_stub: (
+        M4RecoveryExecutorFeatureFlagStub | None
+    ) = None
+    m4_manual_operator_confirmation_ui_stub: (
+        M4ManualOperatorConfirmationUIStub | None
     ) = None
     filesystem_search_used: bool = False
     files_copied: bool = False
@@ -1922,6 +1954,16 @@ class GuiObserverWorkspaceSurface:
         payload["m4_recovery_executor_planning_manifest"] = (
             self.m4_recovery_executor_planning_manifest.as_payload()
             if self.m4_recovery_executor_planning_manifest
+            else None
+        )
+        payload["m4_recovery_executor_feature_flag_stub"] = (
+            self.m4_recovery_executor_feature_flag_stub.as_payload()
+            if self.m4_recovery_executor_feature_flag_stub
+            else None
+        )
+        payload["m4_manual_operator_confirmation_ui_stub"] = (
+            self.m4_manual_operator_confirmation_ui_stub.as_payload()
+            if self.m4_manual_operator_confirmation_ui_stub
             else None
         )
         return payload
@@ -12434,6 +12476,70 @@ def _workspace_m4_recovery_planning_diagnostics_markdown(
     )
 
 
+def _workspace_m4_activation_stubs_overview_markdown(
+    feature_stub: M4RecoveryExecutorFeatureFlagStub,
+    ui_stub: M4ManualOperatorConfirmationUIStub,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### M4 Recovery Executor Feature Flag Stub / M4 恢复执行器功能开关桩",
+        "Stub Present Disabled / 桩存在但禁用",
+        f"feature_flag_status={feature_stub.feature_flag_status}",
+        "Feature Flag Present / 功能开关存在",
+        f"feature_flag_present={str(feature_stub.feature_flag_present).lower()}",
+        "Feature Flag Enabled / 功能开关已启用",
+        f"feature_flag_enabled={str(feature_stub.feature_flag_enabled).lower()}",
+        "Entry Gate Remains Blocked / 入口闸门保持阻止",
+        f"entry_gate_remains_blocked={str(feature_stub.entry_gate_remains_blocked).lower()}",
+        "",
+        "### Manual Operator Confirmation UI Stub / 手动操作员确认 UI 桩",
+        "Planned Not Implemented / 已规划但未实现",
+        f"ui_stub_status={ui_stub.ui_stub_status}",
+        "Operator Confirmation Required / 需要操作员确认",
+        f"manual_operator_confirmation_required={str(ui_stub.manual_operator_confirmation_required).lower()}",
+        f"manual_operator_confirmation_ui_present={str(ui_stub.manual_operator_confirmation_ui_present).lower()}",
+        f"executor_entry_allowed={str(ui_stub.executor_entry_allowed).lower()}",
+        f"execution_enabled_now={str(ui_stub.execution_enabled_now).lower()}",
+        "",
+    )
+
+
+def _workspace_m4_activation_stubs_diagnostics_markdown(
+    feature_stub: M4RecoveryExecutorFeatureFlagStub,
+    ui_stub: M4ManualOperatorConfirmationUIStub,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### M4 Activation Stub Details / M4 激活桩详情",
+        "Required Operator Actions / 必要操作员动作",
+        ", ".join(ui_stub.required_operator_actions) or "none",
+        "Must Display Warnings / 必须显示警告",
+        ", ".join(ui_stub.must_display_warnings) or "none",
+        f"blocked_reason={feature_stub.blocked_reason}",
+        "Public-safe Activation Summary / 公开安全激活摘要",
+        feature_stub.public_safe_feature_flag_summary or "none",
+        ui_stub.public_safe_ui_stub_summary or "none",
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "raw_provider_body_persisted=false",
+        "raw_model_output_persisted=false",
+        "filesystem_search_used=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+        "",
+    )
+
+
 def _workspace_m3_recovery_closure_overview_html(
     record: M3RecoveryClosureRecord,
 ) -> str:
@@ -12581,6 +12687,63 @@ def _workspace_m4_recovery_planning_diagnostics_html(
         f"future_constraints_valid={str(manifest.future_constraints_valid).lower()}; "
         f"handoff_summary_valid={str(manifest.handoff_summary_valid).lower()}; "
         f"acceptance_gate_valid={str(manifest.acceptance_gate_valid).lower()}</p>"
+        "<p>No Side Effects / 无副作用: provider_call_made=false; "
+        "command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
+def _workspace_m4_activation_stubs_overview_html(
+    feature_stub: M4RecoveryExecutorFeatureFlagStub,
+    ui_stub: M4ManualOperatorConfirmationUIStub,
+) -> str:
+    return (
+        '<section class="workspace-m4-activation-stubs" data-executed="false">'
+        "<h3>M4 Recovery Executor Feature Flag Stub / "
+        "M4 恢复执行器功能开关桩</h3>"
+        "<p>Stub Present Disabled / 桩存在但禁用</p>"
+        f"<p>feature_flag_status={escape(feature_stub.feature_flag_status)}; "
+        "Feature Flag Present / 功能开关存在: "
+        f"{str(feature_stub.feature_flag_present).lower()}; "
+        "Feature Flag Enabled / 功能开关已启用: "
+        f"{str(feature_stub.feature_flag_enabled).lower()}</p>"
+        "<p>Entry Gate Remains Blocked / 入口闸门保持阻止: "
+        f"{str(feature_stub.entry_gate_remains_blocked).lower()}</p>"
+        "<h3>Manual Operator Confirmation UI Stub / 手动操作员确认 UI 桩</h3>"
+        "<p>Planned Not Implemented / 已规划但未实现</p>"
+        f"<p>ui_stub_status={escape(ui_stub.ui_stub_status)}; "
+        "Operator Confirmation Required / 需要操作员确认: "
+        f"{str(ui_stub.manual_operator_confirmation_required).lower()}; "
+        f"manual_operator_confirmation_ui_present={str(ui_stub.manual_operator_confirmation_ui_present).lower()}; "
+        f"executor_entry_allowed={str(ui_stub.executor_entry_allowed).lower()}; "
+        f"execution_enabled_now={str(ui_stub.execution_enabled_now).lower()}</p>"
+        "</section>"
+    )
+
+
+def _workspace_m4_activation_stubs_diagnostics_html(
+    feature_stub: M4RecoveryExecutorFeatureFlagStub,
+    ui_stub: M4ManualOperatorConfirmationUIStub,
+) -> str:
+    actions = escape(", ".join(ui_stub.required_operator_actions) or "none")
+    warnings = escape(", ".join(ui_stub.must_display_warnings) or "none")
+    return (
+        '<section class="workspace-m4-activation-stubs-diagnostics" '
+        'data-executed="false">'
+        "<h3>M4 Activation Stub Details / M4 激活桩详情</h3>"
+        f"<p>Required Operator Actions / 必要操作员动作: {actions}</p>"
+        f"<p>Must Display Warnings / 必须显示警告: {warnings}</p>"
+        f"<p>blocked_reason={escape(feature_stub.blocked_reason)}</p>"
+        "<h4>Public-safe Activation Summary / 公开安全激活摘要</h4>"
+        f"<p>{escape(feature_stub.public_safe_feature_flag_summary or 'none')}</p>"
+        f"<p>{escape(ui_stub.public_safe_ui_stub_summary or 'none')}</p>"
         "<p>No Side Effects / 无副作用: provider_call_made=false; "
         "command_executed=false; automatic_retry_used=false; "
         "background_worker_started=false; production_db_touched=false; "
@@ -12782,6 +12945,24 @@ def _workspace_from_surface(
         m4_recovery_executor_planning_manifest=(
             summary.m4_recovery_executor_planning_manifest
         ),
+        workspace_m4_activation_stubs_integrated=(
+            summary.workspace_m4_activation_stubs_integrated
+        ),
+        overview_includes_m4_feature_flag_stub=(
+            summary.overview_includes_m4_feature_flag_stub
+        ),
+        overview_includes_m4_operator_ui_stub=(
+            summary.overview_includes_m4_operator_ui_stub
+        ),
+        diagnostics_include_m4_activation_stubs=(
+            summary.diagnostics_include_m4_activation_stubs
+        ),
+        m4_recovery_executor_feature_flag_stub=(
+            summary.m4_recovery_executor_feature_flag_stub
+        ),
+        m4_manual_operator_confirmation_ui_stub=(
+            summary.m4_manual_operator_confirmation_ui_stub
+        ),
     )
 
 
@@ -12806,6 +12987,12 @@ def build_observer_workspace(
     ) = None,
     m4_recovery_executor_planning_manifest: (
         M4RecoveryExecutorPlanningManifest | None
+    ) = None,
+    m4_recovery_executor_feature_flag_stub: (
+        M4RecoveryExecutorFeatureFlagStub | None
+    ) = None,
+    m4_manual_operator_confirmation_ui_stub: (
+        M4ManualOperatorConfirmationUIStub | None
     ) = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
@@ -13124,6 +13311,32 @@ def build_observer_workspace(
         ),
         m4_recovery_executor_planning_manifest=(
             m4_recovery_executor_planning_manifest
+        ),
+        workspace_m4_activation_stubs_integrated=bool(
+            m4_recovery_executor_feature_flag_stub
+            and m4_recovery_executor_feature_flag_stub.m4_recovery_executor_feature_flag_stub_present
+            and m4_manual_operator_confirmation_ui_stub
+            and m4_manual_operator_confirmation_ui_stub.m4_manual_operator_confirmation_ui_stub_present
+        ),
+        overview_includes_m4_feature_flag_stub=bool(
+            m4_recovery_executor_feature_flag_stub
+            and m4_recovery_executor_feature_flag_stub.m4_recovery_executor_feature_flag_stub_present
+        ),
+        overview_includes_m4_operator_ui_stub=bool(
+            m4_manual_operator_confirmation_ui_stub
+            and m4_manual_operator_confirmation_ui_stub.m4_manual_operator_confirmation_ui_stub_present
+        ),
+        diagnostics_include_m4_activation_stubs=bool(
+            m4_recovery_executor_feature_flag_stub
+            and m4_recovery_executor_feature_flag_stub.m4_recovery_executor_feature_flag_stub_present
+            and m4_manual_operator_confirmation_ui_stub
+            and m4_manual_operator_confirmation_ui_stub.m4_manual_operator_confirmation_ui_stub_present
+        ),
+        m4_recovery_executor_feature_flag_stub=(
+            m4_recovery_executor_feature_flag_stub
+        ),
+        m4_manual_operator_confirmation_ui_stub=(
+            m4_manual_operator_confirmation_ui_stub
         ),
         markdown_render_present=True,
         html_render_present=True,
@@ -13691,6 +13904,108 @@ def _workspace_m4_recovery_planning_manifest_is_safe(
     return True
 
 
+def _workspace_m4_feature_flag_stub_is_safe(
+    stub: M4RecoveryExecutorFeatureFlagStub | None,
+) -> bool:
+    if stub is None or not stub.m4_recovery_executor_feature_flag_stub_present:
+        return False
+    if stub.feature_flag_status != "stub_present_disabled":
+        return False
+    if not all(
+        (
+            stub.entry_gate_remains_blocked,
+            stub.blocked_reason == "future_feature_flag_absent",
+            stub.requires_manual_operator_confirmation_ui,
+            stub.requires_localhost_provider,
+            stub.requires_post_execution_audit,
+            bool(stub.public_safe_feature_flag_summary),
+            stub.public_safe,
+            stub.dev_only,
+            stub.not_authoritative,
+        )
+    ):
+        return False
+    return not any(
+        (
+            stub.feature_flag_present,
+            stub.feature_flag_enabled,
+            stub.execution_enabled_now,
+            stub.provider_call_made,
+            stub.command_executed,
+            stub.automatic_retry_used,
+            stub.background_worker_started,
+            stub.production_db_touched,
+            stub.canonical_state_mutated,
+            stub.review_enqueued,
+            stub.table_loop_used,
+            stub.behavior_memory_updated,
+            stub.raw_provider_body_persisted,
+            stub.raw_model_output_persisted,
+            stub.filesystem_search_used,
+            stub.files_copied,
+            stub.archive_created,
+            stub.upload_attempted,
+            stub.email_sent,
+            stub.file_opened,
+            stub.settings_persisted,
+        )
+    )
+
+
+def _workspace_m4_operator_ui_stub_is_safe(
+    stub: M4ManualOperatorConfirmationUIStub | None,
+) -> bool:
+    if stub is None or not stub.m4_manual_operator_confirmation_ui_stub_present:
+        return False
+    if stub.ui_stub_status != "planned_not_implemented":
+        return False
+    required_actions = {
+        "review_recovery_chain_integrity",
+        "explicitly_confirm_localhost_executor",
+    }
+    required_warnings = {
+        "real_execution_disabled_until_feature_flag",
+        "post_execution_audit_required",
+    }
+    if not all(
+        (
+            stub.manual_operator_confirmation_required,
+            required_actions.issubset(stub.required_operator_actions),
+            required_warnings.issubset(stub.must_display_warnings),
+            bool(stub.public_safe_ui_stub_summary),
+            stub.public_safe,
+            stub.dev_only,
+            stub.not_authoritative,
+        )
+    ):
+        return False
+    return not any(
+        (
+            stub.manual_operator_confirmation_ui_present,
+            stub.executor_entry_allowed,
+            stub.execution_enabled_now,
+            stub.provider_call_made,
+            stub.command_executed,
+            stub.automatic_retry_used,
+            stub.background_worker_started,
+            stub.production_db_touched,
+            stub.canonical_state_mutated,
+            stub.review_enqueued,
+            stub.table_loop_used,
+            stub.behavior_memory_updated,
+            stub.raw_provider_body_persisted,
+            stub.raw_model_output_persisted,
+            stub.filesystem_search_used,
+            stub.files_copied,
+            stub.archive_created,
+            stub.upload_attempted,
+            stub.email_sent,
+            stub.file_opened,
+            stub.settings_persisted,
+        )
+    )
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -13976,6 +14291,21 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_activation_stubs_integrated:
+        if not all(
+            (
+                workspace.overview_includes_m4_feature_flag_stub,
+                workspace.overview_includes_m4_operator_ui_stub,
+                workspace.diagnostics_include_m4_activation_stubs,
+                _workspace_m4_feature_flag_stub_is_safe(
+                    workspace.m4_recovery_executor_feature_flag_stub
+                ),
+                _workspace_m4_operator_ui_stub_is_safe(
+                    workspace.m4_manual_operator_confirmation_ui_stub
+                ),
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -14158,6 +14488,18 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_m4_activation_stubs_integrated
+            and workspace.m4_recovery_executor_feature_flag_stub
+            and workspace.m4_manual_operator_confirmation_ui_stub
+        ):
+            lines.extend(
+                _workspace_m4_activation_stubs_overview_markdown(
+                    workspace.m4_recovery_executor_feature_flag_stub,
+                    workspace.m4_manual_operator_confirmation_ui_stub,
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -14309,6 +14651,18 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_m4_recovery_planning_diagnostics_markdown(
                     workspace.m4_recovery_executor_planning_manifest
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_activation_stubs_integrated
+            and workspace.m4_recovery_executor_feature_flag_stub
+            and workspace.m4_manual_operator_confirmation_ui_stub
+        ):
+            lines.extend(
+                _workspace_m4_activation_stubs_diagnostics_markdown(
+                    workspace.m4_recovery_executor_feature_flag_stub,
+                    workspace.m4_manual_operator_confirmation_ui_stub,
                 )
             )
         if (
@@ -14593,6 +14947,16 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.m4_recovery_executor_planning_manifest
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_m4_activation_stubs_integrated
+            and workspace.m4_recovery_executor_feature_flag_stub
+            and workspace.m4_manual_operator_confirmation_ui_stub
+        ):
+            recovery_html += _workspace_m4_activation_stubs_overview_html(
+                workspace.m4_recovery_executor_feature_flag_stub,
+                workspace.m4_manual_operator_confirmation_ui_stub,
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -14607,6 +14971,16 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_m4_recovery_planning_diagnostics_html(
                 workspace.m4_recovery_executor_planning_manifest
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_activation_stubs_integrated
+            and workspace.m4_recovery_executor_feature_flag_stub
+            and workspace.m4_manual_operator_confirmation_ui_stub
+        ):
+            recovery_html += _workspace_m4_activation_stubs_diagnostics_html(
+                workspace.m4_recovery_executor_feature_flag_stub,
+                workspace.m4_manual_operator_confirmation_ui_stub,
             )
         if (
             section.section_id == "overview"
@@ -15321,6 +15695,12 @@ def build_gui_observer_workspace_surface_summary(
     m4_recovery_executor_planning_manifest: (
         M4RecoveryExecutorPlanningManifest | None
     ) = None,
+    m4_recovery_executor_feature_flag_stub: (
+        M4RecoveryExecutorFeatureFlagStub | None
+    ) = None,
+    m4_manual_operator_confirmation_ui_stub: (
+        M4ManualOperatorConfirmationUIStub | None
+    ) = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -15340,6 +15720,8 @@ def build_gui_observer_workspace_surface_summary(
         m3_recovery_closure_record,
         future_recovery_executor_constraints,
         m4_recovery_executor_planning_manifest,
+        m4_recovery_executor_feature_flag_stub,
+        m4_manual_operator_confirmation_ui_stub,
     )
     advanced = next(
         (
@@ -15562,6 +15944,24 @@ def build_gui_observer_workspace_surface_summary(
         ),
         m4_recovery_executor_planning_manifest=(
             workspace.m4_recovery_executor_planning_manifest
+        ),
+        workspace_m4_activation_stubs_integrated=(
+            workspace.workspace_m4_activation_stubs_integrated
+        ),
+        overview_includes_m4_feature_flag_stub=(
+            workspace.overview_includes_m4_feature_flag_stub
+        ),
+        overview_includes_m4_operator_ui_stub=(
+            workspace.overview_includes_m4_operator_ui_stub
+        ),
+        diagnostics_include_m4_activation_stubs=(
+            workspace.diagnostics_include_m4_activation_stubs
+        ),
+        m4_recovery_executor_feature_flag_stub=(
+            workspace.m4_recovery_executor_feature_flag_stub
+        ),
+        m4_manual_operator_confirmation_ui_stub=(
+            workspace.m4_manual_operator_confirmation_ui_stub
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -15860,6 +16260,21 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_activation_stubs_integrated:
+        if not all(
+            (
+                summary.overview_includes_m4_feature_flag_stub,
+                summary.overview_includes_m4_operator_ui_stub,
+                summary.diagnostics_include_m4_activation_stubs,
+                _workspace_m4_feature_flag_stub_is_safe(
+                    summary.m4_recovery_executor_feature_flag_stub
+                ),
+                _workspace_m4_operator_ui_stub_is_safe(
+                    summary.m4_manual_operator_confirmation_ui_stub
+                ),
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -15993,6 +16408,16 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_m4_activation_stubs_overview_markdown(
+                summary.m4_recovery_executor_feature_flag_stub,
+                summary.m4_manual_operator_confirmation_ui_stub,
+            )
+            if summary.workspace_m4_activation_stubs_integrated
+            and summary.m4_recovery_executor_feature_flag_stub
+            and summary.m4_manual_operator_confirmation_ui_stub
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -16120,6 +16545,16 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_m4_recovery_planning_integrated
             and summary.m4_recovery_executor_planning_manifest
+            else ()
+        ),
+        *(
+            _workspace_m4_activation_stubs_diagnostics_markdown(
+                summary.m4_recovery_executor_feature_flag_stub,
+                summary.m4_manual_operator_confirmation_ui_stub,
+            )
+            if summary.workspace_m4_activation_stubs_integrated
+            and summary.m4_recovery_executor_feature_flag_stub
+            and summary.m4_manual_operator_confirmation_ui_stub
             else ()
         ),
         *(
@@ -16352,6 +16787,19 @@ def render_gui_observer_workspace_surface_html(
             _workspace_m4_recovery_planning_diagnostics_html(
                 summary.m4_recovery_executor_planning_manifest
             )
+        )
+    if (
+        summary.workspace_m4_activation_stubs_integrated
+        and summary.m4_recovery_executor_feature_flag_stub
+        and summary.m4_manual_operator_confirmation_ui_stub
+    ):
+        overview_recovery_html += _workspace_m4_activation_stubs_overview_html(
+            summary.m4_recovery_executor_feature_flag_stub,
+            summary.m4_manual_operator_confirmation_ui_stub,
+        )
+        diagnostics_recovery_html += _workspace_m4_activation_stubs_diagnostics_html(
+            summary.m4_recovery_executor_feature_flag_stub,
+            summary.m4_manual_operator_confirmation_ui_stub,
         )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
@@ -18992,6 +19440,220 @@ def render_workspace_m4_recovery_planning_smoke_markdown(
                 "non_goals_visible=true",
                 "required_gates_visible=true",
                 "first_future_slices_visible=true",
+                "provider_call_made=false",
+                "command_executed=false",
+                "automatic_retry_used=false",
+                "background_worker_started=false",
+                "production_db_touched=false",
+                "canonical_state_mutated=false",
+                "review_enqueued=false",
+                "table_loop_used=false",
+                "behavior_memory_updated=false",
+                "raw_provider_body_persisted=false",
+                "raw_model_output_persisted=false",
+                "filesystem_search_used=false",
+                "files_copied=false",
+                "archive_created=false",
+                "upload_attempted=false",
+                "email_sent=false",
+                "public_safe=true",
+                "dev_only=true",
+                "not_authoritative=true",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
+
+
+def build_workspace_m4_activation_stubs_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    feature_stub: M4RecoveryExecutorFeatureFlagStub,
+    ui_stub: M4ManualOperatorConfirmationUIStub,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        m4_recovery_executor_feature_flag_stub=feature_stub,
+        m4_manual_operator_confirmation_ui_stub=ui_stub,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        m4_recovery_executor_feature_flag_stub=feature_stub,
+        m4_manual_operator_confirmation_ui_stub=ui_stub,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+        + surface_markdown
+        + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in (html + surface_html).casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    required_text = (
+        "M4 Recovery Executor Feature Flag Stub / M4 恢复执行器功能开关桩",
+        "Stub Present Disabled / 桩存在但禁用",
+        "Manual Operator Confirmation UI Stub / 手动操作员确认 UI 桩",
+        "Planned Not Implemented / 已规划但未实现",
+        "Feature Flag Present / 功能开关存在",
+        "Feature Flag Enabled / 功能开关已启用",
+        "Operator Confirmation Required / 需要操作员确认",
+        "Required Operator Actions / 必要操作员动作",
+        "Must Display Warnings / 必须显示警告",
+        "Entry Gate Remains Blocked / 入口闸门保持阻止",
+    )
+    required_text_visible = all(
+        text in markdown
+        and text in html
+        and text in surface_markdown
+        and text in surface_html
+        for text in required_text
+    )
+    unsafe_feature_stub = replace(
+        feature_stub,
+        public_safe_feature_flag_summary="<script>alert(1)</script>",
+    )
+    unsafe_ui_stub = replace(
+        ui_stub,
+        public_safe_ui_stub_summary="<img src=x onerror=alert(1)>",
+    )
+    unsafe_workspace = build_observer_workspace(
+        playback_summary,
+        m4_recovery_executor_feature_flag_stub=unsafe_feature_stub,
+        m4_manual_operator_confirmation_ui_stub=unsafe_ui_stub,
+    )
+    unsafe_html = render_observer_workspace_html(unsafe_workspace)
+    html_escape_check_passed = all(
+        (
+            "<script>alert(1)</script>" not in unsafe_html,
+            "<img src=x onerror=alert(1)>" not in unsafe_html,
+            "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html,
+            "&lt;img src=x onerror=alert(1)&gt;" in unsafe_html,
+        )
+    )
+    success = all(
+        (
+            workspace.workspace_m4_activation_stubs_integrated,
+            workspace.overview_includes_m4_feature_flag_stub,
+            workspace.overview_includes_m4_operator_ui_stub,
+            workspace.diagnostics_include_m4_activation_stubs,
+            surface.workspace_m4_activation_stubs_integrated,
+            surface.overview_includes_m4_feature_flag_stub,
+            surface.overview_includes_m4_operator_ui_stub,
+            surface.diagnostics_include_m4_activation_stubs,
+            _workspace_m4_feature_flag_stub_is_safe(feature_stub),
+            _workspace_m4_operator_ui_stub_is_safe(ui_stub),
+            required_text_visible,
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_m4_activation_stubs_integrated": (
+            workspace.workspace_m4_activation_stubs_integrated
+        ),
+        "overview_includes_m4_feature_flag_stub": (
+            workspace.overview_includes_m4_feature_flag_stub
+        ),
+        "overview_includes_m4_operator_ui_stub": (
+            workspace.overview_includes_m4_operator_ui_stub
+        ),
+        "diagnostics_include_m4_activation_stubs": (
+            workspace.diagnostics_include_m4_activation_stubs
+        ),
+        **feature_stub.as_payload(),
+        **ui_stub.as_payload(),
+        "required_operator_actions_visible": bool(ui_stub.required_operator_actions),
+        "must_display_warnings_visible": bool(ui_stub.must_display_warnings),
+        "public_safe_activation_summary_visible": bool(
+            feature_stub.public_safe_feature_flag_summary
+            and ui_stub.public_safe_ui_stub_summary
+        ),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "raw_provider_body_persisted": False,
+        "raw_model_output_persisted": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_m4_activation_stubs_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace M4 activation stubs smoke",
+                "",
+                "工作区 M4 激活桩 smoke",
+                "",
+                "M4 Recovery Executor Feature Flag Stub / M4 恢复执行器功能开关桩",
+                "Stub Present Disabled / 桩存在但禁用",
+                "Manual Operator Confirmation UI Stub / 手动操作员确认 UI 桩",
+                "Planned Not Implemented / 已规划但未实现",
+                "Feature Flag Present / 功能开关存在",
+                "Feature Flag Enabled / 功能开关已启用",
+                "Operator Confirmation Required / 需要操作员确认",
+                "Required Operator Actions / 必要操作员动作",
+                "Must Display Warnings / 必须显示警告",
+                "Entry Gate Remains Blocked / 入口闸门保持阻止",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "workspace_m4_activation_stubs_integrated=true",
+                "overview_includes_m4_feature_flag_stub=true",
+                "overview_includes_m4_operator_ui_stub=true",
+                "diagnostics_include_m4_activation_stubs=true",
+                f"feature_flag_status={payload.get('feature_flag_status') or 'none'}",
+                "feature_flag_present=false",
+                "feature_flag_enabled=false",
+                f"ui_stub_status={payload.get('ui_stub_status') or 'none'}",
+                "manual_operator_confirmation_ui_present=false",
+                "manual_operator_confirmation_required=true",
+                "executor_entry_allowed=false",
+                "execution_enabled_now=false",
+                "required_operator_actions_visible=true",
+                "must_display_warnings_visible=true",
                 "provider_call_made=false",
                 "command_executed=false",
                 "automatic_retry_used=false",

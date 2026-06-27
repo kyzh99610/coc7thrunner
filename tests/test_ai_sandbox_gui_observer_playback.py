@@ -69,6 +69,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m3_recovery_acceptance_gate_smoke_summary,
     build_workspace_m3_closure_constraints_smoke_summary,
     build_workspace_m4_recovery_planning_smoke_summary,
+    build_workspace_m4_activation_stubs_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -145,6 +146,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m3_recovery_acceptance_gate_smoke_markdown,
     render_workspace_m3_closure_constraints_smoke_markdown,
     render_workspace_m4_recovery_planning_smoke_markdown,
+    render_workspace_m4_activation_stubs_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -187,6 +189,8 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
 )
 from coc_runner.application.ai_sandbox_run_recovery import (
     M4RecoveryExecutorPlanningManifest,
+    build_m4_recovery_executor_feature_flag_stub,
+    build_m4_manual_operator_confirmation_ui_stub,
     build_recovery_action_plan,
     build_recovery_confirmation_decision,
     build_recovery_confirmation_preview,
@@ -6869,6 +6873,111 @@ def test_workspace_m4_recovery_planning_is_visible(tmp_path: Path) -> None:
         assert text in surface_html
         assert text in smoke_markdown
     assert smoke["planning_status"] == "planned_not_active_execution_disabled"
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+    assert "<script" not in html.casefold()
+    assert "src=" not in html.casefold()
+    assert "http://" not in html.casefold()
+    assert "https://" not in html.casefold()
+
+
+def test_workspace_m4_activation_stubs_are_visible_and_disabled(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    feature_stub = build_m4_recovery_executor_feature_flag_stub()
+    ui_stub = build_m4_manual_operator_confirmation_ui_stub()
+    workspace = build_observer_workspace(
+        playback,
+        m4_recovery_executor_feature_flag_stub=feature_stub,
+        m4_manual_operator_confirmation_ui_stub=ui_stub,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        m4_recovery_executor_feature_flag_stub=feature_stub,
+        m4_manual_operator_confirmation_ui_stub=ui_stub,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_m4_activation_stubs_smoke_summary(
+        playback,
+        feature_stub,
+        ui_stub,
+    )
+    smoke_markdown = render_workspace_m4_activation_stubs_smoke_markdown(smoke)
+
+    assert workspace.workspace_m4_activation_stubs_integrated is True
+    assert workspace.overview_includes_m4_feature_flag_stub is True
+    assert workspace.overview_includes_m4_operator_ui_stub is True
+    assert workspace.diagnostics_include_m4_activation_stubs is True
+    assert surface.workspace_m4_activation_stubs_integrated is True
+    assert smoke["success"] is True
+    for key in (
+        "workspace_m4_activation_stubs_integrated",
+        "overview_includes_m4_feature_flag_stub",
+        "overview_includes_m4_operator_ui_stub",
+        "diagnostics_include_m4_activation_stubs",
+        "required_operator_actions_visible",
+        "must_display_warnings_visible",
+        "public_safe_activation_summary_visible",
+        "markdown_render_present",
+        "html_render_present",
+        "html_escape_check_passed",
+        "public_safe",
+        "dev_only",
+        "not_authoritative",
+    ):
+        assert smoke[key] is True
+    for key in (
+        "feature_flag_present",
+        "feature_flag_enabled",
+        "manual_operator_confirmation_ui_present",
+        "executor_entry_allowed",
+        "execution_enabled_now",
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "raw_provider_body_persisted",
+        "raw_model_output_persisted",
+        "html_contains_script",
+        "html_contains_remote_resource",
+        "filesystem_search_used",
+        "files_copied",
+        "archive_created",
+        "upload_attempted",
+        "email_sent",
+        "production_db_path_included",
+    ):
+        assert smoke[key] is False
+    for text in (
+        "M4 Recovery Executor Feature Flag Stub / M4 恢复执行器功能开关桩",
+        "Stub Present Disabled / 桩存在但禁用",
+        "Manual Operator Confirmation UI Stub / 手动操作员确认 UI 桩",
+        "Planned Not Implemented / 已规划但未实现",
+        "Feature Flag Present / 功能开关存在",
+        "Feature Flag Enabled / 功能开关已启用",
+        "Operator Confirmation Required / 需要操作员确认",
+        "Required Operator Actions / 必要操作员动作",
+        "Must Display Warnings / 必须显示警告",
+        "Entry Gate Remains Blocked / 入口闸门保持阻止",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    assert "feature_flag_status=stub_present_disabled" in markdown
+    assert "ui_stub_status=planned_not_implemented" in markdown
+    assert "manual_operator_confirmation_ui_present=false" in markdown
+    assert "executor_entry_allowed=false" in markdown
     assert smoke["unsafe_path_hits"] == []
     assert smoke["forbidden_hits"] == []
     assert "<script" not in html.casefold()

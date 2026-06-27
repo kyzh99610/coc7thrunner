@@ -56,6 +56,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_recovery_executor_feature_flag_stub_smoke_summary,
     build_m4_manual_operator_confirmation_ui_stub,
     build_m4_manual_operator_confirmation_ui_stub_smoke_summary,
+    build_m4_post_execution_audit_receipt_schema_stub,
+    build_m4_post_execution_audit_receipt_schema_stub_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -130,6 +132,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_manual_operator_confirmation_ui_stub_html,
     render_m4_manual_operator_confirmation_ui_stub_markdown,
     render_m4_manual_operator_confirmation_ui_stub_smoke_markdown,
+    render_m4_post_execution_audit_receipt_schema_stub_html,
+    render_m4_post_execution_audit_receipt_schema_stub_markdown,
+    render_m4_post_execution_audit_receipt_schema_stub_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -5202,6 +5207,66 @@ def test_m4_manual_operator_confirmation_ui_stub_is_planning_only() -> None:
     assert smoke["html_escape_check_passed"] is True
     assert "Manual Operator Confirmation UI Stub" in markdown
     assert "ui_stub_status=planned_not_implemented" in smoke_markdown
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_m4_post_execution_audit_schema_stub_is_draft_only() -> None:
+    stub = build_m4_post_execution_audit_receipt_schema_stub()
+    smoke = build_m4_post_execution_audit_receipt_schema_stub_smoke_summary()
+    markdown = render_m4_post_execution_audit_receipt_schema_stub_markdown(stub)
+    html = render_m4_post_execution_audit_receipt_schema_stub_html(
+        replace(stub, public_safe_audit_schema_summary="<script>alert(1)</script>")
+    )
+    smoke_markdown = (
+        render_m4_post_execution_audit_receipt_schema_stub_smoke_markdown(smoke)
+    )
+
+    assert stub.m4_post_execution_audit_receipt_schema_stub_present is True
+    assert stub.schema_stub_id == "m4_post_execution_audit_receipt_schema_v1"
+    assert stub.schema_stub_status == "draft_not_emitted_by_executor"
+    assert stub.real_audit_receipt_emitted is False
+    assert stub.execution_enabled_now is False
+    assert stub.future_executor_required is True
+    for required in (
+        "executor_command_id",
+        "operator_confirmation_id",
+        "feature_flag_id",
+        "provider_policy",
+        "post_execution_state_transition_id",
+        "public_safe_execution_summary",
+    ):
+        assert required in stub.required_audit_fields
+    for forbidden in (
+        "raw_provider_body",
+        "raw_model_output",
+        "private_notes",
+        "secret_state",
+    ):
+        assert forbidden in stub.forbidden_audit_fields
+    assert stub.post_execution_state_transition_required is True
+    assert stub.provider_policy_required == "localhost_only"
+    assert stub.manual_operator_confirmation_required is True
+    for value in (
+        stub.provider_call_made,
+        stub.command_executed,
+        stub.automatic_retry_used,
+        stub.background_worker_started,
+        stub.production_db_touched,
+        stub.canonical_state_mutated,
+        stub.review_enqueued,
+        stub.table_loop_used,
+        stub.behavior_memory_updated,
+        stub.filesystem_search_used,
+    ):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["required_audit_fields_present"] is True
+    assert smoke["forbidden_audit_fields_present"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "Post-execution Audit Receipt Schema Stub" in markdown
+    assert "schema_stub_status=draft_not_emitted_by_executor" in smoke_markdown
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 

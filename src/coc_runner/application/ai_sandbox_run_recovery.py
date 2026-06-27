@@ -1405,6 +1405,73 @@ class M4ManualOperatorConfirmationUIStub:
         return payload
 
 
+@dataclass(frozen=True)
+class M4PostExecutionAuditReceiptSchemaStub:
+    m4_post_execution_audit_receipt_schema_stub_present: bool
+    schema_version: int = 1
+    schema_stub_id: str = "m4_post_execution_audit_receipt_schema_v1"
+    schema_stub_status: str = "draft_not_emitted_by_executor"
+    real_audit_receipt_emitted: bool = False
+    execution_enabled_now: bool = False
+    future_executor_required: bool = True
+    required_audit_fields: tuple[str, ...] = field(default_factory=tuple)
+    forbidden_audit_fields: tuple[str, ...] = field(default_factory=tuple)
+    post_execution_state_transition_required: bool = True
+    provider_policy_required: str = "localhost_only"
+    manual_operator_confirmation_required: bool = True
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_audit_schema_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["required_audit_fields"] = list(self.required_audit_fields)
+        payload["forbidden_audit_fields"] = list(self.forbidden_audit_fields)
+        return payload
+
+
+M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
+    "executor_command_id",
+    "operator_confirmation_id",
+    "feature_flag_id",
+    "provider_policy",
+    "pre_execution_chain_integrity_id",
+    "execution_started_at",
+    "execution_finished_at",
+    "execution_result_status",
+    "post_execution_state_transition_id",
+    "side_effect_summary",
+    "public_safe_execution_summary",
+)
+
+M4_POST_EXECUTION_FORBIDDEN_AUDIT_FIELDS: tuple[str, ...] = (
+    "raw_provider_body",
+    "raw_model_output",
+    "private_notes",
+    "secret_state",
+    "production_db_payload",
+)
+
+
 RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
     "execute_recovery_action",
     "provider_call",
@@ -14246,6 +14313,307 @@ def render_m4_manual_operator_confirmation_ui_stub_smoke_markdown(
     )
 
 
+def _m4_audit_schema_forbidden_hits(text: str) -> list[str]:
+    schema_text = text
+    for field_name in M4_POST_EXECUTION_FORBIDDEN_AUDIT_FIELDS:
+        schema_text = schema_text.replace(field_name, "declared_forbidden_field")
+    return _forbidden_hits(schema_text)
+
+
+def build_m4_post_execution_audit_receipt_schema_stub() -> (
+    M4PostExecutionAuditReceiptSchemaStub
+):
+    stub = M4PostExecutionAuditReceiptSchemaStub(
+        m4_post_execution_audit_receipt_schema_stub_present=True,
+        required_audit_fields=M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS,
+        forbidden_audit_fields=M4_POST_EXECUTION_FORBIDDEN_AUDIT_FIELDS,
+        public_safe_audit_schema_summary=(
+            "Audit receipt schema is drafted for future executor work; "
+            "no execution or audit emission occurs now."
+        ),
+    )
+    return sanitize_m4_post_execution_audit_receipt_schema_stub(stub)
+
+
+def sanitize_m4_post_execution_audit_receipt_schema_stub(
+    stub: M4PostExecutionAuditReceiptSchemaStub,
+) -> M4PostExecutionAuditReceiptSchemaStub:
+    text = json.dumps(stub.as_payload(), ensure_ascii=False)
+    if _m4_audit_schema_forbidden_hits(text):
+        return _empty_m4_post_execution_audit_receipt_schema_stub()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_post_execution_audit_receipt_schema_stub()
+    if stub.schema_version != 1:
+        return _empty_m4_post_execution_audit_receipt_schema_stub()
+    if stub.schema_stub_id != "m4_post_execution_audit_receipt_schema_v1":
+        return _empty_m4_post_execution_audit_receipt_schema_stub()
+    if stub.schema_stub_status != "draft_not_emitted_by_executor":
+        return _empty_m4_post_execution_audit_receipt_schema_stub()
+    if tuple(stub.required_audit_fields) != M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS:
+        return _empty_m4_post_execution_audit_receipt_schema_stub()
+    if tuple(stub.forbidden_audit_fields) != M4_POST_EXECUTION_FORBIDDEN_AUDIT_FIELDS:
+        return _empty_m4_post_execution_audit_receipt_schema_stub()
+    if any(
+        (
+            stub.real_audit_receipt_emitted,
+            stub.execution_enabled_now,
+            stub.provider_call_made,
+            stub.command_executed,
+            stub.automatic_retry_used,
+            stub.background_worker_started,
+            stub.production_db_touched,
+            stub.canonical_state_mutated,
+            stub.review_enqueued,
+            stub.table_loop_used,
+            stub.behavior_memory_updated,
+            stub.raw_provider_body_persisted,
+            stub.raw_model_output_persisted,
+            stub.filesystem_search_used,
+            stub.files_copied,
+            stub.archive_created,
+            stub.upload_attempted,
+            stub.email_sent,
+            stub.file_opened,
+            stub.settings_persisted,
+        )
+    ):
+        return _empty_m4_post_execution_audit_receipt_schema_stub()
+    if not all(
+        (
+            stub.m4_post_execution_audit_receipt_schema_stub_present,
+            stub.future_executor_required,
+            stub.post_execution_state_transition_required,
+            stub.provider_policy_required == "localhost_only",
+            stub.manual_operator_confirmation_required,
+            bool(stub.public_safe_audit_schema_summary),
+            stub.public_safe,
+            stub.dev_only,
+            stub.not_authoritative,
+        )
+    ):
+        return _empty_m4_post_execution_audit_receipt_schema_stub()
+    return stub
+
+
+def render_m4_post_execution_audit_receipt_schema_stub_markdown(
+    stub: M4PostExecutionAuditReceiptSchemaStub,
+) -> str:
+    required = "\n".join(f"- {value}" for value in stub.required_audit_fields)
+    forbidden = "\n".join(f"- {value}" for value in stub.forbidden_audit_fields)
+    return "\n".join(
+        (
+            "# Post-execution Audit Receipt Schema Stub / 执行后审计回执 Schema 桩",
+            "",
+            "Draft Not Emitted By Executor / 草案且未由执行器产出",
+            f"schema_stub_id={stub.schema_stub_id}",
+            f"schema_stub_status={stub.schema_stub_status}",
+            "Real Audit Receipt Emitted / 真实审计回执已产出",
+            f"real_audit_receipt_emitted={str(stub.real_audit_receipt_emitted).lower()}",
+            f"execution_enabled_now={str(stub.execution_enabled_now).lower()}",
+            f"future_executor_required={str(stub.future_executor_required).lower()}",
+            "",
+            "## Required Audit Fields / 必要审计字段",
+            required,
+            "",
+            "## Forbidden Audit Fields / 禁止审计字段",
+            forbidden,
+            "",
+            "Post-execution State Transition Required / 需要执行后状态转换",
+            f"post_execution_state_transition_required={str(stub.post_execution_state_transition_required).lower()}",
+            "Localhost-only Provider Policy / 仅 localhost Provider 策略",
+            f"provider_policy_required={stub.provider_policy_required}",
+            f"manual_operator_confirmation_required={str(stub.manual_operator_confirmation_required).lower()}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+            "",
+            "## Public-safe Audit Schema Summary / 公开安全审计 Schema 摘要",
+            stub.public_safe_audit_schema_summary,
+        )
+    )
+
+
+def render_m4_post_execution_audit_receipt_schema_stub_html(
+    stub: M4PostExecutionAuditReceiptSchemaStub,
+) -> str:
+    required = "".join(
+        f"<li>{escape(value)}</li>" for value in stub.required_audit_fields
+    )
+    forbidden = "".join(
+        f"<li>{escape(value)}</li>" for value in stub.forbidden_audit_fields
+    )
+    return (
+        '<section class="m4-post-execution-audit-schema-stub" '
+        'data-execution-disabled="true">'
+        "<h2>Post-execution Audit Receipt Schema Stub / "
+        "执行后审计回执 Schema 桩</h2>"
+        "<p>Draft Not Emitted By Executor / 草案且未由执行器产出</p>"
+        f"<p>schema_stub_id={escape(stub.schema_stub_id)}; "
+        f"schema_stub_status={escape(stub.schema_stub_status)}</p>"
+        "<p>Real Audit Receipt Emitted / 真实审计回执已产出: "
+        f"{str(stub.real_audit_receipt_emitted).lower()}; "
+        f"execution_enabled_now={str(stub.execution_enabled_now).lower()}; "
+        f"future_executor_required={str(stub.future_executor_required).lower()}</p>"
+        "<h3>Required Audit Fields / 必要审计字段</h3>"
+        f"<ul>{required}</ul>"
+        "<h3>Forbidden Audit Fields / 禁止审计字段</h3>"
+        f"<ul>{forbidden}</ul>"
+        "<p>Post-execution State Transition Required / 需要执行后状态转换: "
+        f"{str(stub.post_execution_state_transition_required).lower()}; "
+        "Localhost-only Provider Policy / 仅 localhost Provider 策略: "
+        f"{escape(stub.provider_policy_required)}; "
+        f"manual_operator_confirmation_required={str(stub.manual_operator_confirmation_required).lower()}</p>"
+        "<p>No Side Effects / 无副作用: provider_call_made=false; "
+        "command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Audit Schema Summary / 公开安全审计 Schema 摘要</h3>"
+        f"<p>{escape(stub.public_safe_audit_schema_summary)}</p>"
+        "</section>"
+    )
+
+
+def _m4_post_execution_audit_schema_html_escape_check(
+    stub: M4PostExecutionAuditReceiptSchemaStub,
+) -> bool:
+    unsafe = replace(
+        stub,
+        public_safe_audit_schema_summary="<script>alert(1)</script>",
+    )
+    html = render_m4_post_execution_audit_receipt_schema_stub_html(unsafe)
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_post_execution_audit_receipt_schema_stub_smoke_summary() -> (
+    JsonObject
+):
+    stub = build_m4_post_execution_audit_receipt_schema_stub()
+    markdown = render_m4_post_execution_audit_receipt_schema_stub_markdown(stub)
+    html = render_m4_post_execution_audit_receipt_schema_stub_html(stub)
+    combined = json.dumps(stub.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _m4_audit_schema_forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            stub.m4_post_execution_audit_receipt_schema_stub_present,
+            stub.schema_stub_status == "draft_not_emitted_by_executor",
+            not stub.real_audit_receipt_emitted,
+            not stub.execution_enabled_now,
+            stub.future_executor_required,
+            tuple(stub.required_audit_fields)
+            == M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS,
+            tuple(stub.forbidden_audit_fields)
+            == M4_POST_EXECUTION_FORBIDDEN_AUDIT_FIELDS,
+            stub.post_execution_state_transition_required,
+            stub.provider_policy_required == "localhost_only",
+            stub.manual_operator_confirmation_required,
+            not stub.provider_call_made,
+            not stub.command_executed,
+            not stub.automatic_retry_used,
+            not stub.background_worker_started,
+            not stub.production_db_touched,
+            not stub.canonical_state_mutated,
+            not stub.review_enqueued,
+            not stub.table_loop_used,
+            not stub.behavior_memory_updated,
+            _m4_post_execution_audit_schema_html_escape_check(stub),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **stub.as_payload(),
+        "required_audit_fields_present": bool(stub.required_audit_fields),
+        "forbidden_audit_fields_present": bool(stub.forbidden_audit_fields),
+        "public_safe_audit_schema_summary_present": bool(
+            stub.public_safe_audit_schema_summary
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": (
+            _m4_post_execution_audit_schema_html_escape_check(stub)
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_post_execution_audit_receipt_schema_stub_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    required = payload.get("required_audit_fields") or []
+    forbidden = payload.get("forbidden_audit_fields") or []
+    return "\n".join(
+        (
+            "# M4 post-execution audit receipt schema stub smoke",
+            "",
+            "M4 执行后审计回执 Schema 桩 smoke",
+            "",
+            "Post-execution Audit Receipt Schema Stub / 执行后审计回执 Schema 桩",
+            "Draft Not Emitted By Executor / 草案且未由执行器产出",
+            "Real Audit Receipt Emitted / 真实审计回执已产出",
+            "Required Audit Fields / 必要审计字段",
+            *(f"- {value}" for value in required),
+            "Forbidden Audit Fields / 禁止审计字段",
+            *(f"- {value}" for value in forbidden),
+            "Post-execution State Transition Required / 需要执行后状态转换",
+            "Localhost-only Provider Policy / 仅 localhost Provider 策略",
+            "Public-safe Audit Schema Summary / 公开安全审计 Schema 摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"schema_stub_id={payload.get('schema_stub_id') or 'none'}",
+            f"schema_stub_status={payload.get('schema_stub_status') or 'none'}",
+            "m4_post_execution_audit_receipt_schema_stub_present=true",
+            "real_audit_receipt_emitted=false",
+            "execution_enabled_now=false",
+            "future_executor_required=true",
+            "post_execution_state_transition_required=true",
+            "provider_policy_required=localhost_only",
+            "manual_operator_confirmation_required=true",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -16129,5 +16497,18 @@ def _empty_m4_manual_operator_confirmation_ui_stub() -> (
         public_safe_ui_stub_summary=(
             "Manual operator confirmation UI stub failed public-safe "
             "validation; executor entry remains blocked."
+        ),
+    )
+
+
+def _empty_m4_post_execution_audit_receipt_schema_stub() -> (
+    M4PostExecutionAuditReceiptSchemaStub
+):
+    return M4PostExecutionAuditReceiptSchemaStub(
+        m4_post_execution_audit_receipt_schema_stub_present=False,
+        schema_stub_status="draft_invalid_not_emitted_by_executor",
+        public_safe_audit_schema_summary=(
+            "Post-execution audit receipt schema stub failed public-safe "
+            "validation; no execution or audit emission occurs."
         ),
     )

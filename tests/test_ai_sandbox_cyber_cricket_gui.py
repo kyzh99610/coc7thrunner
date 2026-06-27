@@ -190,6 +190,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_RECOVERY_EXECUTOR_FEATURE_FLAG_STUB_SMOKE_MD_NAME,
     M4_MANUAL_OPERATOR_CONFIRMATION_UI_STUB_SMOKE_JSON_NAME,
     M4_MANUAL_OPERATOR_CONFIRMATION_UI_STUB_SMOKE_MD_NAME,
+    WORKSPACE_M4_ACTIVATION_STUBS_SMOKE_JSON_NAME,
+    WORKSPACE_M4_ACTIVATION_STUBS_SMOKE_MD_NAME,
+    WORKSPACE_M4_ACTIVATION_STUBS_PREVIEW_NAME,
+    M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_JSON_NAME,
+    M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_MD_NAME,
+    M4_POST_EXECUTION_AUDIT_SCHEMA_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -3642,6 +3648,47 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (
         tmp_path / M4_MANUAL_OPERATOR_CONFIRMATION_UI_STUB_SMOKE_MD_NAME
     ).exists()
+    workspace_activation = payload["workspace_m4_activation_stubs_smoke_summary"]
+    assert workspace_activation["success"] is True
+    assert workspace_activation["workspace_m4_activation_stubs_integrated"] is True
+    assert workspace_activation["overview_includes_m4_feature_flag_stub"] is True
+    assert workspace_activation["overview_includes_m4_operator_ui_stub"] is True
+    assert workspace_activation["diagnostics_include_m4_activation_stubs"] is True
+    assert workspace_activation["feature_flag_status"] == "stub_present_disabled"
+    assert workspace_activation["feature_flag_present"] is False
+    assert workspace_activation["feature_flag_enabled"] is False
+    assert workspace_activation["ui_stub_status"] == "planned_not_implemented"
+    assert workspace_activation["manual_operator_confirmation_ui_present"] is False
+    assert workspace_activation["executor_entry_allowed"] is False
+    assert workspace_activation["execution_enabled_now"] is False
+    assert workspace_activation["provider_call_made"] is False
+    assert workspace_activation["command_executed"] is False
+    assert workspace_activation["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_M4_ACTIVATION_STUBS_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_ACTIVATION_STUBS_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_ACTIVATION_STUBS_PREVIEW_NAME).exists()
+    audit_schema = payload["m4_post_execution_audit_schema_smoke_summary"]
+    assert audit_schema["success"] is True
+    assert audit_schema["schema_stub_status"] == "draft_not_emitted_by_executor"
+    assert audit_schema["real_audit_receipt_emitted"] is False
+    assert audit_schema["execution_enabled_now"] is False
+    assert audit_schema["future_executor_required"] is True
+    assert "executor_command_id" in audit_schema["required_audit_fields"]
+    assert "operator_confirmation_id" in audit_schema["required_audit_fields"]
+    assert "post_execution_state_transition_id" in audit_schema[
+        "required_audit_fields"
+    ]
+    assert "raw_provider_body" in audit_schema["forbidden_audit_fields"]
+    assert "raw_model_output" in audit_schema["forbidden_audit_fields"]
+    assert "private_notes" in audit_schema["forbidden_audit_fields"]
+    assert "secret_state" in audit_schema["forbidden_audit_fields"]
+    assert audit_schema["provider_policy_required"] == "localhost_only"
+    assert audit_schema["provider_call_made"] is False
+    assert audit_schema["command_executed"] is False
+    assert audit_schema["forbidden_hits"] == []
+    assert (tmp_path / M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M4_POST_EXECUTION_AUDIT_SCHEMA_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -6049,6 +6096,76 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         "No production DB",
     ):
         assert text in ui_stub_md
+    workspace_activation_md = (
+        tmp_path / WORKSPACE_M4_ACTIVATION_STUBS_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_activation_html = (
+        tmp_path / WORKSPACE_M4_ACTIVATION_STUBS_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "M4 Recovery Executor Feature Flag Stub / M4 恢复执行器功能开关桩",
+        "Stub Present Disabled / 桩存在但禁用",
+        "Manual Operator Confirmation UI Stub / 手动操作员确认 UI 桩",
+        "Planned Not Implemented / 已规划但未实现",
+        "Feature Flag Present / 功能开关存在",
+        "Feature Flag Enabled / 功能开关已启用",
+        "Operator Confirmation Required / 需要操作员确认",
+        "Required Operator Actions / 必要操作员动作",
+        "Must Display Warnings / 必须显示警告",
+        "Entry Gate Remains Blocked / 入口闸门保持阻止",
+        "feature_flag_status=stub_present_disabled",
+        "feature_flag_present=false",
+        "feature_flag_enabled=false",
+        "ui_stub_status=planned_not_implemented",
+        "manual_operator_confirmation_ui_present=false",
+        "executor_entry_allowed=false",
+        "execution_enabled_now=false",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in workspace_activation_md
+    assert "M4 Recovery Executor Feature Flag Stub" in workspace_activation_html
+    assert "Manual Operator Confirmation UI Stub" in workspace_activation_html
+    assert "<script" not in workspace_activation_html.casefold()
+    assert "src=" not in workspace_activation_html.casefold()
+    assert "http://" not in workspace_activation_html.casefold()
+    assert "https://" not in workspace_activation_html.casefold()
+    audit_schema_md = (
+        tmp_path / M4_POST_EXECUTION_AUDIT_SCHEMA_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    audit_schema_html = (
+        tmp_path / M4_POST_EXECUTION_AUDIT_SCHEMA_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Post-execution Audit Receipt Schema Stub / 执行后审计回执 Schema 桩",
+        "Draft Not Emitted By Executor / 草案且未由执行器产出",
+        "Real Audit Receipt Emitted / 真实审计回执已产出",
+        "Required Audit Fields / 必要审计字段",
+        "Forbidden Audit Fields / 禁止审计字段",
+        "Post-execution State Transition Required / 需要执行后状态转换",
+        "Localhost-only Provider Policy / 仅 localhost Provider 策略",
+        "Public-safe Audit Schema Summary / 公开安全审计 Schema 摘要",
+        "schema_stub_status=draft_not_emitted_by_executor",
+        "real_audit_receipt_emitted=false",
+        "execution_enabled_now=false",
+        "executor_command_id",
+        "operator_confirmation_id",
+        "post_execution_state_transition_id",
+        "raw_provider_body",
+        "raw_model_output",
+        "private_notes",
+        "secret_state",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in audit_schema_md
+    assert "Post-execution Audit Receipt Schema Stub" in audit_schema_html
+    assert "<script" not in audit_schema_html.casefold()
+    assert "src=" not in audit_schema_html.casefold()
+    assert "http://" not in audit_schema_html.casefold()
+    assert "https://" not in audit_schema_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")
