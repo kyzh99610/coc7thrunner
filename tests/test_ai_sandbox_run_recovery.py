@@ -52,6 +52,10 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_recovery_executor_planning_manifest,
     build_m4_recovery_executor_planning_manifest_smoke_summary,
     build_m4_recovery_executor_entry_gate_smoke_summary,
+    build_m4_recovery_executor_feature_flag_stub,
+    build_m4_recovery_executor_feature_flag_stub_smoke_summary,
+    build_m4_manual_operator_confirmation_ui_stub,
+    build_m4_manual_operator_confirmation_ui_stub_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -120,6 +124,12 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_recovery_executor_planning_markdown,
     render_m4_recovery_executor_planning_smoke_markdown,
     render_m4_recovery_executor_entry_gate_smoke_markdown,
+    render_m4_recovery_executor_feature_flag_stub_html,
+    render_m4_recovery_executor_feature_flag_stub_markdown,
+    render_m4_recovery_executor_feature_flag_stub_smoke_markdown,
+    render_m4_manual_operator_confirmation_ui_stub_html,
+    render_m4_manual_operator_confirmation_ui_stub_markdown,
+    render_m4_manual_operator_confirmation_ui_stub_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -5102,6 +5112,98 @@ def test_m4_recovery_executor_entry_gate_blocks_every_fixture() -> None:
     assert "src=" not in html.casefold()
     assert "http://" not in html.casefold()
     assert "https://" not in html.casefold()
+
+
+def test_m4_recovery_executor_feature_flag_stub_remains_disabled() -> None:
+    stub = build_m4_recovery_executor_feature_flag_stub()
+    smoke = build_m4_recovery_executor_feature_flag_stub_smoke_summary()
+    markdown = render_m4_recovery_executor_feature_flag_stub_markdown(stub)
+    html = render_m4_recovery_executor_feature_flag_stub_html(
+        replace(stub, public_safe_feature_flag_summary="<script>alert(1)</script>")
+    )
+    smoke_markdown = render_m4_recovery_executor_feature_flag_stub_smoke_markdown(
+        smoke
+    )
+
+    assert stub.m4_recovery_executor_feature_flag_stub_present is True
+    assert stub.feature_flag_id == "m4_recovery_executor_enabled"
+    assert stub.feature_flag_status == "stub_present_disabled"
+    assert stub.feature_flag_present is False
+    assert stub.feature_flag_enabled is False
+    assert stub.execution_enabled_now is False
+    assert stub.entry_gate_remains_blocked is True
+    assert stub.blocked_reason == "future_feature_flag_absent"
+    assert stub.requires_manual_operator_confirmation_ui is True
+    assert stub.requires_localhost_provider is True
+    assert stub.requires_post_execution_audit is True
+    for value in (
+        stub.provider_call_made,
+        stub.command_executed,
+        stub.automatic_retry_used,
+        stub.background_worker_started,
+        stub.production_db_touched,
+        stub.canonical_state_mutated,
+        stub.review_enqueued,
+        stub.table_loop_used,
+        stub.behavior_memory_updated,
+        stub.filesystem_search_used,
+    ):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "M4 Recovery Executor Feature Flag Stub" in markdown
+    assert "feature_flag_status=stub_present_disabled" in smoke_markdown
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_m4_manual_operator_confirmation_ui_stub_is_planning_only() -> None:
+    stub = build_m4_manual_operator_confirmation_ui_stub()
+    smoke = build_m4_manual_operator_confirmation_ui_stub_smoke_summary()
+    markdown = render_m4_manual_operator_confirmation_ui_stub_markdown(stub)
+    html = render_m4_manual_operator_confirmation_ui_stub_html(
+        replace(stub, public_safe_ui_stub_summary="<script>alert(1)</script>")
+    )
+    smoke_markdown = render_m4_manual_operator_confirmation_ui_stub_smoke_markdown(
+        smoke
+    )
+
+    assert stub.m4_manual_operator_confirmation_ui_stub_present is True
+    assert stub.ui_stub_id == "m4_manual_operator_confirmation_ui_stub"
+    assert stub.ui_stub_status == "planned_not_implemented"
+    assert stub.manual_operator_confirmation_ui_present is False
+    assert stub.manual_operator_confirmation_required is True
+    assert stub.executor_entry_allowed is False
+    assert stub.execution_enabled_now is False
+    assert "review_recovery_chain_integrity" in stub.required_operator_actions
+    assert "explicitly_confirm_localhost_executor" in stub.required_operator_actions
+    assert (
+        "real_execution_disabled_until_feature_flag" in stub.must_display_warnings
+    )
+    assert "post_execution_audit_required" in stub.must_display_warnings
+    for value in (
+        stub.provider_call_made,
+        stub.command_executed,
+        stub.automatic_retry_used,
+        stub.background_worker_started,
+        stub.production_db_touched,
+        stub.canonical_state_mutated,
+        stub.review_enqueued,
+        stub.table_loop_used,
+        stub.behavior_memory_updated,
+        stub.filesystem_search_used,
+    ):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["required_operator_actions_present"] is True
+    assert smoke["must_display_warnings_present"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "Manual Operator Confirmation UI Stub" in markdown
+    assert "ui_stub_status=planned_not_implemented" in smoke_markdown
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
 
 
 def test_recovery_module_has_no_runtime_side_effect_implementation() -> None:

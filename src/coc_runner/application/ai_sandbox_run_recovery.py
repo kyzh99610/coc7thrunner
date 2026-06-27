@@ -1322,6 +1322,89 @@ class M4RecoveryExecutorEntryGate:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class M4RecoveryExecutorFeatureFlagStub:
+    m4_recovery_executor_feature_flag_stub_present: bool
+    schema_version: int = 1
+    feature_flag_id: str = "m4_recovery_executor_enabled"
+    feature_flag_status: str = "stub_present_disabled"
+    feature_flag_present: bool = False
+    feature_flag_enabled: bool = False
+    execution_enabled_now: bool = False
+    entry_gate_remains_blocked: bool = True
+    blocked_reason: str = "future_feature_flag_absent"
+    requires_manual_operator_confirmation_ui: bool = True
+    requires_localhost_provider: bool = True
+    requires_post_execution_audit: bool = True
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_feature_flag_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class M4ManualOperatorConfirmationUIStub:
+    m4_manual_operator_confirmation_ui_stub_present: bool
+    schema_version: int = 1
+    ui_stub_id: str = "m4_manual_operator_confirmation_ui_stub"
+    ui_stub_status: str = "planned_not_implemented"
+    manual_operator_confirmation_ui_present: bool = False
+    manual_operator_confirmation_required: bool = True
+    executor_entry_allowed: bool = False
+    execution_enabled_now: bool = False
+    required_operator_actions: tuple[str, ...] = field(default_factory=tuple)
+    must_display_warnings: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_ui_stub_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["required_operator_actions"] = list(self.required_operator_actions)
+        payload["must_display_warnings"] = list(self.must_display_warnings)
+        return payload
+
+
 RECOVERY_EXECUTOR_DENIED_OPERATIONS: tuple[str, ...] = (
     "execute_recovery_action",
     "provider_call",
@@ -13578,6 +13661,591 @@ def render_m4_recovery_executor_entry_gate_smoke_markdown(
     )
 
 
+def build_m4_recovery_executor_feature_flag_stub() -> (
+    M4RecoveryExecutorFeatureFlagStub
+):
+    stub = M4RecoveryExecutorFeatureFlagStub(
+        m4_recovery_executor_feature_flag_stub_present=True,
+        public_safe_feature_flag_summary=(
+            "M4 executor feature flag stub is documented but disabled; "
+            "execution remains blocked."
+        ),
+    )
+    return sanitize_m4_recovery_executor_feature_flag_stub(stub)
+
+
+def sanitize_m4_recovery_executor_feature_flag_stub(
+    stub: M4RecoveryExecutorFeatureFlagStub,
+) -> M4RecoveryExecutorFeatureFlagStub:
+    text = json.dumps(stub.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m4_recovery_executor_feature_flag_stub()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_recovery_executor_feature_flag_stub()
+    if stub.schema_version != 1:
+        return _empty_m4_recovery_executor_feature_flag_stub()
+    if stub.feature_flag_id != "m4_recovery_executor_enabled":
+        return _empty_m4_recovery_executor_feature_flag_stub()
+    if stub.feature_flag_status != "stub_present_disabled":
+        return _empty_m4_recovery_executor_feature_flag_stub()
+    if any(
+        (
+            stub.feature_flag_present,
+            stub.feature_flag_enabled,
+            stub.execution_enabled_now,
+            stub.provider_call_made,
+            stub.command_executed,
+            stub.automatic_retry_used,
+            stub.background_worker_started,
+            stub.production_db_touched,
+            stub.canonical_state_mutated,
+            stub.review_enqueued,
+            stub.table_loop_used,
+            stub.behavior_memory_updated,
+            stub.raw_provider_body_persisted,
+            stub.raw_model_output_persisted,
+            stub.filesystem_search_used,
+            stub.files_copied,
+            stub.archive_created,
+            stub.upload_attempted,
+            stub.email_sent,
+            stub.file_opened,
+            stub.settings_persisted,
+        )
+    ):
+        return _empty_m4_recovery_executor_feature_flag_stub()
+    if not all(
+        (
+            stub.m4_recovery_executor_feature_flag_stub_present,
+            stub.entry_gate_remains_blocked,
+            stub.blocked_reason == "future_feature_flag_absent",
+            stub.requires_manual_operator_confirmation_ui,
+            stub.requires_localhost_provider,
+            stub.requires_post_execution_audit,
+            bool(stub.public_safe_feature_flag_summary),
+            stub.public_safe,
+            stub.dev_only,
+            stub.not_authoritative,
+        )
+    ):
+        return _empty_m4_recovery_executor_feature_flag_stub()
+    return stub
+
+
+def render_m4_recovery_executor_feature_flag_stub_markdown(
+    stub: M4RecoveryExecutorFeatureFlagStub,
+) -> str:
+    return "\n".join(
+        (
+            "# M4 Recovery Executor Feature Flag Stub / M4 恢复执行器功能开关桩",
+            "",
+            "Stub Present Disabled / 桩存在但禁用",
+            f"feature_flag_id={stub.feature_flag_id}",
+            f"feature_flag_status={stub.feature_flag_status}",
+            "Feature Flag Present / 功能开关存在",
+            f"feature_flag_present={str(stub.feature_flag_present).lower()}",
+            "Feature Flag Enabled / 功能开关已启用",
+            f"feature_flag_enabled={str(stub.feature_flag_enabled).lower()}",
+            f"execution_enabled_now={str(stub.execution_enabled_now).lower()}",
+            "Entry Gate Remains Blocked / 入口闸门保持阻止",
+            f"entry_gate_remains_blocked={str(stub.entry_gate_remains_blocked).lower()}",
+            f"blocked_reason={stub.blocked_reason}",
+            f"requires_manual_operator_confirmation_ui={str(stub.requires_manual_operator_confirmation_ui).lower()}",
+            f"requires_localhost_provider={str(stub.requires_localhost_provider).lower()}",
+            f"requires_post_execution_audit={str(stub.requires_post_execution_audit).lower()}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+            "",
+            "## Public-safe Feature Flag Summary / 公开安全功能开关摘要",
+            stub.public_safe_feature_flag_summary,
+        )
+    )
+
+
+def render_m4_recovery_executor_feature_flag_stub_html(
+    stub: M4RecoveryExecutorFeatureFlagStub,
+) -> str:
+    return (
+        '<section class="m4-recovery-executor-feature-flag-stub" '
+        'data-execution-disabled="true">'
+        "<h2>M4 Recovery Executor Feature Flag Stub / "
+        "M4 恢复执行器功能开关桩</h2>"
+        "<p>Stub Present Disabled / 桩存在但禁用</p>"
+        f"<p>feature_flag_id={escape(stub.feature_flag_id)}; "
+        f"feature_flag_status={escape(stub.feature_flag_status)}</p>"
+        "<p>Feature Flag Present / 功能开关存在: "
+        f"{str(stub.feature_flag_present).lower()}; "
+        "Feature Flag Enabled / 功能开关已启用: "
+        f"{str(stub.feature_flag_enabled).lower()}; "
+        f"execution_enabled_now={str(stub.execution_enabled_now).lower()}</p>"
+        "<p>Entry Gate Remains Blocked / 入口闸门保持阻止: "
+        f"{str(stub.entry_gate_remains_blocked).lower()}; "
+        f"blocked_reason={escape(stub.blocked_reason)}</p>"
+        "<p>requires_manual_operator_confirmation_ui=true; "
+        "requires_localhost_provider=true; requires_post_execution_audit=true</p>"
+        "<p>No Side Effects / 无副作用: provider_call_made=false; "
+        "command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Feature Flag Summary / 公开安全功能开关摘要</h3>"
+        f"<p>{escape(stub.public_safe_feature_flag_summary)}</p>"
+        "</section>"
+    )
+
+
+def _m4_recovery_executor_feature_flag_stub_html_escape_check(
+    stub: M4RecoveryExecutorFeatureFlagStub,
+) -> bool:
+    unsafe = replace(
+        stub,
+        public_safe_feature_flag_summary="<script>alert(1)</script>",
+    )
+    html = render_m4_recovery_executor_feature_flag_stub_html(unsafe)
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_recovery_executor_feature_flag_stub_smoke_summary() -> JsonObject:
+    stub = build_m4_recovery_executor_feature_flag_stub()
+    markdown = render_m4_recovery_executor_feature_flag_stub_markdown(stub)
+    html = render_m4_recovery_executor_feature_flag_stub_html(stub)
+    combined = json.dumps(stub.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            stub.m4_recovery_executor_feature_flag_stub_present,
+            stub.feature_flag_status == "stub_present_disabled",
+            not stub.feature_flag_present,
+            not stub.feature_flag_enabled,
+            not stub.execution_enabled_now,
+            stub.entry_gate_remains_blocked,
+            stub.blocked_reason == "future_feature_flag_absent",
+            stub.requires_manual_operator_confirmation_ui,
+            stub.requires_localhost_provider,
+            stub.requires_post_execution_audit,
+            not stub.provider_call_made,
+            not stub.command_executed,
+            not stub.automatic_retry_used,
+            not stub.background_worker_started,
+            not stub.production_db_touched,
+            not stub.canonical_state_mutated,
+            not stub.review_enqueued,
+            not stub.table_loop_used,
+            not stub.behavior_memory_updated,
+            bool(stub.public_safe_feature_flag_summary),
+            _m4_recovery_executor_feature_flag_stub_html_escape_check(stub),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **stub.as_payload(),
+        "public_safe_feature_flag_summary_present": bool(
+            stub.public_safe_feature_flag_summary
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": (
+            _m4_recovery_executor_feature_flag_stub_html_escape_check(stub)
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_recovery_executor_feature_flag_stub_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# M4 recovery executor feature flag stub smoke",
+            "",
+            "M4 恢复执行器功能开关桩 smoke",
+            "",
+            "M4 Recovery Executor Feature Flag Stub / M4 恢复执行器功能开关桩",
+            "Stub Present Disabled / 桩存在但禁用",
+            "Feature Flag Present / 功能开关存在",
+            "Feature Flag Enabled / 功能开关已启用",
+            "Entry Gate Remains Blocked / 入口闸门保持阻止",
+            "Public-safe Feature Flag Summary / 公开安全功能开关摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"feature_flag_id={payload.get('feature_flag_id') or 'none'}",
+            f"feature_flag_status={payload.get('feature_flag_status') or 'none'}",
+            "m4_recovery_executor_feature_flag_stub_present=true",
+            "feature_flag_present=false",
+            "feature_flag_enabled=false",
+            "execution_enabled_now=false",
+            "entry_gate_remains_blocked=true",
+            "blocked_reason=future_feature_flag_absent",
+            "requires_manual_operator_confirmation_ui=true",
+            "requires_localhost_provider=true",
+            "requires_post_execution_audit=true",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
+def build_m4_manual_operator_confirmation_ui_stub() -> (
+    M4ManualOperatorConfirmationUIStub
+):
+    stub = M4ManualOperatorConfirmationUIStub(
+        m4_manual_operator_confirmation_ui_stub_present=True,
+        required_operator_actions=(
+            "review_recovery_chain_integrity",
+            "review_failure_matrix",
+            "review_preflight_contract",
+            "review_post_execution_audit_plan",
+            "explicitly_confirm_localhost_executor",
+        ),
+        must_display_warnings=(
+            "real_execution_disabled_until_feature_flag",
+            "provider_retry_requires_localhost_only",
+            "no_automatic_retry_without_operator",
+            "post_execution_audit_required",
+        ),
+        public_safe_ui_stub_summary=(
+            "Manual operator confirmation UI is planned but not implemented; "
+            "executor entry remains blocked."
+        ),
+    )
+    return sanitize_m4_manual_operator_confirmation_ui_stub(stub)
+
+
+def sanitize_m4_manual_operator_confirmation_ui_stub(
+    stub: M4ManualOperatorConfirmationUIStub,
+) -> M4ManualOperatorConfirmationUIStub:
+    text = json.dumps(stub.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m4_manual_operator_confirmation_ui_stub()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_manual_operator_confirmation_ui_stub()
+    if stub.schema_version != 1:
+        return _empty_m4_manual_operator_confirmation_ui_stub()
+    if stub.ui_stub_id != "m4_manual_operator_confirmation_ui_stub":
+        return _empty_m4_manual_operator_confirmation_ui_stub()
+    if stub.ui_stub_status != "planned_not_implemented":
+        return _empty_m4_manual_operator_confirmation_ui_stub()
+    if any(
+        (
+            stub.manual_operator_confirmation_ui_present,
+            stub.executor_entry_allowed,
+            stub.execution_enabled_now,
+            stub.provider_call_made,
+            stub.command_executed,
+            stub.automatic_retry_used,
+            stub.background_worker_started,
+            stub.production_db_touched,
+            stub.canonical_state_mutated,
+            stub.review_enqueued,
+            stub.table_loop_used,
+            stub.behavior_memory_updated,
+            stub.raw_provider_body_persisted,
+            stub.raw_model_output_persisted,
+            stub.filesystem_search_used,
+            stub.files_copied,
+            stub.archive_created,
+            stub.upload_attempted,
+            stub.email_sent,
+            stub.file_opened,
+            stub.settings_persisted,
+        )
+    ):
+        return _empty_m4_manual_operator_confirmation_ui_stub()
+    required_actions = {
+        "review_recovery_chain_integrity",
+        "review_failure_matrix",
+        "review_preflight_contract",
+        "review_post_execution_audit_plan",
+        "explicitly_confirm_localhost_executor",
+    }
+    required_warnings = {
+        "real_execution_disabled_until_feature_flag",
+        "provider_retry_requires_localhost_only",
+        "no_automatic_retry_without_operator",
+        "post_execution_audit_required",
+    }
+    if not all(
+        (
+            stub.m4_manual_operator_confirmation_ui_stub_present,
+            stub.manual_operator_confirmation_required,
+            required_actions.issubset(stub.required_operator_actions),
+            required_warnings.issubset(stub.must_display_warnings),
+            bool(stub.public_safe_ui_stub_summary),
+            stub.public_safe,
+            stub.dev_only,
+            stub.not_authoritative,
+        )
+    ):
+        return _empty_m4_manual_operator_confirmation_ui_stub()
+    return stub
+
+
+def render_m4_manual_operator_confirmation_ui_stub_markdown(
+    stub: M4ManualOperatorConfirmationUIStub,
+) -> str:
+    actions = "\n".join(f"- {value}" for value in stub.required_operator_actions)
+    warnings = "\n".join(f"- {value}" for value in stub.must_display_warnings)
+    return "\n".join(
+        (
+            "# Manual Operator Confirmation UI Stub / 手动操作员确认 UI 桩",
+            "",
+            "Planned Not Implemented / 已规划但未实现",
+            f"ui_stub_id={stub.ui_stub_id}",
+            f"ui_stub_status={stub.ui_stub_status}",
+            "Operator Confirmation Required / 需要操作员确认",
+            f"manual_operator_confirmation_required={str(stub.manual_operator_confirmation_required).lower()}",
+            f"manual_operator_confirmation_ui_present={str(stub.manual_operator_confirmation_ui_present).lower()}",
+            f"executor_entry_allowed={str(stub.executor_entry_allowed).lower()}",
+            f"execution_enabled_now={str(stub.execution_enabled_now).lower()}",
+            "",
+            "## Required Operator Actions / 必要操作员动作",
+            actions,
+            "",
+            "## Must Display Warnings / 必须显示警告",
+            warnings,
+            "",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+            "",
+            "## Public-safe UI Stub Summary / 公开安全 UI 桩摘要",
+            stub.public_safe_ui_stub_summary,
+        )
+    )
+
+
+def render_m4_manual_operator_confirmation_ui_stub_html(
+    stub: M4ManualOperatorConfirmationUIStub,
+) -> str:
+    actions = "".join(
+        f"<li>{escape(value)}</li>" for value in stub.required_operator_actions
+    )
+    warnings = "".join(
+        f"<li>{escape(value)}</li>" for value in stub.must_display_warnings
+    )
+    return (
+        '<section class="m4-manual-operator-confirmation-ui-stub" '
+        'data-execution-disabled="true">'
+        "<h2>Manual Operator Confirmation UI Stub / 手动操作员确认 UI 桩</h2>"
+        "<p>Planned Not Implemented / 已规划但未实现</p>"
+        f"<p>ui_stub_id={escape(stub.ui_stub_id)}; "
+        f"ui_stub_status={escape(stub.ui_stub_status)}</p>"
+        "<p>Operator Confirmation Required / 需要操作员确认: "
+        f"{str(stub.manual_operator_confirmation_required).lower()}; "
+        f"manual_operator_confirmation_ui_present={str(stub.manual_operator_confirmation_ui_present).lower()}; "
+        f"executor_entry_allowed={str(stub.executor_entry_allowed).lower()}; "
+        f"execution_enabled_now={str(stub.execution_enabled_now).lower()}</p>"
+        "<h3>Required Operator Actions / 必要操作员动作</h3>"
+        f"<ul>{actions}</ul>"
+        "<h3>Must Display Warnings / 必须显示警告</h3>"
+        f"<ul>{warnings}</ul>"
+        "<p>No Side Effects / 无副作用: provider_call_made=false; "
+        "command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>raw_provider_body_persisted=false; raw_model_output_persisted=false; "
+        "filesystem_search_used=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe UI Stub Summary / 公开安全 UI 桩摘要</h3>"
+        f"<p>{escape(stub.public_safe_ui_stub_summary)}</p>"
+        "</section>"
+    )
+
+
+def _m4_manual_operator_confirmation_ui_stub_html_escape_check(
+    stub: M4ManualOperatorConfirmationUIStub,
+) -> bool:
+    unsafe = replace(
+        stub,
+        public_safe_ui_stub_summary="<script>alert(1)</script>",
+    )
+    html = render_m4_manual_operator_confirmation_ui_stub_html(unsafe)
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_manual_operator_confirmation_ui_stub_smoke_summary() -> JsonObject:
+    stub = build_m4_manual_operator_confirmation_ui_stub()
+    markdown = render_m4_manual_operator_confirmation_ui_stub_markdown(stub)
+    html = render_m4_manual_operator_confirmation_ui_stub_html(stub)
+    combined = json.dumps(stub.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    required_actions = {
+        "review_recovery_chain_integrity",
+        "explicitly_confirm_localhost_executor",
+    }
+    required_warnings = {
+        "real_execution_disabled_until_feature_flag",
+        "post_execution_audit_required",
+    }
+    success = all(
+        (
+            stub.m4_manual_operator_confirmation_ui_stub_present,
+            stub.ui_stub_status == "planned_not_implemented",
+            not stub.manual_operator_confirmation_ui_present,
+            stub.manual_operator_confirmation_required,
+            not stub.executor_entry_allowed,
+            not stub.execution_enabled_now,
+            required_actions.issubset(stub.required_operator_actions),
+            required_warnings.issubset(stub.must_display_warnings),
+            not stub.provider_call_made,
+            not stub.command_executed,
+            not stub.automatic_retry_used,
+            not stub.background_worker_started,
+            not stub.production_db_touched,
+            not stub.canonical_state_mutated,
+            not stub.review_enqueued,
+            not stub.table_loop_used,
+            not stub.behavior_memory_updated,
+            bool(stub.public_safe_ui_stub_summary),
+            _m4_manual_operator_confirmation_ui_stub_html_escape_check(stub),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **stub.as_payload(),
+        "required_operator_actions_present": bool(stub.required_operator_actions),
+        "must_display_warnings_present": bool(stub.must_display_warnings),
+        "public_safe_ui_stub_summary_present": bool(stub.public_safe_ui_stub_summary),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": (
+            _m4_manual_operator_confirmation_ui_stub_html_escape_check(stub)
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_manual_operator_confirmation_ui_stub_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    actions = payload.get("required_operator_actions") or []
+    warnings = payload.get("must_display_warnings") or []
+    action_lines = "\n".join(f"- {value}" for value in actions)
+    warning_lines = "\n".join(f"- {value}" for value in warnings)
+    return "\n".join(
+        (
+            "# M4 manual operator confirmation UI stub smoke",
+            "",
+            "M4 手动操作员确认 UI 桩 smoke",
+            "",
+            "Manual Operator Confirmation UI Stub / 手动操作员确认 UI 桩",
+            "Planned Not Implemented / 已规划但未实现",
+            "Operator Confirmation Required / 需要操作员确认",
+            "Required Operator Actions / 必要操作员动作",
+            action_lines,
+            "Must Display Warnings / 必须显示警告",
+            warning_lines,
+            "Public-safe UI Stub Summary / 公开安全 UI 桩摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"ui_stub_id={payload.get('ui_stub_id') or 'none'}",
+            f"ui_stub_status={payload.get('ui_stub_status') or 'none'}",
+            "m4_manual_operator_confirmation_ui_stub_present=true",
+            "manual_operator_confirmation_ui_present=false",
+            "manual_operator_confirmation_required=true",
+            "executor_entry_allowed=false",
+            "execution_enabled_now=false",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "raw_provider_body_persisted=false",
+            "raw_model_output_persisted=false",
+            "filesystem_search_used=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -15434,5 +16102,32 @@ def _empty_m4_recovery_executor_entry_gate() -> M4RecoveryExecutorEntryGate:
         public_safe_entry_gate_summary=(
             "M4 recovery executor entry gate failed public-safe validation; "
             "execution remains disabled."
+        ),
+    )
+
+
+def _empty_m4_recovery_executor_feature_flag_stub() -> (
+    M4RecoveryExecutorFeatureFlagStub
+):
+    return M4RecoveryExecutorFeatureFlagStub(
+        m4_recovery_executor_feature_flag_stub_present=False,
+        feature_flag_status="stub_invalid_disabled",
+        blocked_reason="feature_flag_stub_validation_failed",
+        public_safe_feature_flag_summary=(
+            "M4 recovery executor feature flag stub failed public-safe "
+            "validation; execution remains blocked."
+        ),
+    )
+
+
+def _empty_m4_manual_operator_confirmation_ui_stub() -> (
+    M4ManualOperatorConfirmationUIStub
+):
+    return M4ManualOperatorConfirmationUIStub(
+        m4_manual_operator_confirmation_ui_stub_present=False,
+        ui_stub_status="planning_invalid_not_implemented",
+        public_safe_ui_stub_summary=(
+            "Manual operator confirmation UI stub failed public-safe "
+            "validation; executor entry remains blocked."
         ),
     )

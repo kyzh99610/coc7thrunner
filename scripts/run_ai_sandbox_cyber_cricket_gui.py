@@ -271,6 +271,10 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_recovery_executor_planning_manifest_smoke_summary,
     build_m4_recovery_executor_entry_gate,
     build_m4_recovery_executor_entry_gate_smoke_summary,
+    build_m4_recovery_executor_feature_flag_stub,
+    build_m4_recovery_executor_feature_flag_stub_smoke_summary,
+    build_m4_manual_operator_confirmation_ui_stub,
+    build_m4_manual_operator_confirmation_ui_stub_smoke_summary,
     build_recovery_failure_fixtures,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
@@ -324,6 +328,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_recovery_executor_entry_gate_html,
     render_m4_recovery_executor_entry_gate_markdown,
     render_m4_recovery_executor_entry_gate_smoke_markdown,
+    render_m4_recovery_executor_feature_flag_stub_smoke_markdown,
+    render_m4_manual_operator_confirmation_ui_stub_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
@@ -776,6 +782,18 @@ M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_MD_NAME = (
 )
 M4_RECOVERY_EXECUTOR_ENTRY_GATE_PREVIEW_NAME = (
     "m4-recovery-executor-entry-gate-preview.html"
+)
+M4_RECOVERY_EXECUTOR_FEATURE_FLAG_STUB_SMOKE_JSON_NAME = (
+    "m4-recovery-executor-feature-flag-stub-smoke.json"
+)
+M4_RECOVERY_EXECUTOR_FEATURE_FLAG_STUB_SMOKE_MD_NAME = (
+    "m4-recovery-executor-feature-flag-stub-smoke.md"
+)
+M4_MANUAL_OPERATOR_CONFIRMATION_UI_STUB_SMOKE_JSON_NAME = (
+    "m4-manual-operator-confirmation-ui-stub-smoke.json"
+)
+M4_MANUAL_OPERATOR_CONFIRMATION_UI_STUB_SMOKE_MD_NAME = (
+    "m4-manual-operator-confirmation-ui-stub-smoke.md"
 )
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
@@ -2320,6 +2338,18 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     m4_recovery_executor_entry_gate_preview_path = (
         output_dir / M4_RECOVERY_EXECUTOR_ENTRY_GATE_PREVIEW_NAME
     )
+    m4_recovery_executor_feature_flag_stub_json_path = (
+        output_dir / M4_RECOVERY_EXECUTOR_FEATURE_FLAG_STUB_SMOKE_JSON_NAME
+    )
+    m4_recovery_executor_feature_flag_stub_md_path = (
+        output_dir / M4_RECOVERY_EXECUTOR_FEATURE_FLAG_STUB_SMOKE_MD_NAME
+    )
+    m4_manual_operator_confirmation_ui_stub_json_path = (
+        output_dir / M4_MANUAL_OPERATOR_CONFIRMATION_UI_STUB_SMOKE_JSON_NAME
+    )
+    m4_manual_operator_confirmation_ui_stub_md_path = (
+        output_dir / M4_MANUAL_OPERATOR_CONFIRMATION_UI_STUB_SMOKE_MD_NAME
+    )
     workspace_recovery_plan_preview_json_path = (
         output_dir / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME
     )
@@ -2852,6 +2882,18 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["m4_recovery_executor_entry_gate_preview_path"] = str(
         m4_recovery_executor_entry_gate_preview_path
     )
+    report_payload["m4_recovery_executor_feature_flag_stub_smoke_json_path"] = (
+        str(m4_recovery_executor_feature_flag_stub_json_path)
+    )
+    report_payload["m4_recovery_executor_feature_flag_stub_smoke_md_path"] = str(
+        m4_recovery_executor_feature_flag_stub_md_path
+    )
+    report_payload[
+        "m4_manual_operator_confirmation_ui_stub_smoke_json_path"
+    ] = str(m4_manual_operator_confirmation_ui_stub_json_path)
+    report_payload["m4_manual_operator_confirmation_ui_stub_smoke_md_path"] = (
+        str(m4_manual_operator_confirmation_ui_stub_md_path)
+    )
     report_payload["workspace_recovery_plan_preview_smoke_json_path"] = str(
         workspace_recovery_plan_preview_json_path
     )
@@ -3203,6 +3245,18 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     m4_recovery_executor_entry_gate_smoke = (
         build_m4_recovery_executor_entry_gate_smoke_summary()
     )
+    m4_recovery_executor_feature_flag_stub = (
+        build_m4_recovery_executor_feature_flag_stub()
+    )
+    m4_recovery_executor_feature_flag_stub_smoke = (
+        build_m4_recovery_executor_feature_flag_stub_smoke_summary()
+    )
+    m4_manual_operator_confirmation_ui_stub = (
+        build_m4_manual_operator_confirmation_ui_stub()
+    )
+    m4_manual_operator_confirmation_ui_stub_smoke = (
+        build_m4_manual_operator_confirmation_ui_stub_smoke_summary()
+    )
     observer_workspace_default = build_gui_observer_workspace_surface_summary(
         playback,
         recovery_actions,
@@ -3519,6 +3573,18 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         target_payload["m4_recovery_executor_entry_gate_smoke_summary"] = (
             m4_recovery_executor_entry_gate_smoke
         )
+        target_payload["m4_recovery_executor_feature_flag_stub"] = (
+            m4_recovery_executor_feature_flag_stub.as_payload()
+        )
+        target_payload[
+            "m4_recovery_executor_feature_flag_stub_smoke_summary"
+        ] = m4_recovery_executor_feature_flag_stub_smoke
+        target_payload["m4_manual_operator_confirmation_ui_stub"] = (
+            m4_manual_operator_confirmation_ui_stub.as_payload()
+        )
+        target_payload[
+            "m4_manual_operator_confirmation_ui_stub_smoke_summary"
+        ] = m4_manual_operator_confirmation_ui_stub_smoke
         target_payload["loaded_recovery_state_panel_summary"] = (
             loaded_recovery_state_panel.as_payload()
         )
@@ -4564,6 +4630,36 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     m4_recovery_executor_entry_gate_preview_path.write_text(
         m4_recovery_executor_entry_gate_html,
+        encoding="utf-8",
+    )
+    m4_recovery_executor_feature_flag_stub_json_path.write_text(
+        json.dumps(
+            m4_recovery_executor_feature_flag_stub_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    m4_recovery_executor_feature_flag_stub_md_path.write_text(
+        render_m4_recovery_executor_feature_flag_stub_smoke_markdown(
+            m4_recovery_executor_feature_flag_stub_smoke
+        ),
+        encoding="utf-8",
+    )
+    m4_manual_operator_confirmation_ui_stub_json_path.write_text(
+        json.dumps(
+            m4_manual_operator_confirmation_ui_stub_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    m4_manual_operator_confirmation_ui_stub_md_path.write_text(
+        render_m4_manual_operator_confirmation_ui_stub_smoke_markdown(
+            m4_manual_operator_confirmation_ui_stub_smoke
+        ),
         encoding="utf-8",
     )
     workspace_recovery_plan_preview_json_path.write_text(
@@ -5883,6 +5979,24 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             _mapping(payload.get("m4_recovery_executor_entry_gate_smoke_summary"))
         )
     )
+    m4_recovery_executor_feature_flag_stub_smoke_markdown = (
+        render_m4_recovery_executor_feature_flag_stub_smoke_markdown(
+            _mapping(
+                payload.get(
+                    "m4_recovery_executor_feature_flag_stub_smoke_summary"
+                )
+            )
+        )
+    )
+    m4_manual_operator_confirmation_ui_stub_smoke_markdown = (
+        render_m4_manual_operator_confirmation_ui_stub_smoke_markdown(
+            _mapping(
+                payload.get(
+                    "m4_manual_operator_confirmation_ui_stub_smoke_summary"
+                )
+            )
+        )
+    )
     recovery_action_planner_smoke_markdown = (
         render_recovery_action_planner_smoke_markdown(
             _mapping(payload.get("recovery_action_planner_smoke_summary"))
@@ -6252,6 +6366,10 @@ def _render_headless_smoke_md(payload: Mapping[str, Any]) -> str:
             workspace_m4_recovery_planning_smoke_markdown,
             "",
             m4_recovery_executor_entry_gate_smoke_markdown,
+            "",
+            m4_recovery_executor_feature_flag_stub_smoke_markdown,
+            "",
+            m4_manual_operator_confirmation_ui_stub_smoke_markdown,
             "",
             recovery_action_planner_smoke_markdown,
             "",

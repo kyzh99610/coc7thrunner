@@ -186,6 +186,10 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_JSON_NAME,
     M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_MD_NAME,
     M4_RECOVERY_EXECUTOR_ENTRY_GATE_PREVIEW_NAME,
+    M4_RECOVERY_EXECUTOR_FEATURE_FLAG_STUB_SMOKE_JSON_NAME,
+    M4_RECOVERY_EXECUTOR_FEATURE_FLAG_STUB_SMOKE_MD_NAME,
+    M4_MANUAL_OPERATOR_CONFIRMATION_UI_STUB_SMOKE_JSON_NAME,
+    M4_MANUAL_OPERATOR_CONFIRMATION_UI_STUB_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -3598,6 +3602,46 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_JSON_NAME).exists()
     assert (tmp_path / M4_RECOVERY_EXECUTOR_ENTRY_GATE_SMOKE_MD_NAME).exists()
     assert (tmp_path / M4_RECOVERY_EXECUTOR_ENTRY_GATE_PREVIEW_NAME).exists()
+    feature_flag_stub = payload[
+        "m4_recovery_executor_feature_flag_stub_smoke_summary"
+    ]
+    assert feature_flag_stub["success"] is True
+    assert feature_flag_stub["feature_flag_status"] == "stub_present_disabled"
+    assert feature_flag_stub["feature_flag_present"] is False
+    assert feature_flag_stub["feature_flag_enabled"] is False
+    assert feature_flag_stub["execution_enabled_now"] is False
+    assert feature_flag_stub["entry_gate_remains_blocked"] is True
+    assert feature_flag_stub["blocked_reason"] == "future_feature_flag_absent"
+    assert feature_flag_stub["provider_call_made"] is False
+    assert feature_flag_stub["command_executed"] is False
+    assert feature_flag_stub["forbidden_hits"] == []
+    assert (
+        tmp_path / M4_RECOVERY_EXECUTOR_FEATURE_FLAG_STUB_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / M4_RECOVERY_EXECUTOR_FEATURE_FLAG_STUB_SMOKE_MD_NAME
+    ).exists()
+    ui_stub = payload["m4_manual_operator_confirmation_ui_stub_smoke_summary"]
+    assert ui_stub["success"] is True
+    assert ui_stub["ui_stub_status"] == "planned_not_implemented"
+    assert ui_stub["manual_operator_confirmation_ui_present"] is False
+    assert ui_stub["manual_operator_confirmation_required"] is True
+    assert ui_stub["executor_entry_allowed"] is False
+    assert ui_stub["execution_enabled_now"] is False
+    assert "review_recovery_chain_integrity" in ui_stub["required_operator_actions"]
+    assert "explicitly_confirm_localhost_executor" in ui_stub[
+        "required_operator_actions"
+    ]
+    assert "post_execution_audit_required" in ui_stub["must_display_warnings"]
+    assert ui_stub["provider_call_made"] is False
+    assert ui_stub["command_executed"] is False
+    assert ui_stub["forbidden_hits"] == []
+    assert (
+        tmp_path / M4_MANUAL_OPERATOR_CONFIRMATION_UI_STUB_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / M4_MANUAL_OPERATOR_CONFIRMATION_UI_STUB_SMOKE_MD_NAME
+    ).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -5969,6 +6013,42 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in entry_gate_html.casefold()
     assert "http://" not in entry_gate_html.casefold()
     assert "https://" not in entry_gate_html.casefold()
+    feature_flag_stub_md = (
+        tmp_path / M4_RECOVERY_EXECUTOR_FEATURE_FLAG_STUB_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "M4 Recovery Executor Feature Flag Stub / M4 恢复执行器功能开关桩",
+        "Stub Present Disabled / 桩存在但禁用",
+        "feature_flag_status=stub_present_disabled",
+        "feature_flag_present=false",
+        "feature_flag_enabled=false",
+        "entry_gate_remains_blocked=true",
+        "blocked_reason=future_feature_flag_absent",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in feature_flag_stub_md
+    ui_stub_md = (
+        tmp_path / M4_MANUAL_OPERATOR_CONFIRMATION_UI_STUB_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Manual Operator Confirmation UI Stub / 手动操作员确认 UI 桩",
+        "Planned Not Implemented / 已规划但未实现",
+        "Operator Confirmation Required / 需要操作员确认",
+        "Required Operator Actions / 必要操作员动作",
+        "Must Display Warnings / 必须显示警告",
+        "ui_stub_status=planned_not_implemented",
+        "manual_operator_confirmation_ui_present=false",
+        "executor_entry_allowed=false",
+        "review_recovery_chain_integrity",
+        "explicitly_confirm_localhost_executor",
+        "post_execution_audit_required",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in ui_stub_md
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")
