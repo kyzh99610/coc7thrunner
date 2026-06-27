@@ -202,6 +202,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_POST_EXECUTION_STATE_TRANSITION_SCHEMA_SMOKE_JSON_NAME,
     M4_POST_EXECUTION_STATE_TRANSITION_SCHEMA_SMOKE_MD_NAME,
     M4_POST_EXECUTION_STATE_TRANSITION_SCHEMA_PREVIEW_NAME,
+    WORKSPACE_M4_POST_EXECUTION_TRANSITION_SCHEMA_SMOKE_JSON_NAME,
+    WORKSPACE_M4_POST_EXECUTION_TRANSITION_SCHEMA_SMOKE_MD_NAME,
+    WORKSPACE_M4_POST_EXECUTION_TRANSITION_SCHEMA_PREVIEW_NAME,
+    M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_SMOKE_JSON_NAME,
+    M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_SMOKE_MD_NAME,
+    M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -3757,6 +3763,77 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (
         tmp_path / M4_POST_EXECUTION_STATE_TRANSITION_SCHEMA_PREVIEW_NAME
     ).exists()
+    workspace_transition = payload[
+        "workspace_m4_post_execution_transition_schema_smoke_summary"
+    ]
+    assert workspace_transition["success"] is True
+    assert workspace_transition[
+        "workspace_m4_post_execution_transition_schema_integrated"
+    ] is True
+    assert workspace_transition["transition_schema_status"] == "draft_not_applied"
+    assert workspace_transition["real_state_transition_applied"] is False
+    assert workspace_transition["execution_enabled_now"] is False
+    assert workspace_transition["audit_receipt_required"] is True
+    assert workspace_transition["sensitive_transition_payload_excluded"] is True
+    assert "retry_completed_with_audit" in workspace_transition[
+        "allowed_future_transition_statuses"
+    ]
+    assert workspace_transition["provider_call_made"] is False
+    assert workspace_transition["command_executed"] is False
+    assert workspace_transition["forbidden_hits"] == []
+    assert (
+        tmp_path / WORKSPACE_M4_POST_EXECUTION_TRANSITION_SCHEMA_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_M4_POST_EXECUTION_TRANSITION_SCHEMA_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_M4_POST_EXECUTION_TRANSITION_SCHEMA_PREVIEW_NAME
+    ).exists()
+    noop_contract = payload["m4_noop_recovery_executor_contract_smoke_summary"]
+    assert noop_contract["success"] is True
+    assert noop_contract["executor_contract_status"] == (
+        "noop_stub_refuses_execution"
+    )
+    assert noop_contract["real_executor_implemented"] is False
+    assert noop_contract["execution_enabled_now"] is False
+    assert noop_contract["entry_gate_required"] is True
+    assert noop_contract["entry_gate_allows_execution"] is False
+    assert noop_contract["feature_flag_required"] is True
+    assert noop_contract["feature_flag_enabled"] is False
+    assert noop_contract["manual_operator_confirmation_required"] is True
+    assert noop_contract["manual_operator_confirmation_present"] is False
+    assert noop_contract["audit_receipt_schema_required"] is True
+    assert noop_contract["state_transition_schema_required"] is True
+    assert noop_contract["provider_policy_required"] == "localhost_only"
+    for command in (
+        "retry_with_audit",
+        "skip_with_audit",
+        "abort_with_audit",
+        "no_op_with_audit",
+    ):
+        assert command in noop_contract["accepted_future_commands"]
+    assert noop_contract["current_stub_result"] == (
+        "refused_noop_execution_disabled"
+    )
+    for key in (
+        "real_audit_receipt_emitted",
+        "real_state_transition_applied",
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert noop_contract[key] is False
+    assert noop_contract["forbidden_hits"] == []
+    assert (tmp_path / M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -6308,6 +6385,82 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in transition_schema_html.casefold()
     assert "http://" not in transition_schema_html.casefold()
     assert "https://" not in transition_schema_html.casefold()
+    workspace_transition_md = (
+        tmp_path / WORKSPACE_M4_POST_EXECUTION_TRANSITION_SCHEMA_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_transition_html = (
+        tmp_path / WORKSPACE_M4_POST_EXECUTION_TRANSITION_SCHEMA_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Post-execution State Transition Schema Stub / 执行后状态转换 Schema 桩",
+        "Draft Not Applied / 草案且未应用",
+        "Real State Transition Applied / 真实状态转换已应用",
+        "Required Transition Fields / 必要转换字段",
+        "Sensitive Transition Payload Excluded / 敏感转换载荷已排除",
+        "Allowed Future Transition Statuses / 未来允许转换状态",
+        "Audit Receipt Required / 需要审计回执",
+        "Public-safe Transition Schema Summary / 公开安全转换 Schema 摘要",
+        "transition_schema_status=draft_not_applied",
+        "real_state_transition_applied=false",
+        "execution_enabled_now=false",
+        "audit_receipt_required=true",
+        "provider_policy_required=localhost_only",
+        "sensitive_transition_payload_excluded=true",
+        "retry_completed_with_audit",
+        "skip_completed_with_audit",
+        "abort_completed_with_audit",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in workspace_transition_md
+    for output in (workspace_transition_md, workspace_transition_html):
+        assert "private_notes" not in output
+        assert "secret_state" not in output
+        assert "production_db_payload" not in output
+        assert "raw_provider_body=" not in output
+        assert "raw_model_output=" not in output
+    assert "<script" not in workspace_transition_html.casefold()
+    assert "src=" not in workspace_transition_html.casefold()
+    assert "http://" not in workspace_transition_html.casefold()
+    assert "https://" not in workspace_transition_html.casefold()
+    noop_contract_md = (
+        tmp_path / M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    noop_contract_html = (
+        tmp_path / M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "No-op Recovery Executor Contract Stub / No-op 恢复执行器契约桩",
+        "No-op Stub Refuses Execution / No-op 桩拒绝执行",
+        "Real Executor Implemented / 真实执行器已实现",
+        "Accepted Future Commands / 未来接受命令",
+        "Current Stub Result / 当前桩结果",
+        "Entry Gate Required / 需要入口闸门",
+        "Feature Flag Required / 需要功能开关",
+        "Audit Receipt Schema Required / 需要审计回执 Schema",
+        "State Transition Schema Required / 需要状态转换 Schema",
+        "Public-safe Executor Contract Summary / 公开安全执行器契约摘要",
+        "executor_contract_status=noop_stub_refuses_execution",
+        "real_executor_implemented=false",
+        "execution_enabled_now=false",
+        "retry_with_audit",
+        "skip_with_audit",
+        "abort_with_audit",
+        "no_op_with_audit",
+        "current_stub_result=refused_noop_execution_disabled",
+        "real_audit_receipt_emitted=false",
+        "real_state_transition_applied=false",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in noop_contract_md
+    assert "No-op Recovery Executor Contract Stub" in noop_contract_html
+    assert "<script" not in noop_contract_html.casefold()
+    assert "src=" not in noop_contract_html.casefold()
+    assert "http://" not in noop_contract_html.casefold()
+    assert "https://" not in noop_contract_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

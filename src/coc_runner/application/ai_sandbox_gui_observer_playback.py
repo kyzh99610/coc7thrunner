@@ -39,6 +39,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4RecoveryExecutorFeatureFlagStub,
     M4ManualOperatorConfirmationUIStub,
     M4PostExecutionAuditReceiptSchemaStub,
+    M4PostExecutionStateTransitionSchemaStub,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1645,6 +1646,12 @@ class ObserverWorkspace:
     m4_post_execution_audit_schema_stub: (
         M4PostExecutionAuditReceiptSchemaStub | None
     ) = None
+    workspace_m4_post_execution_transition_schema_integrated: bool = False
+    overview_includes_m4_post_execution_transition_schema: bool = False
+    diagnostics_include_m4_post_execution_transition_schema: bool = False
+    m4_post_execution_transition_schema_stub: (
+        M4PostExecutionStateTransitionSchemaStub | None
+    ) = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1765,6 +1772,13 @@ class ObserverWorkspace:
             if self.m4_post_execution_audit_schema_stub
             else None
         )
+        payload["m4_post_execution_transition_schema_stub"] = (
+            _public_safe_m4_transition_schema_payload(
+                self.m4_post_execution_transition_schema_stub
+            )
+            if self.m4_post_execution_transition_schema_stub
+            else None
+        )
         return payload
 
 
@@ -1873,6 +1887,12 @@ class GuiObserverWorkspaceSurface:
     diagnostics_include_m4_post_execution_audit_schema: bool = False
     m4_post_execution_audit_schema_stub: (
         M4PostExecutionAuditReceiptSchemaStub | None
+    ) = None
+    workspace_m4_post_execution_transition_schema_integrated: bool = False
+    overview_includes_m4_post_execution_transition_schema: bool = False
+    diagnostics_include_m4_post_execution_transition_schema: bool = False
+    m4_post_execution_transition_schema_stub: (
+        M4PostExecutionStateTransitionSchemaStub | None
     ) = None
     filesystem_search_used: bool = False
     files_copied: bool = False
@@ -1991,6 +2011,13 @@ class GuiObserverWorkspaceSurface:
                 self.m4_post_execution_audit_schema_stub
             )
             if self.m4_post_execution_audit_schema_stub
+            else None
+        )
+        payload["m4_post_execution_transition_schema_stub"] = (
+            _public_safe_m4_transition_schema_payload(
+                self.m4_post_execution_transition_schema_stub
+            )
+            if self.m4_post_execution_transition_schema_stub
             else None
         )
         return payload
@@ -12619,6 +12646,59 @@ def _workspace_m4_audit_schema_diagnostics_markdown(
     )
 
 
+def _workspace_m4_transition_schema_overview_markdown(
+    stub: M4PostExecutionStateTransitionSchemaStub,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Post-execution State Transition Schema Stub / 执行后状态转换 Schema 桩",
+        "Draft Not Applied / 草案且未应用",
+        f"transition_schema_status={stub.transition_schema_status}",
+        "Real State Transition Applied / 真实状态转换已应用",
+        f"real_state_transition_applied={str(stub.real_state_transition_applied).lower()}",
+        f"execution_enabled_now={str(stub.execution_enabled_now).lower()}",
+        f"future_executor_required={str(stub.future_executor_required).lower()}",
+        "Audit Receipt Required / 需要审计回执",
+        f"audit_receipt_required={str(stub.audit_receipt_required).lower()}",
+        f"provider_policy_required={stub.provider_policy_required}",
+        f"manual_operator_confirmation_required={str(stub.manual_operator_confirmation_required).lower()}",
+        "",
+    )
+
+
+def _workspace_m4_transition_schema_diagnostics_markdown(
+    stub: M4PostExecutionStateTransitionSchemaStub,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Post-execution Transition Schema Details / 执行后转换 Schema 详情",
+        "Required Transition Fields / 必要转换字段",
+        f"required_transition_field_count={len(stub.required_transition_fields)}",
+        "required_transition_field_categories=identity,command,confirmation,pre_state,post_state,result,audit,public_summary",
+        "Sensitive Transition Payload Excluded / 敏感转换载荷已排除",
+        f"sensitive_transition_payload_exclusion_count={len(stub.forbidden_transition_fields)}",
+        "Allowed Future Transition Statuses / 未来允许转换状态",
+        ", ".join(stub.allowed_future_transition_statuses) or "none",
+        "Public-safe Transition Schema Summary / 公开安全转换 Schema 摘要",
+        stub.public_safe_transition_schema_summary or "none",
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+        "",
+    )
+
+
 def _workspace_m3_recovery_closure_overview_html(
     record: M3RecoveryClosureRecord,
 ) -> str:
@@ -12884,6 +12964,56 @@ def _workspace_m4_audit_schema_diagnostics_html(
     )
 
 
+def _workspace_m4_transition_schema_overview_html(
+    stub: M4PostExecutionStateTransitionSchemaStub,
+) -> str:
+    return (
+        '<section class="workspace-m4-transition-schema" data-executed="false">'
+        "<h3>Post-execution State Transition Schema Stub / "
+        "执行后状态转换 Schema 桩</h3>"
+        "<p>Draft Not Applied / 草案且未应用</p>"
+        f"<p>transition_schema_status={escape(stub.transition_schema_status)}; "
+        "Real State Transition Applied / 真实状态转换已应用: "
+        f"{str(stub.real_state_transition_applied).lower()}; "
+        f"execution_enabled_now={str(stub.execution_enabled_now).lower()}; "
+        f"future_executor_required={str(stub.future_executor_required).lower()}</p>"
+        "<p>Audit Receipt Required / 需要审计回执: "
+        f"{str(stub.audit_receipt_required).lower()}; "
+        f"provider_policy_required={escape(stub.provider_policy_required)}; "
+        f"manual_operator_confirmation_required={str(stub.manual_operator_confirmation_required).lower()}</p>"
+        "</section>"
+    )
+
+
+def _workspace_m4_transition_schema_diagnostics_html(
+    stub: M4PostExecutionStateTransitionSchemaStub,
+) -> str:
+    statuses = escape(", ".join(stub.allowed_future_transition_statuses) or "none")
+    return (
+        '<section class="workspace-m4-transition-schema-diagnostics" '
+        'data-executed="false">'
+        "<h3>Post-execution Transition Schema Details / 执行后转换 Schema 详情</h3>"
+        "<p>Required Transition Fields / 必要转换字段: "
+        f"required_transition_field_count={len(stub.required_transition_fields)}; "
+        "required_transition_field_categories=identity,command,confirmation,"
+        "pre_state,post_state,result,audit,public_summary</p>"
+        "<p>Sensitive Transition Payload Excluded / 敏感转换载荷已排除: "
+        f"sensitive_transition_payload_exclusion_count={len(stub.forbidden_transition_fields)}</p>"
+        "<p>Allowed Future Transition Statuses / 未来允许转换状态: "
+        f"{statuses}</p>"
+        "<h4>Public-safe Transition Schema Summary / 公开安全转换 Schema 摘要</h4>"
+        f"<p>{escape(stub.public_safe_transition_schema_summary or 'none')}</p>"
+        "<p>No Side Effects / 无副作用: provider_call_made=false; "
+        "command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -13102,6 +13232,18 @@ def _workspace_from_surface(
         m4_post_execution_audit_schema_stub=(
             summary.m4_post_execution_audit_schema_stub
         ),
+        workspace_m4_post_execution_transition_schema_integrated=(
+            summary.workspace_m4_post_execution_transition_schema_integrated
+        ),
+        overview_includes_m4_post_execution_transition_schema=(
+            summary.overview_includes_m4_post_execution_transition_schema
+        ),
+        diagnostics_include_m4_post_execution_transition_schema=(
+            summary.diagnostics_include_m4_post_execution_transition_schema
+        ),
+        m4_post_execution_transition_schema_stub=(
+            summary.m4_post_execution_transition_schema_stub
+        ),
     )
 
 
@@ -13135,6 +13277,9 @@ def build_observer_workspace(
     ) = None,
     m4_post_execution_audit_schema_stub: (
         M4PostExecutionAuditReceiptSchemaStub | None
+    ) = None,
+    m4_post_execution_transition_schema_stub: (
+        M4PostExecutionStateTransitionSchemaStub | None
     ) = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
@@ -13493,6 +13638,21 @@ def build_observer_workspace(
             and m4_post_execution_audit_schema_stub.m4_post_execution_audit_receipt_schema_stub_present
         ),
         m4_post_execution_audit_schema_stub=m4_post_execution_audit_schema_stub,
+        workspace_m4_post_execution_transition_schema_integrated=bool(
+            m4_post_execution_transition_schema_stub
+            and m4_post_execution_transition_schema_stub.m4_post_execution_state_transition_schema_stub_present
+        ),
+        overview_includes_m4_post_execution_transition_schema=bool(
+            m4_post_execution_transition_schema_stub
+            and m4_post_execution_transition_schema_stub.m4_post_execution_state_transition_schema_stub_present
+        ),
+        diagnostics_include_m4_post_execution_transition_schema=bool(
+            m4_post_execution_transition_schema_stub
+            and m4_post_execution_transition_schema_stub.m4_post_execution_state_transition_schema_stub_present
+        ),
+        m4_post_execution_transition_schema_stub=(
+            m4_post_execution_transition_schema_stub
+        ),
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -14248,6 +14408,99 @@ def _workspace_m4_audit_schema_is_safe(
     )
 
 
+def _public_safe_m4_transition_schema_payload(
+    stub: M4PostExecutionStateTransitionSchemaStub,
+) -> JsonObject:
+    return {
+        "m4_post_execution_state_transition_schema_stub_present": (
+            stub.m4_post_execution_state_transition_schema_stub_present
+        ),
+        "schema_version": stub.schema_version,
+        "transition_schema_id": stub.transition_schema_id,
+        "transition_schema_status": stub.transition_schema_status,
+        "real_state_transition_applied": stub.real_state_transition_applied,
+        "execution_enabled_now": stub.execution_enabled_now,
+        "future_executor_required": stub.future_executor_required,
+        "audit_receipt_required": stub.audit_receipt_required,
+        "required_transition_field_count": len(stub.required_transition_fields),
+        "sensitive_transition_payload_excluded": True,
+        "sensitive_transition_payload_exclusion_count": len(
+            stub.forbidden_transition_fields
+        ),
+        "allowed_future_transition_statuses": list(
+            stub.allowed_future_transition_statuses
+        ),
+        "provider_policy_required": stub.provider_policy_required,
+        "manual_operator_confirmation_required": (
+            stub.manual_operator_confirmation_required
+        ),
+        "provider_call_made": stub.provider_call_made,
+        "command_executed": stub.command_executed,
+        "automatic_retry_used": stub.automatic_retry_used,
+        "background_worker_started": stub.background_worker_started,
+        "production_db_touched": stub.production_db_touched,
+        "canonical_state_mutated": stub.canonical_state_mutated,
+        "review_enqueued": stub.review_enqueued,
+        "table_loop_used": stub.table_loop_used,
+        "behavior_memory_updated": stub.behavior_memory_updated,
+        "public_safe_transition_schema_summary": (
+            stub.public_safe_transition_schema_summary
+        ),
+        "public_safe": stub.public_safe,
+        "dev_only": stub.dev_only,
+        "not_authoritative": stub.not_authoritative,
+    }
+
+
+def _workspace_m4_transition_schema_is_safe(
+    stub: M4PostExecutionStateTransitionSchemaStub | None,
+) -> bool:
+    if stub is None or not stub.m4_post_execution_state_transition_schema_stub_present:
+        return False
+    if stub.transition_schema_status != "draft_not_applied":
+        return False
+    if not all(
+        (
+            stub.future_executor_required,
+            stub.audit_receipt_required,
+            bool(stub.required_transition_fields),
+            bool(stub.forbidden_transition_fields),
+            bool(stub.allowed_future_transition_statuses),
+            stub.provider_policy_required == "localhost_only",
+            stub.manual_operator_confirmation_required,
+            bool(stub.public_safe_transition_schema_summary),
+            stub.public_safe,
+            stub.dev_only,
+            stub.not_authoritative,
+        )
+    ):
+        return False
+    return not any(
+        (
+            stub.real_state_transition_applied,
+            stub.execution_enabled_now,
+            stub.provider_call_made,
+            stub.command_executed,
+            stub.automatic_retry_used,
+            stub.background_worker_started,
+            stub.production_db_touched,
+            stub.canonical_state_mutated,
+            stub.review_enqueued,
+            stub.table_loop_used,
+            stub.behavior_memory_updated,
+            stub.raw_provider_body_persisted,
+            stub.raw_model_output_persisted,
+            stub.filesystem_search_used,
+            stub.files_copied,
+            stub.archive_created,
+            stub.upload_attempted,
+            stub.email_sent,
+            stub.file_opened,
+            stub.settings_persisted,
+        )
+    )
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -14559,6 +14812,17 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_post_execution_transition_schema_integrated:
+        if not all(
+            (
+                workspace.overview_includes_m4_post_execution_transition_schema,
+                workspace.diagnostics_include_m4_post_execution_transition_schema,
+                _workspace_m4_transition_schema_is_safe(
+                    workspace.m4_post_execution_transition_schema_stub
+                ),
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -14763,6 +15027,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_m4_post_execution_transition_schema_integrated
+            and workspace.m4_post_execution_transition_schema_stub
+        ):
+            lines.extend(
+                _workspace_m4_transition_schema_overview_markdown(
+                    workspace.m4_post_execution_transition_schema_stub
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -14936,6 +15210,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_m4_audit_schema_diagnostics_markdown(
                     workspace.m4_post_execution_audit_schema_stub
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_post_execution_transition_schema_integrated
+            and workspace.m4_post_execution_transition_schema_stub
+        ):
+            lines.extend(
+                _workspace_m4_transition_schema_diagnostics_markdown(
+                    workspace.m4_post_execution_transition_schema_stub
                 )
             )
         if (
@@ -15238,6 +15522,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.m4_post_execution_audit_schema_stub
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_m4_post_execution_transition_schema_integrated
+            and workspace.m4_post_execution_transition_schema_stub
+        ):
+            recovery_html += _workspace_m4_transition_schema_overview_html(
+                workspace.m4_post_execution_transition_schema_stub
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -15270,6 +15562,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_m4_audit_schema_diagnostics_html(
                 workspace.m4_post_execution_audit_schema_stub
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_post_execution_transition_schema_integrated
+            and workspace.m4_post_execution_transition_schema_stub
+        ):
+            recovery_html += _workspace_m4_transition_schema_diagnostics_html(
+                workspace.m4_post_execution_transition_schema_stub
             )
         if (
             section.section_id == "overview"
@@ -15993,6 +16293,9 @@ def build_gui_observer_workspace_surface_summary(
     m4_post_execution_audit_schema_stub: (
         M4PostExecutionAuditReceiptSchemaStub | None
     ) = None,
+    m4_post_execution_transition_schema_stub: (
+        M4PostExecutionStateTransitionSchemaStub | None
+    ) = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -16015,6 +16318,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_recovery_executor_feature_flag_stub,
         m4_manual_operator_confirmation_ui_stub,
         m4_post_execution_audit_schema_stub,
+        m4_post_execution_transition_schema_stub,
     )
     advanced = next(
         (
@@ -16267,6 +16571,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         m4_post_execution_audit_schema_stub=(
             workspace.m4_post_execution_audit_schema_stub
+        ),
+        workspace_m4_post_execution_transition_schema_integrated=(
+            workspace.workspace_m4_post_execution_transition_schema_integrated
+        ),
+        overview_includes_m4_post_execution_transition_schema=(
+            workspace.overview_includes_m4_post_execution_transition_schema
+        ),
+        diagnostics_include_m4_post_execution_transition_schema=(
+            workspace.diagnostics_include_m4_post_execution_transition_schema
+        ),
+        m4_post_execution_transition_schema_stub=(
+            workspace.m4_post_execution_transition_schema_stub
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -16591,6 +16907,17 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_post_execution_transition_schema_integrated:
+        if not all(
+            (
+                summary.overview_includes_m4_post_execution_transition_schema,
+                summary.diagnostics_include_m4_post_execution_transition_schema,
+                _workspace_m4_transition_schema_is_safe(
+                    summary.m4_post_execution_transition_schema_stub
+                ),
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -16742,6 +17069,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_m4_transition_schema_overview_markdown(
+                summary.m4_post_execution_transition_schema_stub
+            )
+            if summary.workspace_m4_post_execution_transition_schema_integrated
+            and summary.m4_post_execution_transition_schema_stub
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -16887,6 +17222,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_m4_post_execution_audit_schema_integrated
             and summary.m4_post_execution_audit_schema_stub
+            else ()
+        ),
+        *(
+            _workspace_m4_transition_schema_diagnostics_markdown(
+                summary.m4_post_execution_transition_schema_stub
+            )
+            if summary.workspace_m4_post_execution_transition_schema_integrated
+            and summary.m4_post_execution_transition_schema_stub
             else ()
         ),
         *(
@@ -17142,6 +17485,16 @@ def render_gui_observer_workspace_surface_html(
         )
         diagnostics_recovery_html += _workspace_m4_audit_schema_diagnostics_html(
             summary.m4_post_execution_audit_schema_stub
+        )
+    if (
+        summary.workspace_m4_post_execution_transition_schema_integrated
+        and summary.m4_post_execution_transition_schema_stub
+    ):
+        overview_recovery_html += _workspace_m4_transition_schema_overview_html(
+            summary.m4_post_execution_transition_schema_stub
+        )
+        diagnostics_recovery_html += _workspace_m4_transition_schema_diagnostics_html(
+            summary.m4_post_execution_transition_schema_stub
         )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
@@ -20178,6 +20531,184 @@ def render_workspace_m4_post_execution_audit_schema_smoke_markdown(
                 "manual_operator_confirmation_required=true",
                 f"required_audit_field_count={payload.get('required_audit_field_count') or 0}",
                 "sensitive_payload_fields_excluded=true",
+                "provider_call_made=false",
+                "command_executed=false",
+                "automatic_retry_used=false",
+                "background_worker_started=false",
+                "production_db_touched=false",
+                "canonical_state_mutated=false",
+                "review_enqueued=false",
+                "table_loop_used=false",
+                "behavior_memory_updated=false",
+                "filesystem_search_used=false",
+                "public_safe=true",
+                "dev_only=true",
+                "not_authoritative=true",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
+
+
+def build_workspace_m4_post_execution_transition_schema_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    transition_stub: M4PostExecutionStateTransitionSchemaStub,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        m4_post_execution_transition_schema_stub=transition_stub,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        m4_post_execution_transition_schema_stub=transition_stub,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+        + surface_markdown
+        + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in (html + surface_html).casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    required_text = (
+        "Post-execution State Transition Schema Stub / 执行后状态转换 Schema 桩",
+        "Draft Not Applied / 草案且未应用",
+        "Real State Transition Applied / 真实状态转换已应用",
+        "Required Transition Fields / 必要转换字段",
+        "Sensitive Transition Payload Excluded / 敏感转换载荷已排除",
+        "Allowed Future Transition Statuses / 未来允许转换状态",
+        "Audit Receipt Required / 需要审计回执",
+        "Public-safe Transition Schema Summary / 公开安全转换 Schema 摘要",
+    )
+    required_text_visible = all(
+        text in markdown
+        and text in html
+        and text in surface_markdown
+        and text in surface_html
+        for text in required_text
+    )
+    unsafe_stub = replace(
+        transition_stub,
+        public_safe_transition_schema_summary="<script>alert(1)</script>",
+    )
+    unsafe_workspace = build_observer_workspace(
+        playback_summary,
+        m4_post_execution_transition_schema_stub=unsafe_stub,
+    )
+    unsafe_html = render_observer_workspace_html(unsafe_workspace)
+    html_escape_check_passed = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    success = all(
+        (
+            workspace.workspace_m4_post_execution_transition_schema_integrated,
+            workspace.overview_includes_m4_post_execution_transition_schema,
+            workspace.diagnostics_include_m4_post_execution_transition_schema,
+            surface.workspace_m4_post_execution_transition_schema_integrated,
+            surface.overview_includes_m4_post_execution_transition_schema,
+            surface.diagnostics_include_m4_post_execution_transition_schema,
+            _workspace_m4_transition_schema_is_safe(transition_stub),
+            required_text_visible,
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_m4_post_execution_transition_schema_integrated": (
+            workspace.workspace_m4_post_execution_transition_schema_integrated
+        ),
+        "overview_includes_m4_post_execution_transition_schema": (
+            workspace.overview_includes_m4_post_execution_transition_schema
+        ),
+        "diagnostics_include_m4_post_execution_transition_schema": (
+            workspace.diagnostics_include_m4_post_execution_transition_schema
+        ),
+        **_public_safe_m4_transition_schema_payload(transition_stub),
+        "public_safe_sensitive_transition_exclusion_summary_visible": True,
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_m4_post_execution_transition_schema_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    statuses = payload.get("allowed_future_transition_statuses") or []
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace M4 post-execution transition schema smoke",
+                "",
+                "工作区 M4 执行后转换 Schema smoke",
+                "",
+                "Post-execution State Transition Schema Stub / 执行后状态转换 Schema 桩",
+                "Draft Not Applied / 草案且未应用",
+                "Real State Transition Applied / 真实状态转换已应用",
+                "Required Transition Fields / 必要转换字段",
+                "Sensitive Transition Payload Excluded / 敏感转换载荷已排除",
+                "Allowed Future Transition Statuses / 未来允许转换状态",
+                *(f"- {value}" for value in statuses),
+                "Audit Receipt Required / 需要审计回执",
+                "Public-safe Transition Schema Summary / 公开安全转换 Schema 摘要",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "workspace_m4_post_execution_transition_schema_integrated=true",
+                "overview_includes_m4_post_execution_transition_schema=true",
+                "diagnostics_include_m4_post_execution_transition_schema=true",
+                f"transition_schema_status={payload.get('transition_schema_status') or 'none'}",
+                "real_state_transition_applied=false",
+                "execution_enabled_now=false",
+                "future_executor_required=true",
+                "audit_receipt_required=true",
+                "provider_policy_required=localhost_only",
+                "manual_operator_confirmation_required=true",
+                f"required_transition_field_count={payload.get('required_transition_field_count') or 0}",
+                "sensitive_transition_payload_excluded=true",
                 "provider_call_made=false",
                 "command_executed=false",
                 "automatic_retry_used=false",

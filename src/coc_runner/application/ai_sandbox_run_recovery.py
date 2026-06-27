@@ -1501,6 +1501,56 @@ class M4PostExecutionStateTransitionSchemaStub:
         return payload
 
 
+@dataclass(frozen=True)
+class M4NoopRecoveryExecutorContractStub:
+    m4_noop_recovery_executor_contract_stub_present: bool
+    schema_version: int = 1
+    executor_contract_id: str = "m4_noop_recovery_executor_contract_v1"
+    executor_contract_status: str = "noop_stub_refuses_execution"
+    real_executor_implemented: bool = False
+    execution_enabled_now: bool = False
+    entry_gate_required: bool = True
+    entry_gate_allows_execution: bool = False
+    feature_flag_required: bool = True
+    feature_flag_enabled: bool = False
+    manual_operator_confirmation_required: bool = True
+    manual_operator_confirmation_present: bool = False
+    audit_receipt_schema_required: bool = True
+    state_transition_schema_required: bool = True
+    provider_policy_required: str = "localhost_only"
+    accepted_future_commands: tuple[str, ...] = field(default_factory=tuple)
+    current_stub_result: str = "refused_noop_execution_disabled"
+    real_audit_receipt_emitted: bool = False
+    real_state_transition_applied: bool = False
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_executor_contract_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["accepted_future_commands"] = list(self.accepted_future_commands)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -1547,6 +1597,13 @@ M4_ALLOWED_FUTURE_TRANSITION_STATUSES: tuple[str, ...] = (
     "skip_completed_with_audit",
     "abort_completed_with_audit",
     "no_op_completed_with_audit",
+)
+
+M4_NOOP_ACCEPTED_FUTURE_COMMANDS: tuple[str, ...] = (
+    "retry_with_audit",
+    "skip_with_audit",
+    "abort_with_audit",
+    "no_op_with_audit",
 )
 
 
@@ -15015,6 +15072,317 @@ def render_m4_post_execution_state_transition_schema_stub_smoke_markdown(
     )
 
 
+def build_m4_noop_recovery_executor_contract_stub() -> (
+    M4NoopRecoveryExecutorContractStub
+):
+    stub = M4NoopRecoveryExecutorContractStub(
+        m4_noop_recovery_executor_contract_stub_present=True,
+        accepted_future_commands=M4_NOOP_ACCEPTED_FUTURE_COMMANDS,
+        public_safe_executor_contract_summary=(
+            "No-op executor contract is drafted; current stub refuses "
+            "execution and performs no side effects."
+        ),
+    )
+    return sanitize_m4_noop_recovery_executor_contract_stub(stub)
+
+
+def sanitize_m4_noop_recovery_executor_contract_stub(
+    stub: M4NoopRecoveryExecutorContractStub,
+) -> M4NoopRecoveryExecutorContractStub:
+    text = json.dumps(stub.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m4_noop_recovery_executor_contract_stub()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_noop_recovery_executor_contract_stub()
+    if stub.schema_version != 1:
+        return _empty_m4_noop_recovery_executor_contract_stub()
+    if stub.executor_contract_id != "m4_noop_recovery_executor_contract_v1":
+        return _empty_m4_noop_recovery_executor_contract_stub()
+    if stub.executor_contract_status != "noop_stub_refuses_execution":
+        return _empty_m4_noop_recovery_executor_contract_stub()
+    if tuple(stub.accepted_future_commands) != M4_NOOP_ACCEPTED_FUTURE_COMMANDS:
+        return _empty_m4_noop_recovery_executor_contract_stub()
+    if any(
+        (
+            stub.real_executor_implemented,
+            stub.execution_enabled_now,
+            stub.entry_gate_allows_execution,
+            stub.feature_flag_enabled,
+            stub.manual_operator_confirmation_present,
+            stub.real_audit_receipt_emitted,
+            stub.real_state_transition_applied,
+            stub.provider_call_made,
+            stub.command_executed,
+            stub.automatic_retry_used,
+            stub.background_worker_started,
+            stub.production_db_touched,
+            stub.canonical_state_mutated,
+            stub.review_enqueued,
+            stub.table_loop_used,
+            stub.behavior_memory_updated,
+            stub.raw_provider_body_persisted,
+            stub.raw_model_output_persisted,
+            stub.filesystem_search_used,
+            stub.files_copied,
+            stub.archive_created,
+            stub.upload_attempted,
+            stub.email_sent,
+            stub.file_opened,
+            stub.settings_persisted,
+        )
+    ):
+        return _empty_m4_noop_recovery_executor_contract_stub()
+    if not all(
+        (
+            stub.m4_noop_recovery_executor_contract_stub_present,
+            stub.entry_gate_required,
+            stub.feature_flag_required,
+            stub.manual_operator_confirmation_required,
+            stub.audit_receipt_schema_required,
+            stub.state_transition_schema_required,
+            stub.provider_policy_required == "localhost_only",
+            stub.current_stub_result == "refused_noop_execution_disabled",
+            bool(stub.public_safe_executor_contract_summary),
+            stub.public_safe,
+            stub.dev_only,
+            stub.not_authoritative,
+        )
+    ):
+        return _empty_m4_noop_recovery_executor_contract_stub()
+    return stub
+
+
+def render_m4_noop_recovery_executor_contract_stub_markdown(
+    stub: M4NoopRecoveryExecutorContractStub,
+) -> str:
+    commands = "\n".join(f"- {value}" for value in stub.accepted_future_commands)
+    return "\n".join(
+        (
+            "# No-op Recovery Executor Contract Stub / No-op 恢复执行器契约桩",
+            "",
+            "No-op Stub Refuses Execution / No-op 桩拒绝执行",
+            f"executor_contract_id={stub.executor_contract_id}",
+            f"executor_contract_status={stub.executor_contract_status}",
+            "Real Executor Implemented / 真实执行器已实现",
+            f"real_executor_implemented={str(stub.real_executor_implemented).lower()}",
+            f"execution_enabled_now={str(stub.execution_enabled_now).lower()}",
+            "Entry Gate Required / 需要入口闸门",
+            f"entry_gate_required={str(stub.entry_gate_required).lower()}",
+            f"entry_gate_allows_execution={str(stub.entry_gate_allows_execution).lower()}",
+            "Feature Flag Required / 需要功能开关",
+            f"feature_flag_required={str(stub.feature_flag_required).lower()}",
+            f"feature_flag_enabled={str(stub.feature_flag_enabled).lower()}",
+            f"manual_operator_confirmation_required={str(stub.manual_operator_confirmation_required).lower()}",
+            f"manual_operator_confirmation_present={str(stub.manual_operator_confirmation_present).lower()}",
+            "Audit Receipt Schema Required / 需要审计回执 Schema",
+            f"audit_receipt_schema_required={str(stub.audit_receipt_schema_required).lower()}",
+            "State Transition Schema Required / 需要状态转换 Schema",
+            f"state_transition_schema_required={str(stub.state_transition_schema_required).lower()}",
+            f"provider_policy_required={stub.provider_policy_required}",
+            "",
+            "## Accepted Future Commands / 未来接受命令",
+            commands,
+            "",
+            "Current Stub Result / 当前桩结果",
+            f"current_stub_result={stub.current_stub_result}",
+            "real_audit_receipt_emitted=false",
+            "real_state_transition_applied=false",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+            "",
+            "## Public-safe Executor Contract Summary / 公开安全执行器契约摘要",
+            stub.public_safe_executor_contract_summary,
+        )
+    )
+
+
+def render_m4_noop_recovery_executor_contract_stub_html(
+    stub: M4NoopRecoveryExecutorContractStub,
+) -> str:
+    commands = "".join(
+        f"<li>{escape(value)}</li>" for value in stub.accepted_future_commands
+    )
+    return (
+        '<section class="m4-noop-executor-contract-stub" '
+        'data-execution-disabled="true">'
+        "<h2>No-op Recovery Executor Contract Stub / No-op 恢复执行器契约桩</h2>"
+        "<p>No-op Stub Refuses Execution / No-op 桩拒绝执行</p>"
+        f"<p>executor_contract_id={escape(stub.executor_contract_id)}; "
+        f"executor_contract_status={escape(stub.executor_contract_status)}</p>"
+        "<p>Real Executor Implemented / 真实执行器已实现: "
+        f"{str(stub.real_executor_implemented).lower()}; "
+        f"execution_enabled_now={str(stub.execution_enabled_now).lower()}</p>"
+        "<p>Entry Gate Required / 需要入口闸门: true; "
+        "Feature Flag Required / 需要功能开关: true; "
+        "Audit Receipt Schema Required / 需要审计回执 Schema: true; "
+        "State Transition Schema Required / 需要状态转换 Schema: true</p>"
+        "<h3>Accepted Future Commands / 未来接受命令</h3>"
+        f"<ul>{commands}</ul>"
+        "<p>Current Stub Result / 当前桩结果: "
+        f"{escape(stub.current_stub_result)}</p>"
+        "<p>real_audit_receipt_emitted=false; "
+        "real_state_transition_applied=false; provider_call_made=false; "
+        "command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Executor Contract Summary / 公开安全执行器契约摘要</h3>"
+        f"<p>{escape(stub.public_safe_executor_contract_summary)}</p>"
+        "</section>"
+    )
+
+
+def _m4_noop_executor_contract_html_escape_check(
+    stub: M4NoopRecoveryExecutorContractStub,
+) -> bool:
+    unsafe = replace(
+        stub,
+        public_safe_executor_contract_summary="<script>alert(1)</script>",
+    )
+    html = render_m4_noop_recovery_executor_contract_stub_html(unsafe)
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_noop_recovery_executor_contract_stub_smoke_summary() -> JsonObject:
+    stub = build_m4_noop_recovery_executor_contract_stub()
+    markdown = render_m4_noop_recovery_executor_contract_stub_markdown(stub)
+    html = render_m4_noop_recovery_executor_contract_stub_html(stub)
+    combined = json.dumps(stub.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            stub.m4_noop_recovery_executor_contract_stub_present,
+            stub.executor_contract_status == "noop_stub_refuses_execution",
+            not stub.real_executor_implemented,
+            not stub.execution_enabled_now,
+            stub.entry_gate_required,
+            not stub.entry_gate_allows_execution,
+            stub.feature_flag_required,
+            not stub.feature_flag_enabled,
+            stub.manual_operator_confirmation_required,
+            not stub.manual_operator_confirmation_present,
+            stub.audit_receipt_schema_required,
+            stub.state_transition_schema_required,
+            stub.provider_policy_required == "localhost_only",
+            tuple(stub.accepted_future_commands) == M4_NOOP_ACCEPTED_FUTURE_COMMANDS,
+            stub.current_stub_result == "refused_noop_execution_disabled",
+            not stub.real_audit_receipt_emitted,
+            not stub.real_state_transition_applied,
+            not stub.provider_call_made,
+            not stub.command_executed,
+            not stub.automatic_retry_used,
+            not stub.background_worker_started,
+            not stub.production_db_touched,
+            not stub.canonical_state_mutated,
+            not stub.review_enqueued,
+            not stub.table_loop_used,
+            not stub.behavior_memory_updated,
+            _m4_noop_executor_contract_html_escape_check(stub),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **stub.as_payload(),
+        "accepted_future_commands_present": bool(stub.accepted_future_commands),
+        "public_safe_executor_contract_summary_present": bool(
+            stub.public_safe_executor_contract_summary
+        ),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": _m4_noop_executor_contract_html_escape_check(
+            stub
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_noop_recovery_executor_contract_stub_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    commands = payload.get("accepted_future_commands") or []
+    return "\n".join(
+        (
+            "# M4 no-op recovery executor contract smoke",
+            "",
+            "M4 No-op 恢复执行器契约 smoke",
+            "",
+            "No-op Recovery Executor Contract Stub / No-op 恢复执行器契约桩",
+            "No-op Stub Refuses Execution / No-op 桩拒绝执行",
+            "Real Executor Implemented / 真实执行器已实现",
+            "Accepted Future Commands / 未来接受命令",
+            *(f"- {value}" for value in commands),
+            "Current Stub Result / 当前桩结果",
+            "Entry Gate Required / 需要入口闸门",
+            "Feature Flag Required / 需要功能开关",
+            "Audit Receipt Schema Required / 需要审计回执 Schema",
+            "State Transition Schema Required / 需要状态转换 Schema",
+            "Public-safe Executor Contract Summary / 公开安全执行器契约摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"executor_contract_id={payload.get('executor_contract_id') or 'none'}",
+            f"executor_contract_status={payload.get('executor_contract_status') or 'none'}",
+            "m4_noop_recovery_executor_contract_stub_present=true",
+            "real_executor_implemented=false",
+            "execution_enabled_now=false",
+            "entry_gate_required=true",
+            "entry_gate_allows_execution=false",
+            "feature_flag_required=true",
+            "feature_flag_enabled=false",
+            "manual_operator_confirmation_required=true",
+            "manual_operator_confirmation_present=false",
+            "audit_receipt_schema_required=true",
+            "state_transition_schema_required=true",
+            "provider_policy_required=localhost_only",
+            "current_stub_result=refused_noop_execution_disabled",
+            "real_audit_receipt_emitted=false",
+            "real_state_transition_applied=false",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -16924,5 +17292,19 @@ def _empty_m4_post_execution_state_transition_schema_stub() -> (
         public_safe_transition_schema_summary=(
             "Post-execution state transition schema stub failed public-safe "
             "validation; no transition is applied."
+        ),
+    )
+
+
+def _empty_m4_noop_recovery_executor_contract_stub() -> (
+    M4NoopRecoveryExecutorContractStub
+):
+    return M4NoopRecoveryExecutorContractStub(
+        m4_noop_recovery_executor_contract_stub_present=False,
+        executor_contract_status="noop_stub_invalid_refuses_execution",
+        current_stub_result="refused_noop_contract_validation_failed",
+        public_safe_executor_contract_summary=(
+            "No-op recovery executor contract failed public-safe validation; "
+            "execution remains disabled and no side effects occur."
         ),
     )

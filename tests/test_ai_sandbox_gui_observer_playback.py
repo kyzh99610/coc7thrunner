@@ -71,6 +71,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m4_recovery_planning_smoke_summary,
     build_workspace_m4_activation_stubs_smoke_summary,
     build_workspace_m4_post_execution_audit_schema_smoke_summary,
+    build_workspace_m4_post_execution_transition_schema_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -149,6 +150,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m4_recovery_planning_smoke_markdown,
     render_workspace_m4_activation_stubs_smoke_markdown,
     render_workspace_m4_post_execution_audit_schema_smoke_markdown,
+    render_workspace_m4_post_execution_transition_schema_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -194,6 +196,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_recovery_executor_feature_flag_stub,
     build_m4_manual_operator_confirmation_ui_stub,
     build_m4_post_execution_audit_receipt_schema_stub,
+    build_m4_post_execution_state_transition_schema_stub,
     build_recovery_action_plan,
     build_recovery_confirmation_decision,
     build_recovery_confirmation_preview,
@@ -7049,6 +7052,85 @@ def test_workspace_m4_audit_schema_is_public_safe_and_visible(
         assert "production_db_payload" not in output
         assert "raw_provider_body=" not in output
         assert "raw_model_output=" not in output
+    assert smoke["provider_call_made"] is False
+    assert smoke["command_executed"] is False
+    assert smoke["automatic_retry_used"] is False
+    assert smoke["background_worker_started"] is False
+    assert smoke["production_db_touched"] is False
+    assert smoke["canonical_state_mutated"] is False
+    assert smoke["review_enqueued"] is False
+    assert smoke["table_loop_used"] is False
+    assert smoke["behavior_memory_updated"] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+
+
+def test_workspace_m4_transition_schema_is_public_safe_and_visible(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    transition_stub = build_m4_post_execution_state_transition_schema_stub()
+    workspace = build_observer_workspace(
+        playback,
+        m4_post_execution_transition_schema_stub=transition_stub,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        m4_post_execution_transition_schema_stub=transition_stub,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_m4_post_execution_transition_schema_smoke_summary(
+        playback,
+        transition_stub,
+    )
+    smoke_markdown = (
+        render_workspace_m4_post_execution_transition_schema_smoke_markdown(smoke)
+    )
+
+    assert workspace.workspace_m4_post_execution_transition_schema_integrated is True
+    assert workspace.overview_includes_m4_post_execution_transition_schema is True
+    assert workspace.diagnostics_include_m4_post_execution_transition_schema is True
+    assert surface.workspace_m4_post_execution_transition_schema_integrated is True
+    assert smoke["success"] is True
+    assert smoke["transition_schema_status"] == "draft_not_applied"
+    assert smoke["real_state_transition_applied"] is False
+    assert smoke["execution_enabled_now"] is False
+    assert smoke["future_executor_required"] is True
+    assert smoke["audit_receipt_required"] is True
+    assert smoke["provider_policy_required"] == "localhost_only"
+    assert smoke["manual_operator_confirmation_required"] is True
+    assert smoke["sensitive_transition_payload_excluded"] is True
+    for text in (
+        "Post-execution State Transition Schema Stub / 执行后状态转换 Schema 桩",
+        "Draft Not Applied / 草案且未应用",
+        "Real State Transition Applied / 真实状态转换已应用",
+        "Required Transition Fields / 必要转换字段",
+        "Sensitive Transition Payload Excluded / 敏感转换载荷已排除",
+        "Allowed Future Transition Statuses / 未来允许转换状态",
+        "Audit Receipt Required / 需要审计回执",
+        "Public-safe Transition Schema Summary / 公开安全转换 Schema 摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    for output in (markdown, html, surface_markdown, surface_html, smoke_markdown):
+        assert "private_notes" not in output
+        assert "secret_state" not in output
+        assert "production_db_payload" not in output
+        assert "raw_provider_body=" not in output
+        assert "raw_model_output=" not in output
+    for status in (
+        "retry_completed_with_audit",
+        "skip_completed_with_audit",
+        "abort_completed_with_audit",
+    ):
+        assert status in markdown
     assert smoke["provider_call_made"] is False
     assert smoke["command_executed"] is False
     assert smoke["automatic_retry_used"] is False
