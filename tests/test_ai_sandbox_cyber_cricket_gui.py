@@ -238,6 +238,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_COMMAND_PLANNING_CLOSURE_SMOKE_JSON_NAME,
     M4_COMMAND_PLANNING_CLOSURE_SMOKE_MD_NAME,
     M4_COMMAND_PLANNING_CLOSURE_PREVIEW_NAME,
+    WORKSPACE_M4_COMMAND_PLANNING_CLOSURE_SMOKE_JSON_NAME,
+    WORKSPACE_M4_COMMAND_PLANNING_CLOSURE_SMOKE_MD_NAME,
+    WORKSPACE_M4_COMMAND_PLANNING_CLOSURE_PREVIEW_NAME,
+    M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_JSON_NAME,
+    M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_MD_NAME,
+    M4_EXECUTOR_IMPLEMENTATION_BLOCKER_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -4109,6 +4115,41 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / M4_COMMAND_PLANNING_CLOSURE_SMOKE_JSON_NAME).exists()
     assert (tmp_path / M4_COMMAND_PLANNING_CLOSURE_SMOKE_MD_NAME).exists()
     assert (tmp_path / M4_COMMAND_PLANNING_CLOSURE_PREVIEW_NAME).exists()
+    workspace_closure = payload[
+        "workspace_m4_command_planning_closure_smoke_summary"
+    ]
+    assert workspace_closure["success"] is True
+    assert workspace_closure[
+        "workspace_m4_command_planning_closure_integrated"
+    ] is True
+    assert workspace_closure["command_planning_closed"] is True
+    assert workspace_closure["accepted_for_real_execution"] is False
+    assert workspace_closure["execution_enabled_now"] is False
+    assert workspace_closure["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_M4_COMMAND_PLANNING_CLOSURE_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_COMMAND_PLANNING_CLOSURE_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_COMMAND_PLANNING_CLOSURE_PREVIEW_NAME).exists()
+    blocker = payload["m4_executor_implementation_blocker_smoke_summary"]
+    assert blocker["success"] is True
+    assert blocker["blocker_status"] == "implementation_blocked_execution_disabled"
+    assert blocker["real_executor_implementation_allowed_now"] is False
+    assert blocker["real_execution_allowed_now"] is False
+    assert blocker["accepted_for_future_executor_design"] is True
+    assert blocker["command_planning_closed"] is True
+    assert "explicit_executor_feature_flag_implementation" in blocker[
+        "required_before_implementation"
+    ]
+    assert "real_command_envelope_validator" in blocker[
+        "required_before_implementation"
+    ]
+    assert "feature_flag_absent" in blocker["current_blockers"]
+    assert "provider_call" in blocker["strictly_forbidden_now"]
+    assert blocker["provider_call_made"] is False
+    assert blocker["command_executed"] is False
+    assert blocker["forbidden_hits"] == []
+    assert (tmp_path / M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M4_EXECUTOR_IMPLEMENTATION_BLOCKER_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -6921,11 +6962,46 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     ):
         assert text in closure_md
     assert "M4 Command Planning Closure" in closure_html
+    workspace_closure_md = (
+        tmp_path / WORKSPACE_M4_COMMAND_PLANNING_CLOSURE_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_closure_html = (
+        tmp_path / WORKSPACE_M4_COMMAND_PLANNING_CLOSURE_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "workspace_m4_command_planning_closure_integrated=true" in workspace_closure_md
+    assert "M4 Command Planning Closure" in workspace_closure_html
+    assert "Public-safe Command Planning Closure Summary" in workspace_closure_html
+    blocker_md = (
+        tmp_path / M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    blocker_html = (
+        tmp_path / M4_EXECUTOR_IMPLEMENTATION_BLOCKER_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "M4 Executor Implementation Blocker Rollup / M4 执行器实现阻止汇总",
+        "Implementation Blocked Execution Disabled / 实现被阻止且执行禁用",
+        "Real Executor Implementation Allowed Now / 当前允许实现真实执行器",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "Required Before Implementation / 实现前必要项",
+        "Current Blockers / 当前阻止项",
+        "Strictly Forbidden Now / 当前严格禁止",
+        "blocker_status=implementation_blocked_execution_disabled",
+        "real_executor_implementation_allowed_now=false",
+        "real_execution_allowed_now=false",
+        "provider_call_made=false",
+        "command_executed=false",
+    ):
+        assert text in blocker_md
+    assert "M4 Executor Implementation Blocker Rollup" in blocker_html
     for output in (
         workspace_acceptance_md,
         workspace_acceptance_html,
         closure_md,
         closure_html,
+        workspace_closure_md,
+        workspace_closure_html,
+        blocker_md,
+        blocker_html,
     ):
         for marker in (
             "raw_provider_body=",
@@ -6934,8 +7010,14 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
             "secret_state",
         ):
             assert marker not in output
-    assert "<script" not in (workspace_acceptance_html + closure_html).casefold()
-    assert "src=" not in (workspace_acceptance_html + closure_html).casefold()
+    public_html = (
+        workspace_acceptance_html
+        + closure_html
+        + workspace_closure_html
+        + blocker_html
+    ).casefold()
+    assert "<script" not in public_html
+    assert "src=" not in public_html
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

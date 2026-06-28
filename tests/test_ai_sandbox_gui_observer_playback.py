@@ -77,6 +77,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m4_pre_execution_dry_receipt_smoke_summary,
     build_workspace_m4_command_validation_matrix_smoke_summary,
     build_workspace_m4_command_planning_acceptance_smoke_summary,
+    build_workspace_m4_command_planning_closure_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -161,6 +162,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m4_pre_execution_dry_receipt_smoke_markdown,
     render_workspace_m4_command_validation_matrix_smoke_markdown,
     render_workspace_m4_command_planning_acceptance_smoke_markdown,
+    render_workspace_m4_command_planning_closure_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -213,6 +215,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_pre_execution_dry_command_receipt_stub,
     build_m4_future_command_validation_matrix_stub,
     build_m4_command_planning_acceptance_gate,
+    build_m4_command_planning_closure_record,
     build_recovery_action_plan,
     build_recovery_confirmation_decision,
     build_recovery_confirmation_preview,
@@ -7516,6 +7519,116 @@ def test_workspace_m4_command_planning_acceptance_is_public_safe_and_visible(
         "Current Blockers / 当前阻止项",
         "Future Required Work / 未来必要工作",
         "Public-safe Command Planning Acceptance Summary / 公开安全命令规划验收摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    for output in (markdown, html, surface_markdown, surface_html, smoke_markdown):
+        for marker in (
+            "raw_provider_body=",
+            "raw_model_output=",
+            "private_notes",
+            "secret_state",
+        ):
+            assert marker not in output
+    for key in (
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["forbidden_hits"] == []
+
+
+def test_workspace_m4_command_planning_closure_is_public_safe_and_visible(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    command_envelope = build_m4_future_executor_command_envelope_schema_stub()
+    dry_receipt = build_m4_pre_execution_dry_command_receipt_stub()
+    validation_matrix = build_m4_future_command_validation_matrix_stub()
+    noop_contract = build_m4_noop_recovery_executor_contract_stub()
+    entry_gate = M4RecoveryExecutorEntryGate(
+        m4_recovery_executor_entry_gate_present=True
+    )
+    feature_flag = build_m4_recovery_executor_feature_flag_stub()
+    confirmation_ui = build_m4_manual_operator_confirmation_ui_stub()
+    audit_schema = build_m4_post_execution_audit_receipt_schema_stub()
+    transition_schema = build_m4_post_execution_state_transition_schema_stub()
+    acceptance_gate = build_m4_command_planning_acceptance_gate(
+        command_envelope,
+        dry_receipt,
+        validation_matrix,
+        noop_contract,
+        entry_gate,
+        feature_flag,
+        confirmation_ui,
+        audit_schema,
+        transition_schema,
+    )
+    closure = build_m4_command_planning_closure_record(
+        acceptance_gate,
+        validation_matrix,
+        dry_receipt,
+        command_envelope,
+        noop_contract,
+        entry_gate,
+        feature_flag,
+        confirmation_ui,
+        audit_schema,
+        transition_schema,
+    )
+    workspace = build_observer_workspace(
+        playback,
+        m4_command_planning_closure_record=closure,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        m4_command_planning_closure_record=closure,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_m4_command_planning_closure_smoke_summary(
+        playback,
+        closure,
+    )
+    smoke_markdown = render_workspace_m4_command_planning_closure_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_m4_command_planning_closure_integrated is True
+    assert workspace.overview_includes_m4_command_planning_closure is True
+    assert workspace.diagnostics_include_m4_command_planning_closure is True
+    assert surface.workspace_m4_command_planning_closure_integrated is True
+    assert smoke["success"] is True
+    assert smoke["closure_status"] == (
+        "closed_for_future_executor_design_execution_disabled"
+    )
+    assert smoke["command_planning_closed"] is True
+    assert smoke["accepted_for_future_executor_design"] is True
+    assert smoke["accepted_for_real_execution"] is False
+    assert smoke["execution_enabled_now"] is False
+    for text in (
+        "M4 Command Planning Closure / M4 命令规划封口",
+        "Closed for Future Executor Design Execution Disabled / 已封口供未来执行器设计但执行禁用",
+        "Command Planning Closed / 命令规划已封口",
+        "Accepted for Future Executor Design / 已验收供未来执行器设计",
+        "Accepted for Real Execution / 已验收可真实执行",
+        "Closure Evidence / 封口证据",
+        "Accepted Limitations / 已接受限制",
+        "Future Required Work / 未来必要工作",
+        "Public-safe Command Planning Closure Summary / 公开安全命令规划封口摘要",
     ):
         assert text in markdown
         assert text in html

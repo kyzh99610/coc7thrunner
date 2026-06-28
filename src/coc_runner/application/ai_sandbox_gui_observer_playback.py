@@ -45,6 +45,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4PreExecutionDryCommandReceiptStub,
     M4FutureCommandValidationMatrixStub,
     M4CommandPlanningAcceptanceGate,
+    M4CommandPlanningClosureRecord,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1687,6 +1688,12 @@ class ObserverWorkspace:
     m4_command_planning_acceptance_gate: (
         M4CommandPlanningAcceptanceGate | None
     ) = None
+    workspace_m4_command_planning_closure_integrated: bool = False
+    overview_includes_m4_command_planning_closure: bool = False
+    diagnostics_include_m4_command_planning_closure: bool = False
+    m4_command_planning_closure_record: (
+        M4CommandPlanningClosureRecord | None
+    ) = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1849,6 +1856,13 @@ class ObserverWorkspace:
             if self.m4_command_planning_acceptance_gate
             else None
         )
+        payload["m4_command_planning_closure_record"] = (
+            _public_safe_m4_command_planning_closure_payload(
+                self.m4_command_planning_closure_record
+            )
+            if self.m4_command_planning_closure_record
+            else None
+        )
         return payload
 
 
@@ -1993,6 +2007,12 @@ class GuiObserverWorkspaceSurface:
     diagnostics_include_m4_command_planning_acceptance: bool = False
     m4_command_planning_acceptance_gate: (
         M4CommandPlanningAcceptanceGate | None
+    ) = None
+    workspace_m4_command_planning_closure_integrated: bool = False
+    overview_includes_m4_command_planning_closure: bool = False
+    diagnostics_include_m4_command_planning_closure: bool = False
+    m4_command_planning_closure_record: (
+        M4CommandPlanningClosureRecord | None
     ) = None
     filesystem_search_used: bool = False
     files_copied: bool = False
@@ -2153,6 +2173,13 @@ class GuiObserverWorkspaceSurface:
                 self.m4_command_planning_acceptance_gate
             )
             if self.m4_command_planning_acceptance_gate
+            else None
+        )
+        payload["m4_command_planning_closure_record"] = (
+            _public_safe_m4_command_planning_closure_payload(
+                self.m4_command_planning_closure_record
+            )
+            if self.m4_command_planning_closure_record
             else None
         )
         return payload
@@ -13633,6 +13660,89 @@ def _workspace_m4_command_planning_acceptance_diagnostics_html(
     )
 
 
+def _workspace_m4_command_planning_closure_overview_markdown(
+    record: M4CommandPlanningClosureRecord,
+) -> tuple[str, ...]:
+    return (
+        "M4 Command Planning Closure / M4 命令规划封口",
+        "Closed for Future Executor Design Execution Disabled / 已封口供未来执行器设计但执行禁用",
+        f"closure_status={record.closure_status}",
+        "Command Planning Closed / 命令规划已封口",
+        "command_planning_closed=true",
+        "Accepted for Future Executor Design / 已验收供未来执行器设计",
+        "accepted_for_future_executor_design=true",
+        "Accepted for Real Execution / 已验收可真实执行",
+        "accepted_for_real_execution=false",
+        "execution_enabled_now=false",
+    )
+
+
+def _workspace_m4_command_planning_closure_diagnostics_markdown(
+    record: M4CommandPlanningClosureRecord,
+) -> tuple[str, ...]:
+    return (
+        "Closure Evidence / 封口证据",
+        *(f"- {value}" for value in record.closure_evidence),
+        "Accepted Limitations / 已接受限制",
+        *(f"- {value}" for value in record.accepted_limitations),
+        "Future Required Work / 未来必要工作",
+        *(f"- {value}" for value in record.future_required_work),
+        "Public-safe Command Planning Closure Summary / 公开安全命令规划封口摘要",
+        record.public_safe_command_planning_closure_summary,
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+    )
+
+
+def _workspace_m4_command_planning_closure_overview_html(
+    record: M4CommandPlanningClosureRecord,
+) -> str:
+    return (
+        '<section class="workspace-m4-command-planning-closure" data-executed="false">'
+        "<h3>M4 Command Planning Closure / M4 命令规划封口</h3>"
+        "<p>Closed for Future Executor Design Execution Disabled / "
+        "已封口供未来执行器设计但执行禁用</p>"
+        f"<p>closure_status={escape(record.closure_status)}; "
+        "Command Planning Closed / 命令规划已封口: true; "
+        "Accepted for Future Executor Design / 已验收供未来执行器设计: true; "
+        "Accepted for Real Execution / 已验收可真实执行: false; "
+        "execution_enabled_now=false</p></section>"
+    )
+
+
+def _workspace_m4_command_planning_closure_diagnostics_html(
+    record: M4CommandPlanningClosureRecord,
+) -> str:
+    evidence = "".join(
+        f"<li>{escape(value)}</li>" for value in record.closure_evidence
+    )
+    limitations = "".join(
+        f"<li>{escape(value)}</li>" for value in record.accepted_limitations
+    )
+    work = "".join(
+        f"<li>{escape(value)}</li>" for value in record.future_required_work
+    )
+    return (
+        '<section class="workspace-m4-command-planning-closure-diagnostics">'
+        f"<h4>Closure Evidence / 封口证据</h4><ul>{evidence}</ul>"
+        f"<h4>Accepted Limitations / 已接受限制</h4><ul>{limitations}</ul>"
+        f"<h4>Future Required Work / 未来必要工作</h4><ul>{work}</ul>"
+        "<h4>Public-safe Command Planning Closure Summary / 公开安全命令规划封口摘要</h4>"
+        f"<p>{escape(record.public_safe_command_planning_closure_summary)}</p>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p></section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -13915,6 +14025,18 @@ def _workspace_from_surface(
         m4_command_planning_acceptance_gate=(
             summary.m4_command_planning_acceptance_gate
         ),
+        workspace_m4_command_planning_closure_integrated=(
+            summary.workspace_m4_command_planning_closure_integrated
+        ),
+        overview_includes_m4_command_planning_closure=(
+            summary.overview_includes_m4_command_planning_closure
+        ),
+        diagnostics_include_m4_command_planning_closure=(
+            summary.diagnostics_include_m4_command_planning_closure
+        ),
+        m4_command_planning_closure_record=(
+            summary.m4_command_planning_closure_record
+        ),
     )
 
 
@@ -13966,6 +14088,9 @@ def build_observer_workspace(
     ) = None,
     m4_command_planning_acceptance_gate: (
         M4CommandPlanningAcceptanceGate | None
+    ) = None,
+    m4_command_planning_closure_record: (
+        M4CommandPlanningClosureRecord | None
     ) = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
@@ -14401,6 +14526,19 @@ def build_observer_workspace(
             and m4_command_planning_acceptance_gate.m4_command_planning_acceptance_gate_present
         ),
         m4_command_planning_acceptance_gate=m4_command_planning_acceptance_gate,
+        workspace_m4_command_planning_closure_integrated=bool(
+            m4_command_planning_closure_record
+            and m4_command_planning_closure_record.m4_command_planning_closure_record_present
+        ),
+        overview_includes_m4_command_planning_closure=bool(
+            m4_command_planning_closure_record
+            and m4_command_planning_closure_record.m4_command_planning_closure_record_present
+        ),
+        diagnostics_include_m4_command_planning_closure=bool(
+            m4_command_planning_closure_record
+            and m4_command_planning_closure_record.m4_command_planning_closure_record_present
+        ),
+        m4_command_planning_closure_record=m4_command_planning_closure_record,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -15706,6 +15844,95 @@ def _workspace_m4_command_planning_acceptance_is_safe(
     ))
 
 
+def _public_safe_m4_command_planning_closure_payload(
+    record: M4CommandPlanningClosureRecord,
+) -> JsonObject:
+    return {
+        "m4_command_planning_closure_record_present": (
+            record.m4_command_planning_closure_record_present
+        ),
+        "schema_version": record.schema_version,
+        "command_planning_closure_id": record.command_planning_closure_id,
+        "closure_status": record.closure_status,
+        "command_planning_closed": record.command_planning_closed,
+        "accepted_for_future_executor_design": (
+            record.accepted_for_future_executor_design
+        ),
+        "accepted_for_real_execution": record.accepted_for_real_execution,
+        "execution_enabled_now": record.execution_enabled_now,
+        "command_envelope_schema_valid": record.command_envelope_schema_valid,
+        "dry_receipt_schema_valid": record.dry_receipt_schema_valid,
+        "validation_matrix_valid": record.validation_matrix_valid,
+        "command_planning_acceptance_valid": (
+            record.command_planning_acceptance_valid
+        ),
+        "noop_executor_contract_valid": record.noop_executor_contract_valid,
+        "entry_gate_blocks_now": record.entry_gate_blocks_now,
+        "activation_stubs_disabled": record.activation_stubs_disabled,
+        "post_execution_schemas_valid": record.post_execution_schemas_valid,
+        "closure_evidence": list(record.closure_evidence),
+        "accepted_limitations": list(record.accepted_limitations),
+        "future_required_work": list(record.future_required_work),
+        "provider_call_made": record.provider_call_made,
+        "command_executed": record.command_executed,
+        "automatic_retry_used": record.automatic_retry_used,
+        "background_worker_started": record.background_worker_started,
+        "production_db_touched": record.production_db_touched,
+        "canonical_state_mutated": record.canonical_state_mutated,
+        "review_enqueued": record.review_enqueued,
+        "table_loop_used": record.table_loop_used,
+        "behavior_memory_updated": record.behavior_memory_updated,
+        "public_safe_command_planning_closure_summary": (
+            record.public_safe_command_planning_closure_summary
+        ),
+        "public_safe": record.public_safe,
+        "dev_only": record.dev_only,
+        "not_authoritative": record.not_authoritative,
+    }
+
+
+def _workspace_m4_command_planning_closure_is_safe(
+    record: M4CommandPlanningClosureRecord | None,
+) -> bool:
+    if record is None or not record.m4_command_planning_closure_record_present:
+        return False
+    if record.closure_status != "closed_for_future_executor_design_execution_disabled":
+        return False
+    if not all((
+        record.command_planning_closed,
+        record.accepted_for_future_executor_design,
+        record.command_envelope_schema_valid,
+        record.dry_receipt_schema_valid,
+        record.validation_matrix_valid,
+        record.command_planning_acceptance_valid,
+        record.noop_executor_contract_valid,
+        record.entry_gate_blocks_now,
+        record.activation_stubs_disabled,
+        record.post_execution_schemas_valid,
+        bool(record.closure_evidence),
+        bool(record.accepted_limitations),
+        bool(record.future_required_work),
+        bool(record.public_safe_command_planning_closure_summary),
+        record.public_safe,
+        record.dev_only,
+        record.not_authoritative,
+    )):
+        return False
+    return not any((
+        record.accepted_for_real_execution,
+        record.execution_enabled_now,
+        record.provider_call_made,
+        record.command_executed,
+        record.automatic_retry_used,
+        record.background_worker_started,
+        record.production_db_touched,
+        record.canonical_state_mutated,
+        record.review_enqueued,
+        record.table_loop_used,
+        record.behavior_memory_updated,
+    ))
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -16075,6 +16302,15 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             ),
         )):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_command_planning_closure_integrated:
+        if not all((
+            workspace.overview_includes_m4_command_planning_closure,
+            workspace.diagnostics_include_m4_command_planning_closure,
+            _workspace_m4_command_planning_closure_is_safe(
+                workspace.m4_command_planning_closure_record
+            ),
+        )):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -16331,6 +16567,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_m4_command_planning_closure_integrated
+            and workspace.m4_command_planning_closure_record
+        ):
+            lines.extend(
+                _workspace_m4_command_planning_closure_overview_markdown(
+                    workspace.m4_command_planning_closure_record
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -16556,6 +16802,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_m4_command_planning_acceptance_diagnostics_markdown(
                     workspace.m4_command_planning_acceptance_gate
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_command_planning_closure_integrated
+            and workspace.m4_command_planning_closure_record
+        ):
+            lines.extend(
+                _workspace_m4_command_planning_closure_diagnostics_markdown(
+                    workspace.m4_command_planning_closure_record
                 )
             )
         if (
@@ -16900,6 +17156,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.m4_command_planning_acceptance_gate
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_m4_command_planning_closure_integrated
+            and workspace.m4_command_planning_closure_record
+        ):
+            recovery_html += _workspace_m4_command_planning_closure_overview_html(
+                workspace.m4_command_planning_closure_record
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -16976,6 +17240,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_m4_command_planning_acceptance_diagnostics_html(
                 workspace.m4_command_planning_acceptance_gate
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_command_planning_closure_integrated
+            and workspace.m4_command_planning_closure_record
+        ):
+            recovery_html += _workspace_m4_command_planning_closure_diagnostics_html(
+                workspace.m4_command_planning_closure_record
             )
         if (
             section.section_id == "overview"
@@ -17717,6 +17989,9 @@ def build_gui_observer_workspace_surface_summary(
     m4_command_planning_acceptance_gate: (
         M4CommandPlanningAcceptanceGate | None
     ) = None,
+    m4_command_planning_closure_record: (
+        M4CommandPlanningClosureRecord | None
+    ) = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -17745,6 +18020,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_pre_execution_dry_command_receipt_stub,
         m4_future_command_validation_matrix_stub,
         m4_command_planning_acceptance_gate,
+        m4_command_planning_closure_record,
     )
     advanced = next(
         (
@@ -18061,6 +18337,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         m4_command_planning_acceptance_gate=(
             workspace.m4_command_planning_acceptance_gate
+        ),
+        workspace_m4_command_planning_closure_integrated=(
+            workspace.workspace_m4_command_planning_closure_integrated
+        ),
+        overview_includes_m4_command_planning_closure=(
+            workspace.overview_includes_m4_command_planning_closure
+        ),
+        diagnostics_include_m4_command_planning_closure=(
+            workspace.diagnostics_include_m4_command_planning_closure
+        ),
+        m4_command_planning_closure_record=(
+            workspace.m4_command_planning_closure_record
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -18443,6 +18731,15 @@ def sanitize_gui_observer_workspace_surface(
             ),
         )):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_command_planning_closure_integrated:
+        if not all((
+            summary.overview_includes_m4_command_planning_closure,
+            summary.diagnostics_include_m4_command_planning_closure,
+            _workspace_m4_command_planning_closure_is_safe(
+                summary.m4_command_planning_closure_record
+            ),
+        )):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -18636,6 +18933,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_m4_command_planning_closure_overview_markdown(
+                summary.m4_command_planning_closure_record
+            )
+            if summary.workspace_m4_command_planning_closure_integrated
+            and summary.m4_command_planning_closure_record
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -18823,6 +19128,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_m4_command_planning_acceptance_integrated
             and summary.m4_command_planning_acceptance_gate
+            else ()
+        ),
+        *(
+            _workspace_m4_command_planning_closure_diagnostics_markdown(
+                summary.m4_command_planning_closure_record
+            )
+            if summary.workspace_m4_command_planning_closure_integrated
+            and summary.m4_command_planning_closure_record
             else ()
         ),
         *(
@@ -19137,6 +19450,16 @@ def render_gui_observer_workspace_surface_html(
         )
         diagnostics_recovery_html += _workspace_m4_command_planning_acceptance_diagnostics_html(
             summary.m4_command_planning_acceptance_gate
+        )
+    if (
+        summary.workspace_m4_command_planning_closure_integrated
+        and summary.m4_command_planning_closure_record
+    ):
+        overview_recovery_html += _workspace_m4_command_planning_closure_overview_html(
+            summary.m4_command_planning_closure_record
+        )
+        diagnostics_recovery_html += _workspace_m4_command_planning_closure_diagnostics_html(
+            summary.m4_command_planning_closure_record
         )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
@@ -23132,6 +23455,159 @@ def render_workspace_m4_command_planning_acceptance_smoke_markdown(
         "Future Required Work / 未来必要工作",
         *(f"- {value}" for value in payload.get("future_required_work") or []),
         "Public-safe Command Planning Acceptance Summary / 公开安全命令规划验收摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    )))
+
+
+def build_workspace_m4_command_planning_closure_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    record: M4CommandPlanningClosureRecord,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        m4_command_planning_closure_record=record,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        m4_command_planning_closure_record=record,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+        + surface_markdown
+        + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    required = (
+        "M4 Command Planning Closure / M4 命令规划封口",
+        "Closed for Future Executor Design Execution Disabled / 已封口供未来执行器设计但执行禁用",
+        "Command Planning Closed / 命令规划已封口",
+        "Accepted for Future Executor Design / 已验收供未来执行器设计",
+        "Accepted for Real Execution / 已验收可真实执行",
+        "Closure Evidence / 封口证据",
+        "Accepted Limitations / 已接受限制",
+        "Future Required Work / 未来必要工作",
+        "Public-safe Command Planning Closure Summary / 公开安全命令规划封口摘要",
+    )
+    required_visible = all(
+        text in markdown
+        and text in html
+        and text in surface_markdown
+        and text in surface_html
+        for text in required
+    )
+    unsafe = replace(
+        record,
+        public_safe_command_planning_closure_summary="<script>alert(1)</script>",
+    )
+    unsafe_html = render_observer_workspace_html(build_observer_workspace(
+        playback_summary,
+        m4_command_planning_closure_record=unsafe,
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in (html + surface_html).casefold()
+    remote = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    success = all((
+        workspace.workspace_m4_command_planning_closure_integrated,
+        workspace.overview_includes_m4_command_planning_closure,
+        workspace.diagnostics_include_m4_command_planning_closure,
+        surface.workspace_m4_command_planning_closure_integrated,
+        _workspace_m4_command_planning_closure_is_safe(record),
+        required_visible,
+        escape_ok,
+        not html_script,
+        not remote,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        "workspace_m4_command_planning_closure_integrated": (
+            workspace.workspace_m4_command_planning_closure_integrated
+        ),
+        "overview_includes_m4_command_planning_closure": (
+            workspace.overview_includes_m4_command_planning_closure
+        ),
+        "diagnostics_include_m4_command_planning_closure": (
+            workspace.diagnostics_include_m4_command_planning_closure
+        ),
+        **_public_safe_m4_command_planning_closure_payload(record),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_m4_command_planning_closure_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section("\n".join((
+        "# Workspace M4 command planning closure smoke", "",
+        "工作区 M4 命令规划封口 smoke", "",
+        "M4 Command Planning Closure / M4 命令规划封口",
+        "Closed for Future Executor Design Execution Disabled / 已封口供未来执行器设计但执行禁用",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"closure_status={payload.get('closure_status') or 'none'}",
+        "workspace_m4_command_planning_closure_integrated=true",
+        "overview_includes_m4_command_planning_closure=true",
+        "diagnostics_include_m4_command_planning_closure=true",
+        "Command Planning Closed / 命令规划已封口",
+        "command_planning_closed=true",
+        "Accepted for Future Executor Design / 已验收供未来执行器设计",
+        "accepted_for_future_executor_design=true",
+        "Accepted for Real Execution / 已验收可真实执行",
+        "accepted_for_real_execution=false",
+        "execution_enabled_now=false",
+        "Closure Evidence / 封口证据",
+        *(f"- {value}" for value in payload.get("closure_evidence") or []),
+        "Accepted Limitations / 已接受限制",
+        *(f"- {value}" for value in payload.get("accepted_limitations") or []),
+        "Future Required Work / 未来必要工作",
+        *(f"- {value}" for value in payload.get("future_required_work") or []),
+        "Public-safe Command Planning Closure Summary / 公开安全命令规划封口摘要",
         "provider_call_made=false", "command_executed=false",
         "automatic_retry_used=false", "background_worker_started=false",
         "production_db_touched=false", "canonical_state_mutated=false",

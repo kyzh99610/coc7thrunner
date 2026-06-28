@@ -73,6 +73,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_command_planning_acceptance_gate_smoke_summary,
     build_m4_command_planning_closure_record,
     build_m4_command_planning_closure_record_smoke_summary,
+    build_m4_executor_implementation_blocker_rollup,
+    build_m4_executor_implementation_blocker_rollup_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -171,6 +173,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_command_planning_closure_record_html,
     render_m4_command_planning_closure_record_markdown,
     render_m4_command_planning_closure_record_smoke_markdown,
+    render_m4_executor_implementation_blocker_rollup_html,
+    render_m4_executor_implementation_blocker_rollup_markdown,
+    render_m4_executor_implementation_blocker_rollup_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -5807,6 +5812,114 @@ def test_m4_command_planning_closure_is_future_design_only() -> None:
     assert smoke["html_escape_check_passed"] is True
     assert "M4 Command Planning Closure" in markdown
     assert "closure_status=closed_for_future_executor_design_execution_disabled" in smoke_markdown
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_m4_executor_implementation_blocker_rollup_keeps_execution_disabled() -> None:
+    command_envelope = build_m4_future_executor_command_envelope_schema_stub()
+    dry_receipt = build_m4_pre_execution_dry_command_receipt_stub()
+    validation_matrix = build_m4_future_command_validation_matrix_stub()
+    noop_contract = build_m4_noop_recovery_executor_contract_stub()
+    entry_gate = M4RecoveryExecutorEntryGate(
+        m4_recovery_executor_entry_gate_present=True
+    )
+    feature_flag = build_m4_recovery_executor_feature_flag_stub()
+    confirmation_ui = build_m4_manual_operator_confirmation_ui_stub()
+    audit_schema = build_m4_post_execution_audit_receipt_schema_stub()
+    transition_schema = build_m4_post_execution_state_transition_schema_stub()
+    acceptance_gate = build_m4_command_planning_acceptance_gate(
+        command_envelope,
+        dry_receipt,
+        validation_matrix,
+        noop_contract,
+        entry_gate,
+        feature_flag,
+        confirmation_ui,
+        audit_schema,
+        transition_schema,
+    )
+    closure_record = build_m4_command_planning_closure_record(
+        acceptance_gate,
+        validation_matrix,
+        dry_receipt,
+        command_envelope,
+        noop_contract,
+        entry_gate,
+        feature_flag,
+        confirmation_ui,
+        audit_schema,
+        transition_schema,
+    )
+    rollup = build_m4_executor_implementation_blocker_rollup(
+        closure_record,
+        acceptance_gate,
+        validation_matrix,
+        dry_receipt,
+        command_envelope,
+        noop_contract,
+        feature_flag,
+        confirmation_ui,
+        entry_gate,
+        audit_schema,
+        transition_schema,
+    )
+    smoke = build_m4_executor_implementation_blocker_rollup_smoke_summary(rollup)
+    markdown = render_m4_executor_implementation_blocker_rollup_markdown(rollup)
+    html = render_m4_executor_implementation_blocker_rollup_html(replace(
+        rollup,
+        public_safe_blocker_rollup_summary="<script>alert(1)</script>",
+    ))
+    smoke_markdown = render_m4_executor_implementation_blocker_rollup_smoke_markdown(
+        smoke
+    )
+
+    assert rollup.m4_executor_implementation_blocker_rollup_present is True
+    assert rollup.blocker_status == "implementation_blocked_execution_disabled"
+    assert rollup.real_executor_implementation_allowed_now is False
+    assert rollup.real_execution_allowed_now is False
+    assert rollup.accepted_for_future_executor_design is True
+    assert rollup.command_planning_closed is True
+    for value in (
+        "explicit_executor_feature_flag_implementation",
+        "manual_operator_confirmation_ui_implementation",
+        "localhost_executor_dry_run_path",
+        "real_command_envelope_validator",
+        "real_dry_command_receipt_emitter",
+        "post_execution_audit_receipt_emitter",
+        "post_execution_state_transition_applier",
+        "operator_approved_execution_path",
+    ):
+        assert value in rollup.required_before_implementation
+    for value in (
+        "feature_flag_absent",
+        "real_executor_not_implemented",
+        "command_envelope_not_accepted",
+    ):
+        assert value in rollup.current_blockers
+    for value in (
+        "provider_call",
+        "command_execution",
+        "production_db_write",
+    ):
+        assert value in rollup.strictly_forbidden_now
+    for value in (
+        rollup.provider_call_made,
+        rollup.command_executed,
+        rollup.automatic_retry_used,
+        rollup.background_worker_started,
+        rollup.production_db_touched,
+        rollup.canonical_state_mutated,
+        rollup.review_enqueued,
+        rollup.table_loop_used,
+        rollup.behavior_memory_updated,
+    ):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "M4 Executor Implementation Blocker Rollup" in markdown
+    assert "blocker_status=implementation_blocked_execution_disabled" in smoke_markdown
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 

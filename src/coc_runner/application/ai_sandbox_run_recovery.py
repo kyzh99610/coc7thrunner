@@ -1808,6 +1808,43 @@ class M4CommandPlanningClosureRecord:
         return payload
 
 
+@dataclass(frozen=True)
+class M4ExecutorImplementationBlockerRollup:
+    m4_executor_implementation_blocker_rollup_present: bool
+    schema_version: int = 1
+    blocker_rollup_id: str = "m4_executor_implementation_blocker_rollup_v1"
+    blocker_status: str = "implementation_blocked_execution_disabled"
+    real_executor_implementation_allowed_now: bool = False
+    real_execution_allowed_now: bool = False
+    accepted_for_future_executor_design: bool = True
+    command_planning_closed: bool = True
+    required_before_implementation: tuple[str, ...] = field(default_factory=tuple)
+    current_blockers: tuple[str, ...] = field(default_factory=tuple)
+    strictly_forbidden_now: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    public_safe_blocker_rollup_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["required_before_implementation"] = list(
+            self.required_before_implementation
+        )
+        payload["current_blockers"] = list(self.current_blockers)
+        payload["strictly_forbidden_now"] = list(self.strictly_forbidden_now)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -1966,6 +2003,39 @@ M4_COMMAND_PLANNING_CLOSURE_FUTURE_WORK: tuple[str, ...] = (
     "localhost_executor_dry_run", "real_command_envelope_validation",
     "real_dry_command_receipt_emission", "operator_approved_execution_path",
     "post_execution_audit_receipt_emission", "post_execution_state_transition_application",
+)
+
+M4_EXECUTOR_REQUIRED_BEFORE_IMPLEMENTATION: tuple[str, ...] = (
+    "explicit_executor_feature_flag_implementation",
+    "manual_operator_confirmation_ui_implementation",
+    "localhost_executor_dry_run_path",
+    "real_command_envelope_validator",
+    "real_dry_command_receipt_emitter",
+    "post_execution_audit_receipt_emitter",
+    "post_execution_state_transition_applier",
+    "operator_approved_execution_path",
+)
+
+M4_EXECUTOR_IMPLEMENTATION_CURRENT_BLOCKERS: tuple[str, ...] = (
+    "feature_flag_absent",
+    "manual_operator_confirmation_ui_not_implemented",
+    "real_executor_not_implemented",
+    "command_envelope_not_accepted",
+    "dry_receipt_not_emitted",
+    "audit_receipt_not_emitted",
+    "state_transition_not_applied",
+)
+
+M4_EXECUTOR_STRICTLY_FORBIDDEN_NOW: tuple[str, ...] = (
+    "provider_call",
+    "command_execution",
+    "automatic_retry",
+    "background_worker_execution",
+    "production_db_write",
+    "canonical_mutation",
+    "review_enqueue",
+    "table_loop",
+    "behavior_memory_update",
 )
 
 
@@ -17246,6 +17316,273 @@ def render_m4_command_planning_closure_record_smoke_markdown(
     ))
 
 
+def build_m4_executor_implementation_blocker_rollup(
+    closure_record: M4CommandPlanningClosureRecord,
+    acceptance_gate: M4CommandPlanningAcceptanceGate,
+    validation_matrix: M4FutureCommandValidationMatrixStub,
+    dry_receipt: M4PreExecutionDryCommandReceiptStub,
+    command_envelope: M4FutureExecutorCommandEnvelopeSchemaStub,
+    noop_contract: M4NoopRecoveryExecutorContractStub,
+    feature_flag: M4RecoveryExecutorFeatureFlagStub,
+    confirmation_ui: M4ManualOperatorConfirmationUIStub,
+    entry_gate: M4RecoveryExecutorEntryGate,
+    audit_schema: M4PostExecutionAuditReceiptSchemaStub,
+    transition_schema: M4PostExecutionStateTransitionSchemaStub,
+) -> M4ExecutorImplementationBlockerRollup:
+    input_chain_valid = all((
+        closure_record.m4_command_planning_closure_record_present,
+        closure_record.command_planning_closed,
+        closure_record.accepted_for_future_executor_design,
+        not closure_record.accepted_for_real_execution,
+        not closure_record.execution_enabled_now,
+        acceptance_gate.m4_command_planning_acceptance_gate_present,
+        acceptance_gate.accepted_for_future_executor_design,
+        not acceptance_gate.accepted_for_real_execution,
+        not acceptance_gate.execution_enabled_now,
+        validation_matrix.m4_future_command_validation_matrix_stub_present,
+        validation_matrix.all_cases_blocked_now,
+        validation_matrix.all_cases_not_executed,
+        command_envelope.m4_future_executor_command_envelope_schema_stub_present,
+        not command_envelope.real_command_envelope_accepted,
+        dry_receipt.m4_pre_execution_dry_command_receipt_stub_present,
+        not dry_receipt.real_dry_command_receipt_emitted,
+        noop_contract.m4_noop_recovery_executor_contract_stub_present,
+        not noop_contract.real_executor_implemented,
+        entry_gate.m4_recovery_executor_entry_gate_present,
+        not entry_gate.entry_allowed_now,
+        not entry_gate.execution_enabled_now,
+        feature_flag.m4_recovery_executor_feature_flag_stub_present,
+        not feature_flag.feature_flag_enabled,
+        confirmation_ui.m4_manual_operator_confirmation_ui_stub_present,
+        not confirmation_ui.manual_operator_confirmation_ui_present,
+        audit_schema.m4_post_execution_audit_receipt_schema_stub_present,
+        not audit_schema.real_audit_receipt_emitted,
+        transition_schema.m4_post_execution_state_transition_schema_stub_present,
+        not transition_schema.real_state_transition_applied,
+    ))
+    if not input_chain_valid:
+        return _empty_m4_executor_implementation_blocker_rollup()
+    rollup = M4ExecutorImplementationBlockerRollup(
+        m4_executor_implementation_blocker_rollup_present=True,
+        required_before_implementation=M4_EXECUTOR_REQUIRED_BEFORE_IMPLEMENTATION,
+        current_blockers=M4_EXECUTOR_IMPLEMENTATION_CURRENT_BLOCKERS,
+        strictly_forbidden_now=M4_EXECUTOR_STRICTLY_FORBIDDEN_NOW,
+        public_safe_blocker_rollup_summary=(
+            "M4 executor implementation remains blocked. Command planning is "
+            "closed for future design, but current execution is disabled."
+        ),
+    )
+    return sanitize_m4_executor_implementation_blocker_rollup(rollup)
+
+
+def sanitize_m4_executor_implementation_blocker_rollup(
+    rollup: M4ExecutorImplementationBlockerRollup,
+) -> M4ExecutorImplementationBlockerRollup:
+    text = json.dumps(rollup.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m4_executor_implementation_blocker_rollup()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_executor_implementation_blocker_rollup()
+    if rollup.schema_version != 1:
+        return _empty_m4_executor_implementation_blocker_rollup()
+    if rollup.blocker_rollup_id != "m4_executor_implementation_blocker_rollup_v1":
+        return _empty_m4_executor_implementation_blocker_rollup()
+    if rollup.blocker_status != "implementation_blocked_execution_disabled":
+        return _empty_m4_executor_implementation_blocker_rollup()
+    if tuple(rollup.required_before_implementation) != M4_EXECUTOR_REQUIRED_BEFORE_IMPLEMENTATION:
+        return _empty_m4_executor_implementation_blocker_rollup()
+    if tuple(rollup.current_blockers) != M4_EXECUTOR_IMPLEMENTATION_CURRENT_BLOCKERS:
+        return _empty_m4_executor_implementation_blocker_rollup()
+    if tuple(rollup.strictly_forbidden_now) != M4_EXECUTOR_STRICTLY_FORBIDDEN_NOW:
+        return _empty_m4_executor_implementation_blocker_rollup()
+    if not all((
+        rollup.m4_executor_implementation_blocker_rollup_present,
+        rollup.accepted_for_future_executor_design,
+        rollup.command_planning_closed,
+        bool(rollup.public_safe_blocker_rollup_summary),
+        rollup.public_safe,
+        rollup.dev_only,
+        rollup.not_authoritative,
+    )):
+        return _empty_m4_executor_implementation_blocker_rollup()
+    if any((
+        rollup.real_executor_implementation_allowed_now,
+        rollup.real_execution_allowed_now,
+        rollup.provider_call_made,
+        rollup.command_executed,
+        rollup.automatic_retry_used,
+        rollup.background_worker_started,
+        rollup.production_db_touched,
+        rollup.canonical_state_mutated,
+        rollup.review_enqueued,
+        rollup.table_loop_used,
+        rollup.behavior_memory_updated,
+    )):
+        return _empty_m4_executor_implementation_blocker_rollup()
+    return rollup
+
+
+def render_m4_executor_implementation_blocker_rollup_markdown(
+    rollup: M4ExecutorImplementationBlockerRollup,
+) -> str:
+    required = "\n".join(
+        f"- {value}" for value in rollup.required_before_implementation
+    )
+    blockers = "\n".join(f"- {value}" for value in rollup.current_blockers)
+    forbidden = "\n".join(f"- {value}" for value in rollup.strictly_forbidden_now)
+    return "\n".join((
+        "# M4 Executor Implementation Blocker Rollup / M4 执行器实现阻止汇总", "",
+        "Implementation Blocked Execution Disabled / 实现被阻止且执行禁用",
+        f"blocker_status={rollup.blocker_status}",
+        "Real Executor Implementation Allowed Now / 当前允许实现真实执行器",
+        "real_executor_implementation_allowed_now=false",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "real_execution_allowed_now=false",
+        "accepted_for_future_executor_design=true",
+        "command_planning_closed=true", "",
+        "## Required Before Implementation / 实现前必要项", required, "",
+        "## Current Blockers / 当前阻止项", blockers, "",
+        "## Strictly Forbidden Now / 当前严格禁止", forbidden, "",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update", "",
+        "## Public-safe Blocker Rollup Summary / 公开安全阻止汇总摘要",
+        rollup.public_safe_blocker_rollup_summary,
+    ))
+
+
+def render_m4_executor_implementation_blocker_rollup_html(
+    rollup: M4ExecutorImplementationBlockerRollup,
+) -> str:
+    required = "".join(
+        f"<li>{escape(value)}</li>" for value in rollup.required_before_implementation
+    )
+    blockers = "".join(
+        f"<li>{escape(value)}</li>" for value in rollup.current_blockers
+    )
+    forbidden = "".join(
+        f"<li>{escape(value)}</li>" for value in rollup.strictly_forbidden_now
+    )
+    return (
+        '<section class="m4-executor-implementation-blocker" data-executed="false">'
+        "<h2>M4 Executor Implementation Blocker Rollup / M4 执行器实现阻止汇总</h2>"
+        "<p>Implementation Blocked Execution Disabled / 实现被阻止且执行禁用</p>"
+        f"<p>blocker_status={escape(rollup.blocker_status)}; "
+        "Real Executor Implementation Allowed Now / 当前允许实现真实执行器: false; "
+        "Real Execution Allowed Now / 当前允许真实执行: false; "
+        "accepted_for_future_executor_design=true; command_planning_closed=true</p>"
+        f"<h3>Required Before Implementation / 实现前必要项</h3><ul>{required}</ul>"
+        f"<h3>Current Blockers / 当前阻止项</h3><ul>{blockers}</ul>"
+        f"<h3>Strictly Forbidden Now / 当前严格禁止</h3><ul>{forbidden}</ul>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Blocker Rollup Summary / 公开安全阻止汇总摘要</h3>"
+        f"<p>{escape(rollup.public_safe_blocker_rollup_summary)}</p></section>"
+    )
+
+
+def _m4_executor_implementation_blocker_html_escape_check(
+    rollup: M4ExecutorImplementationBlockerRollup,
+) -> bool:
+    html = render_m4_executor_implementation_blocker_rollup_html(replace(
+        rollup,
+        public_safe_blocker_rollup_summary="<script>alert(1)</script>",
+    ))
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_executor_implementation_blocker_rollup_smoke_summary(
+    rollup: M4ExecutorImplementationBlockerRollup,
+) -> JsonObject:
+    markdown = render_m4_executor_implementation_blocker_rollup_markdown(rollup)
+    html = render_m4_executor_implementation_blocker_rollup_html(rollup)
+    combined = json.dumps(rollup.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all((
+        rollup.m4_executor_implementation_blocker_rollup_present,
+        rollup.blocker_status == "implementation_blocked_execution_disabled",
+        not rollup.real_executor_implementation_allowed_now,
+        not rollup.real_execution_allowed_now,
+        rollup.accepted_for_future_executor_design,
+        rollup.command_planning_closed,
+        bool(rollup.required_before_implementation),
+        bool(rollup.current_blockers),
+        bool(rollup.strictly_forbidden_now),
+        not rollup.provider_call_made,
+        not rollup.command_executed,
+        not rollup.automatic_retry_used,
+        not rollup.background_worker_started,
+        not rollup.production_db_touched,
+        not rollup.canonical_state_mutated,
+        not rollup.review_enqueued,
+        not rollup.table_loop_used,
+        not rollup.behavior_memory_updated,
+        _m4_executor_implementation_blocker_html_escape_check(rollup),
+        not html_contains_script,
+        not html_contains_remote_resource,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        **rollup.as_payload(),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": (
+            _m4_executor_implementation_blocker_html_escape_check(rollup)
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_executor_implementation_blocker_rollup_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join((
+        "# M4 executor implementation blocker rollup smoke", "",
+        "M4 执行器实现阻止汇总 smoke", "",
+        "M4 Executor Implementation Blocker Rollup / M4 执行器实现阻止汇总",
+        "Implementation Blocked Execution Disabled / 实现被阻止且执行禁用",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"blocker_status={payload.get('blocker_status') or 'none'}",
+        "Real Executor Implementation Allowed Now / 当前允许实现真实执行器",
+        "real_executor_implementation_allowed_now=false",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "real_execution_allowed_now=false",
+        "accepted_for_future_executor_design=true", "command_planning_closed=true",
+        "Required Before Implementation / 实现前必要项",
+        *(f"- {value}" for value in payload.get("required_before_implementation") or []),
+        "Current Blockers / 当前阻止项",
+        *(f"- {value}" for value in payload.get("current_blockers") or []),
+        "Strictly Forbidden Now / 当前严格禁止",
+        *(f"- {value}" for value in payload.get("strictly_forbidden_now") or []),
+        "Public-safe Blocker Rollup Summary / 公开安全阻止汇总摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    ))
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -19248,5 +19585,20 @@ def _empty_m4_command_planning_closure_record() -> (
         public_safe_command_planning_closure_summary=(
             "M4 command planning closure failed validation; execution "
             "remains disabled."
+        ),
+    )
+
+
+def _empty_m4_executor_implementation_blocker_rollup() -> (
+    M4ExecutorImplementationBlockerRollup
+):
+    return M4ExecutorImplementationBlockerRollup(
+        m4_executor_implementation_blocker_rollup_present=False,
+        blocker_status="implementation_blocker_rollup_invalid_execution_disabled",
+        accepted_for_future_executor_design=False,
+        command_planning_closed=False,
+        public_safe_blocker_rollup_summary=(
+            "M4 executor implementation blocker rollup failed validation; "
+            "execution remains disabled."
         ),
     )
