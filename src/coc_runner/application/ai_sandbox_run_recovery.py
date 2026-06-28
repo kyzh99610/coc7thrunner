@@ -1927,6 +1927,47 @@ class M4DesignReviewReadinessGate:
         return payload
 
 
+@dataclass(frozen=True)
+class M4DesignReviewClosureRecord:
+    m4_design_review_closure_record_present: bool
+    schema_version: int = 1
+    design_review_closure_id: str = "m4_design_review_closure_v1"
+    closure_status: str = "closed_for_design_review_execution_disabled"
+    design_review_package_closed: bool = True
+    ready_for_design_review: bool = True
+    ready_for_executor_implementation: bool = False
+    ready_for_real_execution: bool = False
+    readiness_gate_valid: bool = False
+    handoff_valid: bool = False
+    blocker_rollup_valid: bool = False
+    command_planning_closed: bool = False
+    implementation_blocked_now: bool = True
+    execution_enabled_now: bool = False
+    closure_evidence: tuple[str, ...] = field(default_factory=tuple)
+    accepted_limitations: tuple[str, ...] = field(default_factory=tuple)
+    future_review_topics: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    public_safe_design_review_closure_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["closure_evidence"] = list(self.closure_evidence)
+        payload["accepted_limitations"] = list(self.accepted_limitations)
+        payload["future_review_topics"] = list(self.future_review_topics)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -2170,6 +2211,40 @@ M4_DESIGN_REVIEW_EXPLICIT_NON_GOALS: tuple[str, ...] = (
     "emit_real_receipts",
     "apply_real_state_transition",
     "touch_production_state",
+)
+
+M4_DESIGN_REVIEW_CLOSURE_EVIDENCE: tuple[str, ...] = (
+    "m4_design_review_readiness_gate",
+    "m4_future_executor_design_handoff",
+    "m4_executor_implementation_blocker_rollup",
+    "m4_command_planning_closure",
+    "m4_command_validation_matrix",
+    "m4_noop_executor_contract",
+    "m4_activation_stubs",
+    "m4_entry_gate",
+    "m4_post_execution_audit_schema",
+    "m4_post_execution_state_transition_schema",
+)
+
+M4_DESIGN_REVIEW_CLOSURE_LIMITATIONS: tuple[str, ...] = (
+    "real_executor_not_implemented",
+    "implementation_not_allowed_now",
+    "real_execution_not_allowed_now",
+    "command_envelope_not_accepted",
+    "dry_receipt_not_emitted",
+    "audit_receipt_not_emitted",
+    "state_transition_not_applied",
+    "production_state_not_touched",
+)
+
+M4_DESIGN_REVIEW_FUTURE_TOPICS: tuple[str, ...] = (
+    "feature_flag_registry_design",
+    "manual_operator_confirmation_ui_design",
+    "localhost_executor_dry_run_design",
+    "command_validation_policy",
+    "audit_receipt_emission_contract",
+    "state_transition_application_contract",
+    "no_side_effect_runtime_boundary",
 )
 
 
@@ -18307,6 +18382,304 @@ def render_m4_design_review_readiness_gate_smoke_markdown(
     ))
 
 
+def build_m4_design_review_closure_record(
+    readiness_gate: M4DesignReviewReadinessGate,
+    handoff: M4FutureExecutorDesignHandoff,
+    blocker_rollup: M4ExecutorImplementationBlockerRollup,
+    command_planning_closure: M4CommandPlanningClosureRecord,
+    acceptance_gate: M4CommandPlanningAcceptanceGate,
+    validation_matrix: M4FutureCommandValidationMatrixStub,
+    dry_receipt: M4PreExecutionDryCommandReceiptStub,
+    command_envelope: M4FutureExecutorCommandEnvelopeSchemaStub,
+    noop_contract: M4NoopRecoveryExecutorContractStub,
+    feature_flag: M4RecoveryExecutorFeatureFlagStub,
+    confirmation_ui: M4ManualOperatorConfirmationUIStub,
+    entry_gate: M4RecoveryExecutorEntryGate,
+    audit_schema: M4PostExecutionAuditReceiptSchemaStub,
+    transition_schema: M4PostExecutionStateTransitionSchemaStub,
+) -> M4DesignReviewClosureRecord:
+    record = M4DesignReviewClosureRecord(
+        m4_design_review_closure_record_present=True,
+        readiness_gate_valid=(
+            readiness_gate.m4_design_review_readiness_gate_present
+            and readiness_gate.ready_for_design_review
+            and not readiness_gate.ready_for_executor_implementation
+            and not readiness_gate.ready_for_real_execution
+        ),
+        handoff_valid=(
+            handoff.m4_future_executor_design_handoff_present
+            and handoff.ready_for_future_design_review
+            and not handoff.ready_for_executor_implementation
+            and not handoff.ready_for_real_execution
+        ),
+        blocker_rollup_valid=(
+            blocker_rollup.m4_executor_implementation_blocker_rollup_present
+            and not blocker_rollup.real_executor_implementation_allowed_now
+            and not blocker_rollup.real_execution_allowed_now
+        ),
+        command_planning_closed=(
+            command_planning_closure.m4_command_planning_closure_record_present
+            and command_planning_closure.command_planning_closed
+        ),
+        closure_evidence=M4_DESIGN_REVIEW_CLOSURE_EVIDENCE,
+        accepted_limitations=M4_DESIGN_REVIEW_CLOSURE_LIMITATIONS,
+        future_review_topics=M4_DESIGN_REVIEW_FUTURE_TOPICS,
+        public_safe_design_review_closure_summary=(
+            "M4 design review package is closed for future design review only. "
+            "Executor implementation and real execution remain disabled."
+        ),
+    )
+    inputs_remain_disabled = all((
+        acceptance_gate.m4_command_planning_acceptance_gate_present,
+        not acceptance_gate.accepted_for_real_execution,
+        validation_matrix.m4_future_command_validation_matrix_stub_present,
+        validation_matrix.all_cases_blocked_now,
+        validation_matrix.all_cases_not_executed,
+        dry_receipt.m4_pre_execution_dry_command_receipt_stub_present,
+        not dry_receipt.real_dry_command_receipt_emitted,
+        command_envelope.m4_future_executor_command_envelope_schema_stub_present,
+        not command_envelope.real_command_envelope_accepted,
+        noop_contract.m4_noop_recovery_executor_contract_stub_present,
+        not noop_contract.real_executor_implemented,
+        feature_flag.m4_recovery_executor_feature_flag_stub_present,
+        not feature_flag.feature_flag_enabled,
+        confirmation_ui.m4_manual_operator_confirmation_ui_stub_present,
+        not confirmation_ui.manual_operator_confirmation_ui_present,
+        entry_gate.m4_recovery_executor_entry_gate_present,
+        not entry_gate.entry_allowed_now,
+        not entry_gate.execution_enabled_now,
+        audit_schema.m4_post_execution_audit_receipt_schema_stub_present,
+        not audit_schema.real_audit_receipt_emitted,
+        transition_schema.m4_post_execution_state_transition_schema_stub_present,
+        not transition_schema.real_state_transition_applied,
+    ))
+    if not inputs_remain_disabled:
+        return _empty_m4_design_review_closure_record()
+    return sanitize_m4_design_review_closure_record(record)
+
+
+def sanitize_m4_design_review_closure_record(
+    record: M4DesignReviewClosureRecord,
+) -> M4DesignReviewClosureRecord:
+    text = json.dumps(record.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m4_design_review_closure_record()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_design_review_closure_record()
+    if record.schema_version != 1:
+        return _empty_m4_design_review_closure_record()
+    if record.design_review_closure_id != "m4_design_review_closure_v1":
+        return _empty_m4_design_review_closure_record()
+    if record.closure_status != "closed_for_design_review_execution_disabled":
+        return _empty_m4_design_review_closure_record()
+    if tuple(record.closure_evidence) != M4_DESIGN_REVIEW_CLOSURE_EVIDENCE:
+        return _empty_m4_design_review_closure_record()
+    if tuple(record.accepted_limitations) != M4_DESIGN_REVIEW_CLOSURE_LIMITATIONS:
+        return _empty_m4_design_review_closure_record()
+    if tuple(record.future_review_topics) != M4_DESIGN_REVIEW_FUTURE_TOPICS:
+        return _empty_m4_design_review_closure_record()
+    if not all((
+        record.m4_design_review_closure_record_present,
+        record.design_review_package_closed,
+        record.ready_for_design_review,
+        record.readiness_gate_valid,
+        record.handoff_valid,
+        record.blocker_rollup_valid,
+        record.command_planning_closed,
+        record.implementation_blocked_now,
+        bool(record.public_safe_design_review_closure_summary),
+        record.public_safe,
+        record.dev_only,
+        record.not_authoritative,
+    )):
+        return _empty_m4_design_review_closure_record()
+    if any((
+        record.ready_for_executor_implementation,
+        record.ready_for_real_execution,
+        record.execution_enabled_now,
+        record.provider_call_made,
+        record.command_executed,
+        record.automatic_retry_used,
+        record.background_worker_started,
+        record.production_db_touched,
+        record.canonical_state_mutated,
+        record.review_enqueued,
+        record.table_loop_used,
+        record.behavior_memory_updated,
+    )):
+        return _empty_m4_design_review_closure_record()
+    return record
+
+
+def render_m4_design_review_closure_record_markdown(
+    record: M4DesignReviewClosureRecord,
+) -> str:
+    evidence = "\n".join(f"- {value}" for value in record.closure_evidence)
+    limitations = "\n".join(
+        f"- {value}" for value in record.accepted_limitations
+    )
+    topics = "\n".join(f"- {value}" for value in record.future_review_topics)
+    return "\n".join((
+        "# M4 Design Review Closure / M4 设计审查封口", "",
+        "Closed for Design Review Execution Disabled / 已封口供设计审查但执行禁用",
+        f"closure_status={record.closure_status}",
+        "Design Review Package Closed / 设计审查包已封口",
+        "design_review_package_closed=true", "ready_for_design_review=true",
+        "ready_for_executor_implementation=false", "ready_for_real_execution=false",
+        "readiness_gate_valid=true", "handoff_valid=true", "blocker_rollup_valid=true",
+        "command_planning_closed=true", "implementation_blocked_now=true",
+        "execution_enabled_now=false", "",
+        "## Closure Evidence / 封口证据", evidence, "",
+        "## Accepted Limitations / 已接受限制", limitations, "",
+        "## Future Review Topics / 未来审查主题", topics, "",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update", "",
+        "## Public-safe Design Review Closure Summary / 公开安全设计审查封口摘要",
+        record.public_safe_design_review_closure_summary,
+    ))
+
+
+def render_m4_design_review_closure_record_html(
+    record: M4DesignReviewClosureRecord,
+) -> str:
+    evidence = "".join(
+        f"<li>{escape(value)}</li>" for value in record.closure_evidence
+    )
+    limitations = "".join(
+        f"<li>{escape(value)}</li>" for value in record.accepted_limitations
+    )
+    topics = "".join(
+        f"<li>{escape(value)}</li>" for value in record.future_review_topics
+    )
+    return (
+        '<section class="m4-design-review-closure" data-executed="false">'
+        "<h2>M4 Design Review Closure / M4 设计审查封口</h2>"
+        "<p>Closed for Design Review Execution Disabled / 已封口供设计审查但执行禁用</p>"
+        f"<p>closure_status={escape(record.closure_status)}; "
+        "Design Review Package Closed / 设计审查包已封口: true; "
+        "ready_for_design_review=true; ready_for_executor_implementation=false; "
+        "ready_for_real_execution=false; implementation_blocked_now=true; "
+        "execution_enabled_now=false</p>"
+        "<p>readiness_gate_valid=true; handoff_valid=true; blocker_rollup_valid=true; "
+        "command_planning_closed=true</p>"
+        f"<h3>Closure Evidence / 封口证据</h3><ul>{evidence}</ul>"
+        f"<h3>Accepted Limitations / 已接受限制</h3><ul>{limitations}</ul>"
+        f"<h3>Future Review Topics / 未来审查主题</h3><ul>{topics}</ul>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Design Review Closure Summary / 公开安全设计审查封口摘要</h3>"
+        f"<p>{escape(record.public_safe_design_review_closure_summary)}</p></section>"
+    )
+
+
+def _m4_design_review_closure_html_escape_check(
+    record: M4DesignReviewClosureRecord,
+) -> bool:
+    html = render_m4_design_review_closure_record_html(replace(
+        record,
+        public_safe_design_review_closure_summary="<script>alert(1)</script>",
+    ))
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_design_review_closure_record_smoke_summary(
+    record: M4DesignReviewClosureRecord,
+) -> JsonObject:
+    markdown = render_m4_design_review_closure_record_markdown(record)
+    html = render_m4_design_review_closure_record_html(record)
+    combined = json.dumps(record.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all((
+        record.m4_design_review_closure_record_present,
+        record.closure_status == "closed_for_design_review_execution_disabled",
+        record.design_review_package_closed,
+        record.ready_for_design_review,
+        not record.ready_for_executor_implementation,
+        not record.ready_for_real_execution,
+        record.readiness_gate_valid,
+        record.handoff_valid,
+        record.blocker_rollup_valid,
+        record.command_planning_closed,
+        record.implementation_blocked_now,
+        not record.execution_enabled_now,
+        bool(record.closure_evidence),
+        bool(record.accepted_limitations),
+        bool(record.future_review_topics),
+        not record.provider_call_made,
+        not record.command_executed,
+        not record.automatic_retry_used,
+        not record.background_worker_started,
+        not record.production_db_touched,
+        not record.canonical_state_mutated,
+        not record.review_enqueued,
+        not record.table_loop_used,
+        not record.behavior_memory_updated,
+        _m4_design_review_closure_html_escape_check(record),
+        not html_contains_script,
+        not html_contains_remote_resource,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        **record.as_payload(),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": _m4_design_review_closure_html_escape_check(
+            record
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_design_review_closure_record_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join((
+        "# M4 design review closure smoke", "", "M4 设计审查封口 smoke", "",
+        "M4 Design Review Closure / M4 设计审查封口",
+        "Closed for Design Review Execution Disabled / 已封口供设计审查但执行禁用",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"closure_status={payload.get('closure_status') or 'none'}",
+        "Design Review Package Closed / 设计审查包已封口",
+        "design_review_package_closed=true", "ready_for_design_review=true",
+        "ready_for_executor_implementation=false", "ready_for_real_execution=false",
+        "readiness_gate_valid=true", "handoff_valid=true", "blocker_rollup_valid=true",
+        "command_planning_closed=true", "implementation_blocked_now=true",
+        "execution_enabled_now=false", "Closure Evidence / 封口证据",
+        *(f"- {value}" for value in payload.get("closure_evidence") or []),
+        "Accepted Limitations / 已接受限制",
+        *(f"- {value}" for value in payload.get("accepted_limitations") or []),
+        "Future Review Topics / 未来审查主题",
+        *(f"- {value}" for value in payload.get("future_review_topics") or []),
+        "Public-safe Design Review Closure Summary / 公开安全设计审查封口摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    ))
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -20352,6 +20725,20 @@ def _empty_m4_design_review_readiness_gate() -> M4DesignReviewReadinessGate:
         implementation_blocked_now=True,
         public_safe_design_review_readiness_summary=(
             "M4 design review readiness validation failed; execution remains "
+            "disabled."
+        ),
+    )
+
+
+def _empty_m4_design_review_closure_record() -> M4DesignReviewClosureRecord:
+    return M4DesignReviewClosureRecord(
+        m4_design_review_closure_record_present=False,
+        closure_status="design_review_closure_invalid_execution_disabled",
+        design_review_package_closed=False,
+        ready_for_design_review=False,
+        implementation_blocked_now=True,
+        public_safe_design_review_closure_summary=(
+            "M4 design review closure validation failed; execution remains "
             "disabled."
         ),
     )

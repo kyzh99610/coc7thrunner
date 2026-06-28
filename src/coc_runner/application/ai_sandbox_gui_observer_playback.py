@@ -48,6 +48,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4CommandPlanningClosureRecord,
     M4ExecutorImplementationBlockerRollup,
     M4FutureExecutorDesignHandoff,
+    M4DesignReviewReadinessGate,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1706,6 +1707,10 @@ class ObserverWorkspace:
     overview_includes_m4_future_executor_handoff: bool = False
     diagnostics_include_m4_future_executor_handoff: bool = False
     m4_future_executor_design_handoff: M4FutureExecutorDesignHandoff | None = None
+    workspace_m4_design_review_readiness_integrated: bool = False
+    overview_includes_m4_design_review_readiness: bool = False
+    diagnostics_include_m4_design_review_readiness: bool = False
+    m4_design_review_readiness_gate: M4DesignReviewReadinessGate | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1889,6 +1894,13 @@ class ObserverWorkspace:
             if self.m4_future_executor_design_handoff
             else None
         )
+        payload["m4_design_review_readiness_gate"] = (
+            _public_safe_m4_design_review_readiness_payload(
+                self.m4_design_review_readiness_gate
+            )
+            if self.m4_design_review_readiness_gate
+            else None
+        )
         return payload
 
 
@@ -2050,6 +2062,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_m4_future_executor_handoff: bool = False
     diagnostics_include_m4_future_executor_handoff: bool = False
     m4_future_executor_design_handoff: M4FutureExecutorDesignHandoff | None = None
+    workspace_m4_design_review_readiness_integrated: bool = False
+    overview_includes_m4_design_review_readiness: bool = False
+    diagnostics_include_m4_design_review_readiness: bool = False
+    m4_design_review_readiness_gate: M4DesignReviewReadinessGate | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -2230,6 +2246,13 @@ class GuiObserverWorkspaceSurface:
                 self.m4_future_executor_design_handoff
             )
             if self.m4_future_executor_design_handoff
+            else None
+        )
+        payload["m4_design_review_readiness_gate"] = (
+            _public_safe_m4_design_review_readiness_payload(
+                self.m4_design_review_readiness_gate
+            )
+            if self.m4_design_review_readiness_gate
             else None
         )
         return payload
@@ -13957,6 +13980,87 @@ def _workspace_m4_future_executor_handoff_diagnostics_html(
     )
 
 
+def _workspace_m4_design_review_readiness_overview_markdown(
+    gate: M4DesignReviewReadinessGate,
+) -> tuple[str, ...]:
+    return (
+        "M4 Design Review Readiness Gate / M4 设计审查就绪闸门",
+        "Ready for Design Review Execution Disabled / 已准备设计审查但执行禁用",
+        f"readiness_status={gate.readiness_status}",
+        "ready_for_design_review=true",
+        "Ready for Executor Implementation / 已准备实现执行器",
+        "ready_for_executor_implementation=false",
+        "Ready for Real Execution / 已准备真实执行",
+        "ready_for_real_execution=false",
+        "implementation_blocked_now=true",
+        "execution_enabled_now=false",
+    )
+
+
+def _workspace_m4_design_review_readiness_diagnostics_markdown(
+    gate: M4DesignReviewReadinessGate,
+) -> tuple[str, ...]:
+    return (
+        "Design Review Scope / 设计审查范围",
+        *(f"- {value}" for value in gate.design_review_scope),
+        "Explicit Non-goals / 明确非目标",
+        *(f"- {value}" for value in gate.explicit_non_goals),
+        "handoff_valid=true",
+        "blocker_rollup_valid=true",
+        "command_planning_closed=true",
+        "Public-safe Design Review Readiness Summary / 公开安全设计审查就绪摘要",
+        gate.public_safe_design_review_readiness_summary,
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+    )
+
+
+def _workspace_m4_design_review_readiness_overview_html(
+    gate: M4DesignReviewReadinessGate,
+) -> str:
+    return (
+        '<section class="workspace-m4-design-review-readiness" data-executed="false">'
+        "<h3>M4 Design Review Readiness Gate / M4 设计审查就绪闸门</h3>"
+        "<p>Ready for Design Review Execution Disabled / 已准备设计审查但执行禁用</p>"
+        f"<p>readiness_status={escape(gate.readiness_status)}; "
+        "ready_for_design_review=true; "
+        "Ready for Executor Implementation / 已准备实现执行器: false; "
+        "Ready for Real Execution / 已准备真实执行: false; "
+        "implementation_blocked_now=true; execution_enabled_now=false</p></section>"
+    )
+
+
+def _workspace_m4_design_review_readiness_diagnostics_html(
+    gate: M4DesignReviewReadinessGate,
+) -> str:
+    scope = "".join(
+        f"<li>{escape(value)}</li>" for value in gate.design_review_scope
+    )
+    non_goals = "".join(
+        f"<li>{escape(value)}</li>" for value in gate.explicit_non_goals
+    )
+    return (
+        '<section class="workspace-m4-design-review-readiness-diagnostics">'
+        f"<h4>Design Review Scope / 设计审查范围</h4><ul>{scope}</ul>"
+        f"<h4>Explicit Non-goals / 明确非目标</h4><ul>{non_goals}</ul>"
+        "<p>handoff_valid=true; blocker_rollup_valid=true; "
+        "command_planning_closed=true</p>"
+        "<h4>Public-safe Design Review Readiness Summary / 公开安全设计审查就绪摘要</h4>"
+        f"<p>{escape(gate.public_safe_design_review_readiness_summary)}</p>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p></section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -14275,6 +14379,18 @@ def _workspace_from_surface(
         m4_future_executor_design_handoff=(
             summary.m4_future_executor_design_handoff
         ),
+        workspace_m4_design_review_readiness_integrated=(
+            summary.workspace_m4_design_review_readiness_integrated
+        ),
+        overview_includes_m4_design_review_readiness=(
+            summary.overview_includes_m4_design_review_readiness
+        ),
+        diagnostics_include_m4_design_review_readiness=(
+            summary.diagnostics_include_m4_design_review_readiness
+        ),
+        m4_design_review_readiness_gate=(
+            summary.m4_design_review_readiness_gate
+        ),
     )
 
 
@@ -14334,6 +14450,7 @@ def build_observer_workspace(
         M4ExecutorImplementationBlockerRollup | None
     ) = None,
     m4_future_executor_design_handoff: M4FutureExecutorDesignHandoff | None = None,
+    m4_design_review_readiness_gate: M4DesignReviewReadinessGate | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -14809,6 +14926,19 @@ def build_observer_workspace(
             and m4_future_executor_design_handoff.m4_future_executor_design_handoff_present
         ),
         m4_future_executor_design_handoff=m4_future_executor_design_handoff,
+        workspace_m4_design_review_readiness_integrated=bool(
+            m4_design_review_readiness_gate
+            and m4_design_review_readiness_gate.m4_design_review_readiness_gate_present
+        ),
+        overview_includes_m4_design_review_readiness=bool(
+            m4_design_review_readiness_gate
+            and m4_design_review_readiness_gate.m4_design_review_readiness_gate_present
+        ),
+        diagnostics_include_m4_design_review_readiness=bool(
+            m4_design_review_readiness_gate
+            and m4_design_review_readiness_gate.m4_design_review_readiness_gate_present
+        ),
+        m4_design_review_readiness_gate=m4_design_review_readiness_gate,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -16358,6 +16488,91 @@ def _workspace_m4_future_executor_handoff_is_safe(
     ))
 
 
+def _public_safe_m4_design_review_readiness_payload(
+    gate: M4DesignReviewReadinessGate,
+) -> JsonObject:
+    return {
+        "m4_design_review_readiness_gate_present": (
+            gate.m4_design_review_readiness_gate_present
+        ),
+        "schema_version": gate.schema_version,
+        "design_review_readiness_id": gate.design_review_readiness_id,
+        "readiness_status": gate.readiness_status,
+        "ready_for_design_review": gate.ready_for_design_review,
+        "ready_for_executor_implementation": gate.ready_for_executor_implementation,
+        "ready_for_real_execution": gate.ready_for_real_execution,
+        "handoff_valid": gate.handoff_valid,
+        "blocker_rollup_valid": gate.blocker_rollup_valid,
+        "command_planning_closed": gate.command_planning_closed,
+        "command_planning_acceptance_valid": gate.command_planning_acceptance_valid,
+        "validation_matrix_valid": gate.validation_matrix_valid,
+        "activation_stubs_disabled": gate.activation_stubs_disabled,
+        "entry_gate_blocks_now": gate.entry_gate_blocks_now,
+        "post_execution_schemas_valid": gate.post_execution_schemas_valid,
+        "implementation_blocked_now": gate.implementation_blocked_now,
+        "execution_enabled_now": gate.execution_enabled_now,
+        "design_review_scope": list(gate.design_review_scope),
+        "explicit_non_goals": list(gate.explicit_non_goals),
+        "provider_call_made": gate.provider_call_made,
+        "command_executed": gate.command_executed,
+        "automatic_retry_used": gate.automatic_retry_used,
+        "background_worker_started": gate.background_worker_started,
+        "production_db_touched": gate.production_db_touched,
+        "canonical_state_mutated": gate.canonical_state_mutated,
+        "review_enqueued": gate.review_enqueued,
+        "table_loop_used": gate.table_loop_used,
+        "behavior_memory_updated": gate.behavior_memory_updated,
+        "public_safe_design_review_readiness_summary": (
+            gate.public_safe_design_review_readiness_summary
+        ),
+        "public_safe": gate.public_safe,
+        "dev_only": gate.dev_only,
+        "not_authoritative": gate.not_authoritative,
+    }
+
+
+def _workspace_m4_design_review_readiness_is_safe(
+    gate: M4DesignReviewReadinessGate | None,
+) -> bool:
+    if gate is None or not gate.m4_design_review_readiness_gate_present:
+        return False
+    if gate.readiness_status != "ready_for_design_review_execution_disabled":
+        return False
+    if not all((
+        gate.ready_for_design_review,
+        gate.handoff_valid,
+        gate.blocker_rollup_valid,
+        gate.command_planning_closed,
+        gate.command_planning_acceptance_valid,
+        gate.validation_matrix_valid,
+        gate.activation_stubs_disabled,
+        gate.entry_gate_blocks_now,
+        gate.post_execution_schemas_valid,
+        gate.implementation_blocked_now,
+        bool(gate.design_review_scope),
+        bool(gate.explicit_non_goals),
+        bool(gate.public_safe_design_review_readiness_summary),
+        gate.public_safe,
+        gate.dev_only,
+        gate.not_authoritative,
+    )):
+        return False
+    return not any((
+        gate.ready_for_executor_implementation,
+        gate.ready_for_real_execution,
+        gate.execution_enabled_now,
+        gate.provider_call_made,
+        gate.command_executed,
+        gate.automatic_retry_used,
+        gate.background_worker_started,
+        gate.production_db_touched,
+        gate.canonical_state_mutated,
+        gate.review_enqueued,
+        gate.table_loop_used,
+        gate.behavior_memory_updated,
+    ))
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -16754,6 +16969,15 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             ),
         )):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_design_review_readiness_integrated:
+        if not all((
+            workspace.overview_includes_m4_design_review_readiness,
+            workspace.diagnostics_include_m4_design_review_readiness,
+            _workspace_m4_design_review_readiness_is_safe(
+                workspace.m4_design_review_readiness_gate
+            ),
+        )):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -17040,6 +17264,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_m4_design_review_readiness_integrated
+            and workspace.m4_design_review_readiness_gate
+        ):
+            lines.extend(
+                _workspace_m4_design_review_readiness_overview_markdown(
+                    workspace.m4_design_review_readiness_gate
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -17295,6 +17529,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_m4_future_executor_handoff_diagnostics_markdown(
                     workspace.m4_future_executor_design_handoff
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_design_review_readiness_integrated
+            and workspace.m4_design_review_readiness_gate
+        ):
+            lines.extend(
+                _workspace_m4_design_review_readiness_diagnostics_markdown(
+                    workspace.m4_design_review_readiness_gate
                 )
             )
         if (
@@ -17663,6 +17907,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.m4_future_executor_design_handoff
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_m4_design_review_readiness_integrated
+            and workspace.m4_design_review_readiness_gate
+        ):
+            recovery_html += _workspace_m4_design_review_readiness_overview_html(
+                workspace.m4_design_review_readiness_gate
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -17763,6 +18015,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_m4_future_executor_handoff_diagnostics_html(
                 workspace.m4_future_executor_design_handoff
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_design_review_readiness_integrated
+            and workspace.m4_design_review_readiness_gate
+        ):
+            recovery_html += _workspace_m4_design_review_readiness_diagnostics_html(
+                workspace.m4_design_review_readiness_gate
             )
         if (
             section.section_id == "overview"
@@ -18511,6 +18771,7 @@ def build_gui_observer_workspace_surface_summary(
         M4ExecutorImplementationBlockerRollup | None
     ) = None,
     m4_future_executor_design_handoff: M4FutureExecutorDesignHandoff | None = None,
+    m4_design_review_readiness_gate: M4DesignReviewReadinessGate | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -18542,6 +18803,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_command_planning_closure_record,
         m4_executor_implementation_blocker_rollup,
         m4_future_executor_design_handoff,
+        m4_design_review_readiness_gate,
     )
     advanced = next(
         (
@@ -18894,6 +19156,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         m4_future_executor_design_handoff=(
             workspace.m4_future_executor_design_handoff
+        ),
+        workspace_m4_design_review_readiness_integrated=(
+            workspace.workspace_m4_design_review_readiness_integrated
+        ),
+        overview_includes_m4_design_review_readiness=(
+            workspace.overview_includes_m4_design_review_readiness
+        ),
+        diagnostics_include_m4_design_review_readiness=(
+            workspace.diagnostics_include_m4_design_review_readiness
+        ),
+        m4_design_review_readiness_gate=(
+            workspace.m4_design_review_readiness_gate
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -19303,6 +19577,15 @@ def sanitize_gui_observer_workspace_surface(
             ),
         )):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_design_review_readiness_integrated:
+        if not all((
+            summary.overview_includes_m4_design_review_readiness,
+            summary.diagnostics_include_m4_design_review_readiness,
+            _workspace_m4_design_review_readiness_is_safe(
+                summary.m4_design_review_readiness_gate
+            ),
+        )):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -19520,6 +19803,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_m4_design_review_readiness_overview_markdown(
+                summary.m4_design_review_readiness_gate
+            )
+            if summary.workspace_m4_design_review_readiness_integrated
+            and summary.m4_design_review_readiness_gate
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -19731,6 +20022,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_m4_future_executor_handoff_integrated
             and summary.m4_future_executor_design_handoff
+            else ()
+        ),
+        *(
+            _workspace_m4_design_review_readiness_diagnostics_markdown(
+                summary.m4_design_review_readiness_gate
+            )
+            if summary.workspace_m4_design_review_readiness_integrated
+            and summary.m4_design_review_readiness_gate
             else ()
         ),
         *(
@@ -20075,6 +20374,16 @@ def render_gui_observer_workspace_surface_html(
         )
         diagnostics_recovery_html += _workspace_m4_future_executor_handoff_diagnostics_html(
             summary.m4_future_executor_design_handoff
+        )
+    if (
+        summary.workspace_m4_design_review_readiness_integrated
+        and summary.m4_design_review_readiness_gate
+    ):
+        overview_recovery_html += _workspace_m4_design_review_readiness_overview_html(
+            summary.m4_design_review_readiness_gate
+        )
+        diagnostics_recovery_html += _workspace_m4_design_review_readiness_diagnostics_html(
+            summary.m4_design_review_readiness_gate
         )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
@@ -24524,6 +24833,156 @@ def render_workspace_m4_future_executor_handoff_smoke_markdown(
         "Handoff Limitations / 交接限制",
         *(f"- {value}" for value in payload.get("handoff_limitations") or []),
         "Public-safe Handoff Summary / 公开安全交接摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    )))
+
+
+def build_workspace_m4_design_review_readiness_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    gate: M4DesignReviewReadinessGate,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        m4_design_review_readiness_gate=gate,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        m4_design_review_readiness_gate=gate,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+        + surface_markdown
+        + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    required = (
+        "M4 Design Review Readiness Gate / M4 设计审查就绪闸门",
+        "Ready for Design Review Execution Disabled / 已准备设计审查但执行禁用",
+        "Ready for Executor Implementation / 已准备实现执行器",
+        "Ready for Real Execution / 已准备真实执行",
+        "Design Review Scope / 设计审查范围",
+        "Explicit Non-goals / 明确非目标",
+        "Public-safe Design Review Readiness Summary / 公开安全设计审查就绪摘要",
+    )
+    required_visible = all(
+        text in markdown
+        and text in html
+        and text in surface_markdown
+        and text in surface_html
+        for text in required
+    )
+    unsafe = replace(
+        gate,
+        public_safe_design_review_readiness_summary="<script>alert(1)</script>",
+    )
+    unsafe_html = render_observer_workspace_html(build_observer_workspace(
+        playback_summary,
+        m4_design_review_readiness_gate=unsafe,
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in (html + surface_html).casefold()
+    remote = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    success = all((
+        workspace.workspace_m4_design_review_readiness_integrated,
+        workspace.overview_includes_m4_design_review_readiness,
+        workspace.diagnostics_include_m4_design_review_readiness,
+        surface.workspace_m4_design_review_readiness_integrated,
+        _workspace_m4_design_review_readiness_is_safe(gate),
+        required_visible,
+        escape_ok,
+        not html_script,
+        not remote,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        "workspace_m4_design_review_readiness_integrated": (
+            workspace.workspace_m4_design_review_readiness_integrated
+        ),
+        "overview_includes_m4_design_review_readiness": (
+            workspace.overview_includes_m4_design_review_readiness
+        ),
+        "diagnostics_include_m4_design_review_readiness": (
+            workspace.diagnostics_include_m4_design_review_readiness
+        ),
+        **_public_safe_m4_design_review_readiness_payload(gate),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_m4_design_review_readiness_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section("\n".join((
+        "# Workspace M4 design review readiness smoke", "",
+        "工作区 M4 设计审查就绪闸门 smoke", "",
+        "M4 Design Review Readiness Gate / M4 设计审查就绪闸门",
+        "Ready for Design Review Execution Disabled / 已准备设计审查但执行禁用",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"readiness_status={payload.get('readiness_status') or 'none'}",
+        "workspace_m4_design_review_readiness_integrated=true",
+        "overview_includes_m4_design_review_readiness=true",
+        "diagnostics_include_m4_design_review_readiness=true",
+        "ready_for_design_review=true",
+        "Ready for Executor Implementation / 已准备实现执行器",
+        "ready_for_executor_implementation=false",
+        "Ready for Real Execution / 已准备真实执行",
+        "ready_for_real_execution=false",
+        "implementation_blocked_now=true", "execution_enabled_now=false",
+        "Design Review Scope / 设计审查范围",
+        *(f"- {value}" for value in payload.get("design_review_scope") or []),
+        "Explicit Non-goals / 明确非目标",
+        *(f"- {value}" for value in payload.get("explicit_non_goals") or []),
+        "handoff_valid=true", "blocker_rollup_valid=true",
+        "command_planning_closed=true",
+        "Public-safe Design Review Readiness Summary / 公开安全设计审查就绪摘要",
         "provider_call_made=false", "command_executed=false",
         "automatic_retry_used=false", "background_worker_started=false",
         "production_db_touched=false", "canonical_state_mutated=false",

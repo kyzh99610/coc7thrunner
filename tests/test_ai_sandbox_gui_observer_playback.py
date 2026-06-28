@@ -80,6 +80,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m4_command_planning_closure_smoke_summary,
     build_workspace_m4_executor_implementation_blocker_smoke_summary,
     build_workspace_m4_future_executor_handoff_smoke_summary,
+    build_workspace_m4_design_review_readiness_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -167,6 +168,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m4_command_planning_closure_smoke_markdown,
     render_workspace_m4_executor_implementation_blocker_smoke_markdown,
     render_workspace_m4_future_executor_handoff_smoke_markdown,
+    render_workspace_m4_design_review_readiness_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -222,6 +224,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_command_planning_closure_record,
     build_m4_executor_implementation_blocker_rollup,
     build_m4_future_executor_design_handoff,
+    build_m4_design_review_readiness_gate,
     build_recovery_action_plan,
     build_recovery_confirmation_decision,
     build_recovery_confirmation_preview,
@@ -7915,6 +7918,106 @@ def test_workspace_m4_future_executor_handoff_is_public_safe_and_visible(
         "canonical_state_mutated",
         "review_enqueued",
         "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_workspace_m4_design_review_readiness_is_public_safe_and_visible(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    command_envelope = build_m4_future_executor_command_envelope_schema_stub()
+    dry_receipt = build_m4_pre_execution_dry_command_receipt_stub()
+    validation_matrix = build_m4_future_command_validation_matrix_stub()
+    noop_contract = build_m4_noop_recovery_executor_contract_stub()
+    entry_gate = M4RecoveryExecutorEntryGate(
+        m4_recovery_executor_entry_gate_present=True
+    )
+    feature_flag = build_m4_recovery_executor_feature_flag_stub()
+    confirmation_ui = build_m4_manual_operator_confirmation_ui_stub()
+    audit_schema = build_m4_post_execution_audit_receipt_schema_stub()
+    transition_schema = build_m4_post_execution_state_transition_schema_stub()
+    acceptance = build_m4_command_planning_acceptance_gate(
+        command_envelope, dry_receipt, validation_matrix, noop_contract,
+        entry_gate, feature_flag, confirmation_ui, audit_schema, transition_schema,
+    )
+    closure = build_m4_command_planning_closure_record(
+        acceptance, validation_matrix, dry_receipt, command_envelope,
+        noop_contract, entry_gate, feature_flag, confirmation_ui,
+        audit_schema, transition_schema,
+    )
+    blocker = build_m4_executor_implementation_blocker_rollup(
+        closure, acceptance, validation_matrix, dry_receipt, command_envelope,
+        noop_contract, feature_flag, confirmation_ui, entry_gate,
+        audit_schema, transition_schema,
+    )
+    handoff = build_m4_future_executor_design_handoff(
+        blocker, closure, acceptance, validation_matrix, dry_receipt,
+        command_envelope, noop_contract, feature_flag, confirmation_ui,
+        entry_gate, audit_schema, transition_schema,
+    )
+    gate = build_m4_design_review_readiness_gate(
+        handoff, blocker, closure, acceptance, validation_matrix, dry_receipt,
+        command_envelope, noop_contract, feature_flag, confirmation_ui,
+        entry_gate, audit_schema, transition_schema,
+    )
+    workspace = build_observer_workspace(
+        playback,
+        m4_design_review_readiness_gate=gate,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        m4_design_review_readiness_gate=gate,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_m4_design_review_readiness_smoke_summary(
+        playback,
+        gate,
+    )
+    smoke_markdown = render_workspace_m4_design_review_readiness_smoke_markdown(smoke)
+
+    assert workspace.workspace_m4_design_review_readiness_integrated is True
+    assert workspace.overview_includes_m4_design_review_readiness is True
+    assert workspace.diagnostics_include_m4_design_review_readiness is True
+    assert surface.workspace_m4_design_review_readiness_integrated is True
+    assert smoke["success"] is True
+    assert smoke["readiness_status"] == "ready_for_design_review_execution_disabled"
+    assert smoke["ready_for_design_review"] is True
+    assert smoke["ready_for_executor_implementation"] is False
+    assert smoke["ready_for_real_execution"] is False
+    assert smoke["implementation_blocked_now"] is True
+    assert smoke["execution_enabled_now"] is False
+    for text in (
+        "M4 Design Review Readiness Gate / M4 设计审查就绪闸门",
+        "Ready for Design Review Execution Disabled / 已准备设计审查但执行禁用",
+        "Ready for Executor Implementation / 已准备实现执行器",
+        "Ready for Real Execution / 已准备真实执行",
+        "Design Review Scope / 设计审查范围",
+        "Explicit Non-goals / 明确非目标",
+        "Public-safe Design Review Readiness Summary / 公开安全设计审查就绪摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    for output in (markdown, html, surface_markdown, surface_html, smoke_markdown):
+        for marker in (
+            "raw_provider_body=", "raw_model_output=", "private_notes", "secret_state",
+        ):
+            assert marker not in output
+    for key in (
+        "provider_call_made", "command_executed", "automatic_retry_used",
+        "background_worker_started", "production_db_touched",
+        "canonical_state_mutated", "review_enqueued", "table_loop_used",
         "behavior_memory_updated",
     ):
         assert smoke[key] is False

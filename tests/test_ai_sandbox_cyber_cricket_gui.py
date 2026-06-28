@@ -256,6 +256,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_DESIGN_REVIEW_READINESS_GATE_SMOKE_JSON_NAME,
     M4_DESIGN_REVIEW_READINESS_GATE_SMOKE_MD_NAME,
     M4_DESIGN_REVIEW_READINESS_GATE_PREVIEW_NAME,
+    WORKSPACE_M4_DESIGN_REVIEW_READINESS_SMOKE_JSON_NAME,
+    WORKSPACE_M4_DESIGN_REVIEW_READINESS_SMOKE_MD_NAME,
+    WORKSPACE_M4_DESIGN_REVIEW_READINESS_PREVIEW_NAME,
+    M4_DESIGN_REVIEW_CLOSURE_SMOKE_JSON_NAME,
+    M4_DESIGN_REVIEW_CLOSURE_SMOKE_MD_NAME,
+    M4_DESIGN_REVIEW_CLOSURE_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -4233,6 +4239,43 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / M4_DESIGN_REVIEW_READINESS_GATE_SMOKE_JSON_NAME).exists()
     assert (tmp_path / M4_DESIGN_REVIEW_READINESS_GATE_SMOKE_MD_NAME).exists()
     assert (tmp_path / M4_DESIGN_REVIEW_READINESS_GATE_PREVIEW_NAME).exists()
+    workspace_readiness = payload[
+        "workspace_m4_design_review_readiness_smoke_summary"
+    ]
+    assert workspace_readiness["success"] is True
+    assert workspace_readiness[
+        "workspace_m4_design_review_readiness_integrated"
+    ] is True
+    assert workspace_readiness["ready_for_design_review"] is True
+    assert workspace_readiness["ready_for_executor_implementation"] is False
+    assert workspace_readiness["ready_for_real_execution"] is False
+    assert workspace_readiness["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_M4_DESIGN_REVIEW_READINESS_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_DESIGN_REVIEW_READINESS_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_DESIGN_REVIEW_READINESS_PREVIEW_NAME).exists()
+    review_closure = payload["m4_design_review_closure_smoke_summary"]
+    assert review_closure["success"] is True
+    assert review_closure["closure_status"] == (
+        "closed_for_design_review_execution_disabled"
+    )
+    assert review_closure["design_review_package_closed"] is True
+    assert review_closure["ready_for_design_review"] is True
+    assert review_closure["ready_for_executor_implementation"] is False
+    assert review_closure["ready_for_real_execution"] is False
+    assert review_closure["readiness_gate_valid"] is True
+    assert review_closure["handoff_valid"] is True
+    assert review_closure["blocker_rollup_valid"] is True
+    assert "m4_design_review_readiness_gate" in review_closure["closure_evidence"]
+    assert "implementation_not_allowed_now" in review_closure[
+        "accepted_limitations"
+    ]
+    assert "feature_flag_registry_design" in review_closure["future_review_topics"]
+    assert review_closure["provider_call_made"] is False
+    assert review_closure["command_executed"] is False
+    assert review_closure["forbidden_hits"] == []
+    assert (tmp_path / M4_DESIGN_REVIEW_CLOSURE_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M4_DESIGN_REVIEW_CLOSURE_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M4_DESIGN_REVIEW_CLOSURE_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -7137,6 +7180,36 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     ):
         assert text in readiness_md
     assert "M4 Design Review Readiness Gate" in readiness_html
+    workspace_readiness_md = (
+        tmp_path / WORKSPACE_M4_DESIGN_REVIEW_READINESS_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_readiness_html = (
+        tmp_path / WORKSPACE_M4_DESIGN_REVIEW_READINESS_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "workspace_m4_design_review_readiness_integrated=true" in workspace_readiness_md
+    assert "M4 Design Review Readiness Gate" in workspace_readiness_html
+    assert "Public-safe Design Review Readiness Summary" in workspace_readiness_html
+    review_closure_md = (
+        tmp_path / M4_DESIGN_REVIEW_CLOSURE_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    review_closure_html = (
+        tmp_path / M4_DESIGN_REVIEW_CLOSURE_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "M4 Design Review Closure / M4 设计审查封口",
+        "Closed for Design Review Execution Disabled / 已封口供设计审查但执行禁用",
+        "Design Review Package Closed / 设计审查包已封口",
+        "Closure Evidence / 封口证据",
+        "Accepted Limitations / 已接受限制",
+        "Future Review Topics / 未来审查主题",
+        "closure_status=closed_for_design_review_execution_disabled",
+        "ready_for_executor_implementation=false",
+        "ready_for_real_execution=false",
+        "provider_call_made=false",
+        "command_executed=false",
+    ):
+        assert text in review_closure_md
+    assert "M4 Design Review Closure" in review_closure_html
     for output in (
         workspace_acceptance_md,
         workspace_acceptance_html,
@@ -7154,6 +7227,10 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         workspace_handoff_html,
         readiness_md,
         readiness_html,
+        workspace_readiness_md,
+        workspace_readiness_html,
+        review_closure_md,
+        review_closure_html,
     ):
         for marker in (
             "raw_provider_body=",
@@ -7171,6 +7248,8 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         + handoff_html
         + workspace_handoff_html
         + readiness_html
+        + workspace_readiness_html
+        + review_closure_html
     ).casefold()
     assert "<script" not in public_html
     assert "src=" not in public_html
