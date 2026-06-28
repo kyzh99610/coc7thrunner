@@ -75,6 +75,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_command_planning_closure_record_smoke_summary,
     build_m4_executor_implementation_blocker_rollup,
     build_m4_executor_implementation_blocker_rollup_smoke_summary,
+    build_m4_future_executor_design_handoff,
+    build_m4_future_executor_design_handoff_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -176,6 +178,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_executor_implementation_blocker_rollup_html,
     render_m4_executor_implementation_blocker_rollup_markdown,
     render_m4_executor_implementation_blocker_rollup_smoke_markdown,
+    render_m4_future_executor_design_handoff_html,
+    render_m4_future_executor_design_handoff_markdown,
+    render_m4_future_executor_design_handoff_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -5920,6 +5925,127 @@ def test_m4_executor_implementation_blocker_rollup_keeps_execution_disabled() ->
     assert smoke["html_escape_check_passed"] is True
     assert "M4 Executor Implementation Blocker Rollup" in markdown
     assert "blocker_status=implementation_blocked_execution_disabled" in smoke_markdown
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_m4_future_executor_design_handoff_is_review_only() -> None:
+    command_envelope = build_m4_future_executor_command_envelope_schema_stub()
+    dry_receipt = build_m4_pre_execution_dry_command_receipt_stub()
+    validation_matrix = build_m4_future_command_validation_matrix_stub()
+    noop_contract = build_m4_noop_recovery_executor_contract_stub()
+    entry_gate = M4RecoveryExecutorEntryGate(
+        m4_recovery_executor_entry_gate_present=True
+    )
+    feature_flag = build_m4_recovery_executor_feature_flag_stub()
+    confirmation_ui = build_m4_manual_operator_confirmation_ui_stub()
+    audit_schema = build_m4_post_execution_audit_receipt_schema_stub()
+    transition_schema = build_m4_post_execution_state_transition_schema_stub()
+    acceptance_gate = build_m4_command_planning_acceptance_gate(
+        command_envelope,
+        dry_receipt,
+        validation_matrix,
+        noop_contract,
+        entry_gate,
+        feature_flag,
+        confirmation_ui,
+        audit_schema,
+        transition_schema,
+    )
+    closure_record = build_m4_command_planning_closure_record(
+        acceptance_gate,
+        validation_matrix,
+        dry_receipt,
+        command_envelope,
+        noop_contract,
+        entry_gate,
+        feature_flag,
+        confirmation_ui,
+        audit_schema,
+        transition_schema,
+    )
+    blocker_rollup = build_m4_executor_implementation_blocker_rollup(
+        closure_record,
+        acceptance_gate,
+        validation_matrix,
+        dry_receipt,
+        command_envelope,
+        noop_contract,
+        feature_flag,
+        confirmation_ui,
+        entry_gate,
+        audit_schema,
+        transition_schema,
+    )
+    handoff = build_m4_future_executor_design_handoff(
+        blocker_rollup,
+        closure_record,
+        acceptance_gate,
+        validation_matrix,
+        dry_receipt,
+        command_envelope,
+        noop_contract,
+        feature_flag,
+        confirmation_ui,
+        entry_gate,
+        audit_schema,
+        transition_schema,
+    )
+    smoke = build_m4_future_executor_design_handoff_smoke_summary(handoff)
+    markdown = render_m4_future_executor_design_handoff_markdown(handoff)
+    html = render_m4_future_executor_design_handoff_html(replace(
+        handoff,
+        public_safe_handoff_summary="<script>alert(1)</script>",
+    ))
+    smoke_markdown = render_m4_future_executor_design_handoff_smoke_markdown(smoke)
+
+    assert handoff.m4_future_executor_design_handoff_present is True
+    assert handoff.handoff_status == "ready_for_future_design_review_execution_disabled"
+    assert handoff.ready_for_future_design_review is True
+    assert handoff.ready_for_executor_implementation is False
+    assert handoff.ready_for_real_execution is False
+    assert handoff.command_planning_closed is True
+    assert handoff.implementation_blocked_now is True
+    assert handoff.real_executor_implementation_allowed_now is False
+    assert handoff.real_execution_allowed_now is False
+    for value in (
+        "m4_command_planning_closure",
+        "m4_executor_implementation_blocker_rollup",
+        "m4_command_validation_matrix",
+        "m4_future_executor_command_envelope_schema",
+    ):
+        assert value in handoff.handoff_evidence
+    for value in (
+        "implement_feature_flag_registry",
+        "implement_manual_operator_confirmation_ui",
+        "implement_localhost_executor_dry_run_only",
+        "emit_real_dry_command_receipt_without_execution",
+    ):
+        assert value in handoff.future_phase_sequence_required
+    for value in (
+        "no_real_executor",
+        "no_real_command_acceptance",
+        "no_real_receipts",
+        "no_production_state_writes",
+    ):
+        assert value in handoff.handoff_limitations
+    for value in (
+        handoff.provider_call_made,
+        handoff.command_executed,
+        handoff.automatic_retry_used,
+        handoff.background_worker_started,
+        handoff.production_db_touched,
+        handoff.canonical_state_mutated,
+        handoff.review_enqueued,
+        handoff.table_loop_used,
+        handoff.behavior_memory_updated,
+    ):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "M4 Future Executor Design Handoff" in markdown
+    assert "handoff_status=ready_for_future_design_review_execution_disabled" in smoke_markdown
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 

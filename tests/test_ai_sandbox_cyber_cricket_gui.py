@@ -244,6 +244,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_JSON_NAME,
     M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_MD_NAME,
     M4_EXECUTOR_IMPLEMENTATION_BLOCKER_PREVIEW_NAME,
+    WORKSPACE_M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_JSON_NAME,
+    WORKSPACE_M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_MD_NAME,
+    WORKSPACE_M4_EXECUTOR_IMPLEMENTATION_BLOCKER_PREVIEW_NAME,
+    M4_FUTURE_EXECUTOR_DESIGN_HANDOFF_SMOKE_JSON_NAME,
+    M4_FUTURE_EXECUTOR_DESIGN_HANDOFF_SMOKE_MD_NAME,
+    M4_FUTURE_EXECUTOR_DESIGN_HANDOFF_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -4150,6 +4156,43 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_JSON_NAME).exists()
     assert (tmp_path / M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_MD_NAME).exists()
     assert (tmp_path / M4_EXECUTOR_IMPLEMENTATION_BLOCKER_PREVIEW_NAME).exists()
+    workspace_blocker = payload[
+        "workspace_m4_executor_implementation_blocker_smoke_summary"
+    ]
+    assert workspace_blocker["success"] is True
+    assert workspace_blocker[
+        "workspace_m4_executor_implementation_blocker_integrated"
+    ] is True
+    assert workspace_blocker["real_executor_implementation_allowed_now"] is False
+    assert workspace_blocker["real_execution_allowed_now"] is False
+    assert workspace_blocker["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_EXECUTOR_IMPLEMENTATION_BLOCKER_PREVIEW_NAME).exists()
+    handoff = payload["m4_future_executor_design_handoff_smoke_summary"]
+    assert handoff["success"] is True
+    assert handoff["handoff_status"] == (
+        "ready_for_future_design_review_execution_disabled"
+    )
+    assert handoff["ready_for_future_design_review"] is True
+    assert handoff["ready_for_executor_implementation"] is False
+    assert handoff["ready_for_real_execution"] is False
+    assert handoff["command_planning_closed"] is True
+    assert handoff["implementation_blocked_now"] is True
+    assert "m4_command_planning_closure" in handoff["handoff_evidence"]
+    assert "m4_executor_implementation_blocker_rollup" in handoff[
+        "handoff_evidence"
+    ]
+    assert "implement_feature_flag_registry" in handoff[
+        "future_phase_sequence_required"
+    ]
+    assert "no_real_executor" in handoff["handoff_limitations"]
+    assert handoff["provider_call_made"] is False
+    assert handoff["command_executed"] is False
+    assert handoff["forbidden_hits"] == []
+    assert (tmp_path / M4_FUTURE_EXECUTOR_DESIGN_HANDOFF_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M4_FUTURE_EXECUTOR_DESIGN_HANDOFF_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M4_FUTURE_EXECUTOR_DESIGN_HANDOFF_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -6993,6 +7036,37 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     ):
         assert text in blocker_md
     assert "M4 Executor Implementation Blocker Rollup" in blocker_html
+    workspace_blocker_md = (
+        tmp_path / WORKSPACE_M4_EXECUTOR_IMPLEMENTATION_BLOCKER_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_blocker_html = (
+        tmp_path / WORKSPACE_M4_EXECUTOR_IMPLEMENTATION_BLOCKER_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "workspace_m4_executor_implementation_blocker_integrated=true" in workspace_blocker_md
+    assert "M4 Executor Implementation Blocker Rollup" in workspace_blocker_html
+    assert "Public-safe Blocker Rollup Summary" in workspace_blocker_html
+    handoff_md = (tmp_path / M4_FUTURE_EXECUTOR_DESIGN_HANDOFF_SMOKE_MD_NAME).read_text(
+        encoding="utf-8"
+    )
+    handoff_html = (tmp_path / M4_FUTURE_EXECUTOR_DESIGN_HANDOFF_PREVIEW_NAME).read_text(
+        encoding="utf-8"
+    )
+    for text in (
+        "M4 Future Executor Design Handoff / M4 未来执行器设计交接",
+        "Ready for Future Design Review Execution Disabled / 已准备供未来设计审查但执行禁用",
+        "Ready for Executor Implementation / 已准备实现执行器",
+        "Ready for Real Execution / 已准备真实执行",
+        "Handoff Evidence / 交接证据",
+        "Future Phase Sequence Required / 未来必要阶段顺序",
+        "Handoff Limitations / 交接限制",
+        "handoff_status=ready_for_future_design_review_execution_disabled",
+        "ready_for_executor_implementation=false",
+        "ready_for_real_execution=false",
+        "provider_call_made=false",
+        "command_executed=false",
+    ):
+        assert text in handoff_md
+    assert "M4 Future Executor Design Handoff" in handoff_html
     for output in (
         workspace_acceptance_md,
         workspace_acceptance_html,
@@ -7002,6 +7076,10 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         workspace_closure_html,
         blocker_md,
         blocker_html,
+        workspace_blocker_md,
+        workspace_blocker_html,
+        handoff_md,
+        handoff_html,
     ):
         for marker in (
             "raw_provider_body=",
@@ -7015,6 +7093,8 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         + closure_html
         + workspace_closure_html
         + blocker_html
+        + workspace_blocker_html
+        + handoff_html
     ).casefold()
     assert "<script" not in public_html
     assert "src=" not in public_html

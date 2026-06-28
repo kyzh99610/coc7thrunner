@@ -46,6 +46,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4FutureCommandValidationMatrixStub,
     M4CommandPlanningAcceptanceGate,
     M4CommandPlanningClosureRecord,
+    M4ExecutorImplementationBlockerRollup,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1694,6 +1695,12 @@ class ObserverWorkspace:
     m4_command_planning_closure_record: (
         M4CommandPlanningClosureRecord | None
     ) = None
+    workspace_m4_executor_implementation_blocker_integrated: bool = False
+    overview_includes_m4_executor_implementation_blocker: bool = False
+    diagnostics_include_m4_executor_implementation_blocker: bool = False
+    m4_executor_implementation_blocker_rollup: (
+        M4ExecutorImplementationBlockerRollup | None
+    ) = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1863,6 +1870,13 @@ class ObserverWorkspace:
             if self.m4_command_planning_closure_record
             else None
         )
+        payload["m4_executor_implementation_blocker_rollup"] = (
+            _public_safe_m4_executor_implementation_blocker_payload(
+                self.m4_executor_implementation_blocker_rollup
+            )
+            if self.m4_executor_implementation_blocker_rollup
+            else None
+        )
         return payload
 
 
@@ -2013,6 +2027,12 @@ class GuiObserverWorkspaceSurface:
     diagnostics_include_m4_command_planning_closure: bool = False
     m4_command_planning_closure_record: (
         M4CommandPlanningClosureRecord | None
+    ) = None
+    workspace_m4_executor_implementation_blocker_integrated: bool = False
+    overview_includes_m4_executor_implementation_blocker: bool = False
+    diagnostics_include_m4_executor_implementation_blocker: bool = False
+    m4_executor_implementation_blocker_rollup: (
+        M4ExecutorImplementationBlockerRollup | None
     ) = None
     filesystem_search_used: bool = False
     files_copied: bool = False
@@ -2180,6 +2200,13 @@ class GuiObserverWorkspaceSurface:
                 self.m4_command_planning_closure_record
             )
             if self.m4_command_planning_closure_record
+            else None
+        )
+        payload["m4_executor_implementation_blocker_rollup"] = (
+            _public_safe_m4_executor_implementation_blocker_payload(
+                self.m4_executor_implementation_blocker_rollup
+            )
+            if self.m4_executor_implementation_blocker_rollup
             else None
         )
         return payload
@@ -13743,6 +13770,86 @@ def _workspace_m4_command_planning_closure_diagnostics_html(
     )
 
 
+def _workspace_m4_executor_implementation_blocker_overview_markdown(
+    rollup: M4ExecutorImplementationBlockerRollup,
+) -> tuple[str, ...]:
+    return (
+        "M4 Executor Implementation Blocker Rollup / M4 执行器实现阻止汇总",
+        "Implementation Blocked Execution Disabled / 实现被阻止且执行禁用",
+        f"blocker_status={rollup.blocker_status}",
+        "Real Executor Implementation Allowed Now / 当前允许实现真实执行器",
+        "real_executor_implementation_allowed_now=false",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "real_execution_allowed_now=false",
+        "accepted_for_future_executor_design=true",
+        "command_planning_closed=true",
+    )
+
+
+def _workspace_m4_executor_implementation_blocker_diagnostics_markdown(
+    rollup: M4ExecutorImplementationBlockerRollup,
+) -> tuple[str, ...]:
+    return (
+        "Required Before Implementation / 实现前必要项",
+        *(f"- {value}" for value in rollup.required_before_implementation),
+        "Current Blockers / 当前阻止项",
+        *(f"- {value}" for value in rollup.current_blockers),
+        "Strictly Forbidden Now / 当前严格禁止",
+        *(f"- {value}" for value in rollup.strictly_forbidden_now),
+        "Public-safe Blocker Rollup Summary / 公开安全阻止汇总摘要",
+        rollup.public_safe_blocker_rollup_summary,
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+    )
+
+
+def _workspace_m4_executor_implementation_blocker_overview_html(
+    rollup: M4ExecutorImplementationBlockerRollup,
+) -> str:
+    return (
+        '<section class="workspace-m4-executor-implementation-blocker" data-executed="false">'
+        "<h3>M4 Executor Implementation Blocker Rollup / M4 执行器实现阻止汇总</h3>"
+        "<p>Implementation Blocked Execution Disabled / 实现被阻止且执行禁用</p>"
+        f"<p>blocker_status={escape(rollup.blocker_status)}; "
+        "Real Executor Implementation Allowed Now / 当前允许实现真实执行器: false; "
+        "Real Execution Allowed Now / 当前允许真实执行: false; "
+        "accepted_for_future_executor_design=true; command_planning_closed=true</p></section>"
+    )
+
+
+def _workspace_m4_executor_implementation_blocker_diagnostics_html(
+    rollup: M4ExecutorImplementationBlockerRollup,
+) -> str:
+    required = "".join(
+        f"<li>{escape(value)}</li>" for value in rollup.required_before_implementation
+    )
+    blockers = "".join(
+        f"<li>{escape(value)}</li>" for value in rollup.current_blockers
+    )
+    forbidden = "".join(
+        f"<li>{escape(value)}</li>" for value in rollup.strictly_forbidden_now
+    )
+    return (
+        '<section class="workspace-m4-executor-implementation-blocker-diagnostics">'
+        f"<h4>Required Before Implementation / 实现前必要项</h4><ul>{required}</ul>"
+        f"<h4>Current Blockers / 当前阻止项</h4><ul>{blockers}</ul>"
+        f"<h4>Strictly Forbidden Now / 当前严格禁止</h4><ul>{forbidden}</ul>"
+        "<h4>Public-safe Blocker Rollup Summary / 公开安全阻止汇总摘要</h4>"
+        f"<p>{escape(rollup.public_safe_blocker_rollup_summary)}</p>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p></section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -14037,6 +14144,18 @@ def _workspace_from_surface(
         m4_command_planning_closure_record=(
             summary.m4_command_planning_closure_record
         ),
+        workspace_m4_executor_implementation_blocker_integrated=(
+            summary.workspace_m4_executor_implementation_blocker_integrated
+        ),
+        overview_includes_m4_executor_implementation_blocker=(
+            summary.overview_includes_m4_executor_implementation_blocker
+        ),
+        diagnostics_include_m4_executor_implementation_blocker=(
+            summary.diagnostics_include_m4_executor_implementation_blocker
+        ),
+        m4_executor_implementation_blocker_rollup=(
+            summary.m4_executor_implementation_blocker_rollup
+        ),
     )
 
 
@@ -14091,6 +14210,9 @@ def build_observer_workspace(
     ) = None,
     m4_command_planning_closure_record: (
         M4CommandPlanningClosureRecord | None
+    ) = None,
+    m4_executor_implementation_blocker_rollup: (
+        M4ExecutorImplementationBlockerRollup | None
     ) = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
@@ -14539,6 +14661,21 @@ def build_observer_workspace(
             and m4_command_planning_closure_record.m4_command_planning_closure_record_present
         ),
         m4_command_planning_closure_record=m4_command_planning_closure_record,
+        workspace_m4_executor_implementation_blocker_integrated=bool(
+            m4_executor_implementation_blocker_rollup
+            and m4_executor_implementation_blocker_rollup.m4_executor_implementation_blocker_rollup_present
+        ),
+        overview_includes_m4_executor_implementation_blocker=bool(
+            m4_executor_implementation_blocker_rollup
+            and m4_executor_implementation_blocker_rollup.m4_executor_implementation_blocker_rollup_present
+        ),
+        diagnostics_include_m4_executor_implementation_blocker=bool(
+            m4_executor_implementation_blocker_rollup
+            and m4_executor_implementation_blocker_rollup.m4_executor_implementation_blocker_rollup_present
+        ),
+        m4_executor_implementation_blocker_rollup=(
+            m4_executor_implementation_blocker_rollup
+        ),
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -15933,6 +16070,84 @@ def _workspace_m4_command_planning_closure_is_safe(
     ))
 
 
+def _public_safe_m4_executor_implementation_blocker_payload(
+    rollup: M4ExecutorImplementationBlockerRollup,
+) -> JsonObject:
+    return {
+        "m4_executor_implementation_blocker_rollup_present": (
+            rollup.m4_executor_implementation_blocker_rollup_present
+        ),
+        "schema_version": rollup.schema_version,
+        "blocker_rollup_id": rollup.blocker_rollup_id,
+        "blocker_status": rollup.blocker_status,
+        "real_executor_implementation_allowed_now": (
+            rollup.real_executor_implementation_allowed_now
+        ),
+        "real_execution_allowed_now": rollup.real_execution_allowed_now,
+        "accepted_for_future_executor_design": (
+            rollup.accepted_for_future_executor_design
+        ),
+        "command_planning_closed": rollup.command_planning_closed,
+        "required_before_implementation": list(
+            rollup.required_before_implementation
+        ),
+        "current_blockers": list(rollup.current_blockers),
+        "strictly_forbidden_now": list(rollup.strictly_forbidden_now),
+        "provider_call_made": rollup.provider_call_made,
+        "command_executed": rollup.command_executed,
+        "automatic_retry_used": rollup.automatic_retry_used,
+        "background_worker_started": rollup.background_worker_started,
+        "production_db_touched": rollup.production_db_touched,
+        "canonical_state_mutated": rollup.canonical_state_mutated,
+        "review_enqueued": rollup.review_enqueued,
+        "table_loop_used": rollup.table_loop_used,
+        "behavior_memory_updated": rollup.behavior_memory_updated,
+        "public_safe_blocker_rollup_summary": (
+            rollup.public_safe_blocker_rollup_summary
+        ),
+        "public_safe": rollup.public_safe,
+        "dev_only": rollup.dev_only,
+        "not_authoritative": rollup.not_authoritative,
+    }
+
+
+def _workspace_m4_executor_implementation_blocker_is_safe(
+    rollup: M4ExecutorImplementationBlockerRollup | None,
+) -> bool:
+    if (
+        rollup is None
+        or not rollup.m4_executor_implementation_blocker_rollup_present
+    ):
+        return False
+    if rollup.blocker_status != "implementation_blocked_execution_disabled":
+        return False
+    if not all((
+        rollup.accepted_for_future_executor_design,
+        rollup.command_planning_closed,
+        bool(rollup.required_before_implementation),
+        bool(rollup.current_blockers),
+        bool(rollup.strictly_forbidden_now),
+        bool(rollup.public_safe_blocker_rollup_summary),
+        rollup.public_safe,
+        rollup.dev_only,
+        rollup.not_authoritative,
+    )):
+        return False
+    return not any((
+        rollup.real_executor_implementation_allowed_now,
+        rollup.real_execution_allowed_now,
+        rollup.provider_call_made,
+        rollup.command_executed,
+        rollup.automatic_retry_used,
+        rollup.background_worker_started,
+        rollup.production_db_touched,
+        rollup.canonical_state_mutated,
+        rollup.review_enqueued,
+        rollup.table_loop_used,
+        rollup.behavior_memory_updated,
+    ))
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -16311,6 +16526,15 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             ),
         )):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_executor_implementation_blocker_integrated:
+        if not all((
+            workspace.overview_includes_m4_executor_implementation_blocker,
+            workspace.diagnostics_include_m4_executor_implementation_blocker,
+            _workspace_m4_executor_implementation_blocker_is_safe(
+                workspace.m4_executor_implementation_blocker_rollup
+            ),
+        )):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -16577,6 +16801,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_m4_executor_implementation_blocker_integrated
+            and workspace.m4_executor_implementation_blocker_rollup
+        ):
+            lines.extend(
+                _workspace_m4_executor_implementation_blocker_overview_markdown(
+                    workspace.m4_executor_implementation_blocker_rollup
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -16812,6 +17046,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_m4_command_planning_closure_diagnostics_markdown(
                     workspace.m4_command_planning_closure_record
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_executor_implementation_blocker_integrated
+            and workspace.m4_executor_implementation_blocker_rollup
+        ):
+            lines.extend(
+                _workspace_m4_executor_implementation_blocker_diagnostics_markdown(
+                    workspace.m4_executor_implementation_blocker_rollup
                 )
             )
         if (
@@ -17164,6 +17408,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.m4_command_planning_closure_record
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_m4_executor_implementation_blocker_integrated
+            and workspace.m4_executor_implementation_blocker_rollup
+        ):
+            recovery_html += _workspace_m4_executor_implementation_blocker_overview_html(
+                workspace.m4_executor_implementation_blocker_rollup
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -17248,6 +17500,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_m4_command_planning_closure_diagnostics_html(
                 workspace.m4_command_planning_closure_record
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_executor_implementation_blocker_integrated
+            and workspace.m4_executor_implementation_blocker_rollup
+        ):
+            recovery_html += _workspace_m4_executor_implementation_blocker_diagnostics_html(
+                workspace.m4_executor_implementation_blocker_rollup
             )
         if (
             section.section_id == "overview"
@@ -17992,6 +18252,9 @@ def build_gui_observer_workspace_surface_summary(
     m4_command_planning_closure_record: (
         M4CommandPlanningClosureRecord | None
     ) = None,
+    m4_executor_implementation_blocker_rollup: (
+        M4ExecutorImplementationBlockerRollup | None
+    ) = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -18021,6 +18284,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_future_command_validation_matrix_stub,
         m4_command_planning_acceptance_gate,
         m4_command_planning_closure_record,
+        m4_executor_implementation_blocker_rollup,
     )
     advanced = next(
         (
@@ -18349,6 +18613,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         m4_command_planning_closure_record=(
             workspace.m4_command_planning_closure_record
+        ),
+        workspace_m4_executor_implementation_blocker_integrated=(
+            workspace.workspace_m4_executor_implementation_blocker_integrated
+        ),
+        overview_includes_m4_executor_implementation_blocker=(
+            workspace.overview_includes_m4_executor_implementation_blocker
+        ),
+        diagnostics_include_m4_executor_implementation_blocker=(
+            workspace.diagnostics_include_m4_executor_implementation_blocker
+        ),
+        m4_executor_implementation_blocker_rollup=(
+            workspace.m4_executor_implementation_blocker_rollup
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -18740,6 +19016,15 @@ def sanitize_gui_observer_workspace_surface(
             ),
         )):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_executor_implementation_blocker_integrated:
+        if not all((
+            summary.overview_includes_m4_executor_implementation_blocker,
+            summary.diagnostics_include_m4_executor_implementation_blocker,
+            _workspace_m4_executor_implementation_blocker_is_safe(
+                summary.m4_executor_implementation_blocker_rollup
+            ),
+        )):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -18941,6 +19226,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_m4_executor_implementation_blocker_overview_markdown(
+                summary.m4_executor_implementation_blocker_rollup
+            )
+            if summary.workspace_m4_executor_implementation_blocker_integrated
+            and summary.m4_executor_implementation_blocker_rollup
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -19136,6 +19429,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_m4_command_planning_closure_integrated
             and summary.m4_command_planning_closure_record
+            else ()
+        ),
+        *(
+            _workspace_m4_executor_implementation_blocker_diagnostics_markdown(
+                summary.m4_executor_implementation_blocker_rollup
+            )
+            if summary.workspace_m4_executor_implementation_blocker_integrated
+            and summary.m4_executor_implementation_blocker_rollup
             else ()
         ),
         *(
@@ -19460,6 +19761,16 @@ def render_gui_observer_workspace_surface_html(
         )
         diagnostics_recovery_html += _workspace_m4_command_planning_closure_diagnostics_html(
             summary.m4_command_planning_closure_record
+        )
+    if (
+        summary.workspace_m4_executor_implementation_blocker_integrated
+        and summary.m4_executor_implementation_blocker_rollup
+    ):
+        overview_recovery_html += _workspace_m4_executor_implementation_blocker_overview_html(
+            summary.m4_executor_implementation_blocker_rollup
+        )
+        diagnostics_recovery_html += _workspace_m4_executor_implementation_blocker_diagnostics_html(
+            summary.m4_executor_implementation_blocker_rollup
         )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
@@ -23608,6 +23919,156 @@ def render_workspace_m4_command_planning_closure_smoke_markdown(
         "Future Required Work / 未来必要工作",
         *(f"- {value}" for value in payload.get("future_required_work") or []),
         "Public-safe Command Planning Closure Summary / 公开安全命令规划封口摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    )))
+
+
+def build_workspace_m4_executor_implementation_blocker_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    rollup: M4ExecutorImplementationBlockerRollup,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        m4_executor_implementation_blocker_rollup=rollup,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        m4_executor_implementation_blocker_rollup=rollup,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+        + surface_markdown
+        + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    required = (
+        "M4 Executor Implementation Blocker Rollup / M4 执行器实现阻止汇总",
+        "Implementation Blocked Execution Disabled / 实现被阻止且执行禁用",
+        "Real Executor Implementation Allowed Now / 当前允许实现真实执行器",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "Required Before Implementation / 实现前必要项",
+        "Current Blockers / 当前阻止项",
+        "Strictly Forbidden Now / 当前严格禁止",
+        "Public-safe Blocker Rollup Summary / 公开安全阻止汇总摘要",
+    )
+    required_visible = all(
+        text in markdown
+        and text in html
+        and text in surface_markdown
+        and text in surface_html
+        for text in required
+    )
+    unsafe = replace(
+        rollup,
+        public_safe_blocker_rollup_summary="<script>alert(1)</script>",
+    )
+    unsafe_html = render_observer_workspace_html(build_observer_workspace(
+        playback_summary,
+        m4_executor_implementation_blocker_rollup=unsafe,
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in (html + surface_html).casefold()
+    remote = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    success = all((
+        workspace.workspace_m4_executor_implementation_blocker_integrated,
+        workspace.overview_includes_m4_executor_implementation_blocker,
+        workspace.diagnostics_include_m4_executor_implementation_blocker,
+        surface.workspace_m4_executor_implementation_blocker_integrated,
+        _workspace_m4_executor_implementation_blocker_is_safe(rollup),
+        required_visible,
+        escape_ok,
+        not html_script,
+        not remote,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        "workspace_m4_executor_implementation_blocker_integrated": (
+            workspace.workspace_m4_executor_implementation_blocker_integrated
+        ),
+        "overview_includes_m4_executor_implementation_blocker": (
+            workspace.overview_includes_m4_executor_implementation_blocker
+        ),
+        "diagnostics_include_m4_executor_implementation_blocker": (
+            workspace.diagnostics_include_m4_executor_implementation_blocker
+        ),
+        **_public_safe_m4_executor_implementation_blocker_payload(rollup),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_m4_executor_implementation_blocker_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section("\n".join((
+        "# Workspace M4 executor implementation blocker smoke", "",
+        "工作区 M4 执行器实现阻止汇总 smoke", "",
+        "M4 Executor Implementation Blocker Rollup / M4 执行器实现阻止汇总",
+        "Implementation Blocked Execution Disabled / 实现被阻止且执行禁用",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"blocker_status={payload.get('blocker_status') or 'none'}",
+        "workspace_m4_executor_implementation_blocker_integrated=true",
+        "overview_includes_m4_executor_implementation_blocker=true",
+        "diagnostics_include_m4_executor_implementation_blocker=true",
+        "Real Executor Implementation Allowed Now / 当前允许实现真实执行器",
+        "real_executor_implementation_allowed_now=false",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "real_execution_allowed_now=false",
+        "accepted_for_future_executor_design=true", "command_planning_closed=true",
+        "Required Before Implementation / 实现前必要项",
+        *(f"- {value}" for value in payload.get("required_before_implementation") or []),
+        "Current Blockers / 当前阻止项",
+        *(f"- {value}" for value in payload.get("current_blockers") or []),
+        "Strictly Forbidden Now / 当前严格禁止",
+        *(f"- {value}" for value in payload.get("strictly_forbidden_now") or []),
+        "Public-safe Blocker Rollup Summary / 公开安全阻止汇总摘要",
         "provider_call_made=false", "command_executed=false",
         "automatic_retry_used=false", "background_worker_started=false",
         "production_db_touched=false", "canonical_state_mutated=false",

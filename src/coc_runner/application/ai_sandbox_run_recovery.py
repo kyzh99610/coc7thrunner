@@ -1845,6 +1845,46 @@ class M4ExecutorImplementationBlockerRollup:
         return payload
 
 
+@dataclass(frozen=True)
+class M4FutureExecutorDesignHandoff:
+    m4_future_executor_design_handoff_present: bool
+    schema_version: int = 1
+    handoff_id: str = "m4_future_executor_design_handoff_v1"
+    handoff_status: str = "ready_for_future_design_review_execution_disabled"
+    ready_for_future_design_review: bool = True
+    ready_for_executor_implementation: bool = False
+    ready_for_real_execution: bool = False
+    command_planning_closed: bool = True
+    implementation_blocked_now: bool = True
+    real_executor_implementation_allowed_now: bool = False
+    real_execution_allowed_now: bool = False
+    handoff_evidence: tuple[str, ...] = field(default_factory=tuple)
+    future_phase_sequence_required: tuple[str, ...] = field(default_factory=tuple)
+    handoff_limitations: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    public_safe_handoff_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["handoff_evidence"] = list(self.handoff_evidence)
+        payload["future_phase_sequence_required"] = list(
+            self.future_phase_sequence_required
+        )
+        payload["handoff_limitations"] = list(self.handoff_limitations)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -2036,6 +2076,40 @@ M4_EXECUTOR_STRICTLY_FORBIDDEN_NOW: tuple[str, ...] = (
     "review_enqueue",
     "table_loop",
     "behavior_memory_update",
+)
+
+M4_FUTURE_EXECUTOR_HANDOFF_EVIDENCE: tuple[str, ...] = (
+    "m4_command_planning_closure",
+    "m4_executor_implementation_blocker_rollup",
+    "m4_command_validation_matrix",
+    "m4_pre_execution_dry_command_receipt_stub",
+    "m4_future_executor_command_envelope_schema",
+    "m4_noop_executor_contract",
+    "m4_activation_stubs",
+    "m4_entry_gate",
+    "m4_post_execution_audit_schema",
+    "m4_post_execution_state_transition_schema",
+)
+
+M4_FUTURE_EXECUTOR_PHASE_SEQUENCE: tuple[str, ...] = (
+    "implement_feature_flag_registry",
+    "implement_manual_operator_confirmation_ui",
+    "implement_localhost_executor_dry_run_only",
+    "emit_real_dry_command_receipt_without_execution",
+    "manual_review_of_dry_receipt",
+    "implement_operator_approved_noop_execution_path",
+    "emit_real_audit_receipt",
+    "apply_post_execution_state_transition_under_review",
+)
+
+M4_FUTURE_EXECUTOR_HANDOFF_LIMITATIONS: tuple[str, ...] = (
+    "no_real_executor",
+    "no_real_command_acceptance",
+    "no_real_receipts",
+    "no_real_state_transition",
+    "no_provider_calls",
+    "no_command_execution",
+    "no_production_state_writes",
 )
 
 
@@ -17583,6 +17657,291 @@ def render_m4_executor_implementation_blocker_rollup_smoke_markdown(
     ))
 
 
+def build_m4_future_executor_design_handoff(
+    blocker_rollup: M4ExecutorImplementationBlockerRollup,
+    closure_record: M4CommandPlanningClosureRecord,
+    acceptance_gate: M4CommandPlanningAcceptanceGate,
+    validation_matrix: M4FutureCommandValidationMatrixStub,
+    dry_receipt: M4PreExecutionDryCommandReceiptStub,
+    command_envelope: M4FutureExecutorCommandEnvelopeSchemaStub,
+    noop_contract: M4NoopRecoveryExecutorContractStub,
+    feature_flag: M4RecoveryExecutorFeatureFlagStub,
+    confirmation_ui: M4ManualOperatorConfirmationUIStub,
+    entry_gate: M4RecoveryExecutorEntryGate,
+    audit_schema: M4PostExecutionAuditReceiptSchemaStub,
+    transition_schema: M4PostExecutionStateTransitionSchemaStub,
+) -> M4FutureExecutorDesignHandoff:
+    input_chain_valid = all((
+        blocker_rollup.m4_executor_implementation_blocker_rollup_present,
+        blocker_rollup.blocker_status == "implementation_blocked_execution_disabled",
+        not blocker_rollup.real_executor_implementation_allowed_now,
+        not blocker_rollup.real_execution_allowed_now,
+        closure_record.m4_command_planning_closure_record_present,
+        closure_record.command_planning_closed,
+        acceptance_gate.m4_command_planning_acceptance_gate_present,
+        acceptance_gate.accepted_for_future_executor_design,
+        not acceptance_gate.accepted_for_real_execution,
+        validation_matrix.m4_future_command_validation_matrix_stub_present,
+        validation_matrix.all_cases_blocked_now,
+        validation_matrix.all_cases_not_executed,
+        dry_receipt.m4_pre_execution_dry_command_receipt_stub_present,
+        not dry_receipt.real_dry_command_receipt_emitted,
+        command_envelope.m4_future_executor_command_envelope_schema_stub_present,
+        not command_envelope.real_command_envelope_accepted,
+        noop_contract.m4_noop_recovery_executor_contract_stub_present,
+        not noop_contract.real_executor_implemented,
+        feature_flag.m4_recovery_executor_feature_flag_stub_present,
+        not feature_flag.feature_flag_enabled,
+        confirmation_ui.m4_manual_operator_confirmation_ui_stub_present,
+        not confirmation_ui.manual_operator_confirmation_ui_present,
+        entry_gate.m4_recovery_executor_entry_gate_present,
+        not entry_gate.entry_allowed_now,
+        not entry_gate.execution_enabled_now,
+        audit_schema.m4_post_execution_audit_receipt_schema_stub_present,
+        not audit_schema.real_audit_receipt_emitted,
+        transition_schema.m4_post_execution_state_transition_schema_stub_present,
+        not transition_schema.real_state_transition_applied,
+    ))
+    if not input_chain_valid:
+        return _empty_m4_future_executor_design_handoff()
+    handoff = M4FutureExecutorDesignHandoff(
+        m4_future_executor_design_handoff_present=True,
+        handoff_evidence=M4_FUTURE_EXECUTOR_HANDOFF_EVIDENCE,
+        future_phase_sequence_required=M4_FUTURE_EXECUTOR_PHASE_SEQUENCE,
+        handoff_limitations=M4_FUTURE_EXECUTOR_HANDOFF_LIMITATIONS,
+        public_safe_handoff_summary=(
+            "M4 future executor design handoff is ready for design review only. "
+            "Executor implementation and real execution remain disabled."
+        ),
+    )
+    return sanitize_m4_future_executor_design_handoff(handoff)
+
+
+def sanitize_m4_future_executor_design_handoff(
+    handoff: M4FutureExecutorDesignHandoff,
+) -> M4FutureExecutorDesignHandoff:
+    text = json.dumps(handoff.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m4_future_executor_design_handoff()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_future_executor_design_handoff()
+    if handoff.schema_version != 1:
+        return _empty_m4_future_executor_design_handoff()
+    if handoff.handoff_id != "m4_future_executor_design_handoff_v1":
+        return _empty_m4_future_executor_design_handoff()
+    if handoff.handoff_status != "ready_for_future_design_review_execution_disabled":
+        return _empty_m4_future_executor_design_handoff()
+    if tuple(handoff.handoff_evidence) != M4_FUTURE_EXECUTOR_HANDOFF_EVIDENCE:
+        return _empty_m4_future_executor_design_handoff()
+    if tuple(handoff.future_phase_sequence_required) != M4_FUTURE_EXECUTOR_PHASE_SEQUENCE:
+        return _empty_m4_future_executor_design_handoff()
+    if tuple(handoff.handoff_limitations) != M4_FUTURE_EXECUTOR_HANDOFF_LIMITATIONS:
+        return _empty_m4_future_executor_design_handoff()
+    if not all((
+        handoff.m4_future_executor_design_handoff_present,
+        handoff.ready_for_future_design_review,
+        handoff.command_planning_closed,
+        handoff.implementation_blocked_now,
+        bool(handoff.public_safe_handoff_summary),
+        handoff.public_safe,
+        handoff.dev_only,
+        handoff.not_authoritative,
+    )):
+        return _empty_m4_future_executor_design_handoff()
+    if any((
+        handoff.ready_for_executor_implementation,
+        handoff.ready_for_real_execution,
+        handoff.real_executor_implementation_allowed_now,
+        handoff.real_execution_allowed_now,
+        handoff.provider_call_made,
+        handoff.command_executed,
+        handoff.automatic_retry_used,
+        handoff.background_worker_started,
+        handoff.production_db_touched,
+        handoff.canonical_state_mutated,
+        handoff.review_enqueued,
+        handoff.table_loop_used,
+        handoff.behavior_memory_updated,
+    )):
+        return _empty_m4_future_executor_design_handoff()
+    return handoff
+
+
+def render_m4_future_executor_design_handoff_markdown(
+    handoff: M4FutureExecutorDesignHandoff,
+) -> str:
+    evidence = "\n".join(f"- {value}" for value in handoff.handoff_evidence)
+    phases = "\n".join(
+        f"- {value}" for value in handoff.future_phase_sequence_required
+    )
+    limitations = "\n".join(
+        f"- {value}" for value in handoff.handoff_limitations
+    )
+    return "\n".join((
+        "# M4 Future Executor Design Handoff / M4 未来执行器设计交接", "",
+        "Ready for Future Design Review Execution Disabled / 已准备供未来设计审查但执行禁用",
+        f"handoff_status={handoff.handoff_status}",
+        "ready_for_future_design_review=true",
+        "Ready for Executor Implementation / 已准备实现执行器",
+        "ready_for_executor_implementation=false",
+        "Ready for Real Execution / 已准备真实执行",
+        "ready_for_real_execution=false",
+        "command_planning_closed=true", "implementation_blocked_now=true",
+        "real_executor_implementation_allowed_now=false",
+        "real_execution_allowed_now=false", "",
+        "## Handoff Evidence / 交接证据", evidence, "",
+        "## Future Phase Sequence Required / 未来必要阶段顺序", phases, "",
+        "## Handoff Limitations / 交接限制", limitations, "",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update", "",
+        "## Public-safe Handoff Summary / 公开安全交接摘要",
+        handoff.public_safe_handoff_summary,
+    ))
+
+
+def render_m4_future_executor_design_handoff_html(
+    handoff: M4FutureExecutorDesignHandoff,
+) -> str:
+    evidence = "".join(
+        f"<li>{escape(value)}</li>" for value in handoff.handoff_evidence
+    )
+    phases = "".join(
+        f"<li>{escape(value)}</li>"
+        for value in handoff.future_phase_sequence_required
+    )
+    limitations = "".join(
+        f"<li>{escape(value)}</li>" for value in handoff.handoff_limitations
+    )
+    return (
+        '<section class="m4-future-executor-design-handoff" data-executed="false">'
+        "<h2>M4 Future Executor Design Handoff / M4 未来执行器设计交接</h2>"
+        "<p>Ready for Future Design Review Execution Disabled / "
+        "已准备供未来设计审查但执行禁用</p>"
+        f"<p>handoff_status={escape(handoff.handoff_status)}; "
+        "ready_for_future_design_review=true; "
+        "Ready for Executor Implementation / 已准备实现执行器: false; "
+        "Ready for Real Execution / 已准备真实执行: false; "
+        "command_planning_closed=true; implementation_blocked_now=true; "
+        "real_executor_implementation_allowed_now=false; real_execution_allowed_now=false</p>"
+        f"<h3>Handoff Evidence / 交接证据</h3><ul>{evidence}</ul>"
+        f"<h3>Future Phase Sequence Required / 未来必要阶段顺序</h3><ul>{phases}</ul>"
+        f"<h3>Handoff Limitations / 交接限制</h3><ul>{limitations}</ul>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Handoff Summary / 公开安全交接摘要</h3>"
+        f"<p>{escape(handoff.public_safe_handoff_summary)}</p></section>"
+    )
+
+
+def _m4_future_executor_design_handoff_html_escape_check(
+    handoff: M4FutureExecutorDesignHandoff,
+) -> bool:
+    html = render_m4_future_executor_design_handoff_html(replace(
+        handoff,
+        public_safe_handoff_summary="<script>alert(1)</script>",
+    ))
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_future_executor_design_handoff_smoke_summary(
+    handoff: M4FutureExecutorDesignHandoff,
+) -> JsonObject:
+    markdown = render_m4_future_executor_design_handoff_markdown(handoff)
+    html = render_m4_future_executor_design_handoff_html(handoff)
+    combined = json.dumps(handoff.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all((
+        handoff.m4_future_executor_design_handoff_present,
+        handoff.handoff_status == "ready_for_future_design_review_execution_disabled",
+        handoff.ready_for_future_design_review,
+        not handoff.ready_for_executor_implementation,
+        not handoff.ready_for_real_execution,
+        handoff.command_planning_closed,
+        handoff.implementation_blocked_now,
+        not handoff.real_executor_implementation_allowed_now,
+        not handoff.real_execution_allowed_now,
+        bool(handoff.handoff_evidence),
+        bool(handoff.future_phase_sequence_required),
+        bool(handoff.handoff_limitations),
+        not handoff.provider_call_made,
+        not handoff.command_executed,
+        not handoff.automatic_retry_used,
+        not handoff.background_worker_started,
+        not handoff.production_db_touched,
+        not handoff.canonical_state_mutated,
+        not handoff.review_enqueued,
+        not handoff.table_loop_used,
+        not handoff.behavior_memory_updated,
+        _m4_future_executor_design_handoff_html_escape_check(handoff),
+        not html_contains_script,
+        not html_contains_remote_resource,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        **handoff.as_payload(),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": _m4_future_executor_design_handoff_html_escape_check(
+            handoff
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_future_executor_design_handoff_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join((
+        "# M4 future executor design handoff smoke", "",
+        "M4 未来执行器设计交接 smoke", "",
+        "M4 Future Executor Design Handoff / M4 未来执行器设计交接",
+        "Ready for Future Design Review Execution Disabled / 已准备供未来设计审查但执行禁用",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"handoff_status={payload.get('handoff_status') or 'none'}",
+        "ready_for_future_design_review=true",
+        "Ready for Executor Implementation / 已准备实现执行器",
+        "ready_for_executor_implementation=false",
+        "Ready for Real Execution / 已准备真实执行",
+        "ready_for_real_execution=false",
+        "command_planning_closed=true", "implementation_blocked_now=true",
+        "real_executor_implementation_allowed_now=false",
+        "real_execution_allowed_now=false",
+        "Handoff Evidence / 交接证据",
+        *(f"- {value}" for value in payload.get("handoff_evidence") or []),
+        "Future Phase Sequence Required / 未来必要阶段顺序",
+        *(f"- {value}" for value in payload.get("future_phase_sequence_required") or []),
+        "Handoff Limitations / 交接限制",
+        *(f"- {value}" for value in payload.get("handoff_limitations") or []),
+        "Public-safe Handoff Summary / 公开安全交接摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    ))
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -19600,5 +19959,19 @@ def _empty_m4_executor_implementation_blocker_rollup() -> (
         public_safe_blocker_rollup_summary=(
             "M4 executor implementation blocker rollup failed validation; "
             "execution remains disabled."
+        ),
+    )
+
+
+def _empty_m4_future_executor_design_handoff() -> M4FutureExecutorDesignHandoff:
+    return M4FutureExecutorDesignHandoff(
+        m4_future_executor_design_handoff_present=False,
+        handoff_status="future_design_handoff_invalid_execution_disabled",
+        ready_for_future_design_review=False,
+        command_planning_closed=False,
+        implementation_blocked_now=True,
+        public_safe_handoff_summary=(
+            "M4 future executor design handoff failed validation; execution "
+            "remains disabled."
         ),
     )
