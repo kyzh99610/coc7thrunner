@@ -214,6 +214,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_FUTURE_EXECUTOR_COMMAND_ENVELOPE_SCHEMA_SMOKE_JSON_NAME,
     M4_FUTURE_EXECUTOR_COMMAND_ENVELOPE_SCHEMA_SMOKE_MD_NAME,
     M4_FUTURE_EXECUTOR_COMMAND_ENVELOPE_SCHEMA_PREVIEW_NAME,
+    WORKSPACE_M4_COMMAND_ENVELOPE_SCHEMA_SMOKE_JSON_NAME,
+    WORKSPACE_M4_COMMAND_ENVELOPE_SCHEMA_SMOKE_MD_NAME,
+    WORKSPACE_M4_COMMAND_ENVELOPE_SCHEMA_PREVIEW_NAME,
+    M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_SMOKE_JSON_NAME,
+    M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_SMOKE_MD_NAME,
+    M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -3900,6 +3906,66 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (
         tmp_path / M4_FUTURE_EXECUTOR_COMMAND_ENVELOPE_SCHEMA_PREVIEW_NAME
     ).exists()
+    workspace_envelope = payload[
+        "workspace_m4_command_envelope_schema_smoke_summary"
+    ]
+    assert workspace_envelope["success"] is True
+    assert workspace_envelope["workspace_m4_command_envelope_schema_integrated"] is True
+    assert workspace_envelope["overview_includes_m4_command_envelope_schema"] is True
+    assert workspace_envelope["diagnostics_include_m4_command_envelope_schema"] is True
+    assert workspace_envelope["command_envelope_schema_status"] == (
+        "draft_not_accepted_by_executor"
+    )
+    assert workspace_envelope["real_command_envelope_accepted"] is False
+    assert workspace_envelope["execution_enabled_now"] is False
+    assert workspace_envelope["sensitive_command_payload_excluded"] is True
+    assert workspace_envelope["provider_call_made"] is False
+    assert workspace_envelope["command_executed"] is False
+    assert workspace_envelope["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_M4_COMMAND_ENVELOPE_SCHEMA_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_COMMAND_ENVELOPE_SCHEMA_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_COMMAND_ENVELOPE_SCHEMA_PREVIEW_NAME).exists()
+    dry_receipt = payload["m4_pre_execution_dry_command_receipt_smoke_summary"]
+    assert dry_receipt["success"] is True
+    assert dry_receipt["dry_command_receipt_status"] == (
+        "draft_not_emitted_by_executor"
+    )
+    assert dry_receipt["real_dry_command_receipt_emitted"] is False
+    assert dry_receipt["real_command_envelope_accepted"] is False
+    assert dry_receipt["real_executor_implemented"] is False
+    assert dry_receipt["execution_enabled_now"] is False
+    assert dry_receipt["entry_gate_allows_execution"] is False
+    assert dry_receipt["feature_flag_enabled"] is False
+    assert dry_receipt["manual_operator_confirmation_present"] is False
+    assert "dry_receipt_id" in dry_receipt["required_receipt_fields"]
+    assert "command_envelope_id" in dry_receipt["required_receipt_fields"]
+    assert "entry_gate_id" in dry_receipt["required_receipt_fields"]
+    assert "feature_flag_id" in dry_receipt["required_receipt_fields"]
+    assert "operator_confirmation_id" in dry_receipt["required_receipt_fields"]
+    assert "validation_status" in dry_receipt["required_receipt_fields"]
+    assert "blocked_reason" in dry_receipt["required_receipt_fields"]
+    assert "valid_ready_for_manual_execution" in dry_receipt[
+        "allowed_future_validation_statuses"
+    ]
+    assert "blocked_feature_flag_absent" in dry_receipt[
+        "allowed_future_validation_statuses"
+    ]
+    assert "blocked_operator_confirmation_missing" in dry_receipt[
+        "allowed_future_validation_statuses"
+    ]
+    assert "blocked_invalid_preflight" in dry_receipt[
+        "allowed_future_validation_statuses"
+    ]
+    assert "blocked_invalid_provider_policy" in dry_receipt[
+        "allowed_future_validation_statuses"
+    ]
+    assert dry_receipt["provider_policy_required"] == "localhost_only"
+    assert dry_receipt["provider_call_made"] is False
+    assert dry_receipt["command_executed"] is False
+    assert dry_receipt["forbidden_hits"] == []
+    assert (tmp_path / M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -6564,6 +6630,56 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in envelope_html.casefold()
     assert "http://" not in envelope_html.casefold()
     assert "https://" not in envelope_html.casefold()
+    workspace_envelope_md = (
+        tmp_path / WORKSPACE_M4_COMMAND_ENVELOPE_SCHEMA_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_envelope_html = (
+        tmp_path / WORKSPACE_M4_COMMAND_ENVELOPE_SCHEMA_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "Future Executor Command Envelope Schema Stub" in workspace_envelope_md
+    assert (
+        "command_envelope_schema_status=draft_not_accepted_by_executor"
+        in workspace_envelope_md
+    )
+    assert "Future Executor Command Envelope Schema Stub" in workspace_envelope_html
+    for marker in (
+        "private_notes",
+        "secret_state",
+        "production_db_payload",
+        "unreviewed_canonical_patch",
+        "raw_provider_body=",
+        "raw_model_output=",
+    ):
+        assert marker not in workspace_envelope_md
+        assert marker not in workspace_envelope_html
+    assert "<script" not in workspace_envelope_html.casefold()
+    assert "src=" not in workspace_envelope_html.casefold()
+    dry_receipt_md = (
+        tmp_path / M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    dry_receipt_html = (
+        tmp_path / M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Pre-execution Dry Command Receipt Stub / 执行前干运行命令回执桩",
+        "Draft Not Emitted By Executor / 草案且未由执行器产出",
+        "Real Dry Command Receipt Emitted / 真实干运行命令回执已产出",
+        "Required Receipt Fields / 必要回执字段",
+        "Allowed Future Validation Statuses / 未来允许校验状态",
+        "Public-safe Dry Command Receipt Summary / 公开安全干运行命令回执摘要",
+        "dry_command_receipt_status=draft_not_emitted_by_executor",
+        "real_dry_command_receipt_emitted=false",
+        "real_command_envelope_accepted=false",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in dry_receipt_md
+    assert "Pre-execution Dry Command Receipt Stub" in dry_receipt_html
+    assert "<script" not in dry_receipt_html.casefold()
+    assert "src=" not in dry_receipt_html.casefold()
+    assert "http://" not in dry_receipt_html.casefold()
+    assert "https://" not in dry_receipt_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

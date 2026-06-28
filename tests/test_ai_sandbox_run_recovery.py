@@ -64,6 +64,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_noop_recovery_executor_contract_stub_smoke_summary,
     build_m4_future_executor_command_envelope_schema_stub,
     build_m4_future_executor_command_envelope_schema_stub_smoke_summary,
+    build_m4_pre_execution_dry_command_receipt_stub,
+    build_m4_pre_execution_dry_command_receipt_stub_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -150,6 +152,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_future_executor_command_envelope_schema_stub_html,
     render_m4_future_executor_command_envelope_schema_stub_markdown,
     render_m4_future_executor_command_envelope_schema_stub_smoke_markdown,
+    render_m4_pre_execution_dry_command_receipt_stub_html,
+    render_m4_pre_execution_dry_command_receipt_stub_markdown,
+    render_m4_pre_execution_dry_command_receipt_stub_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -5490,6 +5495,75 @@ def test_m4_future_executor_command_envelope_schema_is_draft_only() -> None:
         "command_envelope_schema_status=draft_not_accepted_by_executor"
         in smoke_markdown
     )
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_m4_pre_execution_dry_command_receipt_is_not_emitted() -> None:
+    stub = build_m4_pre_execution_dry_command_receipt_stub()
+    smoke = build_m4_pre_execution_dry_command_receipt_stub_smoke_summary()
+    markdown = render_m4_pre_execution_dry_command_receipt_stub_markdown(stub)
+    html = render_m4_pre_execution_dry_command_receipt_stub_html(
+        replace(
+            stub,
+            public_safe_dry_command_receipt_summary="<script>alert(1)</script>",
+        )
+    )
+    smoke_markdown = render_m4_pre_execution_dry_command_receipt_stub_smoke_markdown(
+        smoke
+    )
+
+    assert stub.m4_pre_execution_dry_command_receipt_stub_present is True
+    assert stub.dry_command_receipt_schema_id == (
+        "m4_pre_execution_dry_command_receipt_v1"
+    )
+    assert stub.dry_command_receipt_status == "draft_not_emitted_by_executor"
+    assert stub.real_dry_command_receipt_emitted is False
+    assert stub.real_command_envelope_accepted is False
+    assert stub.real_executor_implemented is False
+    assert stub.execution_enabled_now is False
+    assert stub.entry_gate_allows_execution is False
+    assert stub.feature_flag_enabled is False
+    assert stub.manual_operator_confirmation_present is False
+    for field_name in (
+        "dry_receipt_id",
+        "command_envelope_id",
+        "entry_gate_id",
+        "feature_flag_id",
+        "operator_confirmation_id",
+        "validation_status",
+        "blocked_reason",
+    ):
+        assert field_name in stub.required_receipt_fields
+    for status in (
+        "valid_ready_for_manual_execution",
+        "blocked_feature_flag_absent",
+        "blocked_operator_confirmation_missing",
+        "blocked_invalid_preflight",
+        "blocked_invalid_provider_policy",
+    ):
+        assert status in stub.allowed_future_validation_statuses
+    assert stub.provider_policy_required == "localhost_only"
+    for value in (
+        stub.provider_call_made,
+        stub.command_executed,
+        stub.automatic_retry_used,
+        stub.background_worker_started,
+        stub.production_db_touched,
+        stub.canonical_state_mutated,
+        stub.review_enqueued,
+        stub.table_loop_used,
+        stub.behavior_memory_updated,
+        stub.filesystem_search_used,
+    ):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["required_receipt_fields_present"] is True
+    assert smoke["allowed_future_validation_statuses_present"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "Pre-execution Dry Command Receipt Stub" in markdown
+    assert "dry_command_receipt_status=draft_not_emitted_by_executor" in smoke_markdown
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 

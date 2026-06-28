@@ -73,6 +73,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m4_post_execution_audit_schema_smoke_summary,
     build_workspace_m4_post_execution_transition_schema_smoke_summary,
     build_workspace_m4_noop_executor_contract_smoke_summary,
+    build_workspace_m4_command_envelope_schema_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -153,6 +154,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m4_post_execution_audit_schema_smoke_markdown,
     render_workspace_m4_post_execution_transition_schema_smoke_markdown,
     render_workspace_m4_noop_executor_contract_smoke_markdown,
+    render_workspace_m4_command_envelope_schema_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -200,6 +202,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_post_execution_audit_receipt_schema_stub,
     build_m4_post_execution_state_transition_schema_stub,
     build_m4_noop_recovery_executor_contract_stub,
+    build_m4_future_executor_command_envelope_schema_stub,
     build_recovery_action_plan,
     build_recovery_confirmation_decision,
     build_recovery_confirmation_preview,
@@ -7214,6 +7217,91 @@ def test_workspace_m4_noop_executor_contract_is_public_safe_and_visible(
     ):
         assert command in markdown
     for output in (markdown, html, surface_markdown, surface_html, smoke_markdown):
+        assert "raw_provider_body=" not in output
+        assert "raw_model_output=" not in output
+    for key in (
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+
+
+def test_workspace_m4_command_envelope_schema_is_public_safe_and_visible(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    schema_stub = build_m4_future_executor_command_envelope_schema_stub()
+    workspace = build_observer_workspace(
+        playback,
+        m4_future_executor_command_envelope_schema_stub=schema_stub,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        m4_future_executor_command_envelope_schema_stub=schema_stub,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_m4_command_envelope_schema_smoke_summary(
+        playback,
+        schema_stub,
+    )
+    smoke_markdown = render_workspace_m4_command_envelope_schema_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_m4_command_envelope_schema_integrated is True
+    assert workspace.overview_includes_m4_command_envelope_schema is True
+    assert workspace.diagnostics_include_m4_command_envelope_schema is True
+    assert surface.workspace_m4_command_envelope_schema_integrated is True
+    assert smoke["success"] is True
+    assert smoke["command_envelope_schema_status"] == (
+        "draft_not_accepted_by_executor"
+    )
+    assert smoke["real_command_envelope_accepted"] is False
+    assert smoke["real_executor_implemented"] is False
+    assert smoke["execution_enabled_now"] is False
+    assert smoke["entry_gate_required"] is True
+    assert smoke["entry_gate_allows_execution"] is False
+    assert smoke["provider_policy_required"] == "localhost_only"
+    assert smoke["sensitive_command_payload_excluded"] is True
+    for text in (
+        "Future Executor Command Envelope Schema Stub / 未来执行器命令信封 Schema 桩",
+        "Draft Not Accepted By Executor / 草案且未被执行器接受",
+        "Real Command Envelope Accepted / 真实命令信封已接受",
+        "Required Command Fields / 必要命令字段",
+        "Allowed Future Command Types / 未来允许命令类型",
+        "Sensitive Command Payload Excluded / 敏感命令载荷已排除",
+        "Public-safe Command Envelope Summary / 公开安全命令信封摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    for command_type in (
+        "retry_with_audit",
+        "skip_with_audit",
+        "abort_with_audit",
+        "no_op_with_audit",
+    ):
+        assert command_type in markdown
+    for output in (markdown, html, surface_markdown, surface_html, smoke_markdown):
+        assert "private_notes" not in output
+        assert "secret_state" not in output
+        assert "production_db_payload" not in output
+        assert "unreviewed_canonical_patch" not in output
         assert "raw_provider_body=" not in output
         assert "raw_model_output=" not in output
     for key in (
