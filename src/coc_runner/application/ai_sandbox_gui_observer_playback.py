@@ -42,6 +42,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4PostExecutionStateTransitionSchemaStub,
     M4NoopRecoveryExecutorContractStub,
     M4FutureExecutorCommandEnvelopeSchemaStub,
+    M4PreExecutionDryCommandReceiptStub,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1666,6 +1667,12 @@ class ObserverWorkspace:
     m4_future_executor_command_envelope_schema_stub: (
         M4FutureExecutorCommandEnvelopeSchemaStub | None
     ) = None
+    workspace_m4_pre_execution_dry_receipt_integrated: bool = False
+    overview_includes_m4_pre_execution_dry_receipt: bool = False
+    diagnostics_include_m4_pre_execution_dry_receipt: bool = False
+    m4_pre_execution_dry_command_receipt_stub: (
+        M4PreExecutionDryCommandReceiptStub | None
+    ) = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1807,6 +1814,13 @@ class ObserverWorkspace:
             if self.m4_future_executor_command_envelope_schema_stub
             else None
         )
+        payload["m4_pre_execution_dry_command_receipt_stub"] = (
+            _public_safe_m4_pre_execution_dry_receipt_payload(
+                self.m4_pre_execution_dry_command_receipt_stub
+            )
+            if self.m4_pre_execution_dry_command_receipt_stub
+            else None
+        )
         return payload
 
 
@@ -1933,6 +1947,12 @@ class GuiObserverWorkspaceSurface:
     diagnostics_include_m4_command_envelope_schema: bool = False
     m4_future_executor_command_envelope_schema_stub: (
         M4FutureExecutorCommandEnvelopeSchemaStub | None
+    ) = None
+    workspace_m4_pre_execution_dry_receipt_integrated: bool = False
+    overview_includes_m4_pre_execution_dry_receipt: bool = False
+    diagnostics_include_m4_pre_execution_dry_receipt: bool = False
+    m4_pre_execution_dry_command_receipt_stub: (
+        M4PreExecutionDryCommandReceiptStub | None
     ) = None
     filesystem_search_used: bool = False
     files_copied: bool = False
@@ -2072,6 +2092,13 @@ class GuiObserverWorkspaceSurface:
                 self.m4_future_executor_command_envelope_schema_stub
             )
             if self.m4_future_executor_command_envelope_schema_stub
+            else None
+        )
+        payload["m4_pre_execution_dry_command_receipt_stub"] = (
+            _public_safe_m4_pre_execution_dry_receipt_payload(
+                self.m4_pre_execution_dry_command_receipt_stub
+            )
+            if self.m4_pre_execution_dry_command_receipt_stub
             else None
         )
         return payload
@@ -12861,6 +12888,63 @@ def _workspace_m4_command_envelope_schema_diagnostics_markdown(
     )
 
 
+def _workspace_m4_pre_execution_dry_receipt_overview_markdown(
+    stub: M4PreExecutionDryCommandReceiptStub,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Pre-execution Dry Command Receipt Stub / 执行前干运行命令回执桩",
+        "Draft Not Emitted By Executor / 草案且未由执行器产出",
+        f"dry_command_receipt_status={stub.dry_command_receipt_status}",
+        "Real Dry Command Receipt Emitted / 真实干运行命令回执已产出",
+        f"real_dry_command_receipt_emitted={str(stub.real_dry_command_receipt_emitted).lower()}",
+        f"real_command_envelope_accepted={str(stub.real_command_envelope_accepted).lower()}",
+        f"real_executor_implemented={str(stub.real_executor_implemented).lower()}",
+        f"execution_enabled_now={str(stub.execution_enabled_now).lower()}",
+        f"entry_gate_allows_execution={str(stub.entry_gate_allows_execution).lower()}",
+        f"provider_policy_required={stub.provider_policy_required}",
+        "",
+    )
+
+
+def _workspace_m4_pre_execution_dry_receipt_diagnostics_markdown(
+    stub: M4PreExecutionDryCommandReceiptStub,
+) -> tuple[str, ...]:
+    blocked = tuple(
+        status
+        for status in stub.allowed_future_validation_statuses
+        if status.startswith("blocked_")
+    )
+    return (
+        "",
+        "### Pre-execution Dry Receipt Details / 执行前干运行回执详情",
+        "Required Receipt Fields / 必要回执字段",
+        f"required_receipt_field_count={len(stub.required_receipt_fields)}",
+        "required_receipt_field_categories=identity,envelope,gate,feature_flag,confirmation,preflight,integrity,validation,blocked_reason,public_summary",
+        "Allowed Future Validation Statuses / 未来允许校验状态",
+        ", ".join(stub.allowed_future_validation_statuses) or "none",
+        "Public-safe Blocked Reasons / 公开安全阻止原因",
+        ", ".join(blocked) or "none",
+        "Public-safe Dry Command Receipt Summary / 公开安全干运行命令回执摘要",
+        stub.public_safe_dry_command_receipt_summary or "none",
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+        "",
+    )
+
+
 def _workspace_m3_recovery_closure_overview_html(
     record: M3RecoveryClosureRecord,
 ) -> str:
@@ -13276,6 +13360,60 @@ def _workspace_m4_command_envelope_schema_diagnostics_html(
     )
 
 
+def _workspace_m4_pre_execution_dry_receipt_overview_html(
+    stub: M4PreExecutionDryCommandReceiptStub,
+) -> str:
+    return (
+        '<section class="workspace-m4-pre-execution-dry-receipt" data-executed="false">'
+        "<h3>Pre-execution Dry Command Receipt Stub / 执行前干运行命令回执桩</h3>"
+        "<p>Draft Not Emitted By Executor / 草案且未由执行器产出</p>"
+        f"<p>dry_command_receipt_status={escape(stub.dry_command_receipt_status)}; "
+        "Real Dry Command Receipt Emitted / 真实干运行命令回执已产出: "
+        f"{str(stub.real_dry_command_receipt_emitted).lower()}; "
+        f"real_command_envelope_accepted={str(stub.real_command_envelope_accepted).lower()}; "
+        f"real_executor_implemented={str(stub.real_executor_implemented).lower()}</p>"
+        f"<p>execution_enabled_now={str(stub.execution_enabled_now).lower()}; "
+        f"entry_gate_allows_execution={str(stub.entry_gate_allows_execution).lower()}; "
+        f"provider_policy_required={escape(stub.provider_policy_required)}</p>"
+        "</section>"
+    )
+
+
+def _workspace_m4_pre_execution_dry_receipt_diagnostics_html(
+    stub: M4PreExecutionDryCommandReceiptStub,
+) -> str:
+    statuses = escape(", ".join(stub.allowed_future_validation_statuses) or "none")
+    blocked = escape(
+        ", ".join(
+            status
+            for status in stub.allowed_future_validation_statuses
+            if status.startswith("blocked_")
+        )
+        or "none"
+    )
+    return (
+        '<section class="workspace-m4-pre-execution-dry-receipt-diagnostics" '
+        'data-executed="false">'
+        "<h3>Pre-execution Dry Receipt Details / 执行前干运行回执详情</h3>"
+        "<p>Required Receipt Fields / 必要回执字段: "
+        f"required_receipt_field_count={len(stub.required_receipt_fields)}</p>"
+        "<p>Allowed Future Validation Statuses / 未来允许校验状态: "
+        f"{statuses}</p>"
+        f"<p>Public-safe Blocked Reasons / 公开安全阻止原因: {blocked}</p>"
+        "<h4>Public-safe Dry Command Receipt Summary / "
+        "公开安全干运行命令回执摘要</h4>"
+        f"<p>{escape(stub.public_safe_dry_command_receipt_summary or 'none')}</p>"
+        "<p>No Side Effects / 无副作用: provider_call_made=false; "
+        "command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -13530,6 +13668,18 @@ def _workspace_from_surface(
         m4_future_executor_command_envelope_schema_stub=(
             summary.m4_future_executor_command_envelope_schema_stub
         ),
+        workspace_m4_pre_execution_dry_receipt_integrated=(
+            summary.workspace_m4_pre_execution_dry_receipt_integrated
+        ),
+        overview_includes_m4_pre_execution_dry_receipt=(
+            summary.overview_includes_m4_pre_execution_dry_receipt
+        ),
+        diagnostics_include_m4_pre_execution_dry_receipt=(
+            summary.diagnostics_include_m4_pre_execution_dry_receipt
+        ),
+        m4_pre_execution_dry_command_receipt_stub=(
+            summary.m4_pre_execution_dry_command_receipt_stub
+        ),
     )
 
 
@@ -13572,6 +13722,9 @@ def build_observer_workspace(
     ) = None,
     m4_future_executor_command_envelope_schema_stub: (
         M4FutureExecutorCommandEnvelopeSchemaStub | None
+    ) = None,
+    m4_pre_execution_dry_command_receipt_stub: (
+        M4PreExecutionDryCommandReceiptStub | None
     ) = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
@@ -13974,6 +14127,21 @@ def build_observer_workspace(
         ),
         m4_future_executor_command_envelope_schema_stub=(
             m4_future_executor_command_envelope_schema_stub
+        ),
+        workspace_m4_pre_execution_dry_receipt_integrated=bool(
+            m4_pre_execution_dry_command_receipt_stub
+            and m4_pre_execution_dry_command_receipt_stub.m4_pre_execution_dry_command_receipt_stub_present
+        ),
+        overview_includes_m4_pre_execution_dry_receipt=bool(
+            m4_pre_execution_dry_command_receipt_stub
+            and m4_pre_execution_dry_command_receipt_stub.m4_pre_execution_dry_command_receipt_stub_present
+        ),
+        diagnostics_include_m4_pre_execution_dry_receipt=bool(
+            m4_pre_execution_dry_command_receipt_stub
+            and m4_pre_execution_dry_command_receipt_stub.m4_pre_execution_dry_command_receipt_stub_present
+        ),
+        m4_pre_execution_dry_command_receipt_stub=(
+            m4_pre_execution_dry_command_receipt_stub
         ),
         markdown_render_present=True,
         html_render_present=True,
@@ -15033,6 +15201,104 @@ def _workspace_m4_command_envelope_schema_is_safe(
     )
 
 
+def _public_safe_m4_pre_execution_dry_receipt_payload(
+    stub: M4PreExecutionDryCommandReceiptStub,
+) -> JsonObject:
+    blocked = [
+        status
+        for status in stub.allowed_future_validation_statuses
+        if status.startswith("blocked_")
+    ]
+    return {
+        "m4_pre_execution_dry_command_receipt_stub_present": (
+            stub.m4_pre_execution_dry_command_receipt_stub_present
+        ),
+        "schema_version": stub.schema_version,
+        "dry_command_receipt_schema_id": stub.dry_command_receipt_schema_id,
+        "dry_command_receipt_status": stub.dry_command_receipt_status,
+        "real_dry_command_receipt_emitted": stub.real_dry_command_receipt_emitted,
+        "real_command_envelope_accepted": stub.real_command_envelope_accepted,
+        "real_executor_implemented": stub.real_executor_implemented,
+        "execution_enabled_now": stub.execution_enabled_now,
+        "entry_gate_allows_execution": stub.entry_gate_allows_execution,
+        "feature_flag_enabled": stub.feature_flag_enabled,
+        "manual_operator_confirmation_present": (
+            stub.manual_operator_confirmation_present
+        ),
+        "required_receipt_field_count": len(stub.required_receipt_fields),
+        "allowed_future_validation_statuses": list(
+            stub.allowed_future_validation_statuses
+        ),
+        "public_safe_blocked_reasons": blocked,
+        "provider_policy_required": stub.provider_policy_required,
+        "provider_call_made": stub.provider_call_made,
+        "command_executed": stub.command_executed,
+        "automatic_retry_used": stub.automatic_retry_used,
+        "background_worker_started": stub.background_worker_started,
+        "production_db_touched": stub.production_db_touched,
+        "canonical_state_mutated": stub.canonical_state_mutated,
+        "review_enqueued": stub.review_enqueued,
+        "table_loop_used": stub.table_loop_used,
+        "behavior_memory_updated": stub.behavior_memory_updated,
+        "public_safe_dry_command_receipt_summary": (
+            stub.public_safe_dry_command_receipt_summary
+        ),
+        "public_safe": stub.public_safe,
+        "dev_only": stub.dev_only,
+        "not_authoritative": stub.not_authoritative,
+    }
+
+
+def _workspace_m4_pre_execution_dry_receipt_is_safe(
+    stub: M4PreExecutionDryCommandReceiptStub | None,
+) -> bool:
+    if stub is None or not stub.m4_pre_execution_dry_command_receipt_stub_present:
+        return False
+    if stub.dry_command_receipt_status != "draft_not_emitted_by_executor":
+        return False
+    if not all(
+        (
+            bool(stub.required_receipt_fields),
+            bool(stub.allowed_future_validation_statuses),
+            stub.provider_policy_required == "localhost_only",
+            bool(stub.public_safe_dry_command_receipt_summary),
+            stub.public_safe,
+            stub.dev_only,
+            stub.not_authoritative,
+        )
+    ):
+        return False
+    return not any(
+        (
+            stub.real_dry_command_receipt_emitted,
+            stub.real_command_envelope_accepted,
+            stub.real_executor_implemented,
+            stub.execution_enabled_now,
+            stub.entry_gate_allows_execution,
+            stub.feature_flag_enabled,
+            stub.manual_operator_confirmation_present,
+            stub.provider_call_made,
+            stub.command_executed,
+            stub.automatic_retry_used,
+            stub.background_worker_started,
+            stub.production_db_touched,
+            stub.canonical_state_mutated,
+            stub.review_enqueued,
+            stub.table_loop_used,
+            stub.behavior_memory_updated,
+            stub.raw_provider_body_persisted,
+            stub.raw_model_output_persisted,
+            stub.filesystem_search_used,
+            stub.files_copied,
+            stub.archive_created,
+            stub.upload_attempted,
+            stub.email_sent,
+            stub.file_opened,
+            stub.settings_persisted,
+        )
+    )
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -15377,6 +15643,17 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_pre_execution_dry_receipt_integrated:
+        if not all(
+            (
+                workspace.overview_includes_m4_pre_execution_dry_receipt,
+                workspace.diagnostics_include_m4_pre_execution_dry_receipt,
+                _workspace_m4_pre_execution_dry_receipt_is_safe(
+                    workspace.m4_pre_execution_dry_command_receipt_stub
+                ),
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -15611,6 +15888,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_m4_pre_execution_dry_receipt_integrated
+            and workspace.m4_pre_execution_dry_command_receipt_stub
+        ):
+            lines.extend(
+                _workspace_m4_pre_execution_dry_receipt_overview_markdown(
+                    workspace.m4_pre_execution_dry_command_receipt_stub
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -15814,6 +16101,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_m4_command_envelope_schema_diagnostics_markdown(
                     workspace.m4_future_executor_command_envelope_schema_stub
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_pre_execution_dry_receipt_integrated
+            and workspace.m4_pre_execution_dry_command_receipt_stub
+        ):
+            lines.extend(
+                _workspace_m4_pre_execution_dry_receipt_diagnostics_markdown(
+                    workspace.m4_pre_execution_dry_command_receipt_stub
                 )
             )
         if (
@@ -16140,6 +16437,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.m4_future_executor_command_envelope_schema_stub
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_m4_pre_execution_dry_receipt_integrated
+            and workspace.m4_pre_execution_dry_command_receipt_stub
+        ):
+            recovery_html += _workspace_m4_pre_execution_dry_receipt_overview_html(
+                workspace.m4_pre_execution_dry_command_receipt_stub
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -16196,6 +16501,16 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_m4_command_envelope_schema_diagnostics_html(
                 workspace.m4_future_executor_command_envelope_schema_stub
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_pre_execution_dry_receipt_integrated
+            and workspace.m4_pre_execution_dry_command_receipt_stub
+        ):
+            recovery_html += (
+                _workspace_m4_pre_execution_dry_receipt_diagnostics_html(
+                    workspace.m4_pre_execution_dry_command_receipt_stub
+                )
             )
         if (
             section.section_id == "overview"
@@ -16928,6 +17243,9 @@ def build_gui_observer_workspace_surface_summary(
     m4_future_executor_command_envelope_schema_stub: (
         M4FutureExecutorCommandEnvelopeSchemaStub | None
     ) = None,
+    m4_pre_execution_dry_command_receipt_stub: (
+        M4PreExecutionDryCommandReceiptStub | None
+    ) = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -16953,6 +17271,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_post_execution_transition_schema_stub,
         m4_noop_recovery_executor_contract_stub,
         m4_future_executor_command_envelope_schema_stub,
+        m4_pre_execution_dry_command_receipt_stub,
     )
     advanced = next(
         (
@@ -17241,6 +17560,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         m4_future_executor_command_envelope_schema_stub=(
             workspace.m4_future_executor_command_envelope_schema_stub
+        ),
+        workspace_m4_pre_execution_dry_receipt_integrated=(
+            workspace.workspace_m4_pre_execution_dry_receipt_integrated
+        ),
+        overview_includes_m4_pre_execution_dry_receipt=(
+            workspace.overview_includes_m4_pre_execution_dry_receipt
+        ),
+        diagnostics_include_m4_pre_execution_dry_receipt=(
+            workspace.diagnostics_include_m4_pre_execution_dry_receipt
+        ),
+        m4_pre_execution_dry_command_receipt_stub=(
+            workspace.m4_pre_execution_dry_command_receipt_stub
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -17598,6 +17929,17 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_pre_execution_dry_receipt_integrated:
+        if not all(
+            (
+                summary.overview_includes_m4_pre_execution_dry_receipt,
+                summary.diagnostics_include_m4_pre_execution_dry_receipt,
+                _workspace_m4_pre_execution_dry_receipt_is_safe(
+                    summary.m4_pre_execution_dry_command_receipt_stub
+                ),
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -17773,6 +18115,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_m4_pre_execution_dry_receipt_overview_markdown(
+                summary.m4_pre_execution_dry_command_receipt_stub
+            )
+            if summary.workspace_m4_pre_execution_dry_receipt_integrated
+            and summary.m4_pre_execution_dry_command_receipt_stub
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -17942,6 +18292,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_m4_command_envelope_schema_integrated
             and summary.m4_future_executor_command_envelope_schema_stub
+            else ()
+        ),
+        *(
+            _workspace_m4_pre_execution_dry_receipt_diagnostics_markdown(
+                summary.m4_pre_execution_dry_command_receipt_stub
+            )
+            if summary.workspace_m4_pre_execution_dry_receipt_integrated
+            and summary.m4_pre_execution_dry_command_receipt_stub
             else ()
         ),
         *(
@@ -18230,6 +18588,18 @@ def render_gui_observer_workspace_surface_html(
         diagnostics_recovery_html += (
             _workspace_m4_command_envelope_schema_diagnostics_html(
                 summary.m4_future_executor_command_envelope_schema_stub
+            )
+        )
+    if (
+        summary.workspace_m4_pre_execution_dry_receipt_integrated
+        and summary.m4_pre_execution_dry_command_receipt_stub
+    ):
+        overview_recovery_html += _workspace_m4_pre_execution_dry_receipt_overview_html(
+            summary.m4_pre_execution_dry_command_receipt_stub
+        )
+        diagnostics_recovery_html += (
+            _workspace_m4_pre_execution_dry_receipt_diagnostics_html(
+                summary.m4_pre_execution_dry_command_receipt_stub
             )
         )
     html = (
@@ -21805,6 +22175,182 @@ def render_workspace_m4_command_envelope_schema_smoke_markdown(
                 "entry_gate_allows_execution=false",
                 "provider_policy_required=localhost_only",
                 "sensitive_command_payload_excluded=true",
+                "provider_call_made=false",
+                "command_executed=false",
+                "automatic_retry_used=false",
+                "background_worker_started=false",
+                "production_db_touched=false",
+                "canonical_state_mutated=false",
+                "review_enqueued=false",
+                "table_loop_used=false",
+                "behavior_memory_updated=false",
+                "filesystem_search_used=false",
+                "public_safe=true",
+                "dev_only=true",
+                "not_authoritative=true",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
+
+
+def build_workspace_m4_pre_execution_dry_receipt_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    receipt_stub: M4PreExecutionDryCommandReceiptStub,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        m4_pre_execution_dry_command_receipt_stub=receipt_stub,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        m4_pre_execution_dry_command_receipt_stub=receipt_stub,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+        + surface_markdown
+        + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in (html + surface_html).casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    required_text = (
+        "Pre-execution Dry Command Receipt Stub / 执行前干运行命令回执桩",
+        "Draft Not Emitted By Executor / 草案且未由执行器产出",
+        "Real Dry Command Receipt Emitted / 真实干运行命令回执已产出",
+        "Required Receipt Fields / 必要回执字段",
+        "Allowed Future Validation Statuses / 未来允许校验状态",
+        "Public-safe Blocked Reasons / 公开安全阻止原因",
+        "Public-safe Dry Command Receipt Summary / 公开安全干运行命令回执摘要",
+    )
+    required_text_visible = all(
+        text in markdown
+        and text in html
+        and text in surface_markdown
+        and text in surface_html
+        for text in required_text
+    )
+    unsafe_stub = replace(
+        receipt_stub,
+        public_safe_dry_command_receipt_summary="<script>alert(1)</script>",
+    )
+    unsafe_workspace = build_observer_workspace(
+        playback_summary,
+        m4_pre_execution_dry_command_receipt_stub=unsafe_stub,
+    )
+    unsafe_html = render_observer_workspace_html(unsafe_workspace)
+    html_escape_check_passed = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    success = all(
+        (
+            workspace.workspace_m4_pre_execution_dry_receipt_integrated,
+            workspace.overview_includes_m4_pre_execution_dry_receipt,
+            workspace.diagnostics_include_m4_pre_execution_dry_receipt,
+            surface.workspace_m4_pre_execution_dry_receipt_integrated,
+            surface.overview_includes_m4_pre_execution_dry_receipt,
+            surface.diagnostics_include_m4_pre_execution_dry_receipt,
+            _workspace_m4_pre_execution_dry_receipt_is_safe(receipt_stub),
+            required_text_visible,
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_m4_pre_execution_dry_receipt_integrated": (
+            workspace.workspace_m4_pre_execution_dry_receipt_integrated
+        ),
+        "overview_includes_m4_pre_execution_dry_receipt": (
+            workspace.overview_includes_m4_pre_execution_dry_receipt
+        ),
+        "diagnostics_include_m4_pre_execution_dry_receipt": (
+            workspace.diagnostics_include_m4_pre_execution_dry_receipt
+        ),
+        **_public_safe_m4_pre_execution_dry_receipt_payload(receipt_stub),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_m4_pre_execution_dry_receipt_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    statuses = payload.get("allowed_future_validation_statuses") or []
+    blocked = payload.get("public_safe_blocked_reasons") or []
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace M4 pre-execution dry command receipt smoke",
+                "",
+                "工作区 M4 执行前干运行命令回执 smoke",
+                "",
+                "Pre-execution Dry Command Receipt Stub / 执行前干运行命令回执桩",
+                "Draft Not Emitted By Executor / 草案且未由执行器产出",
+                "Real Dry Command Receipt Emitted / 真实干运行命令回执已产出",
+                "Required Receipt Fields / 必要回执字段",
+                f"required_receipt_field_count={payload.get('required_receipt_field_count') or 0}",
+                "Allowed Future Validation Statuses / 未来允许校验状态",
+                *(f"- {value}" for value in statuses),
+                "Public-safe Blocked Reasons / 公开安全阻止原因",
+                *(f"- {value}" for value in blocked),
+                "Public-safe Dry Command Receipt Summary / 公开安全干运行命令回执摘要",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "workspace_m4_pre_execution_dry_receipt_integrated=true",
+                "overview_includes_m4_pre_execution_dry_receipt=true",
+                "diagnostics_include_m4_pre_execution_dry_receipt=true",
+                f"dry_command_receipt_status={payload.get('dry_command_receipt_status') or 'none'}",
+                "real_dry_command_receipt_emitted=false",
+                "real_command_envelope_accepted=false",
+                "real_executor_implemented=false",
+                "execution_enabled_now=false",
+                "entry_gate_allows_execution=false",
+                "provider_policy_required=localhost_only",
                 "provider_call_made=false",
                 "command_executed=false",
                 "automatic_retry_used=false",

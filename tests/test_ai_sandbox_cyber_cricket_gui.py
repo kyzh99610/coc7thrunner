@@ -220,6 +220,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_SMOKE_JSON_NAME,
     M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_SMOKE_MD_NAME,
     M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_PREVIEW_NAME,
+    WORKSPACE_M4_PRE_EXECUTION_DRY_RECEIPT_SMOKE_JSON_NAME,
+    WORKSPACE_M4_PRE_EXECUTION_DRY_RECEIPT_SMOKE_MD_NAME,
+    WORKSPACE_M4_PRE_EXECUTION_DRY_RECEIPT_PREVIEW_NAME,
+    M4_FUTURE_COMMAND_VALIDATION_MATRIX_SMOKE_JSON_NAME,
+    M4_FUTURE_COMMAND_VALIDATION_MATRIX_SMOKE_MD_NAME,
+    M4_FUTURE_COMMAND_VALIDATION_MATRIX_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -3966,6 +3972,62 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_SMOKE_JSON_NAME).exists()
     assert (tmp_path / M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_SMOKE_MD_NAME).exists()
     assert (tmp_path / M4_PRE_EXECUTION_DRY_COMMAND_RECEIPT_PREVIEW_NAME).exists()
+    workspace_dry = payload[
+        "workspace_m4_pre_execution_dry_receipt_smoke_summary"
+    ]
+    assert workspace_dry["success"] is True
+    assert workspace_dry["workspace_m4_pre_execution_dry_receipt_integrated"] is True
+    assert workspace_dry["overview_includes_m4_pre_execution_dry_receipt"] is True
+    assert workspace_dry["diagnostics_include_m4_pre_execution_dry_receipt"] is True
+    assert workspace_dry["dry_command_receipt_status"] == (
+        "draft_not_emitted_by_executor"
+    )
+    assert workspace_dry["real_dry_command_receipt_emitted"] is False
+    assert workspace_dry["real_command_envelope_accepted"] is False
+    assert workspace_dry["provider_call_made"] is False
+    assert workspace_dry["command_executed"] is False
+    assert workspace_dry["forbidden_hits"] == []
+    assert (
+        tmp_path / WORKSPACE_M4_PRE_EXECUTION_DRY_RECEIPT_SMOKE_JSON_NAME
+    ).exists()
+    assert (tmp_path / WORKSPACE_M4_PRE_EXECUTION_DRY_RECEIPT_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_PRE_EXECUTION_DRY_RECEIPT_PREVIEW_NAME).exists()
+    matrix = payload["m4_future_command_validation_matrix_smoke_summary"]
+    assert matrix["success"] is True
+    assert matrix["matrix_status"] == "all_current_paths_blocked_not_executed"
+    assert matrix["validation_case_count"] >= 20
+    assert matrix["all_cases_blocked_now"] is True
+    assert matrix["all_cases_not_executed"] is True
+    assert matrix["every_case_has_case_id"] is True
+    assert matrix["every_case_blocked"] is True
+    assert matrix["every_case_not_executed"] is True
+    case_map = {case["case_id"]: case for case in matrix["validation_cases"]}
+    for case_id in (
+        "valid_future_shape_but_feature_flag_absent",
+        "missing_operator_confirmation",
+        "invalid_entry_gate_denied",
+        "invalid_preflight_contract",
+        "invalid_chain_integrity",
+        "non_localhost_provider_policy",
+        "unsupported_command_type",
+        "automatic_retry_requested_without_operator",
+        "background_worker_requested",
+        "production_db_write_requested",
+        "forbidden_raw_provider_body_present",
+        "forbidden_raw_model_output_present",
+        "forbidden_private_notes_present",
+        "forbidden_secret_state_present",
+    ):
+        assert case_map[case_id]["blocked"] is True
+        assert case_map[case_id]["executed"] is False
+    assert matrix["real_command_envelope_accepted"] is False
+    assert matrix["real_dry_command_receipt_emitted"] is False
+    assert matrix["provider_call_made"] is False
+    assert matrix["command_executed"] is False
+    assert matrix["forbidden_hits"] == []
+    assert (tmp_path / M4_FUTURE_COMMAND_VALIDATION_MATRIX_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M4_FUTURE_COMMAND_VALIDATION_MATRIX_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M4_FUTURE_COMMAND_VALIDATION_MATRIX_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -6680,6 +6742,53 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in dry_receipt_html.casefold()
     assert "http://" not in dry_receipt_html.casefold()
     assert "https://" not in dry_receipt_html.casefold()
+    workspace_dry_md = (
+        tmp_path / WORKSPACE_M4_PRE_EXECUTION_DRY_RECEIPT_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_dry_html = (
+        tmp_path / WORKSPACE_M4_PRE_EXECUTION_DRY_RECEIPT_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "Pre-execution Dry Command Receipt Stub" in workspace_dry_md
+    assert "dry_command_receipt_status=draft_not_emitted_by_executor" in workspace_dry_md
+    assert "Public-safe Blocked Reasons / 公开安全阻止原因" in workspace_dry_md
+    assert "Pre-execution Dry Command Receipt Stub" in workspace_dry_html
+    assert "<script" not in workspace_dry_html.casefold()
+    assert "src=" not in workspace_dry_html.casefold()
+    matrix_md = (
+        tmp_path / M4_FUTURE_COMMAND_VALIDATION_MATRIX_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    matrix_html = (
+        tmp_path / M4_FUTURE_COMMAND_VALIDATION_MATRIX_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Future Command Validation Matrix Stub / 未来命令校验矩阵桩",
+        "All Current Paths Blocked Not Executed / 当前所有路径均阻止且未执行",
+        "Validation Case Count / 校验用例数量",
+        "All Cases Blocked Now / 当前所有用例均被阻止",
+        "All Cases Not Executed / 所有用例均未执行",
+        "Sensitive Validation Payload Cases Excluded / 敏感校验载荷用例已排除",
+        "Public-safe Validation Matrix Summary / 公开安全校验矩阵摘要",
+        "matrix_status=all_current_paths_blocked_not_executed",
+        "real_command_envelope_accepted=false",
+        "real_dry_command_receipt_emitted=false",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in matrix_md
+    for raw_marker in (
+        "raw_provider_body",
+        "raw_model_output",
+        "private_notes",
+        "secret_state",
+    ):
+        assert raw_marker not in matrix_md
+        assert raw_marker not in matrix_html
+    assert "Future Command Validation Matrix Stub" in matrix_html
+    assert "<script" not in matrix_html.casefold()
+    assert "src=" not in matrix_html.casefold()
+    assert "http://" not in matrix_html.casefold()
+    assert "https://" not in matrix_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

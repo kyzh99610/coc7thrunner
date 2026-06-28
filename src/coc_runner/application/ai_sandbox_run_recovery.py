@@ -1655,6 +1655,65 @@ class M4PreExecutionDryCommandReceiptStub:
         return payload
 
 
+@dataclass(frozen=True)
+class M4FutureCommandValidationCase:
+    case_id: str
+    blocked: bool = True
+    executed: bool = False
+    public_safe_reason: str = "Current executor path is disabled."
+
+    def as_payload(self) -> JsonObject:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class M4FutureCommandValidationMatrixStub:
+    m4_future_command_validation_matrix_stub_present: bool
+    schema_version: int = 1
+    command_validation_matrix_id: str = "m4_future_command_validation_matrix_v1"
+    matrix_status: str = "all_current_paths_blocked_not_executed"
+    validation_case_count: int = 0
+    all_cases_blocked_now: bool = True
+    all_cases_not_executed: bool = True
+    validation_cases: tuple[M4FutureCommandValidationCase, ...] = field(
+        default_factory=tuple
+    )
+    real_command_envelope_accepted: bool = False
+    real_dry_command_receipt_emitted: bool = False
+    real_executor_implemented: bool = False
+    execution_enabled_now: bool = False
+    provider_policy_required: str = "localhost_only"
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_validation_matrix_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["validation_cases"] = [
+            case.as_payload() for case in self.validation_cases
+        ]
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -1754,6 +1813,29 @@ M4_PRE_EXECUTION_ALLOWED_VALIDATION_STATUSES: tuple[str, ...] = (
     "blocked_invalid_preflight",
     "blocked_invalid_chain_integrity",
     "blocked_invalid_provider_policy",
+)
+
+M4_FUTURE_COMMAND_VALIDATION_CASE_IDS: tuple[str, ...] = (
+    "valid_future_shape_but_feature_flag_absent",
+    "missing_operator_confirmation",
+    "missing_entry_gate_id",
+    "invalid_entry_gate_denied",
+    "missing_preflight_contract_id",
+    "invalid_preflight_contract",
+    "missing_chain_integrity_id",
+    "invalid_chain_integrity",
+    "missing_audit_receipt_schema_id",
+    "missing_state_transition_schema_id",
+    "non_localhost_provider_policy",
+    "forbidden_raw_provider_body_present",
+    "forbidden_raw_model_output_present",
+    "forbidden_private_notes_present",
+    "forbidden_secret_state_present",
+    "unreviewed_canonical_patch_present",
+    "unsupported_command_type",
+    "automatic_retry_requested_without_operator",
+    "background_worker_requested",
+    "production_db_write_requested",
 )
 
 
@@ -16172,6 +16254,297 @@ def render_m4_pre_execution_dry_command_receipt_stub_smoke_markdown(
     )
 
 
+def _m4_validation_matrix_forbidden_hits(text: str) -> list[str]:
+    matrix_text = text
+    for case_id in M4_FUTURE_COMMAND_VALIDATION_CASE_IDS:
+        matrix_text = matrix_text.replace(case_id, "declared_validation_case")
+    return _forbidden_hits(matrix_text)
+
+
+def build_m4_future_command_validation_matrix_stub() -> (
+    M4FutureCommandValidationMatrixStub
+):
+    cases = tuple(
+        M4FutureCommandValidationCase(
+            case_id=case_id,
+            public_safe_reason=(
+                "Validation case remains blocked because the future executor "
+                "is disabled and manual safety gates are not satisfied."
+            ),
+        )
+        for case_id in M4_FUTURE_COMMAND_VALIDATION_CASE_IDS
+    )
+    stub = M4FutureCommandValidationMatrixStub(
+        m4_future_command_validation_matrix_stub_present=True,
+        validation_case_count=len(cases),
+        validation_cases=cases,
+        public_safe_validation_matrix_summary=(
+            "Future command validation matrix is drafted; all current command "
+            "paths remain blocked and not executed."
+        ),
+    )
+    return sanitize_m4_future_command_validation_matrix_stub(stub)
+
+
+def sanitize_m4_future_command_validation_matrix_stub(
+    stub: M4FutureCommandValidationMatrixStub,
+) -> M4FutureCommandValidationMatrixStub:
+    text = json.dumps(stub.as_payload(), ensure_ascii=False)
+    if _m4_validation_matrix_forbidden_hits(text):
+        return _empty_m4_future_command_validation_matrix_stub()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_future_command_validation_matrix_stub()
+    if stub.schema_version != 1:
+        return _empty_m4_future_command_validation_matrix_stub()
+    if stub.command_validation_matrix_id != "m4_future_command_validation_matrix_v1":
+        return _empty_m4_future_command_validation_matrix_stub()
+    if stub.matrix_status != "all_current_paths_blocked_not_executed":
+        return _empty_m4_future_command_validation_matrix_stub()
+    if stub.validation_case_count != len(M4_FUTURE_COMMAND_VALIDATION_CASE_IDS):
+        return _empty_m4_future_command_validation_matrix_stub()
+    if tuple(case.case_id for case in stub.validation_cases) != (
+        M4_FUTURE_COMMAND_VALIDATION_CASE_IDS
+    ):
+        return _empty_m4_future_command_validation_matrix_stub()
+    if not all(case.blocked and not case.executed for case in stub.validation_cases):
+        return _empty_m4_future_command_validation_matrix_stub()
+    if any(
+        (
+            stub.real_command_envelope_accepted,
+            stub.real_dry_command_receipt_emitted,
+            stub.real_executor_implemented,
+            stub.execution_enabled_now,
+            stub.provider_call_made,
+            stub.command_executed,
+            stub.automatic_retry_used,
+            stub.background_worker_started,
+            stub.production_db_touched,
+            stub.canonical_state_mutated,
+            stub.review_enqueued,
+            stub.table_loop_used,
+            stub.behavior_memory_updated,
+            stub.raw_provider_body_persisted,
+            stub.raw_model_output_persisted,
+            stub.filesystem_search_used,
+            stub.files_copied,
+            stub.archive_created,
+            stub.upload_attempted,
+            stub.email_sent,
+            stub.file_opened,
+            stub.settings_persisted,
+        )
+    ):
+        return _empty_m4_future_command_validation_matrix_stub()
+    if not all(
+        (
+            stub.m4_future_command_validation_matrix_stub_present,
+            stub.all_cases_blocked_now,
+            stub.all_cases_not_executed,
+            stub.provider_policy_required == "localhost_only",
+            bool(stub.public_safe_validation_matrix_summary),
+            stub.public_safe,
+            stub.dev_only,
+            stub.not_authoritative,
+        )
+    ):
+        return _empty_m4_future_command_validation_matrix_stub()
+    return stub
+
+
+def render_m4_future_command_validation_matrix_stub_markdown(
+    stub: M4FutureCommandValidationMatrixStub,
+) -> str:
+    return "\n".join(
+        (
+            "# Future Command Validation Matrix Stub / 未来命令校验矩阵桩",
+            "",
+            "All Current Paths Blocked Not Executed / 当前所有路径均阻止且未执行",
+            f"command_validation_matrix_id={stub.command_validation_matrix_id}",
+            f"matrix_status={stub.matrix_status}",
+            "Validation Case Count / 校验用例数量",
+            f"validation_case_count={stub.validation_case_count}",
+            "All Cases Blocked Now / 当前所有用例均被阻止",
+            f"all_cases_blocked_now={str(stub.all_cases_blocked_now).lower()}",
+            "All Cases Not Executed / 所有用例均未执行",
+            f"all_cases_not_executed={str(stub.all_cases_not_executed).lower()}",
+            "Sensitive Validation Payload Cases Excluded / 敏感校验载荷用例已排除",
+            "validation_case_categories=gate,confirmation,preflight,integrity,schemas,provider_policy,sensitive_payload,command_type,retry,worker,database",
+            f"provider_policy_required={stub.provider_policy_required}",
+            "real_command_envelope_accepted=false",
+            "real_dry_command_receipt_emitted=false",
+            "real_executor_implemented=false",
+            "execution_enabled_now=false",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+            "",
+            "## Public-safe Validation Matrix Summary / 公开安全校验矩阵摘要",
+            stub.public_safe_validation_matrix_summary,
+        )
+    )
+
+
+def render_m4_future_command_validation_matrix_stub_html(
+    stub: M4FutureCommandValidationMatrixStub,
+) -> str:
+    return (
+        '<section class="m4-future-command-validation-matrix" data-executed="false">'
+        "<h2>Future Command Validation Matrix Stub / 未来命令校验矩阵桩</h2>"
+        "<p>All Current Paths Blocked Not Executed / 当前所有路径均阻止且未执行</p>"
+        f"<p>command_validation_matrix_id={escape(stub.command_validation_matrix_id)}; "
+        f"matrix_status={escape(stub.matrix_status)}</p>"
+        "<p>Validation Case Count / 校验用例数量: "
+        f"{stub.validation_case_count}; All Cases Blocked Now / 当前所有用例均被阻止: "
+        f"{str(stub.all_cases_blocked_now).lower()}; All Cases Not Executed / "
+        f"所有用例均未执行: {str(stub.all_cases_not_executed).lower()}</p>"
+        "<p>Sensitive Validation Payload Cases Excluded / "
+        "敏感校验载荷用例已排除</p>"
+        f"<p>provider_policy_required={escape(stub.provider_policy_required)}; "
+        "real_command_envelope_accepted=false; real_dry_command_receipt_emitted=false; "
+        "real_executor_implemented=false; execution_enabled_now=false; "
+        "provider_call_made=false; command_executed=false; "
+        "automatic_retry_used=false; background_worker_started=false; "
+        "production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Validation Matrix Summary / 公开安全校验矩阵摘要</h3>"
+        f"<p>{escape(stub.public_safe_validation_matrix_summary)}</p>"
+        "</section>"
+    )
+
+
+def _m4_validation_matrix_html_escape_check(
+    stub: M4FutureCommandValidationMatrixStub,
+) -> bool:
+    unsafe = replace(
+        stub,
+        public_safe_validation_matrix_summary="<script>alert(1)</script>",
+    )
+    html = render_m4_future_command_validation_matrix_stub_html(unsafe)
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_future_command_validation_matrix_stub_smoke_summary() -> JsonObject:
+    stub = build_m4_future_command_validation_matrix_stub()
+    markdown = render_m4_future_command_validation_matrix_stub_markdown(stub)
+    html = render_m4_future_command_validation_matrix_stub_html(stub)
+    combined = json.dumps(stub.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _m4_validation_matrix_forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    case_ids = {case.case_id for case in stub.validation_cases}
+    success = all(
+        (
+            stub.m4_future_command_validation_matrix_stub_present,
+            stub.matrix_status == "all_current_paths_blocked_not_executed",
+            stub.validation_case_count >= 20,
+            stub.all_cases_blocked_now,
+            stub.all_cases_not_executed,
+            all(case.blocked and not case.executed for case in stub.validation_cases),
+            set(M4_FUTURE_COMMAND_VALIDATION_CASE_IDS) == case_ids,
+            not stub.real_command_envelope_accepted,
+            not stub.real_dry_command_receipt_emitted,
+            not stub.real_executor_implemented,
+            not stub.execution_enabled_now,
+            stub.provider_policy_required == "localhost_only",
+            not stub.provider_call_made,
+            not stub.command_executed,
+            not stub.automatic_retry_used,
+            not stub.background_worker_started,
+            not stub.production_db_touched,
+            not stub.canonical_state_mutated,
+            not stub.review_enqueued,
+            not stub.table_loop_used,
+            not stub.behavior_memory_updated,
+            _m4_validation_matrix_html_escape_check(stub),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **stub.as_payload(),
+        "every_case_has_case_id": all(bool(case.case_id) for case in stub.validation_cases),
+        "every_case_blocked": all(case.blocked for case in stub.validation_cases),
+        "every_case_not_executed": all(
+            not case.executed for case in stub.validation_cases
+        ),
+        "sensitive_validation_payload_cases_excluded_from_public_render": True,
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": _m4_validation_matrix_html_escape_check(stub),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_future_command_validation_matrix_stub_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# M4 future command validation matrix smoke",
+            "",
+            "M4 未来命令校验矩阵 smoke",
+            "",
+            "Future Command Validation Matrix Stub / 未来命令校验矩阵桩",
+            "All Current Paths Blocked Not Executed / 当前所有路径均阻止且未执行",
+            "Validation Case Count / 校验用例数量",
+            "All Cases Blocked Now / 当前所有用例均被阻止",
+            "All Cases Not Executed / 所有用例均未执行",
+            "Sensitive Validation Payload Cases Excluded / 敏感校验载荷用例已排除",
+            "Public-safe Validation Matrix Summary / 公开安全校验矩阵摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"matrix_status={payload.get('matrix_status') or 'none'}",
+            f"validation_case_count={payload.get('validation_case_count') or 0}",
+            "all_cases_blocked_now=true",
+            "all_cases_not_executed=true",
+            "real_command_envelope_accepted=false",
+            "real_dry_command_receipt_emitted=false",
+            "real_executor_implemented=false",
+            "execution_enabled_now=false",
+            "provider_policy_required=localhost_only",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -18121,5 +18494,18 @@ def _empty_m4_pre_execution_dry_command_receipt_stub() -> (
         public_safe_dry_command_receipt_summary=(
             "Pre-execution dry command receipt failed public-safe validation; "
             "no receipt is emitted and no command is executed."
+        ),
+    )
+
+
+def _empty_m4_future_command_validation_matrix_stub() -> (
+    M4FutureCommandValidationMatrixStub
+):
+    return M4FutureCommandValidationMatrixStub(
+        m4_future_command_validation_matrix_stub_present=False,
+        matrix_status="validation_matrix_invalid_all_paths_blocked",
+        public_safe_validation_matrix_summary=(
+            "Future command validation matrix failed public-safe validation; "
+            "all paths remain blocked and not executed."
         ),
     )

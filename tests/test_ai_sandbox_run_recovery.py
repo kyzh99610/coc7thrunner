@@ -66,6 +66,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_future_executor_command_envelope_schema_stub_smoke_summary,
     build_m4_pre_execution_dry_command_receipt_stub,
     build_m4_pre_execution_dry_command_receipt_stub_smoke_summary,
+    build_m4_future_command_validation_matrix_stub,
+    build_m4_future_command_validation_matrix_stub_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -155,6 +157,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_pre_execution_dry_command_receipt_stub_html,
     render_m4_pre_execution_dry_command_receipt_stub_markdown,
     render_m4_pre_execution_dry_command_receipt_stub_smoke_markdown,
+    render_m4_future_command_validation_matrix_stub_html,
+    render_m4_future_command_validation_matrix_stub_markdown,
+    render_m4_future_command_validation_matrix_stub_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -5564,6 +5569,84 @@ def test_m4_pre_execution_dry_command_receipt_is_not_emitted() -> None:
     assert smoke["html_escape_check_passed"] is True
     assert "Pre-execution Dry Command Receipt Stub" in markdown
     assert "dry_command_receipt_status=draft_not_emitted_by_executor" in smoke_markdown
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_m4_future_command_validation_matrix_blocks_every_case() -> None:
+    stub = build_m4_future_command_validation_matrix_stub()
+    smoke = build_m4_future_command_validation_matrix_stub_smoke_summary()
+    markdown = render_m4_future_command_validation_matrix_stub_markdown(stub)
+    html = render_m4_future_command_validation_matrix_stub_html(
+        replace(
+            stub,
+            public_safe_validation_matrix_summary="<script>alert(1)</script>",
+        )
+    )
+    smoke_markdown = render_m4_future_command_validation_matrix_stub_smoke_markdown(
+        smoke
+    )
+    case_map = {case.case_id: case for case in stub.validation_cases}
+
+    assert stub.m4_future_command_validation_matrix_stub_present is True
+    assert stub.matrix_status == "all_current_paths_blocked_not_executed"
+    assert stub.validation_case_count >= 20
+    assert stub.all_cases_blocked_now is True
+    assert stub.all_cases_not_executed is True
+    assert all(case.case_id for case in stub.validation_cases)
+    assert all(case.blocked for case in stub.validation_cases)
+    assert all(not case.executed for case in stub.validation_cases)
+    for case_id in (
+        "valid_future_shape_but_feature_flag_absent",
+        "missing_operator_confirmation",
+        "invalid_entry_gate_denied",
+        "invalid_preflight_contract",
+        "invalid_chain_integrity",
+        "non_localhost_provider_policy",
+        "unsupported_command_type",
+        "automatic_retry_requested_without_operator",
+        "background_worker_requested",
+        "production_db_write_requested",
+        "forbidden_raw_provider_body_present",
+        "forbidden_raw_model_output_present",
+        "forbidden_private_notes_present",
+        "forbidden_secret_state_present",
+    ):
+        assert case_map[case_id].blocked is True
+        assert case_map[case_id].executed is False
+    assert stub.real_command_envelope_accepted is False
+    assert stub.real_dry_command_receipt_emitted is False
+    assert stub.real_executor_implemented is False
+    assert stub.execution_enabled_now is False
+    assert stub.provider_policy_required == "localhost_only"
+    for value in (
+        stub.provider_call_made,
+        stub.command_executed,
+        stub.automatic_retry_used,
+        stub.background_worker_started,
+        stub.production_db_touched,
+        stub.canonical_state_mutated,
+        stub.review_enqueued,
+        stub.table_loop_used,
+        stub.behavior_memory_updated,
+    ):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["every_case_has_case_id"] is True
+    assert smoke["every_case_blocked"] is True
+    assert smoke["every_case_not_executed"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "Future Command Validation Matrix Stub" in markdown
+    assert "matrix_status=all_current_paths_blocked_not_executed" in smoke_markdown
+    for raw_marker in (
+        "raw_provider_body",
+        "raw_model_output",
+        "private_notes",
+        "secret_state",
+    ):
+        assert raw_marker not in markdown
+        assert raw_marker not in html
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 
