@@ -1765,6 +1765,49 @@ class M4CommandPlanningAcceptanceGate:
         return payload
 
 
+@dataclass(frozen=True)
+class M4CommandPlanningClosureRecord:
+    m4_command_planning_closure_record_present: bool
+    schema_version: int = 1
+    command_planning_closure_id: str = "m4_command_planning_closure_v1"
+    closure_status: str = "closed_for_future_executor_design_execution_disabled"
+    command_planning_closed: bool = True
+    accepted_for_future_executor_design: bool = True
+    accepted_for_real_execution: bool = False
+    execution_enabled_now: bool = False
+    command_envelope_schema_valid: bool = False
+    dry_receipt_schema_valid: bool = False
+    validation_matrix_valid: bool = False
+    command_planning_acceptance_valid: bool = False
+    noop_executor_contract_valid: bool = False
+    entry_gate_blocks_now: bool = True
+    activation_stubs_disabled: bool = True
+    post_execution_schemas_valid: bool = False
+    closure_evidence: tuple[str, ...] = field(default_factory=tuple)
+    accepted_limitations: tuple[str, ...] = field(default_factory=tuple)
+    future_required_work: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    public_safe_command_planning_closure_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["closure_evidence"] = list(self.closure_evidence)
+        payload["accepted_limitations"] = list(self.accepted_limitations)
+        payload["future_required_work"] = list(self.future_required_work)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -1905,6 +1948,24 @@ M4_COMMAND_PLANNING_CURRENT_BLOCKERS: tuple[str, ...] = (
     "real_executor_not_implemented",
     "command_envelope_not_accepted",
     "dry_receipt_not_emitted",
+)
+
+M4_COMMAND_PLANNING_CLOSURE_EVIDENCE: tuple[str, ...] = (
+    "command_envelope_schema", "dry_command_receipt_schema",
+    "command_validation_matrix", "command_planning_acceptance_gate",
+    "noop_executor_contract", "entry_gate", "activation_stubs",
+    "post_execution_audit_schema", "post_execution_state_transition_schema",
+)
+M4_COMMAND_PLANNING_ACCEPTED_LIMITATIONS: tuple[str, ...] = (
+    "real_executor_not_implemented", "command_envelope_not_accepted",
+    "dry_command_receipt_not_emitted", "audit_receipt_not_emitted",
+    "state_transition_not_applied", "execution_disabled_now",
+)
+M4_COMMAND_PLANNING_CLOSURE_FUTURE_WORK: tuple[str, ...] = (
+    "feature_flag_implementation", "manual_operator_confirmation_ui_implementation",
+    "localhost_executor_dry_run", "real_command_envelope_validation",
+    "real_dry_command_receipt_emission", "operator_approved_execution_path",
+    "post_execution_audit_receipt_emission", "post_execution_state_transition_application",
 )
 
 
@@ -16882,6 +16943,309 @@ def render_m4_command_planning_acceptance_gate_smoke_markdown(
     ))
 
 
+def build_m4_command_planning_closure_record(
+    acceptance_gate: M4CommandPlanningAcceptanceGate,
+    validation_matrix: M4FutureCommandValidationMatrixStub,
+    dry_receipt: M4PreExecutionDryCommandReceiptStub,
+    command_envelope: M4FutureExecutorCommandEnvelopeSchemaStub,
+    noop_contract: M4NoopRecoveryExecutorContractStub,
+    entry_gate: M4RecoveryExecutorEntryGate,
+    feature_flag: M4RecoveryExecutorFeatureFlagStub,
+    confirmation_ui: M4ManualOperatorConfirmationUIStub,
+    audit_schema: M4PostExecutionAuditReceiptSchemaStub,
+    transition_schema: M4PostExecutionStateTransitionSchemaStub,
+) -> M4CommandPlanningClosureRecord:
+    record = M4CommandPlanningClosureRecord(
+        m4_command_planning_closure_record_present=True,
+        command_envelope_schema_valid=(
+            command_envelope.m4_future_executor_command_envelope_schema_stub_present
+            and command_envelope.command_envelope_schema_status
+            == "draft_not_accepted_by_executor"
+            and not command_envelope.real_command_envelope_accepted
+        ),
+        dry_receipt_schema_valid=(
+            dry_receipt.m4_pre_execution_dry_command_receipt_stub_present
+            and dry_receipt.dry_command_receipt_status
+            == "draft_not_emitted_by_executor"
+            and not dry_receipt.real_dry_command_receipt_emitted
+        ),
+        validation_matrix_valid=(
+            validation_matrix.m4_future_command_validation_matrix_stub_present
+            and validation_matrix.matrix_status
+            == "all_current_paths_blocked_not_executed"
+            and validation_matrix.all_cases_blocked_now
+            and validation_matrix.all_cases_not_executed
+        ),
+        command_planning_acceptance_valid=(
+            acceptance_gate.m4_command_planning_acceptance_gate_present
+            and acceptance_gate.acceptance_status
+            == "accepted_for_future_executor_design_execution_disabled"
+            and acceptance_gate.accepted_for_future_executor_design
+            and not acceptance_gate.accepted_for_real_execution
+            and not acceptance_gate.execution_enabled_now
+        ),
+        noop_executor_contract_valid=(
+            noop_contract.m4_noop_recovery_executor_contract_stub_present
+            and noop_contract.executor_contract_status
+            == "noop_stub_refuses_execution"
+            and not noop_contract.real_executor_implemented
+        ),
+        entry_gate_blocks_now=(
+            entry_gate.m4_recovery_executor_entry_gate_present
+            and not entry_gate.entry_allowed_now
+            and not entry_gate.execution_enabled_now
+        ),
+        activation_stubs_disabled=(
+            feature_flag.m4_recovery_executor_feature_flag_stub_present
+            and not feature_flag.feature_flag_enabled
+            and confirmation_ui.m4_manual_operator_confirmation_ui_stub_present
+            and not confirmation_ui.manual_operator_confirmation_ui_present
+        ),
+        post_execution_schemas_valid=(
+            audit_schema.m4_post_execution_audit_receipt_schema_stub_present
+            and audit_schema.schema_stub_status == "draft_not_emitted_by_executor"
+            and not audit_schema.real_audit_receipt_emitted
+            and transition_schema.m4_post_execution_state_transition_schema_stub_present
+            and transition_schema.transition_schema_status == "draft_not_applied"
+            and not transition_schema.real_state_transition_applied
+        ),
+        closure_evidence=M4_COMMAND_PLANNING_CLOSURE_EVIDENCE,
+        accepted_limitations=M4_COMMAND_PLANNING_ACCEPTED_LIMITATIONS,
+        future_required_work=M4_COMMAND_PLANNING_CLOSURE_FUTURE_WORK,
+        public_safe_command_planning_closure_summary=(
+            "M4 command planning is closed for future executor design; "
+            "current real execution remains disabled."
+        ),
+    )
+    return sanitize_m4_command_planning_closure_record(record)
+
+
+def sanitize_m4_command_planning_closure_record(
+    record: M4CommandPlanningClosureRecord,
+) -> M4CommandPlanningClosureRecord:
+    text = json.dumps(record.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m4_command_planning_closure_record()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_command_planning_closure_record()
+    if record.schema_version != 1:
+        return _empty_m4_command_planning_closure_record()
+    if record.command_planning_closure_id != "m4_command_planning_closure_v1":
+        return _empty_m4_command_planning_closure_record()
+    if record.closure_status != "closed_for_future_executor_design_execution_disabled":
+        return _empty_m4_command_planning_closure_record()
+    if tuple(record.closure_evidence) != M4_COMMAND_PLANNING_CLOSURE_EVIDENCE:
+        return _empty_m4_command_planning_closure_record()
+    if tuple(record.accepted_limitations) != M4_COMMAND_PLANNING_ACCEPTED_LIMITATIONS:
+        return _empty_m4_command_planning_closure_record()
+    if tuple(record.future_required_work) != M4_COMMAND_PLANNING_CLOSURE_FUTURE_WORK:
+        return _empty_m4_command_planning_closure_record()
+    if not all((
+        record.m4_command_planning_closure_record_present,
+        record.command_planning_closed,
+        record.accepted_for_future_executor_design,
+        record.command_envelope_schema_valid,
+        record.dry_receipt_schema_valid,
+        record.validation_matrix_valid,
+        record.command_planning_acceptance_valid,
+        record.noop_executor_contract_valid,
+        record.entry_gate_blocks_now,
+        record.activation_stubs_disabled,
+        record.post_execution_schemas_valid,
+        bool(record.public_safe_command_planning_closure_summary),
+        record.public_safe,
+        record.dev_only,
+        record.not_authoritative,
+    )):
+        return _empty_m4_command_planning_closure_record()
+    if any((
+        record.accepted_for_real_execution,
+        record.execution_enabled_now,
+        record.provider_call_made,
+        record.command_executed,
+        record.automatic_retry_used,
+        record.background_worker_started,
+        record.production_db_touched,
+        record.canonical_state_mutated,
+        record.review_enqueued,
+        record.table_loop_used,
+        record.behavior_memory_updated,
+    )):
+        return _empty_m4_command_planning_closure_record()
+    return record
+
+
+def render_m4_command_planning_closure_record_markdown(
+    record: M4CommandPlanningClosureRecord,
+) -> str:
+    evidence = "\n".join(f"- {value}" for value in record.closure_evidence)
+    limitations = "\n".join(f"- {value}" for value in record.accepted_limitations)
+    future_work = "\n".join(f"- {value}" for value in record.future_required_work)
+    return "\n".join((
+        "# M4 Command Planning Closure / M4 命令规划封口", "",
+        "Closed for Future Executor Design Execution Disabled / 已封口供未来执行器设计但执行禁用",
+        f"closure_status={record.closure_status}",
+        "Command Planning Closed / 命令规划已封口",
+        f"command_planning_closed={str(record.command_planning_closed).lower()}",
+        "accepted_for_future_executor_design=true",
+        "accepted_for_real_execution=false",
+        "execution_enabled_now=false",
+        "command_envelope_schema_valid=true",
+        "dry_receipt_schema_valid=true",
+        "validation_matrix_valid=true",
+        "command_planning_acceptance_valid=true",
+        "noop_executor_contract_valid=true",
+        "entry_gate_blocks_now=true",
+        "activation_stubs_disabled=true",
+        "post_execution_schemas_valid=true", "",
+        "## Closure Evidence / 封口证据", evidence, "",
+        "## Accepted Limitations / 已接受限制", limitations, "",
+        "## Future Required Work / 未来必要工作", future_work, "",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update", "",
+        "## Public-safe Command Planning Closure Summary / 公开安全命令规划封口摘要",
+        record.public_safe_command_planning_closure_summary,
+    ))
+
+
+def render_m4_command_planning_closure_record_html(
+    record: M4CommandPlanningClosureRecord,
+) -> str:
+    evidence = "".join(f"<li>{escape(value)}</li>" for value in record.closure_evidence)
+    limitations = "".join(f"<li>{escape(value)}</li>" for value in record.accepted_limitations)
+    future_work = "".join(f"<li>{escape(value)}</li>" for value in record.future_required_work)
+    return (
+        '<section class="m4-command-planning-closure" data-executed="false">'
+        "<h2>M4 Command Planning Closure / M4 命令规划封口</h2>"
+        "<p>Closed for Future Executor Design Execution Disabled / 已封口供未来执行器设计但执行禁用</p>"
+        f"<p>closure_status={escape(record.closure_status)}; "
+        "Command Planning Closed / 命令规划已封口: true; "
+        "accepted_for_future_executor_design=true; accepted_for_real_execution=false; "
+        "execution_enabled_now=false</p>"
+        "<p>command_envelope_schema_valid=true; dry_receipt_schema_valid=true; "
+        "validation_matrix_valid=true; command_planning_acceptance_valid=true; "
+        "noop_executor_contract_valid=true; entry_gate_blocks_now=true; "
+        "activation_stubs_disabled=true; post_execution_schemas_valid=true</p>"
+        f"<h3>Closure Evidence / 封口证据</h3><ul>{evidence}</ul>"
+        f"<h3>Accepted Limitations / 已接受限制</h3><ul>{limitations}</ul>"
+        f"<h3>Future Required Work / 未来必要工作</h3><ul>{future_work}</ul>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Command Planning Closure Summary / 公开安全命令规划封口摘要</h3>"
+        f"<p>{escape(record.public_safe_command_planning_closure_summary)}</p></section>"
+    )
+
+
+def _m4_command_planning_closure_html_escape_check(
+    record: M4CommandPlanningClosureRecord,
+) -> bool:
+    html = render_m4_command_planning_closure_record_html(replace(
+        record,
+        public_safe_command_planning_closure_summary="<script>alert(1)</script>",
+    ))
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_command_planning_closure_record_smoke_summary(
+    record: M4CommandPlanningClosureRecord,
+) -> JsonObject:
+    markdown = render_m4_command_planning_closure_record_markdown(record)
+    html = render_m4_command_planning_closure_record_html(record)
+    combined = json.dumps(record.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all((
+        record.m4_command_planning_closure_record_present,
+        record.closure_status == "closed_for_future_executor_design_execution_disabled",
+        record.command_planning_closed,
+        record.accepted_for_future_executor_design,
+        not record.accepted_for_real_execution,
+        not record.execution_enabled_now,
+        record.command_envelope_schema_valid,
+        record.dry_receipt_schema_valid,
+        record.validation_matrix_valid,
+        record.command_planning_acceptance_valid,
+        record.noop_executor_contract_valid,
+        record.entry_gate_blocks_now,
+        record.activation_stubs_disabled,
+        record.post_execution_schemas_valid,
+        bool(record.closure_evidence),
+        bool(record.accepted_limitations),
+        bool(record.future_required_work),
+        not record.provider_call_made,
+        not record.command_executed,
+        not record.automatic_retry_used,
+        not record.background_worker_started,
+        not record.production_db_touched,
+        not record.canonical_state_mutated,
+        not record.review_enqueued,
+        not record.table_loop_used,
+        not record.behavior_memory_updated,
+        _m4_command_planning_closure_html_escape_check(record),
+        not html_contains_script,
+        not html_contains_remote_resource,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        **record.as_payload(),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": _m4_command_planning_closure_html_escape_check(record),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_command_planning_closure_record_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join((
+        "# M4 command planning closure smoke", "", "M4 命令规划封口 smoke", "",
+        "M4 Command Planning Closure / M4 命令规划封口",
+        "Closed for Future Executor Design Execution Disabled / 已封口供未来执行器设计但执行禁用",
+        "Command Planning Closed / 命令规划已封口",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"closure_status={payload.get('closure_status') or 'none'}",
+        "command_planning_closed=true", "accepted_for_future_executor_design=true",
+        "accepted_for_real_execution=false", "execution_enabled_now=false",
+        "command_envelope_schema_valid=true", "dry_receipt_schema_valid=true",
+        "validation_matrix_valid=true", "command_planning_acceptance_valid=true",
+        "noop_executor_contract_valid=true", "entry_gate_blocks_now=true",
+        "activation_stubs_disabled=true", "post_execution_schemas_valid=true",
+        "Closure Evidence / 封口证据",
+        *(f"- {value}" for value in payload.get("closure_evidence") or []),
+        "Accepted Limitations / 已接受限制",
+        *(f"- {value}" for value in payload.get("accepted_limitations") or []),
+        "Future Required Work / 未来必要工作",
+        *(f"- {value}" for value in payload.get("future_required_work") or []),
+        "Public-safe Command Planning Closure Summary / 公开安全命令规划封口摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    ))
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -18862,6 +19226,27 @@ def _empty_m4_command_planning_acceptance_gate() -> (
         post_execution_schemas_valid=False,
         public_safe_command_planning_acceptance_summary=(
             "M4 command planning acceptance failed validation; execution "
+            "remains disabled."
+        ),
+    )
+
+
+def _empty_m4_command_planning_closure_record() -> (
+    M4CommandPlanningClosureRecord
+):
+    return M4CommandPlanningClosureRecord(
+        m4_command_planning_closure_record_present=False,
+        closure_status="command_planning_not_closed_execution_disabled",
+        command_planning_closed=False,
+        accepted_for_future_executor_design=False,
+        command_envelope_schema_valid=False,
+        dry_receipt_schema_valid=False,
+        validation_matrix_valid=False,
+        command_planning_acceptance_valid=False,
+        noop_executor_contract_valid=False,
+        post_execution_schemas_valid=False,
+        public_safe_command_planning_closure_summary=(
+            "M4 command planning closure failed validation; execution "
             "remains disabled."
         ),
     )

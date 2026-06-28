@@ -44,6 +44,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4FutureExecutorCommandEnvelopeSchemaStub,
     M4PreExecutionDryCommandReceiptStub,
     M4FutureCommandValidationMatrixStub,
+    M4CommandPlanningAcceptanceGate,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1680,6 +1681,12 @@ class ObserverWorkspace:
     m4_future_command_validation_matrix_stub: (
         M4FutureCommandValidationMatrixStub | None
     ) = None
+    workspace_m4_command_planning_acceptance_integrated: bool = False
+    overview_includes_m4_command_planning_acceptance: bool = False
+    diagnostics_include_m4_command_planning_acceptance: bool = False
+    m4_command_planning_acceptance_gate: (
+        M4CommandPlanningAcceptanceGate | None
+    ) = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1835,6 +1842,13 @@ class ObserverWorkspace:
             if self.m4_future_command_validation_matrix_stub
             else None
         )
+        payload["m4_command_planning_acceptance_gate"] = (
+            _public_safe_m4_command_planning_acceptance_payload(
+                self.m4_command_planning_acceptance_gate
+            )
+            if self.m4_command_planning_acceptance_gate
+            else None
+        )
         return payload
 
 
@@ -1973,6 +1987,12 @@ class GuiObserverWorkspaceSurface:
     diagnostics_include_m4_command_validation_matrix: bool = False
     m4_future_command_validation_matrix_stub: (
         M4FutureCommandValidationMatrixStub | None
+    ) = None
+    workspace_m4_command_planning_acceptance_integrated: bool = False
+    overview_includes_m4_command_planning_acceptance: bool = False
+    diagnostics_include_m4_command_planning_acceptance: bool = False
+    m4_command_planning_acceptance_gate: (
+        M4CommandPlanningAcceptanceGate | None
     ) = None
     filesystem_search_used: bool = False
     files_copied: bool = False
@@ -2126,6 +2146,13 @@ class GuiObserverWorkspaceSurface:
                 self.m4_future_command_validation_matrix_stub
             )
             if self.m4_future_command_validation_matrix_stub
+            else None
+        )
+        payload["m4_command_planning_acceptance_gate"] = (
+            _public_safe_m4_command_planning_acceptance_payload(
+                self.m4_command_planning_acceptance_gate
+            )
+            if self.m4_command_planning_acceptance_gate
             else None
         )
         return payload
@@ -13518,6 +13545,94 @@ def _workspace_m4_command_validation_matrix_diagnostics_html(
     )
 
 
+def _workspace_m4_command_planning_acceptance_overview_markdown(
+    gate: M4CommandPlanningAcceptanceGate,
+) -> tuple[str, ...]:
+    return (
+        "M4 Command Planning Acceptance Gate / M4 命令规划验收闸门",
+        "Accepted for Future Executor Design Execution Disabled / 已验收供未来执行器设计但执行禁用",
+        f"acceptance_status={gate.acceptance_status}",
+        "accepted_for_future_executor_design=true",
+        "accepted_for_real_execution=false",
+        "execution_enabled_now=false",
+        "entry_gate_blocks_now=true",
+        "activation_stubs_disabled=true",
+        "side_effects_all_false=true",
+    )
+
+
+def _workspace_m4_command_planning_acceptance_diagnostics_markdown(
+    gate: M4CommandPlanningAcceptanceGate,
+) -> tuple[str, ...]:
+    return (
+        "Command Envelope Schema Valid / 命令信封 Schema 有效",
+        "command_envelope_schema_valid=true",
+        "Dry Receipt Schema Valid / 干运行回执 Schema 有效",
+        "dry_receipt_schema_valid=true",
+        "Validation Matrix Valid / 校验矩阵有效",
+        "validation_matrix_valid=true",
+        "No-op Executor Contract Valid / No-op 执行器契约有效",
+        "noop_executor_contract_valid=true",
+        "post_execution_schemas_valid=true",
+        "Current Blockers / 当前阻止项",
+        *(f"- {value}" for value in gate.current_blockers),
+        "Future Required Work / 未来必要工作",
+        *(f"- {value}" for value in gate.future_required_work),
+        "Public-safe Command Planning Acceptance Summary / 公开安全命令规划验收摘要",
+        gate.public_safe_command_planning_acceptance_summary,
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+    )
+
+
+def _workspace_m4_command_planning_acceptance_overview_html(
+    gate: M4CommandPlanningAcceptanceGate,
+) -> str:
+    return (
+        '<section class="workspace-m4-command-planning-acceptance" data-executed="false">'
+        "<h3>M4 Command Planning Acceptance Gate / M4 命令规划验收闸门</h3>"
+        "<p>Accepted for Future Executor Design Execution Disabled / "
+        "已验收供未来执行器设计但执行禁用</p>"
+        f"<p>acceptance_status={escape(gate.acceptance_status)}; "
+        "accepted_for_future_executor_design=true; accepted_for_real_execution=false; "
+        "execution_enabled_now=false; entry_gate_blocks_now=true; "
+        "activation_stubs_disabled=true; side_effects_all_false=true</p></section>"
+    )
+
+
+def _workspace_m4_command_planning_acceptance_diagnostics_html(
+    gate: M4CommandPlanningAcceptanceGate,
+) -> str:
+    blockers = "".join(f"<li>{escape(value)}</li>" for value in gate.current_blockers)
+    work = "".join(f"<li>{escape(value)}</li>" for value in gate.future_required_work)
+    return (
+        '<section class="workspace-m4-command-planning-acceptance-diagnostics">'
+        "<h4>Command Envelope Schema Valid / 命令信封 Schema 有效</h4>"
+        "<p>command_envelope_schema_valid=true</p>"
+        "<h4>Dry Receipt Schema Valid / 干运行回执 Schema 有效</h4>"
+        "<p>dry_receipt_schema_valid=true</p>"
+        "<h4>Validation Matrix Valid / 校验矩阵有效</h4>"
+        "<p>validation_matrix_valid=true</p>"
+        "<h4>No-op Executor Contract Valid / No-op 执行器契约有效</h4>"
+        "<p>noop_executor_contract_valid=true; post_execution_schemas_valid=true</p>"
+        f"<h4>Current Blockers / 当前阻止项</h4><ul>{blockers}</ul>"
+        f"<h4>Future Required Work / 未来必要工作</h4><ul>{work}</ul>"
+        "<h4>Public-safe Command Planning Acceptance Summary / 公开安全命令规划验收摘要</h4>"
+        f"<p>{escape(gate.public_safe_command_planning_acceptance_summary)}</p>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p></section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -13788,6 +13903,18 @@ def _workspace_from_surface(
         overview_includes_m4_command_validation_matrix=summary.overview_includes_m4_command_validation_matrix,
         diagnostics_include_m4_command_validation_matrix=summary.diagnostics_include_m4_command_validation_matrix,
         m4_future_command_validation_matrix_stub=summary.m4_future_command_validation_matrix_stub,
+        workspace_m4_command_planning_acceptance_integrated=(
+            summary.workspace_m4_command_planning_acceptance_integrated
+        ),
+        overview_includes_m4_command_planning_acceptance=(
+            summary.overview_includes_m4_command_planning_acceptance
+        ),
+        diagnostics_include_m4_command_planning_acceptance=(
+            summary.diagnostics_include_m4_command_planning_acceptance
+        ),
+        m4_command_planning_acceptance_gate=(
+            summary.m4_command_planning_acceptance_gate
+        ),
     )
 
 
@@ -13836,6 +13963,9 @@ def build_observer_workspace(
     ) = None,
     m4_future_command_validation_matrix_stub: (
         M4FutureCommandValidationMatrixStub | None
+    ) = None,
+    m4_command_planning_acceptance_gate: (
+        M4CommandPlanningAcceptanceGate | None
     ) = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
@@ -14258,6 +14388,19 @@ def build_observer_workspace(
         overview_includes_m4_command_validation_matrix=bool(m4_future_command_validation_matrix_stub and m4_future_command_validation_matrix_stub.m4_future_command_validation_matrix_stub_present),
         diagnostics_include_m4_command_validation_matrix=bool(m4_future_command_validation_matrix_stub and m4_future_command_validation_matrix_stub.m4_future_command_validation_matrix_stub_present),
         m4_future_command_validation_matrix_stub=m4_future_command_validation_matrix_stub,
+        workspace_m4_command_planning_acceptance_integrated=bool(
+            m4_command_planning_acceptance_gate
+            and m4_command_planning_acceptance_gate.m4_command_planning_acceptance_gate_present
+        ),
+        overview_includes_m4_command_planning_acceptance=bool(
+            m4_command_planning_acceptance_gate
+            and m4_command_planning_acceptance_gate.m4_command_planning_acceptance_gate_present
+        ),
+        diagnostics_include_m4_command_planning_acceptance=bool(
+            m4_command_planning_acceptance_gate
+            and m4_command_planning_acceptance_gate.m4_command_planning_acceptance_gate_present
+        ),
+        m4_command_planning_acceptance_gate=m4_command_planning_acceptance_gate,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -15471,6 +15614,98 @@ def _workspace_m4_command_validation_matrix_is_safe(
         stub.settings_persisted))
 
 
+def _public_safe_m4_command_planning_acceptance_payload(
+    gate: M4CommandPlanningAcceptanceGate,
+) -> JsonObject:
+    return {
+        "m4_command_planning_acceptance_gate_present": (
+            gate.m4_command_planning_acceptance_gate_present
+        ),
+        "schema_version": gate.schema_version,
+        "command_planning_acceptance_id": gate.command_planning_acceptance_id,
+        "acceptance_status": gate.acceptance_status,
+        "accepted_for_future_executor_design": (
+            gate.accepted_for_future_executor_design
+        ),
+        "accepted_for_real_execution": gate.accepted_for_real_execution,
+        "execution_enabled_now": gate.execution_enabled_now,
+        "command_envelope_schema_valid": gate.command_envelope_schema_valid,
+        "dry_receipt_schema_valid": gate.dry_receipt_schema_valid,
+        "validation_matrix_valid": gate.validation_matrix_valid,
+        "noop_executor_contract_valid": gate.noop_executor_contract_valid,
+        "entry_gate_blocks_now": gate.entry_gate_blocks_now,
+        "activation_stubs_disabled": gate.activation_stubs_disabled,
+        "post_execution_schemas_valid": gate.post_execution_schemas_valid,
+        "side_effects_all_false": gate.side_effects_all_false,
+        "future_required_work": list(gate.future_required_work),
+        "current_blockers": list(gate.current_blockers),
+        "provider_call_made": gate.provider_call_made,
+        "command_executed": gate.command_executed,
+        "automatic_retry_used": gate.automatic_retry_used,
+        "background_worker_started": gate.background_worker_started,
+        "production_db_touched": gate.production_db_touched,
+        "canonical_state_mutated": gate.canonical_state_mutated,
+        "review_enqueued": gate.review_enqueued,
+        "table_loop_used": gate.table_loop_used,
+        "behavior_memory_updated": gate.behavior_memory_updated,
+        "public_safe_command_planning_acceptance_summary": (
+            gate.public_safe_command_planning_acceptance_summary
+        ),
+        "public_safe": gate.public_safe,
+        "dev_only": gate.dev_only,
+        "not_authoritative": gate.not_authoritative,
+    }
+
+
+def _workspace_m4_command_planning_acceptance_is_safe(
+    gate: M4CommandPlanningAcceptanceGate | None,
+) -> bool:
+    if gate is None or not gate.m4_command_planning_acceptance_gate_present:
+        return False
+    if gate.acceptance_status != "accepted_for_future_executor_design_execution_disabled":
+        return False
+    if not all((
+        gate.accepted_for_future_executor_design,
+        gate.command_envelope_schema_valid,
+        gate.dry_receipt_schema_valid,
+        gate.validation_matrix_valid,
+        gate.noop_executor_contract_valid,
+        gate.entry_gate_blocks_now,
+        gate.activation_stubs_disabled,
+        gate.post_execution_schemas_valid,
+        gate.side_effects_all_false,
+        bool(gate.future_required_work),
+        bool(gate.current_blockers),
+        bool(gate.public_safe_command_planning_acceptance_summary),
+        gate.public_safe,
+        gate.dev_only,
+        gate.not_authoritative,
+    )):
+        return False
+    return not any((
+        gate.accepted_for_real_execution,
+        gate.execution_enabled_now,
+        gate.provider_call_made,
+        gate.command_executed,
+        gate.automatic_retry_used,
+        gate.background_worker_started,
+        gate.production_db_touched,
+        gate.canonical_state_mutated,
+        gate.review_enqueued,
+        gate.table_loop_used,
+        gate.behavior_memory_updated,
+        gate.raw_provider_body_persisted,
+        gate.raw_model_output_persisted,
+        gate.filesystem_search_used,
+        gate.files_copied,
+        gate.archive_created,
+        gate.upload_attempted,
+        gate.email_sent,
+        gate.file_opened,
+        gate.settings_persisted,
+    ))
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -15831,6 +16066,15 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             workspace.diagnostics_include_m4_command_validation_matrix,
             _workspace_m4_command_validation_matrix_is_safe(workspace.m4_future_command_validation_matrix_stub))):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_command_planning_acceptance_integrated:
+        if not all((
+            workspace.overview_includes_m4_command_planning_acceptance,
+            workspace.diagnostics_include_m4_command_planning_acceptance,
+            _workspace_m4_command_planning_acceptance_is_safe(
+                workspace.m4_command_planning_acceptance_gate
+            ),
+        )):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -16077,6 +16321,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(_workspace_m4_command_validation_matrix_overview_markdown(workspace.m4_future_command_validation_matrix_stub))
         if (
             section.section_id == "overview"
+            and workspace.workspace_m4_command_planning_acceptance_integrated
+            and workspace.m4_command_planning_acceptance_gate
+        ):
+            lines.extend(
+                _workspace_m4_command_planning_acceptance_overview_markdown(
+                    workspace.m4_command_planning_acceptance_gate
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -16294,6 +16548,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if section.section_id == "diagnostics" and workspace.workspace_m4_command_validation_matrix_integrated and workspace.m4_future_command_validation_matrix_stub:
             lines.extend(_workspace_m4_command_validation_matrix_diagnostics_markdown(workspace.m4_future_command_validation_matrix_stub))
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_command_planning_acceptance_integrated
+            and workspace.m4_command_planning_acceptance_gate
+        ):
+            lines.extend(
+                _workspace_m4_command_planning_acceptance_diagnostics_markdown(
+                    workspace.m4_command_planning_acceptance_gate
+                )
+            )
         if (
             section.section_id == "diagnostics"
             and workspace.recovery_state_loaded_into_workspace
@@ -16628,6 +16892,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         if section.section_id == "overview" and workspace.workspace_m4_command_validation_matrix_integrated and workspace.m4_future_command_validation_matrix_stub:
             recovery_html += _workspace_m4_command_validation_matrix_overview_html(workspace.m4_future_command_validation_matrix_stub)
         if (
+            section.section_id == "overview"
+            and workspace.workspace_m4_command_planning_acceptance_integrated
+            and workspace.m4_command_planning_acceptance_gate
+        ):
+            recovery_html += _workspace_m4_command_planning_acceptance_overview_html(
+                workspace.m4_command_planning_acceptance_gate
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -16697,6 +16969,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
             )
         if section.section_id == "diagnostics" and workspace.workspace_m4_command_validation_matrix_integrated and workspace.m4_future_command_validation_matrix_stub:
             recovery_html += _workspace_m4_command_validation_matrix_diagnostics_html(workspace.m4_future_command_validation_matrix_stub)
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_command_planning_acceptance_integrated
+            and workspace.m4_command_planning_acceptance_gate
+        ):
+            recovery_html += _workspace_m4_command_planning_acceptance_diagnostics_html(
+                workspace.m4_command_planning_acceptance_gate
+            )
         if (
             section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
@@ -17434,6 +17714,9 @@ def build_gui_observer_workspace_surface_summary(
     m4_future_command_validation_matrix_stub: (
         M4FutureCommandValidationMatrixStub | None
     ) = None,
+    m4_command_planning_acceptance_gate: (
+        M4CommandPlanningAcceptanceGate | None
+    ) = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -17461,6 +17744,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_future_executor_command_envelope_schema_stub,
         m4_pre_execution_dry_command_receipt_stub,
         m4_future_command_validation_matrix_stub,
+        m4_command_planning_acceptance_gate,
     )
     advanced = next(
         (
@@ -17766,6 +18050,18 @@ def build_gui_observer_workspace_surface_summary(
         overview_includes_m4_command_validation_matrix=workspace.overview_includes_m4_command_validation_matrix,
         diagnostics_include_m4_command_validation_matrix=workspace.diagnostics_include_m4_command_validation_matrix,
         m4_future_command_validation_matrix_stub=workspace.m4_future_command_validation_matrix_stub,
+        workspace_m4_command_planning_acceptance_integrated=(
+            workspace.workspace_m4_command_planning_acceptance_integrated
+        ),
+        overview_includes_m4_command_planning_acceptance=(
+            workspace.overview_includes_m4_command_planning_acceptance
+        ),
+        diagnostics_include_m4_command_planning_acceptance=(
+            workspace.diagnostics_include_m4_command_planning_acceptance
+        ),
+        m4_command_planning_acceptance_gate=(
+            workspace.m4_command_planning_acceptance_gate
+        ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
         archive_created=workspace.archive_created,
@@ -18138,6 +18434,15 @@ def sanitize_gui_observer_workspace_surface(
             summary.diagnostics_include_m4_command_validation_matrix,
             _workspace_m4_command_validation_matrix_is_safe(summary.m4_future_command_validation_matrix_stub))):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_command_planning_acceptance_integrated:
+        if not all((
+            summary.overview_includes_m4_command_planning_acceptance,
+            summary.diagnostics_include_m4_command_planning_acceptance,
+            _workspace_m4_command_planning_acceptance_is_safe(
+                summary.m4_command_planning_acceptance_gate
+            ),
+        )):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -18323,6 +18628,14 @@ def render_gui_observer_workspace_surface_markdown(
         *(_workspace_m4_command_validation_matrix_overview_markdown(summary.m4_future_command_validation_matrix_stub)
           if summary.workspace_m4_command_validation_matrix_integrated and summary.m4_future_command_validation_matrix_stub else ()),
         *(
+            _workspace_m4_command_planning_acceptance_overview_markdown(
+                summary.m4_command_planning_acceptance_gate
+            )
+            if summary.workspace_m4_command_planning_acceptance_integrated
+            and summary.m4_command_planning_acceptance_gate
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -18504,6 +18817,14 @@ def render_gui_observer_workspace_surface_markdown(
         ),
         *(_workspace_m4_command_validation_matrix_diagnostics_markdown(summary.m4_future_command_validation_matrix_stub)
           if summary.workspace_m4_command_validation_matrix_integrated and summary.m4_future_command_validation_matrix_stub else ()),
+        *(
+            _workspace_m4_command_planning_acceptance_diagnostics_markdown(
+                summary.m4_command_planning_acceptance_gate
+            )
+            if summary.workspace_m4_command_planning_acceptance_integrated
+            and summary.m4_command_planning_acceptance_gate
+            else ()
+        ),
         *(
             _loaded_recovery_state_diagnostics_markdown(
                 summary.loaded_recovery_state_panel
@@ -18807,6 +19128,16 @@ def render_gui_observer_workspace_surface_html(
     if summary.workspace_m4_command_validation_matrix_integrated and summary.m4_future_command_validation_matrix_stub:
         overview_recovery_html += _workspace_m4_command_validation_matrix_overview_html(summary.m4_future_command_validation_matrix_stub)
         diagnostics_recovery_html += _workspace_m4_command_validation_matrix_diagnostics_html(summary.m4_future_command_validation_matrix_stub)
+    if (
+        summary.workspace_m4_command_planning_acceptance_integrated
+        and summary.m4_command_planning_acceptance_gate
+    ):
+        overview_recovery_html += _workspace_m4_command_planning_acceptance_overview_html(
+            summary.m4_command_planning_acceptance_gate
+        )
+        diagnostics_recovery_html += _workspace_m4_command_planning_acceptance_diagnostics_html(
+            summary.m4_command_planning_acceptance_gate
+        )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -22649,6 +22980,165 @@ def render_workspace_m4_command_validation_matrix_smoke_markdown(
         "behavior_memory_updated=false", "filesystem_search_used=false", "public_safe=true",
         "dev_only=true", "not_authoritative=true", "No production DB", "No canonical mutation",
         "No review enqueue", "No table-loop", "No behavior memory update")))
+
+
+def build_workspace_m4_command_planning_acceptance_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    gate: M4CommandPlanningAcceptanceGate,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        m4_command_planning_acceptance_gate=gate,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        m4_command_planning_acceptance_gate=gate,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+        + surface_markdown
+        + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    required = (
+        "M4 Command Planning Acceptance Gate / M4 命令规划验收闸门",
+        "Accepted for Future Executor Design Execution Disabled / 已验收供未来执行器设计但执行禁用",
+        "Command Envelope Schema Valid / 命令信封 Schema 有效",
+        "Dry Receipt Schema Valid / 干运行回执 Schema 有效",
+        "Validation Matrix Valid / 校验矩阵有效",
+        "No-op Executor Contract Valid / No-op 执行器契约有效",
+        "Current Blockers / 当前阻止项",
+        "Future Required Work / 未来必要工作",
+        "Public-safe Command Planning Acceptance Summary / 公开安全命令规划验收摘要",
+    )
+    required_visible = all(
+        text in markdown
+        and text in html
+        and text in surface_markdown
+        and text in surface_html
+        for text in required
+    )
+    unsafe = replace(
+        gate,
+        public_safe_command_planning_acceptance_summary="<script>alert(1)</script>",
+    )
+    unsafe_html = render_observer_workspace_html(build_observer_workspace(
+        playback_summary,
+        m4_command_planning_acceptance_gate=unsafe,
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in (html + surface_html).casefold()
+    remote = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    success = all((
+        workspace.workspace_m4_command_planning_acceptance_integrated,
+        workspace.overview_includes_m4_command_planning_acceptance,
+        workspace.diagnostics_include_m4_command_planning_acceptance,
+        surface.workspace_m4_command_planning_acceptance_integrated,
+        _workspace_m4_command_planning_acceptance_is_safe(gate),
+        required_visible,
+        escape_ok,
+        not html_script,
+        not remote,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        "workspace_m4_command_planning_acceptance_integrated": (
+            workspace.workspace_m4_command_planning_acceptance_integrated
+        ),
+        "overview_includes_m4_command_planning_acceptance": (
+            workspace.overview_includes_m4_command_planning_acceptance
+        ),
+        "diagnostics_include_m4_command_planning_acceptance": (
+            workspace.diagnostics_include_m4_command_planning_acceptance
+        ),
+        **_public_safe_m4_command_planning_acceptance_payload(gate),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_m4_command_planning_acceptance_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section("\n".join((
+        "# Workspace M4 command planning acceptance smoke", "",
+        "工作区 M4 命令规划验收 smoke", "",
+        "M4 Command Planning Acceptance Gate / M4 命令规划验收闸门",
+        "Accepted for Future Executor Design Execution Disabled / 已验收供未来执行器设计但执行禁用",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"acceptance_status={payload.get('acceptance_status') or 'none'}",
+        "workspace_m4_command_planning_acceptance_integrated=true",
+        "overview_includes_m4_command_planning_acceptance=true",
+        "diagnostics_include_m4_command_planning_acceptance=true",
+        "accepted_for_future_executor_design=true",
+        "accepted_for_real_execution=false",
+        "execution_enabled_now=false",
+        "Command Envelope Schema Valid / 命令信封 Schema 有效",
+        "command_envelope_schema_valid=true",
+        "Dry Receipt Schema Valid / 干运行回执 Schema 有效",
+        "dry_receipt_schema_valid=true",
+        "Validation Matrix Valid / 校验矩阵有效",
+        "validation_matrix_valid=true",
+        "No-op Executor Contract Valid / No-op 执行器契约有效",
+        "noop_executor_contract_valid=true",
+        "entry_gate_blocks_now=true",
+        "activation_stubs_disabled=true",
+        "post_execution_schemas_valid=true",
+        "side_effects_all_false=true",
+        "Current Blockers / 当前阻止项",
+        *(f"- {value}" for value in payload.get("current_blockers") or []),
+        "Future Required Work / 未来必要工作",
+        *(f"- {value}" for value in payload.get("future_required_work") or []),
+        "Public-safe Command Planning Acceptance Summary / 公开安全命令规划验收摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    )))
 
 
 def classify_observer_artifact_toc_groups(

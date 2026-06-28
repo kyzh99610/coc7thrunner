@@ -76,6 +76,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m4_command_envelope_schema_smoke_summary,
     build_workspace_m4_pre_execution_dry_receipt_smoke_summary,
     build_workspace_m4_command_validation_matrix_smoke_summary,
+    build_workspace_m4_command_planning_acceptance_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -159,6 +160,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m4_command_envelope_schema_smoke_markdown,
     render_workspace_m4_pre_execution_dry_receipt_smoke_markdown,
     render_workspace_m4_command_validation_matrix_smoke_markdown,
+    render_workspace_m4_command_planning_acceptance_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -200,6 +202,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     ObserverDashboardCompactView,
 )
 from coc_runner.application.ai_sandbox_run_recovery import (
+    M4RecoveryExecutorEntryGate,
     M4RecoveryExecutorPlanningManifest,
     build_m4_recovery_executor_feature_flag_stub,
     build_m4_manual_operator_confirmation_ui_stub,
@@ -209,6 +212,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_future_executor_command_envelope_schema_stub,
     build_m4_pre_execution_dry_command_receipt_stub,
     build_m4_future_command_validation_matrix_stub,
+    build_m4_command_planning_acceptance_gate,
     build_recovery_action_plan,
     build_recovery_confirmation_decision,
     build_recovery_confirmation_preview,
@@ -7440,6 +7444,103 @@ def test_workspace_m4_command_validation_matrix_is_public_safe_and_visible(
     for key in ("provider_call_made", "command_executed", "automatic_retry_used",
         "background_worker_started", "production_db_touched", "canonical_state_mutated",
         "review_enqueued", "table_loop_used", "behavior_memory_updated"):
+        assert smoke[key] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["forbidden_hits"] == []
+
+
+def test_workspace_m4_command_planning_acceptance_is_public_safe_and_visible(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    gate = build_m4_command_planning_acceptance_gate(
+        build_m4_future_executor_command_envelope_schema_stub(),
+        build_m4_pre_execution_dry_command_receipt_stub(),
+        build_m4_future_command_validation_matrix_stub(),
+        build_m4_noop_recovery_executor_contract_stub(),
+        M4RecoveryExecutorEntryGate(m4_recovery_executor_entry_gate_present=True),
+        build_m4_recovery_executor_feature_flag_stub(),
+        build_m4_manual_operator_confirmation_ui_stub(),
+        build_m4_post_execution_audit_receipt_schema_stub(),
+        build_m4_post_execution_state_transition_schema_stub(),
+    )
+    workspace = build_observer_workspace(
+        playback,
+        m4_command_planning_acceptance_gate=gate,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        m4_command_planning_acceptance_gate=gate,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_m4_command_planning_acceptance_smoke_summary(
+        playback,
+        gate,
+    )
+    smoke_markdown = render_workspace_m4_command_planning_acceptance_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_m4_command_planning_acceptance_integrated is True
+    assert workspace.overview_includes_m4_command_planning_acceptance is True
+    assert workspace.diagnostics_include_m4_command_planning_acceptance is True
+    assert surface.workspace_m4_command_planning_acceptance_integrated is True
+    assert smoke["success"] is True
+    assert smoke["acceptance_status"] == (
+        "accepted_for_future_executor_design_execution_disabled"
+    )
+    for key in (
+        "accepted_for_future_executor_design",
+        "command_envelope_schema_valid",
+        "dry_receipt_schema_valid",
+        "validation_matrix_valid",
+        "noop_executor_contract_valid",
+        "entry_gate_blocks_now",
+        "activation_stubs_disabled",
+        "post_execution_schemas_valid",
+        "side_effects_all_false",
+    ):
+        assert smoke[key] is True
+    assert smoke["accepted_for_real_execution"] is False
+    assert smoke["execution_enabled_now"] is False
+    for text in (
+        "M4 Command Planning Acceptance Gate / M4 命令规划验收闸门",
+        "Accepted for Future Executor Design Execution Disabled / 已验收供未来执行器设计但执行禁用",
+        "Command Envelope Schema Valid / 命令信封 Schema 有效",
+        "Dry Receipt Schema Valid / 干运行回执 Schema 有效",
+        "Validation Matrix Valid / 校验矩阵有效",
+        "No-op Executor Contract Valid / No-op 执行器契约有效",
+        "Current Blockers / 当前阻止项",
+        "Future Required Work / 未来必要工作",
+        "Public-safe Command Planning Acceptance Summary / 公开安全命令规划验收摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    for output in (markdown, html, surface_markdown, surface_html, smoke_markdown):
+        for marker in (
+            "raw_provider_body=",
+            "raw_model_output=",
+            "private_notes",
+            "secret_state",
+        ):
+            assert marker not in output
+    for key in (
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
         assert smoke[key] is False
     assert smoke["html_escape_check_passed"] is True
     assert smoke["forbidden_hits"] == []

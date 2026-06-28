@@ -71,6 +71,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_future_command_validation_matrix_stub_smoke_summary,
     build_m4_command_planning_acceptance_gate,
     build_m4_command_planning_acceptance_gate_smoke_summary,
+    build_m4_command_planning_closure_record,
+    build_m4_command_planning_closure_record_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -166,6 +168,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_command_planning_acceptance_gate_html,
     render_m4_command_planning_acceptance_gate_markdown,
     render_m4_command_planning_acceptance_gate_smoke_markdown,
+    render_m4_command_planning_closure_record_html,
+    render_m4_command_planning_closure_record_markdown,
+    render_m4_command_planning_closure_record_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -5704,6 +5709,104 @@ def test_m4_command_planning_acceptance_is_future_design_only() -> None:
     assert smoke["html_escape_check_passed"] is True
     assert "M4 Command Planning Acceptance Gate" in markdown
     assert "acceptance_status=accepted_for_future_executor_design_execution_disabled" in smoke_markdown
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_m4_command_planning_closure_is_future_design_only() -> None:
+    command_envelope = build_m4_future_executor_command_envelope_schema_stub()
+    dry_receipt = build_m4_pre_execution_dry_command_receipt_stub()
+    validation_matrix = build_m4_future_command_validation_matrix_stub()
+    noop_contract = build_m4_noop_recovery_executor_contract_stub()
+    entry_gate = M4RecoveryExecutorEntryGate(
+        m4_recovery_executor_entry_gate_present=True
+    )
+    feature_flag = build_m4_recovery_executor_feature_flag_stub()
+    confirmation_ui = build_m4_manual_operator_confirmation_ui_stub()
+    audit_schema = build_m4_post_execution_audit_receipt_schema_stub()
+    transition_schema = build_m4_post_execution_state_transition_schema_stub()
+    acceptance_gate = build_m4_command_planning_acceptance_gate(
+        command_envelope,
+        dry_receipt,
+        validation_matrix,
+        noop_contract,
+        entry_gate,
+        feature_flag,
+        confirmation_ui,
+        audit_schema,
+        transition_schema,
+    )
+    record = build_m4_command_planning_closure_record(
+        acceptance_gate,
+        validation_matrix,
+        dry_receipt,
+        command_envelope,
+        noop_contract,
+        entry_gate,
+        feature_flag,
+        confirmation_ui,
+        audit_schema,
+        transition_schema,
+    )
+    smoke = build_m4_command_planning_closure_record_smoke_summary(record)
+    markdown = render_m4_command_planning_closure_record_markdown(record)
+    html = render_m4_command_planning_closure_record_html(replace(
+        record,
+        public_safe_command_planning_closure_summary="<script>alert(1)</script>",
+    ))
+    smoke_markdown = render_m4_command_planning_closure_record_smoke_markdown(smoke)
+
+    assert record.m4_command_planning_closure_record_present is True
+    assert record.closure_status == "closed_for_future_executor_design_execution_disabled"
+    assert record.command_planning_closed is True
+    assert record.accepted_for_future_executor_design is True
+    assert record.accepted_for_real_execution is False
+    assert record.execution_enabled_now is False
+    assert record.command_envelope_schema_valid is True
+    assert record.dry_receipt_schema_valid is True
+    assert record.validation_matrix_valid is True
+    assert record.command_planning_acceptance_valid is True
+    assert record.noop_executor_contract_valid is True
+    assert record.entry_gate_blocks_now is True
+    assert record.activation_stubs_disabled is True
+    assert record.post_execution_schemas_valid is True
+    for value in (
+        "command_envelope_schema",
+        "dry_command_receipt_schema",
+        "command_validation_matrix",
+        "command_planning_acceptance_gate",
+    ):
+        assert value in record.closure_evidence
+    for value in (
+        "real_executor_not_implemented",
+        "command_envelope_not_accepted",
+        "dry_command_receipt_not_emitted",
+        "execution_disabled_now",
+    ):
+        assert value in record.accepted_limitations
+    for value in (
+        "feature_flag_implementation",
+        "real_command_envelope_validation",
+        "operator_approved_execution_path",
+    ):
+        assert value in record.future_required_work
+    for value in (
+        record.provider_call_made,
+        record.command_executed,
+        record.automatic_retry_used,
+        record.background_worker_started,
+        record.production_db_touched,
+        record.canonical_state_mutated,
+        record.review_enqueued,
+        record.table_loop_used,
+        record.behavior_memory_updated,
+    ):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "M4 Command Planning Closure" in markdown
+    assert "closure_status=closed_for_future_executor_design_execution_disabled" in smoke_markdown
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 

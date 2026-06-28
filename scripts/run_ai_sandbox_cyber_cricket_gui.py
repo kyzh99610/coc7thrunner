@@ -129,6 +129,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m4_command_envelope_schema_smoke_summary,
     build_workspace_m4_pre_execution_dry_receipt_smoke_summary,
     build_workspace_m4_command_validation_matrix_smoke_summary,
+    build_workspace_m4_command_planning_acceptance_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_artifact_index_smoke_summary,
@@ -205,6 +206,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m4_command_envelope_schema_smoke_markdown,
     render_workspace_m4_pre_execution_dry_receipt_smoke_markdown,
     render_workspace_m4_command_validation_matrix_smoke_markdown,
+    render_workspace_m4_command_planning_acceptance_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -303,6 +305,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_future_command_validation_matrix_stub_smoke_summary,
     build_m4_command_planning_acceptance_gate,
     build_m4_command_planning_acceptance_gate_smoke_summary,
+    build_m4_command_planning_closure_record,
+    build_m4_command_planning_closure_record_smoke_summary,
     build_recovery_failure_fixtures,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
@@ -365,6 +369,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_pre_execution_dry_command_receipt_stub_smoke_markdown,
     render_m4_future_command_validation_matrix_stub_smoke_markdown,
     render_m4_command_planning_acceptance_gate_smoke_markdown,
+    render_m4_command_planning_closure_record_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
@@ -944,6 +949,12 @@ WORKSPACE_M4_COMMAND_VALIDATION_MATRIX_PREVIEW_NAME = "workspace-m4-command-vali
 M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_JSON_NAME = "m4-command-planning-acceptance-gate-smoke.json"
 M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_MD_NAME = "m4-command-planning-acceptance-gate-smoke.md"
 M4_COMMAND_PLANNING_ACCEPTANCE_GATE_PREVIEW_NAME = "m4-command-planning-acceptance-gate-preview.html"
+WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_SMOKE_JSON_NAME = "workspace-m4-command-planning-acceptance-smoke.json"
+WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_SMOKE_MD_NAME = "workspace-m4-command-planning-acceptance-smoke.md"
+WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_PREVIEW_NAME = "workspace-m4-command-planning-acceptance-preview.html"
+M4_COMMAND_PLANNING_CLOSURE_SMOKE_JSON_NAME = "m4-command-planning-closure-smoke.json"
+M4_COMMAND_PLANNING_CLOSURE_SMOKE_MD_NAME = "m4-command-planning-closure-smoke.md"
+M4_COMMAND_PLANNING_CLOSURE_PREVIEW_NAME = "m4-command-planning-closure-preview.html"
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
 WINDOW_TITLE = "CoC Cyber-cricket Dev Launcher"
@@ -2613,6 +2624,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     m4_command_planning_acceptance_gate_json_path = output_dir / M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_JSON_NAME
     m4_command_planning_acceptance_gate_md_path = output_dir / M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_MD_NAME
     m4_command_planning_acceptance_gate_preview_path = output_dir / M4_COMMAND_PLANNING_ACCEPTANCE_GATE_PREVIEW_NAME
+    workspace_m4_command_planning_acceptance_json_path = output_dir / WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_SMOKE_JSON_NAME
+    workspace_m4_command_planning_acceptance_md_path = output_dir / WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_SMOKE_MD_NAME
+    workspace_m4_command_planning_acceptance_preview_path = output_dir / WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_PREVIEW_NAME
+    m4_command_planning_closure_json_path = output_dir / M4_COMMAND_PLANNING_CLOSURE_SMOKE_JSON_NAME
+    m4_command_planning_closure_md_path = output_dir / M4_COMMAND_PLANNING_CLOSURE_SMOKE_MD_NAME
+    m4_command_planning_closure_preview_path = output_dir / M4_COMMAND_PLANNING_CLOSURE_PREVIEW_NAME
     workspace_recovery_plan_preview_json_path = (
         output_dir / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME
     )
@@ -3271,6 +3288,12 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["m4_command_planning_acceptance_gate_smoke_json_path"] = str(m4_command_planning_acceptance_gate_json_path)
     report_payload["m4_command_planning_acceptance_gate_smoke_md_path"] = str(m4_command_planning_acceptance_gate_md_path)
     report_payload["m4_command_planning_acceptance_gate_preview_path"] = str(m4_command_planning_acceptance_gate_preview_path)
+    report_payload["workspace_m4_command_planning_acceptance_smoke_json_path"] = str(workspace_m4_command_planning_acceptance_json_path)
+    report_payload["workspace_m4_command_planning_acceptance_smoke_md_path"] = str(workspace_m4_command_planning_acceptance_md_path)
+    report_payload["workspace_m4_command_planning_acceptance_preview_path"] = str(workspace_m4_command_planning_acceptance_preview_path)
+    report_payload["m4_command_planning_closure_smoke_json_path"] = str(m4_command_planning_closure_json_path)
+    report_payload["m4_command_planning_closure_smoke_md_path"] = str(m4_command_planning_closure_md_path)
+    report_payload["m4_command_planning_closure_preview_path"] = str(m4_command_planning_closure_preview_path)
     report_payload["workspace_recovery_plan_preview_smoke_json_path"] = str(
         workspace_recovery_plan_preview_json_path
     )
@@ -3724,6 +3747,29 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     m4_command_planning_acceptance_gate_smoke = build_m4_command_planning_acceptance_gate_smoke_summary(
         m4_command_planning_acceptance_gate
     )
+    workspace_m4_command_planning_acceptance_smoke = (
+        build_workspace_m4_command_planning_acceptance_smoke_summary(
+            playback,
+            m4_command_planning_acceptance_gate,
+        )
+    )
+    m4_command_planning_closure_record = build_m4_command_planning_closure_record(
+        m4_command_planning_acceptance_gate,
+        m4_future_command_validation_matrix_stub,
+        m4_pre_execution_dry_command_receipt_stub,
+        m4_future_executor_command_envelope_schema_stub,
+        m4_noop_recovery_executor_contract_stub,
+        m4_recovery_executor_entry_gate,
+        m4_recovery_executor_feature_flag_stub,
+        m4_manual_operator_confirmation_ui_stub,
+        m4_post_execution_audit_schema_stub,
+        m4_post_execution_state_transition_schema_stub,
+    )
+    m4_command_planning_closure_smoke = (
+        build_m4_command_planning_closure_record_smoke_summary(
+            m4_command_planning_closure_record
+        )
+    )
     observer_workspace_default = build_gui_observer_workspace_surface_summary(
         playback,
         recovery_actions,
@@ -3766,6 +3812,7 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
             m4_pre_execution_dry_command_receipt_stub
         ),
         m4_future_command_validation_matrix_stub=m4_future_command_validation_matrix_stub,
+        m4_command_planning_acceptance_gate=m4_command_planning_acceptance_gate,
     )
     observer_workspace_default_markdown = (
         render_gui_observer_workspace_surface_markdown(
@@ -4131,6 +4178,9 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         target_payload["workspace_m4_command_validation_matrix_smoke_summary"] = workspace_m4_command_validation_matrix_smoke
         target_payload["m4_command_planning_acceptance_gate"] = m4_command_planning_acceptance_gate.as_payload()
         target_payload["m4_command_planning_acceptance_gate_smoke_summary"] = m4_command_planning_acceptance_gate_smoke
+        target_payload["workspace_m4_command_planning_acceptance_smoke_summary"] = workspace_m4_command_planning_acceptance_smoke
+        target_payload["m4_command_planning_closure_record"] = m4_command_planning_closure_record.as_payload()
+        target_payload["m4_command_planning_closure_smoke_summary"] = m4_command_planning_closure_smoke
         target_payload["loaded_recovery_state_panel_summary"] = (
             loaded_recovery_state_panel.as_payload()
         )
@@ -5456,6 +5506,34 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     m4_command_planning_acceptance_gate_json_path.write_text(json.dumps(m4_command_planning_acceptance_gate_smoke, ensure_ascii=False, sort_keys=True, indent=2), encoding="utf-8")
     m4_command_planning_acceptance_gate_md_path.write_text(render_m4_command_planning_acceptance_gate_smoke_markdown(m4_command_planning_acceptance_gate_smoke), encoding="utf-8")
     m4_command_planning_acceptance_gate_preview_path.write_text(str(m4_command_planning_acceptance_gate_smoke.get("html_section") or ""), encoding="utf-8")
+    workspace_m4_command_planning_acceptance_json_path.write_text(
+        json.dumps(workspace_m4_command_planning_acceptance_smoke, ensure_ascii=False, sort_keys=True, indent=2),
+        encoding="utf-8",
+    )
+    workspace_m4_command_planning_acceptance_md_path.write_text(
+        render_workspace_m4_command_planning_acceptance_smoke_markdown(
+            workspace_m4_command_planning_acceptance_smoke
+        ),
+        encoding="utf-8",
+    )
+    workspace_m4_command_planning_acceptance_preview_path.write_text(
+        str(workspace_m4_command_planning_acceptance_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
+    m4_command_planning_closure_json_path.write_text(
+        json.dumps(m4_command_planning_closure_smoke, ensure_ascii=False, sort_keys=True, indent=2),
+        encoding="utf-8",
+    )
+    m4_command_planning_closure_md_path.write_text(
+        render_m4_command_planning_closure_record_smoke_markdown(
+            m4_command_planning_closure_smoke
+        ),
+        encoding="utf-8",
+    )
+    m4_command_planning_closure_preview_path.write_text(
+        str(m4_command_planning_closure_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
     workspace_recovery_plan_preview_json_path.write_text(
         json.dumps(
             workspace_recovery_plan_preview_smoke,

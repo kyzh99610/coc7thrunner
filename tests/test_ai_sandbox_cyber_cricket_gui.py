@@ -232,6 +232,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_JSON_NAME,
     M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_MD_NAME,
     M4_COMMAND_PLANNING_ACCEPTANCE_GATE_PREVIEW_NAME,
+    WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_SMOKE_JSON_NAME,
+    WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_SMOKE_MD_NAME,
+    WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_PREVIEW_NAME,
+    M4_COMMAND_PLANNING_CLOSURE_SMOKE_JSON_NAME,
+    M4_COMMAND_PLANNING_CLOSURE_SMOKE_MD_NAME,
+    M4_COMMAND_PLANNING_CLOSURE_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -4069,6 +4075,40 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_JSON_NAME).exists()
     assert (tmp_path / M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_MD_NAME).exists()
     assert (tmp_path / M4_COMMAND_PLANNING_ACCEPTANCE_GATE_PREVIEW_NAME).exists()
+    workspace_acceptance = payload[
+        "workspace_m4_command_planning_acceptance_smoke_summary"
+    ]
+    assert workspace_acceptance["success"] is True
+    assert workspace_acceptance[
+        "workspace_m4_command_planning_acceptance_integrated"
+    ] is True
+    assert workspace_acceptance["accepted_for_future_executor_design"] is True
+    assert workspace_acceptance["accepted_for_real_execution"] is False
+    assert workspace_acceptance["execution_enabled_now"] is False
+    assert workspace_acceptance["side_effects_all_false"] is True
+    assert workspace_acceptance["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_PREVIEW_NAME).exists()
+    closure = payload["m4_command_planning_closure_smoke_summary"]
+    assert closure["success"] is True
+    assert closure["closure_status"] == (
+        "closed_for_future_executor_design_execution_disabled"
+    )
+    assert closure["command_planning_closed"] is True
+    assert closure["accepted_for_future_executor_design"] is True
+    assert closure["accepted_for_real_execution"] is False
+    assert closure["execution_enabled_now"] is False
+    assert closure["command_planning_acceptance_valid"] is True
+    assert "command_envelope_schema" in closure["closure_evidence"]
+    assert "real_executor_not_implemented" in closure["accepted_limitations"]
+    assert "operator_approved_execution_path" in closure["future_required_work"]
+    assert closure["provider_call_made"] is False
+    assert closure["command_executed"] is False
+    assert closure["forbidden_hits"] == []
+    assert (tmp_path / M4_COMMAND_PLANNING_CLOSURE_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M4_COMMAND_PLANNING_CLOSURE_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M4_COMMAND_PLANNING_CLOSURE_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -6852,6 +6892,50 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         assert text in acceptance_md
     assert "M4 Command Planning Acceptance Gate" in acceptance_html
     assert "<script" not in acceptance_html.casefold() and "src=" not in acceptance_html.casefold()
+    workspace_acceptance_md = (
+        tmp_path / WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_acceptance_html = (
+        tmp_path / WORKSPACE_M4_COMMAND_PLANNING_ACCEPTANCE_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "workspace_m4_command_planning_acceptance_integrated=true" in workspace_acceptance_md
+    assert "M4 Command Planning Acceptance Gate" in workspace_acceptance_html
+    assert "Public-safe Command Planning Acceptance Summary" in workspace_acceptance_html
+    closure_md = (tmp_path / M4_COMMAND_PLANNING_CLOSURE_SMOKE_MD_NAME).read_text(
+        encoding="utf-8"
+    )
+    closure_html = (tmp_path / M4_COMMAND_PLANNING_CLOSURE_PREVIEW_NAME).read_text(
+        encoding="utf-8"
+    )
+    for text in (
+        "M4 Command Planning Closure / M4 命令规划封口",
+        "Closed for Future Executor Design Execution Disabled / 已封口供未来执行器设计但执行禁用",
+        "Command Planning Closed / 命令规划已封口",
+        "Closure Evidence / 封口证据",
+        "Accepted Limitations / 已接受限制",
+        "Future Required Work / 未来必要工作",
+        "closure_status=closed_for_future_executor_design_execution_disabled",
+        "command_planning_closed=true",
+        "provider_call_made=false",
+        "command_executed=false",
+    ):
+        assert text in closure_md
+    assert "M4 Command Planning Closure" in closure_html
+    for output in (
+        workspace_acceptance_md,
+        workspace_acceptance_html,
+        closure_md,
+        closure_html,
+    ):
+        for marker in (
+            "raw_provider_body=",
+            "raw_model_output=",
+            "private_notes",
+            "secret_state",
+        ):
+            assert marker not in output
+    assert "<script" not in (workspace_acceptance_html + closure_html).casefold()
+    assert "src=" not in (workspace_acceptance_html + closure_html).casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")
