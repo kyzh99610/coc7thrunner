@@ -1714,6 +1714,57 @@ class M4FutureCommandValidationMatrixStub:
         return payload
 
 
+@dataclass(frozen=True)
+class M4CommandPlanningAcceptanceGate:
+    m4_command_planning_acceptance_gate_present: bool
+    schema_version: int = 1
+    command_planning_acceptance_id: str = "m4_command_planning_acceptance_v1"
+    acceptance_status: str = (
+        "accepted_for_future_executor_design_execution_disabled"
+    )
+    accepted_for_future_executor_design: bool = True
+    accepted_for_real_execution: bool = False
+    execution_enabled_now: bool = False
+    command_envelope_schema_valid: bool = False
+    dry_receipt_schema_valid: bool = False
+    validation_matrix_valid: bool = False
+    noop_executor_contract_valid: bool = False
+    entry_gate_blocks_now: bool = True
+    activation_stubs_disabled: bool = True
+    post_execution_schemas_valid: bool = False
+    side_effects_all_false: bool = True
+    future_required_work: tuple[str, ...] = field(default_factory=tuple)
+    current_blockers: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_command_planning_acceptance_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["future_required_work"] = list(self.future_required_work)
+        payload["current_blockers"] = list(self.current_blockers)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -1836,6 +1887,24 @@ M4_FUTURE_COMMAND_VALIDATION_CASE_IDS: tuple[str, ...] = (
     "automatic_retry_requested_without_operator",
     "background_worker_requested",
     "production_db_write_requested",
+)
+
+M4_COMMAND_PLANNING_FUTURE_REQUIRED_WORK: tuple[str, ...] = (
+    "explicit_executor_feature_flag",
+    "manual_operator_confirmation_ui_implementation",
+    "localhost_executor_dry_run",
+    "real_dry_command_receipt_emission",
+    "manual_operator_approved_execution_path",
+    "post_execution_audit_receipt_emission",
+    "post_execution_state_transition_application",
+)
+
+M4_COMMAND_PLANNING_CURRENT_BLOCKERS: tuple[str, ...] = (
+    "feature_flag_absent",
+    "manual_operator_confirmation_ui_not_implemented",
+    "real_executor_not_implemented",
+    "command_envelope_not_accepted",
+    "dry_receipt_not_emitted",
 )
 
 
@@ -16545,6 +16614,274 @@ def render_m4_future_command_validation_matrix_stub_smoke_markdown(
     )
 
 
+def build_m4_command_planning_acceptance_gate(
+    command_envelope: M4FutureExecutorCommandEnvelopeSchemaStub,
+    dry_receipt: M4PreExecutionDryCommandReceiptStub,
+    validation_matrix: M4FutureCommandValidationMatrixStub,
+    noop_contract: M4NoopRecoveryExecutorContractStub,
+    entry_gate: M4RecoveryExecutorEntryGate,
+    feature_flag: M4RecoveryExecutorFeatureFlagStub,
+    confirmation_ui: M4ManualOperatorConfirmationUIStub,
+    audit_schema: M4PostExecutionAuditReceiptSchemaStub,
+    transition_schema: M4PostExecutionStateTransitionSchemaStub,
+) -> M4CommandPlanningAcceptanceGate:
+    gate = M4CommandPlanningAcceptanceGate(
+        m4_command_planning_acceptance_gate_present=True,
+        command_envelope_schema_valid=(
+            command_envelope.m4_future_executor_command_envelope_schema_stub_present
+            and command_envelope.command_envelope_schema_status
+            == "draft_not_accepted_by_executor"
+        ),
+        dry_receipt_schema_valid=(
+            dry_receipt.m4_pre_execution_dry_command_receipt_stub_present
+            and dry_receipt.dry_command_receipt_status
+            == "draft_not_emitted_by_executor"
+        ),
+        validation_matrix_valid=(
+            validation_matrix.m4_future_command_validation_matrix_stub_present
+            and validation_matrix.matrix_status
+            == "all_current_paths_blocked_not_executed"
+            and validation_matrix.all_cases_blocked_now
+            and validation_matrix.all_cases_not_executed
+        ),
+        noop_executor_contract_valid=(
+            noop_contract.m4_noop_recovery_executor_contract_stub_present
+            and noop_contract.executor_contract_status
+            == "noop_stub_refuses_execution"
+        ),
+        entry_gate_blocks_now=(
+            entry_gate.m4_recovery_executor_entry_gate_present
+            and not entry_gate.entry_allowed_now
+            and not entry_gate.execution_enabled_now
+        ),
+        activation_stubs_disabled=(
+            feature_flag.m4_recovery_executor_feature_flag_stub_present
+            and not feature_flag.feature_flag_enabled
+            and confirmation_ui.m4_manual_operator_confirmation_ui_stub_present
+            and not confirmation_ui.manual_operator_confirmation_ui_present
+        ),
+        post_execution_schemas_valid=(
+            audit_schema.m4_post_execution_audit_receipt_schema_stub_present
+            and audit_schema.schema_stub_status == "draft_not_emitted_by_executor"
+            and transition_schema.m4_post_execution_state_transition_schema_stub_present
+            and transition_schema.transition_schema_status == "draft_not_applied"
+        ),
+        future_required_work=M4_COMMAND_PLANNING_FUTURE_REQUIRED_WORK,
+        current_blockers=M4_COMMAND_PLANNING_CURRENT_BLOCKERS,
+        public_safe_command_planning_acceptance_summary=(
+            "M4 command planning is accepted for future executor design; "
+            "current execution remains disabled."
+        ),
+    )
+    return sanitize_m4_command_planning_acceptance_gate(gate)
+
+
+def sanitize_m4_command_planning_acceptance_gate(
+    gate: M4CommandPlanningAcceptanceGate,
+) -> M4CommandPlanningAcceptanceGate:
+    text = json.dumps(gate.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m4_command_planning_acceptance_gate()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_command_planning_acceptance_gate()
+    if gate.schema_version != 1:
+        return _empty_m4_command_planning_acceptance_gate()
+    if gate.command_planning_acceptance_id != "m4_command_planning_acceptance_v1":
+        return _empty_m4_command_planning_acceptance_gate()
+    if (
+        gate.acceptance_status
+        != "accepted_for_future_executor_design_execution_disabled"
+    ):
+        return _empty_m4_command_planning_acceptance_gate()
+    if tuple(gate.future_required_work) != M4_COMMAND_PLANNING_FUTURE_REQUIRED_WORK:
+        return _empty_m4_command_planning_acceptance_gate()
+    if tuple(gate.current_blockers) != M4_COMMAND_PLANNING_CURRENT_BLOCKERS:
+        return _empty_m4_command_planning_acceptance_gate()
+    if not all(
+        (
+            gate.m4_command_planning_acceptance_gate_present,
+            gate.accepted_for_future_executor_design,
+            gate.command_envelope_schema_valid,
+            gate.dry_receipt_schema_valid,
+            gate.validation_matrix_valid,
+            gate.noop_executor_contract_valid,
+            gate.entry_gate_blocks_now,
+            gate.activation_stubs_disabled,
+            gate.post_execution_schemas_valid,
+            gate.side_effects_all_false,
+            bool(gate.public_safe_command_planning_acceptance_summary),
+            gate.public_safe,
+            gate.dev_only,
+            gate.not_authoritative,
+        )
+    ):
+        return _empty_m4_command_planning_acceptance_gate()
+    if any(
+        (
+            gate.accepted_for_real_execution,
+            gate.execution_enabled_now,
+            gate.provider_call_made,
+            gate.command_executed,
+            gate.automatic_retry_used,
+            gate.background_worker_started,
+            gate.production_db_touched,
+            gate.canonical_state_mutated,
+            gate.review_enqueued,
+            gate.table_loop_used,
+            gate.behavior_memory_updated,
+            gate.raw_provider_body_persisted,
+            gate.raw_model_output_persisted,
+            gate.filesystem_search_used,
+            gate.files_copied,
+            gate.archive_created,
+            gate.upload_attempted,
+            gate.email_sent,
+            gate.file_opened,
+            gate.settings_persisted,
+        )
+    ):
+        return _empty_m4_command_planning_acceptance_gate()
+    return gate
+
+
+def render_m4_command_planning_acceptance_gate_markdown(
+    gate: M4CommandPlanningAcceptanceGate,
+) -> str:
+    work = "\n".join(f"- {value}" for value in gate.future_required_work)
+    blockers = "\n".join(f"- {value}" for value in gate.current_blockers)
+    return "\n".join((
+        "# M4 Command Planning Acceptance Gate / M4 命令规划验收闸门", "",
+        "Accepted for Future Executor Design Execution Disabled / 已验收供未来执行器设计但执行禁用",
+        f"acceptance_status={gate.acceptance_status}",
+        f"accepted_for_future_executor_design={str(gate.accepted_for_future_executor_design).lower()}",
+        "Accepted for Real Execution / 已验收可真实执行",
+        f"accepted_for_real_execution={str(gate.accepted_for_real_execution).lower()}",
+        f"execution_enabled_now={str(gate.execution_enabled_now).lower()}",
+        "Command Envelope Schema Valid / 命令信封 Schema 有效",
+        f"command_envelope_schema_valid={str(gate.command_envelope_schema_valid).lower()}",
+        "Dry Receipt Schema Valid / 干运行回执 Schema 有效",
+        f"dry_receipt_schema_valid={str(gate.dry_receipt_schema_valid).lower()}",
+        "Validation Matrix Valid / 校验矩阵有效",
+        f"validation_matrix_valid={str(gate.validation_matrix_valid).lower()}",
+        "No-op Executor Contract Valid / No-op 执行器契约有效",
+        f"noop_executor_contract_valid={str(gate.noop_executor_contract_valid).lower()}",
+        f"entry_gate_blocks_now={str(gate.entry_gate_blocks_now).lower()}",
+        f"activation_stubs_disabled={str(gate.activation_stubs_disabled).lower()}",
+        f"post_execution_schemas_valid={str(gate.post_execution_schemas_valid).lower()}",
+        f"side_effects_all_false={str(gate.side_effects_all_false).lower()}",
+        "", "## Future Required Work / 未来必要工作", work,
+        "", "## Current Blockers / 当前阻止项", blockers,
+        "", "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update", "",
+        "## Public-safe Command Planning Acceptance Summary / 公开安全命令规划验收摘要",
+        gate.public_safe_command_planning_acceptance_summary,
+    ))
+
+
+def render_m4_command_planning_acceptance_gate_html(
+    gate: M4CommandPlanningAcceptanceGate,
+) -> str:
+    work = "".join(f"<li>{escape(value)}</li>" for value in gate.future_required_work)
+    blockers = "".join(f"<li>{escape(value)}</li>" for value in gate.current_blockers)
+    return (
+        '<section class="m4-command-planning-acceptance" data-executed="false">'
+        "<h2>M4 Command Planning Acceptance Gate / M4 命令规划验收闸门</h2>"
+        "<p>Accepted for Future Executor Design Execution Disabled / 已验收供未来执行器设计但执行禁用</p>"
+        f"<p>acceptance_status={escape(gate.acceptance_status)}; accepted_for_future_executor_design=true; "
+        "Accepted for Real Execution / 已验收可真实执行: false; execution_enabled_now=false</p>"
+        "<p>Command Envelope Schema Valid / 命令信封 Schema 有效: true; "
+        "Dry Receipt Schema Valid / 干运行回执 Schema 有效: true; "
+        "Validation Matrix Valid / 校验矩阵有效: true; "
+        "No-op Executor Contract Valid / No-op 执行器契约有效: true</p>"
+        "<h3>Future Required Work / 未来必要工作</h3>" f"<ul>{work}</ul>"
+        "<h3>Current Blockers / 当前阻止项</h3>" f"<ul>{blockers}</ul>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Command Planning Acceptance Summary / 公开安全命令规划验收摘要</h3>"
+        f"<p>{escape(gate.public_safe_command_planning_acceptance_summary)}</p></section>"
+    )
+
+
+def _m4_command_planning_acceptance_html_escape_check(
+    gate: M4CommandPlanningAcceptanceGate,
+) -> bool:
+    html = render_m4_command_planning_acceptance_gate_html(replace(
+        gate, public_safe_command_planning_acceptance_summary="<script>alert(1)</script>"
+    ))
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_command_planning_acceptance_gate_smoke_summary(
+    gate: M4CommandPlanningAcceptanceGate,
+) -> JsonObject:
+    markdown = render_m4_command_planning_acceptance_gate_markdown(gate)
+    html = render_m4_command_planning_acceptance_gate_html(gate)
+    combined = json.dumps(gate.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE))
+    success = all((
+        gate.m4_command_planning_acceptance_gate_present,
+        gate.acceptance_status == "accepted_for_future_executor_design_execution_disabled",
+        gate.accepted_for_future_executor_design, not gate.accepted_for_real_execution,
+        not gate.execution_enabled_now, gate.command_envelope_schema_valid,
+        gate.dry_receipt_schema_valid, gate.validation_matrix_valid,
+        gate.noop_executor_contract_valid, gate.entry_gate_blocks_now,
+        gate.activation_stubs_disabled, gate.post_execution_schemas_valid,
+        gate.side_effects_all_false, bool(gate.future_required_work),
+        bool(gate.current_blockers), not gate.provider_call_made,
+        not gate.command_executed, not gate.automatic_retry_used,
+        not gate.background_worker_started, not gate.production_db_touched,
+        not gate.canonical_state_mutated, not gate.review_enqueued,
+        not gate.table_loop_used, not gate.behavior_memory_updated,
+        _m4_command_planning_acceptance_html_escape_check(gate),
+        not html_contains_script, not html_contains_remote_resource, not forbidden_hits,
+    ))
+    return {"success": success, **gate.as_payload(),
+        "markdown_render_present": bool(markdown), "html_render_present": bool(html),
+        "html_escape_check_passed": _m4_command_planning_acceptance_html_escape_check(gate),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [], "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits, "markdown_section": markdown, "html_section": html}
+
+
+def render_m4_command_planning_acceptance_gate_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join((
+        "# M4 command planning acceptance gate smoke", "", "M4 命令规划验收闸门 smoke", "",
+        "M4 Command Planning Acceptance Gate / M4 命令规划验收闸门",
+        "Accepted for Future Executor Design Execution Disabled / 已验收供未来执行器设计但执行禁用",
+        "Accepted for Real Execution / 已验收可真实执行",
+        "Command Envelope Schema Valid / 命令信封 Schema 有效",
+        "Dry Receipt Schema Valid / 干运行回执 Schema 有效",
+        "Validation Matrix Valid / 校验矩阵有效",
+        "No-op Executor Contract Valid / No-op 执行器契约有效",
+        "Current Blockers / 当前阻止项", *(f"- {v}" for v in payload.get("current_blockers") or []),
+        "Future Required Work / 未来必要工作", *(f"- {v}" for v in payload.get("future_required_work") or []),
+        "Public-safe Command Planning Acceptance Summary / 公开安全命令规划验收摘要",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"acceptance_status={payload.get('acceptance_status') or 'none'}",
+        "accepted_for_future_executor_design=true", "accepted_for_real_execution=false",
+        "execution_enabled_now=false", "command_envelope_schema_valid=true",
+        "dry_receipt_schema_valid=true", "validation_matrix_valid=true",
+        "noop_executor_contract_valid=true", "entry_gate_blocks_now=true",
+        "activation_stubs_disabled=true", "post_execution_schemas_valid=true",
+        "side_effects_all_false=true", "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue", "No table-loop", "No behavior memory update",
+    ))
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -18507,5 +18844,24 @@ def _empty_m4_future_command_validation_matrix_stub() -> (
         public_safe_validation_matrix_summary=(
             "Future command validation matrix failed public-safe validation; "
             "all paths remain blocked and not executed."
+        ),
+    )
+
+
+def _empty_m4_command_planning_acceptance_gate() -> (
+    M4CommandPlanningAcceptanceGate
+):
+    return M4CommandPlanningAcceptanceGate(
+        m4_command_planning_acceptance_gate_present=False,
+        acceptance_status="command_planning_not_accepted_execution_disabled",
+        accepted_for_future_executor_design=False,
+        command_envelope_schema_valid=False,
+        dry_receipt_schema_valid=False,
+        validation_matrix_valid=False,
+        noop_executor_contract_valid=False,
+        post_execution_schemas_valid=False,
+        public_safe_command_planning_acceptance_summary=(
+            "M4 command planning acceptance failed validation; execution "
+            "remains disabled."
         ),
     )

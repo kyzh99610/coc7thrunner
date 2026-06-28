@@ -6,6 +6,7 @@ from pathlib import Path
 
 from coc_runner.application.ai_sandbox_run_recovery import (
     DISABLED_RECOVERY_EXECUTOR_INVOCATION_RECEIPT_FILE_NAME,
+    M4RecoveryExecutorEntryGate,
     build_local_provider_run_recovery_manifest,
     build_recovery_failure_fixtures,
     build_run_recovery_smoke_summary,
@@ -68,6 +69,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_pre_execution_dry_command_receipt_stub_smoke_summary,
     build_m4_future_command_validation_matrix_stub,
     build_m4_future_command_validation_matrix_stub_smoke_summary,
+    build_m4_command_planning_acceptance_gate,
+    build_m4_command_planning_acceptance_gate_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -160,6 +163,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_future_command_validation_matrix_stub_html,
     render_m4_future_command_validation_matrix_stub_markdown,
     render_m4_future_command_validation_matrix_stub_smoke_markdown,
+    render_m4_command_planning_acceptance_gate_html,
+    render_m4_command_planning_acceptance_gate_markdown,
+    render_m4_command_planning_acceptance_gate_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -5647,6 +5653,57 @@ def test_m4_future_command_validation_matrix_blocks_every_case() -> None:
     ):
         assert raw_marker not in markdown
         assert raw_marker not in html
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_m4_command_planning_acceptance_is_future_design_only() -> None:
+    gate = build_m4_command_planning_acceptance_gate(
+        build_m4_future_executor_command_envelope_schema_stub(),
+        build_m4_pre_execution_dry_command_receipt_stub(),
+        build_m4_future_command_validation_matrix_stub(),
+        build_m4_noop_recovery_executor_contract_stub(),
+        M4RecoveryExecutorEntryGate(m4_recovery_executor_entry_gate_present=True),
+        build_m4_recovery_executor_feature_flag_stub(),
+        build_m4_manual_operator_confirmation_ui_stub(),
+        build_m4_post_execution_audit_receipt_schema_stub(),
+        build_m4_post_execution_state_transition_schema_stub(),
+    )
+    smoke = build_m4_command_planning_acceptance_gate_smoke_summary(gate)
+    markdown = render_m4_command_planning_acceptance_gate_markdown(gate)
+    html = render_m4_command_planning_acceptance_gate_html(replace(
+        gate, public_safe_command_planning_acceptance_summary="<script>alert(1)</script>"
+    ))
+    smoke_markdown = render_m4_command_planning_acceptance_gate_smoke_markdown(smoke)
+
+    assert gate.m4_command_planning_acceptance_gate_present is True
+    assert gate.acceptance_status == "accepted_for_future_executor_design_execution_disabled"
+    assert gate.accepted_for_future_executor_design is True
+    assert gate.accepted_for_real_execution is False
+    assert gate.execution_enabled_now is False
+    assert gate.command_envelope_schema_valid is True
+    assert gate.dry_receipt_schema_valid is True
+    assert gate.validation_matrix_valid is True
+    assert gate.noop_executor_contract_valid is True
+    assert gate.entry_gate_blocks_now is True
+    assert gate.activation_stubs_disabled is True
+    assert gate.post_execution_schemas_valid is True
+    assert gate.side_effects_all_false is True
+    for value in ("explicit_executor_feature_flag", "manual_operator_confirmation_ui_implementation",
+        "real_dry_command_receipt_emission", "post_execution_audit_receipt_emission"):
+        assert value in gate.future_required_work
+    for value in ("feature_flag_absent", "manual_operator_confirmation_ui_not_implemented",
+        "real_executor_not_implemented", "command_envelope_not_accepted", "dry_receipt_not_emitted"):
+        assert value in gate.current_blockers
+    for value in (gate.provider_call_made, gate.command_executed, gate.automatic_retry_used,
+        gate.background_worker_started, gate.production_db_touched, gate.canonical_state_mutated,
+        gate.review_enqueued, gate.table_loop_used, gate.behavior_memory_updated):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "M4 Command Planning Acceptance Gate" in markdown
+    assert "acceptance_status=accepted_for_future_executor_design_execution_disabled" in smoke_markdown
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 

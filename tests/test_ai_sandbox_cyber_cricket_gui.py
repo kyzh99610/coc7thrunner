@@ -226,6 +226,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_FUTURE_COMMAND_VALIDATION_MATRIX_SMOKE_JSON_NAME,
     M4_FUTURE_COMMAND_VALIDATION_MATRIX_SMOKE_MD_NAME,
     M4_FUTURE_COMMAND_VALIDATION_MATRIX_PREVIEW_NAME,
+    WORKSPACE_M4_COMMAND_VALIDATION_MATRIX_SMOKE_JSON_NAME,
+    WORKSPACE_M4_COMMAND_VALIDATION_MATRIX_SMOKE_MD_NAME,
+    WORKSPACE_M4_COMMAND_VALIDATION_MATRIX_PREVIEW_NAME,
+    M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_JSON_NAME,
+    M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_MD_NAME,
+    M4_COMMAND_PLANNING_ACCEPTANCE_GATE_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -4028,6 +4034,41 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / M4_FUTURE_COMMAND_VALIDATION_MATRIX_SMOKE_JSON_NAME).exists()
     assert (tmp_path / M4_FUTURE_COMMAND_VALIDATION_MATRIX_SMOKE_MD_NAME).exists()
     assert (tmp_path / M4_FUTURE_COMMAND_VALIDATION_MATRIX_PREVIEW_NAME).exists()
+    workspace_matrix = payload["workspace_m4_command_validation_matrix_smoke_summary"]
+    assert workspace_matrix["success"] is True
+    assert workspace_matrix["workspace_m4_command_validation_matrix_integrated"] is True
+    assert workspace_matrix["matrix_status"] == "all_current_paths_blocked_not_executed"
+    assert workspace_matrix["validation_case_count"] == 20
+    assert workspace_matrix["sensitive_command_payload_exclusion_covered"] is True
+    assert workspace_matrix["unsupported_command_type_covered"] is True
+    assert workspace_matrix["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_M4_COMMAND_VALIDATION_MATRIX_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_COMMAND_VALIDATION_MATRIX_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_COMMAND_VALIDATION_MATRIX_PREVIEW_NAME).exists()
+    acceptance = payload["m4_command_planning_acceptance_gate_smoke_summary"]
+    assert acceptance["success"] is True
+    assert acceptance["acceptance_status"] == "accepted_for_future_executor_design_execution_disabled"
+    assert acceptance["accepted_for_future_executor_design"] is True
+    assert acceptance["accepted_for_real_execution"] is False
+    assert acceptance["execution_enabled_now"] is False
+    assert acceptance["command_envelope_schema_valid"] is True
+    assert acceptance["dry_receipt_schema_valid"] is True
+    assert acceptance["validation_matrix_valid"] is True
+    assert acceptance["noop_executor_contract_valid"] is True
+    assert acceptance["entry_gate_blocks_now"] is True
+    assert acceptance["activation_stubs_disabled"] is True
+    assert acceptance["post_execution_schemas_valid"] is True
+    assert acceptance["side_effects_all_false"] is True
+    assert "explicit_executor_feature_flag" in acceptance["future_required_work"]
+    assert "real_dry_command_receipt_emission" in acceptance["future_required_work"]
+    assert "feature_flag_absent" in acceptance["current_blockers"]
+    assert "dry_receipt_not_emitted" in acceptance["current_blockers"]
+    assert acceptance["provider_call_made"] is False
+    assert acceptance["command_executed"] is False
+    assert acceptance["forbidden_hits"] == []
+    assert (tmp_path / M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_MD_NAME).exists()
+    assert (tmp_path / M4_COMMAND_PLANNING_ACCEPTANCE_GATE_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -6789,6 +6830,28 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in matrix_html.casefold()
     assert "http://" not in matrix_html.casefold()
     assert "https://" not in matrix_html.casefold()
+    workspace_matrix_md = (tmp_path / WORKSPACE_M4_COMMAND_VALIDATION_MATRIX_SMOKE_MD_NAME).read_text(encoding="utf-8")
+    workspace_matrix_html = (tmp_path / WORKSPACE_M4_COMMAND_VALIDATION_MATRIX_PREVIEW_NAME).read_text(encoding="utf-8")
+    assert "Future Command Validation Matrix Stub" in workspace_matrix_md
+    assert "matrix_status=all_current_paths_blocked_not_executed" in workspace_matrix_md
+    assert "Sensitive Command Payload Exclusion Covered" in workspace_matrix_html
+    for marker in ("raw_provider_body", "raw_model_output", "private_notes", "secret_state"):
+        assert marker not in workspace_matrix_md and marker not in workspace_matrix_html
+    acceptance_md = (tmp_path / M4_COMMAND_PLANNING_ACCEPTANCE_GATE_SMOKE_MD_NAME).read_text(encoding="utf-8")
+    acceptance_html = (tmp_path / M4_COMMAND_PLANNING_ACCEPTANCE_GATE_PREVIEW_NAME).read_text(encoding="utf-8")
+    for text in ("M4 Command Planning Acceptance Gate / M4 命令规划验收闸门",
+        "Accepted for Future Executor Design Execution Disabled / 已验收供未来执行器设计但执行禁用",
+        "Accepted for Real Execution / 已验收可真实执行",
+        "Command Envelope Schema Valid / 命令信封 Schema 有效",
+        "Dry Receipt Schema Valid / 干运行回执 Schema 有效",
+        "Validation Matrix Valid / 校验矩阵有效",
+        "No-op Executor Contract Valid / No-op 执行器契约有效",
+        "Current Blockers / 当前阻止项", "Future Required Work / 未来必要工作",
+        "acceptance_status=accepted_for_future_executor_design_execution_disabled",
+        "accepted_for_real_execution=false", "provider_call_made=false", "command_executed=false"):
+        assert text in acceptance_md
+    assert "M4 Command Planning Acceptance Gate" in acceptance_html
+    assert "<script" not in acceptance_html.casefold() and "src=" not in acceptance_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

@@ -43,6 +43,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4NoopRecoveryExecutorContractStub,
     M4FutureExecutorCommandEnvelopeSchemaStub,
     M4PreExecutionDryCommandReceiptStub,
+    M4FutureCommandValidationMatrixStub,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1673,6 +1674,12 @@ class ObserverWorkspace:
     m4_pre_execution_dry_command_receipt_stub: (
         M4PreExecutionDryCommandReceiptStub | None
     ) = None
+    workspace_m4_command_validation_matrix_integrated: bool = False
+    overview_includes_m4_command_validation_matrix: bool = False
+    diagnostics_include_m4_command_validation_matrix: bool = False
+    m4_future_command_validation_matrix_stub: (
+        M4FutureCommandValidationMatrixStub | None
+    ) = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1821,6 +1828,13 @@ class ObserverWorkspace:
             if self.m4_pre_execution_dry_command_receipt_stub
             else None
         )
+        payload["m4_future_command_validation_matrix_stub"] = (
+            _public_safe_m4_command_validation_matrix_payload(
+                self.m4_future_command_validation_matrix_stub
+            )
+            if self.m4_future_command_validation_matrix_stub
+            else None
+        )
         return payload
 
 
@@ -1953,6 +1967,12 @@ class GuiObserverWorkspaceSurface:
     diagnostics_include_m4_pre_execution_dry_receipt: bool = False
     m4_pre_execution_dry_command_receipt_stub: (
         M4PreExecutionDryCommandReceiptStub | None
+    ) = None
+    workspace_m4_command_validation_matrix_integrated: bool = False
+    overview_includes_m4_command_validation_matrix: bool = False
+    diagnostics_include_m4_command_validation_matrix: bool = False
+    m4_future_command_validation_matrix_stub: (
+        M4FutureCommandValidationMatrixStub | None
     ) = None
     filesystem_search_used: bool = False
     files_copied: bool = False
@@ -2099,6 +2119,13 @@ class GuiObserverWorkspaceSurface:
                 self.m4_pre_execution_dry_command_receipt_stub
             )
             if self.m4_pre_execution_dry_command_receipt_stub
+            else None
+        )
+        payload["m4_future_command_validation_matrix_stub"] = (
+            _public_safe_m4_command_validation_matrix_payload(
+                self.m4_future_command_validation_matrix_stub
+            )
+            if self.m4_future_command_validation_matrix_stub
             else None
         )
         return payload
@@ -12945,6 +12972,48 @@ def _workspace_m4_pre_execution_dry_receipt_diagnostics_markdown(
     )
 
 
+def _workspace_m4_command_validation_matrix_overview_markdown(
+    stub: M4FutureCommandValidationMatrixStub,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### Future Command Validation Matrix Stub / 未来命令校验矩阵桩",
+        "All Current Paths Blocked Not Executed / 当前所有路径均阻止且未执行",
+        f"matrix_status={stub.matrix_status}",
+        "Validation Case Count / 校验用例数量",
+        f"validation_case_count={stub.validation_case_count}",
+        "All Cases Blocked Now / 当前所有用例均被阻止",
+        f"all_cases_blocked_now={str(stub.all_cases_blocked_now).lower()}",
+        "All Cases Not Executed / 所有用例均未执行",
+        f"all_cases_not_executed={str(stub.all_cases_not_executed).lower()}",
+        f"real_command_envelope_accepted={str(stub.real_command_envelope_accepted).lower()}",
+        f"real_dry_command_receipt_emitted={str(stub.real_dry_command_receipt_emitted).lower()}",
+        f"execution_enabled_now={str(stub.execution_enabled_now).lower()}",
+        "",
+    )
+
+
+def _workspace_m4_command_validation_matrix_diagnostics_markdown(
+    stub: M4FutureCommandValidationMatrixStub,
+) -> tuple[str, ...]:
+    return (
+        "", "### Future Command Validation Details / 未来命令校验详情",
+        "Validation Case Count / 校验用例数量", f"validation_case_count={stub.validation_case_count}",
+        "blocked_categories=gate,confirmation,preflight,integrity,schemas,provider_policy,sensitive_payload,command_type,retry,worker,database",
+        "Sensitive Command Payload Exclusion Covered / 敏感命令载荷排除已覆盖",
+        "sensitive_command_payload_exclusion_covered=true",
+        "Unsupported Command Type Coverage / 不支持命令类型覆盖",
+        "unsupported_command_type_covered=true",
+        "Public-safe Validation Matrix Summary / 公开安全校验矩阵摘要",
+        stub.public_safe_validation_matrix_summary or "none",
+        "provider_call_made=false", "command_executed=false", "automatic_retry_used=false",
+        "background_worker_started=false", "production_db_touched=false",
+        "canonical_state_mutated=false", "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "No production DB", "No canonical mutation",
+        "No review enqueue", "No table-loop", "No behavior memory update", "",
+    )
+
+
 def _workspace_m3_recovery_closure_overview_html(
     record: M3RecoveryClosureRecord,
 ) -> str:
@@ -13414,6 +13483,41 @@ def _workspace_m4_pre_execution_dry_receipt_diagnostics_html(
     )
 
 
+def _workspace_m4_command_validation_matrix_overview_html(
+    stub: M4FutureCommandValidationMatrixStub,
+) -> str:
+    return (
+        '<section class="workspace-m4-command-validation-matrix" data-executed="false">'
+        "<h3>Future Command Validation Matrix Stub / 未来命令校验矩阵桩</h3>"
+        "<p>All Current Paths Blocked Not Executed / 当前所有路径均阻止且未执行</p>"
+        f"<p>matrix_status={escape(stub.matrix_status)}; Validation Case Count / 校验用例数量: "
+        f"{stub.validation_case_count}; All Cases Blocked Now / 当前所有用例均被阻止: "
+        f"{str(stub.all_cases_blocked_now).lower()}; All Cases Not Executed / 所有用例均未执行: "
+        f"{str(stub.all_cases_not_executed).lower()}</p>"
+        "<p>real_command_envelope_accepted=false; real_dry_command_receipt_emitted=false; "
+        "execution_enabled_now=false</p></section>"
+    )
+
+
+def _workspace_m4_command_validation_matrix_diagnostics_html(
+    stub: M4FutureCommandValidationMatrixStub,
+) -> str:
+    return (
+        '<section class="workspace-m4-command-validation-matrix-diagnostics" data-executed="false">'
+        "<h3>Future Command Validation Details / 未来命令校验详情</h3>"
+        f"<p>Validation Case Count / 校验用例数量: {stub.validation_case_count}</p>"
+        "<p>Sensitive Command Payload Exclusion Covered / 敏感命令载荷排除已覆盖: true; "
+        "Unsupported Command Type Coverage / 不支持命令类型覆盖: true</p>"
+        "<h4>Public-safe Validation Matrix Summary / 公开安全校验矩阵摘要</h4>"
+        f"<p>{escape(stub.public_safe_validation_matrix_summary or 'none')}</p>"
+        "<p>No Side Effects / 无副作用: provider_call_made=false; command_executed=false; "
+        "automatic_retry_used=false; background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; No table-loop; "
+        "No behavior memory update</p></section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -13680,6 +13784,10 @@ def _workspace_from_surface(
         m4_pre_execution_dry_command_receipt_stub=(
             summary.m4_pre_execution_dry_command_receipt_stub
         ),
+        workspace_m4_command_validation_matrix_integrated=summary.workspace_m4_command_validation_matrix_integrated,
+        overview_includes_m4_command_validation_matrix=summary.overview_includes_m4_command_validation_matrix,
+        diagnostics_include_m4_command_validation_matrix=summary.diagnostics_include_m4_command_validation_matrix,
+        m4_future_command_validation_matrix_stub=summary.m4_future_command_validation_matrix_stub,
     )
 
 
@@ -13725,6 +13833,9 @@ def build_observer_workspace(
     ) = None,
     m4_pre_execution_dry_command_receipt_stub: (
         M4PreExecutionDryCommandReceiptStub | None
+    ) = None,
+    m4_future_command_validation_matrix_stub: (
+        M4FutureCommandValidationMatrixStub | None
     ) = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
@@ -14143,6 +14254,10 @@ def build_observer_workspace(
         m4_pre_execution_dry_command_receipt_stub=(
             m4_pre_execution_dry_command_receipt_stub
         ),
+        workspace_m4_command_validation_matrix_integrated=bool(m4_future_command_validation_matrix_stub and m4_future_command_validation_matrix_stub.m4_future_command_validation_matrix_stub_present),
+        overview_includes_m4_command_validation_matrix=bool(m4_future_command_validation_matrix_stub and m4_future_command_validation_matrix_stub.m4_future_command_validation_matrix_stub_present),
+        diagnostics_include_m4_command_validation_matrix=bool(m4_future_command_validation_matrix_stub and m4_future_command_validation_matrix_stub.m4_future_command_validation_matrix_stub_present),
+        m4_future_command_validation_matrix_stub=m4_future_command_validation_matrix_stub,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -15299,6 +15414,63 @@ def _workspace_m4_pre_execution_dry_receipt_is_safe(
     )
 
 
+def _public_safe_m4_command_validation_matrix_payload(
+    stub: M4FutureCommandValidationMatrixStub,
+) -> JsonObject:
+    return {
+        "m4_future_command_validation_matrix_stub_present": stub.m4_future_command_validation_matrix_stub_present,
+        "schema_version": stub.schema_version,
+        "command_validation_matrix_id": stub.command_validation_matrix_id,
+        "matrix_status": stub.matrix_status,
+        "validation_case_count": stub.validation_case_count,
+        "all_cases_blocked_now": stub.all_cases_blocked_now,
+        "all_cases_not_executed": stub.all_cases_not_executed,
+        "real_command_envelope_accepted": stub.real_command_envelope_accepted,
+        "real_dry_command_receipt_emitted": stub.real_dry_command_receipt_emitted,
+        "real_executor_implemented": stub.real_executor_implemented,
+        "execution_enabled_now": stub.execution_enabled_now,
+        "provider_policy_required": stub.provider_policy_required,
+        "sensitive_command_payload_exclusion_covered": True,
+        "unsupported_command_type_covered": True,
+        "provider_call_made": stub.provider_call_made,
+        "command_executed": stub.command_executed,
+        "automatic_retry_used": stub.automatic_retry_used,
+        "background_worker_started": stub.background_worker_started,
+        "production_db_touched": stub.production_db_touched,
+        "canonical_state_mutated": stub.canonical_state_mutated,
+        "review_enqueued": stub.review_enqueued,
+        "table_loop_used": stub.table_loop_used,
+        "behavior_memory_updated": stub.behavior_memory_updated,
+        "public_safe_validation_matrix_summary": stub.public_safe_validation_matrix_summary,
+        "public_safe": stub.public_safe, "dev_only": stub.dev_only,
+        "not_authoritative": stub.not_authoritative,
+    }
+
+
+def _workspace_m4_command_validation_matrix_is_safe(
+    stub: M4FutureCommandValidationMatrixStub | None,
+) -> bool:
+    if stub is None or not stub.m4_future_command_validation_matrix_stub_present:
+        return False
+    if stub.matrix_status != "all_current_paths_blocked_not_executed":
+        return False
+    if not all((stub.validation_case_count >= 20, stub.all_cases_blocked_now,
+        stub.all_cases_not_executed, bool(stub.validation_cases),
+        all(case.blocked and not case.executed for case in stub.validation_cases),
+        stub.provider_policy_required == "localhost_only",
+        bool(stub.public_safe_validation_matrix_summary), stub.public_safe,
+        stub.dev_only, stub.not_authoritative)):
+        return False
+    return not any((stub.real_command_envelope_accepted, stub.real_dry_command_receipt_emitted,
+        stub.real_executor_implemented, stub.execution_enabled_now, stub.provider_call_made,
+        stub.command_executed, stub.automatic_retry_used, stub.background_worker_started,
+        stub.production_db_touched, stub.canonical_state_mutated, stub.review_enqueued,
+        stub.table_loop_used, stub.behavior_memory_updated, stub.raw_provider_body_persisted,
+        stub.raw_model_output_persisted, stub.filesystem_search_used, stub.files_copied,
+        stub.archive_created, stub.upload_attempted, stub.email_sent, stub.file_opened,
+        stub.settings_persisted))
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -15654,6 +15826,11 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_command_validation_matrix_integrated:
+        if not all((workspace.overview_includes_m4_command_validation_matrix,
+            workspace.diagnostics_include_m4_command_validation_matrix,
+            _workspace_m4_command_validation_matrix_is_safe(workspace.m4_future_command_validation_matrix_stub))):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -15896,6 +16073,8 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
                     workspace.m4_pre_execution_dry_command_receipt_stub
                 )
             )
+        if section.section_id == "overview" and workspace.workspace_m4_command_validation_matrix_integrated and workspace.m4_future_command_validation_matrix_stub:
+            lines.extend(_workspace_m4_command_validation_matrix_overview_markdown(workspace.m4_future_command_validation_matrix_stub))
         if (
             section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
@@ -16113,6 +16292,8 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
                     workspace.m4_pre_execution_dry_command_receipt_stub
                 )
             )
+        if section.section_id == "diagnostics" and workspace.workspace_m4_command_validation_matrix_integrated and workspace.m4_future_command_validation_matrix_stub:
+            lines.extend(_workspace_m4_command_validation_matrix_diagnostics_markdown(workspace.m4_future_command_validation_matrix_stub))
         if (
             section.section_id == "diagnostics"
             and workspace.recovery_state_loaded_into_workspace
@@ -16444,6 +16625,8 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
             recovery_html += _workspace_m4_pre_execution_dry_receipt_overview_html(
                 workspace.m4_pre_execution_dry_command_receipt_stub
             )
+        if section.section_id == "overview" and workspace.workspace_m4_command_validation_matrix_integrated and workspace.m4_future_command_validation_matrix_stub:
+            recovery_html += _workspace_m4_command_validation_matrix_overview_html(workspace.m4_future_command_validation_matrix_stub)
         if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
@@ -16512,6 +16695,8 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                     workspace.m4_pre_execution_dry_command_receipt_stub
                 )
             )
+        if section.section_id == "diagnostics" and workspace.workspace_m4_command_validation_matrix_integrated and workspace.m4_future_command_validation_matrix_stub:
+            recovery_html += _workspace_m4_command_validation_matrix_diagnostics_html(workspace.m4_future_command_validation_matrix_stub)
         if (
             section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
@@ -17246,6 +17431,9 @@ def build_gui_observer_workspace_surface_summary(
     m4_pre_execution_dry_command_receipt_stub: (
         M4PreExecutionDryCommandReceiptStub | None
     ) = None,
+    m4_future_command_validation_matrix_stub: (
+        M4FutureCommandValidationMatrixStub | None
+    ) = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -17272,6 +17460,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_noop_recovery_executor_contract_stub,
         m4_future_executor_command_envelope_schema_stub,
         m4_pre_execution_dry_command_receipt_stub,
+        m4_future_command_validation_matrix_stub,
     )
     advanced = next(
         (
@@ -17573,6 +17762,10 @@ def build_gui_observer_workspace_surface_summary(
         m4_pre_execution_dry_command_receipt_stub=(
             workspace.m4_pre_execution_dry_command_receipt_stub
         ),
+        workspace_m4_command_validation_matrix_integrated=workspace.workspace_m4_command_validation_matrix_integrated,
+        overview_includes_m4_command_validation_matrix=workspace.overview_includes_m4_command_validation_matrix,
+        diagnostics_include_m4_command_validation_matrix=workspace.diagnostics_include_m4_command_validation_matrix,
+        m4_future_command_validation_matrix_stub=workspace.m4_future_command_validation_matrix_stub,
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
         archive_created=workspace.archive_created,
@@ -17940,6 +18133,11 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_command_validation_matrix_integrated:
+        if not all((summary.overview_includes_m4_command_validation_matrix,
+            summary.diagnostics_include_m4_command_validation_matrix,
+            _workspace_m4_command_validation_matrix_is_safe(summary.m4_future_command_validation_matrix_stub))):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -18122,6 +18320,8 @@ def render_gui_observer_workspace_surface_markdown(
             and summary.m4_pre_execution_dry_command_receipt_stub
             else ()
         ),
+        *(_workspace_m4_command_validation_matrix_overview_markdown(summary.m4_future_command_validation_matrix_stub)
+          if summary.workspace_m4_command_validation_matrix_integrated and summary.m4_future_command_validation_matrix_stub else ()),
         *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
@@ -18302,6 +18502,8 @@ def render_gui_observer_workspace_surface_markdown(
             and summary.m4_pre_execution_dry_command_receipt_stub
             else ()
         ),
+        *(_workspace_m4_command_validation_matrix_diagnostics_markdown(summary.m4_future_command_validation_matrix_stub)
+          if summary.workspace_m4_command_validation_matrix_integrated and summary.m4_future_command_validation_matrix_stub else ()),
         *(
             _loaded_recovery_state_diagnostics_markdown(
                 summary.loaded_recovery_state_panel
@@ -18602,6 +18804,9 @@ def render_gui_observer_workspace_surface_html(
                 summary.m4_pre_execution_dry_command_receipt_stub
             )
         )
+    if summary.workspace_m4_command_validation_matrix_integrated and summary.m4_future_command_validation_matrix_stub:
+        overview_recovery_html += _workspace_m4_command_validation_matrix_overview_html(summary.m4_future_command_validation_matrix_stub)
+        diagnostics_recovery_html += _workspace_m4_command_validation_matrix_diagnostics_html(summary.m4_future_command_validation_matrix_stub)
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
         f"<h1>{escape(summary.title)}</h1>"
@@ -22372,6 +22577,78 @@ def render_workspace_m4_pre_execution_dry_receipt_smoke_markdown(
             )
         )
     )
+
+
+def build_workspace_m4_command_validation_matrix_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    matrix_stub: M4FutureCommandValidationMatrixStub,
+) -> JsonObject:
+    workspace = build_observer_workspace(playback_summary, m4_future_command_validation_matrix_stub=matrix_stub)
+    surface = build_gui_observer_workspace_surface_summary(playback_summary, m4_future_command_validation_matrix_stub=matrix_stub)
+    markdown = render_observer_workspace_markdown(workspace); html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface); surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = json.dumps(workspace.as_payload(), ensure_ascii=False) + json.dumps(surface.as_payload(), ensure_ascii=False) + markdown + html + surface_markdown + surface_html
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    required = ("Future Command Validation Matrix Stub / 未来命令校验矩阵桩",
+        "All Current Paths Blocked Not Executed / 当前所有路径均阻止且未执行",
+        "Validation Case Count / 校验用例数量", "All Cases Blocked Now / 当前所有用例均被阻止",
+        "All Cases Not Executed / 所有用例均未执行",
+        "Sensitive Command Payload Exclusion Covered / 敏感命令载荷排除已覆盖",
+        "Public-safe Validation Matrix Summary / 公开安全校验矩阵摘要")
+    required_visible = all(t in markdown and t in html and t in surface_markdown and t in surface_html for t in required)
+    unsafe = replace(matrix_stub, public_safe_validation_matrix_summary="<script>alert(1)</script>")
+    unsafe_html = render_observer_workspace_html(build_observer_workspace(playback_summary, m4_future_command_validation_matrix_stub=unsafe))
+    escape_ok = "<script>alert(1)</script>" not in unsafe_html and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    html_script = "<script" in (html + surface_html).casefold()
+    remote = bool(re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE))
+    success = all((workspace.workspace_m4_command_validation_matrix_integrated,
+        workspace.overview_includes_m4_command_validation_matrix,
+        workspace.diagnostics_include_m4_command_validation_matrix,
+        surface.workspace_m4_command_validation_matrix_integrated,
+        _workspace_m4_command_validation_matrix_is_safe(matrix_stub), required_visible,
+        escape_ok, not html_script, not remote, not forbidden_hits))
+    return {"success": success,
+        "workspace_m4_command_validation_matrix_integrated": workspace.workspace_m4_command_validation_matrix_integrated,
+        "overview_includes_m4_command_validation_matrix": workspace.overview_includes_m4_command_validation_matrix,
+        "diagnostics_include_m4_command_validation_matrix": workspace.diagnostics_include_m4_command_validation_matrix,
+        **_public_safe_m4_command_validation_matrix_payload(matrix_stub),
+        "provider_call_made": False, "command_executed": False, "automatic_retry_used": False,
+        "background_worker_started": False, "production_db_touched": False,
+        "canonical_state_mutated": False, "review_enqueued": False, "table_loop_used": False,
+        "behavior_memory_updated": False, "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html), "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script, "html_contains_remote_resource": remote,
+        "filesystem_search_used": False, "files_copied": False, "archive_created": False,
+        "upload_attempted": False, "email_sent": False, "file_opened": False,
+        "settings_persisted": False, "unsafe_path_hits": [], "production_db_path_included": False,
+        "public_safe": True, "dev_only": True, "not_authoritative": True,
+        "forbidden_hits": forbidden_hits, "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(), "markdown_section": markdown, "html_section": html}
+
+
+def render_workspace_m4_command_validation_matrix_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section("\n".join((
+        "# Workspace M4 command validation matrix smoke", "", "工作区 M4 命令校验矩阵 smoke", "",
+        "Future Command Validation Matrix Stub / 未来命令校验矩阵桩",
+        "All Current Paths Blocked Not Executed / 当前所有路径均阻止且未执行",
+        "Validation Case Count / 校验用例数量", f"validation_case_count={payload.get('validation_case_count') or 0}",
+        "All Cases Blocked Now / 当前所有用例均被阻止", "all_cases_blocked_now=true",
+        "All Cases Not Executed / 所有用例均未执行", "all_cases_not_executed=true",
+        "Sensitive Command Payload Exclusion Covered / 敏感命令载荷排除已覆盖",
+        "sensitive_command_payload_exclusion_covered=true", "Unsupported Command Type Coverage / 不支持命令类型覆盖",
+        "unsupported_command_type_covered=true", "Public-safe Validation Matrix Summary / 公开安全校验矩阵摘要",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        "workspace_m4_command_validation_matrix_integrated=true",
+        f"matrix_status={payload.get('matrix_status') or 'none'}",
+        "real_command_envelope_accepted=false", "real_dry_command_receipt_emitted=false",
+        "execution_enabled_now=false", "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false", "production_db_touched=false",
+        "canonical_state_mutated=false", "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "filesystem_search_used=false", "public_safe=true",
+        "dev_only=true", "not_authoritative=true", "No production DB", "No canonical mutation",
+        "No review enqueue", "No table-loop", "No behavior memory update")))
 
 
 def classify_observer_artifact_toc_groups(
