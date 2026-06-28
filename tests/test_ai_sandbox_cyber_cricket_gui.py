@@ -208,6 +208,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_SMOKE_JSON_NAME,
     M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_SMOKE_MD_NAME,
     M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_PREVIEW_NAME,
+    WORKSPACE_M4_NOOP_EXECUTOR_CONTRACT_SMOKE_JSON_NAME,
+    WORKSPACE_M4_NOOP_EXECUTOR_CONTRACT_SMOKE_MD_NAME,
+    WORKSPACE_M4_NOOP_EXECUTOR_CONTRACT_PREVIEW_NAME,
+    M4_FUTURE_EXECUTOR_COMMAND_ENVELOPE_SCHEMA_SMOKE_JSON_NAME,
+    M4_FUTURE_EXECUTOR_COMMAND_ENVELOPE_SCHEMA_SMOKE_MD_NAME,
+    M4_FUTURE_EXECUTOR_COMMAND_ENVELOPE_SCHEMA_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -3834,6 +3840,66 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_SMOKE_JSON_NAME).exists()
     assert (tmp_path / M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_SMOKE_MD_NAME).exists()
     assert (tmp_path / M4_NOOP_RECOVERY_EXECUTOR_CONTRACT_PREVIEW_NAME).exists()
+    workspace_noop = payload["workspace_m4_noop_executor_contract_smoke_summary"]
+    assert workspace_noop["success"] is True
+    assert workspace_noop["workspace_m4_noop_executor_contract_integrated"] is True
+    assert workspace_noop["overview_includes_m4_noop_executor_contract"] is True
+    assert workspace_noop["diagnostics_include_m4_noop_executor_contract"] is True
+    assert workspace_noop["executor_contract_status"] == (
+        "noop_stub_refuses_execution"
+    )
+    assert workspace_noop["real_executor_implemented"] is False
+    assert workspace_noop["execution_enabled_now"] is False
+    assert workspace_noop["provider_call_made"] is False
+    assert workspace_noop["command_executed"] is False
+    assert workspace_noop["forbidden_hits"] == []
+    assert (tmp_path / WORKSPACE_M4_NOOP_EXECUTOR_CONTRACT_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_NOOP_EXECUTOR_CONTRACT_SMOKE_MD_NAME).exists()
+    assert (tmp_path / WORKSPACE_M4_NOOP_EXECUTOR_CONTRACT_PREVIEW_NAME).exists()
+    envelope = payload[
+        "m4_future_executor_command_envelope_schema_smoke_summary"
+    ]
+    assert envelope["success"] is True
+    assert envelope["command_envelope_schema_status"] == (
+        "draft_not_accepted_by_executor"
+    )
+    assert envelope["real_command_envelope_accepted"] is False
+    assert envelope["real_executor_implemented"] is False
+    assert envelope["execution_enabled_now"] is False
+    assert envelope["entry_gate_required"] is True
+    assert envelope["entry_gate_allows_execution"] is False
+    assert envelope["feature_flag_required"] is True
+    assert envelope["feature_flag_enabled"] is False
+    assert envelope["audit_receipt_schema_required"] is True
+    assert envelope["state_transition_schema_required"] is True
+    assert "command_id" in envelope["required_command_fields"]
+    assert "operator_confirmation_id" in envelope["required_command_fields"]
+    assert "feature_flag_id" in envelope["required_command_fields"]
+    assert "entry_gate_id" in envelope["required_command_fields"]
+    assert "preflight_contract_id" in envelope["required_command_fields"]
+    assert "chain_integrity_id" in envelope["required_command_fields"]
+    assert "audit_receipt_schema_id" in envelope["required_command_fields"]
+    assert "state_transition_schema_id" in envelope["required_command_fields"]
+    assert "retry_with_audit" in envelope["allowed_future_command_types"]
+    assert "skip_with_audit" in envelope["allowed_future_command_types"]
+    assert "abort_with_audit" in envelope["allowed_future_command_types"]
+    assert "no_op_with_audit" in envelope["allowed_future_command_types"]
+    assert "raw_provider_body" in envelope["forbidden_command_fields"]
+    assert "raw_model_output" in envelope["forbidden_command_fields"]
+    assert "unreviewed_canonical_patch" in envelope["forbidden_command_fields"]
+    assert envelope["provider_policy_required"] == "localhost_only"
+    assert envelope["provider_call_made"] is False
+    assert envelope["command_executed"] is False
+    assert envelope["forbidden_hits"] == []
+    assert (
+        tmp_path / M4_FUTURE_EXECUTOR_COMMAND_ENVELOPE_SCHEMA_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / M4_FUTURE_EXECUTOR_COMMAND_ENVELOPE_SCHEMA_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path / M4_FUTURE_EXECUTOR_COMMAND_ENVELOPE_SCHEMA_PREVIEW_NAME
+    ).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -6461,6 +6527,43 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert "src=" not in noop_contract_html.casefold()
     assert "http://" not in noop_contract_html.casefold()
     assert "https://" not in noop_contract_html.casefold()
+    workspace_noop_md = (
+        tmp_path / WORKSPACE_M4_NOOP_EXECUTOR_CONTRACT_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_noop_html = (
+        tmp_path / WORKSPACE_M4_NOOP_EXECUTOR_CONTRACT_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "No-op Recovery Executor Contract Stub" in workspace_noop_md
+    assert "executor_contract_status=noop_stub_refuses_execution" in workspace_noop_md
+    assert "No-op Recovery Executor Contract Stub" in workspace_noop_html
+    assert "<script" not in workspace_noop_html.casefold()
+    assert "src=" not in workspace_noop_html.casefold()
+    envelope_md = (
+        tmp_path / M4_FUTURE_EXECUTOR_COMMAND_ENVELOPE_SCHEMA_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    envelope_html = (
+        tmp_path / M4_FUTURE_EXECUTOR_COMMAND_ENVELOPE_SCHEMA_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Future Executor Command Envelope Schema Stub / 未来执行器命令信封 Schema 桩",
+        "Draft Not Accepted By Executor / 草案且未被执行器接受",
+        "Real Command Envelope Accepted / 真实命令信封已接受",
+        "Required Command Fields / 必要命令字段",
+        "Allowed Future Command Types / 未来允许命令类型",
+        "Sensitive Command Payload Excluded / 敏感命令载荷已排除",
+        "Public-safe Command Envelope Summary / 公开安全命令信封摘要",
+        "command_envelope_schema_status=draft_not_accepted_by_executor",
+        "real_command_envelope_accepted=false",
+        "provider_call_made=false",
+        "command_executed=false",
+        "No production DB",
+    ):
+        assert text in envelope_md
+    assert "Future Executor Command Envelope Schema Stub" in envelope_html
+    assert "<script" not in envelope_html.casefold()
+    assert "src=" not in envelope_html.casefold()
+    assert "http://" not in envelope_html.casefold()
+    assert "https://" not in envelope_html.casefold()
     recovery_state_md = (
         tmp_path / RECOVERY_STATE_PERSISTENCE_SMOKE_MD_NAME
     ).read_text(encoding="utf-8")

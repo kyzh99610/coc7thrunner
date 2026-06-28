@@ -62,6 +62,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_post_execution_state_transition_schema_stub_smoke_summary,
     build_m4_noop_recovery_executor_contract_stub,
     build_m4_noop_recovery_executor_contract_stub_smoke_summary,
+    build_m4_future_executor_command_envelope_schema_stub,
+    build_m4_future_executor_command_envelope_schema_stub_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -145,6 +147,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_noop_recovery_executor_contract_stub_html,
     render_m4_noop_recovery_executor_contract_stub_markdown,
     render_m4_noop_recovery_executor_contract_stub_smoke_markdown,
+    render_m4_future_executor_command_envelope_schema_stub_html,
+    render_m4_future_executor_command_envelope_schema_stub_markdown,
+    render_m4_future_executor_command_envelope_schema_stub_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -5402,6 +5407,89 @@ def test_m4_noop_recovery_executor_contract_refuses_execution() -> None:
     assert smoke["html_escape_check_passed"] is True
     assert "No-op Recovery Executor Contract Stub" in markdown
     assert "executor_contract_status=noop_stub_refuses_execution" in smoke_markdown
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_m4_future_executor_command_envelope_schema_is_draft_only() -> None:
+    stub = build_m4_future_executor_command_envelope_schema_stub()
+    smoke = build_m4_future_executor_command_envelope_schema_stub_smoke_summary()
+    markdown = render_m4_future_executor_command_envelope_schema_stub_markdown(stub)
+    html = render_m4_future_executor_command_envelope_schema_stub_html(
+        replace(
+            stub,
+            public_safe_command_envelope_summary="<script>alert(1)</script>",
+        )
+    )
+    smoke_markdown = (
+        render_m4_future_executor_command_envelope_schema_stub_smoke_markdown(smoke)
+    )
+
+    assert stub.m4_future_executor_command_envelope_schema_stub_present is True
+    assert stub.command_envelope_schema_id == (
+        "m4_future_executor_command_envelope_schema_v1"
+    )
+    assert stub.command_envelope_schema_status == "draft_not_accepted_by_executor"
+    assert stub.real_command_envelope_accepted is False
+    assert stub.real_executor_implemented is False
+    assert stub.execution_enabled_now is False
+    assert stub.entry_gate_required is True
+    assert stub.entry_gate_allows_execution is False
+    assert stub.feature_flag_required is True
+    assert stub.feature_flag_enabled is False
+    assert stub.manual_operator_confirmation_required is True
+    assert stub.manual_operator_confirmation_present is False
+    assert stub.audit_receipt_schema_required is True
+    assert stub.state_transition_schema_required is True
+    for field_name in (
+        "command_id",
+        "operator_confirmation_id",
+        "feature_flag_id",
+        "entry_gate_id",
+        "preflight_contract_id",
+        "chain_integrity_id",
+        "audit_receipt_schema_id",
+        "state_transition_schema_id",
+    ):
+        assert field_name in stub.required_command_fields
+    for command_type in (
+        "retry_with_audit",
+        "skip_with_audit",
+        "abort_with_audit",
+        "no_op_with_audit",
+    ):
+        assert command_type in stub.allowed_future_command_types
+    for field_name in (
+        "raw_provider_body",
+        "raw_model_output",
+        "unreviewed_canonical_patch",
+    ):
+        assert field_name in stub.forbidden_command_fields
+    assert stub.provider_policy_required == "localhost_only"
+    for value in (
+        stub.provider_call_made,
+        stub.command_executed,
+        stub.automatic_retry_used,
+        stub.background_worker_started,
+        stub.production_db_touched,
+        stub.canonical_state_mutated,
+        stub.review_enqueued,
+        stub.table_loop_used,
+        stub.behavior_memory_updated,
+        stub.filesystem_search_used,
+    ):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["required_command_fields_present"] is True
+    assert smoke["allowed_future_command_types_present"] is True
+    assert smoke["forbidden_command_fields_present"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "Future Executor Command Envelope Schema Stub" in markdown
+    assert (
+        "command_envelope_schema_status=draft_not_accepted_by_executor"
+        in smoke_markdown
+    )
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 

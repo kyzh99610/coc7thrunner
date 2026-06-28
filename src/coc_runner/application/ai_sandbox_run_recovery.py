@@ -1551,6 +1551,60 @@ class M4NoopRecoveryExecutorContractStub:
         return payload
 
 
+@dataclass(frozen=True)
+class M4FutureExecutorCommandEnvelopeSchemaStub:
+    m4_future_executor_command_envelope_schema_stub_present: bool
+    schema_version: int = 1
+    command_envelope_schema_id: str = "m4_future_executor_command_envelope_schema_v1"
+    command_envelope_schema_status: str = "draft_not_accepted_by_executor"
+    real_command_envelope_accepted: bool = False
+    real_executor_implemented: bool = False
+    execution_enabled_now: bool = False
+    entry_gate_required: bool = True
+    entry_gate_allows_execution: bool = False
+    feature_flag_required: bool = True
+    feature_flag_enabled: bool = False
+    manual_operator_confirmation_required: bool = True
+    manual_operator_confirmation_present: bool = False
+    audit_receipt_schema_required: bool = True
+    state_transition_schema_required: bool = True
+    required_command_fields: tuple[str, ...] = field(default_factory=tuple)
+    allowed_future_command_types: tuple[str, ...] = field(default_factory=tuple)
+    forbidden_command_fields: tuple[str, ...] = field(default_factory=tuple)
+    provider_policy_required: str = "localhost_only"
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    raw_provider_body_persisted: bool = False
+    raw_model_output_persisted: bool = False
+    filesystem_search_used: bool = False
+    files_copied: bool = False
+    archive_created: bool = False
+    upload_attempted: bool = False
+    email_sent: bool = False
+    file_opened: bool = False
+    settings_persisted: bool = False
+    public_safe_command_envelope_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["required_command_fields"] = list(self.required_command_fields)
+        payload["allowed_future_command_types"] = list(
+            self.allowed_future_command_types
+        )
+        payload["forbidden_command_fields"] = list(self.forbidden_command_fields)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -1604,6 +1658,29 @@ M4_NOOP_ACCEPTED_FUTURE_COMMANDS: tuple[str, ...] = (
     "skip_with_audit",
     "abort_with_audit",
     "no_op_with_audit",
+)
+
+M4_FUTURE_EXECUTOR_REQUIRED_COMMAND_FIELDS: tuple[str, ...] = (
+    "command_id",
+    "command_type",
+    "operator_confirmation_id",
+    "feature_flag_id",
+    "entry_gate_id",
+    "preflight_contract_id",
+    "chain_integrity_id",
+    "audit_receipt_schema_id",
+    "state_transition_schema_id",
+    "provider_policy",
+    "public_safe_command_summary",
+)
+
+M4_FUTURE_EXECUTOR_FORBIDDEN_COMMAND_FIELDS: tuple[str, ...] = (
+    "raw_provider_body",
+    "raw_model_output",
+    "private_notes",
+    "secret_state",
+    "production_db_payload",
+    "unreviewed_canonical_patch",
 )
 
 
@@ -15383,6 +15460,340 @@ def render_m4_noop_recovery_executor_contract_stub_smoke_markdown(
     )
 
 
+def _m4_command_envelope_schema_forbidden_hits(text: str) -> list[str]:
+    schema_text = text
+    for field_name in M4_FUTURE_EXECUTOR_FORBIDDEN_COMMAND_FIELDS:
+        schema_text = schema_text.replace(field_name, "declared_forbidden_field")
+    return _forbidden_hits(schema_text)
+
+
+def build_m4_future_executor_command_envelope_schema_stub() -> (
+    M4FutureExecutorCommandEnvelopeSchemaStub
+):
+    stub = M4FutureExecutorCommandEnvelopeSchemaStub(
+        m4_future_executor_command_envelope_schema_stub_present=True,
+        required_command_fields=M4_FUTURE_EXECUTOR_REQUIRED_COMMAND_FIELDS,
+        allowed_future_command_types=M4_NOOP_ACCEPTED_FUTURE_COMMANDS,
+        forbidden_command_fields=M4_FUTURE_EXECUTOR_FORBIDDEN_COMMAND_FIELDS,
+        public_safe_command_envelope_summary=(
+            "Future executor command envelope schema is drafted; no command "
+            "is accepted or executed now."
+        ),
+    )
+    return sanitize_m4_future_executor_command_envelope_schema_stub(stub)
+
+
+def sanitize_m4_future_executor_command_envelope_schema_stub(
+    stub: M4FutureExecutorCommandEnvelopeSchemaStub,
+) -> M4FutureExecutorCommandEnvelopeSchemaStub:
+    text = json.dumps(stub.as_payload(), ensure_ascii=False)
+    if _m4_command_envelope_schema_forbidden_hits(text):
+        return _empty_m4_future_executor_command_envelope_schema_stub()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_future_executor_command_envelope_schema_stub()
+    if stub.schema_version != 1:
+        return _empty_m4_future_executor_command_envelope_schema_stub()
+    if (
+        stub.command_envelope_schema_id
+        != "m4_future_executor_command_envelope_schema_v1"
+    ):
+        return _empty_m4_future_executor_command_envelope_schema_stub()
+    if stub.command_envelope_schema_status != "draft_not_accepted_by_executor":
+        return _empty_m4_future_executor_command_envelope_schema_stub()
+    if tuple(stub.required_command_fields) != M4_FUTURE_EXECUTOR_REQUIRED_COMMAND_FIELDS:
+        return _empty_m4_future_executor_command_envelope_schema_stub()
+    if tuple(stub.allowed_future_command_types) != M4_NOOP_ACCEPTED_FUTURE_COMMANDS:
+        return _empty_m4_future_executor_command_envelope_schema_stub()
+    if (
+        tuple(stub.forbidden_command_fields)
+        != M4_FUTURE_EXECUTOR_FORBIDDEN_COMMAND_FIELDS
+    ):
+        return _empty_m4_future_executor_command_envelope_schema_stub()
+    if any(
+        (
+            stub.real_command_envelope_accepted,
+            stub.real_executor_implemented,
+            stub.execution_enabled_now,
+            stub.entry_gate_allows_execution,
+            stub.feature_flag_enabled,
+            stub.manual_operator_confirmation_present,
+            stub.provider_call_made,
+            stub.command_executed,
+            stub.automatic_retry_used,
+            stub.background_worker_started,
+            stub.production_db_touched,
+            stub.canonical_state_mutated,
+            stub.review_enqueued,
+            stub.table_loop_used,
+            stub.behavior_memory_updated,
+            stub.raw_provider_body_persisted,
+            stub.raw_model_output_persisted,
+            stub.filesystem_search_used,
+            stub.files_copied,
+            stub.archive_created,
+            stub.upload_attempted,
+            stub.email_sent,
+            stub.file_opened,
+            stub.settings_persisted,
+        )
+    ):
+        return _empty_m4_future_executor_command_envelope_schema_stub()
+    if not all(
+        (
+            stub.m4_future_executor_command_envelope_schema_stub_present,
+            stub.entry_gate_required,
+            stub.feature_flag_required,
+            stub.manual_operator_confirmation_required,
+            stub.audit_receipt_schema_required,
+            stub.state_transition_schema_required,
+            stub.provider_policy_required == "localhost_only",
+            bool(stub.public_safe_command_envelope_summary),
+            stub.public_safe,
+            stub.dev_only,
+            stub.not_authoritative,
+        )
+    ):
+        return _empty_m4_future_executor_command_envelope_schema_stub()
+    return stub
+
+
+def render_m4_future_executor_command_envelope_schema_stub_markdown(
+    stub: M4FutureExecutorCommandEnvelopeSchemaStub,
+) -> str:
+    required = "\n".join(f"- {value}" for value in stub.required_command_fields)
+    allowed = "\n".join(f"- {value}" for value in stub.allowed_future_command_types)
+    forbidden = "\n".join(f"- {value}" for value in stub.forbidden_command_fields)
+    return "\n".join(
+        (
+            "# Future Executor Command Envelope Schema Stub / 未来执行器命令信封 Schema 桩",
+            "",
+            "Draft Not Accepted By Executor / 草案且未被执行器接受",
+            f"command_envelope_schema_id={stub.command_envelope_schema_id}",
+            f"command_envelope_schema_status={stub.command_envelope_schema_status}",
+            "Real Command Envelope Accepted / 真实命令信封已接受",
+            f"real_command_envelope_accepted={str(stub.real_command_envelope_accepted).lower()}",
+            f"real_executor_implemented={str(stub.real_executor_implemented).lower()}",
+            f"execution_enabled_now={str(stub.execution_enabled_now).lower()}",
+            f"entry_gate_required={str(stub.entry_gate_required).lower()}",
+            f"entry_gate_allows_execution={str(stub.entry_gate_allows_execution).lower()}",
+            f"feature_flag_required={str(stub.feature_flag_required).lower()}",
+            f"feature_flag_enabled={str(stub.feature_flag_enabled).lower()}",
+            f"manual_operator_confirmation_required={str(stub.manual_operator_confirmation_required).lower()}",
+            f"manual_operator_confirmation_present={str(stub.manual_operator_confirmation_present).lower()}",
+            f"audit_receipt_schema_required={str(stub.audit_receipt_schema_required).lower()}",
+            f"state_transition_schema_required={str(stub.state_transition_schema_required).lower()}",
+            "",
+            "## Required Command Fields / 必要命令字段",
+            required,
+            "",
+            "## Allowed Future Command Types / 未来允许命令类型",
+            allowed,
+            "",
+            "## Sensitive Command Payload Excluded / 敏感命令载荷已排除",
+            forbidden,
+            "",
+            f"provider_policy_required={stub.provider_policy_required}",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+            "",
+            "## Public-safe Command Envelope Summary / 公开安全命令信封摘要",
+            stub.public_safe_command_envelope_summary,
+        )
+    )
+
+
+def render_m4_future_executor_command_envelope_schema_stub_html(
+    stub: M4FutureExecutorCommandEnvelopeSchemaStub,
+) -> str:
+    required = "".join(
+        f"<li>{escape(value)}</li>" for value in stub.required_command_fields
+    )
+    allowed = "".join(
+        f"<li>{escape(value)}</li>" for value in stub.allowed_future_command_types
+    )
+    forbidden = "".join(
+        f"<li>{escape(value)}</li>" for value in stub.forbidden_command_fields
+    )
+    return (
+        '<section class="m4-future-command-envelope-schema" data-executed="false">'
+        "<h2>Future Executor Command Envelope Schema Stub / "
+        "未来执行器命令信封 Schema 桩</h2>"
+        "<p>Draft Not Accepted By Executor / 草案且未被执行器接受</p>"
+        f"<p>command_envelope_schema_id={escape(stub.command_envelope_schema_id)}; "
+        f"command_envelope_schema_status={escape(stub.command_envelope_schema_status)}</p>"
+        "<p>Real Command Envelope Accepted / 真实命令信封已接受: "
+        f"{str(stub.real_command_envelope_accepted).lower()}; "
+        f"real_executor_implemented={str(stub.real_executor_implemented).lower()}; "
+        f"execution_enabled_now={str(stub.execution_enabled_now).lower()}</p>"
+        "<h3>Required Command Fields / 必要命令字段</h3>"
+        f"<ul>{required}</ul>"
+        "<h3>Allowed Future Command Types / 未来允许命令类型</h3>"
+        f"<ul>{allowed}</ul>"
+        "<h3>Sensitive Command Payload Excluded / 敏感命令载荷已排除</h3>"
+        f"<ul>{forbidden}</ul>"
+        f"<p>provider_policy_required={escape(stub.provider_policy_required)}; "
+        "provider_call_made=false; command_executed=false; "
+        "automatic_retry_used=false; background_worker_started=false; "
+        "production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Command Envelope Summary / 公开安全命令信封摘要</h3>"
+        f"<p>{escape(stub.public_safe_command_envelope_summary)}</p>"
+        "</section>"
+    )
+
+
+def _m4_command_envelope_schema_html_escape_check(
+    stub: M4FutureExecutorCommandEnvelopeSchemaStub,
+) -> bool:
+    unsafe = replace(
+        stub,
+        public_safe_command_envelope_summary="<script>alert(1)</script>",
+    )
+    html = render_m4_future_executor_command_envelope_schema_stub_html(unsafe)
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_future_executor_command_envelope_schema_stub_smoke_summary() -> (
+    JsonObject
+):
+    stub = build_m4_future_executor_command_envelope_schema_stub()
+    markdown = render_m4_future_executor_command_envelope_schema_stub_markdown(stub)
+    html = render_m4_future_executor_command_envelope_schema_stub_html(stub)
+    combined = json.dumps(stub.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _m4_command_envelope_schema_forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all(
+        (
+            stub.m4_future_executor_command_envelope_schema_stub_present,
+            stub.command_envelope_schema_status == "draft_not_accepted_by_executor",
+            not stub.real_command_envelope_accepted,
+            not stub.real_executor_implemented,
+            not stub.execution_enabled_now,
+            stub.entry_gate_required,
+            not stub.entry_gate_allows_execution,
+            stub.feature_flag_required,
+            not stub.feature_flag_enabled,
+            stub.manual_operator_confirmation_required,
+            not stub.manual_operator_confirmation_present,
+            stub.audit_receipt_schema_required,
+            stub.state_transition_schema_required,
+            tuple(stub.required_command_fields)
+            == M4_FUTURE_EXECUTOR_REQUIRED_COMMAND_FIELDS,
+            tuple(stub.allowed_future_command_types)
+            == M4_NOOP_ACCEPTED_FUTURE_COMMANDS,
+            tuple(stub.forbidden_command_fields)
+            == M4_FUTURE_EXECUTOR_FORBIDDEN_COMMAND_FIELDS,
+            stub.provider_policy_required == "localhost_only",
+            not stub.provider_call_made,
+            not stub.command_executed,
+            not stub.automatic_retry_used,
+            not stub.background_worker_started,
+            not stub.production_db_touched,
+            not stub.canonical_state_mutated,
+            not stub.review_enqueued,
+            not stub.table_loop_used,
+            not stub.behavior_memory_updated,
+            _m4_command_envelope_schema_html_escape_check(stub),
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        **stub.as_payload(),
+        "required_command_fields_present": bool(stub.required_command_fields),
+        "allowed_future_command_types_present": bool(
+            stub.allowed_future_command_types
+        ),
+        "forbidden_command_fields_present": bool(stub.forbidden_command_fields),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": _m4_command_envelope_schema_html_escape_check(
+            stub
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_future_executor_command_envelope_schema_stub_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join(
+        (
+            "# M4 future executor command envelope schema smoke",
+            "",
+            "M4 未来执行器命令信封 Schema smoke",
+            "",
+            "Future Executor Command Envelope Schema Stub / 未来执行器命令信封 Schema 桩",
+            "Draft Not Accepted By Executor / 草案且未被执行器接受",
+            "Real Command Envelope Accepted / 真实命令信封已接受",
+            "Required Command Fields / 必要命令字段",
+            *(f"- {value}" for value in payload.get("required_command_fields") or []),
+            "Allowed Future Command Types / 未来允许命令类型",
+            *(f"- {value}" for value in payload.get("allowed_future_command_types") or []),
+            "Sensitive Command Payload Excluded / 敏感命令载荷已排除",
+            *(f"- {value}" for value in payload.get("forbidden_command_fields") or []),
+            "Public-safe Command Envelope Summary / 公开安全命令信封摘要",
+            f"success={str(bool(payload.get('success'))).lower()}",
+            f"command_envelope_schema_status={payload.get('command_envelope_schema_status') or 'none'}",
+            "real_command_envelope_accepted=false",
+            "real_executor_implemented=false",
+            "execution_enabled_now=false",
+            "entry_gate_required=true",
+            "entry_gate_allows_execution=false",
+            "feature_flag_required=true",
+            "feature_flag_enabled=false",
+            "manual_operator_confirmation_required=true",
+            "manual_operator_confirmation_present=false",
+            "audit_receipt_schema_required=true",
+            "state_transition_schema_required=true",
+            "provider_policy_required=localhost_only",
+            "provider_call_made=false",
+            "command_executed=false",
+            "automatic_retry_used=false",
+            "background_worker_started=false",
+            "production_db_touched=false",
+            "canonical_state_mutated=false",
+            "review_enqueued=false",
+            "table_loop_used=false",
+            "behavior_memory_updated=false",
+            "public_safe=true",
+            "dev_only=true",
+            "not_authoritative=true",
+            "No production DB",
+            "No canonical mutation",
+            "No review enqueue",
+            "No table-loop",
+            "No behavior memory update",
+        )
+    )
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -17306,5 +17717,18 @@ def _empty_m4_noop_recovery_executor_contract_stub() -> (
         public_safe_executor_contract_summary=(
             "No-op recovery executor contract failed public-safe validation; "
             "execution remains disabled and no side effects occur."
+        ),
+    )
+
+
+def _empty_m4_future_executor_command_envelope_schema_stub() -> (
+    M4FutureExecutorCommandEnvelopeSchemaStub
+):
+    return M4FutureExecutorCommandEnvelopeSchemaStub(
+        m4_future_executor_command_envelope_schema_stub_present=False,
+        command_envelope_schema_status="draft_invalid_not_accepted_by_executor",
+        public_safe_command_envelope_summary=(
+            "Future executor command envelope schema failed public-safe "
+            "validation; no command is accepted or executed."
         ),
     )

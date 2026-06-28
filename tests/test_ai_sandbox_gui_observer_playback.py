@@ -72,6 +72,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m4_activation_stubs_smoke_summary,
     build_workspace_m4_post_execution_audit_schema_smoke_summary,
     build_workspace_m4_post_execution_transition_schema_smoke_summary,
+    build_workspace_m4_noop_executor_contract_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -151,6 +152,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m4_activation_stubs_smoke_markdown,
     render_workspace_m4_post_execution_audit_schema_smoke_markdown,
     render_workspace_m4_post_execution_transition_schema_smoke_markdown,
+    render_workspace_m4_noop_executor_contract_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -197,6 +199,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_manual_operator_confirmation_ui_stub,
     build_m4_post_execution_audit_receipt_schema_stub,
     build_m4_post_execution_state_transition_schema_stub,
+    build_m4_noop_recovery_executor_contract_stub,
     build_recovery_action_plan,
     build_recovery_confirmation_decision,
     build_recovery_confirmation_preview,
@@ -7140,6 +7143,91 @@ def test_workspace_m4_transition_schema_is_public_safe_and_visible(
     assert smoke["review_enqueued"] is False
     assert smoke["table_loop_used"] is False
     assert smoke["behavior_memory_updated"] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["unsafe_path_hits"] == []
+    assert smoke["forbidden_hits"] == []
+
+
+def test_workspace_m4_noop_executor_contract_is_public_safe_and_visible(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    contract_stub = build_m4_noop_recovery_executor_contract_stub()
+    workspace = build_observer_workspace(
+        playback,
+        m4_noop_recovery_executor_contract_stub=contract_stub,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        m4_noop_recovery_executor_contract_stub=contract_stub,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_m4_noop_executor_contract_smoke_summary(
+        playback,
+        contract_stub,
+    )
+    smoke_markdown = render_workspace_m4_noop_executor_contract_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_m4_noop_executor_contract_integrated is True
+    assert workspace.overview_includes_m4_noop_executor_contract is True
+    assert workspace.diagnostics_include_m4_noop_executor_contract is True
+    assert surface.workspace_m4_noop_executor_contract_integrated is True
+    assert smoke["success"] is True
+    assert smoke["executor_contract_status"] == "noop_stub_refuses_execution"
+    assert smoke["real_executor_implemented"] is False
+    assert smoke["execution_enabled_now"] is False
+    assert smoke["entry_gate_required"] is True
+    assert smoke["entry_gate_allows_execution"] is False
+    assert smoke["feature_flag_required"] is True
+    assert smoke["feature_flag_enabled"] is False
+    assert smoke["audit_receipt_schema_required"] is True
+    assert smoke["state_transition_schema_required"] is True
+    assert smoke["provider_policy_required"] == "localhost_only"
+    assert smoke["current_stub_result"] == "refused_noop_execution_disabled"
+    for text in (
+        "No-op Recovery Executor Contract Stub / No-op 恢复执行器契约桩",
+        "No-op Stub Refuses Execution / No-op 桩拒绝执行",
+        "Real Executor Implemented / 真实执行器已实现",
+        "Accepted Future Commands / 未来接受命令",
+        "Current Stub Result / 当前桩结果",
+        "Entry Gate Required / 需要入口闸门",
+        "Feature Flag Required / 需要功能开关",
+        "Audit Receipt Schema Required / 需要审计回执 Schema",
+        "State Transition Schema Required / 需要状态转换 Schema",
+        "Public-safe Executor Contract Summary / 公开安全执行器契约摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    for command in (
+        "retry_with_audit",
+        "skip_with_audit",
+        "abort_with_audit",
+        "no_op_with_audit",
+    ):
+        assert command in markdown
+    for output in (markdown, html, surface_markdown, surface_html, smoke_markdown):
+        assert "raw_provider_body=" not in output
+        assert "raw_model_output=" not in output
+    for key in (
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
     assert smoke["html_escape_check_passed"] is True
     assert smoke["unsafe_path_hits"] == []
     assert smoke["forbidden_hits"] == []

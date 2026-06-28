@@ -40,6 +40,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4ManualOperatorConfirmationUIStub,
     M4PostExecutionAuditReceiptSchemaStub,
     M4PostExecutionStateTransitionSchemaStub,
+    M4NoopRecoveryExecutorContractStub,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1652,6 +1653,12 @@ class ObserverWorkspace:
     m4_post_execution_transition_schema_stub: (
         M4PostExecutionStateTransitionSchemaStub | None
     ) = None
+    workspace_m4_noop_executor_contract_integrated: bool = False
+    overview_includes_m4_noop_executor_contract: bool = False
+    diagnostics_include_m4_noop_executor_contract: bool = False
+    m4_noop_recovery_executor_contract_stub: (
+        M4NoopRecoveryExecutorContractStub | None
+    ) = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1779,6 +1786,13 @@ class ObserverWorkspace:
             if self.m4_post_execution_transition_schema_stub
             else None
         )
+        payload["m4_noop_recovery_executor_contract_stub"] = (
+            _public_safe_m4_noop_executor_contract_payload(
+                self.m4_noop_recovery_executor_contract_stub
+            )
+            if self.m4_noop_recovery_executor_contract_stub
+            else None
+        )
         return payload
 
 
@@ -1893,6 +1907,12 @@ class GuiObserverWorkspaceSurface:
     diagnostics_include_m4_post_execution_transition_schema: bool = False
     m4_post_execution_transition_schema_stub: (
         M4PostExecutionStateTransitionSchemaStub | None
+    ) = None
+    workspace_m4_noop_executor_contract_integrated: bool = False
+    overview_includes_m4_noop_executor_contract: bool = False
+    diagnostics_include_m4_noop_executor_contract: bool = False
+    m4_noop_recovery_executor_contract_stub: (
+        M4NoopRecoveryExecutorContractStub | None
     ) = None
     filesystem_search_used: bool = False
     files_copied: bool = False
@@ -2018,6 +2038,13 @@ class GuiObserverWorkspaceSurface:
                 self.m4_post_execution_transition_schema_stub
             )
             if self.m4_post_execution_transition_schema_stub
+            else None
+        )
+        payload["m4_noop_recovery_executor_contract_stub"] = (
+            _public_safe_m4_noop_executor_contract_payload(
+                self.m4_noop_recovery_executor_contract_stub
+            )
+            if self.m4_noop_recovery_executor_contract_stub
             else None
         )
         return payload
@@ -12699,6 +12726,62 @@ def _workspace_m4_transition_schema_diagnostics_markdown(
     )
 
 
+def _workspace_m4_noop_executor_contract_overview_markdown(
+    stub: M4NoopRecoveryExecutorContractStub,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### No-op Recovery Executor Contract Stub / No-op 恢复执行器契约桩",
+        "No-op Stub Refuses Execution / No-op 桩拒绝执行",
+        f"executor_contract_status={stub.executor_contract_status}",
+        "Real Executor Implemented / 真实执行器已实现",
+        f"real_executor_implemented={str(stub.real_executor_implemented).lower()}",
+        f"execution_enabled_now={str(stub.execution_enabled_now).lower()}",
+        "Entry Gate Required / 需要入口闸门",
+        f"entry_gate_required={str(stub.entry_gate_required).lower()}",
+        f"entry_gate_allows_execution={str(stub.entry_gate_allows_execution).lower()}",
+        f"feature_flag_enabled={str(stub.feature_flag_enabled).lower()}",
+        "Current Stub Result / 当前桩结果",
+        f"current_stub_result={stub.current_stub_result}",
+        "",
+    )
+
+
+def _workspace_m4_noop_executor_contract_diagnostics_markdown(
+    stub: M4NoopRecoveryExecutorContractStub,
+) -> tuple[str, ...]:
+    return (
+        "",
+        "### No-op Executor Contract Details / No-op 执行器契约详情",
+        "Accepted Future Commands / 未来接受命令",
+        ", ".join(stub.accepted_future_commands) or "none",
+        "Feature Flag Required / 需要功能开关",
+        f"feature_flag_required={str(stub.feature_flag_required).lower()}",
+        "Audit Receipt Schema Required / 需要审计回执 Schema",
+        f"audit_receipt_schema_required={str(stub.audit_receipt_schema_required).lower()}",
+        "State Transition Schema Required / 需要状态转换 Schema",
+        f"state_transition_schema_required={str(stub.state_transition_schema_required).lower()}",
+        f"provider_policy_required={stub.provider_policy_required}",
+        "Public-safe Executor Contract Summary / 公开安全执行器契约摘要",
+        stub.public_safe_executor_contract_summary or "none",
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "No production DB",
+        "No canonical mutation",
+        "No review enqueue",
+        "No table-loop",
+        "No behavior memory update",
+        "",
+    )
+
+
 def _workspace_m3_recovery_closure_overview_html(
     record: M3RecoveryClosureRecord,
 ) -> str:
@@ -13014,6 +13097,57 @@ def _workspace_m4_transition_schema_diagnostics_html(
     )
 
 
+def _workspace_m4_noop_executor_contract_overview_html(
+    stub: M4NoopRecoveryExecutorContractStub,
+) -> str:
+    return (
+        '<section class="workspace-m4-noop-executor-contract" data-executed="false">'
+        "<h3>No-op Recovery Executor Contract Stub / No-op 恢复执行器契约桩</h3>"
+        "<p>No-op Stub Refuses Execution / No-op 桩拒绝执行</p>"
+        f"<p>executor_contract_status={escape(stub.executor_contract_status)}; "
+        "Real Executor Implemented / 真实执行器已实现: "
+        f"{str(stub.real_executor_implemented).lower()}; "
+        f"execution_enabled_now={str(stub.execution_enabled_now).lower()}</p>"
+        "<p>Entry Gate Required / 需要入口闸门: "
+        f"{str(stub.entry_gate_required).lower()}; "
+        f"entry_gate_allows_execution={str(stub.entry_gate_allows_execution).lower()}; "
+        f"feature_flag_enabled={str(stub.feature_flag_enabled).lower()}</p>"
+        "<p>Current Stub Result / 当前桩结果: "
+        f"{escape(stub.current_stub_result)}</p>"
+        "</section>"
+    )
+
+
+def _workspace_m4_noop_executor_contract_diagnostics_html(
+    stub: M4NoopRecoveryExecutorContractStub,
+) -> str:
+    commands = escape(", ".join(stub.accepted_future_commands) or "none")
+    return (
+        '<section class="workspace-m4-noop-executor-contract-diagnostics" '
+        'data-executed="false">'
+        "<h3>No-op Executor Contract Details / No-op 执行器契约详情</h3>"
+        "<p>Accepted Future Commands / 未来接受命令: "
+        f"{commands}</p>"
+        "<p>Feature Flag Required / 需要功能开关: "
+        f"{str(stub.feature_flag_required).lower()}; "
+        "Audit Receipt Schema Required / 需要审计回执 Schema: "
+        f"{str(stub.audit_receipt_schema_required).lower()}; "
+        "State Transition Schema Required / 需要状态转换 Schema: "
+        f"{str(stub.state_transition_schema_required).lower()}</p>"
+        f"<p>provider_policy_required={escape(stub.provider_policy_required)}</p>"
+        "<h4>Public-safe Executor Contract Summary / 公开安全执行器契约摘要</h4>"
+        f"<p>{escape(stub.public_safe_executor_contract_summary or 'none')}</p>"
+        "<p>No Side Effects / 无副作用: provider_call_made=false; "
+        "command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; "
+        "table_loop_used=false; behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "</section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -13244,6 +13378,18 @@ def _workspace_from_surface(
         m4_post_execution_transition_schema_stub=(
             summary.m4_post_execution_transition_schema_stub
         ),
+        workspace_m4_noop_executor_contract_integrated=(
+            summary.workspace_m4_noop_executor_contract_integrated
+        ),
+        overview_includes_m4_noop_executor_contract=(
+            summary.overview_includes_m4_noop_executor_contract
+        ),
+        diagnostics_include_m4_noop_executor_contract=(
+            summary.diagnostics_include_m4_noop_executor_contract
+        ),
+        m4_noop_recovery_executor_contract_stub=(
+            summary.m4_noop_recovery_executor_contract_stub
+        ),
     )
 
 
@@ -13280,6 +13426,9 @@ def build_observer_workspace(
     ) = None,
     m4_post_execution_transition_schema_stub: (
         M4PostExecutionStateTransitionSchemaStub | None
+    ) = None,
+    m4_noop_recovery_executor_contract_stub: (
+        M4NoopRecoveryExecutorContractStub | None
     ) = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
@@ -13652,6 +13801,21 @@ def build_observer_workspace(
         ),
         m4_post_execution_transition_schema_stub=(
             m4_post_execution_transition_schema_stub
+        ),
+        workspace_m4_noop_executor_contract_integrated=bool(
+            m4_noop_recovery_executor_contract_stub
+            and m4_noop_recovery_executor_contract_stub.m4_noop_recovery_executor_contract_stub_present
+        ),
+        overview_includes_m4_noop_executor_contract=bool(
+            m4_noop_recovery_executor_contract_stub
+            and m4_noop_recovery_executor_contract_stub.m4_noop_recovery_executor_contract_stub_present
+        ),
+        diagnostics_include_m4_noop_executor_contract=bool(
+            m4_noop_recovery_executor_contract_stub
+            and m4_noop_recovery_executor_contract_stub.m4_noop_recovery_executor_contract_stub_present
+        ),
+        m4_noop_recovery_executor_contract_stub=(
+            m4_noop_recovery_executor_contract_stub
         ),
         markdown_render_present=True,
         html_render_present=True,
@@ -14501,6 +14665,108 @@ def _workspace_m4_transition_schema_is_safe(
     )
 
 
+def _public_safe_m4_noop_executor_contract_payload(
+    stub: M4NoopRecoveryExecutorContractStub,
+) -> JsonObject:
+    return {
+        "m4_noop_recovery_executor_contract_stub_present": (
+            stub.m4_noop_recovery_executor_contract_stub_present
+        ),
+        "schema_version": stub.schema_version,
+        "executor_contract_id": stub.executor_contract_id,
+        "executor_contract_status": stub.executor_contract_status,
+        "real_executor_implemented": stub.real_executor_implemented,
+        "execution_enabled_now": stub.execution_enabled_now,
+        "entry_gate_required": stub.entry_gate_required,
+        "entry_gate_allows_execution": stub.entry_gate_allows_execution,
+        "feature_flag_required": stub.feature_flag_required,
+        "feature_flag_enabled": stub.feature_flag_enabled,
+        "manual_operator_confirmation_required": (
+            stub.manual_operator_confirmation_required
+        ),
+        "manual_operator_confirmation_present": (
+            stub.manual_operator_confirmation_present
+        ),
+        "audit_receipt_schema_required": stub.audit_receipt_schema_required,
+        "state_transition_schema_required": stub.state_transition_schema_required,
+        "provider_policy_required": stub.provider_policy_required,
+        "accepted_future_commands": list(stub.accepted_future_commands),
+        "current_stub_result": stub.current_stub_result,
+        "real_audit_receipt_emitted": stub.real_audit_receipt_emitted,
+        "real_state_transition_applied": stub.real_state_transition_applied,
+        "provider_call_made": stub.provider_call_made,
+        "command_executed": stub.command_executed,
+        "automatic_retry_used": stub.automatic_retry_used,
+        "background_worker_started": stub.background_worker_started,
+        "production_db_touched": stub.production_db_touched,
+        "canonical_state_mutated": stub.canonical_state_mutated,
+        "review_enqueued": stub.review_enqueued,
+        "table_loop_used": stub.table_loop_used,
+        "behavior_memory_updated": stub.behavior_memory_updated,
+        "public_safe_executor_contract_summary": (
+            stub.public_safe_executor_contract_summary
+        ),
+        "public_safe": stub.public_safe,
+        "dev_only": stub.dev_only,
+        "not_authoritative": stub.not_authoritative,
+    }
+
+
+def _workspace_m4_noop_executor_contract_is_safe(
+    stub: M4NoopRecoveryExecutorContractStub | None,
+) -> bool:
+    if stub is None or not stub.m4_noop_recovery_executor_contract_stub_present:
+        return False
+    if stub.executor_contract_status != "noop_stub_refuses_execution":
+        return False
+    if not all(
+        (
+            stub.entry_gate_required,
+            stub.feature_flag_required,
+            stub.manual_operator_confirmation_required,
+            stub.audit_receipt_schema_required,
+            stub.state_transition_schema_required,
+            stub.provider_policy_required == "localhost_only",
+            bool(stub.accepted_future_commands),
+            stub.current_stub_result == "refused_noop_execution_disabled",
+            bool(stub.public_safe_executor_contract_summary),
+            stub.public_safe,
+            stub.dev_only,
+            stub.not_authoritative,
+        )
+    ):
+        return False
+    return not any(
+        (
+            stub.real_executor_implemented,
+            stub.execution_enabled_now,
+            stub.entry_gate_allows_execution,
+            stub.feature_flag_enabled,
+            stub.manual_operator_confirmation_present,
+            stub.real_audit_receipt_emitted,
+            stub.real_state_transition_applied,
+            stub.provider_call_made,
+            stub.command_executed,
+            stub.automatic_retry_used,
+            stub.background_worker_started,
+            stub.production_db_touched,
+            stub.canonical_state_mutated,
+            stub.review_enqueued,
+            stub.table_loop_used,
+            stub.behavior_memory_updated,
+            stub.raw_provider_body_persisted,
+            stub.raw_model_output_persisted,
+            stub.filesystem_search_used,
+            stub.files_copied,
+            stub.archive_created,
+            stub.upload_attempted,
+            stub.email_sent,
+            stub.file_opened,
+            stub.settings_persisted,
+        )
+    )
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -14823,6 +15089,17 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             )
         ):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_noop_executor_contract_integrated:
+        if not all(
+            (
+                workspace.overview_includes_m4_noop_executor_contract,
+                workspace.diagnostics_include_m4_noop_executor_contract,
+                _workspace_m4_noop_executor_contract_is_safe(
+                    workspace.m4_noop_recovery_executor_contract_stub
+                ),
+            )
+        ):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -15037,6 +15314,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_m4_noop_executor_contract_integrated
+            and workspace.m4_noop_recovery_executor_contract_stub
+        ):
+            lines.extend(
+                _workspace_m4_noop_executor_contract_overview_markdown(
+                    workspace.m4_noop_recovery_executor_contract_stub
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -15220,6 +15507,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_m4_transition_schema_diagnostics_markdown(
                     workspace.m4_post_execution_transition_schema_stub
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_noop_executor_contract_integrated
+            and workspace.m4_noop_recovery_executor_contract_stub
+        ):
+            lines.extend(
+                _workspace_m4_noop_executor_contract_diagnostics_markdown(
+                    workspace.m4_noop_recovery_executor_contract_stub
                 )
             )
         if (
@@ -15530,6 +15827,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.m4_post_execution_transition_schema_stub
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_m4_noop_executor_contract_integrated
+            and workspace.m4_noop_recovery_executor_contract_stub
+        ):
+            recovery_html += _workspace_m4_noop_executor_contract_overview_html(
+                workspace.m4_noop_recovery_executor_contract_stub
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -15570,6 +15875,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_m4_transition_schema_diagnostics_html(
                 workspace.m4_post_execution_transition_schema_stub
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_noop_executor_contract_integrated
+            and workspace.m4_noop_recovery_executor_contract_stub
+        ):
+            recovery_html += _workspace_m4_noop_executor_contract_diagnostics_html(
+                workspace.m4_noop_recovery_executor_contract_stub
             )
         if (
             section.section_id == "overview"
@@ -16296,6 +16609,9 @@ def build_gui_observer_workspace_surface_summary(
     m4_post_execution_transition_schema_stub: (
         M4PostExecutionStateTransitionSchemaStub | None
     ) = None,
+    m4_noop_recovery_executor_contract_stub: (
+        M4NoopRecoveryExecutorContractStub | None
+    ) = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -16319,6 +16635,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_manual_operator_confirmation_ui_stub,
         m4_post_execution_audit_schema_stub,
         m4_post_execution_transition_schema_stub,
+        m4_noop_recovery_executor_contract_stub,
     )
     advanced = next(
         (
@@ -16583,6 +16900,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         m4_post_execution_transition_schema_stub=(
             workspace.m4_post_execution_transition_schema_stub
+        ),
+        workspace_m4_noop_executor_contract_integrated=(
+            workspace.workspace_m4_noop_executor_contract_integrated
+        ),
+        overview_includes_m4_noop_executor_contract=(
+            workspace.overview_includes_m4_noop_executor_contract
+        ),
+        diagnostics_include_m4_noop_executor_contract=(
+            workspace.diagnostics_include_m4_noop_executor_contract
+        ),
+        m4_noop_recovery_executor_contract_stub=(
+            workspace.m4_noop_recovery_executor_contract_stub
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -16918,6 +17247,17 @@ def sanitize_gui_observer_workspace_surface(
             )
         ):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_noop_executor_contract_integrated:
+        if not all(
+            (
+                summary.overview_includes_m4_noop_executor_contract,
+                summary.diagnostics_include_m4_noop_executor_contract,
+                _workspace_m4_noop_executor_contract_is_safe(
+                    summary.m4_noop_recovery_executor_contract_stub
+                ),
+            )
+        ):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -17077,6 +17417,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_m4_noop_executor_contract_overview_markdown(
+                summary.m4_noop_recovery_executor_contract_stub
+            )
+            if summary.workspace_m4_noop_executor_contract_integrated
+            and summary.m4_noop_recovery_executor_contract_stub
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -17230,6 +17578,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_m4_post_execution_transition_schema_integrated
             and summary.m4_post_execution_transition_schema_stub
+            else ()
+        ),
+        *(
+            _workspace_m4_noop_executor_contract_diagnostics_markdown(
+                summary.m4_noop_recovery_executor_contract_stub
+            )
+            if summary.workspace_m4_noop_executor_contract_integrated
+            and summary.m4_noop_recovery_executor_contract_stub
             else ()
         ),
         *(
@@ -17495,6 +17851,18 @@ def render_gui_observer_workspace_surface_html(
         )
         diagnostics_recovery_html += _workspace_m4_transition_schema_diagnostics_html(
             summary.m4_post_execution_transition_schema_stub
+        )
+    if (
+        summary.workspace_m4_noop_executor_contract_integrated
+        and summary.m4_noop_recovery_executor_contract_stub
+    ):
+        overview_recovery_html += _workspace_m4_noop_executor_contract_overview_html(
+            summary.m4_noop_recovery_executor_contract_stub
+        )
+        diagnostics_recovery_html += (
+            _workspace_m4_noop_executor_contract_diagnostics_html(
+                summary.m4_noop_recovery_executor_contract_stub
+            )
         )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
@@ -20709,6 +21077,191 @@ def render_workspace_m4_post_execution_transition_schema_smoke_markdown(
                 "manual_operator_confirmation_required=true",
                 f"required_transition_field_count={payload.get('required_transition_field_count') or 0}",
                 "sensitive_transition_payload_excluded=true",
+                "provider_call_made=false",
+                "command_executed=false",
+                "automatic_retry_used=false",
+                "background_worker_started=false",
+                "production_db_touched=false",
+                "canonical_state_mutated=false",
+                "review_enqueued=false",
+                "table_loop_used=false",
+                "behavior_memory_updated=false",
+                "filesystem_search_used=false",
+                "public_safe=true",
+                "dev_only=true",
+                "not_authoritative=true",
+                "No production DB",
+                "No canonical mutation",
+                "No review enqueue",
+                "No table-loop",
+                "No behavior memory update",
+            )
+        )
+    )
+
+
+def build_workspace_m4_noop_executor_contract_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    contract_stub: M4NoopRecoveryExecutorContractStub,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        m4_noop_recovery_executor_contract_stub=contract_stub,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        m4_noop_recovery_executor_contract_stub=contract_stub,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+        + surface_markdown
+        + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    html_contains_script = "<script" in (html + surface_html).casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    required_text = (
+        "No-op Recovery Executor Contract Stub / No-op 恢复执行器契约桩",
+        "No-op Stub Refuses Execution / No-op 桩拒绝执行",
+        "Real Executor Implemented / 真实执行器已实现",
+        "Accepted Future Commands / 未来接受命令",
+        "Current Stub Result / 当前桩结果",
+        "Entry Gate Required / 需要入口闸门",
+        "Feature Flag Required / 需要功能开关",
+        "Audit Receipt Schema Required / 需要审计回执 Schema",
+        "State Transition Schema Required / 需要状态转换 Schema",
+        "Public-safe Executor Contract Summary / 公开安全执行器契约摘要",
+    )
+    required_text_visible = all(
+        text in markdown
+        and text in html
+        and text in surface_markdown
+        and text in surface_html
+        for text in required_text
+    )
+    unsafe_stub = replace(
+        contract_stub,
+        public_safe_executor_contract_summary="<script>alert(1)</script>",
+    )
+    unsafe_workspace = build_observer_workspace(
+        playback_summary,
+        m4_noop_recovery_executor_contract_stub=unsafe_stub,
+    )
+    unsafe_html = render_observer_workspace_html(unsafe_workspace)
+    html_escape_check_passed = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    success = all(
+        (
+            workspace.workspace_m4_noop_executor_contract_integrated,
+            workspace.overview_includes_m4_noop_executor_contract,
+            workspace.diagnostics_include_m4_noop_executor_contract,
+            surface.workspace_m4_noop_executor_contract_integrated,
+            surface.overview_includes_m4_noop_executor_contract,
+            surface.diagnostics_include_m4_noop_executor_contract,
+            _workspace_m4_noop_executor_contract_is_safe(contract_stub),
+            required_text_visible,
+            html_escape_check_passed,
+            not html_contains_script,
+            not html_contains_remote_resource,
+            not forbidden_hits,
+        )
+    )
+    return {
+        "success": success,
+        "workspace_m4_noop_executor_contract_integrated": (
+            workspace.workspace_m4_noop_executor_contract_integrated
+        ),
+        "overview_includes_m4_noop_executor_contract": (
+            workspace.overview_includes_m4_noop_executor_contract
+        ),
+        "diagnostics_include_m4_noop_executor_contract": (
+            workspace.diagnostics_include_m4_noop_executor_contract
+        ),
+        **_public_safe_m4_noop_executor_contract_payload(contract_stub),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_m4_noop_executor_contract_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    commands = payload.get("accepted_future_commands") or []
+    return sanitize_observer_dashboard_render_section(
+        "\n".join(
+            (
+                "# Workspace M4 no-op executor contract smoke",
+                "",
+                "工作区 M4 No-op 执行器契约 smoke",
+                "",
+                "No-op Recovery Executor Contract Stub / No-op 恢复执行器契约桩",
+                "No-op Stub Refuses Execution / No-op 桩拒绝执行",
+                "Real Executor Implemented / 真实执行器已实现",
+                "Accepted Future Commands / 未来接受命令",
+                *(f"- {value}" for value in commands),
+                "Current Stub Result / 当前桩结果",
+                "Entry Gate Required / 需要入口闸门",
+                "Feature Flag Required / 需要功能开关",
+                "Audit Receipt Schema Required / 需要审计回执 Schema",
+                "State Transition Schema Required / 需要状态转换 Schema",
+                "Public-safe Executor Contract Summary / 公开安全执行器契约摘要",
+                f"success={str(bool(payload.get('success'))).lower()}",
+                "workspace_m4_noop_executor_contract_integrated=true",
+                "overview_includes_m4_noop_executor_contract=true",
+                "diagnostics_include_m4_noop_executor_contract=true",
+                f"executor_contract_status={payload.get('executor_contract_status') or 'none'}",
+                "real_executor_implemented=false",
+                "execution_enabled_now=false",
+                "entry_gate_required=true",
+                "entry_gate_allows_execution=false",
+                "feature_flag_required=true",
+                "feature_flag_enabled=false",
+                "audit_receipt_schema_required=true",
+                "state_transition_schema_required=true",
+                "provider_policy_required=localhost_only",
+                "current_stub_result=refused_noop_execution_disabled",
+                "real_audit_receipt_emitted=false",
+                "real_state_transition_applied=false",
                 "provider_call_made=false",
                 "command_executed=false",
                 "automatic_retry_used=false",
