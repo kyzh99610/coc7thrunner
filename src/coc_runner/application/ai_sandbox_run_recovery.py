@@ -1885,6 +1885,48 @@ class M4FutureExecutorDesignHandoff:
         return payload
 
 
+@dataclass(frozen=True)
+class M4DesignReviewReadinessGate:
+    m4_design_review_readiness_gate_present: bool
+    schema_version: int = 1
+    design_review_readiness_id: str = "m4_design_review_readiness_v1"
+    readiness_status: str = "ready_for_design_review_execution_disabled"
+    ready_for_design_review: bool = True
+    ready_for_executor_implementation: bool = False
+    ready_for_real_execution: bool = False
+    handoff_valid: bool = False
+    blocker_rollup_valid: bool = False
+    command_planning_closed: bool = False
+    command_planning_acceptance_valid: bool = False
+    validation_matrix_valid: bool = False
+    activation_stubs_disabled: bool = True
+    entry_gate_blocks_now: bool = True
+    post_execution_schemas_valid: bool = False
+    implementation_blocked_now: bool = True
+    execution_enabled_now: bool = False
+    design_review_scope: tuple[str, ...] = field(default_factory=tuple)
+    explicit_non_goals: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    public_safe_design_review_readiness_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["design_review_scope"] = list(self.design_review_scope)
+        payload["explicit_non_goals"] = list(self.explicit_non_goals)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -2110,6 +2152,24 @@ M4_FUTURE_EXECUTOR_HANDOFF_LIMITATIONS: tuple[str, ...] = (
     "no_provider_calls",
     "no_command_execution",
     "no_production_state_writes",
+)
+
+M4_DESIGN_REVIEW_SCOPE: tuple[str, ...] = (
+    "review_future_phase_sequence",
+    "review_operator_confirmation_requirements",
+    "review_localhost_only_provider_policy",
+    "review_command_validation_matrix",
+    "review_receipt_and_transition_schema_contracts",
+    "review_no_side_effect_boundaries",
+)
+
+M4_DESIGN_REVIEW_EXPLICIT_NON_GOALS: tuple[str, ...] = (
+    "implement_real_executor",
+    "enable_real_execution",
+    "accept_real_command_envelope",
+    "emit_real_receipts",
+    "apply_real_state_transition",
+    "touch_production_state",
 )
 
 
@@ -17942,6 +18002,311 @@ def render_m4_future_executor_design_handoff_smoke_markdown(
     ))
 
 
+def build_m4_design_review_readiness_gate(
+    handoff: M4FutureExecutorDesignHandoff,
+    blocker_rollup: M4ExecutorImplementationBlockerRollup,
+    closure_record: M4CommandPlanningClosureRecord,
+    acceptance_gate: M4CommandPlanningAcceptanceGate,
+    validation_matrix: M4FutureCommandValidationMatrixStub,
+    dry_receipt: M4PreExecutionDryCommandReceiptStub,
+    command_envelope: M4FutureExecutorCommandEnvelopeSchemaStub,
+    noop_contract: M4NoopRecoveryExecutorContractStub,
+    feature_flag: M4RecoveryExecutorFeatureFlagStub,
+    confirmation_ui: M4ManualOperatorConfirmationUIStub,
+    entry_gate: M4RecoveryExecutorEntryGate,
+    audit_schema: M4PostExecutionAuditReceiptSchemaStub,
+    transition_schema: M4PostExecutionStateTransitionSchemaStub,
+) -> M4DesignReviewReadinessGate:
+    gate = M4DesignReviewReadinessGate(
+        m4_design_review_readiness_gate_present=True,
+        handoff_valid=(
+            handoff.m4_future_executor_design_handoff_present
+            and handoff.ready_for_future_design_review
+            and not handoff.ready_for_executor_implementation
+            and not handoff.ready_for_real_execution
+        ),
+        blocker_rollup_valid=(
+            blocker_rollup.m4_executor_implementation_blocker_rollup_present
+            and blocker_rollup.blocker_status
+            == "implementation_blocked_execution_disabled"
+            and not blocker_rollup.real_executor_implementation_allowed_now
+            and not blocker_rollup.real_execution_allowed_now
+        ),
+        command_planning_closed=(
+            closure_record.m4_command_planning_closure_record_present
+            and closure_record.command_planning_closed
+        ),
+        command_planning_acceptance_valid=(
+            acceptance_gate.m4_command_planning_acceptance_gate_present
+            and acceptance_gate.accepted_for_future_executor_design
+            and not acceptance_gate.accepted_for_real_execution
+        ),
+        validation_matrix_valid=(
+            validation_matrix.m4_future_command_validation_matrix_stub_present
+            and validation_matrix.all_cases_blocked_now
+            and validation_matrix.all_cases_not_executed
+        ),
+        activation_stubs_disabled=(
+            feature_flag.m4_recovery_executor_feature_flag_stub_present
+            and not feature_flag.feature_flag_enabled
+            and confirmation_ui.m4_manual_operator_confirmation_ui_stub_present
+            and not confirmation_ui.manual_operator_confirmation_ui_present
+        ),
+        entry_gate_blocks_now=(
+            entry_gate.m4_recovery_executor_entry_gate_present
+            and not entry_gate.entry_allowed_now
+            and not entry_gate.execution_enabled_now
+        ),
+        post_execution_schemas_valid=(
+            audit_schema.m4_post_execution_audit_receipt_schema_stub_present
+            and not audit_schema.real_audit_receipt_emitted
+            and transition_schema.m4_post_execution_state_transition_schema_stub_present
+            and not transition_schema.real_state_transition_applied
+        ),
+        design_review_scope=M4_DESIGN_REVIEW_SCOPE,
+        explicit_non_goals=M4_DESIGN_REVIEW_EXPLICIT_NON_GOALS,
+        public_safe_design_review_readiness_summary=(
+            "M4 is ready for future design review only. Executor "
+            "implementation and real execution remain disabled."
+        ),
+    )
+    if not all((
+        dry_receipt.m4_pre_execution_dry_command_receipt_stub_present,
+        not dry_receipt.real_dry_command_receipt_emitted,
+        command_envelope.m4_future_executor_command_envelope_schema_stub_present,
+        not command_envelope.real_command_envelope_accepted,
+        noop_contract.m4_noop_recovery_executor_contract_stub_present,
+        not noop_contract.real_executor_implemented,
+    )):
+        return _empty_m4_design_review_readiness_gate()
+    return sanitize_m4_design_review_readiness_gate(gate)
+
+
+def sanitize_m4_design_review_readiness_gate(
+    gate: M4DesignReviewReadinessGate,
+) -> M4DesignReviewReadinessGate:
+    text = json.dumps(gate.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m4_design_review_readiness_gate()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_design_review_readiness_gate()
+    if gate.schema_version != 1:
+        return _empty_m4_design_review_readiness_gate()
+    if gate.design_review_readiness_id != "m4_design_review_readiness_v1":
+        return _empty_m4_design_review_readiness_gate()
+    if gate.readiness_status != "ready_for_design_review_execution_disabled":
+        return _empty_m4_design_review_readiness_gate()
+    if tuple(gate.design_review_scope) != M4_DESIGN_REVIEW_SCOPE:
+        return _empty_m4_design_review_readiness_gate()
+    if tuple(gate.explicit_non_goals) != M4_DESIGN_REVIEW_EXPLICIT_NON_GOALS:
+        return _empty_m4_design_review_readiness_gate()
+    if not all((
+        gate.m4_design_review_readiness_gate_present,
+        gate.ready_for_design_review,
+        gate.handoff_valid,
+        gate.blocker_rollup_valid,
+        gate.command_planning_closed,
+        gate.command_planning_acceptance_valid,
+        gate.validation_matrix_valid,
+        gate.activation_stubs_disabled,
+        gate.entry_gate_blocks_now,
+        gate.post_execution_schemas_valid,
+        gate.implementation_blocked_now,
+        bool(gate.public_safe_design_review_readiness_summary),
+        gate.public_safe,
+        gate.dev_only,
+        gate.not_authoritative,
+    )):
+        return _empty_m4_design_review_readiness_gate()
+    if any((
+        gate.ready_for_executor_implementation,
+        gate.ready_for_real_execution,
+        gate.execution_enabled_now,
+        gate.provider_call_made,
+        gate.command_executed,
+        gate.automatic_retry_used,
+        gate.background_worker_started,
+        gate.production_db_touched,
+        gate.canonical_state_mutated,
+        gate.review_enqueued,
+        gate.table_loop_used,
+        gate.behavior_memory_updated,
+    )):
+        return _empty_m4_design_review_readiness_gate()
+    return gate
+
+
+def render_m4_design_review_readiness_gate_markdown(
+    gate: M4DesignReviewReadinessGate,
+) -> str:
+    scope = "\n".join(f"- {value}" for value in gate.design_review_scope)
+    non_goals = "\n".join(f"- {value}" for value in gate.explicit_non_goals)
+    return "\n".join((
+        "# M4 Design Review Readiness Gate / M4 设计审查就绪闸门", "",
+        "Ready for Design Review Execution Disabled / 已准备设计审查但执行禁用",
+        f"readiness_status={gate.readiness_status}",
+        "ready_for_design_review=true",
+        "Ready for Executor Implementation / 已准备实现执行器",
+        "ready_for_executor_implementation=false",
+        "Ready for Real Execution / 已准备真实执行",
+        "ready_for_real_execution=false",
+        "handoff_valid=true", "blocker_rollup_valid=true",
+        "command_planning_closed=true", "command_planning_acceptance_valid=true",
+        "validation_matrix_valid=true", "activation_stubs_disabled=true",
+        "entry_gate_blocks_now=true", "post_execution_schemas_valid=true",
+        "implementation_blocked_now=true", "execution_enabled_now=false", "",
+        "## Design Review Scope / 设计审查范围", scope, "",
+        "## Explicit Non-goals / 明确非目标", non_goals, "",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update", "",
+        "## Public-safe Design Review Readiness Summary / 公开安全设计审查就绪摘要",
+        gate.public_safe_design_review_readiness_summary,
+    ))
+
+
+def render_m4_design_review_readiness_gate_html(
+    gate: M4DesignReviewReadinessGate,
+) -> str:
+    scope = "".join(f"<li>{escape(value)}</li>" for value in gate.design_review_scope)
+    non_goals = "".join(
+        f"<li>{escape(value)}</li>" for value in gate.explicit_non_goals
+    )
+    return (
+        '<section class="m4-design-review-readiness" data-executed="false">'
+        "<h2>M4 Design Review Readiness Gate / M4 设计审查就绪闸门</h2>"
+        "<p>Ready for Design Review Execution Disabled / 已准备设计审查但执行禁用</p>"
+        f"<p>readiness_status={escape(gate.readiness_status)}; "
+        "ready_for_design_review=true; "
+        "Ready for Executor Implementation / 已准备实现执行器: false; "
+        "Ready for Real Execution / 已准备真实执行: false; "
+        "implementation_blocked_now=true; execution_enabled_now=false</p>"
+        "<p>handoff_valid=true; blocker_rollup_valid=true; command_planning_closed=true; "
+        "command_planning_acceptance_valid=true; validation_matrix_valid=true; "
+        "activation_stubs_disabled=true; entry_gate_blocks_now=true; "
+        "post_execution_schemas_valid=true</p>"
+        f"<h3>Design Review Scope / 设计审查范围</h3><ul>{scope}</ul>"
+        f"<h3>Explicit Non-goals / 明确非目标</h3><ul>{non_goals}</ul>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Design Review Readiness Summary / 公开安全设计审查就绪摘要</h3>"
+        f"<p>{escape(gate.public_safe_design_review_readiness_summary)}</p></section>"
+    )
+
+
+def _m4_design_review_readiness_html_escape_check(
+    gate: M4DesignReviewReadinessGate,
+) -> bool:
+    html = render_m4_design_review_readiness_gate_html(replace(
+        gate,
+        public_safe_design_review_readiness_summary="<script>alert(1)</script>",
+    ))
+    return "<script>" not in html and "&lt;script&gt;" in html
+
+
+def build_m4_design_review_readiness_gate_smoke_summary(
+    gate: M4DesignReviewReadinessGate,
+) -> JsonObject:
+    markdown = render_m4_design_review_readiness_gate_markdown(gate)
+    html = render_m4_design_review_readiness_gate_html(gate)
+    combined = json.dumps(gate.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all((
+        gate.m4_design_review_readiness_gate_present,
+        gate.readiness_status == "ready_for_design_review_execution_disabled",
+        gate.ready_for_design_review,
+        not gate.ready_for_executor_implementation,
+        not gate.ready_for_real_execution,
+        gate.handoff_valid,
+        gate.blocker_rollup_valid,
+        gate.command_planning_closed,
+        gate.command_planning_acceptance_valid,
+        gate.validation_matrix_valid,
+        gate.activation_stubs_disabled,
+        gate.entry_gate_blocks_now,
+        gate.post_execution_schemas_valid,
+        gate.implementation_blocked_now,
+        not gate.execution_enabled_now,
+        bool(gate.design_review_scope),
+        bool(gate.explicit_non_goals),
+        not gate.provider_call_made,
+        not gate.command_executed,
+        not gate.automatic_retry_used,
+        not gate.background_worker_started,
+        not gate.production_db_touched,
+        not gate.canonical_state_mutated,
+        not gate.review_enqueued,
+        not gate.table_loop_used,
+        not gate.behavior_memory_updated,
+        _m4_design_review_readiness_html_escape_check(gate),
+        not html_contains_script,
+        not html_contains_remote_resource,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        **gate.as_payload(),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": _m4_design_review_readiness_html_escape_check(
+            gate
+        ),
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_design_review_readiness_gate_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join((
+        "# M4 design review readiness gate smoke", "",
+        "M4 设计审查就绪闸门 smoke", "",
+        "M4 Design Review Readiness Gate / M4 设计审查就绪闸门",
+        "Ready for Design Review Execution Disabled / 已准备设计审查但执行禁用",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"readiness_status={payload.get('readiness_status') or 'none'}",
+        "ready_for_design_review=true",
+        "Ready for Executor Implementation / 已准备实现执行器",
+        "ready_for_executor_implementation=false",
+        "Ready for Real Execution / 已准备真实执行",
+        "ready_for_real_execution=false",
+        "handoff_valid=true", "blocker_rollup_valid=true",
+        "command_planning_closed=true", "command_planning_acceptance_valid=true",
+        "validation_matrix_valid=true", "activation_stubs_disabled=true",
+        "entry_gate_blocks_now=true", "post_execution_schemas_valid=true",
+        "implementation_blocked_now=true", "execution_enabled_now=false",
+        "Design Review Scope / 设计审查范围",
+        *(f"- {value}" for value in payload.get("design_review_scope") or []),
+        "Explicit Non-goals / 明确非目标",
+        *(f"- {value}" for value in payload.get("explicit_non_goals") or []),
+        "Public-safe Design Review Readiness Summary / 公开安全设计审查就绪摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    ))
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -19973,5 +20338,20 @@ def _empty_m4_future_executor_design_handoff() -> M4FutureExecutorDesignHandoff:
         public_safe_handoff_summary=(
             "M4 future executor design handoff failed validation; execution "
             "remains disabled."
+        ),
+    )
+
+
+def _empty_m4_design_review_readiness_gate() -> M4DesignReviewReadinessGate:
+    return M4DesignReviewReadinessGate(
+        m4_design_review_readiness_gate_present=False,
+        readiness_status="design_review_not_ready_execution_disabled",
+        ready_for_design_review=False,
+        activation_stubs_disabled=True,
+        entry_gate_blocks_now=True,
+        implementation_blocked_now=True,
+        public_safe_design_review_readiness_summary=(
+            "M4 design review readiness validation failed; execution remains "
+            "disabled."
         ),
     )

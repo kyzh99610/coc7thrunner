@@ -77,6 +77,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_executor_implementation_blocker_rollup_smoke_summary,
     build_m4_future_executor_design_handoff,
     build_m4_future_executor_design_handoff_smoke_summary,
+    build_m4_design_review_readiness_gate,
+    build_m4_design_review_readiness_gate_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -181,6 +183,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_future_executor_design_handoff_html,
     render_m4_future_executor_design_handoff_markdown,
     render_m4_future_executor_design_handoff_smoke_markdown,
+    render_m4_design_review_readiness_gate_html,
+    render_m4_design_review_readiness_gate_markdown,
+    render_m4_design_review_readiness_gate_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -6046,6 +6051,143 @@ def test_m4_future_executor_design_handoff_is_review_only() -> None:
     assert smoke["html_escape_check_passed"] is True
     assert "M4 Future Executor Design Handoff" in markdown
     assert "handoff_status=ready_for_future_design_review_execution_disabled" in smoke_markdown
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_m4_design_review_readiness_gate_does_not_grant_execution() -> None:
+    command_envelope = build_m4_future_executor_command_envelope_schema_stub()
+    dry_receipt = build_m4_pre_execution_dry_command_receipt_stub()
+    validation_matrix = build_m4_future_command_validation_matrix_stub()
+    noop_contract = build_m4_noop_recovery_executor_contract_stub()
+    entry_gate = M4RecoveryExecutorEntryGate(
+        m4_recovery_executor_entry_gate_present=True
+    )
+    feature_flag = build_m4_recovery_executor_feature_flag_stub()
+    confirmation_ui = build_m4_manual_operator_confirmation_ui_stub()
+    audit_schema = build_m4_post_execution_audit_receipt_schema_stub()
+    transition_schema = build_m4_post_execution_state_transition_schema_stub()
+    acceptance_gate = build_m4_command_planning_acceptance_gate(
+        command_envelope,
+        dry_receipt,
+        validation_matrix,
+        noop_contract,
+        entry_gate,
+        feature_flag,
+        confirmation_ui,
+        audit_schema,
+        transition_schema,
+    )
+    closure_record = build_m4_command_planning_closure_record(
+        acceptance_gate,
+        validation_matrix,
+        dry_receipt,
+        command_envelope,
+        noop_contract,
+        entry_gate,
+        feature_flag,
+        confirmation_ui,
+        audit_schema,
+        transition_schema,
+    )
+    blocker_rollup = build_m4_executor_implementation_blocker_rollup(
+        closure_record,
+        acceptance_gate,
+        validation_matrix,
+        dry_receipt,
+        command_envelope,
+        noop_contract,
+        feature_flag,
+        confirmation_ui,
+        entry_gate,
+        audit_schema,
+        transition_schema,
+    )
+    handoff = build_m4_future_executor_design_handoff(
+        blocker_rollup,
+        closure_record,
+        acceptance_gate,
+        validation_matrix,
+        dry_receipt,
+        command_envelope,
+        noop_contract,
+        feature_flag,
+        confirmation_ui,
+        entry_gate,
+        audit_schema,
+        transition_schema,
+    )
+    gate = build_m4_design_review_readiness_gate(
+        handoff,
+        blocker_rollup,
+        closure_record,
+        acceptance_gate,
+        validation_matrix,
+        dry_receipt,
+        command_envelope,
+        noop_contract,
+        feature_flag,
+        confirmation_ui,
+        entry_gate,
+        audit_schema,
+        transition_schema,
+    )
+    smoke = build_m4_design_review_readiness_gate_smoke_summary(gate)
+    markdown = render_m4_design_review_readiness_gate_markdown(gate)
+    html = render_m4_design_review_readiness_gate_html(replace(
+        gate,
+        public_safe_design_review_readiness_summary="<script>alert(1)</script>",
+    ))
+    smoke_markdown = render_m4_design_review_readiness_gate_smoke_markdown(smoke)
+
+    assert gate.m4_design_review_readiness_gate_present is True
+    assert gate.readiness_status == "ready_for_design_review_execution_disabled"
+    assert gate.ready_for_design_review is True
+    assert gate.ready_for_executor_implementation is False
+    assert gate.ready_for_real_execution is False
+    assert gate.handoff_valid is True
+    assert gate.blocker_rollup_valid is True
+    assert gate.command_planning_closed is True
+    assert gate.command_planning_acceptance_valid is True
+    assert gate.validation_matrix_valid is True
+    assert gate.activation_stubs_disabled is True
+    assert gate.entry_gate_blocks_now is True
+    assert gate.post_execution_schemas_valid is True
+    assert gate.implementation_blocked_now is True
+    assert gate.execution_enabled_now is False
+    for value in (
+        "review_future_phase_sequence",
+        "review_operator_confirmation_requirements",
+        "review_localhost_only_provider_policy",
+        "review_command_validation_matrix",
+    ):
+        assert value in gate.design_review_scope
+    for value in (
+        "implement_real_executor",
+        "enable_real_execution",
+        "accept_real_command_envelope",
+        "emit_real_receipts",
+        "apply_real_state_transition",
+        "touch_production_state",
+    ):
+        assert value in gate.explicit_non_goals
+    for value in (
+        gate.provider_call_made,
+        gate.command_executed,
+        gate.automatic_retry_used,
+        gate.background_worker_started,
+        gate.production_db_touched,
+        gate.canonical_state_mutated,
+        gate.review_enqueued,
+        gate.table_loop_used,
+        gate.behavior_memory_updated,
+    ):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "M4 Design Review Readiness Gate" in markdown
+    assert "readiness_status=ready_for_design_review_execution_disabled" in smoke_markdown
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 

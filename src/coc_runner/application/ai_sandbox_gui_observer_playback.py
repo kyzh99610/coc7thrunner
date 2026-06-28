@@ -47,6 +47,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4CommandPlanningAcceptanceGate,
     M4CommandPlanningClosureRecord,
     M4ExecutorImplementationBlockerRollup,
+    M4FutureExecutorDesignHandoff,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1701,6 +1702,10 @@ class ObserverWorkspace:
     m4_executor_implementation_blocker_rollup: (
         M4ExecutorImplementationBlockerRollup | None
     ) = None
+    workspace_m4_future_executor_handoff_integrated: bool = False
+    overview_includes_m4_future_executor_handoff: bool = False
+    diagnostics_include_m4_future_executor_handoff: bool = False
+    m4_future_executor_design_handoff: M4FutureExecutorDesignHandoff | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1877,6 +1882,13 @@ class ObserverWorkspace:
             if self.m4_executor_implementation_blocker_rollup
             else None
         )
+        payload["m4_future_executor_design_handoff"] = (
+            _public_safe_m4_future_executor_handoff_payload(
+                self.m4_future_executor_design_handoff
+            )
+            if self.m4_future_executor_design_handoff
+            else None
+        )
         return payload
 
 
@@ -2034,6 +2046,10 @@ class GuiObserverWorkspaceSurface:
     m4_executor_implementation_blocker_rollup: (
         M4ExecutorImplementationBlockerRollup | None
     ) = None
+    workspace_m4_future_executor_handoff_integrated: bool = False
+    overview_includes_m4_future_executor_handoff: bool = False
+    diagnostics_include_m4_future_executor_handoff: bool = False
+    m4_future_executor_design_handoff: M4FutureExecutorDesignHandoff | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -2207,6 +2223,13 @@ class GuiObserverWorkspaceSurface:
                 self.m4_executor_implementation_blocker_rollup
             )
             if self.m4_executor_implementation_blocker_rollup
+            else None
+        )
+        payload["m4_future_executor_design_handoff"] = (
+            _public_safe_m4_future_executor_handoff_payload(
+                self.m4_future_executor_design_handoff
+            )
+            if self.m4_future_executor_design_handoff
             else None
         )
         return payload
@@ -13850,6 +13873,90 @@ def _workspace_m4_executor_implementation_blocker_diagnostics_html(
     )
 
 
+def _workspace_m4_future_executor_handoff_overview_markdown(
+    handoff: M4FutureExecutorDesignHandoff,
+) -> tuple[str, ...]:
+    return (
+        "M4 Future Executor Design Handoff / M4 未来执行器设计交接",
+        "Ready for Future Design Review Execution Disabled / 已准备供未来设计审查但执行禁用",
+        f"handoff_status={handoff.handoff_status}",
+        "ready_for_future_design_review=true",
+        "Ready for Executor Implementation / 已准备实现执行器",
+        "ready_for_executor_implementation=false",
+        "Ready for Real Execution / 已准备真实执行",
+        "ready_for_real_execution=false",
+        "command_planning_closed=true",
+        "implementation_blocked_now=true",
+    )
+
+
+def _workspace_m4_future_executor_handoff_diagnostics_markdown(
+    handoff: M4FutureExecutorDesignHandoff,
+) -> tuple[str, ...]:
+    return (
+        "Handoff Evidence / 交接证据",
+        *(f"- {value}" for value in handoff.handoff_evidence),
+        "Future Phase Sequence Required / 未来必要阶段顺序",
+        *(f"- {value}" for value in handoff.future_phase_sequence_required),
+        "Handoff Limitations / 交接限制",
+        *(f"- {value}" for value in handoff.handoff_limitations),
+        "Public-safe Handoff Summary / 公开安全交接摘要",
+        handoff.public_safe_handoff_summary,
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+    )
+
+
+def _workspace_m4_future_executor_handoff_overview_html(
+    handoff: M4FutureExecutorDesignHandoff,
+) -> str:
+    return (
+        '<section class="workspace-m4-future-executor-handoff" data-executed="false">'
+        "<h3>M4 Future Executor Design Handoff / M4 未来执行器设计交接</h3>"
+        "<p>Ready for Future Design Review Execution Disabled / "
+        "已准备供未来设计审查但执行禁用</p>"
+        f"<p>handoff_status={escape(handoff.handoff_status)}; "
+        "ready_for_future_design_review=true; "
+        "Ready for Executor Implementation / 已准备实现执行器: false; "
+        "Ready for Real Execution / 已准备真实执行: false; "
+        "command_planning_closed=true; implementation_blocked_now=true</p></section>"
+    )
+
+
+def _workspace_m4_future_executor_handoff_diagnostics_html(
+    handoff: M4FutureExecutorDesignHandoff,
+) -> str:
+    evidence = "".join(
+        f"<li>{escape(value)}</li>" for value in handoff.handoff_evidence
+    )
+    phases = "".join(
+        f"<li>{escape(value)}</li>"
+        for value in handoff.future_phase_sequence_required
+    )
+    limitations = "".join(
+        f"<li>{escape(value)}</li>" for value in handoff.handoff_limitations
+    )
+    return (
+        '<section class="workspace-m4-future-executor-handoff-diagnostics">'
+        f"<h4>Handoff Evidence / 交接证据</h4><ul>{evidence}</ul>"
+        f"<h4>Future Phase Sequence Required / 未来必要阶段顺序</h4><ul>{phases}</ul>"
+        f"<h4>Handoff Limitations / 交接限制</h4><ul>{limitations}</ul>"
+        "<h4>Public-safe Handoff Summary / 公开安全交接摘要</h4>"
+        f"<p>{escape(handoff.public_safe_handoff_summary)}</p>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p></section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -14156,6 +14263,18 @@ def _workspace_from_surface(
         m4_executor_implementation_blocker_rollup=(
             summary.m4_executor_implementation_blocker_rollup
         ),
+        workspace_m4_future_executor_handoff_integrated=(
+            summary.workspace_m4_future_executor_handoff_integrated
+        ),
+        overview_includes_m4_future_executor_handoff=(
+            summary.overview_includes_m4_future_executor_handoff
+        ),
+        diagnostics_include_m4_future_executor_handoff=(
+            summary.diagnostics_include_m4_future_executor_handoff
+        ),
+        m4_future_executor_design_handoff=(
+            summary.m4_future_executor_design_handoff
+        ),
     )
 
 
@@ -14214,6 +14333,7 @@ def build_observer_workspace(
     m4_executor_implementation_blocker_rollup: (
         M4ExecutorImplementationBlockerRollup | None
     ) = None,
+    m4_future_executor_design_handoff: M4FutureExecutorDesignHandoff | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -14676,6 +14796,19 @@ def build_observer_workspace(
         m4_executor_implementation_blocker_rollup=(
             m4_executor_implementation_blocker_rollup
         ),
+        workspace_m4_future_executor_handoff_integrated=bool(
+            m4_future_executor_design_handoff
+            and m4_future_executor_design_handoff.m4_future_executor_design_handoff_present
+        ),
+        overview_includes_m4_future_executor_handoff=bool(
+            m4_future_executor_design_handoff
+            and m4_future_executor_design_handoff.m4_future_executor_design_handoff_present
+        ),
+        diagnostics_include_m4_future_executor_handoff=bool(
+            m4_future_executor_design_handoff
+            and m4_future_executor_design_handoff.m4_future_executor_design_handoff_present
+        ),
+        m4_future_executor_design_handoff=m4_future_executor_design_handoff,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -16148,6 +16281,83 @@ def _workspace_m4_executor_implementation_blocker_is_safe(
     ))
 
 
+def _public_safe_m4_future_executor_handoff_payload(
+    handoff: M4FutureExecutorDesignHandoff,
+) -> JsonObject:
+    return {
+        "m4_future_executor_design_handoff_present": (
+            handoff.m4_future_executor_design_handoff_present
+        ),
+        "schema_version": handoff.schema_version,
+        "handoff_id": handoff.handoff_id,
+        "handoff_status": handoff.handoff_status,
+        "ready_for_future_design_review": handoff.ready_for_future_design_review,
+        "ready_for_executor_implementation": handoff.ready_for_executor_implementation,
+        "ready_for_real_execution": handoff.ready_for_real_execution,
+        "command_planning_closed": handoff.command_planning_closed,
+        "implementation_blocked_now": handoff.implementation_blocked_now,
+        "real_executor_implementation_allowed_now": (
+            handoff.real_executor_implementation_allowed_now
+        ),
+        "real_execution_allowed_now": handoff.real_execution_allowed_now,
+        "handoff_evidence": list(handoff.handoff_evidence),
+        "future_phase_sequence_required": list(
+            handoff.future_phase_sequence_required
+        ),
+        "handoff_limitations": list(handoff.handoff_limitations),
+        "provider_call_made": handoff.provider_call_made,
+        "command_executed": handoff.command_executed,
+        "automatic_retry_used": handoff.automatic_retry_used,
+        "background_worker_started": handoff.background_worker_started,
+        "production_db_touched": handoff.production_db_touched,
+        "canonical_state_mutated": handoff.canonical_state_mutated,
+        "review_enqueued": handoff.review_enqueued,
+        "table_loop_used": handoff.table_loop_used,
+        "behavior_memory_updated": handoff.behavior_memory_updated,
+        "public_safe_handoff_summary": handoff.public_safe_handoff_summary,
+        "public_safe": handoff.public_safe,
+        "dev_only": handoff.dev_only,
+        "not_authoritative": handoff.not_authoritative,
+    }
+
+
+def _workspace_m4_future_executor_handoff_is_safe(
+    handoff: M4FutureExecutorDesignHandoff | None,
+) -> bool:
+    if handoff is None or not handoff.m4_future_executor_design_handoff_present:
+        return False
+    if handoff.handoff_status != "ready_for_future_design_review_execution_disabled":
+        return False
+    if not all((
+        handoff.ready_for_future_design_review,
+        handoff.command_planning_closed,
+        handoff.implementation_blocked_now,
+        bool(handoff.handoff_evidence),
+        bool(handoff.future_phase_sequence_required),
+        bool(handoff.handoff_limitations),
+        bool(handoff.public_safe_handoff_summary),
+        handoff.public_safe,
+        handoff.dev_only,
+        handoff.not_authoritative,
+    )):
+        return False
+    return not any((
+        handoff.ready_for_executor_implementation,
+        handoff.ready_for_real_execution,
+        handoff.real_executor_implementation_allowed_now,
+        handoff.real_execution_allowed_now,
+        handoff.provider_call_made,
+        handoff.command_executed,
+        handoff.automatic_retry_used,
+        handoff.background_worker_started,
+        handoff.production_db_touched,
+        handoff.canonical_state_mutated,
+        handoff.review_enqueued,
+        handoff.table_loop_used,
+        handoff.behavior_memory_updated,
+    ))
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -16535,6 +16745,15 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             ),
         )):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_future_executor_handoff_integrated:
+        if not all((
+            workspace.overview_includes_m4_future_executor_handoff,
+            workspace.diagnostics_include_m4_future_executor_handoff,
+            _workspace_m4_future_executor_handoff_is_safe(
+                workspace.m4_future_executor_design_handoff
+            ),
+        )):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -16811,6 +17030,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_m4_future_executor_handoff_integrated
+            and workspace.m4_future_executor_design_handoff
+        ):
+            lines.extend(
+                _workspace_m4_future_executor_handoff_overview_markdown(
+                    workspace.m4_future_executor_design_handoff
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -17056,6 +17285,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_m4_executor_implementation_blocker_diagnostics_markdown(
                     workspace.m4_executor_implementation_blocker_rollup
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_future_executor_handoff_integrated
+            and workspace.m4_future_executor_design_handoff
+        ):
+            lines.extend(
+                _workspace_m4_future_executor_handoff_diagnostics_markdown(
+                    workspace.m4_future_executor_design_handoff
                 )
             )
         if (
@@ -17416,6 +17655,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.m4_executor_implementation_blocker_rollup
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_m4_future_executor_handoff_integrated
+            and workspace.m4_future_executor_design_handoff
+        ):
+            recovery_html += _workspace_m4_future_executor_handoff_overview_html(
+                workspace.m4_future_executor_design_handoff
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -17508,6 +17755,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_m4_executor_implementation_blocker_diagnostics_html(
                 workspace.m4_executor_implementation_blocker_rollup
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_future_executor_handoff_integrated
+            and workspace.m4_future_executor_design_handoff
+        ):
+            recovery_html += _workspace_m4_future_executor_handoff_diagnostics_html(
+                workspace.m4_future_executor_design_handoff
             )
         if (
             section.section_id == "overview"
@@ -18255,6 +18510,7 @@ def build_gui_observer_workspace_surface_summary(
     m4_executor_implementation_blocker_rollup: (
         M4ExecutorImplementationBlockerRollup | None
     ) = None,
+    m4_future_executor_design_handoff: M4FutureExecutorDesignHandoff | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -18285,6 +18541,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_command_planning_acceptance_gate,
         m4_command_planning_closure_record,
         m4_executor_implementation_blocker_rollup,
+        m4_future_executor_design_handoff,
     )
     advanced = next(
         (
@@ -18625,6 +18882,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         m4_executor_implementation_blocker_rollup=(
             workspace.m4_executor_implementation_blocker_rollup
+        ),
+        workspace_m4_future_executor_handoff_integrated=(
+            workspace.workspace_m4_future_executor_handoff_integrated
+        ),
+        overview_includes_m4_future_executor_handoff=(
+            workspace.overview_includes_m4_future_executor_handoff
+        ),
+        diagnostics_include_m4_future_executor_handoff=(
+            workspace.diagnostics_include_m4_future_executor_handoff
+        ),
+        m4_future_executor_design_handoff=(
+            workspace.m4_future_executor_design_handoff
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -19025,6 +19294,15 @@ def sanitize_gui_observer_workspace_surface(
             ),
         )):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_future_executor_handoff_integrated:
+        if not all((
+            summary.overview_includes_m4_future_executor_handoff,
+            summary.diagnostics_include_m4_future_executor_handoff,
+            _workspace_m4_future_executor_handoff_is_safe(
+                summary.m4_future_executor_design_handoff
+            ),
+        )):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -19234,6 +19512,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_m4_future_executor_handoff_overview_markdown(
+                summary.m4_future_executor_design_handoff
+            )
+            if summary.workspace_m4_future_executor_handoff_integrated
+            and summary.m4_future_executor_design_handoff
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -19437,6 +19723,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_m4_executor_implementation_blocker_integrated
             and summary.m4_executor_implementation_blocker_rollup
+            else ()
+        ),
+        *(
+            _workspace_m4_future_executor_handoff_diagnostics_markdown(
+                summary.m4_future_executor_design_handoff
+            )
+            if summary.workspace_m4_future_executor_handoff_integrated
+            and summary.m4_future_executor_design_handoff
             else ()
         ),
         *(
@@ -19771,6 +20065,16 @@ def render_gui_observer_workspace_surface_html(
         )
         diagnostics_recovery_html += _workspace_m4_executor_implementation_blocker_diagnostics_html(
             summary.m4_executor_implementation_blocker_rollup
+        )
+    if (
+        summary.workspace_m4_future_executor_handoff_integrated
+        and summary.m4_future_executor_design_handoff
+    ):
+        overview_recovery_html += _workspace_m4_future_executor_handoff_overview_html(
+            summary.m4_future_executor_design_handoff
+        )
+        diagnostics_recovery_html += _workspace_m4_future_executor_handoff_diagnostics_html(
+            summary.m4_future_executor_design_handoff
         )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
@@ -24069,6 +24373,157 @@ def render_workspace_m4_executor_implementation_blocker_smoke_markdown(
         "Strictly Forbidden Now / 当前严格禁止",
         *(f"- {value}" for value in payload.get("strictly_forbidden_now") or []),
         "Public-safe Blocker Rollup Summary / 公开安全阻止汇总摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    )))
+
+
+def build_workspace_m4_future_executor_handoff_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    handoff: M4FutureExecutorDesignHandoff,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        m4_future_executor_design_handoff=handoff,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        m4_future_executor_design_handoff=handoff,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+        + surface_markdown
+        + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    required = (
+        "M4 Future Executor Design Handoff / M4 未来执行器设计交接",
+        "Ready for Future Design Review Execution Disabled / 已准备供未来设计审查但执行禁用",
+        "Ready for Executor Implementation / 已准备实现执行器",
+        "Ready for Real Execution / 已准备真实执行",
+        "Handoff Evidence / 交接证据",
+        "Future Phase Sequence Required / 未来必要阶段顺序",
+        "Handoff Limitations / 交接限制",
+        "Public-safe Handoff Summary / 公开安全交接摘要",
+    )
+    required_visible = all(
+        text in markdown
+        and text in html
+        and text in surface_markdown
+        and text in surface_html
+        for text in required
+    )
+    unsafe = replace(
+        handoff,
+        public_safe_handoff_summary="<script>alert(1)</script>",
+    )
+    unsafe_html = render_observer_workspace_html(build_observer_workspace(
+        playback_summary,
+        m4_future_executor_design_handoff=unsafe,
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in (html + surface_html).casefold()
+    remote = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    success = all((
+        workspace.workspace_m4_future_executor_handoff_integrated,
+        workspace.overview_includes_m4_future_executor_handoff,
+        workspace.diagnostics_include_m4_future_executor_handoff,
+        surface.workspace_m4_future_executor_handoff_integrated,
+        _workspace_m4_future_executor_handoff_is_safe(handoff),
+        required_visible,
+        escape_ok,
+        not html_script,
+        not remote,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        "workspace_m4_future_executor_handoff_integrated": (
+            workspace.workspace_m4_future_executor_handoff_integrated
+        ),
+        "overview_includes_m4_future_executor_handoff": (
+            workspace.overview_includes_m4_future_executor_handoff
+        ),
+        "diagnostics_include_m4_future_executor_handoff": (
+            workspace.diagnostics_include_m4_future_executor_handoff
+        ),
+        **_public_safe_m4_future_executor_handoff_payload(handoff),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_m4_future_executor_handoff_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section("\n".join((
+        "# Workspace M4 future executor handoff smoke", "",
+        "工作区 M4 未来执行器设计交接 smoke", "",
+        "M4 Future Executor Design Handoff / M4 未来执行器设计交接",
+        "Ready for Future Design Review Execution Disabled / 已准备供未来设计审查但执行禁用",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"handoff_status={payload.get('handoff_status') or 'none'}",
+        "workspace_m4_future_executor_handoff_integrated=true",
+        "overview_includes_m4_future_executor_handoff=true",
+        "diagnostics_include_m4_future_executor_handoff=true",
+        "ready_for_future_design_review=true",
+        "Ready for Executor Implementation / 已准备实现执行器",
+        "ready_for_executor_implementation=false",
+        "Ready for Real Execution / 已准备真实执行",
+        "ready_for_real_execution=false",
+        "command_planning_closed=true", "implementation_blocked_now=true",
+        "Handoff Evidence / 交接证据",
+        *(f"- {value}" for value in payload.get("handoff_evidence") or []),
+        "Future Phase Sequence Required / 未来必要阶段顺序",
+        *(f"- {value}" for value in payload.get("future_phase_sequence_required") or []),
+        "Handoff Limitations / 交接限制",
+        *(f"- {value}" for value in payload.get("handoff_limitations") or []),
+        "Public-safe Handoff Summary / 公开安全交接摘要",
         "provider_call_made=false", "command_executed=false",
         "automatic_retry_used=false", "background_worker_started=false",
         "production_db_touched=false", "canonical_state_mutated=false",
