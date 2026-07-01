@@ -52,6 +52,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4DesignReviewClosureRecord,
     M4ExecutorDesignSafetyMilestoneClosure,
     PostM4ExecutorTransitionGuard,
+    PostM4AllowedWorkRegistry,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1728,6 +1729,10 @@ class ObserverWorkspace:
     overview_includes_post_m4_executor_transition_guard: bool = False
     diagnostics_include_post_m4_executor_transition_guard: bool = False
     post_m4_executor_transition_guard: PostM4ExecutorTransitionGuard | None = None
+    workspace_post_m4_allowed_work_registry_integrated: bool = False
+    overview_includes_post_m4_allowed_work_registry: bool = False
+    diagnostics_include_post_m4_allowed_work_registry: bool = False
+    post_m4_allowed_work_registry: PostM4AllowedWorkRegistry | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1939,6 +1944,13 @@ class ObserverWorkspace:
             if self.post_m4_executor_transition_guard
             else None
         )
+        payload["post_m4_allowed_work_registry"] = (
+            _public_safe_post_m4_allowed_work_registry_payload(
+                self.post_m4_allowed_work_registry
+            )
+            if self.post_m4_allowed_work_registry
+            else None
+        )
         return payload
 
 
@@ -2118,6 +2130,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_post_m4_executor_transition_guard: bool = False
     diagnostics_include_post_m4_executor_transition_guard: bool = False
     post_m4_executor_transition_guard: PostM4ExecutorTransitionGuard | None = None
+    workspace_post_m4_allowed_work_registry_integrated: bool = False
+    overview_includes_post_m4_allowed_work_registry: bool = False
+    diagnostics_include_post_m4_allowed_work_registry: bool = False
+    post_m4_allowed_work_registry: PostM4AllowedWorkRegistry | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -2326,6 +2342,13 @@ class GuiObserverWorkspaceSurface:
                 self.post_m4_executor_transition_guard
             )
             if self.post_m4_executor_transition_guard
+            else None
+        )
+        payload["post_m4_allowed_work_registry"] = (
+            _public_safe_post_m4_allowed_work_registry_payload(
+                self.post_m4_allowed_work_registry
+            )
+            if self.post_m4_allowed_work_registry
             else None
         )
         return payload
@@ -14396,6 +14419,85 @@ def _workspace_post_m4_executor_transition_guard_diagnostics_html(
     )
 
 
+def _workspace_post_m4_allowed_work_registry_overview_markdown(
+    registry: PostM4AllowedWorkRegistry,
+) -> tuple[str, ...]:
+    return (
+        "Post-M4 Allowed Work Registry / M4 后允许工作注册表",
+        "Non-executing Review Work Only / 仅非执行审查工作",
+        f"registry_status={registry.registry_status}",
+        "m4_executor_design_safety_closed=true",
+        "executor_implementation_allowed_now=false",
+        "real_execution_allowed_now=false",
+        "m5_or_future_executor_work_authorized_now=false",
+    )
+
+
+def _workspace_post_m4_allowed_work_registry_diagnostics_markdown(
+    registry: PostM4AllowedWorkRegistry,
+) -> tuple[str, ...]:
+    return (
+        "Allowed Work Categories / 允许工作类别",
+        *(f"- {value}" for value in registry.allowed_work_categories),
+        "Forbidden Work Categories / 禁止工作类别",
+        *(f"- {value}" for value in registry.forbidden_work_categories),
+        "Requires Explicit New Phase Authorization For / 需要明确新阶段授权",
+        *(
+            f"- {value}"
+            for value in registry.requires_explicit_new_phase_authorization_for
+        ),
+        "Public-safe Allowed Work Registry Summary / 公开安全允许工作注册表摘要",
+        registry.public_safe_allowed_work_registry_summary,
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false",
+    )
+
+
+def _workspace_post_m4_allowed_work_registry_overview_html(
+    registry: PostM4AllowedWorkRegistry,
+) -> str:
+    return (
+        '<section class="workspace-post-m4-allowed-work-registry" data-executed="false">'
+        "<h3>Post-M4 Allowed Work Registry / M4 后允许工作注册表</h3>"
+        "<p>Non-executing Review Work Only / 仅非执行审查工作</p>"
+        f"<p>registry_status={escape(registry.registry_status)}; "
+        "m4_executor_design_safety_closed=true; "
+        "executor_implementation_allowed_now=false; real_execution_allowed_now=false; "
+        "m5_or_future_executor_work_authorized_now=false</p></section>"
+    )
+
+
+def _workspace_post_m4_allowed_work_registry_diagnostics_html(
+    registry: PostM4AllowedWorkRegistry,
+) -> str:
+    allowed = "".join(
+        f"<li>{escape(value)}</li>" for value in registry.allowed_work_categories
+    )
+    forbidden = "".join(
+        f"<li>{escape(value)}</li>" for value in registry.forbidden_work_categories
+    )
+    authorization = "".join(
+        f"<li>{escape(value)}</li>"
+        for value in registry.requires_explicit_new_phase_authorization_for
+    )
+    return (
+        '<section class="workspace-post-m4-allowed-work-registry-diagnostics">'
+        f"<h4>Allowed Work Categories / 允许工作类别</h4><ul>{allowed}</ul>"
+        f"<h4>Forbidden Work Categories / 禁止工作类别</h4><ul>{forbidden}</ul>"
+        "<h4>Requires Explicit New Phase Authorization For / 需要明确新阶段授权</h4>"
+        f"<ul>{authorization}</ul>"
+        "<h4>Public-safe Allowed Work Registry Summary / 公开安全允许工作注册表摘要</h4>"
+        f"<p>{escape(registry.public_safe_allowed_work_registry_summary)}</p>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p></section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -14762,6 +14864,16 @@ def _workspace_from_surface(
         post_m4_executor_transition_guard=(
             summary.post_m4_executor_transition_guard
         ),
+        workspace_post_m4_allowed_work_registry_integrated=(
+            summary.workspace_post_m4_allowed_work_registry_integrated
+        ),
+        overview_includes_post_m4_allowed_work_registry=(
+            summary.overview_includes_post_m4_allowed_work_registry
+        ),
+        diagnostics_include_post_m4_allowed_work_registry=(
+            summary.diagnostics_include_post_m4_allowed_work_registry
+        ),
+        post_m4_allowed_work_registry=summary.post_m4_allowed_work_registry,
     )
 
 
@@ -14827,6 +14939,7 @@ def build_observer_workspace(
         M4ExecutorDesignSafetyMilestoneClosure | None
     ) = None,
     post_m4_executor_transition_guard: PostM4ExecutorTransitionGuard | None = None,
+    post_m4_allowed_work_registry: PostM4AllowedWorkRegistry | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -15356,6 +15469,19 @@ def build_observer_workspace(
             and post_m4_executor_transition_guard.post_m4_executor_transition_guard_present
         ),
         post_m4_executor_transition_guard=post_m4_executor_transition_guard,
+        workspace_post_m4_allowed_work_registry_integrated=bool(
+            post_m4_allowed_work_registry
+            and post_m4_allowed_work_registry.post_m4_allowed_work_registry_present
+        ),
+        overview_includes_post_m4_allowed_work_registry=bool(
+            post_m4_allowed_work_registry
+            and post_m4_allowed_work_registry.post_m4_allowed_work_registry_present
+        ),
+        diagnostics_include_post_m4_allowed_work_registry=bool(
+            post_m4_allowed_work_registry
+            and post_m4_allowed_work_registry.post_m4_allowed_work_registry_present
+        ),
+        post_m4_allowed_work_registry=post_m4_allowed_work_registry,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -17236,6 +17362,77 @@ def _workspace_post_m4_executor_transition_guard_is_safe(
     ))
 
 
+def _public_safe_post_m4_allowed_work_registry_payload(
+    registry: PostM4AllowedWorkRegistry,
+) -> JsonObject:
+    return {
+        "post_m4_allowed_work_registry_present": (
+            registry.post_m4_allowed_work_registry_present
+        ),
+        "schema_version": registry.schema_version,
+        "allowed_work_registry_id": registry.allowed_work_registry_id,
+        "registry_status": registry.registry_status,
+        "m4_executor_design_safety_closed": registry.m4_executor_design_safety_closed,
+        "executor_implementation_allowed_now": registry.executor_implementation_allowed_now,
+        "real_execution_allowed_now": registry.real_execution_allowed_now,
+        "m5_or_future_executor_work_authorized_now": (
+            registry.m5_or_future_executor_work_authorized_now
+        ),
+        "allowed_work_categories": list(registry.allowed_work_categories),
+        "forbidden_work_categories": list(registry.forbidden_work_categories),
+        "requires_explicit_new_phase_authorization_for": list(
+            registry.requires_explicit_new_phase_authorization_for
+        ),
+        "provider_call_made": registry.provider_call_made,
+        "command_executed": registry.command_executed,
+        "automatic_retry_used": registry.automatic_retry_used,
+        "background_worker_started": registry.background_worker_started,
+        "production_db_touched": registry.production_db_touched,
+        "canonical_state_mutated": registry.canonical_state_mutated,
+        "review_enqueued": registry.review_enqueued,
+        "table_loop_used": registry.table_loop_used,
+        "behavior_memory_updated": registry.behavior_memory_updated,
+        "public_safe_allowed_work_registry_summary": (
+            registry.public_safe_allowed_work_registry_summary
+        ),
+        "public_safe": registry.public_safe,
+        "dev_only": registry.dev_only,
+        "not_authoritative": registry.not_authoritative,
+    }
+
+
+def _workspace_post_m4_allowed_work_registry_is_safe(
+    registry: PostM4AllowedWorkRegistry | None,
+) -> bool:
+    if registry is None or not registry.post_m4_allowed_work_registry_present:
+        return False
+    if registry.registry_status != "non_executing_review_work_only":
+        return False
+    if not all((
+        registry.m4_executor_design_safety_closed,
+        bool(registry.allowed_work_categories),
+        bool(registry.forbidden_work_categories),
+        bool(registry.requires_explicit_new_phase_authorization_for),
+        bool(registry.public_safe_allowed_work_registry_summary),
+        registry.public_safe, registry.dev_only, registry.not_authoritative,
+    )):
+        return False
+    return not any((
+        registry.executor_implementation_allowed_now,
+        registry.real_execution_allowed_now,
+        registry.m5_or_future_executor_work_authorized_now,
+        registry.provider_call_made,
+        registry.command_executed,
+        registry.automatic_retry_used,
+        registry.background_worker_started,
+        registry.production_db_touched,
+        registry.canonical_state_mutated,
+        registry.review_enqueued,
+        registry.table_loop_used,
+        registry.behavior_memory_updated,
+    ))
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -17668,6 +17865,15 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             ),
         )):
             return _empty_observer_workspace()
+    if workspace.workspace_post_m4_allowed_work_registry_integrated:
+        if not all((
+            workspace.overview_includes_post_m4_allowed_work_registry,
+            workspace.diagnostics_include_post_m4_allowed_work_registry,
+            _workspace_post_m4_allowed_work_registry_is_safe(
+                workspace.post_m4_allowed_work_registry
+            ),
+        )):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -17994,6 +18200,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_post_m4_allowed_work_registry_integrated
+            and workspace.post_m4_allowed_work_registry
+        ):
+            lines.extend(
+                _workspace_post_m4_allowed_work_registry_overview_markdown(
+                    workspace.post_m4_allowed_work_registry
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -18289,6 +18505,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_post_m4_executor_transition_guard_diagnostics_markdown(
                     workspace.post_m4_executor_transition_guard
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_post_m4_allowed_work_registry_integrated
+            and workspace.post_m4_allowed_work_registry
+        ):
+            lines.extend(
+                _workspace_post_m4_allowed_work_registry_diagnostics_markdown(
+                    workspace.post_m4_allowed_work_registry
                 )
             )
         if (
@@ -18689,6 +18915,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.post_m4_executor_transition_guard
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_post_m4_allowed_work_registry_integrated
+            and workspace.post_m4_allowed_work_registry
+        ):
+            recovery_html += _workspace_post_m4_allowed_work_registry_overview_html(
+                workspace.post_m4_allowed_work_registry
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -18821,6 +19055,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_post_m4_executor_transition_guard_diagnostics_html(
                 workspace.post_m4_executor_transition_guard
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_post_m4_allowed_work_registry_integrated
+            and workspace.post_m4_allowed_work_registry
+        ):
+            recovery_html += _workspace_post_m4_allowed_work_registry_diagnostics_html(
+                workspace.post_m4_allowed_work_registry
             )
         if (
             section.section_id == "overview"
@@ -19575,6 +19817,7 @@ def build_gui_observer_workspace_surface_summary(
         M4ExecutorDesignSafetyMilestoneClosure | None
     ) = None,
     post_m4_executor_transition_guard: PostM4ExecutorTransitionGuard | None = None,
+    post_m4_allowed_work_registry: PostM4AllowedWorkRegistry | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -19610,6 +19853,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_design_review_closure_record,
         m4_executor_design_safety_milestone_closure,
         post_m4_executor_transition_guard,
+        post_m4_allowed_work_registry,
     )
     advanced = next(
         (
@@ -20011,6 +20255,16 @@ def build_gui_observer_workspace_surface_summary(
         post_m4_executor_transition_guard=(
             workspace.post_m4_executor_transition_guard
         ),
+        workspace_post_m4_allowed_work_registry_integrated=(
+            workspace.workspace_post_m4_allowed_work_registry_integrated
+        ),
+        overview_includes_post_m4_allowed_work_registry=(
+            workspace.overview_includes_post_m4_allowed_work_registry
+        ),
+        diagnostics_include_post_m4_allowed_work_registry=(
+            workspace.diagnostics_include_post_m4_allowed_work_registry
+        ),
+        post_m4_allowed_work_registry=workspace.post_m4_allowed_work_registry,
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
         archive_created=workspace.archive_created,
@@ -20455,6 +20709,15 @@ def sanitize_gui_observer_workspace_surface(
             ),
         )):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_post_m4_allowed_work_registry_integrated:
+        if not all((
+            summary.overview_includes_post_m4_allowed_work_registry,
+            summary.diagnostics_include_post_m4_allowed_work_registry,
+            _workspace_post_m4_allowed_work_registry_is_safe(
+                summary.post_m4_allowed_work_registry
+            ),
+        )):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -20704,6 +20967,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_post_m4_allowed_work_registry_overview_markdown(
+                summary.post_m4_allowed_work_registry
+            )
+            if summary.workspace_post_m4_allowed_work_registry_integrated
+            and summary.post_m4_allowed_work_registry
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -20947,6 +21218,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_post_m4_executor_transition_guard_integrated
             and summary.post_m4_executor_transition_guard
+            else ()
+        ),
+        *(
+            _workspace_post_m4_allowed_work_registry_diagnostics_markdown(
+                summary.post_m4_allowed_work_registry
+            )
+            if summary.workspace_post_m4_allowed_work_registry_integrated
+            and summary.post_m4_allowed_work_registry
             else ()
         ),
         *(
@@ -21331,6 +21610,16 @@ def render_gui_observer_workspace_surface_html(
         )
         diagnostics_recovery_html += _workspace_post_m4_executor_transition_guard_diagnostics_html(
             summary.post_m4_executor_transition_guard
+        )
+    if (
+        summary.workspace_post_m4_allowed_work_registry_integrated
+        and summary.post_m4_allowed_work_registry
+    ):
+        overview_recovery_html += _workspace_post_m4_allowed_work_registry_overview_html(
+            summary.post_m4_allowed_work_registry
+        )
+        diagnostics_recovery_html += _workspace_post_m4_allowed_work_registry_diagnostics_html(
+            summary.post_m4_allowed_work_registry
         )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
@@ -26371,6 +26660,144 @@ def render_workspace_post_m4_executor_transition_guard_smoke_markdown(
         "Strictly Forbidden Now / 当前严格禁止",
         *(f"- {value}" for value in payload.get("strictly_forbidden_now") or []),
         "Public-safe Transition Guard Summary / 公开安全过渡保护摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    )))
+
+
+def build_workspace_post_m4_allowed_work_registry_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    registry: PostM4AllowedWorkRegistry,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        post_m4_allowed_work_registry=registry,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        post_m4_allowed_work_registry=registry,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown + html + surface_markdown + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    required = (
+        "Post-M4 Allowed Work Registry / M4 后允许工作注册表",
+        "Non-executing Review Work Only / 仅非执行审查工作",
+        "Allowed Work Categories / 允许工作类别",
+        "Forbidden Work Categories / 禁止工作类别",
+        "Requires Explicit New Phase Authorization For / 需要明确新阶段授权",
+        "Public-safe Allowed Work Registry Summary / 公开安全允许工作注册表摘要",
+    )
+    required_visible = all(
+        text in markdown and text in html
+        and text in surface_markdown and text in surface_html
+        for text in required
+    )
+    unsafe = replace(
+        registry,
+        public_safe_allowed_work_registry_summary="<script>alert(1)</script>",
+    )
+    unsafe_html = render_observer_workspace_html(build_observer_workspace(
+        playback_summary,
+        post_m4_allowed_work_registry=unsafe,
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in (html + surface_html).casefold()
+    remote = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    success = all((
+        workspace.workspace_post_m4_allowed_work_registry_integrated,
+        workspace.overview_includes_post_m4_allowed_work_registry,
+        workspace.diagnostics_include_post_m4_allowed_work_registry,
+        surface.workspace_post_m4_allowed_work_registry_integrated,
+        _workspace_post_m4_allowed_work_registry_is_safe(registry),
+        required_visible, escape_ok, not html_script, not remote, not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        "workspace_post_m4_allowed_work_registry_integrated": (
+            workspace.workspace_post_m4_allowed_work_registry_integrated
+        ),
+        "overview_includes_post_m4_allowed_work_registry": (
+            workspace.overview_includes_post_m4_allowed_work_registry
+        ),
+        "diagnostics_include_post_m4_allowed_work_registry": (
+            workspace.diagnostics_include_post_m4_allowed_work_registry
+        ),
+        **_public_safe_post_m4_allowed_work_registry_payload(registry),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_post_m4_allowed_work_registry_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section("\n".join((
+        "# Workspace post-M4 allowed work registry smoke", "",
+        "工作区 M4 后允许工作注册表 smoke", "",
+        "Post-M4 Allowed Work Registry / M4 后允许工作注册表",
+        "Non-executing Review Work Only / 仅非执行审查工作",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"registry_status={payload.get('registry_status') or 'none'}",
+        "workspace_post_m4_allowed_work_registry_integrated=true",
+        "overview_includes_post_m4_allowed_work_registry=true",
+        "diagnostics_include_post_m4_allowed_work_registry=true",
+        "m4_executor_design_safety_closed=true",
+        "executor_implementation_allowed_now=false",
+        "real_execution_allowed_now=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "Allowed Work Categories / 允许工作类别",
+        *(f"- {value}" for value in payload.get("allowed_work_categories") or []),
+        "Forbidden Work Categories / 禁止工作类别",
+        *(f"- {value}" for value in payload.get("forbidden_work_categories") or []),
+        "Requires Explicit New Phase Authorization For / 需要明确新阶段授权",
+        *(f"- {value}" for value in payload.get("requires_explicit_new_phase_authorization_for") or []),
+        "Public-safe Allowed Work Registry Summary / 公开安全允许工作注册表摘要",
         "provider_call_made=false", "command_executed=false",
         "automatic_retry_used=false", "background_worker_started=false",
         "production_db_touched=false", "canonical_state_mutated=false",

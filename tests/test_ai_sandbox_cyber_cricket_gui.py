@@ -280,6 +280,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_JSON_NAME,
     POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_MD_NAME,
     POST_M4_ALLOWED_WORK_REGISTRY_PREVIEW_NAME,
+    WORKSPACE_POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_JSON_NAME,
+    WORKSPACE_POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_MD_NAME,
+    WORKSPACE_POST_M4_ALLOWED_WORK_REGISTRY_PREVIEW_NAME,
+    POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_JSON_NAME,
+    POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_MD_NAME,
+    POST_M4_DESIGN_REVIEW_PACKET_INDEX_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -4423,6 +4429,51 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_JSON_NAME).exists()
     assert (tmp_path / POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_MD_NAME).exists()
     assert (tmp_path / POST_M4_ALLOWED_WORK_REGISTRY_PREVIEW_NAME).exists()
+    workspace_registry = payload[
+        "workspace_post_m4_allowed_work_registry_smoke_summary"
+    ]
+    assert workspace_registry["success"] is True
+    assert workspace_registry[
+        "workspace_post_m4_allowed_work_registry_integrated"
+    ] is True
+    assert workspace_registry["executor_implementation_allowed_now"] is False
+    assert workspace_registry["real_execution_allowed_now"] is False
+    assert workspace_registry["m5_or_future_executor_work_authorized_now"] is False
+    assert workspace_registry["forbidden_hits"] == []
+    assert (
+        tmp_path / WORKSPACE_POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_POST_M4_ALLOWED_WORK_REGISTRY_PREVIEW_NAME
+    ).exists()
+    packet_index = payload["post_m4_design_review_packet_index_smoke_summary"]
+    assert packet_index["success"] is True
+    assert packet_index["packet_index_status"] == (
+        "indexed_for_non_executing_design_review"
+    )
+    assert packet_index["packet_ready_for_human_design_review"] is True
+    assert packet_index["packet_ready_for_executor_implementation"] is False
+    assert packet_index["packet_ready_for_real_execution"] is False
+    assert packet_index["m5_or_future_executor_work_authorized_now"] is False
+    assert "post_m4_allowed_work_registry" in packet_index["indexed_sections"]
+    assert "no_file_copy" in packet_index["non_goals"]
+    assert "human_design_review_navigation" in packet_index[
+        "allowed_next_review_uses"
+    ]
+    assert packet_index["file_copy_performed"] is False
+    assert packet_index["archive_created"] is False
+    assert packet_index["upload_performed"] is False
+    assert packet_index["email_sent"] is False
+    assert packet_index["filesystem_search_performed"] is False
+    assert packet_index["forbidden_hits"] == []
+    assert (
+        tmp_path / POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_JSON_NAME
+    ).exists()
+    assert (tmp_path / POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_MD_NAME).exists()
+    assert (tmp_path / POST_M4_DESIGN_REVIEW_PACKET_INDEX_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -7456,6 +7507,42 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     ):
         assert text in allowed_registry_md
     assert "Post-M4 Allowed Work Registry" in allowed_registry_html
+    workspace_registry_md = (
+        tmp_path / WORKSPACE_POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_registry_html = (
+        tmp_path / WORKSPACE_POST_M4_ALLOWED_WORK_REGISTRY_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "workspace_post_m4_allowed_work_registry_integrated=true" in (
+        workspace_registry_md
+    )
+    assert "Post-M4 Allowed Work Registry" in workspace_registry_html
+    assert "Public-safe Allowed Work Registry Summary" in workspace_registry_html
+    packet_index_md = (
+        tmp_path / POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    packet_index_html = (
+        tmp_path / POST_M4_DESIGN_REVIEW_PACKET_INDEX_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Post-M4 Design Review Packet Index / M4 后设计审查包索引",
+        "Indexed for Non-executing Design Review / 已索引用于非执行设计审查",
+        "Indexed Sections / 已索引章节",
+        "Non-goals / 非目标",
+        "Allowed Next Review Uses / 允许的下一步审查用途",
+        "Public-safe Packet Index Summary / 公开安全审查包索引摘要",
+        "packet_ready_for_human_design_review=true",
+        "packet_ready_for_executor_implementation=false",
+        "packet_ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "file_copy_performed=false",
+        "archive_created=false",
+        "upload_performed=false",
+        "email_sent=false",
+        "filesystem_search_performed=false",
+    ):
+        assert text in packet_index_md
+    assert "Post-M4 Design Review Packet Index" in packet_index_html
     for output in (
         workspace_acceptance_md,
         workspace_acceptance_html,
@@ -7489,6 +7576,10 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         workspace_guard_html,
         allowed_registry_md,
         allowed_registry_html,
+        workspace_registry_md,
+        workspace_registry_html,
+        packet_index_md,
+        packet_index_html,
     ):
         for marker in (
             "raw_provider_body=",
@@ -7514,6 +7605,8 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         + transition_guard_html
         + workspace_guard_html
         + allowed_registry_html
+        + workspace_registry_html
+        + packet_index_html
     ).casefold()
     assert "<script" not in public_html
     assert "src=" not in public_html

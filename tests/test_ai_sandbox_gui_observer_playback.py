@@ -84,6 +84,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m4_design_review_closure_smoke_summary,
     build_workspace_m4_executor_design_safety_milestone_closure_smoke_summary,
     build_workspace_post_m4_executor_transition_guard_smoke_summary,
+    build_workspace_post_m4_allowed_work_registry_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -175,6 +176,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m4_design_review_closure_smoke_markdown,
     render_workspace_m4_executor_design_safety_milestone_closure_smoke_markdown,
     render_workspace_post_m4_executor_transition_guard_smoke_markdown,
+    render_workspace_post_m4_allowed_work_registry_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -221,6 +223,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4DesignReviewClosureRecord,
     M4ExecutorDesignSafetyMilestoneClosure,
     PostM4ExecutorTransitionGuard,
+    PostM4AllowedWorkRegistry,
     build_m4_recovery_executor_feature_flag_stub,
     build_m4_manual_operator_confirmation_ui_stub,
     build_m4_post_execution_audit_receipt_schema_stub,
@@ -8307,6 +8310,101 @@ def test_workspace_post_m4_transition_guard_is_public_safe_and_visible(
             "raw_provider_body=", "raw_model_output=", "private_notes", "secret_state",
         ):
             assert marker not in output
+    for key in (
+        "provider_call_made", "command_executed", "automatic_retry_used",
+        "background_worker_started", "production_db_touched",
+        "canonical_state_mutated", "review_enqueued", "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_workspace_post_m4_allowed_work_registry_is_public_safe_and_visible(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    registry = PostM4AllowedWorkRegistry(
+        post_m4_allowed_work_registry_present=True,
+        allowed_work_categories=(
+            "observer_workspace_summary",
+            "documentation_index",
+            "design_review_packet_export",
+            "human_review_notes_placeholder",
+            "non_executing_readiness_report",
+            "public_safe_status_dashboard",
+            "test_coverage_summary",
+        ),
+        forbidden_work_categories=(
+            "real_executor_implementation",
+            "feature_flag_activation",
+            "manual_operator_confirmation_ui_implementation",
+            "real_command_envelope_acceptance",
+            "real_receipt_emission",
+            "post_execution_state_transition",
+            "production_state_write",
+            "provider_call",
+            "command_execution",
+            "automatic_retry",
+            "background_worker_execution",
+        ),
+        requires_explicit_new_phase_authorization_for=(
+            "m5_executor_work",
+            "feature_flag_registry_implementation",
+            "manual_operator_confirmation_ui_implementation",
+            "localhost_executor_dry_run",
+            "real_receipt_emission",
+            "post_execution_state_transition",
+        ),
+        public_safe_allowed_work_registry_summary=(
+            "Only non-executing review and status work is allowed."
+        ),
+    )
+    workspace = build_observer_workspace(
+        playback,
+        post_m4_allowed_work_registry=registry,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        post_m4_allowed_work_registry=registry,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_post_m4_allowed_work_registry_smoke_summary(
+        playback,
+        registry,
+    )
+    smoke_markdown = render_workspace_post_m4_allowed_work_registry_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_post_m4_allowed_work_registry_integrated is True
+    assert workspace.overview_includes_post_m4_allowed_work_registry is True
+    assert workspace.diagnostics_include_post_m4_allowed_work_registry is True
+    assert surface.workspace_post_m4_allowed_work_registry_integrated is True
+    assert smoke["success"] is True
+    assert smoke["registry_status"] == "non_executing_review_work_only"
+    assert smoke["executor_implementation_allowed_now"] is False
+    assert smoke["real_execution_allowed_now"] is False
+    assert smoke["m5_or_future_executor_work_authorized_now"] is False
+    for text in (
+        "Post-M4 Allowed Work Registry / M4 后允许工作注册表",
+        "Non-executing Review Work Only / 仅非执行审查工作",
+        "Allowed Work Categories / 允许工作类别",
+        "Forbidden Work Categories / 禁止工作类别",
+        "Requires Explicit New Phase Authorization For / 需要明确新阶段授权",
+        "Public-safe Allowed Work Registry Summary / 公开安全允许工作注册表摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
     for key in (
         "provider_call_made", "command_executed", "automatic_retry_used",
         "background_worker_started", "production_db_touched",

@@ -87,6 +87,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_post_m4_executor_transition_guard_smoke_summary,
     build_post_m4_allowed_work_registry,
     build_post_m4_allowed_work_registry_smoke_summary,
+    build_post_m4_design_review_packet_index,
+    build_post_m4_design_review_packet_index_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -206,6 +208,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_post_m4_allowed_work_registry_html,
     render_post_m4_allowed_work_registry_markdown,
     render_post_m4_allowed_work_registry_smoke_markdown,
+    render_post_m4_design_review_packet_index_html,
+    render_post_m4_design_review_packet_index_markdown,
+    render_post_m4_design_review_packet_index_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -6398,6 +6403,32 @@ def test_m4_executor_design_safety_milestone_closure_is_review_only() -> None:
     registry_smoke_markdown = render_post_m4_allowed_work_registry_smoke_markdown(
         registry_smoke
     )
+    packet_index = build_post_m4_design_review_packet_index(
+        registry, guard, closure, design_closure, readiness, handoff, blocker,
+        planning_closure, validation_matrix, command_envelope, dry_receipt,
+        noop_contract,
+    )
+    unsafe_packet_index = build_post_m4_design_review_packet_index(
+        replace(registry, m5_or_future_executor_work_authorized_now=True),
+        guard, closure, design_closure, readiness, handoff, blocker,
+        planning_closure, validation_matrix, command_envelope, dry_receipt,
+        noop_contract,
+    )
+    packet_index_smoke = build_post_m4_design_review_packet_index_smoke_summary(
+        packet_index
+    )
+    packet_index_markdown = render_post_m4_design_review_packet_index_markdown(
+        packet_index
+    )
+    packet_index_html = render_post_m4_design_review_packet_index_html(replace(
+        packet_index,
+        public_safe_packet_index_summary="<script>alert(1)</script>",
+    ))
+    packet_index_smoke_markdown = (
+        render_post_m4_design_review_packet_index_smoke_markdown(
+            packet_index_smoke
+        )
+    )
     smoke = build_m4_executor_design_safety_milestone_closure_smoke_summary(
         closure
     )
@@ -6548,6 +6579,51 @@ def test_m4_executor_design_safety_milestone_closure_is_review_only() -> None:
     assert "registry_status=non_executing_review_work_only" in registry_smoke_markdown
     assert "<script>" not in registry_html
     assert "&lt;script&gt;" in registry_html
+    assert packet_index.post_m4_design_review_packet_index_present is True
+    assert packet_index.packet_index_status == (
+        "indexed_for_non_executing_design_review"
+    )
+    assert packet_index.packet_ready_for_human_design_review is True
+    assert packet_index.packet_ready_for_executor_implementation is False
+    assert packet_index.packet_ready_for_real_execution is False
+    assert packet_index.m5_or_future_executor_work_authorized_now is False
+    assert unsafe_packet_index.post_m4_design_review_packet_index_present is False
+    for value in (
+        "post_m4_allowed_work_registry",
+        "post_m4_executor_transition_guard",
+        "m4_executor_design_safety_milestone_closure",
+        "m4_command_validation_matrix",
+        "m4_noop_executor_contract",
+    ):
+        assert value in packet_index.indexed_sections
+    for value in (
+        "no_file_export", "no_file_copy", "no_archive_creation", "no_upload",
+        "no_email", "no_filesystem_search", "no_executor_implementation",
+        "no_real_execution",
+    ):
+        assert value in packet_index.non_goals
+    for value in (
+        "human_design_review_navigation", "status_report_reference",
+        "test_coverage_reference", "workspace_summary_reference",
+    ):
+        assert value in packet_index.allowed_next_review_uses
+    for value in (
+        packet_index.provider_call_made, packet_index.command_executed,
+        packet_index.automatic_retry_used, packet_index.background_worker_started,
+        packet_index.production_db_touched, packet_index.canonical_state_mutated,
+        packet_index.review_enqueued, packet_index.table_loop_used,
+        packet_index.behavior_memory_updated, packet_index.file_copy_performed,
+        packet_index.archive_created, packet_index.upload_performed,
+        packet_index.email_sent, packet_index.filesystem_search_performed,
+    ):
+        assert value is False
+    assert packet_index_smoke["success"] is True
+    assert packet_index_smoke["forbidden_hits"] == []
+    assert packet_index_smoke["html_escape_check_passed"] is True
+    assert "Post-M4 Design Review Packet Index" in packet_index_markdown
+    assert "packet_ready_for_real_execution=false" in packet_index_smoke_markdown
+    assert "<script>" not in packet_index_html
+    assert "&lt;script&gt;" in packet_index_html
 
 
 def test_recovery_module_has_no_runtime_side_effect_implementation() -> None:

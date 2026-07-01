@@ -2092,6 +2092,46 @@ class PostM4AllowedWorkRegistry:
         return payload
 
 
+@dataclass(frozen=True)
+class PostM4DesignReviewPacketIndex:
+    post_m4_design_review_packet_index_present: bool
+    schema_version: int = 1
+    design_review_packet_index_id: str = "post_m4_design_review_packet_index_v1"
+    packet_index_status: str = "indexed_for_non_executing_design_review"
+    packet_ready_for_human_design_review: bool = True
+    packet_ready_for_executor_implementation: bool = False
+    packet_ready_for_real_execution: bool = False
+    m5_or_future_executor_work_authorized_now: bool = False
+    indexed_sections: tuple[str, ...] = field(default_factory=tuple)
+    non_goals: tuple[str, ...] = field(default_factory=tuple)
+    allowed_next_review_uses: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    file_copy_performed: bool = False
+    archive_created: bool = False
+    upload_performed: bool = False
+    email_sent: bool = False
+    filesystem_search_performed: bool = False
+    public_safe_packet_index_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["indexed_sections"] = list(self.indexed_sections)
+        payload["non_goals"] = list(self.non_goals)
+        payload["allowed_next_review_uses"] = list(self.allowed_next_review_uses)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -2482,6 +2522,39 @@ POST_M4_NEW_PHASE_AUTHORIZATION_REQUIRED_FOR: tuple[str, ...] = (
     "localhost_executor_dry_run",
     "real_receipt_emission",
     "post_execution_state_transition",
+)
+
+POST_M4_DESIGN_REVIEW_PACKET_SECTIONS: tuple[str, ...] = (
+    "post_m4_allowed_work_registry",
+    "post_m4_executor_transition_guard",
+    "m4_executor_design_safety_milestone_closure",
+    "m4_design_review_closure",
+    "m4_design_review_readiness_gate",
+    "m4_future_executor_design_handoff",
+    "m4_executor_implementation_blocker_rollup",
+    "m4_command_planning_closure",
+    "m4_command_validation_matrix",
+    "m4_command_envelope_schema",
+    "m4_pre_execution_dry_command_receipt_stub",
+    "m4_noop_executor_contract",
+)
+
+POST_M4_DESIGN_REVIEW_PACKET_NON_GOALS: tuple[str, ...] = (
+    "no_file_export",
+    "no_file_copy",
+    "no_archive_creation",
+    "no_upload",
+    "no_email",
+    "no_filesystem_search",
+    "no_executor_implementation",
+    "no_real_execution",
+)
+
+POST_M4_DESIGN_REVIEW_PACKET_ALLOWED_USES: tuple[str, ...] = (
+    "human_design_review_navigation",
+    "status_report_reference",
+    "test_coverage_reference",
+    "workspace_summary_reference",
 )
 
 
@@ -19754,6 +19827,301 @@ def render_post_m4_allowed_work_registry_smoke_markdown(
     ))
 
 
+def build_post_m4_design_review_packet_index(
+    allowed_work_registry: PostM4AllowedWorkRegistry,
+    transition_guard: PostM4ExecutorTransitionGuard,
+    milestone_closure: M4ExecutorDesignSafetyMilestoneClosure,
+    design_review_closure: M4DesignReviewClosureRecord,
+    readiness_gate: M4DesignReviewReadinessGate,
+    handoff: M4FutureExecutorDesignHandoff,
+    blocker_rollup: M4ExecutorImplementationBlockerRollup,
+    command_planning_closure: M4CommandPlanningClosureRecord,
+    validation_matrix: M4FutureCommandValidationMatrixStub,
+    command_envelope: M4FutureExecutorCommandEnvelopeSchemaStub,
+    dry_receipt: M4PreExecutionDryCommandReceiptStub,
+    noop_contract: M4NoopRecoveryExecutorContractStub,
+) -> PostM4DesignReviewPacketIndex:
+    records_are_review_only = all((
+        allowed_work_registry.post_m4_allowed_work_registry_present,
+        allowed_work_registry.m4_executor_design_safety_closed,
+        not allowed_work_registry.executor_implementation_allowed_now,
+        not allowed_work_registry.real_execution_allowed_now,
+        not allowed_work_registry.m5_or_future_executor_work_authorized_now,
+        transition_guard.post_m4_executor_transition_guard_present,
+        not transition_guard.executor_implementation_allowed_now,
+        not transition_guard.real_execution_allowed_now,
+        milestone_closure.m4_executor_design_safety_milestone_closure_present,
+        milestone_closure.m4_executor_design_safety_closed,
+        not milestone_closure.ready_for_executor_implementation,
+        design_review_closure.m4_design_review_closure_record_present,
+        design_review_closure.design_review_package_closed,
+        not design_review_closure.ready_for_executor_implementation,
+        readiness_gate.m4_design_review_readiness_gate_present,
+        readiness_gate.ready_for_design_review,
+        not readiness_gate.ready_for_executor_implementation,
+        handoff.m4_future_executor_design_handoff_present,
+        handoff.implementation_blocked_now,
+        not handoff.real_executor_implementation_allowed_now,
+        blocker_rollup.m4_executor_implementation_blocker_rollup_present,
+        not blocker_rollup.real_executor_implementation_allowed_now,
+        command_planning_closure.m4_command_planning_closure_record_present,
+        command_planning_closure.command_planning_closed,
+        validation_matrix.m4_future_command_validation_matrix_stub_present,
+        validation_matrix.all_cases_blocked_now,
+        validation_matrix.all_cases_not_executed,
+        command_envelope.m4_future_executor_command_envelope_schema_stub_present,
+        not command_envelope.real_command_envelope_accepted,
+        dry_receipt.m4_pre_execution_dry_command_receipt_stub_present,
+        not dry_receipt.real_dry_command_receipt_emitted,
+        noop_contract.m4_noop_recovery_executor_contract_stub_present,
+        not noop_contract.real_executor_implemented,
+        not noop_contract.execution_enabled_now,
+    ))
+    if not records_are_review_only:
+        return _empty_post_m4_design_review_packet_index()
+    return sanitize_post_m4_design_review_packet_index(
+        PostM4DesignReviewPacketIndex(
+            post_m4_design_review_packet_index_present=True,
+            indexed_sections=POST_M4_DESIGN_REVIEW_PACKET_SECTIONS,
+            non_goals=POST_M4_DESIGN_REVIEW_PACKET_NON_GOALS,
+            allowed_next_review_uses=POST_M4_DESIGN_REVIEW_PACKET_ALLOWED_USES,
+            public_safe_packet_index_summary=(
+                "The post-M4 design-review packet indexes public-safe, "
+                "non-executing contracts for human review. It grants no "
+                "executor implementation or real-execution permission."
+            ),
+        )
+    )
+
+
+def sanitize_post_m4_design_review_packet_index(
+    packet_index: PostM4DesignReviewPacketIndex,
+) -> PostM4DesignReviewPacketIndex:
+    text = json.dumps(packet_index.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_post_m4_design_review_packet_index()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_post_m4_design_review_packet_index()
+    if packet_index.schema_version != 1:
+        return _empty_post_m4_design_review_packet_index()
+    if packet_index.design_review_packet_index_id != (
+        "post_m4_design_review_packet_index_v1"
+    ):
+        return _empty_post_m4_design_review_packet_index()
+    if packet_index.packet_index_status != (
+        "indexed_for_non_executing_design_review"
+    ):
+        return _empty_post_m4_design_review_packet_index()
+    if tuple(packet_index.indexed_sections) != POST_M4_DESIGN_REVIEW_PACKET_SECTIONS:
+        return _empty_post_m4_design_review_packet_index()
+    if tuple(packet_index.non_goals) != POST_M4_DESIGN_REVIEW_PACKET_NON_GOALS:
+        return _empty_post_m4_design_review_packet_index()
+    if tuple(packet_index.allowed_next_review_uses) != (
+        POST_M4_DESIGN_REVIEW_PACKET_ALLOWED_USES
+    ):
+        return _empty_post_m4_design_review_packet_index()
+    if not all((
+        packet_index.post_m4_design_review_packet_index_present,
+        packet_index.packet_ready_for_human_design_review,
+        bool(packet_index.indexed_sections),
+        bool(packet_index.non_goals),
+        bool(packet_index.allowed_next_review_uses),
+        bool(packet_index.public_safe_packet_index_summary),
+        packet_index.public_safe,
+        packet_index.dev_only,
+        packet_index.not_authoritative,
+    )):
+        return _empty_post_m4_design_review_packet_index()
+    if any((
+        packet_index.packet_ready_for_executor_implementation,
+        packet_index.packet_ready_for_real_execution,
+        packet_index.m5_or_future_executor_work_authorized_now,
+        packet_index.provider_call_made,
+        packet_index.command_executed,
+        packet_index.automatic_retry_used,
+        packet_index.background_worker_started,
+        packet_index.production_db_touched,
+        packet_index.canonical_state_mutated,
+        packet_index.review_enqueued,
+        packet_index.table_loop_used,
+        packet_index.behavior_memory_updated,
+        packet_index.file_copy_performed,
+        packet_index.archive_created,
+        packet_index.upload_performed,
+        packet_index.email_sent,
+        packet_index.filesystem_search_performed,
+    )):
+        return _empty_post_m4_design_review_packet_index()
+    return packet_index
+
+
+def render_post_m4_design_review_packet_index_markdown(
+    packet_index: PostM4DesignReviewPacketIndex,
+) -> str:
+    sections = "\n".join(f"- {value}" for value in packet_index.indexed_sections)
+    non_goals = "\n".join(f"- {value}" for value in packet_index.non_goals)
+    uses = "\n".join(
+        f"- {value}" for value in packet_index.allowed_next_review_uses
+    )
+    return "\n".join((
+        "# Post-M4 Design Review Packet Index / M4 后设计审查包索引", "",
+        "Indexed for Non-executing Design Review / 已索引用于非执行设计审查",
+        f"packet_index_status={packet_index.packet_index_status}",
+        "Packet Ready for Human Design Review / 审查包已准备供人工设计审查",
+        "packet_ready_for_human_design_review=true",
+        "Packet Ready for Executor Implementation / 审查包已准备实现执行器",
+        "packet_ready_for_executor_implementation=false",
+        "Packet Ready for Real Execution / 审查包已准备真实执行",
+        "packet_ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false", "",
+        "## Indexed Sections / 已索引章节", sections, "",
+        "## Non-goals / 非目标", non_goals, "",
+        "## Allowed Next Review Uses / 允许的下一步审查用途", uses, "",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "file_copy_performed=false", "archive_created=false",
+        "upload_performed=false", "email_sent=false",
+        "filesystem_search_performed=false", "production_db_touched=false",
+        "canonical_state_mutated=false", "review_enqueued=false",
+        "table_loop_used=false", "behavior_memory_updated=false", "",
+        "## Public-safe Packet Index Summary / 公开安全审查包索引摘要",
+        packet_index.public_safe_packet_index_summary,
+    ))
+
+
+def render_post_m4_design_review_packet_index_html(
+    packet_index: PostM4DesignReviewPacketIndex,
+) -> str:
+    sections = "".join(
+        f"<li>{escape(value)}</li>" for value in packet_index.indexed_sections
+    )
+    non_goals = "".join(
+        f"<li>{escape(value)}</li>" for value in packet_index.non_goals
+    )
+    uses = "".join(
+        f"<li>{escape(value)}</li>"
+        for value in packet_index.allowed_next_review_uses
+    )
+    return (
+        '<section class="post-m4-design-review-packet-index" data-executed="false">'
+        "<h2>Post-M4 Design Review Packet Index / M4 后设计审查包索引</h2>"
+        "<p>Indexed for Non-executing Design Review / 已索引用于非执行设计审查</p>"
+        f"<p>packet_index_status={escape(packet_index.packet_index_status)}</p>"
+        "<p>Packet Ready for Human Design Review / 审查包已准备供人工设计审查: true; "
+        "Packet Ready for Executor Implementation / 审查包已准备实现执行器: false; "
+        "Packet Ready for Real Execution / 审查包已准备真实执行: false; "
+        "m5_or_future_executor_work_authorized_now=false</p>"
+        f"<h3>Indexed Sections / 已索引章节</h3><ul>{sections}</ul>"
+        f"<h3>Non-goals / 非目标</h3><ul>{non_goals}</ul>"
+        f"<h3>Allowed Next Review Uses / 允许的下一步审查用途</h3><ul>{uses}</ul>"
+        "<p>provider_call_made=false; command_executed=false; "
+        "automatic_retry_used=false; background_worker_started=false; "
+        "file_copy_performed=false; archive_created=false; upload_performed=false; "
+        "email_sent=false; filesystem_search_performed=false; "
+        "production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; behavior_memory_updated=false</p>"
+        "<h3>Public-safe Packet Index Summary / 公开安全审查包索引摘要</h3>"
+        f"<p>{escape(packet_index.public_safe_packet_index_summary)}</p></section>"
+    )
+
+
+def build_post_m4_design_review_packet_index_smoke_summary(
+    packet_index: PostM4DesignReviewPacketIndex,
+) -> JsonObject:
+    markdown = render_post_m4_design_review_packet_index_markdown(packet_index)
+    html = render_post_m4_design_review_packet_index_html(packet_index)
+    combined = json.dumps(packet_index.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    unsafe_html = render_post_m4_design_review_packet_index_html(replace(
+        packet_index,
+        public_safe_packet_index_summary="<script>alert(1)</script>",
+    ))
+    html_escape_check_passed = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all((
+        packet_index.post_m4_design_review_packet_index_present,
+        packet_index.packet_index_status == "indexed_for_non_executing_design_review",
+        packet_index.packet_ready_for_human_design_review,
+        not packet_index.packet_ready_for_executor_implementation,
+        not packet_index.packet_ready_for_real_execution,
+        not packet_index.m5_or_future_executor_work_authorized_now,
+        bool(packet_index.indexed_sections),
+        bool(packet_index.non_goals),
+        bool(packet_index.allowed_next_review_uses),
+        not packet_index.provider_call_made,
+        not packet_index.command_executed,
+        not packet_index.automatic_retry_used,
+        not packet_index.background_worker_started,
+        not packet_index.production_db_touched,
+        not packet_index.canonical_state_mutated,
+        not packet_index.review_enqueued,
+        not packet_index.table_loop_used,
+        not packet_index.behavior_memory_updated,
+        not packet_index.file_copy_performed,
+        not packet_index.archive_created,
+        not packet_index.upload_performed,
+        not packet_index.email_sent,
+        not packet_index.filesystem_search_performed,
+        html_escape_check_passed,
+        not html_contains_script,
+        not html_contains_remote_resource,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        **packet_index.as_payload(),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_post_m4_design_review_packet_index_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join((
+        "# Post-M4 design review packet index smoke", "",
+        "M4 后设计审查包索引 smoke", "",
+        "Post-M4 Design Review Packet Index / M4 后设计审查包索引",
+        "Indexed for Non-executing Design Review / 已索引用于非执行设计审查",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"packet_index_status={payload.get('packet_index_status') or 'none'}",
+        "packet_ready_for_human_design_review=true",
+        "packet_ready_for_executor_implementation=false",
+        "packet_ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "Indexed Sections / 已索引章节",
+        *(f"- {value}" for value in payload.get("indexed_sections") or []),
+        "Non-goals / 非目标",
+        *(f"- {value}" for value in payload.get("non_goals") or []),
+        "Allowed Next Review Uses / 允许的下一步审查用途",
+        *(f"- {value}" for value in payload.get("allowed_next_review_uses") or []),
+        "Public-safe Packet Index Summary / 公开安全审查包索引摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "file_copy_performed=false", "archive_created=false",
+        "upload_performed=false", "email_sent=false",
+        "filesystem_search_performed=false", "production_db_touched=false",
+        "canonical_state_mutated=false", "review_enqueued=false",
+        "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    ))
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -21858,5 +22226,17 @@ def _empty_post_m4_allowed_work_registry() -> PostM4AllowedWorkRegistry:
         public_safe_allowed_work_registry_summary=(
             "Post-M4 allowed work registry validation failed; executor "
             "implementation and execution remain blocked."
+        ),
+    )
+
+
+def _empty_post_m4_design_review_packet_index() -> PostM4DesignReviewPacketIndex:
+    return PostM4DesignReviewPacketIndex(
+        post_m4_design_review_packet_index_present=False,
+        packet_index_status="packet_index_invalid_execution_blocked",
+        packet_ready_for_human_design_review=False,
+        public_safe_packet_index_summary=(
+            "Post-M4 design-review packet index validation failed; executor "
+            "implementation and real execution remain blocked."
         ),
     )
