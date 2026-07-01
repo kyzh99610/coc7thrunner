@@ -16,7 +16,14 @@ from coc_runner.internal_local_launcher import (
     DEFAULT_ELECTRON_RUNTIME_SPEC,
     DEFAULT_HOST,
     MIDNIGHT_ARCHIVE_SCENARIO_TEMPLATE,
+    EnvironmentSnapshot,
+    LauncherSnapshot,
     LocalServiceManager,
+    build_internal_launcher_ux_audit,
+    build_internal_launcher_ux_audit_smoke_summary,
+    build_internal_launcher_layout_model,
+    build_internal_launcher_human_layout_smoke_summary,
+    build_launcher_status_card_values,
     build_electron_live_beta_command,
     build_electron_runner_command_prefix,
     build_service_command,
@@ -26,6 +33,8 @@ from coc_runner.internal_local_launcher import (
     report_fatal_launcher_error,
     resolve_project_root,
     run_headless_smoke,
+    render_internal_launcher_ux_audit_smoke_markdown,
+    render_internal_launcher_human_layout_smoke_markdown,
     _should_surface_windowed_fatal_error,
 )
 
@@ -45,6 +54,142 @@ def _make_run_dir() -> Path:
     run_dir = base_dir / f"internal_launcher_test_{uuid4().hex}"
     run_dir.mkdir()
     return run_dir
+
+
+def test_internal_launcher_ux_audit_is_chinese_first_and_non_executing() -> None:
+    audit = build_internal_launcher_ux_audit()
+    smoke = build_internal_launcher_ux_audit_smoke_summary()
+    markdown = render_internal_launcher_ux_audit_smoke_markdown(smoke)
+
+    assert audit.launcher_ux_audit_present is True
+    assert audit.launcher_ux_status == "needs_human_facing_polish"
+    assert audit.current_ui_character == "internal_debug_tool"
+    assert audit.target_ui_character == "local_kp_launcher"
+    assert [action.action_id for action in audit.primary_actions] == [
+        "continue_demo",
+        "fresh_demo",
+        "supervised_review_shell",
+    ]
+    assert all(
+        action.label_zh and action.label_en and action.safety_note
+        for action in audit.primary_actions
+    )
+    for label in (
+        "本地服务", "Python 环境", "ASGI App", "端口", "Local LLM",
+        "Dice Backend",
+    ):
+        assert label in audit.status_cards
+    assert audit.raw_urls_default_collapsed is True
+    assert audit.advanced_diagnostics_default_collapsed is True
+    assert audit.recommended_next_action
+    for value in (
+        "auto_start_provider", "auto_execute_recovery", "auto_rebuild_exe",
+    ):
+        assert value in audit.forbidden_ui_changes
+    assert smoke["success"] is True
+    assert "继续当前 Demo / Continue Demo" in markdown
+    assert "启动全新 Demo / Start Fresh Demo" in markdown
+    for field in (
+        "provider_call_made", "command_executed", "automatic_retry_used",
+        "background_worker_started", "production_db_touched",
+        "canonical_state_mutated", "review_enqueued", "table_loop_used",
+        "behavior_memory_updated", "exe_rebuilt", "file_export_performed",
+        "file_copy_performed", "archive_created", "upload_performed",
+        "email_sent", "filesystem_search_performed",
+        "m5_or_future_executor_work_authorized_now",
+        "executor_implementation_present",
+    ):
+        assert smoke[field] is False
+
+
+def test_internal_launcher_human_layout_model_preserves_existing_actions() -> None:
+    layout = build_internal_launcher_layout_model()
+    smoke = build_internal_launcher_human_layout_smoke_summary()
+    markdown = render_internal_launcher_human_layout_smoke_markdown(smoke)
+    callbacks = layout["callback_map"]
+
+    assert layout["title"] == "CoC Runner Local KP Console"
+    assert "本地 / internal" in layout["subtitle"]
+    assert "AI 草稿仍需人工审核" in layout["subtitle"]
+    assert "所有内容仍需人工审查" in layout["subtitle"]
+    assert layout["recommended_action_title"] == "推荐操作"
+    assert layout["primary_group_title"] == "主要操作 / Primary Actions"
+    assert layout["scenario_group_title"] == "案件模板 / Scenario"
+    assert layout["tools_group_title"] == "工具 / Tools"
+    assert len(layout["status_cards"]) == 6
+    assert layout["raw_urls_default_collapsed"] is True
+    assert layout["advanced_default_collapsed"] is True
+    assert callbacks["continue_demo"] == "start_service_reuse_demo"
+    assert callbacks["fresh_demo"] == "start_service_fresh_demo"
+    assert callbacks["supervised_review_shell"] == "launch_electron_live_beta"
+    assert callbacks["midnight_archive"] == "launch_electron_midnight_archive"
+    assert callbacks["sessions_home"] == "open_browser"
+    assert callbacks["recent_demo"] == "open_experimental_demo"
+    assert smoke["success"] is True
+    assert "仅本地 · 不自动调用 provider" in markdown
+    assert "advanced_default_collapsed=true" in markdown
+    assert "raw_urls_default_collapsed=true" in markdown
+
+
+def test_launcher_status_cards_hide_raw_llm_url() -> None:
+    environment = EnvironmentSnapshot(
+        project_root=PROJECT_ROOT,
+        service_python=Path(sys.executable),
+        bundled_python=Path(sys.executable),
+        python_available=True,
+        python_version="3.12.0",
+        app_importable=True,
+        local_llm_enabled=True,
+        local_llm_base_url="http://127.0.0.1:11434",
+        local_llm_model="qwen2.5:1.5b",
+        dice_backend_mode="deterministic",
+    )
+    snapshot = LauncherSnapshot(
+        status="running",
+        status_text="本地服务运行中",
+        url="http://127.0.0.1:8000/app/sessions",
+        port=8000,
+        last_error="",
+        owns_process=False,
+        environment=environment,
+    )
+
+    cards = build_launcher_status_card_values(snapshot)
+
+    assert cards["本地服务"] == "本地服务运行中"
+    assert cards["Python 环境"] == "可用 · 3.12.0"
+    assert cards["ASGI App"] == "可导入"
+    assert cards["端口"] == "8000"
+    assert cards["Local LLM"] == "已启用 · qwen2.5:1.5b"
+    assert "11434" not in cards["Local LLM"]
+    assert cards["Dice Backend"] == "deterministic"
+
+
+def test_internal_launcher_source_uses_human_layout_without_render_side_effects() -> None:
+    source = (
+        PROJECT_ROOT / "src" / "coc_runner" / "internal_local_launcher.py"
+    ).read_text(encoding="utf-8")
+
+    for text in (
+        "CoC Runner Local KP Console",
+        "推荐操作",
+        "主要操作 / Primary Actions",
+        "案件模板 / Scenario",
+        "工具 / Tools",
+        "环境状态 / Environment Status",
+        "显示高级信息 / Show Advanced Info",
+        "隐藏高级信息 / Hide Advanced Info",
+        "仅本地 · 不自动调用 provider · 不自动执行 recovery · AI 草稿需人工审查",
+        'style="Primary.TButton"',
+        'style="Card.TLabelframe"',
+    ):
+        assert text in source
+    assert "advanced_frame.pack(" not in source.split(
+        "def _toggle_advanced()", maxsplit=1
+    )[0].split("advanced_frame =", maxsplit=1)[1]
+    assert "manager.start()" not in source.split(
+        "def run_launcher_window", maxsplit=1
+    )[1].split("def _start_service", maxsplit=1)[0]
 
 
 def test_build_service_command_uses_uvicorn_factory_without_reload() -> None:

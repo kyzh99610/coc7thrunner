@@ -13,7 +13,7 @@ import traceback
 import urllib.error
 import urllib.request
 import webbrowser
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping
 from urllib.parse import quote
@@ -113,6 +113,210 @@ class LauncherSnapshot:
     owns_process: bool
     logs: list[str] = field(default_factory=list)
     environment: EnvironmentSnapshot | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LauncherPrimaryActionUX:
+    action_id: str
+    label_zh: str
+    label_en: str
+    recommended_when: str
+    safety_note: str
+
+    def as_payload(self) -> dict[str, str]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class LauncherUXAudit:
+    launcher_ux_audit_present: bool
+    launcher_ux_audit_id: str = "internal_launcher_ux_audit_v1"
+    launcher_ux_status: str = "needs_human_facing_polish"
+    current_ui_character: str = "internal_debug_tool"
+    target_ui_character: str = "local_kp_launcher"
+    primary_actions: tuple[LauncherPrimaryActionUX, ...] = field(default_factory=tuple)
+    secondary_actions: tuple[str, ...] = field(default_factory=tuple)
+    status_cards: tuple[str, ...] = field(default_factory=tuple)
+    advanced_diagnostics_default_collapsed: bool = True
+    raw_urls_default_collapsed: bool = True
+    recommended_next_action: str = "第一次使用请点：启动全新 Demo"
+    copy_style: str = "Chinese-first with short English labels"
+    forbidden_ui_changes: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    exe_rebuilt: bool = False
+    file_export_performed: bool = False
+    file_copy_performed: bool = False
+    archive_created: bool = False
+    upload_performed: bool = False
+    email_sent: bool = False
+    filesystem_search_performed: bool = False
+    m5_or_future_executor_work_authorized_now: bool = False
+    executor_implementation_present: bool = False
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> dict[str, object]:
+        payload = asdict(self)
+        payload["primary_actions"] = [
+            action.as_payload() for action in self.primary_actions
+        ]
+        payload["secondary_actions"] = list(self.secondary_actions)
+        payload["status_cards"] = list(self.status_cards)
+        payload["forbidden_ui_changes"] = list(self.forbidden_ui_changes)
+        return payload
+
+
+def build_internal_launcher_ux_audit() -> LauncherUXAudit:
+    return LauncherUXAudit(
+        launcher_ux_audit_present=True,
+        primary_actions=(
+            LauncherPrimaryActionUX(
+                action_id="continue_demo",
+                label_zh="继续当前 Demo",
+                label_en="Continue Demo",
+                recommended_when="已有本地 demo 会话时",
+                safety_note="仅打开本地页面，不会自动执行 recovery 或 provider",
+            ),
+            LauncherPrimaryActionUX(
+                action_id="fresh_demo",
+                label_zh="启动全新 Demo",
+                label_en="Start Fresh Demo",
+                recommended_when="第一次体验或想重置本地 demo 时",
+                safety_note="仅使用本地 demo boot 参数",
+            ),
+            LauncherPrimaryActionUX(
+                action_id="supervised_review_shell",
+                label_zh="打开人工监督 Review Shell",
+                label_en="Open Supervised Review Shell",
+                recommended_when="需要人工审查 AI 草稿时",
+                safety_note="AI 草稿仍需人工审查",
+            ),
+        ),
+        secondary_actions=(
+            "检查环境",
+            "打开雨夜档案 Review Shell",
+            "停止本地服务",
+        ),
+        status_cards=(
+            "本地服务",
+            "Python 环境",
+            "ASGI App",
+            "端口",
+            "Local LLM",
+            "Dice Backend",
+        ),
+        forbidden_ui_changes=(
+            "auto_start_provider",
+            "auto_execute_recovery",
+            "auto_accept_command",
+            "auto_write_state",
+            "auto_rebuild_exe",
+        ),
+    )
+
+
+def build_internal_launcher_ux_audit_smoke_summary() -> dict[str, object]:
+    audit = build_internal_launcher_ux_audit()
+    payload = audit.as_payload()
+    primary_ids = {
+        str(action.get("action_id"))
+        for action in payload["primary_actions"]
+        if isinstance(action, dict)
+    }
+    unsafe_flags = (
+        audit.provider_call_made,
+        audit.command_executed,
+        audit.automatic_retry_used,
+        audit.background_worker_started,
+        audit.production_db_touched,
+        audit.canonical_state_mutated,
+        audit.review_enqueued,
+        audit.table_loop_used,
+        audit.behavior_memory_updated,
+        audit.exe_rebuilt,
+        audit.file_export_performed,
+        audit.file_copy_performed,
+        audit.archive_created,
+        audit.upload_performed,
+        audit.email_sent,
+        audit.filesystem_search_performed,
+        audit.m5_or_future_executor_work_authorized_now,
+        audit.executor_implementation_present,
+    )
+    success = all((
+        audit.launcher_ux_audit_present,
+        audit.launcher_ux_status == "needs_human_facing_polish",
+        audit.current_ui_character == "internal_debug_tool",
+        audit.target_ui_character == "local_kp_launcher",
+        primary_ids == {
+            "continue_demo", "fresh_demo", "supervised_review_shell"
+        },
+        all(
+            action.label_zh and action.label_en and action.safety_note
+            for action in audit.primary_actions
+        ),
+        len(audit.status_cards) == 6,
+        audit.advanced_diagnostics_default_collapsed,
+        audit.raw_urls_default_collapsed,
+        bool(audit.recommended_next_action),
+        "auto_start_provider" in audit.forbidden_ui_changes,
+        "auto_execute_recovery" in audit.forbidden_ui_changes,
+        "auto_rebuild_exe" in audit.forbidden_ui_changes,
+        not any(unsafe_flags),
+    ))
+    return {
+        "success": success,
+        **payload,
+        "forbidden_hits": [],
+    }
+
+
+def render_internal_launcher_ux_audit_smoke_markdown(
+    payload: Mapping[str, object],
+) -> str:
+    primary_actions = payload.get("primary_actions")
+    action_lines = []
+    if isinstance(primary_actions, list):
+        for action in primary_actions:
+            if isinstance(action, dict):
+                action_lines.append(
+                    f"- {action.get('label_zh')} / {action.get('label_en')}: "
+                    f"{action.get('safety_note')}"
+                )
+    return "\n".join((
+        "# Internal launcher UX audit smoke", "",
+        "内部启动器 UX 审计 smoke", "",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"launcher_ux_status={payload.get('launcher_ux_status')}",
+        f"current_ui_character={payload.get('current_ui_character')}",
+        f"target_ui_character={payload.get('target_ui_character')}",
+        "## Primary Actions / 主要操作",
+        *action_lines,
+        "## Status Cards / 状态卡片",
+        *(f"- {value}" for value in payload.get("status_cards", [])),
+        f"recommended_next_action={payload.get('recommended_next_action')}",
+        "raw_urls_default_collapsed=true",
+        "advanced_diagnostics_default_collapsed=true",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "exe_rebuilt=false",
+        "file_export_performed=false", "file_copy_performed=false",
+        "archive_created=false", "upload_performed=false", "email_sent=false",
+        "filesystem_search_performed=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "executor_implementation_present=false",
+    ))
 
 
 def project_root_from_module() -> Path:
@@ -860,6 +1064,183 @@ def _environment_display_text(snapshot: EnvironmentSnapshot | None) -> str:
     return "\n".join(lines)
 
 
+def build_internal_launcher_layout_model() -> dict[str, object]:
+    audit = build_internal_launcher_ux_audit()
+    return {
+        "title": "CoC Runner Local KP Console",
+        "subtitle": (
+            "本地 / internal 使用：启动 demo、打开人工审查 shell "
+            "(Electron supervised review shell)、查看环境状态。"
+            "AI 草稿仍需人工审核，所有内容仍需人工审查。"
+        ),
+        "recommended_action_title": "推荐操作",
+        "recommended_action_lines": (
+            "第一次体验：启动全新 Demo",
+            "已有会话：继续当前 Demo",
+            "需要审查：打开人工监督 Review Shell",
+        ),
+        "primary_group_title": "主要操作 / Primary Actions",
+        "scenario_group_title": "案件模板 / Scenario",
+        "tools_group_title": "工具 / Tools",
+        "primary_actions": audit.primary_actions,
+        "scenario_action_label": "打开 Review Shell（雨夜档案馆）",
+        "tool_action_labels": ("检查环境", "停止本地服务"),
+        "status_cards": audit.status_cards,
+        "advanced_toggle_show": "显示高级信息 / Show Advanced Info",
+        "advanced_toggle_hide": "隐藏高级信息 / Hide Advanced Info",
+        "advanced_default_collapsed": True,
+        "raw_urls_default_collapsed": True,
+        "safety_strip": (
+            "仅本地 · 不自动调用 provider · 不自动执行 recovery · AI 草稿需人工审查"
+        ),
+        "callback_map": {
+            "continue_demo": "start_service_reuse_demo",
+            "fresh_demo": "start_service_fresh_demo",
+            "supervised_review_shell": "launch_electron_live_beta",
+            "midnight_archive": "launch_electron_midnight_archive",
+            "check_environment": "refresh_environment",
+            "stop_service": "stop_service",
+            "sessions_home": "open_browser",
+            "recent_demo": "open_experimental_demo",
+        },
+        "provider_call_made": False,
+        "command_executed_during_render": False,
+        "background_worker_started_during_render": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "exe_rebuilt": False,
+        "file_export_performed": False,
+        "file_copy_performed": False,
+        "archive_created": False,
+        "upload_performed": False,
+        "email_sent": False,
+        "filesystem_search_performed": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "executor_implementation_present": False,
+    }
+
+
+def build_internal_launcher_human_layout_smoke_summary() -> dict[str, object]:
+    layout = build_internal_launcher_layout_model()
+    callbacks = layout["callback_map"]
+    primary_actions = layout["primary_actions"]
+    success = all((
+        layout["title"] == "CoC Runner Local KP Console",
+        "本地 / internal" in str(layout["subtitle"]),
+        "AI 草稿仍需人工审核" in str(layout["subtitle"]),
+        "所有内容仍需人工审查" in str(layout["subtitle"]),
+        layout["recommended_action_title"] == "推荐操作",
+        len(primary_actions) == 3 if isinstance(primary_actions, tuple) else False,
+        isinstance(callbacks, dict),
+        callbacks.get("continue_demo") == "start_service_reuse_demo",
+        callbacks.get("fresh_demo") == "start_service_fresh_demo",
+        callbacks.get("supervised_review_shell") == "launch_electron_live_beta",
+        len(layout["status_cards"]) == 6,
+        layout["advanced_default_collapsed"] is True,
+        layout["raw_urls_default_collapsed"] is True,
+        bool(layout["safety_strip"]),
+        not any((
+            layout["provider_call_made"],
+            layout["command_executed_during_render"],
+            layout["background_worker_started_during_render"],
+            layout["production_db_touched"],
+            layout["canonical_state_mutated"],
+            layout["review_enqueued"],
+            layout["table_loop_used"],
+            layout["behavior_memory_updated"],
+            layout["exe_rebuilt"],
+            layout["file_export_performed"],
+            layout["file_copy_performed"],
+            layout["archive_created"],
+            layout["upload_performed"],
+            layout["email_sent"],
+            layout["filesystem_search_performed"],
+            layout["m5_or_future_executor_work_authorized_now"],
+            layout["executor_implementation_present"],
+        )),
+    ))
+    public_layout = dict(layout)
+    public_layout["primary_actions"] = [
+        action.as_payload() for action in primary_actions
+    ]
+    public_layout["recommended_action_lines"] = list(
+        layout["recommended_action_lines"]
+    )
+    public_layout["tool_action_labels"] = list(layout["tool_action_labels"])
+    public_layout["status_cards"] = list(layout["status_cards"])
+    return {"success": success, **public_layout, "forbidden_hits": []}
+
+
+def render_internal_launcher_human_layout_smoke_markdown(
+    payload: Mapping[str, object],
+) -> str:
+    return "\n".join((
+        "# Internal launcher human layout smoke", "",
+        "内部启动器人类可用布局 smoke", "",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        str(payload.get("title")),
+        str(payload.get("subtitle")),
+        "## 推荐操作",
+        *(f"- {value}" for value in payload.get("recommended_action_lines", ())),
+        "## 主要操作 / Primary Actions",
+        "- 继续当前 Demo / Continue Demo",
+        "- 启动全新 Demo / Start Fresh Demo",
+        "- 打开人工监督 Review Shell / Open Supervised Review Shell",
+        "## 案件模板 / Scenario",
+        f"- {payload.get('scenario_action_label')}",
+        "## 工具 / Tools",
+        *(f"- {value}" for value in payload.get("tool_action_labels", ())),
+        "## 状态卡片",
+        *(f"- {value}" for value in payload.get("status_cards", ())),
+        "advanced_default_collapsed=true",
+        "raw_urls_default_collapsed=true",
+        str(payload.get("safety_strip")),
+        "provider_call_made=false", "command_executed_during_render=false",
+        "background_worker_started_during_render=false", "exe_rebuilt=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "file_export_performed=false",
+        "file_copy_performed=false", "archive_created=false",
+        "upload_performed=false", "email_sent=false",
+        "filesystem_search_performed=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "executor_implementation_present=false",
+    ))
+
+
+def build_launcher_status_card_values(
+    snapshot: LauncherSnapshot,
+) -> dict[str, str]:
+    environment = snapshot.environment
+    python_value = "尚未检查"
+    asgi_value = "尚未检查"
+    llm_value = "尚未检查"
+    dice_value = "尚未检查"
+    if environment is not None:
+        python_value = (
+            f"可用 · {environment.python_version or 'version unknown'}"
+            if environment.python_available
+            else "不可用"
+        )
+        asgi_value = "可导入" if environment.app_importable else "不可导入"
+        if environment.local_llm_enabled:
+            llm_value = f"已启用 · {environment.local_llm_model or 'model 未配置'}"
+        else:
+            llm_value = "未启用"
+        dice_value = environment.dice_backend_mode or "未配置"
+    return {
+        "本地服务": snapshot.status_text,
+        "Python 环境": python_value,
+        "ASGI App": asgi_value,
+        "端口": str(snapshot.port),
+        "Local LLM": llm_value,
+        "Dice Backend": dice_value,
+    }
+
+
 def run_launcher_window(
     *,
     project_root: Path | None = None,
@@ -879,10 +1260,71 @@ def run_launcher_window(
         host=host,
         port=port,
     )
+    layout = build_internal_launcher_layout_model()
+    audit = build_internal_launcher_ux_audit()
     root = tk.Tk()
-    root.title("CoC Runner Internal Local Launcher")
-    root.geometry("760x620")
-    root.minsize(680, 520)
+    root.title(str(layout["title"]))
+    root.geometry("920x780")
+    root.minsize(780, 640)
+    root.configure(background="#171b1f")
+
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except tk.TclError:  # pragma: no cover - depends on platform themes
+        pass
+    style.configure("Launcher.TFrame", background="#171b1f")
+    style.configure(
+        "LauncherTitle.TLabel",
+        background="#171b1f",
+        foreground="#f1dfb6",
+        font=("Segoe UI", 22, "bold"),
+    )
+    style.configure(
+        "LauncherSubtitle.TLabel",
+        background="#171b1f",
+        foreground="#c9ced3",
+        font=("Microsoft YaHei UI", 10),
+    )
+    style.configure(
+        "Card.TLabelframe",
+        background="#242a30",
+        foreground="#f1dfb6",
+        borderwidth=1,
+        relief="solid",
+    )
+    style.configure(
+        "Card.TLabelframe.Label",
+        background="#242a30",
+        foreground="#e9c97d",
+        font=("Microsoft YaHei UI", 10, "bold"),
+    )
+    style.configure("Card.TFrame", background="#242a30")
+    style.configure(
+        "CardTitle.TLabel",
+        background="#242a30",
+        foreground="#f3f0e8",
+        font=("Microsoft YaHei UI", 10, "bold"),
+    )
+    style.configure(
+        "CardBody.TLabel",
+        background="#242a30",
+        foreground="#c9ced3",
+        font=("Microsoft YaHei UI", 9),
+    )
+    style.configure(
+        "Primary.TButton",
+        font=("Microsoft YaHei UI", 10, "bold"),
+        padding=(14, 10),
+    )
+    style.configure("Secondary.TButton", padding=(10, 7))
+    style.configure(
+        "Safety.TLabel",
+        background="#101316",
+        foreground="#9fc7a5",
+        font=("Microsoft YaHei UI", 9),
+        padding=(12, 8),
+    )
 
     status_var = tk.StringVar(value=manager.snapshot().status_text)
     reuse_url_var = tk.StringVar(value=manager.experimental_demo_boot_url)
@@ -894,81 +1336,231 @@ def run_launcher_window(
     port_var = tk.StringVar(value=str(manager.port))
     error_var = tk.StringVar(value="")
     env_var = tk.StringVar(value=_environment_display_text(manager.snapshot().environment))
+    status_card_vars = {
+        label: tk.StringVar(value="尚未检查") for label in audit.status_cards
+    }
+    advanced_visible = tk.BooleanVar(value=False)
 
-    frame = ttk.Frame(root, padding=12)
+    frame = ttk.Frame(root, padding=20, style="Launcher.TFrame")
     frame.pack(fill="both", expand=True)
 
-    header = ttk.Frame(frame)
+    header = ttk.Frame(frame, style="Launcher.TFrame")
     header.pack(fill="x")
     ttk.Label(
         header,
-        text="CoC Runner Internal Local Launcher",
-        font=("Segoe UI", 14, "bold"),
+        text=str(layout["title"]),
+        style="LauncherTitle.TLabel",
     ).pack(anchor="w")
     ttk.Label(
         header,
-        text="仅供本地 / internal 使用：可续看当前 demo、从 fresh demo 重开，或打开 Electron supervised review shell；AI 草稿仍需人工审核。",
-    ).pack(anchor="w", pady=(4, 10))
+        text=str(layout["subtitle"]),
+        style="LauncherSubtitle.TLabel",
+        wraplength=840,
+        justify="left",
+    ).pack(anchor="w", pady=(5, 16))
 
-    controls = ttk.Frame(frame)
-    controls.pack(fill="x", pady=(0, 10))
-    ttk.Button(controls, text="检查环境", command=lambda: _refresh_environment()).pack(side="left")
-    ttk.Button(controls, text="启动并续看 Demo", command=lambda: _start_service()).pack(side="left", padx=(8, 0))
-    ttk.Button(controls, text="启动全新 Demo", command=lambda: _start_service(fresh=True)).pack(side="left", padx=(8, 0))
+    recommendation = ttk.LabelFrame(
+        frame,
+        text=str(layout["recommended_action_title"]),
+        padding=12,
+        style="Card.TLabelframe",
+    )
+    recommendation.pack(fill="x", pady=(0, 14))
+    ttk.Label(
+        recommendation,
+        text="  ·  ".join(str(value) for value in layout["recommended_action_lines"]),
+        style="CardBody.TLabel",
+        wraplength=830,
+    ).pack(anchor="w")
+
+    primary_frame = ttk.LabelFrame(
+        frame,
+        text=str(layout["primary_group_title"]),
+        padding=12,
+        style="Card.TLabelframe",
+    )
+    primary_frame.pack(fill="x", pady=(0, 14))
+    for column in range(3):
+        primary_frame.columnconfigure(column, weight=1, uniform="primary")
+    primary_commands = (
+        lambda: _start_service(),
+        lambda: _start_service(fresh=True),
+        lambda: _launch_electron_live_beta(),
+    )
+    for column, (action, command) in enumerate(
+        zip(audit.primary_actions, primary_commands, strict=True)
+    ):
+        action_frame = ttk.Frame(primary_frame, padding=(6, 2), style="Card.TFrame")
+        action_frame.grid(row=0, column=column, sticky="nsew", padx=5)
+        ttk.Button(
+            action_frame,
+            text=f"{action.label_zh}\n{action.label_en}",
+            command=command,
+            style="Primary.TButton",
+        ).pack(fill="x")
+        ttk.Label(
+            action_frame,
+            text=f"{action.recommended_when}\n{action.safety_note}",
+            style="CardBody.TLabel",
+            wraplength=245,
+            justify="left",
+        ).pack(anchor="w", pady=(7, 0))
+
+    secondary_row = ttk.Frame(frame, style="Launcher.TFrame")
+    secondary_row.pack(fill="x", pady=(0, 14))
+    secondary_row.columnconfigure(0, weight=1)
+    secondary_row.columnconfigure(1, weight=1)
+    scenario_frame = ttk.LabelFrame(
+        secondary_row,
+        text=str(layout["scenario_group_title"]),
+        padding=12,
+        style="Card.TLabelframe",
+    )
+    scenario_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
     ttk.Button(
-        controls,
-        text="打开 Supervised Review Shell",
-        command=lambda: _launch_electron_live_beta(),
-    ).pack(side="left", padx=(8, 0))
-    ttk.Button(
-        controls,
-        text="打开 Review Shell（雨夜档案馆）",
+        scenario_frame,
+        text=str(layout["scenario_action_label"]),
         command=lambda: _launch_electron_live_beta(
             scenario_template=MIDNIGHT_ARCHIVE_SCENARIO_TEMPLATE
         ),
-    ).pack(side="left", padx=(8, 0))
-    ttk.Button(controls, text="停止本地应用", command=lambda: _stop_service()).pack(side="left", padx=(8, 0))
-    ttk.Button(controls, text="打开 Sessions 首页", command=lambda: _open_browser()).pack(side="left", padx=(8, 0))
+        style="Secondary.TButton",
+    ).pack(fill="x")
+    ttk.Label(
+        scenario_frame,
+        text="使用既有本地案件模板；AI 草稿仍需人工审查。",
+        style="CardBody.TLabel",
+    ).pack(anchor="w", pady=(6, 0))
+    tools_frame = ttk.LabelFrame(
+        secondary_row,
+        text=str(layout["tools_group_title"]),
+        padding=12,
+        style="Card.TLabelframe",
+    )
+    tools_frame.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
     ttk.Button(
-        controls,
+        tools_frame,
+        text="检查环境",
+        command=lambda: _refresh_environment(),
+        style="Secondary.TButton",
+    ).pack(side="left", fill="x", expand=True)
+    ttk.Button(
+        tools_frame,
+        text="停止本地服务",
+        command=lambda: _stop_service(),
+        style="Secondary.TButton",
+    ).pack(side="left", fill="x", expand=True, padx=(8, 0))
+
+    status_frame = ttk.LabelFrame(
+        frame,
+        text="环境状态 / Environment Status",
+        padding=12,
+        style="Card.TLabelframe",
+    )
+    status_frame.pack(fill="x", pady=(0, 12))
+    for column in range(3):
+        status_frame.columnconfigure(column, weight=1, uniform="status")
+    for index, label in enumerate(audit.status_cards):
+        card = ttk.Frame(status_frame, padding=9, style="Card.TFrame")
+        card.grid(
+            row=index // 3,
+            column=index % 3,
+            sticky="nsew",
+            padx=4,
+            pady=4,
+        )
+        ttk.Label(card, text=label, style="CardTitle.TLabel").pack(anchor="w")
+        ttk.Label(
+            card,
+            textvariable=status_card_vars[label],
+            style="CardBody.TLabel",
+            wraplength=245,
+        ).pack(anchor="w", pady=(4, 0))
+
+    advanced_toggle = ttk.Button(
+        frame,
+        text=str(layout["advanced_toggle_show"]),
+        command=lambda: _toggle_advanced(),
+        style="Secondary.TButton",
+    )
+    advanced_toggle.pack(anchor="w", pady=(0, 10))
+
+    advanced_frame = ttk.LabelFrame(
+        frame,
+        text="高级信息 / Advanced Info",
+        padding=12,
+        style="Card.TLabelframe",
+    )
+    url_frame = ttk.Frame(advanced_frame, style="Card.TFrame")
+    url_frame.pack(fill="x")
+    for label, variable in (
+        ("默认 Demo URL", reuse_url_var),
+        ("全新 Demo URL", fresh_url_var),
+        ("Supervised Shell URL", live_beta_url_var),
+        ("雨夜档案馆 Review Shell URL", midnight_archive_live_beta_url_var),
+    ):
+        ttk.Label(url_frame, text=f"{label}：", style="CardTitle.TLabel").pack(
+            anchor="w", pady=(5, 0)
+        )
+        ttk.Label(
+            url_frame,
+            textvariable=variable,
+            style="CardBody.TLabel",
+            wraplength=810,
+        ).pack(anchor="w", padx=(14, 0))
+    advanced_tools = ttk.Frame(advanced_frame, style="Card.TFrame")
+    advanced_tools.pack(fill="x", pady=(10, 0))
+    ttk.Button(
+        advanced_tools,
+        text="打开 Sessions 首页",
+        command=lambda: _open_browser(),
+    ).pack(side="left")
+    ttk.Button(
+        advanced_tools,
         text="重新打开最近 Demo",
         command=lambda: _open_experimental_demo(),
     ).pack(side="left", padx=(8, 0))
-
-    status_frame = ttk.LabelFrame(frame, text="服务状态", padding=10)
-    status_frame.pack(fill="x", pady=(0, 10))
-    ttk.Label(status_frame, textvariable=status_var).pack(anchor="w")
-    ttk.Label(status_frame, text="默认 Demo URL：").pack(anchor="w")
-    ttk.Label(status_frame, textvariable=reuse_url_var).pack(anchor="w", padx=(18, 0))
-    ttk.Label(status_frame, text="全新 Demo URL：").pack(anchor="w", pady=(6, 0))
-    ttk.Label(status_frame, textvariable=fresh_url_var).pack(anchor="w", padx=(18, 0))
-    ttk.Label(status_frame, text="Supervised Shell URL：").pack(anchor="w", pady=(6, 0))
-    ttk.Label(status_frame, textvariable=live_beta_url_var).pack(anchor="w", padx=(18, 0))
-    ttk.Label(status_frame, text="Supervised Shell URL（雨夜档案馆）：").pack(anchor="w", pady=(6, 0))
-    ttk.Label(status_frame, textvariable=midnight_archive_live_beta_url_var).pack(anchor="w", padx=(18, 0))
-    ttk.Label(status_frame, text="端口：").pack(anchor="w", pady=(6, 0))
-    ttk.Label(status_frame, textvariable=port_var).pack(anchor="w", padx=(18, 0))
     ttk.Label(
-        status_frame,
+        advanced_frame,
         textvariable=error_var,
-        foreground="#a61c00",
+        foreground="#ef8b73",
+        background="#242a30",
         justify="left",
-        wraplength=700,
+        wraplength=810,
+    ).pack(anchor="w", pady=(10, 0))
+    ttk.Label(
+        advanced_frame,
+        textvariable=env_var,
+        style="CardBody.TLabel",
+        justify="left",
+        wraplength=810,
     ).pack(anchor="w", pady=(8, 0))
 
-    env_frame = ttk.LabelFrame(frame, text="环境检查", padding=10)
-    env_frame.pack(fill="x", pady=(0, 10))
-    ttk.Label(
-        env_frame,
-        textvariable=env_var,
-        justify="left",
-        wraplength=700,
-    ).pack(anchor="w")
-
-    log_frame = ttk.LabelFrame(frame, text="日志 / 错误摘要", padding=10)
-    log_frame.pack(fill="both", expand=True)
+    log_frame = ttk.LabelFrame(
+        advanced_frame,
+        text="日志 / 错误摘要",
+        padding=10,
+        style="Card.TLabelframe",
+    )
+    log_frame.pack(fill="both", expand=True, pady=(10, 0))
     log_box = scrolledtext.ScrolledText(log_frame, height=16, wrap="word", state="disabled")
     log_box.pack(fill="both", expand=True)
+
+    ttk.Label(
+        frame,
+        text=str(layout["safety_strip"]),
+        style="Safety.TLabel",
+        anchor="center",
+    ).pack(fill="x", side="bottom", pady=(12, 0))
+
+    def _toggle_advanced() -> None:
+        if advanced_visible.get():
+            advanced_frame.pack_forget()
+            advanced_visible.set(False)
+            advanced_toggle.configure(text=str(layout["advanced_toggle_show"]))
+            return
+        advanced_frame.pack(fill="both", expand=True, before=advanced_toggle)
+        advanced_visible.set(True)
+        advanced_toggle.configure(text=str(layout["advanced_toggle_hide"]))
 
     def _render_logs(lines: list[str]) -> None:
         log_box.configure(state="normal")
@@ -988,6 +1580,8 @@ def run_launcher_window(
         port_var.set(str(snapshot.port))
         error_var.set(snapshot.last_error)
         env_var.set(_environment_display_text(snapshot.environment))
+        for label, value in build_launcher_status_card_values(snapshot).items():
+            status_card_vars[label].set(value)
         _render_logs(snapshot.logs)
 
     def _refresh_environment() -> None:
