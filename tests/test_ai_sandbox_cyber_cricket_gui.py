@@ -292,6 +292,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     POST_M4_DOCUMENTATION_READINESS_CLOSURE_SMOKE_JSON_NAME,
     POST_M4_DOCUMENTATION_READINESS_CLOSURE_SMOKE_MD_NAME,
     POST_M4_DOCUMENTATION_READINESS_CLOSURE_PREVIEW_NAME,
+    WORKSPACE_POST_M4_DOCUMENTATION_READINESS_SMOKE_JSON_NAME,
+    WORKSPACE_POST_M4_DOCUMENTATION_READINESS_SMOKE_MD_NAME,
+    WORKSPACE_POST_M4_DOCUMENTATION_READINESS_PREVIEW_NAME,
+    POST_M4_FINAL_NON_EXECUTING_STATUS_ROLLUP_SMOKE_JSON_NAME,
+    POST_M4_FINAL_NON_EXECUTING_STATUS_ROLLUP_SMOKE_MD_NAME,
+    POST_M4_FINAL_NON_EXECUTING_STATUS_ROLLUP_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -4539,6 +4545,69 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (
         tmp_path / POST_M4_DOCUMENTATION_READINESS_CLOSURE_PREVIEW_NAME
     ).exists()
+    workspace_documentation = payload[
+        "workspace_post_m4_documentation_readiness_smoke_summary"
+    ]
+    assert workspace_documentation["success"] is True
+    assert workspace_documentation[
+        "workspace_post_m4_documentation_readiness_integrated"
+    ] is True
+    assert workspace_documentation["documentation_packet_closed"] is True
+    assert workspace_documentation["ready_for_human_review_navigation"] is True
+    assert workspace_documentation["ready_for_file_export"] is False
+    assert workspace_documentation["ready_for_executor_implementation"] is False
+    assert workspace_documentation["ready_for_real_execution"] is False
+    assert workspace_documentation["m5_or_future_executor_work_authorized_now"] is False
+    assert workspace_documentation["file_export_performed"] is False
+    assert workspace_documentation["file_copy_performed"] is False
+    assert workspace_documentation["archive_created"] is False
+    assert workspace_documentation["upload_performed"] is False
+    assert workspace_documentation["email_sent"] is False
+    assert workspace_documentation["filesystem_search_performed"] is False
+    assert workspace_documentation["forbidden_hits"] == []
+    assert (
+        tmp_path / WORKSPACE_POST_M4_DOCUMENTATION_READINESS_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_POST_M4_DOCUMENTATION_READINESS_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_POST_M4_DOCUMENTATION_READINESS_PREVIEW_NAME
+    ).exists()
+    final_rollup = payload[
+        "post_m4_final_non_executing_status_rollup_smoke_summary"
+    ]
+    assert final_rollup["success"] is True
+    assert final_rollup["rollup_status"] == (
+        "final_non_executing_status_ready_for_human_review"
+    )
+    assert final_rollup["m4_executor_design_safety_closed"] is True
+    assert final_rollup["documentation_packet_closed"] is True
+    assert final_rollup["ready_for_human_review_navigation"] is True
+    assert final_rollup["ready_for_design_review"] is True
+    assert final_rollup["ready_for_file_export"] is False
+    assert final_rollup["ready_for_executor_implementation"] is False
+    assert final_rollup["ready_for_real_execution"] is False
+    assert final_rollup["m5_or_future_executor_work_authorized_now"] is False
+    assert "human_review_navigation" in final_rollup["final_allowed_work_scope"]
+    assert "m5_authorization" in final_rollup["final_forbidden_scope"]
+    assert "file_export" in final_rollup["final_forbidden_scope"]
+    assert final_rollup["file_export_performed"] is False
+    assert final_rollup["file_copy_performed"] is False
+    assert final_rollup["archive_created"] is False
+    assert final_rollup["upload_performed"] is False
+    assert final_rollup["email_sent"] is False
+    assert final_rollup["filesystem_search_performed"] is False
+    assert final_rollup["forbidden_hits"] == []
+    assert (
+        tmp_path / POST_M4_FINAL_NON_EXECUTING_STATUS_ROLLUP_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / POST_M4_FINAL_NON_EXECUTING_STATUS_ROLLUP_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path / POST_M4_FINAL_NON_EXECUTING_STATUS_ROLLUP_PREVIEW_NAME
+    ).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -7645,6 +7714,42 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     ):
         assert text in documentation_closure_md
     assert "Post-M4 Documentation Readiness Closure" in documentation_closure_html
+    workspace_documentation_md = (
+        tmp_path / WORKSPACE_POST_M4_DOCUMENTATION_READINESS_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_documentation_html = (
+        tmp_path / WORKSPACE_POST_M4_DOCUMENTATION_READINESS_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "workspace_post_m4_documentation_readiness_integrated=true" in (
+        workspace_documentation_md
+    )
+    assert "Post-M4 Documentation Readiness Closure" in workspace_documentation_html
+    final_rollup_md = (
+        tmp_path / POST_M4_FINAL_NON_EXECUTING_STATUS_ROLLUP_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    final_rollup_html = (
+        tmp_path / POST_M4_FINAL_NON_EXECUTING_STATUS_ROLLUP_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Post-M4 Final Non-executing Status Rollup / M4 后最终非执行状态汇总",
+        "Final Non-executing Status Ready for Human Review / 最终非执行状态已准备供人工审查",
+        "rollup_status=final_non_executing_status_ready_for_human_review",
+        "ready_for_file_export=false",
+        "ready_for_executor_implementation=false",
+        "ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "Final Allowed Work Scope / 最终允许工作范围",
+        "Final Forbidden Scope / 最终禁止范围",
+        "Public-safe Final Status Summary / 公开安全最终状态摘要",
+        "file_export_performed=false",
+        "file_copy_performed=false",
+        "archive_created=false",
+        "upload_performed=false",
+        "email_sent=false",
+        "filesystem_search_performed=false",
+    ):
+        assert text in final_rollup_md
+    assert "Post-M4 Final Non-executing Status Rollup" in final_rollup_html
     for output in (
         workspace_acceptance_md,
         workspace_acceptance_html,
@@ -7686,6 +7791,10 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         workspace_packet_html,
         documentation_closure_md,
         documentation_closure_html,
+        workspace_documentation_md,
+        workspace_documentation_html,
+        final_rollup_md,
+        final_rollup_html,
     ):
         for marker in (
             "raw_provider_body=",
@@ -7715,6 +7824,8 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         + packet_index_html
         + workspace_packet_html
         + documentation_closure_html
+        + workspace_documentation_html
+        + final_rollup_html
     ).casefold()
     assert "<script" not in public_html
     assert "src=" not in public_html

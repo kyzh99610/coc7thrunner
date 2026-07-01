@@ -91,6 +91,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_post_m4_design_review_packet_index_smoke_summary,
     build_post_m4_documentation_readiness_closure,
     build_post_m4_documentation_readiness_closure_smoke_summary,
+    build_post_m4_final_non_executing_status_rollup,
+    build_post_m4_final_non_executing_status_rollup_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -216,6 +218,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_post_m4_documentation_readiness_closure_html,
     render_post_m4_documentation_readiness_closure_markdown,
     render_post_m4_documentation_readiness_closure_smoke_markdown,
+    render_post_m4_final_non_executing_status_rollup_html,
+    render_post_m4_final_non_executing_status_rollup_markdown,
+    render_post_m4_final_non_executing_status_rollup_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -6466,6 +6471,32 @@ def test_m4_executor_design_safety_milestone_closure_is_review_only() -> None:
             documentation_closure_smoke
         )
     )
+    final_rollup = build_post_m4_final_non_executing_status_rollup(
+        documentation_closure, packet_index, registry, guard, closure,
+        design_closure, handoff, blocker, planning_closure,
+    )
+    unsafe_final_rollup = build_post_m4_final_non_executing_status_rollup(
+        replace(documentation_closure, ready_for_file_export=True),
+        packet_index, registry, guard, closure, design_closure, handoff, blocker,
+        planning_closure,
+    )
+    final_rollup_smoke = (
+        build_post_m4_final_non_executing_status_rollup_smoke_summary(final_rollup)
+    )
+    final_rollup_markdown = render_post_m4_final_non_executing_status_rollup_markdown(
+        final_rollup
+    )
+    final_rollup_html = render_post_m4_final_non_executing_status_rollup_html(
+        replace(
+            final_rollup,
+            public_safe_final_status_summary="<script>alert(1)</script>",
+        )
+    )
+    final_rollup_smoke_markdown = (
+        render_post_m4_final_non_executing_status_rollup_smoke_markdown(
+            final_rollup_smoke
+        )
+    )
     smoke = build_m4_executor_design_safety_milestone_closure_smoke_summary(
         closure
     )
@@ -6725,6 +6756,52 @@ def test_m4_executor_design_safety_milestone_closure_is_review_only() -> None:
     assert "ready_for_file_export=false" in documentation_closure_smoke_markdown
     assert "<script>" not in documentation_closure_html
     assert "&lt;script&gt;" in documentation_closure_html
+    assert final_rollup.post_m4_final_non_executing_status_rollup_present is True
+    assert final_rollup.rollup_status == (
+        "final_non_executing_status_ready_for_human_review"
+    )
+    assert final_rollup.m4_executor_design_safety_closed is True
+    assert final_rollup.documentation_packet_closed is True
+    assert final_rollup.ready_for_human_review_navigation is True
+    assert final_rollup.ready_for_design_review is True
+    assert final_rollup.ready_for_file_export is False
+    assert final_rollup.ready_for_executor_implementation is False
+    assert final_rollup.ready_for_real_execution is False
+    assert final_rollup.m5_or_future_executor_work_authorized_now is False
+    assert final_rollup.allowed_work_registry_valid is True
+    assert final_rollup.transition_guard_valid is True
+    assert final_rollup.documentation_readiness_valid is True
+    assert final_rollup.packet_index_valid is True
+    assert unsafe_final_rollup.post_m4_final_non_executing_status_rollup_present is False
+    for value in (
+        "human_review_navigation", "workspace_status_review",
+        "test_coverage_review", "non_executing_readiness_report_review",
+    ):
+        assert value in final_rollup.final_allowed_work_scope
+    for value in (
+        "m5_authorization", "executor_implementation", "real_command_acceptance",
+        "real_receipt_emission", "production_state_write", "file_export",
+        "filesystem_search",
+    ):
+        assert value in final_rollup.final_forbidden_scope
+    for value in (
+        final_rollup.provider_call_made, final_rollup.command_executed,
+        final_rollup.automatic_retry_used, final_rollup.background_worker_started,
+        final_rollup.production_db_touched, final_rollup.canonical_state_mutated,
+        final_rollup.review_enqueued, final_rollup.table_loop_used,
+        final_rollup.behavior_memory_updated, final_rollup.file_export_performed,
+        final_rollup.file_copy_performed, final_rollup.archive_created,
+        final_rollup.upload_performed, final_rollup.email_sent,
+        final_rollup.filesystem_search_performed,
+    ):
+        assert value is False
+    assert final_rollup_smoke["success"] is True
+    assert final_rollup_smoke["forbidden_hits"] == []
+    assert final_rollup_smoke["html_escape_check_passed"] is True
+    assert "Post-M4 Final Non-executing Status Rollup" in final_rollup_markdown
+    assert "ready_for_file_export=false" in final_rollup_smoke_markdown
+    assert "<script>" not in final_rollup_html
+    assert "&lt;script&gt;" in final_rollup_html
 
 
 def test_recovery_module_has_no_runtime_side_effect_implementation() -> None:

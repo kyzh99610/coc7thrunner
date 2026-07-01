@@ -2181,6 +2181,53 @@ class PostM4DocumentationReadinessClosure:
         return payload
 
 
+@dataclass(frozen=True)
+class PostM4FinalNonExecutingStatusRollup:
+    post_m4_final_non_executing_status_rollup_present: bool
+    schema_version: int = 1
+    final_status_rollup_id: str = "post_m4_final_non_executing_status_rollup_v1"
+    rollup_status: str = "final_non_executing_status_ready_for_human_review"
+    m4_executor_design_safety_closed: bool = True
+    documentation_packet_closed: bool = True
+    ready_for_human_review_navigation: bool = True
+    ready_for_design_review: bool = True
+    ready_for_file_export: bool = False
+    ready_for_executor_implementation: bool = False
+    ready_for_real_execution: bool = False
+    m5_or_future_executor_work_authorized_now: bool = False
+    allowed_work_registry_valid: bool = True
+    transition_guard_valid: bool = True
+    documentation_readiness_valid: bool = True
+    packet_index_valid: bool = True
+    final_allowed_work_scope: tuple[str, ...] = field(default_factory=tuple)
+    final_forbidden_scope: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    file_export_performed: bool = False
+    file_copy_performed: bool = False
+    archive_created: bool = False
+    upload_performed: bool = False
+    email_sent: bool = False
+    filesystem_search_performed: bool = False
+    public_safe_final_status_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["final_allowed_work_scope"] = list(self.final_allowed_work_scope)
+        payload["final_forbidden_scope"] = list(self.final_forbidden_scope)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -2634,6 +2681,33 @@ POST_M4_DOCUMENTATION_READINESS_ALLOWED_USES: tuple[str, ...] = (
     "workspace_status_review",
     "test_coverage_review",
     "non_executing_readiness_report_review",
+)
+
+POST_M4_FINAL_ALLOWED_WORK_SCOPE: tuple[str, ...] = (
+    "human_review_navigation",
+    "workspace_status_review",
+    "test_coverage_review",
+    "non_executing_readiness_report_review",
+)
+
+POST_M4_FINAL_FORBIDDEN_SCOPE: tuple[str, ...] = (
+    "m5_authorization",
+    "executor_implementation",
+    "feature_flag_activation",
+    "real_command_acceptance",
+    "real_receipt_emission",
+    "real_state_transition",
+    "production_state_write",
+    "provider_call",
+    "command_execution",
+    "automatic_retry",
+    "background_worker_execution",
+    "file_export",
+    "file_copy",
+    "archive_creation",
+    "upload",
+    "email",
+    "filesystem_search",
 )
 
 
@@ -20499,6 +20573,300 @@ def render_post_m4_documentation_readiness_closure_smoke_markdown(
     ))
 
 
+def build_post_m4_final_non_executing_status_rollup(
+    documentation_closure: PostM4DocumentationReadinessClosure,
+    packet_index: PostM4DesignReviewPacketIndex,
+    allowed_work_registry: PostM4AllowedWorkRegistry,
+    transition_guard: PostM4ExecutorTransitionGuard,
+    milestone_closure: M4ExecutorDesignSafetyMilestoneClosure,
+    design_review_closure: M4DesignReviewClosureRecord,
+    handoff: M4FutureExecutorDesignHandoff,
+    blocker_rollup: M4ExecutorImplementationBlockerRollup,
+    command_planning_closure: M4CommandPlanningClosureRecord,
+) -> PostM4FinalNonExecutingStatusRollup:
+    inputs_are_final_and_non_executing = all((
+        documentation_closure.post_m4_documentation_readiness_closure_present,
+        documentation_closure.documentation_packet_closed,
+        documentation_closure.ready_for_human_review_navigation,
+        not documentation_closure.ready_for_file_export,
+        not documentation_closure.ready_for_executor_implementation,
+        not documentation_closure.ready_for_real_execution,
+        not documentation_closure.m5_or_future_executor_work_authorized_now,
+        packet_index.post_m4_design_review_packet_index_present,
+        packet_index.packet_ready_for_human_design_review,
+        not packet_index.packet_ready_for_executor_implementation,
+        not packet_index.packet_ready_for_real_execution,
+        allowed_work_registry.post_m4_allowed_work_registry_present,
+        not allowed_work_registry.executor_implementation_allowed_now,
+        not allowed_work_registry.real_execution_allowed_now,
+        transition_guard.post_m4_executor_transition_guard_present,
+        not transition_guard.executor_implementation_allowed_now,
+        not transition_guard.real_execution_allowed_now,
+        milestone_closure.m4_executor_design_safety_milestone_closure_present,
+        milestone_closure.m4_executor_design_safety_closed,
+        not milestone_closure.ready_for_executor_implementation,
+        design_review_closure.m4_design_review_closure_record_present,
+        design_review_closure.ready_for_design_review,
+        not design_review_closure.ready_for_executor_implementation,
+        handoff.m4_future_executor_design_handoff_present,
+        handoff.implementation_blocked_now,
+        not handoff.real_executor_implementation_allowed_now,
+        blocker_rollup.m4_executor_implementation_blocker_rollup_present,
+        not blocker_rollup.real_executor_implementation_allowed_now,
+        command_planning_closure.m4_command_planning_closure_record_present,
+        command_planning_closure.command_planning_closed,
+        not command_planning_closure.accepted_for_real_execution,
+    ))
+    if not inputs_are_final_and_non_executing:
+        return _empty_post_m4_final_non_executing_status_rollup()
+    return sanitize_post_m4_final_non_executing_status_rollup(
+        PostM4FinalNonExecutingStatusRollup(
+            post_m4_final_non_executing_status_rollup_present=True,
+            final_allowed_work_scope=POST_M4_FINAL_ALLOWED_WORK_SCOPE,
+            final_forbidden_scope=POST_M4_FINAL_FORBIDDEN_SCOPE,
+            public_safe_final_status_summary=(
+                "Post-M4 final status is ready for human review navigation "
+                "only. M5 authorization, executor implementation, real "
+                "execution, and file export remain disabled."
+            ),
+        )
+    )
+
+
+def sanitize_post_m4_final_non_executing_status_rollup(
+    rollup: PostM4FinalNonExecutingStatusRollup,
+) -> PostM4FinalNonExecutingStatusRollup:
+    text = json.dumps(rollup.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_post_m4_final_non_executing_status_rollup()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_post_m4_final_non_executing_status_rollup()
+    if rollup.schema_version != 1:
+        return _empty_post_m4_final_non_executing_status_rollup()
+    if rollup.final_status_rollup_id != "post_m4_final_non_executing_status_rollup_v1":
+        return _empty_post_m4_final_non_executing_status_rollup()
+    if rollup.rollup_status != "final_non_executing_status_ready_for_human_review":
+        return _empty_post_m4_final_non_executing_status_rollup()
+    if tuple(rollup.final_allowed_work_scope) != POST_M4_FINAL_ALLOWED_WORK_SCOPE:
+        return _empty_post_m4_final_non_executing_status_rollup()
+    if tuple(rollup.final_forbidden_scope) != POST_M4_FINAL_FORBIDDEN_SCOPE:
+        return _empty_post_m4_final_non_executing_status_rollup()
+    if not all((
+        rollup.post_m4_final_non_executing_status_rollup_present,
+        rollup.m4_executor_design_safety_closed,
+        rollup.documentation_packet_closed,
+        rollup.ready_for_human_review_navigation,
+        rollup.ready_for_design_review,
+        rollup.allowed_work_registry_valid,
+        rollup.transition_guard_valid,
+        rollup.documentation_readiness_valid,
+        rollup.packet_index_valid,
+        bool(rollup.final_allowed_work_scope),
+        bool(rollup.final_forbidden_scope),
+        bool(rollup.public_safe_final_status_summary),
+        rollup.public_safe,
+        rollup.dev_only,
+        rollup.not_authoritative,
+    )):
+        return _empty_post_m4_final_non_executing_status_rollup()
+    if any((
+        rollup.ready_for_file_export,
+        rollup.ready_for_executor_implementation,
+        rollup.ready_for_real_execution,
+        rollup.m5_or_future_executor_work_authorized_now,
+        rollup.provider_call_made,
+        rollup.command_executed,
+        rollup.automatic_retry_used,
+        rollup.background_worker_started,
+        rollup.production_db_touched,
+        rollup.canonical_state_mutated,
+        rollup.review_enqueued,
+        rollup.table_loop_used,
+        rollup.behavior_memory_updated,
+        rollup.file_export_performed,
+        rollup.file_copy_performed,
+        rollup.archive_created,
+        rollup.upload_performed,
+        rollup.email_sent,
+        rollup.filesystem_search_performed,
+    )):
+        return _empty_post_m4_final_non_executing_status_rollup()
+    return rollup
+
+
+def render_post_m4_final_non_executing_status_rollup_markdown(
+    rollup: PostM4FinalNonExecutingStatusRollup,
+) -> str:
+    allowed = "\n".join(f"- {value}" for value in rollup.final_allowed_work_scope)
+    forbidden = "\n".join(f"- {value}" for value in rollup.final_forbidden_scope)
+    return "\n".join((
+        "# Post-M4 Final Non-executing Status Rollup / M4 后最终非执行状态汇总", "",
+        "Final Non-executing Status Ready for Human Review / 最终非执行状态已准备供人工审查",
+        f"rollup_status={rollup.rollup_status}",
+        "m4_executor_design_safety_closed=true",
+        "documentation_packet_closed=true",
+        "ready_for_human_review_navigation=true",
+        "ready_for_design_review=true",
+        "ready_for_file_export=false",
+        "ready_for_executor_implementation=false",
+        "ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false", "",
+        "## Final Allowed Work Scope / 最终允许工作范围", allowed, "",
+        "## Final Forbidden Scope / 最终禁止范围", forbidden, "",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "file_export_performed=false",
+        "file_copy_performed=false", "archive_created=false",
+        "upload_performed=false", "email_sent=false",
+        "filesystem_search_performed=false", "",
+        "## Public-safe Final Status Summary / 公开安全最终状态摘要",
+        rollup.public_safe_final_status_summary,
+    ))
+
+
+def render_post_m4_final_non_executing_status_rollup_html(
+    rollup: PostM4FinalNonExecutingStatusRollup,
+) -> str:
+    allowed = "".join(
+        f"<li>{escape(value)}</li>" for value in rollup.final_allowed_work_scope
+    )
+    forbidden = "".join(
+        f"<li>{escape(value)}</li>" for value in rollup.final_forbidden_scope
+    )
+    return (
+        '<section class="post-m4-final-non-executing-status-rollup" '
+        'data-executed="false">'
+        "<h2>Post-M4 Final Non-executing Status Rollup / M4 后最终非执行状态汇总</h2>"
+        "<p>Final Non-executing Status Ready for Human Review / "
+        "最终非执行状态已准备供人工审查</p>"
+        f"<p>rollup_status={escape(rollup.rollup_status)}; "
+        "m4_executor_design_safety_closed=true; documentation_packet_closed=true; "
+        "ready_for_human_review_navigation=true; ready_for_design_review=true; "
+        "ready_for_file_export=false; ready_for_executor_implementation=false; "
+        "ready_for_real_execution=false; "
+        "m5_or_future_executor_work_authorized_now=false</p>"
+        f"<h3>Final Allowed Work Scope / 最终允许工作范围</h3><ul>{allowed}</ul>"
+        f"<h3>Final Forbidden Scope / 最终禁止范围</h3><ul>{forbidden}</ul>"
+        "<p>provider_call_made=false; command_executed=false; "
+        "automatic_retry_used=false; background_worker_started=false; "
+        "production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; behavior_memory_updated=false; "
+        "file_export_performed=false; file_copy_performed=false; archive_created=false; "
+        "upload_performed=false; email_sent=false; filesystem_search_performed=false</p>"
+        "<h3>Public-safe Final Status Summary / 公开安全最终状态摘要</h3>"
+        f"<p>{escape(rollup.public_safe_final_status_summary)}</p></section>"
+    )
+
+
+def build_post_m4_final_non_executing_status_rollup_smoke_summary(
+    rollup: PostM4FinalNonExecutingStatusRollup,
+) -> JsonObject:
+    markdown = render_post_m4_final_non_executing_status_rollup_markdown(rollup)
+    html = render_post_m4_final_non_executing_status_rollup_html(rollup)
+    forbidden_hits = _forbidden_hits(
+        json.dumps(rollup.as_payload(), ensure_ascii=False) + markdown + html
+    )
+    unsafe_html = render_post_m4_final_non_executing_status_rollup_html(replace(
+        rollup,
+        public_safe_final_status_summary="<script>alert(1)</script>",
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in html.casefold()
+    remote = bool(re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE))
+    success = all((
+        rollup.post_m4_final_non_executing_status_rollup_present,
+        rollup.rollup_status == "final_non_executing_status_ready_for_human_review",
+        rollup.m4_executor_design_safety_closed,
+        rollup.documentation_packet_closed,
+        rollup.ready_for_human_review_navigation,
+        rollup.ready_for_design_review,
+        not rollup.ready_for_file_export,
+        not rollup.ready_for_executor_implementation,
+        not rollup.ready_for_real_execution,
+        not rollup.m5_or_future_executor_work_authorized_now,
+        rollup.allowed_work_registry_valid,
+        rollup.transition_guard_valid,
+        rollup.documentation_readiness_valid,
+        rollup.packet_index_valid,
+        bool(rollup.final_allowed_work_scope),
+        bool(rollup.final_forbidden_scope),
+        not rollup.provider_call_made,
+        not rollup.command_executed,
+        not rollup.automatic_retry_used,
+        not rollup.background_worker_started,
+        not rollup.production_db_touched,
+        not rollup.canonical_state_mutated,
+        not rollup.review_enqueued,
+        not rollup.table_loop_used,
+        not rollup.behavior_memory_updated,
+        not rollup.file_export_performed,
+        not rollup.file_copy_performed,
+        not rollup.archive_created,
+        not rollup.upload_performed,
+        not rollup.email_sent,
+        not rollup.filesystem_search_performed,
+        escape_ok,
+        not html_script,
+        not remote,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        **rollup.as_payload(),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_post_m4_final_non_executing_status_rollup_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join((
+        "# Post-M4 final non-executing status rollup smoke", "",
+        "M4 后最终非执行状态汇总 smoke", "",
+        "Post-M4 Final Non-executing Status Rollup / M4 后最终非执行状态汇总",
+        "Final Non-executing Status Ready for Human Review / 最终非执行状态已准备供人工审查",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"rollup_status={payload.get('rollup_status') or 'none'}",
+        "m4_executor_design_safety_closed=true",
+        "documentation_packet_closed=true",
+        "ready_for_human_review_navigation=true",
+        "ready_for_design_review=true",
+        "ready_for_file_export=false",
+        "ready_for_executor_implementation=false",
+        "ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "Final Allowed Work Scope / 最终允许工作范围",
+        *(f"- {value}" for value in payload.get("final_allowed_work_scope") or []),
+        "Final Forbidden Scope / 最终禁止范围",
+        *(f"- {value}" for value in payload.get("final_forbidden_scope") or []),
+        "Public-safe Final Status Summary / 公开安全最终状态摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "file_export_performed=false",
+        "file_copy_performed=false", "archive_created=false",
+        "upload_performed=false", "email_sent=false",
+        "filesystem_search_performed=false", "No production DB",
+        "No canonical mutation", "No review enqueue", "No table-loop",
+        "No behavior memory update",
+    ))
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -22633,5 +23001,26 @@ def _empty_post_m4_documentation_readiness_closure(
         public_safe_documentation_readiness_summary=(
             "Post-M4 documentation readiness validation failed; export, "
             "implementation, M5 authorization, and execution remain blocked."
+        ),
+    )
+
+
+def _empty_post_m4_final_non_executing_status_rollup(
+) -> PostM4FinalNonExecutingStatusRollup:
+    return PostM4FinalNonExecutingStatusRollup(
+        post_m4_final_non_executing_status_rollup_present=False,
+        rollup_status="final_status_rollup_invalid_execution_blocked",
+        m4_executor_design_safety_closed=False,
+        documentation_packet_closed=False,
+        ready_for_human_review_navigation=False,
+        ready_for_design_review=False,
+        allowed_work_registry_valid=False,
+        transition_guard_valid=False,
+        documentation_readiness_valid=False,
+        packet_index_valid=False,
+        public_safe_final_status_summary=(
+            "Post-M4 final status validation failed; M5 authorization, "
+            "executor implementation, real execution, and file export remain "
+            "disabled."
         ),
     )

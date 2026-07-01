@@ -54,6 +54,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     PostM4ExecutorTransitionGuard,
     PostM4AllowedWorkRegistry,
     PostM4DesignReviewPacketIndex,
+    PostM4DocumentationReadinessClosure,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1738,6 +1739,12 @@ class ObserverWorkspace:
     overview_includes_post_m4_design_review_packet_index: bool = False
     diagnostics_include_post_m4_design_review_packet_index: bool = False
     post_m4_design_review_packet_index: PostM4DesignReviewPacketIndex | None = None
+    workspace_post_m4_documentation_readiness_integrated: bool = False
+    overview_includes_post_m4_documentation_readiness: bool = False
+    diagnostics_include_post_m4_documentation_readiness: bool = False
+    post_m4_documentation_readiness_closure: (
+        PostM4DocumentationReadinessClosure | None
+    ) = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1963,6 +1970,13 @@ class ObserverWorkspace:
             if self.post_m4_design_review_packet_index
             else None
         )
+        payload["post_m4_documentation_readiness_closure"] = (
+            _public_safe_post_m4_documentation_readiness_payload(
+                self.post_m4_documentation_readiness_closure
+            )
+            if self.post_m4_documentation_readiness_closure
+            else None
+        )
         return payload
 
 
@@ -2150,6 +2164,12 @@ class GuiObserverWorkspaceSurface:
     overview_includes_post_m4_design_review_packet_index: bool = False
     diagnostics_include_post_m4_design_review_packet_index: bool = False
     post_m4_design_review_packet_index: PostM4DesignReviewPacketIndex | None = None
+    workspace_post_m4_documentation_readiness_integrated: bool = False
+    overview_includes_post_m4_documentation_readiness: bool = False
+    diagnostics_include_post_m4_documentation_readiness: bool = False
+    post_m4_documentation_readiness_closure: (
+        PostM4DocumentationReadinessClosure | None
+    ) = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -2372,6 +2392,13 @@ class GuiObserverWorkspaceSurface:
                 self.post_m4_design_review_packet_index
             )
             if self.post_m4_design_review_packet_index
+            else None
+        )
+        payload["post_m4_documentation_readiness_closure"] = (
+            _public_safe_post_m4_documentation_readiness_payload(
+                self.post_m4_documentation_readiness_closure
+            )
+            if self.post_m4_documentation_readiness_closure
             else None
         )
         return payload
@@ -14609,6 +14636,97 @@ def _workspace_post_m4_design_review_packet_index_diagnostics_html(
     )
 
 
+def _workspace_post_m4_documentation_readiness_overview_markdown(
+    closure: PostM4DocumentationReadinessClosure,
+) -> tuple[str, ...]:
+    return (
+        "Post-M4 Documentation Readiness Closure / M4 后文档就绪封口",
+        "Closed for Human Review Navigation Only / 已封口仅供人工审查导航",
+        f"closure_status={closure.closure_status}",
+        "Documentation Packet Closed / 文档包已封口",
+        "documentation_packet_closed=true",
+        "Ready for Human Review Navigation / 已准备供人工审查导航",
+        "ready_for_human_review_navigation=true",
+        "Ready for File Export / 已准备文件导出",
+        "ready_for_file_export=false",
+        "ready_for_executor_implementation=false",
+        "ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false",
+    )
+
+
+def _workspace_post_m4_documentation_readiness_diagnostics_markdown(
+    closure: PostM4DocumentationReadinessClosure,
+) -> tuple[str, ...]:
+    return (
+        "Closure Evidence / 封口证据",
+        *(f"- {value}" for value in closure.closure_evidence),
+        "Accepted Non-goals / 已接受非目标",
+        *(f"- {value}" for value in closure.accepted_non_goals),
+        "Allowed Next Review Uses / 允许的下一步审查用途",
+        *(f"- {value}" for value in closure.allowed_next_review_uses),
+        "Public-safe Documentation Readiness Summary / 公开安全文档就绪摘要",
+        closure.public_safe_documentation_readiness_summary,
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "file_export_performed=false",
+        "file_copy_performed=false", "archive_created=false",
+        "upload_performed=false", "email_sent=false",
+        "filesystem_search_performed=false",
+    )
+
+
+def _workspace_post_m4_documentation_readiness_overview_html(
+    closure: PostM4DocumentationReadinessClosure,
+) -> str:
+    return (
+        '<section class="workspace-post-m4-documentation-readiness" '
+        'data-executed="false">'
+        "<h3>Post-M4 Documentation Readiness Closure / M4 后文档就绪封口</h3>"
+        "<p>Closed for Human Review Navigation Only / 已封口仅供人工审查导航</p>"
+        f"<p>closure_status={escape(closure.closure_status)}; "
+        "Documentation Packet Closed / 文档包已封口: "
+        "documentation_packet_closed=true; "
+        "Ready for Human Review Navigation / 已准备供人工审查导航: "
+        "ready_for_human_review_navigation=true; "
+        "Ready for File Export / 已准备文件导出: ready_for_file_export=false; "
+        "ready_for_executor_implementation=false; ready_for_real_execution=false; "
+        "m5_or_future_executor_work_authorized_now=false</p></section>"
+    )
+
+
+def _workspace_post_m4_documentation_readiness_diagnostics_html(
+    closure: PostM4DocumentationReadinessClosure,
+) -> str:
+    evidence = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.closure_evidence
+    )
+    non_goals = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.accepted_non_goals
+    )
+    uses = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.allowed_next_review_uses
+    )
+    return (
+        '<section class="workspace-post-m4-documentation-readiness-diagnostics" '
+        'data-executed="false">'
+        f"<h4>Closure Evidence / 封口证据</h4><ul>{evidence}</ul>"
+        f"<h4>Accepted Non-goals / 已接受非目标</h4><ul>{non_goals}</ul>"
+        f"<h4>Allowed Next Review Uses / 允许的下一步审查用途</h4><ul>{uses}</ul>"
+        "<h4>Public-safe Documentation Readiness Summary / 公开安全文档就绪摘要</h4>"
+        f"<p>{escape(closure.public_safe_documentation_readiness_summary)}</p>"
+        "<p>provider_call_made=false; command_executed=false; "
+        "automatic_retry_used=false; background_worker_started=false; "
+        "production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; behavior_memory_updated=false; "
+        "file_export_performed=false; file_copy_performed=false; archive_created=false; "
+        "upload_performed=false; email_sent=false; "
+        "filesystem_search_performed=false</p></section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -14997,6 +15115,18 @@ def _workspace_from_surface(
         post_m4_design_review_packet_index=(
             summary.post_m4_design_review_packet_index
         ),
+        workspace_post_m4_documentation_readiness_integrated=(
+            summary.workspace_post_m4_documentation_readiness_integrated
+        ),
+        overview_includes_post_m4_documentation_readiness=(
+            summary.overview_includes_post_m4_documentation_readiness
+        ),
+        diagnostics_include_post_m4_documentation_readiness=(
+            summary.diagnostics_include_post_m4_documentation_readiness
+        ),
+        post_m4_documentation_readiness_closure=(
+            summary.post_m4_documentation_readiness_closure
+        ),
     )
 
 
@@ -15064,6 +15194,9 @@ def build_observer_workspace(
     post_m4_executor_transition_guard: PostM4ExecutorTransitionGuard | None = None,
     post_m4_allowed_work_registry: PostM4AllowedWorkRegistry | None = None,
     post_m4_design_review_packet_index: PostM4DesignReviewPacketIndex | None = None,
+    post_m4_documentation_readiness_closure: (
+        PostM4DocumentationReadinessClosure | None
+    ) = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -15619,6 +15752,21 @@ def build_observer_workspace(
             and post_m4_design_review_packet_index.post_m4_design_review_packet_index_present
         ),
         post_m4_design_review_packet_index=post_m4_design_review_packet_index,
+        workspace_post_m4_documentation_readiness_integrated=bool(
+            post_m4_documentation_readiness_closure
+            and post_m4_documentation_readiness_closure.post_m4_documentation_readiness_closure_present
+        ),
+        overview_includes_post_m4_documentation_readiness=bool(
+            post_m4_documentation_readiness_closure
+            and post_m4_documentation_readiness_closure.post_m4_documentation_readiness_closure_present
+        ),
+        diagnostics_include_post_m4_documentation_readiness=bool(
+            post_m4_documentation_readiness_closure
+            and post_m4_documentation_readiness_closure.post_m4_documentation_readiness_closure_present
+        ),
+        post_m4_documentation_readiness_closure=(
+            post_m4_documentation_readiness_closure
+        ),
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -17658,6 +17806,108 @@ def _workspace_post_m4_design_review_packet_index_is_safe(
     ))
 
 
+def _public_safe_post_m4_documentation_readiness_payload(
+    closure: PostM4DocumentationReadinessClosure,
+) -> JsonObject:
+    return {
+        "post_m4_documentation_readiness_closure_present": (
+            closure.post_m4_documentation_readiness_closure_present
+        ),
+        "schema_version": closure.schema_version,
+        "documentation_readiness_closure_id": (
+            closure.documentation_readiness_closure_id
+        ),
+        "closure_status": closure.closure_status,
+        "documentation_packet_closed": closure.documentation_packet_closed,
+        "ready_for_human_review_navigation": (
+            closure.ready_for_human_review_navigation
+        ),
+        "ready_for_file_export": closure.ready_for_file_export,
+        "ready_for_executor_implementation": closure.ready_for_executor_implementation,
+        "ready_for_real_execution": closure.ready_for_real_execution,
+        "m5_or_future_executor_work_authorized_now": (
+            closure.m5_or_future_executor_work_authorized_now
+        ),
+        "packet_index_valid": closure.packet_index_valid,
+        "allowed_work_registry_valid": closure.allowed_work_registry_valid,
+        "transition_guard_valid": closure.transition_guard_valid,
+        "m4_executor_design_safety_closed": closure.m4_executor_design_safety_closed,
+        "closure_evidence": list(closure.closure_evidence),
+        "accepted_non_goals": list(closure.accepted_non_goals),
+        "allowed_next_review_uses": list(closure.allowed_next_review_uses),
+        "provider_call_made": closure.provider_call_made,
+        "command_executed": closure.command_executed,
+        "automatic_retry_used": closure.automatic_retry_used,
+        "background_worker_started": closure.background_worker_started,
+        "production_db_touched": closure.production_db_touched,
+        "canonical_state_mutated": closure.canonical_state_mutated,
+        "review_enqueued": closure.review_enqueued,
+        "table_loop_used": closure.table_loop_used,
+        "behavior_memory_updated": closure.behavior_memory_updated,
+        "file_export_performed": closure.file_export_performed,
+        "file_copy_performed": closure.file_copy_performed,
+        "archive_created": closure.archive_created,
+        "upload_performed": closure.upload_performed,
+        "email_sent": closure.email_sent,
+        "filesystem_search_performed": closure.filesystem_search_performed,
+        "public_safe_documentation_readiness_summary": (
+            closure.public_safe_documentation_readiness_summary
+        ),
+        "public_safe": closure.public_safe,
+        "dev_only": closure.dev_only,
+        "not_authoritative": closure.not_authoritative,
+    }
+
+
+def _workspace_post_m4_documentation_readiness_is_safe(
+    closure: PostM4DocumentationReadinessClosure | None,
+) -> bool:
+    if (
+        closure is None
+        or not closure.post_m4_documentation_readiness_closure_present
+    ):
+        return False
+    if closure.closure_status != "closed_for_human_review_navigation_only":
+        return False
+    if not all((
+        closure.documentation_packet_closed,
+        closure.ready_for_human_review_navigation,
+        closure.packet_index_valid,
+        closure.allowed_work_registry_valid,
+        closure.transition_guard_valid,
+        closure.m4_executor_design_safety_closed,
+        bool(closure.closure_evidence),
+        bool(closure.accepted_non_goals),
+        bool(closure.allowed_next_review_uses),
+        bool(closure.public_safe_documentation_readiness_summary),
+        closure.public_safe,
+        closure.dev_only,
+        closure.not_authoritative,
+    )):
+        return False
+    return not any((
+        closure.ready_for_file_export,
+        closure.ready_for_executor_implementation,
+        closure.ready_for_real_execution,
+        closure.m5_or_future_executor_work_authorized_now,
+        closure.provider_call_made,
+        closure.command_executed,
+        closure.automatic_retry_used,
+        closure.background_worker_started,
+        closure.production_db_touched,
+        closure.canonical_state_mutated,
+        closure.review_enqueued,
+        closure.table_loop_used,
+        closure.behavior_memory_updated,
+        closure.file_export_performed,
+        closure.file_copy_performed,
+        closure.archive_created,
+        closure.upload_performed,
+        closure.email_sent,
+        closure.filesystem_search_performed,
+    ))
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -18108,6 +18358,15 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             ),
         )):
             return _empty_observer_workspace()
+    if workspace.workspace_post_m4_documentation_readiness_integrated:
+        if not all((
+            workspace.overview_includes_post_m4_documentation_readiness,
+            workspace.diagnostics_include_post_m4_documentation_readiness,
+            _workspace_post_m4_documentation_readiness_is_safe(
+                workspace.post_m4_documentation_readiness_closure
+            ),
+        )):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -18454,6 +18713,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_post_m4_documentation_readiness_integrated
+            and workspace.post_m4_documentation_readiness_closure
+        ):
+            lines.extend(
+                _workspace_post_m4_documentation_readiness_overview_markdown(
+                    workspace.post_m4_documentation_readiness_closure
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -18769,6 +19038,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_post_m4_design_review_packet_index_diagnostics_markdown(
                     workspace.post_m4_design_review_packet_index
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_post_m4_documentation_readiness_integrated
+            and workspace.post_m4_documentation_readiness_closure
+        ):
+            lines.extend(
+                _workspace_post_m4_documentation_readiness_diagnostics_markdown(
+                    workspace.post_m4_documentation_readiness_closure
                 )
             )
         if (
@@ -19187,6 +19466,16 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 )
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_post_m4_documentation_readiness_integrated
+            and workspace.post_m4_documentation_readiness_closure
+        ):
+            recovery_html += (
+                _workspace_post_m4_documentation_readiness_overview_html(
+                    workspace.post_m4_documentation_readiness_closure
+                )
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -19336,6 +19625,16 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
             recovery_html += (
                 _workspace_post_m4_design_review_packet_index_diagnostics_html(
                     workspace.post_m4_design_review_packet_index
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_post_m4_documentation_readiness_integrated
+            and workspace.post_m4_documentation_readiness_closure
+        ):
+            recovery_html += (
+                _workspace_post_m4_documentation_readiness_diagnostics_html(
+                    workspace.post_m4_documentation_readiness_closure
                 )
             )
         if (
@@ -20093,6 +20392,9 @@ def build_gui_observer_workspace_surface_summary(
     post_m4_executor_transition_guard: PostM4ExecutorTransitionGuard | None = None,
     post_m4_allowed_work_registry: PostM4AllowedWorkRegistry | None = None,
     post_m4_design_review_packet_index: PostM4DesignReviewPacketIndex | None = None,
+    post_m4_documentation_readiness_closure: (
+        PostM4DocumentationReadinessClosure | None
+    ) = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -20130,6 +20432,7 @@ def build_gui_observer_workspace_surface_summary(
         post_m4_executor_transition_guard,
         post_m4_allowed_work_registry,
         post_m4_design_review_packet_index,
+        post_m4_documentation_readiness_closure,
     )
     advanced = next(
         (
@@ -20552,6 +20855,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         post_m4_design_review_packet_index=(
             workspace.post_m4_design_review_packet_index
+        ),
+        workspace_post_m4_documentation_readiness_integrated=(
+            workspace.workspace_post_m4_documentation_readiness_integrated
+        ),
+        overview_includes_post_m4_documentation_readiness=(
+            workspace.overview_includes_post_m4_documentation_readiness
+        ),
+        diagnostics_include_post_m4_documentation_readiness=(
+            workspace.diagnostics_include_post_m4_documentation_readiness
+        ),
+        post_m4_documentation_readiness_closure=(
+            workspace.post_m4_documentation_readiness_closure
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -21015,6 +21330,15 @@ def sanitize_gui_observer_workspace_surface(
             ),
         )):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_post_m4_documentation_readiness_integrated:
+        if not all((
+            summary.overview_includes_post_m4_documentation_readiness,
+            summary.diagnostics_include_post_m4_documentation_readiness,
+            _workspace_post_m4_documentation_readiness_is_safe(
+                summary.post_m4_documentation_readiness_closure
+            ),
+        )):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -21280,6 +21604,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_post_m4_documentation_readiness_overview_markdown(
+                summary.post_m4_documentation_readiness_closure
+            )
+            if summary.workspace_post_m4_documentation_readiness_integrated
+            and summary.post_m4_documentation_readiness_closure
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -21539,6 +21871,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_post_m4_design_review_packet_index_integrated
             and summary.post_m4_design_review_packet_index
+            else ()
+        ),
+        *(
+            _workspace_post_m4_documentation_readiness_diagnostics_markdown(
+                summary.post_m4_documentation_readiness_closure
+            )
+            if summary.workspace_post_m4_documentation_readiness_integrated
+            and summary.post_m4_documentation_readiness_closure
             else ()
         ),
         *(
@@ -21946,6 +22286,20 @@ def render_gui_observer_workspace_surface_html(
         diagnostics_recovery_html += (
             _workspace_post_m4_design_review_packet_index_diagnostics_html(
                 summary.post_m4_design_review_packet_index
+            )
+        )
+    if (
+        summary.workspace_post_m4_documentation_readiness_integrated
+        and summary.post_m4_documentation_readiness_closure
+    ):
+        overview_recovery_html += (
+            _workspace_post_m4_documentation_readiness_overview_html(
+                summary.post_m4_documentation_readiness_closure
+            )
+        )
+        diagnostics_recovery_html += (
+            _workspace_post_m4_documentation_readiness_diagnostics_html(
+                summary.post_m4_documentation_readiness_closure
             )
         )
     html = (
@@ -27260,6 +27614,141 @@ def render_workspace_post_m4_design_review_packet_index_smoke_markdown(
         "review_enqueued=false", "table_loop_used=false",
         "behavior_memory_updated=false", "file_copy_performed=false",
         "archive_created=false", "upload_performed=false", "email_sent=false",
+        "filesystem_search_performed=false", "No production DB",
+        "No canonical mutation", "No review enqueue", "No table-loop",
+        "No behavior memory update",
+    )))
+
+
+def build_workspace_post_m4_documentation_readiness_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    closure: PostM4DocumentationReadinessClosure,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        post_m4_documentation_readiness_closure=closure,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        post_m4_documentation_readiness_closure=closure,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown + html + surface_markdown + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    required = (
+        "Post-M4 Documentation Readiness Closure / M4 后文档就绪封口",
+        "Closed for Human Review Navigation Only / 已封口仅供人工审查导航",
+        "Documentation Packet Closed / 文档包已封口",
+        "Ready for Human Review Navigation / 已准备供人工审查导航",
+        "Ready for File Export / 已准备文件导出",
+        "Closure Evidence / 封口证据",
+        "Accepted Non-goals / 已接受非目标",
+        "Allowed Next Review Uses / 允许的下一步审查用途",
+        "Public-safe Documentation Readiness Summary / 公开安全文档就绪摘要",
+    )
+    required_visible = all(
+        text in markdown and text in html
+        and text in surface_markdown and text in surface_html
+        for text in required
+    )
+    unsafe = replace(
+        closure,
+        public_safe_documentation_readiness_summary="<script>alert(1)</script>",
+    )
+    unsafe_html = render_observer_workspace_html(build_observer_workspace(
+        playback_summary,
+        post_m4_documentation_readiness_closure=unsafe,
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in (html + surface_html).casefold()
+    remote = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    success = all((
+        workspace.workspace_post_m4_documentation_readiness_integrated,
+        workspace.overview_includes_post_m4_documentation_readiness,
+        workspace.diagnostics_include_post_m4_documentation_readiness,
+        surface.workspace_post_m4_documentation_readiness_integrated,
+        _workspace_post_m4_documentation_readiness_is_safe(closure),
+        required_visible,
+        escape_ok,
+        not html_script,
+        not remote,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        "workspace_post_m4_documentation_readiness_integrated": (
+            workspace.workspace_post_m4_documentation_readiness_integrated
+        ),
+        "overview_includes_post_m4_documentation_readiness": (
+            workspace.overview_includes_post_m4_documentation_readiness
+        ),
+        "diagnostics_include_post_m4_documentation_readiness": (
+            workspace.diagnostics_include_post_m4_documentation_readiness
+        ),
+        **_public_safe_post_m4_documentation_readiness_payload(closure),
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_post_m4_documentation_readiness_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section("\n".join((
+        "# Workspace post-M4 documentation readiness smoke", "",
+        "工作区 M4 后文档就绪 smoke", "",
+        "Post-M4 Documentation Readiness Closure / M4 后文档就绪封口",
+        "Closed for Human Review Navigation Only / 已封口仅供人工审查导航",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"closure_status={payload.get('closure_status') or 'none'}",
+        "workspace_post_m4_documentation_readiness_integrated=true",
+        "overview_includes_post_m4_documentation_readiness=true",
+        "diagnostics_include_post_m4_documentation_readiness=true",
+        "Documentation Packet Closed / 文档包已封口",
+        "documentation_packet_closed=true",
+        "Ready for Human Review Navigation / 已准备供人工审查导航",
+        "ready_for_human_review_navigation=true",
+        "Ready for File Export / 已准备文件导出",
+        "ready_for_file_export=false",
+        "ready_for_executor_implementation=false",
+        "ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "Closure Evidence / 封口证据",
+        *(f"- {value}" for value in payload.get("closure_evidence") or []),
+        "Accepted Non-goals / 已接受非目标",
+        *(f"- {value}" for value in payload.get("accepted_non_goals") or []),
+        "Allowed Next Review Uses / 允许的下一步审查用途",
+        *(f"- {value}" for value in payload.get("allowed_next_review_uses") or []),
+        "Public-safe Documentation Readiness Summary / 公开安全文档就绪摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "file_export_performed=false",
+        "file_copy_performed=false", "archive_created=false",
+        "upload_performed=false", "email_sent=false",
         "filesystem_search_performed=false", "No production DB",
         "No canonical mutation", "No review enqueue", "No table-loop",
         "No behavior memory update",

@@ -86,6 +86,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_post_m4_executor_transition_guard_smoke_summary,
     build_workspace_post_m4_allowed_work_registry_smoke_summary,
     build_workspace_post_m4_design_review_packet_index_smoke_summary,
+    build_workspace_post_m4_documentation_readiness_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -179,6 +180,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_post_m4_executor_transition_guard_smoke_markdown,
     render_workspace_post_m4_allowed_work_registry_smoke_markdown,
     render_workspace_post_m4_design_review_packet_index_smoke_markdown,
+    render_workspace_post_m4_documentation_readiness_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -227,6 +229,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     PostM4ExecutorTransitionGuard,
     PostM4AllowedWorkRegistry,
     PostM4DesignReviewPacketIndex,
+    PostM4DocumentationReadinessClosure,
     build_m4_recovery_executor_feature_flag_stub,
     build_m4_manual_operator_confirmation_ui_stub,
     build_m4_post_execution_audit_receipt_schema_stub,
@@ -8498,6 +8501,93 @@ def test_workspace_post_m4_design_review_packet_index_is_review_only(
         "canonical_state_mutated", "review_enqueued", "table_loop_used",
         "behavior_memory_updated", "file_copy_performed", "archive_created",
         "upload_performed", "email_sent", "filesystem_search_performed",
+    ):
+        assert smoke[key] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_workspace_post_m4_documentation_readiness_is_review_only(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    closure = PostM4DocumentationReadinessClosure(
+        post_m4_documentation_readiness_closure_present=True,
+        closure_evidence=(
+            "post_m4_design_review_packet_index",
+            "post_m4_allowed_work_registry",
+        ),
+        accepted_non_goals=(
+            "no_file_export", "no_file_copy", "no_archive_creation",
+            "no_upload", "no_email", "no_filesystem_search",
+            "no_executor_implementation", "no_real_execution",
+            "no_m5_authorization",
+        ),
+        allowed_next_review_uses=(
+            "human_design_review_navigation",
+            "workspace_status_review",
+        ),
+        public_safe_documentation_readiness_summary=(
+            "Documentation is closed for human review navigation only."
+        ),
+    )
+    workspace = build_observer_workspace(
+        playback,
+        post_m4_documentation_readiness_closure=closure,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        post_m4_documentation_readiness_closure=closure,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_post_m4_documentation_readiness_smoke_summary(
+        playback,
+        closure,
+    )
+    smoke_markdown = render_workspace_post_m4_documentation_readiness_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_post_m4_documentation_readiness_integrated is True
+    assert workspace.overview_includes_post_m4_documentation_readiness is True
+    assert workspace.diagnostics_include_post_m4_documentation_readiness is True
+    assert surface.workspace_post_m4_documentation_readiness_integrated is True
+    assert smoke["success"] is True
+    assert smoke["closure_status"] == "closed_for_human_review_navigation_only"
+    assert smoke["documentation_packet_closed"] is True
+    assert smoke["ready_for_human_review_navigation"] is True
+    assert smoke["ready_for_file_export"] is False
+    assert smoke["ready_for_executor_implementation"] is False
+    assert smoke["ready_for_real_execution"] is False
+    assert smoke["m5_or_future_executor_work_authorized_now"] is False
+    for text in (
+        "Post-M4 Documentation Readiness Closure / M4 后文档就绪封口",
+        "Closed for Human Review Navigation Only / 已封口仅供人工审查导航",
+        "Documentation Packet Closed / 文档包已封口",
+        "Ready for Human Review Navigation / 已准备供人工审查导航",
+        "Ready for File Export / 已准备文件导出",
+        "Closure Evidence / 封口证据",
+        "Accepted Non-goals / 已接受非目标",
+        "Allowed Next Review Uses / 允许的下一步审查用途",
+        "Public-safe Documentation Readiness Summary / 公开安全文档就绪摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    for key in (
+        "provider_call_made", "command_executed", "automatic_retry_used",
+        "background_worker_started", "production_db_touched",
+        "canonical_state_mutated", "review_enqueued", "table_loop_used",
+        "behavior_memory_updated", "file_export_performed",
+        "file_copy_performed", "archive_created", "upload_performed",
+        "email_sent", "filesystem_search_performed",
     ):
         assert smoke[key] is False
     assert smoke["html_escape_check_passed"] is True
