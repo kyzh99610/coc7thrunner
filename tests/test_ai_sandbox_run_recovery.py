@@ -83,6 +83,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_design_review_closure_record_smoke_summary,
     build_m4_executor_design_safety_milestone_closure,
     build_m4_executor_design_safety_milestone_closure_smoke_summary,
+    build_post_m4_executor_transition_guard,
+    build_post_m4_executor_transition_guard_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -196,6 +198,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_executor_design_safety_milestone_closure_html,
     render_m4_executor_design_safety_milestone_closure_markdown,
     render_m4_executor_design_safety_milestone_closure_smoke_markdown,
+    render_post_m4_executor_transition_guard_html,
+    render_post_m4_executor_transition_guard_markdown,
+    render_post_m4_executor_transition_guard_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -6354,6 +6359,24 @@ def test_m4_executor_design_safety_milestone_closure_is_review_only() -> None:
         noop_contract, replace(feature_flag, feature_flag_enabled=True),
         confirmation_ui, entry_gate, audit_schema, transition_schema,
     )
+    guard = build_post_m4_executor_transition_guard(
+        closure, design_closure, readiness, handoff, blocker,
+        planning_closure, entry_gate, feature_flag, confirmation_ui,
+    )
+    unsafe_guard = build_post_m4_executor_transition_guard(
+        closure, design_closure, readiness, handoff, blocker,
+        planning_closure, entry_gate,
+        replace(feature_flag, feature_flag_enabled=True), confirmation_ui,
+    )
+    guard_smoke = build_post_m4_executor_transition_guard_smoke_summary(guard)
+    guard_markdown = render_post_m4_executor_transition_guard_markdown(guard)
+    guard_html = render_post_m4_executor_transition_guard_html(replace(
+        guard,
+        public_safe_transition_guard_summary="<script>alert(1)</script>",
+    ))
+    guard_smoke_markdown = render_post_m4_executor_transition_guard_smoke_markdown(
+        guard_smoke
+    )
     smoke = build_m4_executor_design_safety_milestone_closure_smoke_summary(
         closure
     )
@@ -6421,6 +6444,50 @@ def test_m4_executor_design_safety_milestone_closure_is_review_only() -> None:
     assert "milestone_status=closed_for_future_review_execution_disabled" in smoke_markdown
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
+    assert guard.post_m4_executor_transition_guard_present is True
+    assert guard.transition_guard_status == (
+        "future_implementation_blocked_pending_explicit_design_review"
+    )
+    assert guard.m4_executor_design_safety_closed is True
+    assert guard.future_design_review_allowed is True
+    assert guard.executor_implementation_allowed_now is False
+    assert guard.real_execution_allowed_now is False
+    assert guard.explicit_human_design_review_required is True
+    assert guard.explicit_new_phase_authorization_required is True
+    assert guard.m5_or_future_executor_work_authorized_now is False
+    assert guard.implementation_permission_granted is False
+    assert guard.execution_permission_granted is False
+    assert unsafe_guard.post_m4_executor_transition_guard_present is False
+    for value in (
+        "real_executor_implementation", "feature_flag_activation",
+        "real_command_envelope_acceptance", "production_state_write",
+    ):
+        assert value in guard.guarded_boundaries
+    for value in (
+        "observer_workspace_summary", "documentation_index",
+        "design_review_packet_export",
+    ):
+        assert value in guard.allowed_next_work
+    for value in ("provider_call", "command_execution", "production_db_write"):
+        assert value in guard.strictly_forbidden_now
+    for value in (
+        guard.provider_call_made, guard.command_executed,
+        guard.automatic_retry_used, guard.background_worker_started,
+        guard.production_db_touched, guard.canonical_state_mutated,
+        guard.review_enqueued, guard.table_loop_used,
+        guard.behavior_memory_updated,
+    ):
+        assert value is False
+    assert guard_smoke["success"] is True
+    assert guard_smoke["forbidden_hits"] == []
+    assert guard_smoke["html_escape_check_passed"] is True
+    assert "Post-M4 Executor Transition Guard" in guard_markdown
+    assert (
+        "transition_guard_status=future_implementation_blocked_pending_explicit_design_review"
+        in guard_smoke_markdown
+    )
+    assert "<script>" not in guard_html
+    assert "&lt;script&gt;" in guard_html
 
 
 def test_recovery_module_has_no_runtime_side_effect_implementation() -> None:

@@ -268,6 +268,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     M4_EXECUTOR_DESIGN_SAFETY_MILESTONE_CLOSURE_SMOKE_JSON_NAME,
     M4_EXECUTOR_DESIGN_SAFETY_MILESTONE_CLOSURE_SMOKE_MD_NAME,
     M4_EXECUTOR_DESIGN_SAFETY_MILESTONE_CLOSURE_PREVIEW_NAME,
+    WORKSPACE_M4_EXECUTOR_DESIGN_SAFETY_MILESTONE_CLOSURE_SMOKE_JSON_NAME,
+    WORKSPACE_M4_EXECUTOR_DESIGN_SAFETY_MILESTONE_CLOSURE_SMOKE_MD_NAME,
+    WORKSPACE_M4_EXECUTOR_DESIGN_SAFETY_MILESTONE_CLOSURE_PREVIEW_NAME,
+    POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_JSON_NAME,
+    POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_MD_NAME,
+    POST_M4_EXECUTOR_TRANSITION_GUARD_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -4325,6 +4331,52 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (
         tmp_path / M4_EXECUTOR_DESIGN_SAFETY_MILESTONE_CLOSURE_PREVIEW_NAME
     ).exists()
+    workspace_milestone = payload[
+        "workspace_m4_executor_design_safety_milestone_closure_smoke_summary"
+    ]
+    assert workspace_milestone["success"] is True
+    assert workspace_milestone[
+        "workspace_m4_executor_design_safety_milestone_closure_integrated"
+    ] is True
+    assert workspace_milestone["m4_executor_design_safety_closed"] is True
+    assert workspace_milestone["ready_for_executor_implementation"] is False
+    assert workspace_milestone["ready_for_real_execution"] is False
+    assert workspace_milestone["forbidden_hits"] == []
+    assert (
+        tmp_path
+        / WORKSPACE_M4_EXECUTOR_DESIGN_SAFETY_MILESTONE_CLOSURE_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path
+        / WORKSPACE_M4_EXECUTOR_DESIGN_SAFETY_MILESTONE_CLOSURE_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path
+        / WORKSPACE_M4_EXECUTOR_DESIGN_SAFETY_MILESTONE_CLOSURE_PREVIEW_NAME
+    ).exists()
+    transition_guard = payload["post_m4_executor_transition_guard_smoke_summary"]
+    assert transition_guard["success"] is True
+    assert transition_guard["transition_guard_status"] == (
+        "future_implementation_blocked_pending_explicit_design_review"
+    )
+    assert transition_guard["m4_executor_design_safety_closed"] is True
+    assert transition_guard["future_design_review_allowed"] is True
+    assert transition_guard["executor_implementation_allowed_now"] is False
+    assert transition_guard["real_execution_allowed_now"] is False
+    assert transition_guard["explicit_human_design_review_required"] is True
+    assert transition_guard["explicit_new_phase_authorization_required"] is True
+    assert transition_guard["m5_or_future_executor_work_authorized_now"] is False
+    assert transition_guard["implementation_permission_granted"] is False
+    assert transition_guard["execution_permission_granted"] is False
+    assert "real_executor_implementation" in transition_guard["guarded_boundaries"]
+    assert "observer_workspace_summary" in transition_guard["allowed_next_work"]
+    assert "provider_call" in transition_guard["strictly_forbidden_now"]
+    assert transition_guard["provider_call_made"] is False
+    assert transition_guard["command_executed"] is False
+    assert transition_guard["forbidden_hits"] == []
+    assert (tmp_path / POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_MD_NAME).exists()
+    assert (tmp_path / POST_M4_EXECUTOR_TRANSITION_GUARD_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -7290,6 +7342,43 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     ):
         assert text in milestone_md
     assert "M4 Executor Design Safety Milestone Closure" in milestone_html
+    workspace_milestone_md = (
+        tmp_path
+        / WORKSPACE_M4_EXECUTOR_DESIGN_SAFETY_MILESTONE_CLOSURE_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_milestone_html = (
+        tmp_path / WORKSPACE_M4_EXECUTOR_DESIGN_SAFETY_MILESTONE_CLOSURE_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert (
+        "workspace_m4_executor_design_safety_milestone_closure_integrated=true"
+        in workspace_milestone_md
+    )
+    assert "M4 Executor Design Safety Milestone Closure" in workspace_milestone_html
+    assert "Public-safe Milestone Closure Summary" in workspace_milestone_html
+    transition_guard_md = (
+        tmp_path / POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    transition_guard_html = (
+        tmp_path / POST_M4_EXECUTOR_TRANSITION_GUARD_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Post-M4 Executor Transition Guard / M4 后执行器过渡保护",
+        "Future Implementation Blocked Pending Explicit Design Review / 未来实现被阻止直到明确设计审查",
+        "Executor Implementation Allowed Now / 当前允许实现执行器",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "Explicit Human Design Review Required / 需要明确人工设计审查",
+        "Explicit New Phase Authorization Required / 需要明确新阶段授权",
+        "Guarded Boundaries / 受保护边界",
+        "Allowed Next Work / 允许的下一步工作",
+        "Public-safe Transition Guard Summary / 公开安全过渡保护摘要",
+        "transition_guard_status=future_implementation_blocked_pending_explicit_design_review",
+        "executor_implementation_allowed_now=false",
+        "real_execution_allowed_now=false",
+        "provider_call_made=false",
+        "command_executed=false",
+    ):
+        assert text in transition_guard_md
+    assert "Post-M4 Executor Transition Guard" in transition_guard_html
     for output in (
         workspace_acceptance_md,
         workspace_acceptance_html,
@@ -7315,6 +7404,10 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         workspace_review_closure_html,
         milestone_md,
         milestone_html,
+        workspace_milestone_md,
+        workspace_milestone_html,
+        transition_guard_md,
+        transition_guard_html,
     ):
         for marker in (
             "raw_provider_body=",
@@ -7336,6 +7429,8 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         + review_closure_html
         + workspace_review_closure_html
         + milestone_html
+        + workspace_milestone_html
+        + transition_guard_html
     ).casefold()
     assert "<script" not in public_html
     assert "src=" not in public_html

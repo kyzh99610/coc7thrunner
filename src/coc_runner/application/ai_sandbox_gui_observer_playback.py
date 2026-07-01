@@ -50,6 +50,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4FutureExecutorDesignHandoff,
     M4DesignReviewReadinessGate,
     M4DesignReviewClosureRecord,
+    M4ExecutorDesignSafetyMilestoneClosure,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1716,6 +1717,12 @@ class ObserverWorkspace:
     overview_includes_m4_design_review_closure: bool = False
     diagnostics_include_m4_design_review_closure: bool = False
     m4_design_review_closure_record: M4DesignReviewClosureRecord | None = None
+    workspace_m4_executor_design_safety_milestone_closure_integrated: bool = False
+    overview_includes_m4_executor_design_safety_milestone_closure: bool = False
+    diagnostics_include_m4_executor_design_safety_milestone_closure: bool = False
+    m4_executor_design_safety_milestone_closure: (
+        M4ExecutorDesignSafetyMilestoneClosure | None
+    ) = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1913,6 +1920,13 @@ class ObserverWorkspace:
             if self.m4_design_review_closure_record
             else None
         )
+        payload["m4_executor_design_safety_milestone_closure"] = (
+            _public_safe_m4_executor_design_safety_milestone_closure_payload(
+                self.m4_executor_design_safety_milestone_closure
+            )
+            if self.m4_executor_design_safety_milestone_closure
+            else None
+        )
         return payload
 
 
@@ -2082,6 +2096,12 @@ class GuiObserverWorkspaceSurface:
     overview_includes_m4_design_review_closure: bool = False
     diagnostics_include_m4_design_review_closure: bool = False
     m4_design_review_closure_record: M4DesignReviewClosureRecord | None = None
+    workspace_m4_executor_design_safety_milestone_closure_integrated: bool = False
+    overview_includes_m4_executor_design_safety_milestone_closure: bool = False
+    diagnostics_include_m4_executor_design_safety_milestone_closure: bool = False
+    m4_executor_design_safety_milestone_closure: (
+        M4ExecutorDesignSafetyMilestoneClosure | None
+    ) = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -2276,6 +2296,13 @@ class GuiObserverWorkspaceSurface:
                 self.m4_design_review_closure_record
             )
             if self.m4_design_review_closure_record
+            else None
+        )
+        payload["m4_executor_design_safety_milestone_closure"] = (
+            _public_safe_m4_executor_design_safety_milestone_closure_payload(
+                self.m4_executor_design_safety_milestone_closure
+            )
+            if self.m4_executor_design_safety_milestone_closure
             else None
         )
         return payload
@@ -14166,6 +14193,97 @@ def _workspace_m4_design_review_closure_diagnostics_html(
     )
 
 
+def _workspace_m4_executor_design_safety_milestone_overview_markdown(
+    closure: M4ExecutorDesignSafetyMilestoneClosure,
+) -> tuple[str, ...]:
+    return (
+        "M4 Executor Design Safety Milestone Closure / M4 执行器设计安全里程碑封口",
+        "Closed for Future Review Execution Disabled / 已封口供未来审查但执行禁用",
+        f"milestone_status={closure.milestone_status}",
+        "Executor Design Safety Closed / 执行器设计安全已封口",
+        "m4_executor_design_safety_closed=true",
+        "ready_for_future_design_review=true",
+        "ready_for_executor_implementation=false",
+        "ready_for_real_execution=false",
+        "design_review_package_closed=true",
+        "command_planning_closed=true",
+        "implementation_blocked_now=true",
+        "execution_enabled_now=false",
+    )
+
+
+def _workspace_m4_executor_design_safety_milestone_diagnostics_markdown(
+    closure: M4ExecutorDesignSafetyMilestoneClosure,
+) -> tuple[str, ...]:
+    return (
+        "Required Closure Evidence / 必要封口证据",
+        *(f"- {value}" for value in closure.required_closure_evidence),
+        "Accepted Non-goals / 已接受非目标",
+        *(f"- {value}" for value in closure.accepted_non_goals),
+        "Future Review Entry Points / 未来审查入口",
+        *(f"- {value}" for value in closure.future_review_entry_points),
+        "Strictly Forbidden Now / 当前严格禁止",
+        *(f"- {value}" for value in closure.strictly_forbidden_now),
+        "Public-safe Milestone Closure Summary / 公开安全里程碑封口摘要",
+        closure.public_safe_milestone_closure_summary,
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+    )
+
+
+def _workspace_m4_executor_design_safety_milestone_overview_html(
+    closure: M4ExecutorDesignSafetyMilestoneClosure,
+) -> str:
+    return (
+        '<section class="workspace-m4-executor-design-safety-milestone" data-executed="false">'
+        "<h3>M4 Executor Design Safety Milestone Closure / M4 执行器设计安全里程碑封口</h3>"
+        "<p>Closed for Future Review Execution Disabled / 已封口供未来审查但执行禁用</p>"
+        f"<p>milestone_status={escape(closure.milestone_status)}; "
+        "Executor Design Safety Closed / 执行器设计安全已封口: true; "
+        "ready_for_future_design_review=true; ready_for_executor_implementation=false; "
+        "ready_for_real_execution=false; design_review_package_closed=true; "
+        "command_planning_closed=true; implementation_blocked_now=true; "
+        "execution_enabled_now=false</p></section>"
+    )
+
+
+def _workspace_m4_executor_design_safety_milestone_diagnostics_html(
+    closure: M4ExecutorDesignSafetyMilestoneClosure,
+) -> str:
+    evidence = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.required_closure_evidence
+    )
+    non_goals = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.accepted_non_goals
+    )
+    entry_points = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.future_review_entry_points
+    )
+    forbidden = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.strictly_forbidden_now
+    )
+    return (
+        '<section class="workspace-m4-executor-design-safety-milestone-diagnostics">'
+        f"<h4>Required Closure Evidence / 必要封口证据</h4><ul>{evidence}</ul>"
+        f"<h4>Accepted Non-goals / 已接受非目标</h4><ul>{non_goals}</ul>"
+        f"<h4>Future Review Entry Points / 未来审查入口</h4><ul>{entry_points}</ul>"
+        f"<h4>Strictly Forbidden Now / 当前严格禁止</h4><ul>{forbidden}</ul>"
+        "<h4>Public-safe Milestone Closure Summary / 公开安全里程碑封口摘要</h4>"
+        f"<p>{escape(closure.public_safe_milestone_closure_summary)}</p>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p></section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -14508,6 +14626,18 @@ def _workspace_from_surface(
         m4_design_review_closure_record=(
             summary.m4_design_review_closure_record
         ),
+        workspace_m4_executor_design_safety_milestone_closure_integrated=(
+            summary.workspace_m4_executor_design_safety_milestone_closure_integrated
+        ),
+        overview_includes_m4_executor_design_safety_milestone_closure=(
+            summary.overview_includes_m4_executor_design_safety_milestone_closure
+        ),
+        diagnostics_include_m4_executor_design_safety_milestone_closure=(
+            summary.diagnostics_include_m4_executor_design_safety_milestone_closure
+        ),
+        m4_executor_design_safety_milestone_closure=(
+            summary.m4_executor_design_safety_milestone_closure
+        ),
     )
 
 
@@ -14569,6 +14699,9 @@ def build_observer_workspace(
     m4_future_executor_design_handoff: M4FutureExecutorDesignHandoff | None = None,
     m4_design_review_readiness_gate: M4DesignReviewReadinessGate | None = None,
     m4_design_review_closure_record: M4DesignReviewClosureRecord | None = None,
+    m4_executor_design_safety_milestone_closure: (
+        M4ExecutorDesignSafetyMilestoneClosure | None
+    ) = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -15070,6 +15203,21 @@ def build_observer_workspace(
             and m4_design_review_closure_record.m4_design_review_closure_record_present
         ),
         m4_design_review_closure_record=m4_design_review_closure_record,
+        workspace_m4_executor_design_safety_milestone_closure_integrated=bool(
+            m4_executor_design_safety_milestone_closure
+            and m4_executor_design_safety_milestone_closure.m4_executor_design_safety_milestone_closure_present
+        ),
+        overview_includes_m4_executor_design_safety_milestone_closure=bool(
+            m4_executor_design_safety_milestone_closure
+            and m4_executor_design_safety_milestone_closure.m4_executor_design_safety_milestone_closure_present
+        ),
+        diagnostics_include_m4_executor_design_safety_milestone_closure=bool(
+            m4_executor_design_safety_milestone_closure
+            and m4_executor_design_safety_milestone_closure.m4_executor_design_safety_milestone_closure_present
+        ),
+        m4_executor_design_safety_milestone_closure=(
+            m4_executor_design_safety_milestone_closure
+        ),
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -16785,6 +16933,88 @@ def _workspace_m4_design_review_closure_is_safe(
     ))
 
 
+def _public_safe_m4_executor_design_safety_milestone_closure_payload(
+    closure: M4ExecutorDesignSafetyMilestoneClosure,
+) -> JsonObject:
+    return {
+        "m4_executor_design_safety_milestone_closure_present": (
+            closure.m4_executor_design_safety_milestone_closure_present
+        ),
+        "schema_version": closure.schema_version,
+        "milestone_closure_id": closure.milestone_closure_id,
+        "milestone_status": closure.milestone_status,
+        "m4_executor_design_safety_closed": closure.m4_executor_design_safety_closed,
+        "ready_for_future_design_review": closure.ready_for_future_design_review,
+        "ready_for_executor_implementation": closure.ready_for_executor_implementation,
+        "ready_for_real_execution": closure.ready_for_real_execution,
+        "design_review_package_closed": closure.design_review_package_closed,
+        "command_planning_closed": closure.command_planning_closed,
+        "implementation_blocked_now": closure.implementation_blocked_now,
+        "execution_enabled_now": closure.execution_enabled_now,
+        "required_closure_evidence": list(closure.required_closure_evidence),
+        "accepted_non_goals": list(closure.accepted_non_goals),
+        "future_review_entry_points": list(closure.future_review_entry_points),
+        "strictly_forbidden_now": list(closure.strictly_forbidden_now),
+        "provider_call_made": closure.provider_call_made,
+        "command_executed": closure.command_executed,
+        "automatic_retry_used": closure.automatic_retry_used,
+        "background_worker_started": closure.background_worker_started,
+        "production_db_touched": closure.production_db_touched,
+        "canonical_state_mutated": closure.canonical_state_mutated,
+        "review_enqueued": closure.review_enqueued,
+        "table_loop_used": closure.table_loop_used,
+        "behavior_memory_updated": closure.behavior_memory_updated,
+        "public_safe_milestone_closure_summary": (
+            closure.public_safe_milestone_closure_summary
+        ),
+        "public_safe": closure.public_safe,
+        "dev_only": closure.dev_only,
+        "not_authoritative": closure.not_authoritative,
+    }
+
+
+def _workspace_m4_executor_design_safety_milestone_closure_is_safe(
+    closure: M4ExecutorDesignSafetyMilestoneClosure | None,
+) -> bool:
+    if (
+        closure is None
+        or not closure.m4_executor_design_safety_milestone_closure_present
+    ):
+        return False
+    if closure.milestone_status != "closed_for_future_review_execution_disabled":
+        return False
+    if not all((
+        closure.m4_executor_design_safety_closed,
+        closure.ready_for_future_design_review,
+        closure.design_review_package_closed,
+        closure.command_planning_closed,
+        closure.implementation_blocked_now,
+        bool(closure.required_closure_evidence),
+        bool(closure.accepted_non_goals),
+        bool(closure.future_review_entry_points),
+        bool(closure.strictly_forbidden_now),
+        bool(closure.public_safe_milestone_closure_summary),
+        closure.public_safe,
+        closure.dev_only,
+        closure.not_authoritative,
+    )):
+        return False
+    return not any((
+        closure.ready_for_executor_implementation,
+        closure.ready_for_real_execution,
+        closure.execution_enabled_now,
+        closure.provider_call_made,
+        closure.command_executed,
+        closure.automatic_retry_used,
+        closure.background_worker_started,
+        closure.production_db_touched,
+        closure.canonical_state_mutated,
+        closure.review_enqueued,
+        closure.table_loop_used,
+        closure.behavior_memory_updated,
+    ))
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -17199,6 +17429,15 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             ),
         )):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_executor_design_safety_milestone_closure_integrated:
+        if not all((
+            workspace.overview_includes_m4_executor_design_safety_milestone_closure,
+            workspace.diagnostics_include_m4_executor_design_safety_milestone_closure,
+            _workspace_m4_executor_design_safety_milestone_closure_is_safe(
+                workspace.m4_executor_design_safety_milestone_closure
+            ),
+        )):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -17505,6 +17744,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_m4_executor_design_safety_milestone_closure_integrated
+            and workspace.m4_executor_design_safety_milestone_closure
+        ):
+            lines.extend(
+                _workspace_m4_executor_design_safety_milestone_overview_markdown(
+                    workspace.m4_executor_design_safety_milestone_closure
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -17780,6 +18029,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_m4_design_review_closure_diagnostics_markdown(
                     workspace.m4_design_review_closure_record
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_executor_design_safety_milestone_closure_integrated
+            and workspace.m4_executor_design_safety_milestone_closure
+        ):
+            lines.extend(
+                _workspace_m4_executor_design_safety_milestone_diagnostics_markdown(
+                    workspace.m4_executor_design_safety_milestone_closure
                 )
             )
         if (
@@ -18164,6 +18423,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.m4_design_review_closure_record
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_m4_executor_design_safety_milestone_closure_integrated
+            and workspace.m4_executor_design_safety_milestone_closure
+        ):
+            recovery_html += _workspace_m4_executor_design_safety_milestone_overview_html(
+                workspace.m4_executor_design_safety_milestone_closure
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -18280,6 +18547,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_m4_design_review_closure_diagnostics_html(
                 workspace.m4_design_review_closure_record
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_executor_design_safety_milestone_closure_integrated
+            and workspace.m4_executor_design_safety_milestone_closure
+        ):
+            recovery_html += _workspace_m4_executor_design_safety_milestone_diagnostics_html(
+                workspace.m4_executor_design_safety_milestone_closure
             )
         if (
             section.section_id == "overview"
@@ -19030,6 +19305,9 @@ def build_gui_observer_workspace_surface_summary(
     m4_future_executor_design_handoff: M4FutureExecutorDesignHandoff | None = None,
     m4_design_review_readiness_gate: M4DesignReviewReadinessGate | None = None,
     m4_design_review_closure_record: M4DesignReviewClosureRecord | None = None,
+    m4_executor_design_safety_milestone_closure: (
+        M4ExecutorDesignSafetyMilestoneClosure | None
+    ) = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -19063,6 +19341,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_future_executor_design_handoff,
         m4_design_review_readiness_gate,
         m4_design_review_closure_record,
+        m4_executor_design_safety_milestone_closure,
     )
     advanced = next(
         (
@@ -19439,6 +19718,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         m4_design_review_closure_record=(
             workspace.m4_design_review_closure_record
+        ),
+        workspace_m4_executor_design_safety_milestone_closure_integrated=(
+            workspace.workspace_m4_executor_design_safety_milestone_closure_integrated
+        ),
+        overview_includes_m4_executor_design_safety_milestone_closure=(
+            workspace.overview_includes_m4_executor_design_safety_milestone_closure
+        ),
+        diagnostics_include_m4_executor_design_safety_milestone_closure=(
+            workspace.diagnostics_include_m4_executor_design_safety_milestone_closure
+        ),
+        m4_executor_design_safety_milestone_closure=(
+            workspace.m4_executor_design_safety_milestone_closure
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -19866,6 +20157,15 @@ def sanitize_gui_observer_workspace_surface(
             ),
         )):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_executor_design_safety_milestone_closure_integrated:
+        if not all((
+            summary.overview_includes_m4_executor_design_safety_milestone_closure,
+            summary.diagnostics_include_m4_executor_design_safety_milestone_closure,
+            _workspace_m4_executor_design_safety_milestone_closure_is_safe(
+                summary.m4_executor_design_safety_milestone_closure
+            ),
+        )):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -20099,6 +20399,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_m4_executor_design_safety_milestone_overview_markdown(
+                summary.m4_executor_design_safety_milestone_closure
+            )
+            if summary.workspace_m4_executor_design_safety_milestone_closure_integrated
+            and summary.m4_executor_design_safety_milestone_closure
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -20326,6 +20634,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_m4_design_review_closure_integrated
             and summary.m4_design_review_closure_record
+            else ()
+        ),
+        *(
+            _workspace_m4_executor_design_safety_milestone_diagnostics_markdown(
+                summary.m4_executor_design_safety_milestone_closure
+            )
+            if summary.workspace_m4_executor_design_safety_milestone_closure_integrated
+            and summary.m4_executor_design_safety_milestone_closure
             else ()
         ),
         *(
@@ -20690,6 +21006,16 @@ def render_gui_observer_workspace_surface_html(
         )
         diagnostics_recovery_html += _workspace_m4_design_review_closure_diagnostics_html(
             summary.m4_design_review_closure_record
+        )
+    if (
+        summary.workspace_m4_executor_design_safety_milestone_closure_integrated
+        and summary.m4_executor_design_safety_milestone_closure
+    ):
+        overview_recovery_html += _workspace_m4_executor_design_safety_milestone_overview_html(
+            summary.m4_executor_design_safety_milestone_closure
+        )
+        diagnostics_recovery_html += _workspace_m4_executor_design_safety_milestone_diagnostics_html(
+            summary.m4_executor_design_safety_milestone_closure
         )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
@@ -25437,6 +25763,150 @@ def render_workspace_m4_design_review_closure_smoke_markdown(
         "Future Review Topics / 未来审查主题",
         *(f"- {value}" for value in payload.get("future_review_topics") or []),
         "Public-safe Design Review Closure Summary / 公开安全设计审查封口摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    )))
+
+
+def build_workspace_m4_executor_design_safety_milestone_closure_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    closure: M4ExecutorDesignSafetyMilestoneClosure,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        m4_executor_design_safety_milestone_closure=closure,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        m4_executor_design_safety_milestone_closure=closure,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown + html + surface_markdown + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    required = (
+        "M4 Executor Design Safety Milestone Closure / M4 执行器设计安全里程碑封口",
+        "Closed for Future Review Execution Disabled / 已封口供未来审查但执行禁用",
+        "Executor Design Safety Closed / 执行器设计安全已封口",
+        "Required Closure Evidence / 必要封口证据",
+        "Accepted Non-goals / 已接受非目标",
+        "Future Review Entry Points / 未来审查入口",
+        "Strictly Forbidden Now / 当前严格禁止",
+        "Public-safe Milestone Closure Summary / 公开安全里程碑封口摘要",
+    )
+    required_visible = all(
+        text in markdown and text in html
+        and text in surface_markdown and text in surface_html
+        for text in required
+    )
+    unsafe = replace(
+        closure,
+        public_safe_milestone_closure_summary="<script>alert(1)</script>",
+    )
+    unsafe_html = render_observer_workspace_html(build_observer_workspace(
+        playback_summary,
+        m4_executor_design_safety_milestone_closure=unsafe,
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in (html + surface_html).casefold()
+    remote = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    success = all((
+        workspace.workspace_m4_executor_design_safety_milestone_closure_integrated,
+        workspace.overview_includes_m4_executor_design_safety_milestone_closure,
+        workspace.diagnostics_include_m4_executor_design_safety_milestone_closure,
+        surface.workspace_m4_executor_design_safety_milestone_closure_integrated,
+        _workspace_m4_executor_design_safety_milestone_closure_is_safe(closure),
+        required_visible, escape_ok, not html_script, not remote, not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        "workspace_m4_executor_design_safety_milestone_closure_integrated": (
+            workspace.workspace_m4_executor_design_safety_milestone_closure_integrated
+        ),
+        "overview_includes_m4_executor_design_safety_milestone_closure": (
+            workspace.overview_includes_m4_executor_design_safety_milestone_closure
+        ),
+        "diagnostics_include_m4_executor_design_safety_milestone_closure": (
+            workspace.diagnostics_include_m4_executor_design_safety_milestone_closure
+        ),
+        **_public_safe_m4_executor_design_safety_milestone_closure_payload(closure),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_m4_executor_design_safety_milestone_closure_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section("\n".join((
+        "# Workspace M4 executor design safety milestone closure smoke", "",
+        "工作区 M4 执行器设计安全里程碑封口 smoke", "",
+        "M4 Executor Design Safety Milestone Closure / M4 执行器设计安全里程碑封口",
+        "Closed for Future Review Execution Disabled / 已封口供未来审查但执行禁用",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"milestone_status={payload.get('milestone_status') or 'none'}",
+        "workspace_m4_executor_design_safety_milestone_closure_integrated=true",
+        "overview_includes_m4_executor_design_safety_milestone_closure=true",
+        "diagnostics_include_m4_executor_design_safety_milestone_closure=true",
+        "Executor Design Safety Closed / 执行器设计安全已封口",
+        "m4_executor_design_safety_closed=true",
+        "ready_for_future_design_review=true",
+        "ready_for_executor_implementation=false", "ready_for_real_execution=false",
+        "design_review_package_closed=true", "command_planning_closed=true",
+        "implementation_blocked_now=true", "execution_enabled_now=false",
+        "Required Closure Evidence / 必要封口证据",
+        *(f"- {value}" for value in payload.get("required_closure_evidence") or []),
+        "Accepted Non-goals / 已接受非目标",
+        *(f"- {value}" for value in payload.get("accepted_non_goals") or []),
+        "Future Review Entry Points / 未来审查入口",
+        *(f"- {value}" for value in payload.get("future_review_entry_points") or []),
+        "Strictly Forbidden Now / 当前严格禁止",
+        *(f"- {value}" for value in payload.get("strictly_forbidden_now") or []),
+        "Public-safe Milestone Closure Summary / 公开安全里程碑封口摘要",
         "provider_call_made=false", "command_executed=false",
         "automatic_retry_used=false", "background_worker_started=false",
         "production_db_touched=false", "canonical_state_mutated=false",

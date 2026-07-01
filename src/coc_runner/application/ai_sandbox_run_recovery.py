@@ -2011,6 +2011,48 @@ class M4ExecutorDesignSafetyMilestoneClosure:
         return payload
 
 
+@dataclass(frozen=True)
+class PostM4ExecutorTransitionGuard:
+    post_m4_executor_transition_guard_present: bool
+    schema_version: int = 1
+    transition_guard_id: str = "post_m4_executor_transition_guard_v1"
+    transition_guard_status: str = (
+        "future_implementation_blocked_pending_explicit_design_review"
+    )
+    m4_executor_design_safety_closed: bool = True
+    future_design_review_allowed: bool = True
+    executor_implementation_allowed_now: bool = False
+    real_execution_allowed_now: bool = False
+    explicit_human_design_review_required: bool = True
+    explicit_new_phase_authorization_required: bool = True
+    m5_or_future_executor_work_authorized_now: bool = False
+    implementation_permission_granted: bool = False
+    execution_permission_granted: bool = False
+    guarded_boundaries: tuple[str, ...] = field(default_factory=tuple)
+    allowed_next_work: tuple[str, ...] = field(default_factory=tuple)
+    strictly_forbidden_now: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    public_safe_transition_guard_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["guarded_boundaries"] = list(self.guarded_boundaries)
+        payload["allowed_next_work"] = list(self.allowed_next_work)
+        payload["strictly_forbidden_now"] = list(self.strictly_forbidden_now)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -2328,6 +2370,37 @@ M4_EXECUTOR_DESIGN_SAFETY_FUTURE_REVIEW_ENTRY_POINTS: tuple[str, ...] = (
 )
 
 M4_EXECUTOR_DESIGN_SAFETY_STRICTLY_FORBIDDEN: tuple[str, ...] = (
+    "provider_call",
+    "command_execution",
+    "automatic_retry",
+    "background_worker_execution",
+    "production_db_write",
+    "canonical_mutation",
+    "review_enqueue",
+    "table_loop",
+    "behavior_memory_update",
+)
+
+POST_M4_EXECUTOR_TRANSITION_GUARDED_BOUNDARIES: tuple[str, ...] = (
+    "real_executor_implementation",
+    "feature_flag_activation",
+    "manual_operator_confirmation_ui_implementation",
+    "localhost_executor_dry_run",
+    "real_command_envelope_acceptance",
+    "real_receipt_emission",
+    "post_execution_state_transition",
+    "production_state_write",
+)
+
+POST_M4_EXECUTOR_TRANSITION_ALLOWED_NEXT_WORK: tuple[str, ...] = (
+    "observer_workspace_summary",
+    "documentation_index",
+    "design_review_packet_export",
+    "human_review_notes_placeholder",
+    "non_executing_readiness_report",
+)
+
+POST_M4_EXECUTOR_TRANSITION_STRICTLY_FORBIDDEN: tuple[str, ...] = (
     "provider_call",
     "command_execution",
     "automatic_retry",
@@ -19076,6 +19149,291 @@ def render_m4_executor_design_safety_milestone_closure_smoke_markdown(
     ))
 
 
+def build_post_m4_executor_transition_guard(
+    milestone_closure: M4ExecutorDesignSafetyMilestoneClosure,
+    design_review_closure: M4DesignReviewClosureRecord,
+    readiness_gate: M4DesignReviewReadinessGate,
+    handoff: M4FutureExecutorDesignHandoff,
+    blocker_rollup: M4ExecutorImplementationBlockerRollup,
+    command_planning_closure: M4CommandPlanningClosureRecord,
+    entry_gate: M4RecoveryExecutorEntryGate,
+    feature_flag: M4RecoveryExecutorFeatureFlagStub,
+    confirmation_ui: M4ManualOperatorConfirmationUIStub,
+) -> PostM4ExecutorTransitionGuard:
+    closed_and_blocked = all((
+        milestone_closure.m4_executor_design_safety_milestone_closure_present,
+        milestone_closure.m4_executor_design_safety_closed,
+        milestone_closure.ready_for_future_design_review,
+        not milestone_closure.ready_for_executor_implementation,
+        not milestone_closure.ready_for_real_execution,
+        design_review_closure.m4_design_review_closure_record_present,
+        design_review_closure.design_review_package_closed,
+        not design_review_closure.ready_for_executor_implementation,
+        readiness_gate.m4_design_review_readiness_gate_present,
+        readiness_gate.ready_for_design_review,
+        not readiness_gate.ready_for_executor_implementation,
+        handoff.m4_future_executor_design_handoff_present,
+        handoff.implementation_blocked_now,
+        not handoff.real_executor_implementation_allowed_now,
+        blocker_rollup.m4_executor_implementation_blocker_rollup_present,
+        not blocker_rollup.real_executor_implementation_allowed_now,
+        command_planning_closure.m4_command_planning_closure_record_present,
+        command_planning_closure.command_planning_closed,
+        entry_gate.m4_recovery_executor_entry_gate_present,
+        not entry_gate.entry_allowed_now,
+        not entry_gate.execution_enabled_now,
+        feature_flag.m4_recovery_executor_feature_flag_stub_present,
+        not feature_flag.feature_flag_enabled,
+        confirmation_ui.m4_manual_operator_confirmation_ui_stub_present,
+        not confirmation_ui.manual_operator_confirmation_ui_present,
+    ))
+    if not closed_and_blocked:
+        return _empty_post_m4_executor_transition_guard()
+    return sanitize_post_m4_executor_transition_guard(
+        PostM4ExecutorTransitionGuard(
+            post_m4_executor_transition_guard_present=True,
+            guarded_boundaries=POST_M4_EXECUTOR_TRANSITION_GUARDED_BOUNDARIES,
+            allowed_next_work=POST_M4_EXECUTOR_TRANSITION_ALLOWED_NEXT_WORK,
+            strictly_forbidden_now=POST_M4_EXECUTOR_TRANSITION_STRICTLY_FORBIDDEN,
+            public_safe_transition_guard_summary=(
+                "Post-M4 transition guard is active. Future implementation "
+                "is blocked until explicit human design review and new phase "
+                "authorization."
+            ),
+        )
+    )
+
+
+def sanitize_post_m4_executor_transition_guard(
+    guard: PostM4ExecutorTransitionGuard,
+) -> PostM4ExecutorTransitionGuard:
+    text = json.dumps(guard.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_post_m4_executor_transition_guard()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_post_m4_executor_transition_guard()
+    if guard.schema_version != 1:
+        return _empty_post_m4_executor_transition_guard()
+    if guard.transition_guard_id != "post_m4_executor_transition_guard_v1":
+        return _empty_post_m4_executor_transition_guard()
+    if guard.transition_guard_status != (
+        "future_implementation_blocked_pending_explicit_design_review"
+    ):
+        return _empty_post_m4_executor_transition_guard()
+    if tuple(guard.guarded_boundaries) != POST_M4_EXECUTOR_TRANSITION_GUARDED_BOUNDARIES:
+        return _empty_post_m4_executor_transition_guard()
+    if tuple(guard.allowed_next_work) != POST_M4_EXECUTOR_TRANSITION_ALLOWED_NEXT_WORK:
+        return _empty_post_m4_executor_transition_guard()
+    if tuple(guard.strictly_forbidden_now) != POST_M4_EXECUTOR_TRANSITION_STRICTLY_FORBIDDEN:
+        return _empty_post_m4_executor_transition_guard()
+    if not all((
+        guard.post_m4_executor_transition_guard_present,
+        guard.m4_executor_design_safety_closed,
+        guard.future_design_review_allowed,
+        guard.explicit_human_design_review_required,
+        guard.explicit_new_phase_authorization_required,
+        bool(guard.guarded_boundaries),
+        bool(guard.allowed_next_work),
+        bool(guard.strictly_forbidden_now),
+        bool(guard.public_safe_transition_guard_summary),
+        guard.public_safe,
+        guard.dev_only,
+        guard.not_authoritative,
+    )):
+        return _empty_post_m4_executor_transition_guard()
+    if any((
+        guard.executor_implementation_allowed_now,
+        guard.real_execution_allowed_now,
+        guard.m5_or_future_executor_work_authorized_now,
+        guard.implementation_permission_granted,
+        guard.execution_permission_granted,
+        guard.provider_call_made,
+        guard.command_executed,
+        guard.automatic_retry_used,
+        guard.background_worker_started,
+        guard.production_db_touched,
+        guard.canonical_state_mutated,
+        guard.review_enqueued,
+        guard.table_loop_used,
+        guard.behavior_memory_updated,
+    )):
+        return _empty_post_m4_executor_transition_guard()
+    return guard
+
+
+def render_post_m4_executor_transition_guard_markdown(
+    guard: PostM4ExecutorTransitionGuard,
+) -> str:
+    boundaries = "\n".join(f"- {value}" for value in guard.guarded_boundaries)
+    allowed = "\n".join(f"- {value}" for value in guard.allowed_next_work)
+    forbidden = "\n".join(f"- {value}" for value in guard.strictly_forbidden_now)
+    return "\n".join((
+        "# Post-M4 Executor Transition Guard / M4 后执行器过渡保护", "",
+        "Future Implementation Blocked Pending Explicit Design Review / 未来实现被阻止直到明确设计审查",
+        f"transition_guard_status={guard.transition_guard_status}",
+        "m4_executor_design_safety_closed=true",
+        "future_design_review_allowed=true",
+        "Executor Implementation Allowed Now / 当前允许实现执行器",
+        "executor_implementation_allowed_now=false",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "real_execution_allowed_now=false",
+        "Explicit Human Design Review Required / 需要明确人工设计审查",
+        "explicit_human_design_review_required=true",
+        "Explicit New Phase Authorization Required / 需要明确新阶段授权",
+        "explicit_new_phase_authorization_required=true",
+        "m5_or_future_executor_work_authorized_now=false",
+        "implementation_permission_granted=false",
+        "execution_permission_granted=false", "",
+        "## Guarded Boundaries / 受保护边界", boundaries, "",
+        "## Allowed Next Work / 允许的下一步工作", allowed, "",
+        "## Strictly Forbidden Now / 当前严格禁止", forbidden, "",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "No production DB",
+        "No canonical mutation", "No review enqueue", "No table-loop",
+        "No behavior memory update", "",
+        "## Public-safe Transition Guard Summary / 公开安全过渡保护摘要",
+        guard.public_safe_transition_guard_summary,
+    ))
+
+
+def render_post_m4_executor_transition_guard_html(
+    guard: PostM4ExecutorTransitionGuard,
+) -> str:
+    boundaries = "".join(
+        f"<li>{escape(value)}</li>" for value in guard.guarded_boundaries
+    )
+    allowed = "".join(
+        f"<li>{escape(value)}</li>" for value in guard.allowed_next_work
+    )
+    forbidden = "".join(
+        f"<li>{escape(value)}</li>" for value in guard.strictly_forbidden_now
+    )
+    return (
+        '<section class="post-m4-executor-transition-guard" data-executed="false">'
+        "<h2>Post-M4 Executor Transition Guard / M4 后执行器过渡保护</h2>"
+        "<p>Future Implementation Blocked Pending Explicit Design Review / "
+        "未来实现被阻止直到明确设计审查</p>"
+        f"<p>transition_guard_status={escape(guard.transition_guard_status)}; "
+        "m4_executor_design_safety_closed=true; future_design_review_allowed=true; "
+        "Executor Implementation Allowed Now / 当前允许实现执行器: false; "
+        "Real Execution Allowed Now / 当前允许真实执行: false</p>"
+        "<p>Explicit Human Design Review Required / 需要明确人工设计审查: true; "
+        "Explicit New Phase Authorization Required / 需要明确新阶段授权: true; "
+        "m5_or_future_executor_work_authorized_now=false; "
+        "implementation_permission_granted=false; execution_permission_granted=false</p>"
+        f"<h3>Guarded Boundaries / 受保护边界</h3><ul>{boundaries}</ul>"
+        f"<h3>Allowed Next Work / 允许的下一步工作</h3><ul>{allowed}</ul>"
+        f"<h3>Strictly Forbidden Now / 当前严格禁止</h3><ul>{forbidden}</ul>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Transition Guard Summary / 公开安全过渡保护摘要</h3>"
+        f"<p>{escape(guard.public_safe_transition_guard_summary)}</p></section>"
+    )
+
+
+def build_post_m4_executor_transition_guard_smoke_summary(
+    guard: PostM4ExecutorTransitionGuard,
+) -> JsonObject:
+    markdown = render_post_m4_executor_transition_guard_markdown(guard)
+    html = render_post_m4_executor_transition_guard_html(guard)
+    combined = json.dumps(guard.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    unsafe_html = render_post_m4_executor_transition_guard_html(replace(
+        guard,
+        public_safe_transition_guard_summary="<script>alert(1)</script>",
+    ))
+    html_escape_check_passed = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all((
+        guard.post_m4_executor_transition_guard_present,
+        guard.transition_guard_status == (
+            "future_implementation_blocked_pending_explicit_design_review"
+        ),
+        guard.m4_executor_design_safety_closed,
+        guard.future_design_review_allowed,
+        not guard.executor_implementation_allowed_now,
+        not guard.real_execution_allowed_now,
+        guard.explicit_human_design_review_required,
+        guard.explicit_new_phase_authorization_required,
+        not guard.m5_or_future_executor_work_authorized_now,
+        not guard.implementation_permission_granted,
+        not guard.execution_permission_granted,
+        bool(guard.guarded_boundaries), bool(guard.allowed_next_work),
+        bool(guard.strictly_forbidden_now),
+        not guard.provider_call_made, not guard.command_executed,
+        not guard.automatic_retry_used, not guard.background_worker_started,
+        not guard.production_db_touched, not guard.canonical_state_mutated,
+        not guard.review_enqueued, not guard.table_loop_used,
+        not guard.behavior_memory_updated, html_escape_check_passed,
+        not html_contains_script, not html_contains_remote_resource,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        **guard.as_payload(),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_post_m4_executor_transition_guard_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join((
+        "# Post-M4 executor transition guard smoke", "",
+        "M4 后执行器过渡保护 smoke", "",
+        "Post-M4 Executor Transition Guard / M4 后执行器过渡保护",
+        "Future Implementation Blocked Pending Explicit Design Review / 未来实现被阻止直到明确设计审查",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"transition_guard_status={payload.get('transition_guard_status') or 'none'}",
+        "m4_executor_design_safety_closed=true", "future_design_review_allowed=true",
+        "Executor Implementation Allowed Now / 当前允许实现执行器",
+        "executor_implementation_allowed_now=false",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "real_execution_allowed_now=false",
+        "Explicit Human Design Review Required / 需要明确人工设计审查",
+        "explicit_human_design_review_required=true",
+        "Explicit New Phase Authorization Required / 需要明确新阶段授权",
+        "explicit_new_phase_authorization_required=true",
+        "m5_or_future_executor_work_authorized_now=false",
+        "implementation_permission_granted=false", "execution_permission_granted=false",
+        "Guarded Boundaries / 受保护边界",
+        *(f"- {value}" for value in payload.get("guarded_boundaries") or []),
+        "Allowed Next Work / 允许的下一步工作",
+        *(f"- {value}" for value in payload.get("allowed_next_work") or []),
+        "Strictly Forbidden Now / 当前严格禁止",
+        *(f"- {value}" for value in payload.get("strictly_forbidden_now") or []),
+        "Public-safe Transition Guard Summary / 公开安全过渡保护摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    ))
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -21153,5 +21511,20 @@ def _empty_m4_executor_design_safety_milestone_closure(
         public_safe_milestone_closure_summary=(
             "M4 executor design safety milestone closure validation failed; "
             "executor implementation and execution remain disabled."
+        ),
+    )
+
+
+def _empty_post_m4_executor_transition_guard() -> PostM4ExecutorTransitionGuard:
+    return PostM4ExecutorTransitionGuard(
+        post_m4_executor_transition_guard_present=False,
+        transition_guard_status=(
+            "transition_guard_invalid_future_implementation_blocked"
+        ),
+        m4_executor_design_safety_closed=False,
+        future_design_review_allowed=False,
+        public_safe_transition_guard_summary=(
+            "Post-M4 transition guard validation failed; implementation and "
+            "execution remain blocked."
         ),
     )
