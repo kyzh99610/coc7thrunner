@@ -89,6 +89,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_post_m4_allowed_work_registry_smoke_summary,
     build_post_m4_design_review_packet_index,
     build_post_m4_design_review_packet_index_smoke_summary,
+    build_post_m4_documentation_readiness_closure,
+    build_post_m4_documentation_readiness_closure_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -211,6 +213,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_post_m4_design_review_packet_index_html,
     render_post_m4_design_review_packet_index_markdown,
     render_post_m4_design_review_packet_index_smoke_markdown,
+    render_post_m4_documentation_readiness_closure_html,
+    render_post_m4_documentation_readiness_closure_markdown,
+    render_post_m4_documentation_readiness_closure_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -6429,6 +6434,38 @@ def test_m4_executor_design_safety_milestone_closure_is_review_only() -> None:
             packet_index_smoke
         )
     )
+    documentation_closure = build_post_m4_documentation_readiness_closure(
+        packet_index, registry, guard, closure, design_closure, handoff, blocker,
+        planning_closure,
+    )
+    unsafe_documentation_closure = build_post_m4_documentation_readiness_closure(
+        replace(packet_index, packet_ready_for_real_execution=True),
+        registry, guard, closure, design_closure, handoff, blocker,
+        planning_closure,
+    )
+    documentation_closure_smoke = (
+        build_post_m4_documentation_readiness_closure_smoke_summary(
+            documentation_closure
+        )
+    )
+    documentation_closure_markdown = (
+        render_post_m4_documentation_readiness_closure_markdown(
+            documentation_closure
+        )
+    )
+    documentation_closure_html = (
+        render_post_m4_documentation_readiness_closure_html(replace(
+            documentation_closure,
+            public_safe_documentation_readiness_summary=(
+                "<script>alert(1)</script>"
+            ),
+        ))
+    )
+    documentation_closure_smoke_markdown = (
+        render_post_m4_documentation_readiness_closure_smoke_markdown(
+            documentation_closure_smoke
+        )
+    )
     smoke = build_m4_executor_design_safety_milestone_closure_smoke_summary(
         closure
     )
@@ -6624,6 +6661,70 @@ def test_m4_executor_design_safety_milestone_closure_is_review_only() -> None:
     assert "packet_ready_for_real_execution=false" in packet_index_smoke_markdown
     assert "<script>" not in packet_index_html
     assert "&lt;script&gt;" in packet_index_html
+    assert (
+        documentation_closure.post_m4_documentation_readiness_closure_present
+        is True
+    )
+    assert documentation_closure.closure_status == (
+        "closed_for_human_review_navigation_only"
+    )
+    assert documentation_closure.documentation_packet_closed is True
+    assert documentation_closure.ready_for_human_review_navigation is True
+    assert documentation_closure.ready_for_file_export is False
+    assert documentation_closure.ready_for_executor_implementation is False
+    assert documentation_closure.ready_for_real_execution is False
+    assert documentation_closure.m5_or_future_executor_work_authorized_now is False
+    assert documentation_closure.packet_index_valid is True
+    assert documentation_closure.allowed_work_registry_valid is True
+    assert documentation_closure.transition_guard_valid is True
+    assert documentation_closure.m4_executor_design_safety_closed is True
+    assert (
+        unsafe_documentation_closure.post_m4_documentation_readiness_closure_present
+        is False
+    )
+    for value in (
+        "post_m4_design_review_packet_index",
+        "post_m4_allowed_work_registry",
+        "post_m4_executor_transition_guard",
+        "m4_executor_design_safety_milestone_closure",
+    ):
+        assert value in documentation_closure.closure_evidence
+    for value in (
+        "no_file_export", "no_file_copy", "no_archive_creation", "no_upload",
+        "no_email", "no_filesystem_search", "no_executor_implementation",
+        "no_real_execution", "no_m5_authorization",
+    ):
+        assert value in documentation_closure.accepted_non_goals
+    assert "human_design_review_navigation" in (
+        documentation_closure.allowed_next_review_uses
+    )
+    for value in (
+        documentation_closure.provider_call_made,
+        documentation_closure.command_executed,
+        documentation_closure.automatic_retry_used,
+        documentation_closure.background_worker_started,
+        documentation_closure.production_db_touched,
+        documentation_closure.canonical_state_mutated,
+        documentation_closure.review_enqueued,
+        documentation_closure.table_loop_used,
+        documentation_closure.behavior_memory_updated,
+        documentation_closure.file_export_performed,
+        documentation_closure.file_copy_performed,
+        documentation_closure.archive_created,
+        documentation_closure.upload_performed,
+        documentation_closure.email_sent,
+        documentation_closure.filesystem_search_performed,
+    ):
+        assert value is False
+    assert documentation_closure_smoke["success"] is True
+    assert documentation_closure_smoke["forbidden_hits"] == []
+    assert documentation_closure_smoke["html_escape_check_passed"] is True
+    assert "Post-M4 Documentation Readiness Closure" in (
+        documentation_closure_markdown
+    )
+    assert "ready_for_file_export=false" in documentation_closure_smoke_markdown
+    assert "<script>" not in documentation_closure_html
+    assert "&lt;script&gt;" in documentation_closure_html
 
 
 def test_recovery_module_has_no_runtime_side_effect_implementation() -> None:

@@ -85,6 +85,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m4_executor_design_safety_milestone_closure_smoke_summary,
     build_workspace_post_m4_executor_transition_guard_smoke_summary,
     build_workspace_post_m4_allowed_work_registry_smoke_summary,
+    build_workspace_post_m4_design_review_packet_index_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -177,6 +178,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m4_executor_design_safety_milestone_closure_smoke_markdown,
     render_workspace_post_m4_executor_transition_guard_smoke_markdown,
     render_workspace_post_m4_allowed_work_registry_smoke_markdown,
+    render_workspace_post_m4_design_review_packet_index_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -224,6 +226,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4ExecutorDesignSafetyMilestoneClosure,
     PostM4ExecutorTransitionGuard,
     PostM4AllowedWorkRegistry,
+    PostM4DesignReviewPacketIndex,
     build_m4_recovery_executor_feature_flag_stub,
     build_m4_manual_operator_confirmation_ui_stub,
     build_m4_post_execution_audit_receipt_schema_stub,
@@ -8410,6 +8413,91 @@ def test_workspace_post_m4_allowed_work_registry_is_public_safe_and_visible(
         "background_worker_started", "production_db_touched",
         "canonical_state_mutated", "review_enqueued", "table_loop_used",
         "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_workspace_post_m4_design_review_packet_index_is_review_only(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    packet_index = PostM4DesignReviewPacketIndex(
+        post_m4_design_review_packet_index_present=True,
+        indexed_sections=(
+            "post_m4_allowed_work_registry",
+            "post_m4_executor_transition_guard",
+        ),
+        non_goals=(
+            "no_file_export", "no_file_copy", "no_archive_creation",
+            "no_upload", "no_email", "no_filesystem_search",
+            "no_executor_implementation", "no_real_execution",
+        ),
+        allowed_next_review_uses=(
+            "human_design_review_navigation",
+            "workspace_summary_reference",
+        ),
+        public_safe_packet_index_summary=(
+            "Public-safe non-executing design-review packet index."
+        ),
+    )
+    workspace = build_observer_workspace(
+        playback,
+        post_m4_design_review_packet_index=packet_index,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        post_m4_design_review_packet_index=packet_index,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_post_m4_design_review_packet_index_smoke_summary(
+        playback,
+        packet_index,
+    )
+    smoke_markdown = (
+        render_workspace_post_m4_design_review_packet_index_smoke_markdown(smoke)
+    )
+
+    assert workspace.workspace_post_m4_design_review_packet_index_integrated is True
+    assert workspace.overview_includes_post_m4_design_review_packet_index is True
+    assert workspace.diagnostics_include_post_m4_design_review_packet_index is True
+    assert surface.workspace_post_m4_design_review_packet_index_integrated is True
+    assert smoke["success"] is True
+    assert smoke["packet_index_status"] == (
+        "indexed_for_non_executing_design_review"
+    )
+    assert smoke["packet_ready_for_human_design_review"] is True
+    assert smoke["packet_ready_for_executor_implementation"] is False
+    assert smoke["packet_ready_for_real_execution"] is False
+    assert smoke["m5_or_future_executor_work_authorized_now"] is False
+    for text in (
+        "Post-M4 Design Review Packet Index / M4 后设计审查包索引",
+        "Indexed for Non-executing Design Review / 已索引用于非执行设计审查",
+        "Packet Ready for Human Design Review / 审查包已准备供人工设计审查",
+        "Packet Ready for Executor Implementation / 审查包已准备实现执行器",
+        "Packet Ready for Real Execution / 审查包已准备真实执行",
+        "Indexed Sections / 已索引章节",
+        "Non-goals / 非目标",
+        "Allowed Next Review Uses / 允许的下一步审查用途",
+        "Public-safe Packet Index Summary / 公开安全审查包索引摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    for key in (
+        "provider_call_made", "command_executed", "automatic_retry_used",
+        "background_worker_started", "production_db_touched",
+        "canonical_state_mutated", "review_enqueued", "table_loop_used",
+        "behavior_memory_updated", "file_copy_performed", "archive_created",
+        "upload_performed", "email_sent", "filesystem_search_performed",
     ):
         assert smoke[key] is False
     assert smoke["html_escape_check_passed"] is True

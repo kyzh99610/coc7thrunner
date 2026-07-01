@@ -2132,6 +2132,55 @@ class PostM4DesignReviewPacketIndex:
         return payload
 
 
+@dataclass(frozen=True)
+class PostM4DocumentationReadinessClosure:
+    post_m4_documentation_readiness_closure_present: bool
+    schema_version: int = 1
+    documentation_readiness_closure_id: str = (
+        "post_m4_documentation_readiness_closure_v1"
+    )
+    closure_status: str = "closed_for_human_review_navigation_only"
+    documentation_packet_closed: bool = True
+    ready_for_human_review_navigation: bool = True
+    ready_for_file_export: bool = False
+    ready_for_executor_implementation: bool = False
+    ready_for_real_execution: bool = False
+    m5_or_future_executor_work_authorized_now: bool = False
+    packet_index_valid: bool = True
+    allowed_work_registry_valid: bool = True
+    transition_guard_valid: bool = True
+    m4_executor_design_safety_closed: bool = True
+    closure_evidence: tuple[str, ...] = field(default_factory=tuple)
+    accepted_non_goals: tuple[str, ...] = field(default_factory=tuple)
+    allowed_next_review_uses: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    file_export_performed: bool = False
+    file_copy_performed: bool = False
+    archive_created: bool = False
+    upload_performed: bool = False
+    email_sent: bool = False
+    filesystem_search_performed: bool = False
+    public_safe_documentation_readiness_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["closure_evidence"] = list(self.closure_evidence)
+        payload["accepted_non_goals"] = list(self.accepted_non_goals)
+        payload["allowed_next_review_uses"] = list(self.allowed_next_review_uses)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -2555,6 +2604,36 @@ POST_M4_DESIGN_REVIEW_PACKET_ALLOWED_USES: tuple[str, ...] = (
     "status_report_reference",
     "test_coverage_reference",
     "workspace_summary_reference",
+)
+
+POST_M4_DOCUMENTATION_READINESS_CLOSURE_EVIDENCE: tuple[str, ...] = (
+    "post_m4_design_review_packet_index",
+    "post_m4_allowed_work_registry",
+    "post_m4_executor_transition_guard",
+    "m4_executor_design_safety_milestone_closure",
+    "m4_design_review_closure",
+    "m4_future_executor_design_handoff",
+    "m4_executor_implementation_blocker_rollup",
+    "m4_command_planning_closure",
+)
+
+POST_M4_DOCUMENTATION_READINESS_NON_GOALS: tuple[str, ...] = (
+    "no_file_export",
+    "no_file_copy",
+    "no_archive_creation",
+    "no_upload",
+    "no_email",
+    "no_filesystem_search",
+    "no_executor_implementation",
+    "no_real_execution",
+    "no_m5_authorization",
+)
+
+POST_M4_DOCUMENTATION_READINESS_ALLOWED_USES: tuple[str, ...] = (
+    "human_design_review_navigation",
+    "workspace_status_review",
+    "test_coverage_review",
+    "non_executing_readiness_report_review",
 )
 
 
@@ -20122,6 +20201,304 @@ def render_post_m4_design_review_packet_index_smoke_markdown(
     ))
 
 
+def build_post_m4_documentation_readiness_closure(
+    packet_index: PostM4DesignReviewPacketIndex,
+    allowed_work_registry: PostM4AllowedWorkRegistry,
+    transition_guard: PostM4ExecutorTransitionGuard,
+    milestone_closure: M4ExecutorDesignSafetyMilestoneClosure,
+    design_review_closure: M4DesignReviewClosureRecord,
+    handoff: M4FutureExecutorDesignHandoff,
+    blocker_rollup: M4ExecutorImplementationBlockerRollup,
+    command_planning_closure: M4CommandPlanningClosureRecord,
+) -> PostM4DocumentationReadinessClosure:
+    inputs_are_closed_for_review_only = all((
+        packet_index.post_m4_design_review_packet_index_present,
+        packet_index.packet_ready_for_human_design_review,
+        not packet_index.packet_ready_for_executor_implementation,
+        not packet_index.packet_ready_for_real_execution,
+        not packet_index.m5_or_future_executor_work_authorized_now,
+        allowed_work_registry.post_m4_allowed_work_registry_present,
+        allowed_work_registry.m4_executor_design_safety_closed,
+        not allowed_work_registry.executor_implementation_allowed_now,
+        not allowed_work_registry.real_execution_allowed_now,
+        transition_guard.post_m4_executor_transition_guard_present,
+        transition_guard.m4_executor_design_safety_closed,
+        not transition_guard.executor_implementation_allowed_now,
+        not transition_guard.real_execution_allowed_now,
+        milestone_closure.m4_executor_design_safety_milestone_closure_present,
+        milestone_closure.m4_executor_design_safety_closed,
+        not milestone_closure.ready_for_executor_implementation,
+        design_review_closure.m4_design_review_closure_record_present,
+        design_review_closure.design_review_package_closed,
+        not design_review_closure.ready_for_executor_implementation,
+        handoff.m4_future_executor_design_handoff_present,
+        handoff.implementation_blocked_now,
+        not handoff.real_executor_implementation_allowed_now,
+        blocker_rollup.m4_executor_implementation_blocker_rollup_present,
+        not blocker_rollup.real_executor_implementation_allowed_now,
+        command_planning_closure.m4_command_planning_closure_record_present,
+        command_planning_closure.command_planning_closed,
+        not command_planning_closure.accepted_for_real_execution,
+    ))
+    if not inputs_are_closed_for_review_only:
+        return _empty_post_m4_documentation_readiness_closure()
+    return sanitize_post_m4_documentation_readiness_closure(
+        PostM4DocumentationReadinessClosure(
+            post_m4_documentation_readiness_closure_present=True,
+            closure_evidence=POST_M4_DOCUMENTATION_READINESS_CLOSURE_EVIDENCE,
+            accepted_non_goals=POST_M4_DOCUMENTATION_READINESS_NON_GOALS,
+            allowed_next_review_uses=POST_M4_DOCUMENTATION_READINESS_ALLOWED_USES,
+            public_safe_documentation_readiness_summary=(
+                "Post-M4 documentation readiness is closed for human review "
+                "navigation only. No export, implementation, M5 authorization, "
+                "or execution occurs."
+            ),
+        )
+    )
+
+
+def sanitize_post_m4_documentation_readiness_closure(
+    closure: PostM4DocumentationReadinessClosure,
+) -> PostM4DocumentationReadinessClosure:
+    text = json.dumps(closure.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_post_m4_documentation_readiness_closure()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_post_m4_documentation_readiness_closure()
+    if closure.schema_version != 1:
+        return _empty_post_m4_documentation_readiness_closure()
+    if closure.documentation_readiness_closure_id != (
+        "post_m4_documentation_readiness_closure_v1"
+    ):
+        return _empty_post_m4_documentation_readiness_closure()
+    if closure.closure_status != "closed_for_human_review_navigation_only":
+        return _empty_post_m4_documentation_readiness_closure()
+    if tuple(closure.closure_evidence) != (
+        POST_M4_DOCUMENTATION_READINESS_CLOSURE_EVIDENCE
+    ):
+        return _empty_post_m4_documentation_readiness_closure()
+    if tuple(closure.accepted_non_goals) != POST_M4_DOCUMENTATION_READINESS_NON_GOALS:
+        return _empty_post_m4_documentation_readiness_closure()
+    if tuple(closure.allowed_next_review_uses) != (
+        POST_M4_DOCUMENTATION_READINESS_ALLOWED_USES
+    ):
+        return _empty_post_m4_documentation_readiness_closure()
+    if not all((
+        closure.post_m4_documentation_readiness_closure_present,
+        closure.documentation_packet_closed,
+        closure.ready_for_human_review_navigation,
+        closure.packet_index_valid,
+        closure.allowed_work_registry_valid,
+        closure.transition_guard_valid,
+        closure.m4_executor_design_safety_closed,
+        bool(closure.closure_evidence),
+        bool(closure.accepted_non_goals),
+        bool(closure.allowed_next_review_uses),
+        bool(closure.public_safe_documentation_readiness_summary),
+        closure.public_safe,
+        closure.dev_only,
+        closure.not_authoritative,
+    )):
+        return _empty_post_m4_documentation_readiness_closure()
+    if any((
+        closure.ready_for_file_export,
+        closure.ready_for_executor_implementation,
+        closure.ready_for_real_execution,
+        closure.m5_or_future_executor_work_authorized_now,
+        closure.provider_call_made,
+        closure.command_executed,
+        closure.automatic_retry_used,
+        closure.background_worker_started,
+        closure.production_db_touched,
+        closure.canonical_state_mutated,
+        closure.review_enqueued,
+        closure.table_loop_used,
+        closure.behavior_memory_updated,
+        closure.file_export_performed,
+        closure.file_copy_performed,
+        closure.archive_created,
+        closure.upload_performed,
+        closure.email_sent,
+        closure.filesystem_search_performed,
+    )):
+        return _empty_post_m4_documentation_readiness_closure()
+    return closure
+
+
+def render_post_m4_documentation_readiness_closure_markdown(
+    closure: PostM4DocumentationReadinessClosure,
+) -> str:
+    evidence = "\n".join(f"- {value}" for value in closure.closure_evidence)
+    non_goals = "\n".join(f"- {value}" for value in closure.accepted_non_goals)
+    uses = "\n".join(f"- {value}" for value in closure.allowed_next_review_uses)
+    return "\n".join((
+        "# Post-M4 Documentation Readiness Closure / M4 后文档就绪封口", "",
+        "Closed for Human Review Navigation Only / 已封口仅供人工审查导航",
+        f"closure_status={closure.closure_status}",
+        "Documentation Packet Closed / 文档包已封口",
+        "documentation_packet_closed=true",
+        "Ready for Human Review Navigation / 已准备供人工审查导航",
+        "ready_for_human_review_navigation=true",
+        "Ready for File Export / 已准备文件导出",
+        "ready_for_file_export=false",
+        "ready_for_executor_implementation=false",
+        "ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false", "",
+        "## Closure Evidence / 封口证据", evidence, "",
+        "## Accepted Non-goals / 已接受非目标", non_goals, "",
+        "## Allowed Next Review Uses / 允许的下一步审查用途", uses, "",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "file_export_performed=false",
+        "file_copy_performed=false", "archive_created=false",
+        "upload_performed=false", "email_sent=false",
+        "filesystem_search_performed=false", "",
+        "## Public-safe Documentation Readiness Summary / 公开安全文档就绪摘要",
+        closure.public_safe_documentation_readiness_summary,
+    ))
+
+
+def render_post_m4_documentation_readiness_closure_html(
+    closure: PostM4DocumentationReadinessClosure,
+) -> str:
+    evidence = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.closure_evidence
+    )
+    non_goals = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.accepted_non_goals
+    )
+    uses = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.allowed_next_review_uses
+    )
+    return (
+        '<section class="post-m4-documentation-readiness-closure" '
+        'data-executed="false">'
+        "<h2>Post-M4 Documentation Readiness Closure / M4 后文档就绪封口</h2>"
+        "<p>Closed for Human Review Navigation Only / 已封口仅供人工审查导航</p>"
+        f"<p>closure_status={escape(closure.closure_status)}; "
+        "documentation_packet_closed=true; ready_for_human_review_navigation=true; "
+        "ready_for_file_export=false; ready_for_executor_implementation=false; "
+        "ready_for_real_execution=false; "
+        "m5_or_future_executor_work_authorized_now=false</p>"
+        f"<h3>Closure Evidence / 封口证据</h3><ul>{evidence}</ul>"
+        f"<h3>Accepted Non-goals / 已接受非目标</h3><ul>{non_goals}</ul>"
+        f"<h3>Allowed Next Review Uses / 允许的下一步审查用途</h3><ul>{uses}</ul>"
+        "<p>provider_call_made=false; command_executed=false; "
+        "automatic_retry_used=false; background_worker_started=false; "
+        "production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; behavior_memory_updated=false; "
+        "file_export_performed=false; file_copy_performed=false; archive_created=false; "
+        "upload_performed=false; email_sent=false; filesystem_search_performed=false</p>"
+        "<h3>Public-safe Documentation Readiness Summary / 公开安全文档就绪摘要</h3>"
+        f"<p>{escape(closure.public_safe_documentation_readiness_summary)}</p></section>"
+    )
+
+
+def build_post_m4_documentation_readiness_closure_smoke_summary(
+    closure: PostM4DocumentationReadinessClosure,
+) -> JsonObject:
+    markdown = render_post_m4_documentation_readiness_closure_markdown(closure)
+    html = render_post_m4_documentation_readiness_closure_html(closure)
+    forbidden_hits = _forbidden_hits(
+        json.dumps(closure.as_payload(), ensure_ascii=False) + markdown + html
+    )
+    unsafe_html = render_post_m4_documentation_readiness_closure_html(replace(
+        closure,
+        public_safe_documentation_readiness_summary="<script>alert(1)</script>",
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in html.casefold()
+    remote = bool(re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE))
+    success = all((
+        closure.post_m4_documentation_readiness_closure_present,
+        closure.closure_status == "closed_for_human_review_navigation_only",
+        closure.documentation_packet_closed,
+        closure.ready_for_human_review_navigation,
+        not closure.ready_for_file_export,
+        not closure.ready_for_executor_implementation,
+        not closure.ready_for_real_execution,
+        not closure.m5_or_future_executor_work_authorized_now,
+        closure.packet_index_valid,
+        closure.allowed_work_registry_valid,
+        closure.transition_guard_valid,
+        closure.m4_executor_design_safety_closed,
+        not closure.provider_call_made,
+        not closure.command_executed,
+        not closure.automatic_retry_used,
+        not closure.background_worker_started,
+        not closure.production_db_touched,
+        not closure.canonical_state_mutated,
+        not closure.review_enqueued,
+        not closure.table_loop_used,
+        not closure.behavior_memory_updated,
+        not closure.file_export_performed,
+        not closure.file_copy_performed,
+        not closure.archive_created,
+        not closure.upload_performed,
+        not closure.email_sent,
+        not closure.filesystem_search_performed,
+        escape_ok,
+        not html_script,
+        not remote,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        **closure.as_payload(),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_post_m4_documentation_readiness_closure_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join((
+        "# Post-M4 documentation readiness closure smoke", "",
+        "M4 后文档就绪封口 smoke", "",
+        "Post-M4 Documentation Readiness Closure / M4 后文档就绪封口",
+        "Closed for Human Review Navigation Only / 已封口仅供人工审查导航",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"closure_status={payload.get('closure_status') or 'none'}",
+        "documentation_packet_closed=true",
+        "ready_for_human_review_navigation=true",
+        "ready_for_file_export=false",
+        "ready_for_executor_implementation=false",
+        "ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "Closure Evidence / 封口证据",
+        *(f"- {value}" for value in payload.get("closure_evidence") or []),
+        "Accepted Non-goals / 已接受非目标",
+        *(f"- {value}" for value in payload.get("accepted_non_goals") or []),
+        "Allowed Next Review Uses / 允许的下一步审查用途",
+        *(f"- {value}" for value in payload.get("allowed_next_review_uses") or []),
+        "Public-safe Documentation Readiness Summary / 公开安全文档就绪摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "file_export_performed=false",
+        "file_copy_performed=false", "archive_created=false",
+        "upload_performed=false", "email_sent=false",
+        "filesystem_search_performed=false", "No production DB",
+        "No canonical mutation", "No review enqueue", "No table-loop",
+        "No behavior memory update",
+    ))
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -22238,5 +22615,23 @@ def _empty_post_m4_design_review_packet_index() -> PostM4DesignReviewPacketIndex
         public_safe_packet_index_summary=(
             "Post-M4 design-review packet index validation failed; executor "
             "implementation and real execution remain blocked."
+        ),
+    )
+
+
+def _empty_post_m4_documentation_readiness_closure(
+) -> PostM4DocumentationReadinessClosure:
+    return PostM4DocumentationReadinessClosure(
+        post_m4_documentation_readiness_closure_present=False,
+        closure_status="documentation_readiness_invalid_execution_blocked",
+        documentation_packet_closed=False,
+        ready_for_human_review_navigation=False,
+        packet_index_valid=False,
+        allowed_work_registry_valid=False,
+        transition_guard_valid=False,
+        m4_executor_design_safety_closed=False,
+        public_safe_documentation_readiness_summary=(
+            "Post-M4 documentation readiness validation failed; export, "
+            "implementation, M5 authorization, and execution remain blocked."
         ),
     )

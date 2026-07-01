@@ -53,6 +53,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4ExecutorDesignSafetyMilestoneClosure,
     PostM4ExecutorTransitionGuard,
     PostM4AllowedWorkRegistry,
+    PostM4DesignReviewPacketIndex,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1733,6 +1734,10 @@ class ObserverWorkspace:
     overview_includes_post_m4_allowed_work_registry: bool = False
     diagnostics_include_post_m4_allowed_work_registry: bool = False
     post_m4_allowed_work_registry: PostM4AllowedWorkRegistry | None = None
+    workspace_post_m4_design_review_packet_index_integrated: bool = False
+    overview_includes_post_m4_design_review_packet_index: bool = False
+    diagnostics_include_post_m4_design_review_packet_index: bool = False
+    post_m4_design_review_packet_index: PostM4DesignReviewPacketIndex | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1951,6 +1956,13 @@ class ObserverWorkspace:
             if self.post_m4_allowed_work_registry
             else None
         )
+        payload["post_m4_design_review_packet_index"] = (
+            _public_safe_post_m4_design_review_packet_index_payload(
+                self.post_m4_design_review_packet_index
+            )
+            if self.post_m4_design_review_packet_index
+            else None
+        )
         return payload
 
 
@@ -2134,6 +2146,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_post_m4_allowed_work_registry: bool = False
     diagnostics_include_post_m4_allowed_work_registry: bool = False
     post_m4_allowed_work_registry: PostM4AllowedWorkRegistry | None = None
+    workspace_post_m4_design_review_packet_index_integrated: bool = False
+    overview_includes_post_m4_design_review_packet_index: bool = False
+    diagnostics_include_post_m4_design_review_packet_index: bool = False
+    post_m4_design_review_packet_index: PostM4DesignReviewPacketIndex | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -2349,6 +2365,13 @@ class GuiObserverWorkspaceSurface:
                 self.post_m4_allowed_work_registry
             )
             if self.post_m4_allowed_work_registry
+            else None
+        )
+        payload["post_m4_design_review_packet_index"] = (
+            _public_safe_post_m4_design_review_packet_index_payload(
+                self.post_m4_design_review_packet_index
+            )
+            if self.post_m4_design_review_packet_index
             else None
         )
         return payload
@@ -14498,6 +14521,94 @@ def _workspace_post_m4_allowed_work_registry_diagnostics_html(
     )
 
 
+def _workspace_post_m4_design_review_packet_index_overview_markdown(
+    packet_index: PostM4DesignReviewPacketIndex,
+) -> tuple[str, ...]:
+    return (
+        "Post-M4 Design Review Packet Index / M4 后设计审查包索引",
+        "Indexed for Non-executing Design Review / 已索引用于非执行设计审查",
+        f"packet_index_status={packet_index.packet_index_status}",
+        "Packet Ready for Human Design Review / 审查包已准备供人工设计审查",
+        "packet_ready_for_human_design_review=true",
+        "Packet Ready for Executor Implementation / 审查包已准备实现执行器",
+        "packet_ready_for_executor_implementation=false",
+        "Packet Ready for Real Execution / 审查包已准备真实执行",
+        "packet_ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false",
+    )
+
+
+def _workspace_post_m4_design_review_packet_index_diagnostics_markdown(
+    packet_index: PostM4DesignReviewPacketIndex,
+) -> tuple[str, ...]:
+    return (
+        "Indexed Sections / 已索引章节",
+        *(f"- {value}" for value in packet_index.indexed_sections),
+        "Non-goals / 非目标",
+        *(f"- {value}" for value in packet_index.non_goals),
+        "Allowed Next Review Uses / 允许的下一步审查用途",
+        *(f"- {value}" for value in packet_index.allowed_next_review_uses),
+        "Public-safe Packet Index Summary / 公开安全审查包索引摘要",
+        packet_index.public_safe_packet_index_summary,
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "file_copy_performed=false",
+        "archive_created=false", "upload_performed=false", "email_sent=false",
+        "filesystem_search_performed=false",
+    )
+
+
+def _workspace_post_m4_design_review_packet_index_overview_html(
+    packet_index: PostM4DesignReviewPacketIndex,
+) -> str:
+    return (
+        '<section class="workspace-post-m4-design-review-packet-index" '
+        'data-executed="false">'
+        "<h3>Post-M4 Design Review Packet Index / M4 后设计审查包索引</h3>"
+        "<p>Indexed for Non-executing Design Review / 已索引用于非执行设计审查</p>"
+        f"<p>packet_index_status={escape(packet_index.packet_index_status)}; "
+        "Packet Ready for Human Design Review / 审查包已准备供人工设计审查: "
+        "packet_ready_for_human_design_review=true; "
+        "Packet Ready for Executor Implementation / 审查包已准备实现执行器: "
+        "packet_ready_for_executor_implementation=false; "
+        "Packet Ready for Real Execution / 审查包已准备真实执行: "
+        "packet_ready_for_real_execution=false; "
+        "m5_or_future_executor_work_authorized_now=false</p></section>"
+    )
+
+
+def _workspace_post_m4_design_review_packet_index_diagnostics_html(
+    packet_index: PostM4DesignReviewPacketIndex,
+) -> str:
+    sections = "".join(
+        f"<li>{escape(value)}</li>" for value in packet_index.indexed_sections
+    )
+    non_goals = "".join(
+        f"<li>{escape(value)}</li>" for value in packet_index.non_goals
+    )
+    uses = "".join(
+        f"<li>{escape(value)}</li>"
+        for value in packet_index.allowed_next_review_uses
+    )
+    return (
+        '<section class="workspace-post-m4-design-review-packet-index-diagnostics" '
+        'data-executed="false">'
+        f"<h4>Indexed Sections / 已索引章节</h4><ul>{sections}</ul>"
+        f"<h4>Non-goals / 非目标</h4><ul>{non_goals}</ul>"
+        f"<h4>Allowed Next Review Uses / 允许的下一步审查用途</h4><ul>{uses}</ul>"
+        "<h4>Public-safe Packet Index Summary / 公开安全审查包索引摘要</h4>"
+        f"<p>{escape(packet_index.public_safe_packet_index_summary)}</p>"
+        "<p>provider_call_made=false; command_executed=false; "
+        "automatic_retry_used=false; background_worker_started=false; "
+        "production_db_touched=false; canonical_state_mutated=false; "
+        "review_enqueued=false; table_loop_used=false; behavior_memory_updated=false; "
+        "file_copy_performed=false; archive_created=false; upload_performed=false; "
+        "email_sent=false; filesystem_search_performed=false</p></section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -14874,6 +14985,18 @@ def _workspace_from_surface(
             summary.diagnostics_include_post_m4_allowed_work_registry
         ),
         post_m4_allowed_work_registry=summary.post_m4_allowed_work_registry,
+        workspace_post_m4_design_review_packet_index_integrated=(
+            summary.workspace_post_m4_design_review_packet_index_integrated
+        ),
+        overview_includes_post_m4_design_review_packet_index=(
+            summary.overview_includes_post_m4_design_review_packet_index
+        ),
+        diagnostics_include_post_m4_design_review_packet_index=(
+            summary.diagnostics_include_post_m4_design_review_packet_index
+        ),
+        post_m4_design_review_packet_index=(
+            summary.post_m4_design_review_packet_index
+        ),
     )
 
 
@@ -14940,6 +15063,7 @@ def build_observer_workspace(
     ) = None,
     post_m4_executor_transition_guard: PostM4ExecutorTransitionGuard | None = None,
     post_m4_allowed_work_registry: PostM4AllowedWorkRegistry | None = None,
+    post_m4_design_review_packet_index: PostM4DesignReviewPacketIndex | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -15482,6 +15606,19 @@ def build_observer_workspace(
             and post_m4_allowed_work_registry.post_m4_allowed_work_registry_present
         ),
         post_m4_allowed_work_registry=post_m4_allowed_work_registry,
+        workspace_post_m4_design_review_packet_index_integrated=bool(
+            post_m4_design_review_packet_index
+            and post_m4_design_review_packet_index.post_m4_design_review_packet_index_present
+        ),
+        overview_includes_post_m4_design_review_packet_index=bool(
+            post_m4_design_review_packet_index
+            and post_m4_design_review_packet_index.post_m4_design_review_packet_index_present
+        ),
+        diagnostics_include_post_m4_design_review_packet_index=bool(
+            post_m4_design_review_packet_index
+            and post_m4_design_review_packet_index.post_m4_design_review_packet_index_present
+        ),
+        post_m4_design_review_packet_index=post_m4_design_review_packet_index,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -17433,6 +17570,94 @@ def _workspace_post_m4_allowed_work_registry_is_safe(
     ))
 
 
+def _public_safe_post_m4_design_review_packet_index_payload(
+    packet_index: PostM4DesignReviewPacketIndex,
+) -> JsonObject:
+    return {
+        "post_m4_design_review_packet_index_present": (
+            packet_index.post_m4_design_review_packet_index_present
+        ),
+        "schema_version": packet_index.schema_version,
+        "design_review_packet_index_id": packet_index.design_review_packet_index_id,
+        "packet_index_status": packet_index.packet_index_status,
+        "packet_ready_for_human_design_review": (
+            packet_index.packet_ready_for_human_design_review
+        ),
+        "packet_ready_for_executor_implementation": (
+            packet_index.packet_ready_for_executor_implementation
+        ),
+        "packet_ready_for_real_execution": packet_index.packet_ready_for_real_execution,
+        "m5_or_future_executor_work_authorized_now": (
+            packet_index.m5_or_future_executor_work_authorized_now
+        ),
+        "indexed_sections": list(packet_index.indexed_sections),
+        "non_goals": list(packet_index.non_goals),
+        "allowed_next_review_uses": list(packet_index.allowed_next_review_uses),
+        "provider_call_made": packet_index.provider_call_made,
+        "command_executed": packet_index.command_executed,
+        "automatic_retry_used": packet_index.automatic_retry_used,
+        "background_worker_started": packet_index.background_worker_started,
+        "production_db_touched": packet_index.production_db_touched,
+        "canonical_state_mutated": packet_index.canonical_state_mutated,
+        "review_enqueued": packet_index.review_enqueued,
+        "table_loop_used": packet_index.table_loop_used,
+        "behavior_memory_updated": packet_index.behavior_memory_updated,
+        "file_copy_performed": packet_index.file_copy_performed,
+        "archive_created": packet_index.archive_created,
+        "upload_performed": packet_index.upload_performed,
+        "email_sent": packet_index.email_sent,
+        "filesystem_search_performed": packet_index.filesystem_search_performed,
+        "public_safe_packet_index_summary": (
+            packet_index.public_safe_packet_index_summary
+        ),
+        "public_safe": packet_index.public_safe,
+        "dev_only": packet_index.dev_only,
+        "not_authoritative": packet_index.not_authoritative,
+    }
+
+
+def _workspace_post_m4_design_review_packet_index_is_safe(
+    packet_index: PostM4DesignReviewPacketIndex | None,
+) -> bool:
+    if (
+        packet_index is None
+        or not packet_index.post_m4_design_review_packet_index_present
+    ):
+        return False
+    if packet_index.packet_index_status != "indexed_for_non_executing_design_review":
+        return False
+    if not all((
+        packet_index.packet_ready_for_human_design_review,
+        bool(packet_index.indexed_sections),
+        bool(packet_index.non_goals),
+        bool(packet_index.allowed_next_review_uses),
+        bool(packet_index.public_safe_packet_index_summary),
+        packet_index.public_safe,
+        packet_index.dev_only,
+        packet_index.not_authoritative,
+    )):
+        return False
+    return not any((
+        packet_index.packet_ready_for_executor_implementation,
+        packet_index.packet_ready_for_real_execution,
+        packet_index.m5_or_future_executor_work_authorized_now,
+        packet_index.provider_call_made,
+        packet_index.command_executed,
+        packet_index.automatic_retry_used,
+        packet_index.background_worker_started,
+        packet_index.production_db_touched,
+        packet_index.canonical_state_mutated,
+        packet_index.review_enqueued,
+        packet_index.table_loop_used,
+        packet_index.behavior_memory_updated,
+        packet_index.file_copy_performed,
+        packet_index.archive_created,
+        packet_index.upload_performed,
+        packet_index.email_sent,
+        packet_index.filesystem_search_performed,
+    ))
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -17874,6 +18099,15 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             ),
         )):
             return _empty_observer_workspace()
+    if workspace.workspace_post_m4_design_review_packet_index_integrated:
+        if not all((
+            workspace.overview_includes_post_m4_design_review_packet_index,
+            workspace.diagnostics_include_post_m4_design_review_packet_index,
+            _workspace_post_m4_design_review_packet_index_is_safe(
+                workspace.post_m4_design_review_packet_index
+            ),
+        )):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -18210,6 +18444,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_post_m4_design_review_packet_index_integrated
+            and workspace.post_m4_design_review_packet_index
+        ):
+            lines.extend(
+                _workspace_post_m4_design_review_packet_index_overview_markdown(
+                    workspace.post_m4_design_review_packet_index
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -18515,6 +18759,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_post_m4_allowed_work_registry_diagnostics_markdown(
                     workspace.post_m4_allowed_work_registry
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_post_m4_design_review_packet_index_integrated
+            and workspace.post_m4_design_review_packet_index
+        ):
+            lines.extend(
+                _workspace_post_m4_design_review_packet_index_diagnostics_markdown(
+                    workspace.post_m4_design_review_packet_index
                 )
             )
         if (
@@ -18923,6 +19177,16 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.post_m4_allowed_work_registry
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_post_m4_design_review_packet_index_integrated
+            and workspace.post_m4_design_review_packet_index
+        ):
+            recovery_html += (
+                _workspace_post_m4_design_review_packet_index_overview_html(
+                    workspace.post_m4_design_review_packet_index
+                )
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -19063,6 +19327,16 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_post_m4_allowed_work_registry_diagnostics_html(
                 workspace.post_m4_allowed_work_registry
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_post_m4_design_review_packet_index_integrated
+            and workspace.post_m4_design_review_packet_index
+        ):
+            recovery_html += (
+                _workspace_post_m4_design_review_packet_index_diagnostics_html(
+                    workspace.post_m4_design_review_packet_index
+                )
             )
         if (
             section.section_id == "overview"
@@ -19818,6 +20092,7 @@ def build_gui_observer_workspace_surface_summary(
     ) = None,
     post_m4_executor_transition_guard: PostM4ExecutorTransitionGuard | None = None,
     post_m4_allowed_work_registry: PostM4AllowedWorkRegistry | None = None,
+    post_m4_design_review_packet_index: PostM4DesignReviewPacketIndex | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -19854,6 +20129,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_executor_design_safety_milestone_closure,
         post_m4_executor_transition_guard,
         post_m4_allowed_work_registry,
+        post_m4_design_review_packet_index,
     )
     advanced = next(
         (
@@ -20265,6 +20541,18 @@ def build_gui_observer_workspace_surface_summary(
             workspace.diagnostics_include_post_m4_allowed_work_registry
         ),
         post_m4_allowed_work_registry=workspace.post_m4_allowed_work_registry,
+        workspace_post_m4_design_review_packet_index_integrated=(
+            workspace.workspace_post_m4_design_review_packet_index_integrated
+        ),
+        overview_includes_post_m4_design_review_packet_index=(
+            workspace.overview_includes_post_m4_design_review_packet_index
+        ),
+        diagnostics_include_post_m4_design_review_packet_index=(
+            workspace.diagnostics_include_post_m4_design_review_packet_index
+        ),
+        post_m4_design_review_packet_index=(
+            workspace.post_m4_design_review_packet_index
+        ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
         archive_created=workspace.archive_created,
@@ -20718,6 +21006,15 @@ def sanitize_gui_observer_workspace_surface(
             ),
         )):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_post_m4_design_review_packet_index_integrated:
+        if not all((
+            summary.overview_includes_post_m4_design_review_packet_index,
+            summary.diagnostics_include_post_m4_design_review_packet_index,
+            _workspace_post_m4_design_review_packet_index_is_safe(
+                summary.post_m4_design_review_packet_index
+            ),
+        )):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -20975,6 +21272,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_post_m4_design_review_packet_index_overview_markdown(
+                summary.post_m4_design_review_packet_index
+            )
+            if summary.workspace_post_m4_design_review_packet_index_integrated
+            and summary.post_m4_design_review_packet_index
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -21226,6 +21531,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_post_m4_allowed_work_registry_integrated
             and summary.post_m4_allowed_work_registry
+            else ()
+        ),
+        *(
+            _workspace_post_m4_design_review_packet_index_diagnostics_markdown(
+                summary.post_m4_design_review_packet_index
+            )
+            if summary.workspace_post_m4_design_review_packet_index_integrated
+            and summary.post_m4_design_review_packet_index
             else ()
         ),
         *(
@@ -21620,6 +21933,20 @@ def render_gui_observer_workspace_surface_html(
         )
         diagnostics_recovery_html += _workspace_post_m4_allowed_work_registry_diagnostics_html(
             summary.post_m4_allowed_work_registry
+        )
+    if (
+        summary.workspace_post_m4_design_review_packet_index_integrated
+        and summary.post_m4_design_review_packet_index
+    ):
+        overview_recovery_html += (
+            _workspace_post_m4_design_review_packet_index_overview_html(
+                summary.post_m4_design_review_packet_index
+            )
+        )
+        diagnostics_recovery_html += (
+            _workspace_post_m4_design_review_packet_index_diagnostics_html(
+                summary.post_m4_design_review_packet_index
+            )
         )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
@@ -26804,6 +27131,138 @@ def render_workspace_post_m4_allowed_work_registry_smoke_markdown(
         "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
         "No production DB", "No canonical mutation", "No review enqueue",
         "No table-loop", "No behavior memory update",
+    )))
+
+
+def build_workspace_post_m4_design_review_packet_index_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    packet_index: PostM4DesignReviewPacketIndex,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        post_m4_design_review_packet_index=packet_index,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        post_m4_design_review_packet_index=packet_index,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown + html + surface_markdown + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    required = (
+        "Post-M4 Design Review Packet Index / M4 后设计审查包索引",
+        "Indexed for Non-executing Design Review / 已索引用于非执行设计审查",
+        "Packet Ready for Human Design Review / 审查包已准备供人工设计审查",
+        "Packet Ready for Executor Implementation / 审查包已准备实现执行器",
+        "Packet Ready for Real Execution / 审查包已准备真实执行",
+        "Indexed Sections / 已索引章节",
+        "Non-goals / 非目标",
+        "Allowed Next Review Uses / 允许的下一步审查用途",
+        "Public-safe Packet Index Summary / 公开安全审查包索引摘要",
+    )
+    required_visible = all(
+        text in markdown and text in html
+        and text in surface_markdown and text in surface_html
+        for text in required
+    )
+    unsafe = replace(
+        packet_index,
+        public_safe_packet_index_summary="<script>alert(1)</script>",
+    )
+    unsafe_html = render_observer_workspace_html(build_observer_workspace(
+        playback_summary,
+        post_m4_design_review_packet_index=unsafe,
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in (html + surface_html).casefold()
+    remote = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    success = all((
+        workspace.workspace_post_m4_design_review_packet_index_integrated,
+        workspace.overview_includes_post_m4_design_review_packet_index,
+        workspace.diagnostics_include_post_m4_design_review_packet_index,
+        surface.workspace_post_m4_design_review_packet_index_integrated,
+        _workspace_post_m4_design_review_packet_index_is_safe(packet_index),
+        required_visible,
+        escape_ok,
+        not html_script,
+        not remote,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        "workspace_post_m4_design_review_packet_index_integrated": (
+            workspace.workspace_post_m4_design_review_packet_index_integrated
+        ),
+        "overview_includes_post_m4_design_review_packet_index": (
+            workspace.overview_includes_post_m4_design_review_packet_index
+        ),
+        "diagnostics_include_post_m4_design_review_packet_index": (
+            workspace.diagnostics_include_post_m4_design_review_packet_index
+        ),
+        **_public_safe_post_m4_design_review_packet_index_payload(packet_index),
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_post_m4_design_review_packet_index_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section("\n".join((
+        "# Workspace post-M4 design review packet index smoke", "",
+        "工作区 M4 后设计审查包索引 smoke", "",
+        "Post-M4 Design Review Packet Index / M4 后设计审查包索引",
+        "Indexed for Non-executing Design Review / 已索引用于非执行设计审查",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"packet_index_status={payload.get('packet_index_status') or 'none'}",
+        "workspace_post_m4_design_review_packet_index_integrated=true",
+        "overview_includes_post_m4_design_review_packet_index=true",
+        "diagnostics_include_post_m4_design_review_packet_index=true",
+        "Packet Ready for Human Design Review / 审查包已准备供人工设计审查",
+        "packet_ready_for_human_design_review=true",
+        "Packet Ready for Executor Implementation / 审查包已准备实现执行器",
+        "packet_ready_for_executor_implementation=false",
+        "Packet Ready for Real Execution / 审查包已准备真实执行",
+        "packet_ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "Indexed Sections / 已索引章节",
+        *(f"- {value}" for value in payload.get("indexed_sections") or []),
+        "Non-goals / 非目标",
+        *(f"- {value}" for value in payload.get("non_goals") or []),
+        "Allowed Next Review Uses / 允许的下一步审查用途",
+        *(f"- {value}" for value in payload.get("allowed_next_review_uses") or []),
+        "Public-safe Packet Index Summary / 公开安全审查包索引摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "file_copy_performed=false",
+        "archive_created=false", "upload_performed=false", "email_sent=false",
+        "filesystem_search_performed=false", "No production DB",
+        "No canonical mutation", "No review enqueue", "No table-loop",
+        "No behavior memory update",
     )))
 
 

@@ -286,6 +286,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_JSON_NAME,
     POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_MD_NAME,
     POST_M4_DESIGN_REVIEW_PACKET_INDEX_PREVIEW_NAME,
+    WORKSPACE_POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_JSON_NAME,
+    WORKSPACE_POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_MD_NAME,
+    WORKSPACE_POST_M4_DESIGN_REVIEW_PACKET_INDEX_PREVIEW_NAME,
+    POST_M4_DOCUMENTATION_READINESS_CLOSURE_SMOKE_JSON_NAME,
+    POST_M4_DOCUMENTATION_READINESS_CLOSURE_SMOKE_MD_NAME,
+    POST_M4_DOCUMENTATION_READINESS_CLOSURE_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -4474,6 +4480,65 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     ).exists()
     assert (tmp_path / POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_MD_NAME).exists()
     assert (tmp_path / POST_M4_DESIGN_REVIEW_PACKET_INDEX_PREVIEW_NAME).exists()
+    workspace_packet = payload[
+        "workspace_post_m4_design_review_packet_index_smoke_summary"
+    ]
+    assert workspace_packet["success"] is True
+    assert workspace_packet[
+        "workspace_post_m4_design_review_packet_index_integrated"
+    ] is True
+    assert workspace_packet["packet_ready_for_human_design_review"] is True
+    assert workspace_packet["packet_ready_for_executor_implementation"] is False
+    assert workspace_packet["packet_ready_for_real_execution"] is False
+    assert workspace_packet["m5_or_future_executor_work_authorized_now"] is False
+    assert workspace_packet["file_copy_performed"] is False
+    assert workspace_packet["archive_created"] is False
+    assert workspace_packet["upload_performed"] is False
+    assert workspace_packet["email_sent"] is False
+    assert workspace_packet["filesystem_search_performed"] is False
+    assert workspace_packet["forbidden_hits"] == []
+    assert (
+        tmp_path / WORKSPACE_POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_POST_M4_DESIGN_REVIEW_PACKET_INDEX_PREVIEW_NAME
+    ).exists()
+    documentation_closure = payload[
+        "post_m4_documentation_readiness_closure_smoke_summary"
+    ]
+    assert documentation_closure["success"] is True
+    assert documentation_closure["closure_status"] == (
+        "closed_for_human_review_navigation_only"
+    )
+    assert documentation_closure["documentation_packet_closed"] is True
+    assert documentation_closure["ready_for_human_review_navigation"] is True
+    assert documentation_closure["ready_for_file_export"] is False
+    assert documentation_closure["ready_for_executor_implementation"] is False
+    assert documentation_closure["ready_for_real_execution"] is False
+    assert documentation_closure["m5_or_future_executor_work_authorized_now"] is False
+    assert "post_m4_design_review_packet_index" in documentation_closure[
+        "closure_evidence"
+    ]
+    assert "no_m5_authorization" in documentation_closure["accepted_non_goals"]
+    assert documentation_closure["file_export_performed"] is False
+    assert documentation_closure["file_copy_performed"] is False
+    assert documentation_closure["archive_created"] is False
+    assert documentation_closure["upload_performed"] is False
+    assert documentation_closure["email_sent"] is False
+    assert documentation_closure["filesystem_search_performed"] is False
+    assert documentation_closure["forbidden_hits"] == []
+    assert (
+        tmp_path / POST_M4_DOCUMENTATION_READINESS_CLOSURE_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / POST_M4_DOCUMENTATION_READINESS_CLOSURE_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path / POST_M4_DOCUMENTATION_READINESS_CLOSURE_PREVIEW_NAME
+    ).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -7543,6 +7608,43 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     ):
         assert text in packet_index_md
     assert "Post-M4 Design Review Packet Index" in packet_index_html
+    workspace_packet_md = (
+        tmp_path / WORKSPACE_POST_M4_DESIGN_REVIEW_PACKET_INDEX_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_packet_html = (
+        tmp_path / WORKSPACE_POST_M4_DESIGN_REVIEW_PACKET_INDEX_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "workspace_post_m4_design_review_packet_index_integrated=true" in (
+        workspace_packet_md
+    )
+    assert "Post-M4 Design Review Packet Index" in workspace_packet_html
+    documentation_closure_md = (
+        tmp_path / POST_M4_DOCUMENTATION_READINESS_CLOSURE_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    documentation_closure_html = (
+        tmp_path / POST_M4_DOCUMENTATION_READINESS_CLOSURE_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Post-M4 Documentation Readiness Closure / M4 后文档就绪封口",
+        "Closed for Human Review Navigation Only / 已封口仅供人工审查导航",
+        "documentation_packet_closed=true",
+        "ready_for_human_review_navigation=true",
+        "ready_for_file_export=false",
+        "ready_for_executor_implementation=false",
+        "ready_for_real_execution=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "Accepted Non-goals / 已接受非目标",
+        "Allowed Next Review Uses / 允许的下一步审查用途",
+        "Public-safe Documentation Readiness Summary / 公开安全文档就绪摘要",
+        "file_export_performed=false",
+        "file_copy_performed=false",
+        "archive_created=false",
+        "upload_performed=false",
+        "email_sent=false",
+        "filesystem_search_performed=false",
+    ):
+        assert text in documentation_closure_md
+    assert "Post-M4 Documentation Readiness Closure" in documentation_closure_html
     for output in (
         workspace_acceptance_md,
         workspace_acceptance_html,
@@ -7580,6 +7682,10 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         workspace_registry_html,
         packet_index_md,
         packet_index_html,
+        workspace_packet_md,
+        workspace_packet_html,
+        documentation_closure_md,
+        documentation_closure_html,
     ):
         for marker in (
             "raw_provider_body=",
@@ -7607,6 +7713,8 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         + allowed_registry_html
         + workspace_registry_html
         + packet_index_html
+        + workspace_packet_html
+        + documentation_closure_html
     ).casefold()
     assert "<script" not in public_html
     assert "src=" not in public_html
