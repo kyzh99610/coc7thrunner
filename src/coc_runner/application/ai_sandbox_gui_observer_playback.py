@@ -49,6 +49,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4ExecutorImplementationBlockerRollup,
     M4FutureExecutorDesignHandoff,
     M4DesignReviewReadinessGate,
+    M4DesignReviewClosureRecord,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1711,6 +1712,10 @@ class ObserverWorkspace:
     overview_includes_m4_design_review_readiness: bool = False
     diagnostics_include_m4_design_review_readiness: bool = False
     m4_design_review_readiness_gate: M4DesignReviewReadinessGate | None = None
+    workspace_m4_design_review_closure_integrated: bool = False
+    overview_includes_m4_design_review_closure: bool = False
+    diagnostics_include_m4_design_review_closure: bool = False
+    m4_design_review_closure_record: M4DesignReviewClosureRecord | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1901,6 +1906,13 @@ class ObserverWorkspace:
             if self.m4_design_review_readiness_gate
             else None
         )
+        payload["m4_design_review_closure_record"] = (
+            _public_safe_m4_design_review_closure_payload(
+                self.m4_design_review_closure_record
+            )
+            if self.m4_design_review_closure_record
+            else None
+        )
         return payload
 
 
@@ -2066,6 +2078,10 @@ class GuiObserverWorkspaceSurface:
     overview_includes_m4_design_review_readiness: bool = False
     diagnostics_include_m4_design_review_readiness: bool = False
     m4_design_review_readiness_gate: M4DesignReviewReadinessGate | None = None
+    workspace_m4_design_review_closure_integrated: bool = False
+    overview_includes_m4_design_review_closure: bool = False
+    diagnostics_include_m4_design_review_closure: bool = False
+    m4_design_review_closure_record: M4DesignReviewClosureRecord | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -2253,6 +2269,13 @@ class GuiObserverWorkspaceSurface:
                 self.m4_design_review_readiness_gate
             )
             if self.m4_design_review_readiness_gate
+            else None
+        )
+        payload["m4_design_review_closure_record"] = (
+            _public_safe_m4_design_review_closure_payload(
+                self.m4_design_review_closure_record
+            )
+            if self.m4_design_review_closure_record
             else None
         )
         return payload
@@ -14061,6 +14084,88 @@ def _workspace_m4_design_review_readiness_diagnostics_html(
     )
 
 
+def _workspace_m4_design_review_closure_overview_markdown(
+    record: M4DesignReviewClosureRecord,
+) -> tuple[str, ...]:
+    return (
+        "M4 Design Review Closure / M4 设计审查封口",
+        "Closed for Design Review Execution Disabled / 已封口供设计审查但执行禁用",
+        f"closure_status={record.closure_status}",
+        "Design Review Package Closed / 设计审查包已封口",
+        "design_review_package_closed=true",
+        "ready_for_design_review=true",
+        "ready_for_executor_implementation=false",
+        "ready_for_real_execution=false",
+        "implementation_blocked_now=true",
+        "execution_enabled_now=false",
+    )
+
+
+def _workspace_m4_design_review_closure_diagnostics_markdown(
+    record: M4DesignReviewClosureRecord,
+) -> tuple[str, ...]:
+    return (
+        "Closure Evidence / 封口证据",
+        *(f"- {value}" for value in record.closure_evidence),
+        "Accepted Limitations / 已接受限制",
+        *(f"- {value}" for value in record.accepted_limitations),
+        "Future Review Topics / 未来审查主题",
+        *(f"- {value}" for value in record.future_review_topics),
+        "Public-safe Design Review Closure Summary / 公开安全设计审查封口摘要",
+        record.public_safe_design_review_closure_summary,
+        "provider_call_made=false",
+        "command_executed=false",
+        "automatic_retry_used=false",
+        "background_worker_started=false",
+        "production_db_touched=false",
+        "canonical_state_mutated=false",
+        "review_enqueued=false",
+        "table_loop_used=false",
+        "behavior_memory_updated=false",
+    )
+
+
+def _workspace_m4_design_review_closure_overview_html(
+    record: M4DesignReviewClosureRecord,
+) -> str:
+    return (
+        '<section class="workspace-m4-design-review-closure" data-executed="false">'
+        "<h3>M4 Design Review Closure / M4 设计审查封口</h3>"
+        "<p>Closed for Design Review Execution Disabled / 已封口供设计审查但执行禁用</p>"
+        f"<p>closure_status={escape(record.closure_status)}; "
+        "Design Review Package Closed / 设计审查包已封口: true; "
+        "ready_for_design_review=true; ready_for_executor_implementation=false; "
+        "ready_for_real_execution=false; implementation_blocked_now=true; "
+        "execution_enabled_now=false</p></section>"
+    )
+
+
+def _workspace_m4_design_review_closure_diagnostics_html(
+    record: M4DesignReviewClosureRecord,
+) -> str:
+    evidence = "".join(
+        f"<li>{escape(value)}</li>" for value in record.closure_evidence
+    )
+    limitations = "".join(
+        f"<li>{escape(value)}</li>" for value in record.accepted_limitations
+    )
+    topics = "".join(
+        f"<li>{escape(value)}</li>" for value in record.future_review_topics
+    )
+    return (
+        '<section class="workspace-m4-design-review-closure-diagnostics">'
+        f"<h4>Closure Evidence / 封口证据</h4><ul>{evidence}</ul>"
+        f"<h4>Accepted Limitations / 已接受限制</h4><ul>{limitations}</ul>"
+        f"<h4>Future Review Topics / 未来审查主题</h4><ul>{topics}</ul>"
+        "<h4>Public-safe Design Review Closure Summary / 公开安全设计审查封口摘要</h4>"
+        f"<p>{escape(record.public_safe_design_review_closure_summary)}</p>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p></section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -14391,6 +14496,18 @@ def _workspace_from_surface(
         m4_design_review_readiness_gate=(
             summary.m4_design_review_readiness_gate
         ),
+        workspace_m4_design_review_closure_integrated=(
+            summary.workspace_m4_design_review_closure_integrated
+        ),
+        overview_includes_m4_design_review_closure=(
+            summary.overview_includes_m4_design_review_closure
+        ),
+        diagnostics_include_m4_design_review_closure=(
+            summary.diagnostics_include_m4_design_review_closure
+        ),
+        m4_design_review_closure_record=(
+            summary.m4_design_review_closure_record
+        ),
     )
 
 
@@ -14451,6 +14568,7 @@ def build_observer_workspace(
     ) = None,
     m4_future_executor_design_handoff: M4FutureExecutorDesignHandoff | None = None,
     m4_design_review_readiness_gate: M4DesignReviewReadinessGate | None = None,
+    m4_design_review_closure_record: M4DesignReviewClosureRecord | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -14939,6 +15057,19 @@ def build_observer_workspace(
             and m4_design_review_readiness_gate.m4_design_review_readiness_gate_present
         ),
         m4_design_review_readiness_gate=m4_design_review_readiness_gate,
+        workspace_m4_design_review_closure_integrated=bool(
+            m4_design_review_closure_record
+            and m4_design_review_closure_record.m4_design_review_closure_record_present
+        ),
+        overview_includes_m4_design_review_closure=bool(
+            m4_design_review_closure_record
+            and m4_design_review_closure_record.m4_design_review_closure_record_present
+        ),
+        diagnostics_include_m4_design_review_closure=bool(
+            m4_design_review_closure_record
+            and m4_design_review_closure_record.m4_design_review_closure_record_present
+        ),
+        m4_design_review_closure_record=m4_design_review_closure_record,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -16573,6 +16704,87 @@ def _workspace_m4_design_review_readiness_is_safe(
     ))
 
 
+def _public_safe_m4_design_review_closure_payload(
+    record: M4DesignReviewClosureRecord,
+) -> JsonObject:
+    return {
+        "m4_design_review_closure_record_present": (
+            record.m4_design_review_closure_record_present
+        ),
+        "schema_version": record.schema_version,
+        "design_review_closure_id": record.design_review_closure_id,
+        "closure_status": record.closure_status,
+        "design_review_package_closed": record.design_review_package_closed,
+        "ready_for_design_review": record.ready_for_design_review,
+        "ready_for_executor_implementation": record.ready_for_executor_implementation,
+        "ready_for_real_execution": record.ready_for_real_execution,
+        "readiness_gate_valid": record.readiness_gate_valid,
+        "handoff_valid": record.handoff_valid,
+        "blocker_rollup_valid": record.blocker_rollup_valid,
+        "command_planning_closed": record.command_planning_closed,
+        "implementation_blocked_now": record.implementation_blocked_now,
+        "execution_enabled_now": record.execution_enabled_now,
+        "closure_evidence": list(record.closure_evidence),
+        "accepted_limitations": list(record.accepted_limitations),
+        "future_review_topics": list(record.future_review_topics),
+        "provider_call_made": record.provider_call_made,
+        "command_executed": record.command_executed,
+        "automatic_retry_used": record.automatic_retry_used,
+        "background_worker_started": record.background_worker_started,
+        "production_db_touched": record.production_db_touched,
+        "canonical_state_mutated": record.canonical_state_mutated,
+        "review_enqueued": record.review_enqueued,
+        "table_loop_used": record.table_loop_used,
+        "behavior_memory_updated": record.behavior_memory_updated,
+        "public_safe_design_review_closure_summary": (
+            record.public_safe_design_review_closure_summary
+        ),
+        "public_safe": record.public_safe,
+        "dev_only": record.dev_only,
+        "not_authoritative": record.not_authoritative,
+    }
+
+
+def _workspace_m4_design_review_closure_is_safe(
+    record: M4DesignReviewClosureRecord | None,
+) -> bool:
+    if record is None or not record.m4_design_review_closure_record_present:
+        return False
+    if record.closure_status != "closed_for_design_review_execution_disabled":
+        return False
+    if not all((
+        record.design_review_package_closed,
+        record.ready_for_design_review,
+        record.readiness_gate_valid,
+        record.handoff_valid,
+        record.blocker_rollup_valid,
+        record.command_planning_closed,
+        record.implementation_blocked_now,
+        bool(record.closure_evidence),
+        bool(record.accepted_limitations),
+        bool(record.future_review_topics),
+        bool(record.public_safe_design_review_closure_summary),
+        record.public_safe,
+        record.dev_only,
+        record.not_authoritative,
+    )):
+        return False
+    return not any((
+        record.ready_for_executor_implementation,
+        record.ready_for_real_execution,
+        record.execution_enabled_now,
+        record.provider_call_made,
+        record.command_executed,
+        record.automatic_retry_used,
+        record.background_worker_started,
+        record.production_db_touched,
+        record.canonical_state_mutated,
+        record.review_enqueued,
+        record.table_loop_used,
+        record.behavior_memory_updated,
+    ))
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -16978,6 +17190,15 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             ),
         )):
             return _empty_observer_workspace()
+    if workspace.workspace_m4_design_review_closure_integrated:
+        if not all((
+            workspace.overview_includes_m4_design_review_closure,
+            workspace.diagnostics_include_m4_design_review_closure,
+            _workspace_m4_design_review_closure_is_safe(
+                workspace.m4_design_review_closure_record
+            ),
+        )):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -17274,6 +17495,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_m4_design_review_closure_integrated
+            and workspace.m4_design_review_closure_record
+        ):
+            lines.extend(
+                _workspace_m4_design_review_closure_overview_markdown(
+                    workspace.m4_design_review_closure_record
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -17539,6 +17770,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_m4_design_review_readiness_diagnostics_markdown(
                     workspace.m4_design_review_readiness_gate
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_design_review_closure_integrated
+            and workspace.m4_design_review_closure_record
+        ):
+            lines.extend(
+                _workspace_m4_design_review_closure_diagnostics_markdown(
+                    workspace.m4_design_review_closure_record
                 )
             )
         if (
@@ -17915,6 +18156,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.m4_design_review_readiness_gate
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_m4_design_review_closure_integrated
+            and workspace.m4_design_review_closure_record
+        ):
+            recovery_html += _workspace_m4_design_review_closure_overview_html(
+                workspace.m4_design_review_closure_record
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -18023,6 +18272,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_m4_design_review_readiness_diagnostics_html(
                 workspace.m4_design_review_readiness_gate
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_m4_design_review_closure_integrated
+            and workspace.m4_design_review_closure_record
+        ):
+            recovery_html += _workspace_m4_design_review_closure_diagnostics_html(
+                workspace.m4_design_review_closure_record
             )
         if (
             section.section_id == "overview"
@@ -18772,6 +19029,7 @@ def build_gui_observer_workspace_surface_summary(
     ) = None,
     m4_future_executor_design_handoff: M4FutureExecutorDesignHandoff | None = None,
     m4_design_review_readiness_gate: M4DesignReviewReadinessGate | None = None,
+    m4_design_review_closure_record: M4DesignReviewClosureRecord | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -18804,6 +19062,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_executor_implementation_blocker_rollup,
         m4_future_executor_design_handoff,
         m4_design_review_readiness_gate,
+        m4_design_review_closure_record,
     )
     advanced = next(
         (
@@ -19168,6 +19427,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         m4_design_review_readiness_gate=(
             workspace.m4_design_review_readiness_gate
+        ),
+        workspace_m4_design_review_closure_integrated=(
+            workspace.workspace_m4_design_review_closure_integrated
+        ),
+        overview_includes_m4_design_review_closure=(
+            workspace.overview_includes_m4_design_review_closure
+        ),
+        diagnostics_include_m4_design_review_closure=(
+            workspace.diagnostics_include_m4_design_review_closure
+        ),
+        m4_design_review_closure_record=(
+            workspace.m4_design_review_closure_record
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -19586,6 +19857,15 @@ def sanitize_gui_observer_workspace_surface(
             ),
         )):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_m4_design_review_closure_integrated:
+        if not all((
+            summary.overview_includes_m4_design_review_closure,
+            summary.diagnostics_include_m4_design_review_closure,
+            _workspace_m4_design_review_closure_is_safe(
+                summary.m4_design_review_closure_record
+            ),
+        )):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -19811,6 +20091,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_m4_design_review_closure_overview_markdown(
+                summary.m4_design_review_closure_record
+            )
+            if summary.workspace_m4_design_review_closure_integrated
+            and summary.m4_design_review_closure_record
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -20030,6 +20318,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_m4_design_review_readiness_integrated
             and summary.m4_design_review_readiness_gate
+            else ()
+        ),
+        *(
+            _workspace_m4_design_review_closure_diagnostics_markdown(
+                summary.m4_design_review_closure_record
+            )
+            if summary.workspace_m4_design_review_closure_integrated
+            and summary.m4_design_review_closure_record
             else ()
         ),
         *(
@@ -20384,6 +20680,16 @@ def render_gui_observer_workspace_surface_html(
         )
         diagnostics_recovery_html += _workspace_m4_design_review_readiness_diagnostics_html(
             summary.m4_design_review_readiness_gate
+        )
+    if (
+        summary.workspace_m4_design_review_closure_integrated
+        and summary.m4_design_review_closure_record
+    ):
+        overview_recovery_html += _workspace_m4_design_review_closure_overview_html(
+            summary.m4_design_review_closure_record
+        )
+        diagnostics_recovery_html += _workspace_m4_design_review_closure_diagnostics_html(
+            summary.m4_design_review_closure_record
         )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
@@ -24983,6 +25289,154 @@ def render_workspace_m4_design_review_readiness_smoke_markdown(
         "handoff_valid=true", "blocker_rollup_valid=true",
         "command_planning_closed=true",
         "Public-safe Design Review Readiness Summary / 公开安全设计审查就绪摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    )))
+
+
+def build_workspace_m4_design_review_closure_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    record: M4DesignReviewClosureRecord,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        m4_design_review_closure_record=record,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        m4_design_review_closure_record=record,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown
+        + html
+        + surface_markdown
+        + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    required = (
+        "M4 Design Review Closure / M4 设计审查封口",
+        "Closed for Design Review Execution Disabled / 已封口供设计审查但执行禁用",
+        "Design Review Package Closed / 设计审查包已封口",
+        "Closure Evidence / 封口证据",
+        "Accepted Limitations / 已接受限制",
+        "Future Review Topics / 未来审查主题",
+        "Public-safe Design Review Closure Summary / 公开安全设计审查封口摘要",
+    )
+    required_visible = all(
+        text in markdown
+        and text in html
+        and text in surface_markdown
+        and text in surface_html
+        for text in required
+    )
+    unsafe = replace(
+        record,
+        public_safe_design_review_closure_summary="<script>alert(1)</script>",
+    )
+    unsafe_html = render_observer_workspace_html(build_observer_workspace(
+        playback_summary,
+        m4_design_review_closure_record=unsafe,
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in (html + surface_html).casefold()
+    remote = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    success = all((
+        workspace.workspace_m4_design_review_closure_integrated,
+        workspace.overview_includes_m4_design_review_closure,
+        workspace.diagnostics_include_m4_design_review_closure,
+        surface.workspace_m4_design_review_closure_integrated,
+        _workspace_m4_design_review_closure_is_safe(record),
+        required_visible,
+        escape_ok,
+        not html_script,
+        not remote,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        "workspace_m4_design_review_closure_integrated": (
+            workspace.workspace_m4_design_review_closure_integrated
+        ),
+        "overview_includes_m4_design_review_closure": (
+            workspace.overview_includes_m4_design_review_closure
+        ),
+        "diagnostics_include_m4_design_review_closure": (
+            workspace.diagnostics_include_m4_design_review_closure
+        ),
+        **_public_safe_m4_design_review_closure_payload(record),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_m4_design_review_closure_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section("\n".join((
+        "# Workspace M4 design review closure smoke", "",
+        "工作区 M4 设计审查封口 smoke", "",
+        "M4 Design Review Closure / M4 设计审查封口",
+        "Closed for Design Review Execution Disabled / 已封口供设计审查但执行禁用",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"closure_status={payload.get('closure_status') or 'none'}",
+        "workspace_m4_design_review_closure_integrated=true",
+        "overview_includes_m4_design_review_closure=true",
+        "diagnostics_include_m4_design_review_closure=true",
+        "Design Review Package Closed / 设计审查包已封口",
+        "design_review_package_closed=true", "ready_for_design_review=true",
+        "ready_for_executor_implementation=false", "ready_for_real_execution=false",
+        "implementation_blocked_now=true", "execution_enabled_now=false",
+        "Closure Evidence / 封口证据",
+        *(f"- {value}" for value in payload.get("closure_evidence") or []),
+        "Accepted Limitations / 已接受限制",
+        *(f"- {value}" for value in payload.get("accepted_limitations") or []),
+        "Future Review Topics / 未来审查主题",
+        *(f"- {value}" for value in payload.get("future_review_topics") or []),
+        "Public-safe Design Review Closure Summary / 公开安全设计审查封口摘要",
         "provider_call_made=false", "command_executed=false",
         "automatic_retry_used=false", "background_worker_started=false",
         "production_db_touched=false", "canonical_state_mutated=false",

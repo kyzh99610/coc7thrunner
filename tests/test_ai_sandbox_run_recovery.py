@@ -81,6 +81,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_design_review_readiness_gate_smoke_summary,
     build_m4_design_review_closure_record,
     build_m4_design_review_closure_record_smoke_summary,
+    build_m4_executor_design_safety_milestone_closure,
+    build_m4_executor_design_safety_milestone_closure_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -191,6 +193,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_design_review_closure_record_html,
     render_m4_design_review_closure_record_markdown,
     render_m4_design_review_closure_record_smoke_markdown,
+    render_m4_executor_design_safety_milestone_closure_html,
+    render_m4_executor_design_safety_milestone_closure_markdown,
+    render_m4_executor_design_safety_milestone_closure_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -6292,6 +6297,128 @@ def test_m4_design_review_closure_is_review_only() -> None:
     assert smoke["html_escape_check_passed"] is True
     assert "M4 Design Review Closure" in markdown
     assert "closure_status=closed_for_design_review_execution_disabled" in smoke_markdown
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_m4_executor_design_safety_milestone_closure_is_review_only() -> None:
+    command_envelope = build_m4_future_executor_command_envelope_schema_stub()
+    dry_receipt = build_m4_pre_execution_dry_command_receipt_stub()
+    validation_matrix = build_m4_future_command_validation_matrix_stub()
+    noop_contract = build_m4_noop_recovery_executor_contract_stub()
+    entry_gate = M4RecoveryExecutorEntryGate(
+        m4_recovery_executor_entry_gate_present=True
+    )
+    feature_flag = build_m4_recovery_executor_feature_flag_stub()
+    confirmation_ui = build_m4_manual_operator_confirmation_ui_stub()
+    audit_schema = build_m4_post_execution_audit_receipt_schema_stub()
+    transition_schema = build_m4_post_execution_state_transition_schema_stub()
+    acceptance_gate = build_m4_command_planning_acceptance_gate(
+        command_envelope, dry_receipt, validation_matrix, noop_contract,
+        entry_gate, feature_flag, confirmation_ui, audit_schema, transition_schema,
+    )
+    planning_closure = build_m4_command_planning_closure_record(
+        acceptance_gate, validation_matrix, dry_receipt, command_envelope,
+        noop_contract, entry_gate, feature_flag, confirmation_ui,
+        audit_schema, transition_schema,
+    )
+    blocker = build_m4_executor_implementation_blocker_rollup(
+        planning_closure, acceptance_gate, validation_matrix, dry_receipt,
+        command_envelope, noop_contract, feature_flag, confirmation_ui,
+        entry_gate, audit_schema, transition_schema,
+    )
+    handoff = build_m4_future_executor_design_handoff(
+        blocker, planning_closure, acceptance_gate, validation_matrix,
+        dry_receipt, command_envelope, noop_contract, feature_flag,
+        confirmation_ui, entry_gate, audit_schema, transition_schema,
+    )
+    readiness = build_m4_design_review_readiness_gate(
+        handoff, blocker, planning_closure, acceptance_gate, validation_matrix,
+        dry_receipt, command_envelope, noop_contract, feature_flag,
+        confirmation_ui, entry_gate, audit_schema, transition_schema,
+    )
+    design_closure = build_m4_design_review_closure_record(
+        readiness, handoff, blocker, planning_closure, acceptance_gate,
+        validation_matrix, dry_receipt, command_envelope, noop_contract,
+        feature_flag, confirmation_ui, entry_gate, audit_schema, transition_schema,
+    )
+    closure = build_m4_executor_design_safety_milestone_closure(
+        design_closure, readiness, handoff, blocker, planning_closure,
+        acceptance_gate, validation_matrix, dry_receipt, command_envelope,
+        noop_contract, feature_flag, confirmation_ui, entry_gate,
+        audit_schema, transition_schema,
+    )
+    unsafe_closure = build_m4_executor_design_safety_milestone_closure(
+        design_closure, readiness, handoff, blocker, planning_closure,
+        acceptance_gate, validation_matrix, dry_receipt, command_envelope,
+        noop_contract, replace(feature_flag, feature_flag_enabled=True),
+        confirmation_ui, entry_gate, audit_schema, transition_schema,
+    )
+    smoke = build_m4_executor_design_safety_milestone_closure_smoke_summary(
+        closure
+    )
+    markdown = render_m4_executor_design_safety_milestone_closure_markdown(
+        closure
+    )
+    html = render_m4_executor_design_safety_milestone_closure_html(replace(
+        closure,
+        public_safe_milestone_closure_summary="<script>alert(1)</script>",
+    ))
+    smoke_markdown = (
+        render_m4_executor_design_safety_milestone_closure_smoke_markdown(smoke)
+    )
+
+    assert closure.m4_executor_design_safety_milestone_closure_present is True
+    assert closure.milestone_status == "closed_for_future_review_execution_disabled"
+    assert closure.m4_executor_design_safety_closed is True
+    assert closure.ready_for_future_design_review is True
+    assert closure.ready_for_executor_implementation is False
+    assert closure.ready_for_real_execution is False
+    assert closure.design_review_package_closed is True
+    assert closure.command_planning_closed is True
+    assert closure.implementation_blocked_now is True
+    assert closure.execution_enabled_now is False
+    assert unsafe_closure.m4_executor_design_safety_milestone_closure_present is False
+    assert unsafe_closure.milestone_status == (
+        "milestone_closure_invalid_execution_disabled"
+    )
+    for value in (
+        "m4_design_review_closure",
+        "m4_future_executor_design_handoff",
+        "m4_executor_implementation_blocker_rollup",
+        "m4_command_planning_closure",
+        "m4_command_validation_matrix",
+    ):
+        assert value in closure.required_closure_evidence
+    for value in (
+        "no_real_executor_implementation",
+        "no_real_execution",
+        "no_real_command_acceptance",
+        "no_production_state_write",
+    ):
+        assert value in closure.accepted_non_goals
+    for value in (
+        "review_design_package",
+        "review_feature_flag_registry_design",
+        "review_manual_operator_confirmation_ui_design",
+        "review_runtime_no_side_effect_boundary",
+    ):
+        assert value in closure.future_review_entry_points
+    for value in ("provider_call", "command_execution", "production_db_write"):
+        assert value in closure.strictly_forbidden_now
+    for value in (
+        closure.provider_call_made, closure.command_executed,
+        closure.automatic_retry_used, closure.background_worker_started,
+        closure.production_db_touched, closure.canonical_state_mutated,
+        closure.review_enqueued, closure.table_loop_used,
+        closure.behavior_memory_updated,
+    ):
+        assert value is False
+    assert smoke["success"] is True
+    assert smoke["forbidden_hits"] == []
+    assert smoke["html_escape_check_passed"] is True
+    assert "M4 Executor Design Safety Milestone Closure" in markdown
+    assert "milestone_status=closed_for_future_review_execution_disabled" in smoke_markdown
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
 

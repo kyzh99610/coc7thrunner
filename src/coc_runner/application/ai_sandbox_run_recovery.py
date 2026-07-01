@@ -1968,6 +1968,49 @@ class M4DesignReviewClosureRecord:
         return payload
 
 
+@dataclass(frozen=True)
+class M4ExecutorDesignSafetyMilestoneClosure:
+    m4_executor_design_safety_milestone_closure_present: bool
+    schema_version: int = 1
+    milestone_closure_id: str = "m4_executor_design_safety_milestone_closure_v1"
+    milestone_status: str = "closed_for_future_review_execution_disabled"
+    m4_executor_design_safety_closed: bool = True
+    ready_for_future_design_review: bool = True
+    ready_for_executor_implementation: bool = False
+    ready_for_real_execution: bool = False
+    design_review_package_closed: bool = True
+    command_planning_closed: bool = True
+    implementation_blocked_now: bool = True
+    execution_enabled_now: bool = False
+    required_closure_evidence: tuple[str, ...] = field(default_factory=tuple)
+    accepted_non_goals: tuple[str, ...] = field(default_factory=tuple)
+    future_review_entry_points: tuple[str, ...] = field(default_factory=tuple)
+    strictly_forbidden_now: tuple[str, ...] = field(default_factory=tuple)
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    public_safe_milestone_closure_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["required_closure_evidence"] = list(self.required_closure_evidence)
+        payload["accepted_non_goals"] = list(self.accepted_non_goals)
+        payload["future_review_entry_points"] = list(
+            self.future_review_entry_points
+        )
+        payload["strictly_forbidden_now"] = list(self.strictly_forbidden_now)
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -2245,6 +2288,55 @@ M4_DESIGN_REVIEW_FUTURE_TOPICS: tuple[str, ...] = (
     "audit_receipt_emission_contract",
     "state_transition_application_contract",
     "no_side_effect_runtime_boundary",
+)
+
+M4_EXECUTOR_DESIGN_SAFETY_CLOSURE_EVIDENCE: tuple[str, ...] = (
+    "m4_design_review_closure",
+    "m4_design_review_readiness_gate",
+    "m4_future_executor_design_handoff",
+    "m4_executor_implementation_blocker_rollup",
+    "m4_command_planning_closure",
+    "m4_command_validation_matrix",
+    "m4_pre_execution_dry_command_receipt_stub",
+    "m4_future_executor_command_envelope_schema",
+    "m4_noop_executor_contract",
+    "m4_activation_stubs",
+    "m4_entry_gate",
+    "m4_post_execution_audit_schema",
+    "m4_post_execution_state_transition_schema",
+)
+
+M4_EXECUTOR_DESIGN_SAFETY_ACCEPTED_NON_GOALS: tuple[str, ...] = (
+    "no_real_executor_implementation",
+    "no_real_execution",
+    "no_real_command_acceptance",
+    "no_real_receipt_emission",
+    "no_real_state_transition",
+    "no_production_state_write",
+    "no_automatic_retry",
+    "no_background_worker_execution",
+)
+
+M4_EXECUTOR_DESIGN_SAFETY_FUTURE_REVIEW_ENTRY_POINTS: tuple[str, ...] = (
+    "review_design_package",
+    "review_feature_flag_registry_design",
+    "review_manual_operator_confirmation_ui_design",
+    "review_localhost_executor_dry_run_design",
+    "review_command_validation_matrix",
+    "review_receipt_and_transition_contracts",
+    "review_runtime_no_side_effect_boundary",
+)
+
+M4_EXECUTOR_DESIGN_SAFETY_STRICTLY_FORBIDDEN: tuple[str, ...] = (
+    "provider_call",
+    "command_execution",
+    "automatic_retry",
+    "background_worker_execution",
+    "production_db_write",
+    "canonical_mutation",
+    "review_enqueue",
+    "table_loop",
+    "behavior_memory_update",
 )
 
 
@@ -18680,6 +18772,310 @@ def render_m4_design_review_closure_record_smoke_markdown(
     ))
 
 
+def build_m4_executor_design_safety_milestone_closure(
+    design_review_closure: M4DesignReviewClosureRecord,
+    readiness_gate: M4DesignReviewReadinessGate,
+    handoff: M4FutureExecutorDesignHandoff,
+    blocker_rollup: M4ExecutorImplementationBlockerRollup,
+    command_planning_closure: M4CommandPlanningClosureRecord,
+    acceptance_gate: M4CommandPlanningAcceptanceGate,
+    validation_matrix: M4FutureCommandValidationMatrixStub,
+    dry_receipt: M4PreExecutionDryCommandReceiptStub,
+    command_envelope: M4FutureExecutorCommandEnvelopeSchemaStub,
+    noop_contract: M4NoopRecoveryExecutorContractStub,
+    feature_flag: M4RecoveryExecutorFeatureFlagStub,
+    confirmation_ui: M4ManualOperatorConfirmationUIStub,
+    entry_gate: M4RecoveryExecutorEntryGate,
+    audit_schema: M4PostExecutionAuditReceiptSchemaStub,
+    transition_schema: M4PostExecutionStateTransitionSchemaStub,
+) -> M4ExecutorDesignSafetyMilestoneClosure:
+    inputs_closed_and_disabled = all((
+        design_review_closure.m4_design_review_closure_record_present,
+        design_review_closure.design_review_package_closed,
+        not design_review_closure.ready_for_executor_implementation,
+        not design_review_closure.ready_for_real_execution,
+        readiness_gate.m4_design_review_readiness_gate_present,
+        readiness_gate.ready_for_design_review,
+        not readiness_gate.ready_for_executor_implementation,
+        handoff.m4_future_executor_design_handoff_present,
+        handoff.ready_for_future_design_review,
+        not handoff.ready_for_executor_implementation,
+        blocker_rollup.m4_executor_implementation_blocker_rollup_present,
+        not blocker_rollup.real_executor_implementation_allowed_now,
+        not blocker_rollup.real_execution_allowed_now,
+        command_planning_closure.m4_command_planning_closure_record_present,
+        command_planning_closure.command_planning_closed,
+        acceptance_gate.m4_command_planning_acceptance_gate_present,
+        not acceptance_gate.accepted_for_real_execution,
+        validation_matrix.m4_future_command_validation_matrix_stub_present,
+        validation_matrix.all_cases_blocked_now,
+        validation_matrix.all_cases_not_executed,
+        dry_receipt.m4_pre_execution_dry_command_receipt_stub_present,
+        not dry_receipt.real_dry_command_receipt_emitted,
+        command_envelope.m4_future_executor_command_envelope_schema_stub_present,
+        not command_envelope.real_command_envelope_accepted,
+        noop_contract.m4_noop_recovery_executor_contract_stub_present,
+        not noop_contract.real_executor_implemented,
+        feature_flag.m4_recovery_executor_feature_flag_stub_present,
+        not feature_flag.feature_flag_enabled,
+        confirmation_ui.m4_manual_operator_confirmation_ui_stub_present,
+        not confirmation_ui.manual_operator_confirmation_ui_present,
+        entry_gate.m4_recovery_executor_entry_gate_present,
+        not entry_gate.entry_allowed_now,
+        not entry_gate.execution_enabled_now,
+        audit_schema.m4_post_execution_audit_receipt_schema_stub_present,
+        not audit_schema.real_audit_receipt_emitted,
+        transition_schema.m4_post_execution_state_transition_schema_stub_present,
+        not transition_schema.real_state_transition_applied,
+    ))
+    if not inputs_closed_and_disabled:
+        return _empty_m4_executor_design_safety_milestone_closure()
+    return sanitize_m4_executor_design_safety_milestone_closure(
+        M4ExecutorDesignSafetyMilestoneClosure(
+            m4_executor_design_safety_milestone_closure_present=True,
+            required_closure_evidence=(
+                M4_EXECUTOR_DESIGN_SAFETY_CLOSURE_EVIDENCE
+            ),
+            accepted_non_goals=M4_EXECUTOR_DESIGN_SAFETY_ACCEPTED_NON_GOALS,
+            future_review_entry_points=(
+                M4_EXECUTOR_DESIGN_SAFETY_FUTURE_REVIEW_ENTRY_POINTS
+            ),
+            strictly_forbidden_now=M4_EXECUTOR_DESIGN_SAFETY_STRICTLY_FORBIDDEN,
+            public_safe_milestone_closure_summary=(
+                "M4 executor design safety milestone is closed for future "
+                "review only. Executor implementation and real execution "
+                "remain disabled."
+            ),
+        )
+    )
+
+
+def sanitize_m4_executor_design_safety_milestone_closure(
+    closure: M4ExecutorDesignSafetyMilestoneClosure,
+) -> M4ExecutorDesignSafetyMilestoneClosure:
+    text = json.dumps(closure.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_m4_executor_design_safety_milestone_closure()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_m4_executor_design_safety_milestone_closure()
+    if closure.schema_version != 1:
+        return _empty_m4_executor_design_safety_milestone_closure()
+    if closure.milestone_closure_id != "m4_executor_design_safety_milestone_closure_v1":
+        return _empty_m4_executor_design_safety_milestone_closure()
+    if closure.milestone_status != "closed_for_future_review_execution_disabled":
+        return _empty_m4_executor_design_safety_milestone_closure()
+    if tuple(closure.required_closure_evidence) != M4_EXECUTOR_DESIGN_SAFETY_CLOSURE_EVIDENCE:
+        return _empty_m4_executor_design_safety_milestone_closure()
+    if tuple(closure.accepted_non_goals) != M4_EXECUTOR_DESIGN_SAFETY_ACCEPTED_NON_GOALS:
+        return _empty_m4_executor_design_safety_milestone_closure()
+    if tuple(closure.future_review_entry_points) != M4_EXECUTOR_DESIGN_SAFETY_FUTURE_REVIEW_ENTRY_POINTS:
+        return _empty_m4_executor_design_safety_milestone_closure()
+    if tuple(closure.strictly_forbidden_now) != M4_EXECUTOR_DESIGN_SAFETY_STRICTLY_FORBIDDEN:
+        return _empty_m4_executor_design_safety_milestone_closure()
+    if not all((
+        closure.m4_executor_design_safety_milestone_closure_present,
+        closure.m4_executor_design_safety_closed,
+        closure.ready_for_future_design_review,
+        closure.design_review_package_closed,
+        closure.command_planning_closed,
+        closure.implementation_blocked_now,
+        bool(closure.public_safe_milestone_closure_summary),
+        closure.public_safe,
+        closure.dev_only,
+        closure.not_authoritative,
+    )):
+        return _empty_m4_executor_design_safety_milestone_closure()
+    if any((
+        closure.ready_for_executor_implementation,
+        closure.ready_for_real_execution,
+        closure.execution_enabled_now,
+        closure.provider_call_made,
+        closure.command_executed,
+        closure.automatic_retry_used,
+        closure.background_worker_started,
+        closure.production_db_touched,
+        closure.canonical_state_mutated,
+        closure.review_enqueued,
+        closure.table_loop_used,
+        closure.behavior_memory_updated,
+    )):
+        return _empty_m4_executor_design_safety_milestone_closure()
+    return closure
+
+
+def render_m4_executor_design_safety_milestone_closure_markdown(
+    closure: M4ExecutorDesignSafetyMilestoneClosure,
+) -> str:
+    evidence = "\n".join(f"- {value}" for value in closure.required_closure_evidence)
+    non_goals = "\n".join(f"- {value}" for value in closure.accepted_non_goals)
+    entry_points = "\n".join(
+        f"- {value}" for value in closure.future_review_entry_points
+    )
+    forbidden = "\n".join(f"- {value}" for value in closure.strictly_forbidden_now)
+    return "\n".join((
+        "# M4 Executor Design Safety Milestone Closure / M4 执行器设计安全里程碑封口",
+        "", "Closed for Future Review Execution Disabled / 已封口供未来审查但执行禁用",
+        f"milestone_status={closure.milestone_status}",
+        "Executor Design Safety Closed / 执行器设计安全已封口",
+        "m4_executor_design_safety_closed=true",
+        "ready_for_future_design_review=true",
+        "ready_for_executor_implementation=false", "ready_for_real_execution=false",
+        "design_review_package_closed=true", "command_planning_closed=true",
+        "implementation_blocked_now=true", "execution_enabled_now=false", "",
+        "## Required Closure Evidence / 必要封口证据", evidence, "",
+        "## Accepted Non-goals / 已接受非目标", non_goals, "",
+        "## Future Review Entry Points / 未来审查入口", entry_points, "",
+        "## Strictly Forbidden Now / 当前严格禁止", forbidden, "",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "No production DB",
+        "No canonical mutation", "No review enqueue", "No table-loop",
+        "No behavior memory update", "",
+        "## Public-safe Milestone Closure Summary / 公开安全里程碑封口摘要",
+        closure.public_safe_milestone_closure_summary,
+    ))
+
+
+def render_m4_executor_design_safety_milestone_closure_html(
+    closure: M4ExecutorDesignSafetyMilestoneClosure,
+) -> str:
+    evidence = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.required_closure_evidence
+    )
+    non_goals = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.accepted_non_goals
+    )
+    entry_points = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.future_review_entry_points
+    )
+    forbidden = "".join(
+        f"<li>{escape(value)}</li>" for value in closure.strictly_forbidden_now
+    )
+    return (
+        '<section class="m4-executor-design-safety-milestone-closure" data-executed="false">'
+        "<h2>M4 Executor Design Safety Milestone Closure / M4 执行器设计安全里程碑封口</h2>"
+        "<p>Closed for Future Review Execution Disabled / 已封口供未来审查但执行禁用</p>"
+        f"<p>milestone_status={escape(closure.milestone_status)}; "
+        "Executor Design Safety Closed / 执行器设计安全已封口: true; "
+        "ready_for_future_design_review=true; ready_for_executor_implementation=false; "
+        "ready_for_real_execution=false; design_review_package_closed=true; "
+        "command_planning_closed=true; implementation_blocked_now=true; "
+        "execution_enabled_now=false</p>"
+        f"<h3>Required Closure Evidence / 必要封口证据</h3><ul>{evidence}</ul>"
+        f"<h3>Accepted Non-goals / 已接受非目标</h3><ul>{non_goals}</ul>"
+        f"<h3>Future Review Entry Points / 未来审查入口</h3><ul>{entry_points}</ul>"
+        f"<h3>Strictly Forbidden Now / 当前严格禁止</h3><ul>{forbidden}</ul>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Milestone Closure Summary / 公开安全里程碑封口摘要</h3>"
+        f"<p>{escape(closure.public_safe_milestone_closure_summary)}</p></section>"
+    )
+
+
+def build_m4_executor_design_safety_milestone_closure_smoke_summary(
+    closure: M4ExecutorDesignSafetyMilestoneClosure,
+) -> JsonObject:
+    markdown = render_m4_executor_design_safety_milestone_closure_markdown(closure)
+    html = render_m4_executor_design_safety_milestone_closure_html(closure)
+    combined = json.dumps(closure.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    unsafe_html = render_m4_executor_design_safety_milestone_closure_html(replace(
+        closure,
+        public_safe_milestone_closure_summary="<script>alert(1)</script>",
+    ))
+    html_escape_check_passed = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all((
+        closure.m4_executor_design_safety_milestone_closure_present,
+        closure.milestone_status == "closed_for_future_review_execution_disabled",
+        closure.m4_executor_design_safety_closed,
+        closure.ready_for_future_design_review,
+        not closure.ready_for_executor_implementation,
+        not closure.ready_for_real_execution,
+        closure.design_review_package_closed,
+        closure.command_planning_closed,
+        closure.implementation_blocked_now,
+        not closure.execution_enabled_now,
+        bool(closure.required_closure_evidence),
+        bool(closure.accepted_non_goals),
+        bool(closure.future_review_entry_points),
+        bool(closure.strictly_forbidden_now),
+        not closure.provider_call_made,
+        not closure.command_executed,
+        not closure.automatic_retry_used,
+        not closure.background_worker_started,
+        not closure.production_db_touched,
+        not closure.canonical_state_mutated,
+        not closure.review_enqueued,
+        not closure.table_loop_used,
+        not closure.behavior_memory_updated,
+        html_escape_check_passed,
+        not html_contains_script,
+        not html_contains_remote_resource,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        **closure.as_payload(),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_m4_executor_design_safety_milestone_closure_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join((
+        "# M4 executor design safety milestone closure smoke", "",
+        "M4 执行器设计安全里程碑封口 smoke", "",
+        "M4 Executor Design Safety Milestone Closure / M4 执行器设计安全里程碑封口",
+        "Closed for Future Review Execution Disabled / 已封口供未来审查但执行禁用",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"milestone_status={payload.get('milestone_status') or 'none'}",
+        "Executor Design Safety Closed / 执行器设计安全已封口",
+        "m4_executor_design_safety_closed=true",
+        "ready_for_future_design_review=true",
+        "ready_for_executor_implementation=false", "ready_for_real_execution=false",
+        "design_review_package_closed=true", "command_planning_closed=true",
+        "implementation_blocked_now=true", "execution_enabled_now=false",
+        "Required Closure Evidence / 必要封口证据",
+        *(f"- {value}" for value in payload.get("required_closure_evidence") or []),
+        "Accepted Non-goals / 已接受非目标",
+        *(f"- {value}" for value in payload.get("accepted_non_goals") or []),
+        "Future Review Entry Points / 未来审查入口",
+        *(f"- {value}" for value in payload.get("future_review_entry_points") or []),
+        "Strictly Forbidden Now / 当前严格禁止",
+        *(f"- {value}" for value in payload.get("strictly_forbidden_now") or []),
+        "Public-safe Milestone Closure Summary / 公开安全里程碑封口摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    ))
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -20740,5 +21136,22 @@ def _empty_m4_design_review_closure_record() -> M4DesignReviewClosureRecord:
         public_safe_design_review_closure_summary=(
             "M4 design review closure validation failed; execution remains "
             "disabled."
+        ),
+    )
+
+
+def _empty_m4_executor_design_safety_milestone_closure(
+) -> M4ExecutorDesignSafetyMilestoneClosure:
+    return M4ExecutorDesignSafetyMilestoneClosure(
+        m4_executor_design_safety_milestone_closure_present=False,
+        milestone_status="milestone_closure_invalid_execution_disabled",
+        m4_executor_design_safety_closed=False,
+        ready_for_future_design_review=False,
+        design_review_package_closed=False,
+        command_planning_closed=False,
+        implementation_blocked_now=True,
+        public_safe_milestone_closure_summary=(
+            "M4 executor design safety milestone closure validation failed; "
+            "executor implementation and execution remain disabled."
         ),
     )

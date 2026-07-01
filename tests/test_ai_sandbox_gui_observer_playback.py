@@ -81,6 +81,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m4_executor_implementation_blocker_smoke_summary,
     build_workspace_m4_future_executor_handoff_smoke_summary,
     build_workspace_m4_design_review_readiness_smoke_summary,
+    build_workspace_m4_design_review_closure_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -169,6 +170,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m4_executor_implementation_blocker_smoke_markdown,
     render_workspace_m4_future_executor_handoff_smoke_markdown,
     render_workspace_m4_design_review_readiness_smoke_markdown,
+    render_workspace_m4_design_review_closure_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -212,6 +214,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
 from coc_runner.application.ai_sandbox_run_recovery import (
     M4RecoveryExecutorEntryGate,
     M4RecoveryExecutorPlanningManifest,
+    M4DesignReviewClosureRecord,
     build_m4_recovery_executor_feature_flag_stub,
     build_m4_manual_operator_confirmation_ui_stub,
     build_m4_post_execution_audit_receipt_schema_stub,
@@ -8003,6 +8006,97 @@ def test_workspace_m4_design_review_readiness_is_public_safe_and_visible(
         "Design Review Scope / 设计审查范围",
         "Explicit Non-goals / 明确非目标",
         "Public-safe Design Review Readiness Summary / 公开安全设计审查就绪摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    for output in (markdown, html, surface_markdown, surface_html, smoke_markdown):
+        for marker in (
+            "raw_provider_body=", "raw_model_output=", "private_notes", "secret_state",
+        ):
+            assert marker not in output
+    for key in (
+        "provider_call_made", "command_executed", "automatic_retry_used",
+        "background_worker_started", "production_db_touched",
+        "canonical_state_mutated", "review_enqueued", "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_workspace_m4_design_review_closure_is_public_safe_and_visible(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    closure = M4DesignReviewClosureRecord(
+        m4_design_review_closure_record_present=True,
+        readiness_gate_valid=True,
+        handoff_valid=True,
+        blocker_rollup_valid=True,
+        command_planning_closed=True,
+        closure_evidence=(
+            "m4_design_review_readiness_gate",
+            "m4_future_executor_design_handoff",
+        ),
+        accepted_limitations=(
+            "real_executor_not_implemented",
+            "implementation_not_allowed_now",
+        ),
+        future_review_topics=(
+            "feature_flag_registry_design",
+            "no_side_effect_runtime_boundary",
+        ),
+        public_safe_design_review_closure_summary=(
+            "M4 design review package is closed for future design review only. "
+            "Executor implementation and real execution remain disabled."
+        ),
+    )
+    workspace = build_observer_workspace(
+        playback,
+        m4_design_review_closure_record=closure,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        m4_design_review_closure_record=closure,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_m4_design_review_closure_smoke_summary(
+        playback,
+        closure,
+    )
+    smoke_markdown = render_workspace_m4_design_review_closure_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_m4_design_review_closure_integrated is True
+    assert workspace.overview_includes_m4_design_review_closure is True
+    assert workspace.diagnostics_include_m4_design_review_closure is True
+    assert surface.workspace_m4_design_review_closure_integrated is True
+    assert smoke["success"] is True
+    assert smoke["closure_status"] == "closed_for_design_review_execution_disabled"
+    assert smoke["design_review_package_closed"] is True
+    assert smoke["ready_for_design_review"] is True
+    assert smoke["ready_for_executor_implementation"] is False
+    assert smoke["ready_for_real_execution"] is False
+    assert smoke["implementation_blocked_now"] is True
+    assert smoke["execution_enabled_now"] is False
+    for text in (
+        "M4 Design Review Closure / M4 设计审查封口",
+        "Closed for Design Review Execution Disabled / 已封口供设计审查但执行禁用",
+        "Design Review Package Closed / 设计审查包已封口",
+        "Closure Evidence / 封口证据",
+        "Accepted Limitations / 已接受限制",
+        "Future Review Topics / 未来审查主题",
+        "Public-safe Design Review Closure Summary / 公开安全设计审查封口摘要",
     ):
         assert text in markdown
         assert text in html
