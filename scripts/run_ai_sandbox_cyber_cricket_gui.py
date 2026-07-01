@@ -136,6 +136,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m4_design_review_readiness_smoke_summary,
     build_workspace_m4_design_review_closure_smoke_summary,
     build_workspace_m4_executor_design_safety_milestone_closure_smoke_summary,
+    build_workspace_post_m4_executor_transition_guard_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_artifact_index_smoke_summary,
@@ -219,6 +220,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m4_design_review_readiness_smoke_markdown,
     render_workspace_m4_design_review_closure_smoke_markdown,
     render_workspace_m4_executor_design_safety_milestone_closure_smoke_markdown,
+    render_workspace_post_m4_executor_transition_guard_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -331,6 +333,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_executor_design_safety_milestone_closure_smoke_summary,
     build_post_m4_executor_transition_guard,
     build_post_m4_executor_transition_guard_smoke_summary,
+    build_post_m4_allowed_work_registry,
+    build_post_m4_allowed_work_registry_smoke_summary,
     build_recovery_failure_fixtures,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
@@ -400,6 +404,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_m4_design_review_closure_record_smoke_markdown,
     render_m4_executor_design_safety_milestone_closure_smoke_markdown,
     render_post_m4_executor_transition_guard_smoke_markdown,
+    render_post_m4_allowed_work_registry_smoke_markdown,
     render_recovery_state_html,
     render_recovery_state_markdown,
     render_recovery_state_persistence_smoke_markdown,
@@ -1038,6 +1043,24 @@ POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_MD_NAME = (
 )
 POST_M4_EXECUTOR_TRANSITION_GUARD_PREVIEW_NAME = (
     "post-m4-executor-transition-guard-preview.html"
+)
+WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_JSON_NAME = (
+    "workspace-post-m4-executor-transition-guard-smoke.json"
+)
+WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_MD_NAME = (
+    "workspace-post-m4-executor-transition-guard-smoke.md"
+)
+WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_PREVIEW_NAME = (
+    "workspace-post-m4-executor-transition-guard-preview.html"
+)
+POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_JSON_NAME = (
+    "post-m4-allowed-work-registry-smoke.json"
+)
+POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_MD_NAME = (
+    "post-m4-allowed-work-registry-smoke.md"
+)
+POST_M4_ALLOWED_WORK_REGISTRY_PREVIEW_NAME = (
+    "post-m4-allowed-work-registry-preview.html"
 )
 EXE_REAL_RUN_SMOKE_JSON_NAME = "cyber-cricket-gui-exe-real-run-smoke.json"
 EXE_REAL_RUN_SMOKE_MD_NAME = "cyber-cricket-gui-exe-real-run-smoke.md"
@@ -2777,6 +2800,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     post_m4_executor_transition_guard_preview_path = (
         output_dir / POST_M4_EXECUTOR_TRANSITION_GUARD_PREVIEW_NAME
     )
+    workspace_post_m4_executor_transition_guard_json_path = (
+        output_dir / WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_JSON_NAME
+    )
+    workspace_post_m4_executor_transition_guard_md_path = (
+        output_dir / WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_MD_NAME
+    )
+    workspace_post_m4_executor_transition_guard_preview_path = (
+        output_dir / WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_PREVIEW_NAME
+    )
+    post_m4_allowed_work_registry_json_path = (
+        output_dir / POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_JSON_NAME
+    )
+    post_m4_allowed_work_registry_md_path = (
+        output_dir / POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_MD_NAME
+    )
+    post_m4_allowed_work_registry_preview_path = (
+        output_dir / POST_M4_ALLOWED_WORK_REGISTRY_PREVIEW_NAME
+    )
     workspace_recovery_plan_preview_json_path = (
         output_dir / WORKSPACE_RECOVERY_PLAN_PREVIEW_SMOKE_JSON_NAME
     )
@@ -3501,6 +3542,24 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     report_payload["post_m4_executor_transition_guard_preview_path"] = str(
         post_m4_executor_transition_guard_preview_path
     )
+    report_payload[
+        "workspace_post_m4_executor_transition_guard_smoke_json_path"
+    ] = str(workspace_post_m4_executor_transition_guard_json_path)
+    report_payload[
+        "workspace_post_m4_executor_transition_guard_smoke_md_path"
+    ] = str(workspace_post_m4_executor_transition_guard_md_path)
+    report_payload["workspace_post_m4_executor_transition_guard_preview_path"] = str(
+        workspace_post_m4_executor_transition_guard_preview_path
+    )
+    report_payload["post_m4_allowed_work_registry_smoke_json_path"] = str(
+        post_m4_allowed_work_registry_json_path
+    )
+    report_payload["post_m4_allowed_work_registry_smoke_md_path"] = str(
+        post_m4_allowed_work_registry_md_path
+    )
+    report_payload["post_m4_allowed_work_registry_preview_path"] = str(
+        post_m4_allowed_work_registry_preview_path
+    )
     report_payload["workspace_recovery_plan_preview_smoke_json_path"] = str(
         workspace_recovery_plan_preview_json_path
     )
@@ -4133,6 +4192,25 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
             post_m4_executor_transition_guard
         )
     )
+    workspace_post_m4_executor_transition_guard_smoke = (
+        build_workspace_post_m4_executor_transition_guard_smoke_summary(
+            playback,
+            post_m4_executor_transition_guard,
+        )
+    )
+    post_m4_allowed_work_registry = build_post_m4_allowed_work_registry(
+        post_m4_executor_transition_guard,
+        m4_executor_design_safety_milestone_closure,
+        m4_design_review_closure_record,
+        m4_future_executor_design_handoff,
+        m4_executor_implementation_blocker_rollup,
+        m4_command_planning_closure_record,
+    )
+    post_m4_allowed_work_registry_smoke = (
+        build_post_m4_allowed_work_registry_smoke_summary(
+            post_m4_allowed_work_registry
+        )
+    )
     observer_workspace_default = build_gui_observer_workspace_surface_summary(
         playback,
         recovery_actions,
@@ -4186,6 +4264,7 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         m4_executor_design_safety_milestone_closure=(
             m4_executor_design_safety_milestone_closure
         ),
+        post_m4_executor_transition_guard=post_m4_executor_transition_guard,
     )
     observer_workspace_default_markdown = (
         render_gui_observer_workspace_surface_markdown(
@@ -4583,6 +4662,15 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
         )
         target_payload["post_m4_executor_transition_guard_smoke_summary"] = (
             post_m4_executor_transition_guard_smoke
+        )
+        target_payload[
+            "workspace_post_m4_executor_transition_guard_smoke_summary"
+        ] = workspace_post_m4_executor_transition_guard_smoke
+        target_payload["post_m4_allowed_work_registry"] = (
+            post_m4_allowed_work_registry.as_payload()
+        )
+        target_payload["post_m4_allowed_work_registry_smoke_summary"] = (
+            post_m4_allowed_work_registry_smoke
         )
         target_payload["loaded_recovery_state_panel_summary"] = (
             loaded_recovery_state_panel.as_payload()
@@ -6133,6 +6221,47 @@ def run_headless_smoke(config: CyberCricketGuiConfig) -> JsonObject:
     )
     post_m4_executor_transition_guard_preview_path.write_text(
         str(post_m4_executor_transition_guard_smoke.get("html_section") or ""),
+        encoding="utf-8",
+    )
+    workspace_post_m4_executor_transition_guard_json_path.write_text(
+        json.dumps(
+            workspace_post_m4_executor_transition_guard_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    workspace_post_m4_executor_transition_guard_md_path.write_text(
+        render_workspace_post_m4_executor_transition_guard_smoke_markdown(
+            workspace_post_m4_executor_transition_guard_smoke
+        ),
+        encoding="utf-8",
+    )
+    workspace_post_m4_executor_transition_guard_preview_path.write_text(
+        str(
+            workspace_post_m4_executor_transition_guard_smoke.get("html_section")
+            or ""
+        ),
+        encoding="utf-8",
+    )
+    post_m4_allowed_work_registry_json_path.write_text(
+        json.dumps(
+            post_m4_allowed_work_registry_smoke,
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    post_m4_allowed_work_registry_md_path.write_text(
+        render_post_m4_allowed_work_registry_smoke_markdown(
+            post_m4_allowed_work_registry_smoke
+        ),
+        encoding="utf-8",
+    )
+    post_m4_allowed_work_registry_preview_path.write_text(
+        str(post_m4_allowed_work_registry_smoke.get("html_section") or ""),
         encoding="utf-8",
     )
     workspace_recovery_plan_preview_json_path.write_text(

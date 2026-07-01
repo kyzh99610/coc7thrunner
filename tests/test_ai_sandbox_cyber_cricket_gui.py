@@ -274,6 +274,12 @@ from scripts.run_ai_sandbox_cyber_cricket_gui import (
     POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_JSON_NAME,
     POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_MD_NAME,
     POST_M4_EXECUTOR_TRANSITION_GUARD_PREVIEW_NAME,
+    WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_JSON_NAME,
+    WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_MD_NAME,
+    WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_PREVIEW_NAME,
+    POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_JSON_NAME,
+    POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_MD_NAME,
+    POST_M4_ALLOWED_WORK_REGISTRY_PREVIEW_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_JSON_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_SMOKE_MD_NAME,
     OBSERVER_RUN_BUNDLE_MANIFEST_PREVIEW_NAME,
@@ -4377,6 +4383,46 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     assert (tmp_path / POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_JSON_NAME).exists()
     assert (tmp_path / POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_MD_NAME).exists()
     assert (tmp_path / POST_M4_EXECUTOR_TRANSITION_GUARD_PREVIEW_NAME).exists()
+    workspace_guard = payload[
+        "workspace_post_m4_executor_transition_guard_smoke_summary"
+    ]
+    assert workspace_guard["success"] is True
+    assert workspace_guard[
+        "workspace_post_m4_executor_transition_guard_integrated"
+    ] is True
+    assert workspace_guard["executor_implementation_allowed_now"] is False
+    assert workspace_guard["real_execution_allowed_now"] is False
+    assert workspace_guard["m5_or_future_executor_work_authorized_now"] is False
+    assert workspace_guard["forbidden_hits"] == []
+    assert (
+        tmp_path / WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_JSON_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_MD_NAME
+    ).exists()
+    assert (
+        tmp_path / WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_PREVIEW_NAME
+    ).exists()
+    allowed_registry = payload["post_m4_allowed_work_registry_smoke_summary"]
+    assert allowed_registry["success"] is True
+    assert allowed_registry["registry_status"] == "non_executing_review_work_only"
+    assert allowed_registry["m4_executor_design_safety_closed"] is True
+    assert allowed_registry["executor_implementation_allowed_now"] is False
+    assert allowed_registry["real_execution_allowed_now"] is False
+    assert allowed_registry["m5_or_future_executor_work_authorized_now"] is False
+    assert "observer_workspace_summary" in allowed_registry["allowed_work_categories"]
+    assert "real_executor_implementation" in allowed_registry[
+        "forbidden_work_categories"
+    ]
+    assert "m5_executor_work" in allowed_registry[
+        "requires_explicit_new_phase_authorization_for"
+    ]
+    assert allowed_registry["provider_call_made"] is False
+    assert allowed_registry["command_executed"] is False
+    assert allowed_registry["forbidden_hits"] == []
+    assert (tmp_path / POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_JSON_NAME).exists()
+    assert (tmp_path / POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_MD_NAME).exists()
+    assert (tmp_path / POST_M4_ALLOWED_WORK_REGISTRY_PREVIEW_NAME).exists()
     recovery_state = payload["recovery_state_persistence_smoke_summary"]
     assert recovery_state["success"] is True
     assert recovery_state["recovery_state_present"] is True
@@ -7379,6 +7425,37 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
     ):
         assert text in transition_guard_md
     assert "Post-M4 Executor Transition Guard" in transition_guard_html
+    workspace_guard_md = (
+        tmp_path / WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    workspace_guard_html = (
+        tmp_path / WORKSPACE_POST_M4_EXECUTOR_TRANSITION_GUARD_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    assert "workspace_post_m4_executor_transition_guard_integrated=true" in workspace_guard_md
+    assert "Post-M4 Executor Transition Guard" in workspace_guard_html
+    assert "Public-safe Transition Guard Summary" in workspace_guard_html
+    allowed_registry_md = (
+        tmp_path / POST_M4_ALLOWED_WORK_REGISTRY_SMOKE_MD_NAME
+    ).read_text(encoding="utf-8")
+    allowed_registry_html = (
+        tmp_path / POST_M4_ALLOWED_WORK_REGISTRY_PREVIEW_NAME
+    ).read_text(encoding="utf-8")
+    for text in (
+        "Post-M4 Allowed Work Registry / M4 后允许工作注册表",
+        "Non-executing Review Work Only / 仅非执行审查工作",
+        "Allowed Work Categories / 允许工作类别",
+        "Forbidden Work Categories / 禁止工作类别",
+        "Requires Explicit New Phase Authorization For / 需要明确新阶段授权",
+        "Public-safe Allowed Work Registry Summary / 公开安全允许工作注册表摘要",
+        "registry_status=non_executing_review_work_only",
+        "executor_implementation_allowed_now=false",
+        "real_execution_allowed_now=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "provider_call_made=false",
+        "command_executed=false",
+    ):
+        assert text in allowed_registry_md
+    assert "Post-M4 Allowed Work Registry" in allowed_registry_html
     for output in (
         workspace_acceptance_md,
         workspace_acceptance_html,
@@ -7408,6 +7485,10 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         workspace_milestone_html,
         transition_guard_md,
         transition_guard_html,
+        workspace_guard_md,
+        workspace_guard_html,
+        allowed_registry_md,
+        allowed_registry_html,
     ):
         for marker in (
             "raw_provider_body=",
@@ -7431,6 +7512,8 @@ def test_headless_smoke_writes_gui_artifacts_without_provider_call(
         + milestone_html
         + workspace_milestone_html
         + transition_guard_html
+        + workspace_guard_html
+        + allowed_registry_html
     ).casefold()
     assert "<script" not in public_html
     assert "src=" not in public_html

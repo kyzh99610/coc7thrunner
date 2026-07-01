@@ -2053,6 +2053,45 @@ class PostM4ExecutorTransitionGuard:
         return payload
 
 
+@dataclass(frozen=True)
+class PostM4AllowedWorkRegistry:
+    post_m4_allowed_work_registry_present: bool
+    schema_version: int = 1
+    allowed_work_registry_id: str = "post_m4_allowed_work_registry_v1"
+    registry_status: str = "non_executing_review_work_only"
+    m4_executor_design_safety_closed: bool = True
+    executor_implementation_allowed_now: bool = False
+    real_execution_allowed_now: bool = False
+    m5_or_future_executor_work_authorized_now: bool = False
+    allowed_work_categories: tuple[str, ...] = field(default_factory=tuple)
+    forbidden_work_categories: tuple[str, ...] = field(default_factory=tuple)
+    requires_explicit_new_phase_authorization_for: tuple[str, ...] = field(
+        default_factory=tuple
+    )
+    provider_call_made: bool = False
+    command_executed: bool = False
+    automatic_retry_used: bool = False
+    background_worker_started: bool = False
+    production_db_touched: bool = False
+    canonical_state_mutated: bool = False
+    review_enqueued: bool = False
+    table_loop_used: bool = False
+    behavior_memory_updated: bool = False
+    public_safe_allowed_work_registry_summary: str = ""
+    public_safe: bool = True
+    dev_only: bool = True
+    not_authoritative: bool = True
+
+    def as_payload(self) -> JsonObject:
+        payload = asdict(self)
+        payload["allowed_work_categories"] = list(self.allowed_work_categories)
+        payload["forbidden_work_categories"] = list(self.forbidden_work_categories)
+        payload["requires_explicit_new_phase_authorization_for"] = list(
+            self.requires_explicit_new_phase_authorization_for
+        )
+        return payload
+
+
 M4_POST_EXECUTION_REQUIRED_AUDIT_FIELDS: tuple[str, ...] = (
     "executor_command_id",
     "operator_confirmation_id",
@@ -2410,6 +2449,39 @@ POST_M4_EXECUTOR_TRANSITION_STRICTLY_FORBIDDEN: tuple[str, ...] = (
     "review_enqueue",
     "table_loop",
     "behavior_memory_update",
+)
+
+POST_M4_ALLOWED_WORK_CATEGORIES: tuple[str, ...] = (
+    "observer_workspace_summary",
+    "documentation_index",
+    "design_review_packet_export",
+    "human_review_notes_placeholder",
+    "non_executing_readiness_report",
+    "public_safe_status_dashboard",
+    "test_coverage_summary",
+)
+
+POST_M4_FORBIDDEN_WORK_CATEGORIES: tuple[str, ...] = (
+    "real_executor_implementation",
+    "feature_flag_activation",
+    "manual_operator_confirmation_ui_implementation",
+    "real_command_envelope_acceptance",
+    "real_receipt_emission",
+    "post_execution_state_transition",
+    "production_state_write",
+    "provider_call",
+    "command_execution",
+    "automatic_retry",
+    "background_worker_execution",
+)
+
+POST_M4_NEW_PHASE_AUTHORIZATION_REQUIRED_FOR: tuple[str, ...] = (
+    "m5_executor_work",
+    "feature_flag_registry_implementation",
+    "manual_operator_confirmation_ui_implementation",
+    "localhost_executor_dry_run",
+    "real_receipt_emission",
+    "post_execution_state_transition",
 )
 
 
@@ -19434,6 +19506,254 @@ def render_post_m4_executor_transition_guard_smoke_markdown(
     ))
 
 
+def build_post_m4_allowed_work_registry(
+    transition_guard: PostM4ExecutorTransitionGuard,
+    milestone_closure: M4ExecutorDesignSafetyMilestoneClosure,
+    design_review_closure: M4DesignReviewClosureRecord,
+    handoff: M4FutureExecutorDesignHandoff,
+    blocker_rollup: M4ExecutorImplementationBlockerRollup,
+    command_planning_closure: M4CommandPlanningClosureRecord,
+) -> PostM4AllowedWorkRegistry:
+    inputs_closed_and_blocked = all((
+        transition_guard.post_m4_executor_transition_guard_present,
+        transition_guard.m4_executor_design_safety_closed,
+        not transition_guard.executor_implementation_allowed_now,
+        not transition_guard.real_execution_allowed_now,
+        not transition_guard.m5_or_future_executor_work_authorized_now,
+        milestone_closure.m4_executor_design_safety_milestone_closure_present,
+        milestone_closure.m4_executor_design_safety_closed,
+        not milestone_closure.ready_for_executor_implementation,
+        design_review_closure.m4_design_review_closure_record_present,
+        design_review_closure.design_review_package_closed,
+        handoff.m4_future_executor_design_handoff_present,
+        handoff.implementation_blocked_now,
+        not handoff.real_executor_implementation_allowed_now,
+        blocker_rollup.m4_executor_implementation_blocker_rollup_present,
+        not blocker_rollup.real_executor_implementation_allowed_now,
+        command_planning_closure.m4_command_planning_closure_record_present,
+        command_planning_closure.command_planning_closed,
+    ))
+    if not inputs_closed_and_blocked:
+        return _empty_post_m4_allowed_work_registry()
+    return sanitize_post_m4_allowed_work_registry(PostM4AllowedWorkRegistry(
+        post_m4_allowed_work_registry_present=True,
+        allowed_work_categories=POST_M4_ALLOWED_WORK_CATEGORIES,
+        forbidden_work_categories=POST_M4_FORBIDDEN_WORK_CATEGORIES,
+        requires_explicit_new_phase_authorization_for=(
+            POST_M4_NEW_PHASE_AUTHORIZATION_REQUIRED_FOR
+        ),
+        public_safe_allowed_work_registry_summary=(
+            "Post-M4 allowed work is limited to non-executing review, "
+            "documentation, and status reporting. Executor implementation "
+            "and real execution remain blocked."
+        ),
+    ))
+
+
+def sanitize_post_m4_allowed_work_registry(
+    registry: PostM4AllowedWorkRegistry,
+) -> PostM4AllowedWorkRegistry:
+    text = json.dumps(registry.as_payload(), ensure_ascii=False)
+    if _forbidden_hits(text):
+        return _empty_post_m4_allowed_work_registry()
+    if "data\\coc_runner.db" in text.casefold().replace("/", "\\"):
+        return _empty_post_m4_allowed_work_registry()
+    if registry.schema_version != 1:
+        return _empty_post_m4_allowed_work_registry()
+    if registry.allowed_work_registry_id != "post_m4_allowed_work_registry_v1":
+        return _empty_post_m4_allowed_work_registry()
+    if registry.registry_status != "non_executing_review_work_only":
+        return _empty_post_m4_allowed_work_registry()
+    if tuple(registry.allowed_work_categories) != POST_M4_ALLOWED_WORK_CATEGORIES:
+        return _empty_post_m4_allowed_work_registry()
+    if tuple(registry.forbidden_work_categories) != POST_M4_FORBIDDEN_WORK_CATEGORIES:
+        return _empty_post_m4_allowed_work_registry()
+    if tuple(registry.requires_explicit_new_phase_authorization_for) != (
+        POST_M4_NEW_PHASE_AUTHORIZATION_REQUIRED_FOR
+    ):
+        return _empty_post_m4_allowed_work_registry()
+    if not all((
+        registry.post_m4_allowed_work_registry_present,
+        registry.m4_executor_design_safety_closed,
+        bool(registry.allowed_work_categories),
+        bool(registry.forbidden_work_categories),
+        bool(registry.requires_explicit_new_phase_authorization_for),
+        bool(registry.public_safe_allowed_work_registry_summary),
+        registry.public_safe, registry.dev_only, registry.not_authoritative,
+    )):
+        return _empty_post_m4_allowed_work_registry()
+    if any((
+        registry.executor_implementation_allowed_now,
+        registry.real_execution_allowed_now,
+        registry.m5_or_future_executor_work_authorized_now,
+        registry.provider_call_made,
+        registry.command_executed,
+        registry.automatic_retry_used,
+        registry.background_worker_started,
+        registry.production_db_touched,
+        registry.canonical_state_mutated,
+        registry.review_enqueued,
+        registry.table_loop_used,
+        registry.behavior_memory_updated,
+    )):
+        return _empty_post_m4_allowed_work_registry()
+    return registry
+
+
+def render_post_m4_allowed_work_registry_markdown(
+    registry: PostM4AllowedWorkRegistry,
+) -> str:
+    allowed = "\n".join(f"- {value}" for value in registry.allowed_work_categories)
+    forbidden = "\n".join(
+        f"- {value}" for value in registry.forbidden_work_categories
+    )
+    authorization = "\n".join(
+        f"- {value}"
+        for value in registry.requires_explicit_new_phase_authorization_for
+    )
+    return "\n".join((
+        "# Post-M4 Allowed Work Registry / M4 后允许工作注册表", "",
+        "Non-executing Review Work Only / 仅非执行审查工作",
+        f"registry_status={registry.registry_status}",
+        "m4_executor_design_safety_closed=true",
+        "executor_implementation_allowed_now=false",
+        "real_execution_allowed_now=false",
+        "m5_or_future_executor_work_authorized_now=false", "",
+        "## Allowed Work Categories / 允许工作类别", allowed, "",
+        "## Forbidden Work Categories / 禁止工作类别", forbidden, "",
+        "## Requires Explicit New Phase Authorization For / 需要明确新阶段授权",
+        authorization, "",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false", "No production DB",
+        "No canonical mutation", "No review enqueue", "No table-loop",
+        "No behavior memory update", "",
+        "## Public-safe Allowed Work Registry Summary / 公开安全允许工作注册表摘要",
+        registry.public_safe_allowed_work_registry_summary,
+    ))
+
+
+def render_post_m4_allowed_work_registry_html(
+    registry: PostM4AllowedWorkRegistry,
+) -> str:
+    allowed = "".join(
+        f"<li>{escape(value)}</li>" for value in registry.allowed_work_categories
+    )
+    forbidden = "".join(
+        f"<li>{escape(value)}</li>" for value in registry.forbidden_work_categories
+    )
+    authorization = "".join(
+        f"<li>{escape(value)}</li>"
+        for value in registry.requires_explicit_new_phase_authorization_for
+    )
+    return (
+        '<section class="post-m4-allowed-work-registry" data-executed="false">'
+        "<h2>Post-M4 Allowed Work Registry / M4 后允许工作注册表</h2>"
+        "<p>Non-executing Review Work Only / 仅非执行审查工作</p>"
+        f"<p>registry_status={escape(registry.registry_status)}; "
+        "m4_executor_design_safety_closed=true; "
+        "executor_implementation_allowed_now=false; real_execution_allowed_now=false; "
+        "m5_or_future_executor_work_authorized_now=false</p>"
+        f"<h3>Allowed Work Categories / 允许工作类别</h3><ul>{allowed}</ul>"
+        f"<h3>Forbidden Work Categories / 禁止工作类别</h3><ul>{forbidden}</ul>"
+        "<h3>Requires Explicit New Phase Authorization For / 需要明确新阶段授权</h3>"
+        f"<ul>{authorization}</ul>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p>"
+        "<p>No production DB; No canonical mutation; No review enqueue; "
+        "No table-loop; No behavior memory update</p>"
+        "<h3>Public-safe Allowed Work Registry Summary / 公开安全允许工作注册表摘要</h3>"
+        f"<p>{escape(registry.public_safe_allowed_work_registry_summary)}</p></section>"
+    )
+
+
+def build_post_m4_allowed_work_registry_smoke_summary(
+    registry: PostM4AllowedWorkRegistry,
+) -> JsonObject:
+    markdown = render_post_m4_allowed_work_registry_markdown(registry)
+    html = render_post_m4_allowed_work_registry_html(registry)
+    combined = json.dumps(registry.as_payload(), ensure_ascii=False) + markdown + html
+    forbidden_hits = _forbidden_hits(combined)
+    unsafe_html = render_post_m4_allowed_work_registry_html(replace(
+        registry,
+        public_safe_allowed_work_registry_summary="<script>alert(1)</script>",
+    ))
+    html_escape_check_passed = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_contains_script = "<script" in html.casefold()
+    html_contains_remote_resource = bool(
+        re.search(r"https?://|\bsrc\s*=", html, flags=re.IGNORECASE)
+    )
+    success = all((
+        registry.post_m4_allowed_work_registry_present,
+        registry.registry_status == "non_executing_review_work_only",
+        registry.m4_executor_design_safety_closed,
+        not registry.executor_implementation_allowed_now,
+        not registry.real_execution_allowed_now,
+        not registry.m5_or_future_executor_work_authorized_now,
+        bool(registry.allowed_work_categories),
+        bool(registry.forbidden_work_categories),
+        bool(registry.requires_explicit_new_phase_authorization_for),
+        not registry.provider_call_made, not registry.command_executed,
+        not registry.automatic_retry_used, not registry.background_worker_started,
+        not registry.production_db_touched, not registry.canonical_state_mutated,
+        not registry.review_enqueued, not registry.table_loop_used,
+        not registry.behavior_memory_updated, html_escape_check_passed,
+        not html_contains_script, not html_contains_remote_resource,
+        not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        **registry.as_payload(),
+        "markdown_render_present": bool(markdown),
+        "html_render_present": bool(html),
+        "html_escape_check_passed": html_escape_check_passed,
+        "html_contains_script": html_contains_script,
+        "html_contains_remote_resource": html_contains_remote_resource,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "forbidden_hits": forbidden_hits,
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_post_m4_allowed_work_registry_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return "\n".join((
+        "# Post-M4 allowed work registry smoke", "",
+        "M4 后允许工作注册表 smoke", "",
+        "Post-M4 Allowed Work Registry / M4 后允许工作注册表",
+        "Non-executing Review Work Only / 仅非执行审查工作",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"registry_status={payload.get('registry_status') or 'none'}",
+        "m4_executor_design_safety_closed=true",
+        "executor_implementation_allowed_now=false",
+        "real_execution_allowed_now=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "Allowed Work Categories / 允许工作类别",
+        *(f"- {value}" for value in payload.get("allowed_work_categories") or []),
+        "Forbidden Work Categories / 禁止工作类别",
+        *(f"- {value}" for value in payload.get("forbidden_work_categories") or []),
+        "Requires Explicit New Phase Authorization For / 需要明确新阶段授权",
+        *(f"- {value}" for value in payload.get("requires_explicit_new_phase_authorization_for") or []),
+        "Public-safe Allowed Work Registry Summary / 公开安全允许工作注册表摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    ))
+
+
 def build_recovery_action_planner_smoke_summary() -> JsonObject:
     successful_manifest = build_local_provider_run_recovery_manifest(
         {"launcher_completed": True, "completed_runs": 3}
@@ -21526,5 +21846,17 @@ def _empty_post_m4_executor_transition_guard() -> PostM4ExecutorTransitionGuard:
         public_safe_transition_guard_summary=(
             "Post-M4 transition guard validation failed; implementation and "
             "execution remain blocked."
+        ),
+    )
+
+
+def _empty_post_m4_allowed_work_registry() -> PostM4AllowedWorkRegistry:
+    return PostM4AllowedWorkRegistry(
+        post_m4_allowed_work_registry_present=False,
+        registry_status="allowed_work_registry_invalid_execution_blocked",
+        m4_executor_design_safety_closed=False,
+        public_safe_allowed_work_registry_summary=(
+            "Post-M4 allowed work registry validation failed; executor "
+            "implementation and execution remain blocked."
         ),
     )

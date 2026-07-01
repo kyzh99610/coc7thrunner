@@ -85,6 +85,8 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     build_m4_executor_design_safety_milestone_closure_smoke_summary,
     build_post_m4_executor_transition_guard,
     build_post_m4_executor_transition_guard_smoke_summary,
+    build_post_m4_allowed_work_registry,
+    build_post_m4_allowed_work_registry_smoke_summary,
     build_recovery_state_persistence_smoke_summary,
     build_run_recovery_state,
     build_loaded_recovery_state_panel,
@@ -201,6 +203,9 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     render_post_m4_executor_transition_guard_html,
     render_post_m4_executor_transition_guard_markdown,
     render_post_m4_executor_transition_guard_smoke_markdown,
+    render_post_m4_allowed_work_registry_html,
+    render_post_m4_allowed_work_registry_markdown,
+    render_post_m4_allowed_work_registry_smoke_markdown,
     render_recovery_executor_preflight_contract_html,
     render_recovery_executor_preflight_contract_markdown,
     render_recovery_executor_preflight_contract_smoke_markdown,
@@ -6377,6 +6382,22 @@ def test_m4_executor_design_safety_milestone_closure_is_review_only() -> None:
     guard_smoke_markdown = render_post_m4_executor_transition_guard_smoke_markdown(
         guard_smoke
     )
+    registry = build_post_m4_allowed_work_registry(
+        guard, closure, design_closure, handoff, blocker, planning_closure,
+    )
+    unsafe_registry = build_post_m4_allowed_work_registry(
+        replace(guard, m5_or_future_executor_work_authorized_now=True),
+        closure, design_closure, handoff, blocker, planning_closure,
+    )
+    registry_smoke = build_post_m4_allowed_work_registry_smoke_summary(registry)
+    registry_markdown = render_post_m4_allowed_work_registry_markdown(registry)
+    registry_html = render_post_m4_allowed_work_registry_html(replace(
+        registry,
+        public_safe_allowed_work_registry_summary="<script>alert(1)</script>",
+    ))
+    registry_smoke_markdown = render_post_m4_allowed_work_registry_smoke_markdown(
+        registry_smoke
+    )
     smoke = build_m4_executor_design_safety_milestone_closure_smoke_summary(
         closure
     )
@@ -6488,6 +6509,45 @@ def test_m4_executor_design_safety_milestone_closure_is_review_only() -> None:
     )
     assert "<script>" not in guard_html
     assert "&lt;script&gt;" in guard_html
+    assert registry.post_m4_allowed_work_registry_present is True
+    assert registry.registry_status == "non_executing_review_work_only"
+    assert registry.m4_executor_design_safety_closed is True
+    assert registry.executor_implementation_allowed_now is False
+    assert registry.real_execution_allowed_now is False
+    assert registry.m5_or_future_executor_work_authorized_now is False
+    assert unsafe_registry.post_m4_allowed_work_registry_present is False
+    for value in (
+        "observer_workspace_summary", "documentation_index",
+        "design_review_packet_export", "human_review_notes_placeholder",
+        "non_executing_readiness_report",
+    ):
+        assert value in registry.allowed_work_categories
+    for value in (
+        "real_executor_implementation", "feature_flag_activation",
+        "real_command_envelope_acceptance", "real_receipt_emission",
+        "production_state_write", "provider_call", "command_execution",
+    ):
+        assert value in registry.forbidden_work_categories
+    for value in (
+        "m5_executor_work", "feature_flag_registry_implementation",
+        "localhost_executor_dry_run",
+    ):
+        assert value in registry.requires_explicit_new_phase_authorization_for
+    for value in (
+        registry.provider_call_made, registry.command_executed,
+        registry.automatic_retry_used, registry.background_worker_started,
+        registry.production_db_touched, registry.canonical_state_mutated,
+        registry.review_enqueued, registry.table_loop_used,
+        registry.behavior_memory_updated,
+    ):
+        assert value is False
+    assert registry_smoke["success"] is True
+    assert registry_smoke["forbidden_hits"] == []
+    assert registry_smoke["html_escape_check_passed"] is True
+    assert "Post-M4 Allowed Work Registry" in registry_markdown
+    assert "registry_status=non_executing_review_work_only" in registry_smoke_markdown
+    assert "<script>" not in registry_html
+    assert "&lt;script&gt;" in registry_html
 
 
 def test_recovery_module_has_no_runtime_side_effect_implementation() -> None:

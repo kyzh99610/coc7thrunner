@@ -83,6 +83,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     build_workspace_m4_design_review_readiness_smoke_summary,
     build_workspace_m4_design_review_closure_smoke_summary,
     build_workspace_m4_executor_design_safety_milestone_closure_smoke_summary,
+    build_workspace_post_m4_executor_transition_guard_smoke_summary,
     build_gui_observer_workspace_surface_summary,
     build_gui_observer_workspace_surface_smoke_summary,
     build_observer_run_bundle_manifest,
@@ -173,6 +174,7 @@ from coc_runner.application.ai_sandbox_gui_observer_playback import (
     render_workspace_m4_design_review_readiness_smoke_markdown,
     render_workspace_m4_design_review_closure_smoke_markdown,
     render_workspace_m4_executor_design_safety_milestone_closure_smoke_markdown,
+    render_workspace_post_m4_executor_transition_guard_smoke_markdown,
     render_gui_observer_workspace_surface_html,
     render_gui_observer_workspace_surface_markdown,
     render_gui_observer_workspace_surface_smoke_markdown,
@@ -218,6 +220,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4RecoveryExecutorPlanningManifest,
     M4DesignReviewClosureRecord,
     M4ExecutorDesignSafetyMilestoneClosure,
+    PostM4ExecutorTransitionGuard,
     build_m4_recovery_executor_feature_flag_stub,
     build_m4_manual_operator_confirmation_ui_stub,
     build_m4_post_execution_audit_receipt_schema_stub,
@@ -8198,6 +8201,101 @@ def test_workspace_m4_executor_design_safety_milestone_is_visible(
         "Future Review Entry Points / 未来审查入口",
         "Strictly Forbidden Now / 当前严格禁止",
         "Public-safe Milestone Closure Summary / 公开安全里程碑封口摘要",
+    ):
+        assert text in markdown
+        assert text in html
+        assert text in surface_markdown
+        assert text in surface_html
+        assert text in smoke_markdown
+    for output in (markdown, html, surface_markdown, surface_html, smoke_markdown):
+        for marker in (
+            "raw_provider_body=", "raw_model_output=", "private_notes", "secret_state",
+        ):
+            assert marker not in output
+    for key in (
+        "provider_call_made", "command_executed", "automatic_retry_used",
+        "background_worker_started", "production_db_touched",
+        "canonical_state_mutated", "review_enqueued", "table_loop_used",
+        "behavior_memory_updated",
+    ):
+        assert smoke[key] is False
+    assert smoke["html_escape_check_passed"] is True
+    assert smoke["html_contains_script"] is False
+    assert smoke["html_contains_remote_resource"] is False
+    assert smoke["forbidden_hits"] == []
+
+
+def test_workspace_post_m4_transition_guard_is_public_safe_and_visible(
+    tmp_path: Path,
+) -> None:
+    playback = _playback(tmp_path)
+    guard = PostM4ExecutorTransitionGuard(
+        post_m4_executor_transition_guard_present=True,
+        guarded_boundaries=(
+            "real_executor_implementation",
+            "feature_flag_activation",
+        ),
+        allowed_next_work=(
+            "observer_workspace_summary",
+            "documentation_index",
+        ),
+        strictly_forbidden_now=(
+            "provider_call",
+            "command_execution",
+        ),
+        public_safe_transition_guard_summary=(
+            "Post-M4 transition guard is active. Future implementation is "
+            "blocked until explicit human design review and new phase authorization."
+        ),
+    )
+    workspace = build_observer_workspace(
+        playback,
+        post_m4_executor_transition_guard=guard,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback,
+        post_m4_executor_transition_guard=guard,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    smoke = build_workspace_post_m4_executor_transition_guard_smoke_summary(
+        playback,
+        guard,
+    )
+    smoke_markdown = render_workspace_post_m4_executor_transition_guard_smoke_markdown(
+        smoke
+    )
+
+    assert workspace.workspace_post_m4_executor_transition_guard_integrated is True
+    assert workspace.overview_includes_post_m4_executor_transition_guard is True
+    assert workspace.diagnostics_include_post_m4_executor_transition_guard is True
+    assert surface.workspace_post_m4_executor_transition_guard_integrated is True
+    assert smoke["success"] is True
+    assert smoke["transition_guard_status"] == (
+        "future_implementation_blocked_pending_explicit_design_review"
+    )
+    assert smoke["m4_executor_design_safety_closed"] is True
+    assert smoke["future_design_review_allowed"] is True
+    assert smoke["executor_implementation_allowed_now"] is False
+    assert smoke["real_execution_allowed_now"] is False
+    assert smoke["explicit_human_design_review_required"] is True
+    assert smoke["explicit_new_phase_authorization_required"] is True
+    assert smoke["m5_or_future_executor_work_authorized_now"] is False
+    assert smoke["implementation_permission_granted"] is False
+    assert smoke["execution_permission_granted"] is False
+    for text in (
+        "Post-M4 Executor Transition Guard / M4 后执行器过渡保护",
+        "Future Implementation Blocked Pending Explicit Design Review / 未来实现被阻止直到明确设计审查",
+        "Executor Implementation Allowed Now / 当前允许实现执行器",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "Explicit Human Design Review Required / 需要明确人工设计审查",
+        "Explicit New Phase Authorization Required / 需要明确新阶段授权",
+        "Guarded Boundaries / 受保护边界",
+        "Allowed Next Work / 允许的下一步工作",
+        "Strictly Forbidden Now / 当前严格禁止",
+        "Public-safe Transition Guard Summary / 公开安全过渡保护摘要",
     ):
         assert text in markdown
         assert text in html

@@ -51,6 +51,7 @@ from coc_runner.application.ai_sandbox_run_recovery import (
     M4DesignReviewReadinessGate,
     M4DesignReviewClosureRecord,
     M4ExecutorDesignSafetyMilestoneClosure,
+    PostM4ExecutorTransitionGuard,
     LoadedRecoveryStatePanel,
     build_recovery_action_plan,
     build_local_provider_run_recovery_manifest,
@@ -1723,6 +1724,10 @@ class ObserverWorkspace:
     m4_executor_design_safety_milestone_closure: (
         M4ExecutorDesignSafetyMilestoneClosure | None
     ) = None
+    workspace_post_m4_executor_transition_guard_integrated: bool = False
+    overview_includes_post_m4_executor_transition_guard: bool = False
+    diagnostics_include_post_m4_executor_transition_guard: bool = False
+    post_m4_executor_transition_guard: PostM4ExecutorTransitionGuard | None = None
     markdown_render_present: bool = False
     html_render_present: bool = False
     filesystem_search_used: bool = False
@@ -1927,6 +1932,13 @@ class ObserverWorkspace:
             if self.m4_executor_design_safety_milestone_closure
             else None
         )
+        payload["post_m4_executor_transition_guard"] = (
+            _public_safe_post_m4_executor_transition_guard_payload(
+                self.post_m4_executor_transition_guard
+            )
+            if self.post_m4_executor_transition_guard
+            else None
+        )
         return payload
 
 
@@ -2102,6 +2114,10 @@ class GuiObserverWorkspaceSurface:
     m4_executor_design_safety_milestone_closure: (
         M4ExecutorDesignSafetyMilestoneClosure | None
     ) = None
+    workspace_post_m4_executor_transition_guard_integrated: bool = False
+    overview_includes_post_m4_executor_transition_guard: bool = False
+    diagnostics_include_post_m4_executor_transition_guard: bool = False
+    post_m4_executor_transition_guard: PostM4ExecutorTransitionGuard | None = None
     filesystem_search_used: bool = False
     files_copied: bool = False
     archive_created: bool = False
@@ -2303,6 +2319,13 @@ class GuiObserverWorkspaceSurface:
                 self.m4_executor_design_safety_milestone_closure
             )
             if self.m4_executor_design_safety_milestone_closure
+            else None
+        )
+        payload["post_m4_executor_transition_guard"] = (
+            _public_safe_post_m4_executor_transition_guard_payload(
+                self.post_m4_executor_transition_guard
+            )
+            if self.post_m4_executor_transition_guard
             else None
         )
         return payload
@@ -14284,6 +14307,95 @@ def _workspace_m4_executor_design_safety_milestone_diagnostics_html(
     )
 
 
+def _workspace_post_m4_executor_transition_guard_overview_markdown(
+    guard: PostM4ExecutorTransitionGuard,
+) -> tuple[str, ...]:
+    return (
+        "Post-M4 Executor Transition Guard / M4 后执行器过渡保护",
+        "Future Implementation Blocked Pending Explicit Design Review / 未来实现被阻止直到明确设计审查",
+        f"transition_guard_status={guard.transition_guard_status}",
+        "m4_executor_design_safety_closed=true",
+        "future_design_review_allowed=true",
+        "Executor Implementation Allowed Now / 当前允许实现执行器",
+        "executor_implementation_allowed_now=false",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "real_execution_allowed_now=false",
+        "m5_or_future_executor_work_authorized_now=false",
+        "implementation_permission_granted=false",
+        "execution_permission_granted=false",
+    )
+
+
+def _workspace_post_m4_executor_transition_guard_diagnostics_markdown(
+    guard: PostM4ExecutorTransitionGuard,
+) -> tuple[str, ...]:
+    return (
+        "Explicit Human Design Review Required / 需要明确人工设计审查",
+        "explicit_human_design_review_required=true",
+        "Explicit New Phase Authorization Required / 需要明确新阶段授权",
+        "explicit_new_phase_authorization_required=true",
+        "Guarded Boundaries / 受保护边界",
+        *(f"- {value}" for value in guard.guarded_boundaries),
+        "Allowed Next Work / 允许的下一步工作",
+        *(f"- {value}" for value in guard.allowed_next_work),
+        "Strictly Forbidden Now / 当前严格禁止",
+        *(f"- {value}" for value in guard.strictly_forbidden_now),
+        "Public-safe Transition Guard Summary / 公开安全过渡保护摘要",
+        guard.public_safe_transition_guard_summary,
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false",
+        "behavior_memory_updated=false",
+    )
+
+
+def _workspace_post_m4_executor_transition_guard_overview_html(
+    guard: PostM4ExecutorTransitionGuard,
+) -> str:
+    return (
+        '<section class="workspace-post-m4-executor-transition-guard" data-executed="false">'
+        "<h3>Post-M4 Executor Transition Guard / M4 后执行器过渡保护</h3>"
+        "<p>Future Implementation Blocked Pending Explicit Design Review / "
+        "未来实现被阻止直到明确设计审查</p>"
+        f"<p>transition_guard_status={escape(guard.transition_guard_status)}; "
+        "m4_executor_design_safety_closed=true; future_design_review_allowed=true; "
+        "Executor Implementation Allowed Now / 当前允许实现执行器: false; "
+        "Real Execution Allowed Now / 当前允许真实执行: false; "
+        "m5_or_future_executor_work_authorized_now=false; "
+        "implementation_permission_granted=false; execution_permission_granted=false"
+        "</p></section>"
+    )
+
+
+def _workspace_post_m4_executor_transition_guard_diagnostics_html(
+    guard: PostM4ExecutorTransitionGuard,
+) -> str:
+    boundaries = "".join(
+        f"<li>{escape(value)}</li>" for value in guard.guarded_boundaries
+    )
+    allowed = "".join(
+        f"<li>{escape(value)}</li>" for value in guard.allowed_next_work
+    )
+    forbidden = "".join(
+        f"<li>{escape(value)}</li>" for value in guard.strictly_forbidden_now
+    )
+    return (
+        '<section class="workspace-post-m4-executor-transition-guard-diagnostics">'
+        "<p>Explicit Human Design Review Required / 需要明确人工设计审查: true; "
+        "Explicit New Phase Authorization Required / 需要明确新阶段授权: true</p>"
+        f"<h4>Guarded Boundaries / 受保护边界</h4><ul>{boundaries}</ul>"
+        f"<h4>Allowed Next Work / 允许的下一步工作</h4><ul>{allowed}</ul>"
+        f"<h4>Strictly Forbidden Now / 当前严格禁止</h4><ul>{forbidden}</ul>"
+        "<h4>Public-safe Transition Guard Summary / 公开安全过渡保护摘要</h4>"
+        f"<p>{escape(guard.public_safe_transition_guard_summary)}</p>"
+        "<p>provider_call_made=false; command_executed=false; automatic_retry_used=false; "
+        "background_worker_started=false; production_db_touched=false; "
+        "canonical_state_mutated=false; review_enqueued=false; table_loop_used=false; "
+        "behavior_memory_updated=false</p></section>"
+    )
+
+
 def _workspace_from_surface(
     summary: GuiObserverWorkspaceSurface,
 ) -> ObserverWorkspace:
@@ -14638,6 +14750,18 @@ def _workspace_from_surface(
         m4_executor_design_safety_milestone_closure=(
             summary.m4_executor_design_safety_milestone_closure
         ),
+        workspace_post_m4_executor_transition_guard_integrated=(
+            summary.workspace_post_m4_executor_transition_guard_integrated
+        ),
+        overview_includes_post_m4_executor_transition_guard=(
+            summary.overview_includes_post_m4_executor_transition_guard
+        ),
+        diagnostics_include_post_m4_executor_transition_guard=(
+            summary.diagnostics_include_post_m4_executor_transition_guard
+        ),
+        post_m4_executor_transition_guard=(
+            summary.post_m4_executor_transition_guard
+        ),
     )
 
 
@@ -14702,6 +14826,7 @@ def build_observer_workspace(
     m4_executor_design_safety_milestone_closure: (
         M4ExecutorDesignSafetyMilestoneClosure | None
     ) = None,
+    post_m4_executor_transition_guard: PostM4ExecutorTransitionGuard | None = None,
 ) -> ObserverWorkspace:
     links = build_safe_artifact_link_index(playback_summary)
     artifact_paths = {
@@ -15218,6 +15343,19 @@ def build_observer_workspace(
         m4_executor_design_safety_milestone_closure=(
             m4_executor_design_safety_milestone_closure
         ),
+        workspace_post_m4_executor_transition_guard_integrated=bool(
+            post_m4_executor_transition_guard
+            and post_m4_executor_transition_guard.post_m4_executor_transition_guard_present
+        ),
+        overview_includes_post_m4_executor_transition_guard=bool(
+            post_m4_executor_transition_guard
+            and post_m4_executor_transition_guard.post_m4_executor_transition_guard_present
+        ),
+        diagnostics_include_post_m4_executor_transition_guard=bool(
+            post_m4_executor_transition_guard
+            and post_m4_executor_transition_guard.post_m4_executor_transition_guard_present
+        ),
+        post_m4_executor_transition_guard=post_m4_executor_transition_guard,
         markdown_render_present=True,
         html_render_present=True,
         public_safe=playback_summary.public_safe,
@@ -17015,6 +17153,89 @@ def _workspace_m4_executor_design_safety_milestone_closure_is_safe(
     ))
 
 
+def _public_safe_post_m4_executor_transition_guard_payload(
+    guard: PostM4ExecutorTransitionGuard,
+) -> JsonObject:
+    return {
+        "post_m4_executor_transition_guard_present": (
+            guard.post_m4_executor_transition_guard_present
+        ),
+        "schema_version": guard.schema_version,
+        "transition_guard_id": guard.transition_guard_id,
+        "transition_guard_status": guard.transition_guard_status,
+        "m4_executor_design_safety_closed": guard.m4_executor_design_safety_closed,
+        "future_design_review_allowed": guard.future_design_review_allowed,
+        "executor_implementation_allowed_now": guard.executor_implementation_allowed_now,
+        "real_execution_allowed_now": guard.real_execution_allowed_now,
+        "explicit_human_design_review_required": guard.explicit_human_design_review_required,
+        "explicit_new_phase_authorization_required": (
+            guard.explicit_new_phase_authorization_required
+        ),
+        "m5_or_future_executor_work_authorized_now": (
+            guard.m5_or_future_executor_work_authorized_now
+        ),
+        "implementation_permission_granted": guard.implementation_permission_granted,
+        "execution_permission_granted": guard.execution_permission_granted,
+        "guarded_boundaries": list(guard.guarded_boundaries),
+        "allowed_next_work": list(guard.allowed_next_work),
+        "strictly_forbidden_now": list(guard.strictly_forbidden_now),
+        "provider_call_made": guard.provider_call_made,
+        "command_executed": guard.command_executed,
+        "automatic_retry_used": guard.automatic_retry_used,
+        "background_worker_started": guard.background_worker_started,
+        "production_db_touched": guard.production_db_touched,
+        "canonical_state_mutated": guard.canonical_state_mutated,
+        "review_enqueued": guard.review_enqueued,
+        "table_loop_used": guard.table_loop_used,
+        "behavior_memory_updated": guard.behavior_memory_updated,
+        "public_safe_transition_guard_summary": (
+            guard.public_safe_transition_guard_summary
+        ),
+        "public_safe": guard.public_safe,
+        "dev_only": guard.dev_only,
+        "not_authoritative": guard.not_authoritative,
+    }
+
+
+def _workspace_post_m4_executor_transition_guard_is_safe(
+    guard: PostM4ExecutorTransitionGuard | None,
+) -> bool:
+    if guard is None or not guard.post_m4_executor_transition_guard_present:
+        return False
+    if guard.transition_guard_status != (
+        "future_implementation_blocked_pending_explicit_design_review"
+    ):
+        return False
+    if not all((
+        guard.m4_executor_design_safety_closed,
+        guard.future_design_review_allowed,
+        guard.explicit_human_design_review_required,
+        guard.explicit_new_phase_authorization_required,
+        bool(guard.guarded_boundaries),
+        bool(guard.allowed_next_work),
+        bool(guard.strictly_forbidden_now),
+        bool(guard.public_safe_transition_guard_summary),
+        guard.public_safe, guard.dev_only, guard.not_authoritative,
+    )):
+        return False
+    return not any((
+        guard.executor_implementation_allowed_now,
+        guard.real_execution_allowed_now,
+        guard.m5_or_future_executor_work_authorized_now,
+        guard.implementation_permission_granted,
+        guard.execution_permission_granted,
+        guard.provider_call_made,
+        guard.command_executed,
+        guard.automatic_retry_used,
+        guard.background_worker_started,
+        guard.production_db_touched,
+        guard.canonical_state_mutated,
+        guard.review_enqueued,
+        guard.table_loop_used,
+        guard.behavior_memory_updated,
+    ))
+
+
 def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspace:
     expected_section_ids = (
         "overview",
@@ -17438,6 +17659,15 @@ def sanitize_observer_workspace(workspace: ObserverWorkspace) -> ObserverWorkspa
             ),
         )):
             return _empty_observer_workspace()
+    if workspace.workspace_post_m4_executor_transition_guard_integrated:
+        if not all((
+            workspace.overview_includes_post_m4_executor_transition_guard,
+            workspace.diagnostics_include_post_m4_executor_transition_guard,
+            _workspace_post_m4_executor_transition_guard_is_safe(
+                workspace.post_m4_executor_transition_guard
+            ),
+        )):
+            return _empty_observer_workspace()
     for artifact_id, path in workspace.artifact_paths.items():
         if artifact_id not in ARTIFACT_LINK_ORDER:
             return _empty_observer_workspace()
@@ -17754,6 +17984,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             )
         if (
             section.section_id == "overview"
+            and workspace.workspace_post_m4_executor_transition_guard_integrated
+            and workspace.post_m4_executor_transition_guard
+        ):
+            lines.extend(
+                _workspace_post_m4_executor_transition_guard_overview_markdown(
+                    workspace.post_m4_executor_transition_guard
+                )
+            )
+        if (
+            section.section_id == "overview"
             and workspace.recovery_state_loaded_into_workspace
             and workspace.loaded_recovery_state_panel
         ):
@@ -18039,6 +18279,16 @@ def render_observer_workspace_markdown(workspace: ObserverWorkspace) -> str:
             lines.extend(
                 _workspace_m4_executor_design_safety_milestone_diagnostics_markdown(
                     workspace.m4_executor_design_safety_milestone_closure
+                )
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_post_m4_executor_transition_guard_integrated
+            and workspace.post_m4_executor_transition_guard
+        ):
+            lines.extend(
+                _workspace_post_m4_executor_transition_guard_diagnostics_markdown(
+                    workspace.post_m4_executor_transition_guard
                 )
             )
         if (
@@ -18431,6 +18681,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
                 workspace.m4_executor_design_safety_milestone_closure
             )
         if (
+            section.section_id == "overview"
+            and workspace.workspace_post_m4_executor_transition_guard_integrated
+            and workspace.post_m4_executor_transition_guard
+        ):
+            recovery_html += _workspace_post_m4_executor_transition_guard_overview_html(
+                workspace.post_m4_executor_transition_guard
+            )
+        if (
             section.section_id == "diagnostics"
             and workspace.workspace_future_executor_constraints_integrated
             and workspace.future_recovery_executor_constraints
@@ -18555,6 +18813,14 @@ def render_observer_workspace_html(workspace: ObserverWorkspace) -> str:
         ):
             recovery_html += _workspace_m4_executor_design_safety_milestone_diagnostics_html(
                 workspace.m4_executor_design_safety_milestone_closure
+            )
+        if (
+            section.section_id == "diagnostics"
+            and workspace.workspace_post_m4_executor_transition_guard_integrated
+            and workspace.post_m4_executor_transition_guard
+        ):
+            recovery_html += _workspace_post_m4_executor_transition_guard_diagnostics_html(
+                workspace.post_m4_executor_transition_guard
             )
         if (
             section.section_id == "overview"
@@ -19308,6 +19574,7 @@ def build_gui_observer_workspace_surface_summary(
     m4_executor_design_safety_milestone_closure: (
         M4ExecutorDesignSafetyMilestoneClosure | None
     ) = None,
+    post_m4_executor_transition_guard: PostM4ExecutorTransitionGuard | None = None,
 ) -> GuiObserverWorkspaceSurface:
     workspace = build_observer_workspace(
         playback_summary,
@@ -19342,6 +19609,7 @@ def build_gui_observer_workspace_surface_summary(
         m4_design_review_readiness_gate,
         m4_design_review_closure_record,
         m4_executor_design_safety_milestone_closure,
+        post_m4_executor_transition_guard,
     )
     advanced = next(
         (
@@ -19730,6 +19998,18 @@ def build_gui_observer_workspace_surface_summary(
         ),
         m4_executor_design_safety_milestone_closure=(
             workspace.m4_executor_design_safety_milestone_closure
+        ),
+        workspace_post_m4_executor_transition_guard_integrated=(
+            workspace.workspace_post_m4_executor_transition_guard_integrated
+        ),
+        overview_includes_post_m4_executor_transition_guard=(
+            workspace.overview_includes_post_m4_executor_transition_guard
+        ),
+        diagnostics_include_post_m4_executor_transition_guard=(
+            workspace.diagnostics_include_post_m4_executor_transition_guard
+        ),
+        post_m4_executor_transition_guard=(
+            workspace.post_m4_executor_transition_guard
         ),
         filesystem_search_used=workspace.filesystem_search_used,
         files_copied=workspace.files_copied,
@@ -20166,6 +20446,15 @@ def sanitize_gui_observer_workspace_surface(
             ),
         )):
             return _empty_gui_observer_workspace_surface()
+    if summary.workspace_post_m4_executor_transition_guard_integrated:
+        if not all((
+            summary.overview_includes_post_m4_executor_transition_guard,
+            summary.diagnostics_include_post_m4_executor_transition_guard,
+            _workspace_post_m4_executor_transition_guard_is_safe(
+                summary.post_m4_executor_transition_guard
+            ),
+        )):
+            return _empty_gui_observer_workspace_surface()
     return summary
 
 
@@ -20407,6 +20696,14 @@ def render_gui_observer_workspace_surface_markdown(
             else ()
         ),
         *(
+            _workspace_post_m4_executor_transition_guard_overview_markdown(
+                summary.post_m4_executor_transition_guard
+            )
+            if summary.workspace_post_m4_executor_transition_guard_integrated
+            and summary.post_m4_executor_transition_guard
+            else ()
+        ),
+        *(
             _loaded_recovery_state_overview_markdown(
                 summary.loaded_recovery_state_panel
             )
@@ -20642,6 +20939,14 @@ def render_gui_observer_workspace_surface_markdown(
             )
             if summary.workspace_m4_executor_design_safety_milestone_closure_integrated
             and summary.m4_executor_design_safety_milestone_closure
+            else ()
+        ),
+        *(
+            _workspace_post_m4_executor_transition_guard_diagnostics_markdown(
+                summary.post_m4_executor_transition_guard
+            )
+            if summary.workspace_post_m4_executor_transition_guard_integrated
+            and summary.post_m4_executor_transition_guard
             else ()
         ),
         *(
@@ -21016,6 +21321,16 @@ def render_gui_observer_workspace_surface_html(
         )
         diagnostics_recovery_html += _workspace_m4_executor_design_safety_milestone_diagnostics_html(
             summary.m4_executor_design_safety_milestone_closure
+        )
+    if (
+        summary.workspace_post_m4_executor_transition_guard_integrated
+        and summary.post_m4_executor_transition_guard
+    ):
+        overview_recovery_html += _workspace_post_m4_executor_transition_guard_overview_html(
+            summary.post_m4_executor_transition_guard
+        )
+        diagnostics_recovery_html += _workspace_post_m4_executor_transition_guard_diagnostics_html(
+            summary.post_m4_executor_transition_guard
         )
     html = (
         '<section class="gui-observer-workspace-default" data-preview-only="true">'
@@ -25907,6 +26222,155 @@ def render_workspace_m4_executor_design_safety_milestone_closure_smoke_markdown(
         "Strictly Forbidden Now / 当前严格禁止",
         *(f"- {value}" for value in payload.get("strictly_forbidden_now") or []),
         "Public-safe Milestone Closure Summary / 公开安全里程碑封口摘要",
+        "provider_call_made=false", "command_executed=false",
+        "automatic_retry_used=false", "background_worker_started=false",
+        "production_db_touched=false", "canonical_state_mutated=false",
+        "review_enqueued=false", "table_loop_used=false", "behavior_memory_updated=false",
+        "No production DB", "No canonical mutation", "No review enqueue",
+        "No table-loop", "No behavior memory update",
+    )))
+
+
+def build_workspace_post_m4_executor_transition_guard_smoke_summary(
+    playback_summary: ObserverPlaybackSummary,
+    guard: PostM4ExecutorTransitionGuard,
+) -> JsonObject:
+    workspace = build_observer_workspace(
+        playback_summary,
+        post_m4_executor_transition_guard=guard,
+    )
+    surface = build_gui_observer_workspace_surface_summary(
+        playback_summary,
+        post_m4_executor_transition_guard=guard,
+    )
+    markdown = render_observer_workspace_markdown(workspace)
+    html = render_observer_workspace_html(workspace)
+    surface_markdown = render_gui_observer_workspace_surface_markdown(surface)
+    surface_html = render_gui_observer_workspace_surface_html(surface)
+    combined = (
+        json.dumps(workspace.as_payload(), ensure_ascii=False)
+        + json.dumps(surface.as_payload(), ensure_ascii=False)
+        + markdown + html + surface_markdown + surface_html
+    )
+    forbidden_hits = _dashboard_forbidden_hits(combined)
+    required = (
+        "Post-M4 Executor Transition Guard / M4 后执行器过渡保护",
+        "Future Implementation Blocked Pending Explicit Design Review / 未来实现被阻止直到明确设计审查",
+        "Executor Implementation Allowed Now / 当前允许实现执行器",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "Explicit Human Design Review Required / 需要明确人工设计审查",
+        "Explicit New Phase Authorization Required / 需要明确新阶段授权",
+        "Guarded Boundaries / 受保护边界",
+        "Allowed Next Work / 允许的下一步工作",
+        "Strictly Forbidden Now / 当前严格禁止",
+        "Public-safe Transition Guard Summary / 公开安全过渡保护摘要",
+    )
+    required_visible = all(
+        text in markdown and text in html
+        and text in surface_markdown and text in surface_html
+        for text in required
+    )
+    unsafe = replace(
+        guard,
+        public_safe_transition_guard_summary="<script>alert(1)</script>",
+    )
+    unsafe_html = render_observer_workspace_html(build_observer_workspace(
+        playback_summary,
+        post_m4_executor_transition_guard=unsafe,
+    ))
+    escape_ok = (
+        "<script>alert(1)</script>" not in unsafe_html
+        and "&lt;script&gt;alert(1)&lt;/script&gt;" in unsafe_html
+    )
+    html_script = "<script" in (html + surface_html).casefold()
+    remote = bool(
+        re.search(r"https?://|\bsrc\s*=", html + surface_html, flags=re.IGNORECASE)
+    )
+    success = all((
+        workspace.workspace_post_m4_executor_transition_guard_integrated,
+        workspace.overview_includes_post_m4_executor_transition_guard,
+        workspace.diagnostics_include_post_m4_executor_transition_guard,
+        surface.workspace_post_m4_executor_transition_guard_integrated,
+        _workspace_post_m4_executor_transition_guard_is_safe(guard),
+        required_visible, escape_ok, not html_script, not remote, not forbidden_hits,
+    ))
+    return {
+        "success": success,
+        "workspace_post_m4_executor_transition_guard_integrated": (
+            workspace.workspace_post_m4_executor_transition_guard_integrated
+        ),
+        "overview_includes_post_m4_executor_transition_guard": (
+            workspace.overview_includes_post_m4_executor_transition_guard
+        ),
+        "diagnostics_include_post_m4_executor_transition_guard": (
+            workspace.diagnostics_include_post_m4_executor_transition_guard
+        ),
+        **_public_safe_post_m4_executor_transition_guard_payload(guard),
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "markdown_render_present": bool(markdown and surface_markdown),
+        "html_render_present": bool(html and surface_html),
+        "html_escape_check_passed": escape_ok,
+        "html_contains_script": html_script,
+        "html_contains_remote_resource": remote,
+        "filesystem_search_used": False,
+        "files_copied": False,
+        "archive_created": False,
+        "upload_attempted": False,
+        "email_sent": False,
+        "file_opened": False,
+        "settings_persisted": False,
+        "unsafe_path_hits": [],
+        "production_db_path_included": False,
+        "public_safe": True,
+        "dev_only": True,
+        "not_authoritative": True,
+        "forbidden_hits": forbidden_hits,
+        "workspace": workspace.as_payload(),
+        "surface": surface.as_payload(),
+        "markdown_section": markdown,
+        "html_section": html,
+    }
+
+
+def render_workspace_post_m4_executor_transition_guard_smoke_markdown(
+    payload: Mapping[str, Any],
+) -> str:
+    return sanitize_observer_dashboard_render_section("\n".join((
+        "# Workspace post-M4 executor transition guard smoke", "",
+        "工作区 M4 后执行器过渡保护 smoke", "",
+        "Post-M4 Executor Transition Guard / M4 后执行器过渡保护",
+        "Future Implementation Blocked Pending Explicit Design Review / 未来实现被阻止直到明确设计审查",
+        f"success={str(bool(payload.get('success'))).lower()}",
+        f"transition_guard_status={payload.get('transition_guard_status') or 'none'}",
+        "workspace_post_m4_executor_transition_guard_integrated=true",
+        "overview_includes_post_m4_executor_transition_guard=true",
+        "diagnostics_include_post_m4_executor_transition_guard=true",
+        "m4_executor_design_safety_closed=true", "future_design_review_allowed=true",
+        "Executor Implementation Allowed Now / 当前允许实现执行器",
+        "executor_implementation_allowed_now=false",
+        "Real Execution Allowed Now / 当前允许真实执行",
+        "real_execution_allowed_now=false",
+        "Explicit Human Design Review Required / 需要明确人工设计审查",
+        "explicit_human_design_review_required=true",
+        "Explicit New Phase Authorization Required / 需要明确新阶段授权",
+        "explicit_new_phase_authorization_required=true",
+        "m5_or_future_executor_work_authorized_now=false",
+        "implementation_permission_granted=false", "execution_permission_granted=false",
+        "Guarded Boundaries / 受保护边界",
+        *(f"- {value}" for value in payload.get("guarded_boundaries") or []),
+        "Allowed Next Work / 允许的下一步工作",
+        *(f"- {value}" for value in payload.get("allowed_next_work") or []),
+        "Strictly Forbidden Now / 当前严格禁止",
+        *(f"- {value}" for value in payload.get("strictly_forbidden_now") or []),
+        "Public-safe Transition Guard Summary / 公开安全过渡保护摘要",
         "provider_call_made=false", "command_executed=false",
         "automatic_retry_used=false", "background_worker_started=false",
         "production_db_touched=false", "canonical_state_mutated=false",
