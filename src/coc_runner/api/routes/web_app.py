@@ -8783,6 +8783,137 @@ def _render_keeper_combat_controls(
     """
 
 
+def _render_keeper_first_turn_human_surface(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+    keeper_view: dict[str, Any],
+) -> str:
+    participants = [
+        participant
+        for participant in snapshot.get("participants") or []
+        if isinstance(participant, dict)
+    ]
+    participant_by_id = _participant_map(participants)
+    investigators = _human_investigators(
+        participants,
+        keeper_id=snapshot.get("keeper_id"),
+    )
+    combat_context = snapshot.get("combat_context") or {}
+    current_actor_id = str(combat_context.get("current_actor_id") or "")
+    current_actor = participant_by_id.get(current_actor_id) or {}
+    focused_investigator = current_actor if current_actor_id else {}
+    if not focused_investigator and investigators:
+        focused_investigator = investigators[0]
+    focused_investigator_name = str(
+        focused_investigator.get("display_name")
+        or focused_investigator.get("actor_id")
+        or "尚未指定"
+    )
+    workflow = keeper_view.get("keeper_workflow") or {}
+    active_prompts = [
+        prompt
+        for prompt in workflow.get("active_prompts") or []
+        if isinstance(prompt, dict)
+    ]
+    visible_drafts = [
+        draft
+        for draft in keeper_view.get("visible_draft_actions") or []
+        if isinstance(draft, dict)
+    ]
+    current_keeper_task = (
+        str(active_prompts[0].get("prompt_text") or "").strip()
+        if active_prompts
+        else "查看桌面状态并决定下一步"
+    )
+    if not current_keeper_task:
+        current_keeper_task = "查看桌面状态并决定下一步"
+    current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
+    current_phase = str(beat_title or current_scene or "会话准备")
+    review_status = (
+        f"{len(visible_drafts)} 条草稿待人工审查"
+        if visible_drafts
+        else "当前没有待审 AI 草稿"
+    )
+    recent_events = [
+        event
+        for event in reversed(list(keeper_view.get("visible_events") or []))
+        if isinstance(event, dict)
+    ]
+    return f"""
+      <section id="keeper-first-turn-surface" class="surface keeper-first-turn-surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Human-guided Keeper turn</p>
+            <h2>当前跑团状态</h2>
+            <p>先确认当前阶段、行动焦点与待审草稿，再决定这一轮要推进什么。</p>
+          </div>
+          <span class="tag success">本地人工监督</span>
+        </div>
+        <div class="metric-grid">
+          <article class="metric">
+            <p class="metric-label">当前阶段</p>
+            <strong>{escape(current_phase)}</strong>
+            <span>{escape(current_scene)}</span>
+          </article>
+          <article class="metric">
+            <p class="metric-label">当前角色 / 调查员</p>
+            <strong>{escape(focused_investigator_name)}</strong>
+            <span>{'战斗行动焦点' if current_actor_id else '当前调查员焦点'}</span>
+          </article>
+          <article class="metric">
+            <p class="metric-label">当前主持人任务</p>
+            <strong>{escape(_excerpt(current_keeper_task, limit=72))}</strong>
+            <span>{escape(str(len(active_prompts)))} 个待处理提示</span>
+          </article>
+          <article class="metric">
+            <p class="metric-label">审查状态</p>
+            <strong>{escape(review_status)}</strong>
+            <span>正式结果始终由 Keeper 决定</span>
+          </article>
+        </div>
+        <div class="keeper-first-turn-grid">
+          <article id="keeper-next-action" class="keeper-next-action-card">
+            <div>
+              <p class="eyebrow">下一步建议</p>
+              <h3>开始一轮人工监督草稿</h3>
+              <p>这会进入现有 bounded supervised draft 表单；AI 草稿不会自动成为正式结果，Keeper 需要人工审查。</p>
+            </div>
+            <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/experimental-ai-demo#experimental-demo-one-shot-control">开始一轮人工监督草稿</a>
+          </article>
+          <article id="keeper-review-explanation" class="keeper-review-note">
+            <p class="eyebrow">人工审查说明</p>
+            <h3>AI 只生成草稿</h3>
+            <p>正式叙事、线索公开、状态推进都需要 Keeper 审查。</p>
+            <a class="button-link ghost" href="#keeper-draft-review">查看待审草稿</a>
+            <p class="helper">仅本地，不自动调用 provider，也不自动写入正式状态。</p>
+          </article>
+        </div>
+        <section id="keeper-recent-table-events" class="keeper-recent-events">
+          <div class="surface-header">
+            <div>
+              <h3>最近桌面事件</h3>
+              <p>这里只展示当前 Keeper 已可见的真实事件，不补写或猜测游戏状态。</p>
+            </div>
+          </div>
+          <div class="card-list">
+            {_render_event_cards(recent_events, empty_text='暂无可显示事件；开始一轮人工监督草稿后会在这里看到可审查结果。', limit=3)}
+          </div>
+        </section>
+        <details class="web-shell-advanced">
+          <summary>高级 / Debug</summary>
+          <ul class="meta-list">
+            <li>完整 session id：<code>{escape(session_id)}</code></li>
+            <li>原始状态：<span class="mono">{escape(str(snapshot.get('status') or ''))}</span></li>
+            <li>beat id：<span class="mono">{escape(str(beat_id or '无'))}</span></li>
+            <li>current actor id：<span class="mono">{escape(current_actor_id or '无')}</span></li>
+            <li>技术入口：one-shot-control / bounded / rerun / fresh</li>
+          </ul>
+        </details>
+      </section>
+    """
+
+
 def _render_keeper_workspace_page(
     *,
     session_id: str,
@@ -8855,20 +8986,39 @@ def _render_keeper_workspace_page(
     )
     body = (
         _page_head(
-            eyebrow="Keeper Workspace",
+            eyebrow="主持人工作区 / Keeper Workspace",
             title=f"{str(snapshot.get('keeper_name') or 'KP')} 的主持台",
-            summary="Keeper 工作区优先保留常驻局势、待处理项、生命周期、战斗推进、伤势 follow-up 与知识入口。只把高频主操作收进 app shell。",
+            summary="查看当前桌面状态、选择下一步，并在任何 AI 草稿进入正式跑团前完成人工审查。",
             actions=[
-                ("Session Overview", f"/app/sessions/{session_id}", "ghost"),
-                ("Knowledge", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
-                ("Experimental AI Demo", f"/app/sessions/{session_id}/experimental-ai-demo", "ghost"),
-                ("Legacy Keeper Detail", f"/playtest/sessions/{session_id}/keeper", ""),
+                ("会话总览", f"/app/sessions/{session_id}", "ghost"),
+                ("资料", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
+                ("人工监督草稿", f"/app/sessions/{session_id}/experimental-ai-demo", "ghost"),
+                ("高级主持人详情", f"/playtest/sessions/{session_id}/keeper", ""),
             ],
+        )
+        + (
+            '<div class="local-safety-banner">'
+            "仅本地 · AI 草稿需人工审查 · 不自动写入正式状态 · 不自动调用 provider"
+            "</div>"
         )
         + _notice_block(notice)
         + _detail_block(detail)
         + _render_keeper_operation_result(action_result)
-        + render_keeper_operator_turn_snapshot_panel(keeper_view)
+        + _render_keeper_first_turn_human_surface(
+            session_id=session_id,
+            snapshot=snapshot,
+            keeper_view=keeper_view,
+        )
+        + (
+            '<details class="surface collapsible-surface">'
+            '<summary class="collapsible-summary"><div>'
+            '<p class="eyebrow">高级 / Debug</p>'
+            '<h2>Keeper Operator Turn Snapshot</h2>'
+            '<p>内部版本、索引、coverage 与 recovery 诊断默认折叠。</p>'
+            '</div></summary><div class="collapsible-body">'
+            + render_keeper_operator_turn_snapshot_panel(keeper_view)
+            + "</div></details>"
+        )
         + f"""
         <section class="surface">
           <div class="metric-grid">
@@ -8956,7 +9106,7 @@ def _render_keeper_workspace_page(
                     )}
                   </div>
                 </article>
-                <article class="list-card">
+                <article id="keeper-draft-review" class="list-card">
                   <div class="list-head">
                     <h3>Draft Review</h3>
                     <span class="tag warn">{escape(str(len(keeper_view.get('visible_draft_actions') or [])))}</span>

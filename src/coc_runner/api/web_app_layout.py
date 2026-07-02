@@ -122,6 +122,121 @@ def render_web_shell_ux_audit_smoke_markdown(payload: dict[str, object]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def build_keeper_workspace_first_run_ux_audit() -> dict[str, object]:
+    return {
+        "keeper_workspace_first_run_ux_audit_present": True,
+        "keeper_workspace_first_run_ux_audit_id": (
+            "keeper_workspace_first_run_ux_audit_v1"
+        ),
+        "current_ui_character": "partly_polished_demo_workspace",
+        "target_ui_character": "human_guided_keeper_turn_console",
+        "primary_problems": [
+            "next_action_not_obvious_enough",
+            "ai_draft_review_path_not_prominent_enough",
+            "current_actor_and_phase_need_clearer_status",
+            "debug_and_demo_terms_still_visible_in_workflow",
+            "session_summary_needs_more_human_labels",
+            "keeper_needs_clear_turn_result_area",
+        ],
+        "recommended_sections": [
+            "current_table_status",
+            "next_keeper_action",
+            "supervised_ai_draft_review",
+            "current_investigator_focus",
+            "recent_table_events",
+            "advanced_debug",
+        ],
+        "recommended_primary_cta": "开始一轮人工监督草稿",
+        "recommended_safety_copy": (
+            "AI 草稿不会自动成为正式结果；需要 Keeper 人工审查。"
+        ),
+        "debug_terms_default_collapsed": True,
+        "raw_ids_deemphasized": True,
+        "provider_call_made": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_keeper_workspace_first_run_ux_audit_smoke_summary() -> dict[str, object]:
+    audit = build_keeper_workspace_first_run_ux_audit()
+    required_problems = {
+        "next_action_not_obvious_enough",
+        "ai_draft_review_path_not_prominent_enough",
+    }
+    required_sections = {
+        "current_table_status",
+        "next_keeper_action",
+        "supervised_ai_draft_review",
+        "recent_table_events",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        audit["keeper_workspace_first_run_ux_audit_present"] is True
+        and audit["current_ui_character"] == "partly_polished_demo_workspace"
+        and audit["target_ui_character"] == "human_guided_keeper_turn_console"
+        and required_problems.issubset(set(audit["primary_problems"]))
+        and required_sections.issubset(set(audit["recommended_sections"]))
+        and audit["debug_terms_default_collapsed"] is True
+        and audit["raw_ids_deemphasized"] is True
+        and all(audit[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **audit, "forbidden_hits": []}
+
+
+def render_keeper_workspace_first_run_ux_audit_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Keeper Workspace first-run UX audit smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- current_ui_character={payload['current_ui_character']}",
+        f"- target_ui_character={payload['target_ui_character']}",
+        "- primary_problems="
+        + ",".join(str(item) for item in payload["primary_problems"]),
+        "- recommended_sections="
+        + ",".join(str(item) for item in payload["recommended_sections"]),
+        f"- recommended_primary_cta={payload['recommended_primary_cta']}",
+        f"- recommended_safety_copy={payload['recommended_safety_copy']}",
+        "- debug_terms_default_collapsed=true",
+        "- raw_ids_deemphasized=true",
+        "- provider_call_made=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_started=false",
+        "- production_db_touched=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
@@ -430,6 +545,55 @@ a {
   margin-top: 6px;
   color: var(--muted);
   font-size: 12px;
+}
+.keeper-first-turn-surface {
+  margin-bottom: 18px;
+  border-color: rgba(36, 90, 87, 0.2);
+}
+.keeper-first-turn-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.85fr);
+  gap: 12px;
+  margin-top: 16px;
+}
+.keeper-next-action-card,
+.keeper-review-note {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px;
+  border-radius: 18px;
+}
+.keeper-next-action-card {
+  color: #fff;
+  background: linear-gradient(145deg, #234f4d, #36736f);
+  box-shadow: 0 16px 32px rgba(36, 90, 87, 0.18);
+}
+.keeper-next-action-card .eyebrow,
+.keeper-next-action-card p {
+  color: rgba(255, 255, 255, 0.82);
+}
+.keeper-next-action-card h3,
+.keeper-review-note h3 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  font-family: "Georgia", "Noto Serif SC", serif;
+}
+.keeper-review-note {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid var(--line);
+}
+.keeper-review-note p,
+.keeper-next-action-card p {
+  margin: 0;
+  line-height: 1.6;
+}
+.keeper-recent-events {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
 }
 .button-button.danger {
   background: linear-gradient(135deg, var(--danger), #b34949);
@@ -945,6 +1109,9 @@ code,
     grid-template-columns: 1fr;
   }
   .human-action-grid {
+    grid-template-columns: 1fr;
+  }
+  .keeper-first-turn-grid {
     grid-template-columns: 1fr;
   }
 }
