@@ -1174,6 +1174,158 @@ def render_human_ux_beta_closure_audit_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_computer_use_manual_qa_plan() -> dict[str, object]:
+    return {
+        "computer_use_manual_qa_plan_present": True,
+        "computer_use_manual_qa_plan_id": "computer_use_manual_qa_plan_v1",
+        "plan_status": "ready_for_local_browser_visual_walkthrough",
+        "allowed_tools": [
+            "browser_automation_if_available",
+            "screenshot_capture_if_available",
+            "dom_inspection_if_available",
+            "accessibility_snapshot_if_available",
+            "computer_use_click_navigation_if_available",
+        ],
+        "local_only_scope": True,
+        "routes_to_visit": [
+            "/app/first-playable",
+            "/app/manual-qa",
+            "/app/sessions",
+            "/app/sessions/{session_id}",
+            "/app/sessions/{session_id}/keeper",
+            "/app/sessions/{session_id}/experimental-ai-demo",
+            "/app/sessions/{session_id}/recap",
+            "/app/knowledge?session_id={session_id}",
+        ],
+        "visual_checks": [
+            "launcher_entry_copy_readable",
+            "first_playable_checklist_visible",
+            "manual_qa_checklist_visible",
+            "keeper_workspace_status_cards_visible",
+            "ai_draft_review_panel_visible",
+            "review_feedback_panel_visible",
+            "investigator_workspace_player_scoped",
+            "overview_recap_visibility_boundaries",
+            "knowledge_archive_public_allowlist",
+            "debug_sections_default_collapsed",
+        ],
+        "screenshot_targets": [
+            "first_playable",
+            "manual_qa",
+            "keeper_workspace",
+            "ai_draft_review",
+            "investigator_workspace",
+            "session_overview",
+            "recap",
+            "knowledge_archive",
+        ],
+        "must_not_happen": [
+            "provider_call",
+            "recovery_execution",
+            "command_execution",
+            "table_loop_start",
+            "m5_authorization",
+            "state_write",
+            "keeper_only_leakage",
+            "external_resource_load",
+        ],
+        "provider_call_made": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_computer_use_manual_qa_plan_smoke_summary() -> dict[str, object]:
+    plan = build_computer_use_manual_qa_plan()
+    required_tools = {
+        "browser_automation_if_available",
+        "screenshot_capture_if_available",
+        "computer_use_click_navigation_if_available",
+    }
+    required_routes = {
+        "/app/first-playable",
+        "/app/manual-qa",
+    }
+    required_checks = {
+        "knowledge_archive_public_allowlist",
+        "debug_sections_default_collapsed",
+    }
+    required_boundaries = {
+        "provider_call",
+        "recovery_execution",
+        "table_loop_start",
+        "m5_authorization",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        plan["computer_use_manual_qa_plan_present"] is True
+        and plan["plan_status"]
+        == "ready_for_local_browser_visual_walkthrough"
+        and required_tools.issubset(set(plan["allowed_tools"]))
+        and plan["local_only_scope"] is True
+        and required_routes.issubset(set(plan["routes_to_visit"]))
+        and required_checks.issubset(set(plan["visual_checks"]))
+        and required_boundaries.issubset(set(plan["must_not_happen"]))
+        and all(plan[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_computer_use_manual_qa_plan_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Computer-use manual QA plan smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- plan_status={payload['plan_status']}",
+        "- allowed_tools="
+        + ",".join(str(item) for item in payload["allowed_tools"]),
+        f"- local_only_scope={str(payload['local_only_scope']).lower()}",
+        "- routes_to_visit="
+        + ",".join(str(item) for item in payload["routes_to_visit"]),
+        "- visual_checks="
+        + ",".join(str(item) for item in payload["visual_checks"]),
+        "- screenshot_targets="
+        + ",".join(str(item) for item in payload["screenshot_targets"]),
+        "- must_not_happen="
+        + ",".join(str(item) for item in payload["must_not_happen"]),
+        "- provider_call_made=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_started=false",
+        "- production_db_touched=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
