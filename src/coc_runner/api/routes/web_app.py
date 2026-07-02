@@ -9849,6 +9849,135 @@ def _render_investigator_first_aid_form(
     """
 
 
+def _render_investigator_first_turn_human_surface(
+    *,
+    session_id: str,
+    viewer_id: str,
+    view: dict[str, Any],
+) -> str:
+    participants = [
+        item
+        for item in view.get("participants") or []
+        if isinstance(item, dict)
+    ]
+    participant_by_id = _participant_map(participants)
+    participant = participant_by_id.get(viewer_id) or {}
+    character = participant.get("character") or {}
+    own_character_state = view.get("own_character_state") or {}
+    current_scene = view.get("current_scene") or {}
+    combat_context = view.get("combat_context") or {}
+    visible_clues = [
+        clue
+        for clue in (view.get("scenario") or {}).get("clues") or []
+        if isinstance(clue, dict)
+    ]
+    visible_events = [
+        event
+        for event in reversed(list(view.get("visible_events") or []))
+        if isinstance(event, dict)
+    ]
+    viewer_name = str(participant.get("display_name") or "当前调查员")
+    occupation = str(character.get("occupation") or "调查员")
+    scene_title = str(current_scene.get("title") or "").strip()
+    scene_summary = str(current_scene.get("summary") or "").strip()
+    scene_html = (
+        f"<h3>{escape(scene_title)}</h3>"
+        f"<p>{escape(_excerpt(scene_summary, limit=220))}</p>"
+        if scene_title or scene_summary
+        else (
+            "<p class=\"empty\">"
+            "暂无新的公开场景描述；等待 Keeper 推进或公开信息。"
+            "</p>"
+        )
+    )
+    clue_html = (
+        _render_clue_cards(visible_clues)
+        if visible_clues
+        else '<p class="empty">你还没有新的公开线索。</p>'
+    )
+    current_actor_id = str(combat_context.get("current_actor_id") or "")
+    current_actor_name = str(
+        (participant_by_id.get(current_actor_id) or {}).get("display_name")
+        or "未建立战斗顺序"
+    )
+    session_status = str(
+        view.get("session_status")
+        or view.get("status")
+        or SessionStatus.PLANNED.value
+    )
+    return f"""
+      <section id="investigator-first-turn-surface" class="surface investigator-first-turn-surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Player-facing investigator table</p>
+            <h2>你的调查起点</h2>
+            <p>先确认身份、当前公开场景与已知信息，再选择这一轮要做什么。</p>
+          </div>
+          <span class="tag success">这里只显示调查员当前可见信息</span>
+        </div>
+        <div class="metric-grid" id="investigator-identity-card">
+          <article class="metric">
+            <p class="metric-label">调查员姓名</p>
+            <strong>{escape(viewer_name)}</strong>
+            <span>当前玩家视角</span>
+          </article>
+          <article class="metric">
+            <p class="metric-label">职业 / 身份</p>
+            <strong>{escape(occupation)}</strong>
+            <span>角色公开身份</span>
+          </article>
+          <article class="metric">
+            <p class="metric-label">当前地点 / 场景</p>
+            <strong>{escape(scene_title or '等待公开')}</strong>
+            <span>仅当前可见场景</span>
+          </article>
+          <article class="metric">
+            <p class="metric-label">可见状态</p>
+            <strong>{escape(_status_label(session_status))}</strong>
+            <span>HP {escape(str(own_character_state.get('current_hit_points', '—')))} · SAN {escape(str(own_character_state.get('current_sanity', '—')))}</span>
+          </article>
+        </div>
+        <div class="investigator-first-turn-grid">
+          <article id="investigator-visible-scene" class="investigator-first-turn-card">
+            <p class="eyebrow">当前可见场景</p>
+            {scene_html}
+            <p class="helper">只采用当前调查员视图中的公开场景描述。</p>
+          </article>
+          <article id="investigator-next-action" class="investigator-first-turn-card investigator-next-action-card">
+            <p class="eyebrow">下一步行动</p>
+            <h3>声明下一步行动</h3>
+            <p>描述你要调查、询问、移动或使用的技能；提交后仍需 Keeper 处理。</p>
+            <a class="button-link" href="#investigator-action-tools">声明下一步行动</a>
+            <p class="helper">不会自动调用 provider，也不会替 Keeper 决定结果。</p>
+          </article>
+          <article id="investigator-known-information" class="investigator-first-turn-card">
+            <p class="eyebrow">可见线索</p>
+            <h3>你已知的信息</h3>
+            <div class="card-list">{clue_html}</div>
+          </article>
+          <article id="investigator-recent-visible-events" class="investigator-first-turn-card">
+            <p class="eyebrow">调查员时间线</p>
+            <h3>最近可见事件</h3>
+            <div class="card-list">
+              {_render_event_cards(visible_events, empty_text='当前没有新的可见事件。', limit=4)}
+            </div>
+          </article>
+        </div>
+        <details class="web-shell-advanced">
+          <summary>高级 / Debug</summary>
+          <ul class="meta-list">
+            <li>完整 session id：<code>{escape(session_id)}</code></li>
+            <li>viewer id：<code>{escape(viewer_id)}</code></li>
+            <li>scene id：<code>{escape(str(current_scene.get('scene_id') or '无'))}</code></li>
+            <li>current actor id：<code>{escape(current_actor_id or '无')}</code></li>
+            <li>当前行动者（可见名称）：{escape(current_actor_name)}</li>
+            <li>visibility boundary：investigator-scoped view only</li>
+          </ul>
+        </details>
+      </section>
+    """
+
+
 def _render_investigator_workspace_page(
     *,
     session_id: str,
@@ -9910,19 +10039,30 @@ def _render_investigator_workspace_page(
     )
     body = (
         _page_head(
-            eyebrow="Investigator Workspace",
+            eyebrow="调查员工作区 / Investigator Workspace",
             title=f"{viewer_name} 的调查员工作区",
-            summary="调查员页面优先常驻角色状态、可见线索、最近事件、检定、攻击、伤害与急救；keeper-only 控场信息继续隔离。",
+            summary="你当前只会看到此调查员可见的信息。Keeper-only 内容不会在这里公开。",
             actions=[
-                ("Session Overview", f"/app/sessions/{session_id}", "ghost"),
-                ("Legacy Investigator Detail", legacy_href, ""),
-                ("Knowledge", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
+                ("会话总览", f"/app/sessions/{session_id}", "ghost"),
+                ("高级调查员详情", legacy_href, ""),
+                ("资料", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
             ],
+        )
+        + (
+            '<div class="local-safety-banner">'
+            "仅显示调查员可见信息 · Keeper-only 内容不会公开 · "
+            "提交行动不会自动调用 provider"
+            "</div>"
         )
         + completed_notice
         + _notice_block(notice)
         + _detail_block(detail)
         + _render_investigator_operation_result(action_result)
+        + _render_investigator_first_turn_human_surface(
+            session_id=session_id,
+            viewer_id=viewer_id,
+            view=view,
+        )
         + f"""
         <section class="content-grid">
           <div class="card-list">
@@ -9935,37 +10075,16 @@ def _render_investigator_workspace_page(
               </div>
               {_character_snapshot(participant, own_character_state)}
               <ul class="meta-list">
-                <li>viewer_id：<code>{escape(viewer_id)}</code></li>
                 <li>当前场景：{escape(str(current_scene.get('title') or '未知场景'))}</li>
                 <li>职业：{escape(str((participant.get('character') or {}).get('occupation') or '调查员'))}</li>
                 <li>可见线索数：{escape(str(len(visible_clues)))}</li>
               </ul>
             </section>
-            <section class="surface">
-              <div class="surface-header">
-                <div>
-                  <h2>可见线索</h2>
-                  <p>这里只展示该调查员可见的线索，不带 keeper-only clue 细节。</p>
-                </div>
-              </div>
-              <div class="card-list">{_render_clue_cards(visible_clues)}</div>
-            </section>
-            <section class="surface">
-              <div class="surface-header">
-                <div>
-                  <h2>最近可见事件</h2>
-                  <p>按可见范围过滤后的事件时间线。</p>
-                </div>
-              </div>
-              <div class="card-list">
-                {_render_event_cards(list(view.get('visible_events') or []), empty_text='当前没有可见事件。', limit=6)}
-              </div>
-            </section>
-            <section class="surface">
+            <section id="investigator-action-tools" class="surface">
               <div class="surface-header">
                 <div>
                   <h2>行动与检定</h2>
-                  <p>skill / attribute / sanity 直接收进 investigator workspace，避免再跳旧页做高频操作。</p>
+                  <p>选择适合当前声明的技能、属性或理智检定；提交后仍由 Keeper 处理桌面结果。</p>
                 </div>
               </div>
               <div class="surface-grid">
@@ -9989,7 +10108,7 @@ def _render_investigator_workspace_page(
               <div class="surface-header">
                 <div>
                   <h2>主要动作</h2>
-                  <p>attack / damage / first aid 作为常驻操作区内嵌，旧页退居详细结果和兼容承接。</p>
+                  <p>需要时可在这里发起攻击、结算待处理伤害或进行紧急急救。</p>
                 </div>
               </div>
               <div class="surface-grid">
@@ -10014,42 +10133,46 @@ def _render_investigator_workspace_page(
                 <a class="button-link ghost" href="{escape(legacy_href, quote=True)}">旧版调查员详细页</a>
               </div>
             </section>
-            <section class="surface">
-              <div class="surface-header">
+            <details class="surface collapsible-surface">
+              <summary class="collapsible-summary">
                 <div>
+                  <p class="eyebrow">按需展开</p>
                   <h2>战斗摘要</h2>
-                  <p>combat 状态挂在调查员工作区右侧，而不是跳到单独页面再找。</p>
+                  <p>战斗顺序与待结算伤害不会抢占调查首屏。</p>
                 </div>
+              </summary>
+              <div class="collapsible-body">
+                <ul class="meta-list">
+                  <li>当前行动者：{escape(str((participant_by_id.get(str(combat_context.get('current_actor_id') or '')) or {}).get('display_name') or '未建立战斗顺序'))}</li>
+                  <li>当前回合：{escape(str(combat_context.get('round_number') or '—'))}</li>
+                  <li>顺序人数：{escape(str(len(combat_context.get('turn_order') or [])))}</li>
+                  <li>会话状态：{escape(_status_label(session_status))}</li>
+                </ul>
+                {
+                    f'<p class="meta-line">待结算伤害：{escape(str((own_character_state.get("pending_damage_context") or {}).get("attack_label") or "无"))}</p>'
+                    if own_character_state.get("pending_damage_context")
+                    else '<p class="meta-line">当前没有待结算伤害上下文。</p>'
+                }
               </div>
-              <ul class="meta-list">
-                <li>当前行动者：{escape(str(combat_context.get('current_actor_id') or '未建立战斗顺序'))}</li>
-                <li>当前回合：{escape(str(combat_context.get('round_number') or '—'))}</li>
-                <li>顺序人数：{escape(str(len(combat_context.get('turn_order') or [])))}</li>
-                <li>会话状态：{escape(_status_label(session_status))}</li>
-              </ul>
-              {
-                  f'<p class="meta-line">待结算伤害：{escape(str((own_character_state.get("pending_damage_context") or {}).get("attack_label") or "无"))}</p>'
-                  if own_character_state.get("pending_damage_context")
-                  else '<p class="meta-line">当前没有待结算伤害上下文。</p>'
-              }
-            </section>
-            <section class="surface">
-              <div class="surface-header">
+            </details>
+            <details class="surface collapsible-surface">
+              <summary class="collapsible-summary">
                 <div>
+                  <p class="eyebrow">仅当前调查员</p>
                   <h2>私有备注</h2>
-                  <p>只展示属于该调查员自己的私有记录。</p>
+                  <p>只展示属于该调查员自己的私有记录，默认折叠。</p>
                 </div>
-              </div>
-              <div class="card-list">
+              </summary>
+              <div class="collapsible-body card-list">
                 {_render_private_notes(own_private_state, own_character_state)}
               </div>
-            </section>
+            </details>
           </div>
         </section>
         """
     )
     return render_web_app_shell(
-        title=f"Session {session_id} Investigator {viewer_id}",
+        title=f"{viewer_name} - 调查员工作区",
         sidebar_html=_render_sidebar(
             active_section="investigator",
             session_snapshot=sidebar_snapshot,

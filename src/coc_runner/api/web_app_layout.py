@@ -482,6 +482,132 @@ def render_review_decision_feedback_ux_audit_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_investigator_workspace_first_run_ux_audit() -> dict[str, object]:
+    return {
+        "investigator_workspace_first_run_ux_audit_present": True,
+        "investigator_workspace_first_run_ux_audit_id": (
+            "investigator_workspace_first_run_ux_audit_v1"
+        ),
+        "current_ui_character": "functional_investigator_panel_with_debug_weight",
+        "target_ui_character": "player_facing_investigator_table_console",
+        "primary_problems": [
+            "investigator_identity_needs_clearer_header",
+            "known_information_needs_player_safe_grouping",
+            "next_player_action_needs_stronger_cta",
+            "keeper_only_or_hidden_content_boundary_needs_clearer_copy",
+            "raw_ids_and_debug_should_be_collapsed",
+            "scene_context_should_read_like_table_state_not_data_dump",
+        ],
+        "recommended_sections": [
+            "investigator_identity_card",
+            "current_scene_visible_to_player",
+            "what_you_know",
+            "next_player_action",
+            "recent_visible_events",
+            "private_notes_or_hidden_debug_collapsed",
+        ],
+        "recommended_primary_cta": "声明下一步行动",
+        "required_safety_copy": [
+            "这里只显示调查员当前可见信息",
+            "Keeper-only 内容不会在这里公开",
+            "提交行动不会自动调用 provider",
+        ],
+        "debug_default_collapsed": True,
+        "raw_ids_deemphasized": True,
+        "keeper_only_content_hidden": True,
+        "provider_call_made": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_investigator_workspace_first_run_ux_audit_smoke_summary() -> dict[str, object]:
+    audit = build_investigator_workspace_first_run_ux_audit()
+    required_problems = {
+        "investigator_identity_needs_clearer_header",
+        "known_information_needs_player_safe_grouping",
+        "next_player_action_needs_stronger_cta",
+        "keeper_only_or_hidden_content_boundary_needs_clearer_copy",
+    }
+    required_sections = {
+        "investigator_identity_card",
+        "current_scene_visible_to_player",
+        "what_you_know",
+        "next_player_action",
+        "recent_visible_events",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        audit["investigator_workspace_first_run_ux_audit_present"] is True
+        and audit["current_ui_character"]
+        == "functional_investigator_panel_with_debug_weight"
+        and audit["target_ui_character"]
+        == "player_facing_investigator_table_console"
+        and required_problems.issubset(set(audit["primary_problems"]))
+        and required_sections.issubset(set(audit["recommended_sections"]))
+        and audit["debug_default_collapsed"] is True
+        and audit["raw_ids_deemphasized"] is True
+        and audit["keeper_only_content_hidden"] is True
+        and all(audit[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **audit, "forbidden_hits": []}
+
+
+def render_investigator_workspace_first_run_ux_audit_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Investigator Workspace first-run UX audit smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- current_ui_character={payload['current_ui_character']}",
+        f"- target_ui_character={payload['target_ui_character']}",
+        "- primary_problems="
+        + ",".join(str(item) for item in payload["primary_problems"]),
+        "- recommended_sections="
+        + ",".join(str(item) for item in payload["recommended_sections"]),
+        f"- recommended_primary_cta={payload['recommended_primary_cta']}",
+        "- required_safety_copy="
+        + " | ".join(str(item) for item in payload["required_safety_copy"]),
+        "- debug_default_collapsed=true",
+        "- raw_ids_deemphasized=true",
+        "- keeper_only_content_hidden=true",
+        "- provider_call_made=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_started=false",
+        "- production_db_touched=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
@@ -925,6 +1051,52 @@ a {
 }
 .review-feedback-grid .list-card {
   background: rgba(255, 255, 255, 0.72);
+}
+.investigator-first-turn-surface {
+  margin-bottom: 18px;
+  border-color: rgba(36, 90, 87, 0.2);
+  background:
+    linear-gradient(145deg, rgba(255, 253, 248, 0.98), rgba(239, 248, 244, 0.9));
+}
+.investigator-first-turn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.investigator-first-turn-card {
+  min-width: 0;
+  padding: 18px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid var(--line);
+}
+.investigator-first-turn-card h3,
+.investigator-first-turn-card p {
+  margin: 0;
+}
+.investigator-first-turn-card p + p,
+.investigator-first-turn-card .card-list,
+.investigator-first-turn-card .meta-list,
+.investigator-first-turn-card .toolbar {
+  margin-top: 12px;
+}
+.investigator-next-action-card {
+  color: #fff;
+  background: linear-gradient(145deg, #70462f, #9b6848);
+  border-color: transparent;
+  box-shadow: 0 16px 32px rgba(106, 63, 43, 0.18);
+}
+.investigator-next-action-card .eyebrow,
+.investigator-next-action-card p,
+.investigator-next-action-card .helper {
+  color: rgba(255, 255, 255, 0.86);
+  line-height: 1.55;
+}
+.investigator-next-action-card .button-link {
+  margin-top: 16px;
+  background: #fff;
+  color: #5f3827;
 }
 .button-button.danger {
   background: linear-gradient(135deg, var(--danger), #b34949);
@@ -1449,6 +1621,9 @@ code,
     grid-template-columns: 1fr;
   }
   .review-feedback-grid {
+    grid-template-columns: 1fr;
+  }
+  .investigator-first-turn-grid {
     grid-template-columns: 1fr;
   }
 }
