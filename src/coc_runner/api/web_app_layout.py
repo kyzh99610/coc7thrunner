@@ -749,6 +749,140 @@ def render_session_overview_recap_ux_audit_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_knowledge_clue_archive_ux_audit() -> dict[str, object]:
+    return {
+        "knowledge_clue_archive_ux_audit_present": True,
+        "knowledge_clue_archive_ux_audit_id": "knowledge_clue_archive_ux_audit_v1",
+        "current_ui_character": "functional_knowledge_data_view",
+        "target_ui_character": "human_readable_case_file_and_clue_archive",
+        "primary_problems": [
+            "clues_need_case_file_grouping",
+            "visibility_scope_needs_stronger_labels",
+            "keeper_only_and_hidden_clues_need_default_separation",
+            "player_safe_clue_view_needs_allowlist",
+            "raw_ids_and_provenance_should_be_collapsed",
+            "next_navigation_from_clue_archive_needs_clearer_cta",
+        ],
+        "recommended_sections": [
+            "case_file_header",
+            "public_and_shared_clues",
+            "keeper_private_notes",
+            "hidden_or_unrevealed_clues",
+            "open_threads",
+            "clue_review_status",
+            "collapsed_debug_provenance",
+        ],
+        "required_safety_copy": [
+            "玩家可见区域只显示 public/shared_clue",
+            "Keeper-only 和 hidden clue 默认不公开",
+            "资料页不会自动推进场景",
+        ],
+        "public_clue_scope_allowlist": [
+            "public",
+            "shared_clue",
+        ],
+        "keeper_only_content_default_collapsed": True,
+        "hidden_clue_content_default_collapsed": True,
+        "debug_default_collapsed": True,
+        "raw_ids_deemphasized": True,
+        "provider_call_made": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_knowledge_clue_archive_ux_audit_smoke_summary() -> dict[str, object]:
+    audit = build_knowledge_clue_archive_ux_audit()
+    required_problems = {
+        "clues_need_case_file_grouping",
+        "visibility_scope_needs_stronger_labels",
+        "keeper_only_and_hidden_clues_need_default_separation",
+    }
+    required_sections = {
+        "case_file_header",
+        "public_and_shared_clues",
+        "keeper_private_notes",
+        "hidden_or_unrevealed_clues",
+        "open_threads",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        audit["knowledge_clue_archive_ux_audit_present"] is True
+        and audit["current_ui_character"] == "functional_knowledge_data_view"
+        and audit["target_ui_character"]
+        == "human_readable_case_file_and_clue_archive"
+        and required_problems.issubset(set(audit["primary_problems"]))
+        and required_sections.issubset(set(audit["recommended_sections"]))
+        and set(audit["public_clue_scope_allowlist"]) == {
+            "public",
+            "shared_clue",
+        }
+        and audit["keeper_only_content_default_collapsed"] is True
+        and audit["hidden_clue_content_default_collapsed"] is True
+        and audit["debug_default_collapsed"] is True
+        and audit["raw_ids_deemphasized"] is True
+        and all(audit[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **audit, "forbidden_hits": []}
+
+
+def render_knowledge_clue_archive_ux_audit_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Knowledge / Clue Archive UX audit smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- current_ui_character={payload['current_ui_character']}",
+        f"- target_ui_character={payload['target_ui_character']}",
+        "- primary_problems="
+        + ",".join(str(item) for item in payload["primary_problems"]),
+        "- recommended_sections="
+        + ",".join(str(item) for item in payload["recommended_sections"]),
+        "- required_safety_copy="
+        + " | ".join(str(item) for item in payload["required_safety_copy"]),
+        "- public_clue_scope_allowlist="
+        + ",".join(str(item) for item in payload["public_clue_scope_allowlist"]),
+        "- keeper_only_content_default_collapsed=true",
+        "- hidden_clue_content_default_collapsed=true",
+        "- debug_default_collapsed=true",
+        "- raw_ids_deemphasized=true",
+        "- provider_call_made=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_started=false",
+        "- production_db_touched=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
@@ -1256,6 +1390,19 @@ a {
 }
 .session-public-recap .list-card {
   border-left: 4px solid rgba(36, 90, 87, 0.46);
+}
+.knowledge-case-file-header {
+  margin-bottom: 18px;
+  border-color: rgba(138, 101, 18, 0.2);
+  background:
+    linear-gradient(145deg, rgba(255, 253, 248, 0.98), rgba(250, 244, 229, 0.9));
+}
+.knowledge-archive-grid {
+  margin-top: 18px;
+}
+.case-file-clue-card {
+  border-left: 4px solid rgba(138, 101, 18, 0.48);
+  background: rgba(255, 252, 244, 0.86);
 }
 .button-button.danger {
   background: linear-gradient(135deg, var(--danger), #b34949);

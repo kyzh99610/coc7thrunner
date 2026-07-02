@@ -10552,25 +10552,240 @@ def _render_knowledge_source_card(source: dict[str, Any], *, session_id: str | N
     """
 
 
+def _render_case_file_clue_cards(
+    clues: list[dict[str, Any]],
+    *,
+    related_scene_by_clue_id: dict[str, str],
+    empty_text: str,
+) -> str:
+    if not clues:
+        return f'<p class="empty">{escape(empty_text)}</p>'
+    return "".join(
+        f"""
+        <article class="list-card case-file-clue-card">
+          <div class="list-head">
+            <h3>{escape(str(clue.get('title') or '未命名线索'))}</h3>
+            <span class="tag success">{escape(str(clue.get('visibility_scope') or 'public'))}</span>
+          </div>
+          <p>{escape(_excerpt(clue.get('text'), limit=180))}</p>
+          <p class="meta-line">状态：{escape(str(clue.get('status') or 'undiscovered'))}</p>
+          <p class="meta-line">关联场景 / 线索链：{escape(related_scene_by_clue_id.get(str(clue.get('clue_id') or ''), '尚未登记公开关联场景'))}</p>
+        </article>
+        """
+        for clue in clues
+    )
+
+
+def _render_knowledge_clue_archive_surface(
+    *,
+    session_id: str | None,
+    session_snapshot: dict[str, Any] | None,
+) -> str:
+    snapshot = session_snapshot or {}
+    scenario = snapshot.get("scenario") or {}
+    clues = [
+        item for item in scenario.get("clues") or [] if isinstance(item, dict)
+    ]
+    public_clues = _public_recap_items(clues)
+    keeper_only_clues = [
+        item
+        for item in clues
+        if str(item.get("visibility_scope") or "")
+        in {VisibilityScope.KP_ONLY.value, VisibilityScope.SYSTEM_INTERNAL.value}
+    ]
+    hidden_clues = [
+        item
+        for item in clues
+        if item not in public_clues and item not in keeper_only_clues
+    ]
+    open_threads = [
+        item
+        for item in public_clues
+        if str(item.get("status") or "undiscovered")
+        != "shared_with_party"
+    ]
+    public_scenes = [
+        item
+        for item in _public_recap_items(
+            [
+                scene
+                for scene in scenario.get("scenes") or []
+                if isinstance(scene, dict) and scene.get("revealed") is True
+            ]
+        )
+    ]
+    related_scene_by_clue_id: dict[str, str] = {}
+    for scene in public_scenes:
+        for clue_id in scene.get("linked_clue_ids") or []:
+            related_scene_by_clue_id[str(clue_id)] = str(
+                scene.get("title") or "公开场景"
+            )
+    participants = [
+        item
+        for item in snapshot.get("participants") or []
+        if isinstance(item, dict)
+    ]
+    investigators = _human_investigators(
+        participants,
+        keeper_id=snapshot.get("keeper_id"),
+    )
+    first_investigator_href = (
+        f"/app/sessions/{session_id}/investigator/"
+        f"{str(investigators[0].get('actor_id') or '')}"
+        if session_id and investigators
+        else (f"/app/sessions/{session_id}" if session_id else "/app/sessions")
+    )
+    public_clue_html = _render_case_file_clue_cards(
+        public_clues,
+        related_scene_by_clue_id=related_scene_by_clue_id,
+        empty_text="当前没有新的玩家可见线索。",
+    )
+    open_thread_html = _render_case_file_clue_cards(
+        open_threads,
+        related_scene_by_clue_id=related_scene_by_clue_id,
+        empty_text="当前没有登记的未解事项。",
+    )
+    if session_id:
+        navigation_html = f"""
+          <a class="context-link" href="/app/sessions/{escape(session_id)}/keeper"><span>回到主持人工作区</span><span class="nav-meta">Keeper</span></a>
+          <a class="context-link" href="/app/sessions/{escape(session_id)}/recap"><span>查看回顾 / 审查</span><span class="nav-meta">Recap</span></a>
+          <a class="context-link" href="{escape(first_investigator_href, quote=True)}"><span>进入调查员视图</span><span class="nav-meta">Investigator</span></a>
+          <a class="context-link" href="/app/sessions/{escape(session_id)}"><span>查看会话总览</span><span class="nav-meta">Overview</span></a>
+        """
+    else:
+        navigation_html = """
+          <a class="context-link" href="/app/sessions"><span>返回会话列表</span><span class="nav-meta">Sessions</span></a>
+          <a class="context-link" href="/playtest/knowledge"><span>登记或扫描资料</span><span class="nav-meta">Legacy Knowledge</span></a>
+        """
+    return f"""
+      <section id="knowledge-case-file-header" class="surface knowledge-case-file-header">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Case file / Clue archive</p>
+            <h2>案件资料</h2>
+            <p>这里整理当前会话的线索、公开信息、Keeper 备注与未解事项。</p>
+          </div>
+          <span class="tag success">{escape(str(scenario.get('title') or '未绑定会话'))}</span>
+        </div>
+        <div class="local-safety-banner">
+          玩家可见区域只显示 public / shared_clue；Keeper-only 与 hidden clue 默认不公开。资料页不会自动推进场景。
+        </div>
+      </section>
+      <section id="knowledge-player-visible-clues" class="surface">
+        <div class="surface-header">
+          <div>
+            <h2>玩家可见线索</h2>
+            <p>只允许 visibility scope 为 public 或 shared_clue 的线索进入此区域。</p>
+          </div>
+          <span class="tag">{escape(str(len(public_clues)))} 条</span>
+        </div>
+        <div class="card-list">{public_clue_html}</div>
+      </section>
+      <section class="content-grid knowledge-archive-grid">
+        <section id="knowledge-open-threads" class="surface">
+          <div class="surface-header">
+            <div>
+              <h2>未解事项</h2>
+              <p>仅从已经允许玩家看到的线索中整理，不推测隐藏答案。</p>
+            </div>
+          </div>
+          <div class="card-list">{open_thread_html}</div>
+        </section>
+        <section id="knowledge-review-status" class="surface">
+          <div class="surface-header">
+            <div>
+              <h2>资料审查状态</h2>
+              <p>计数来自当前 session snapshot，不补造不存在的线索。</p>
+            </div>
+          </div>
+          <div class="metric-grid">
+            <article class="metric">
+              <p class="metric-label">玩家可见</p>
+              <strong>{escape(str(len(public_clues)))}</strong>
+              <span>public / shared_clue</span>
+            </article>
+            <article class="metric">
+              <p class="metric-label">Keeper-only</p>
+              <strong>{escape(str(len(keeper_only_clues)))}</strong>
+              <span>正文未复制到公开区</span>
+            </article>
+            <article class="metric">
+              <p class="metric-label">未公开 / 受限</p>
+              <strong>{escape(str(len(hidden_clues)))}</strong>
+              <span>hidden / private / subset</span>
+            </article>
+          </div>
+        </section>
+      </section>
+      <details id="knowledge-keeper-private-notes" class="surface collapsible-surface">
+        <summary class="collapsible-summary">
+          <div>
+            <p class="eyebrow">Keeper only</p>
+            <h2>Keeper 私密备注</h2>
+            <p>不要直接公开给玩家。此无鉴权索引只显示数量，不复制线索标题或正文。</p>
+          </div>
+        </summary>
+        <div class="collapsible-body">
+          <p>{escape(str(len(keeper_only_clues)))} 条 Keeper-only / system-internal 线索已隔离。</p>
+        </div>
+      </details>
+      <details id="knowledge-hidden-clues" class="surface collapsible-surface">
+        <summary class="collapsible-summary">
+          <div>
+            <p class="eyebrow">Unrevealed</p>
+            <h2>未公开线索</h2>
+            <p>这些线索尚未公开；不要放入玩家可见区域。</p>
+          </div>
+        </summary>
+        <div class="collapsible-body">
+          <p>{escape(str(len(hidden_clues)))} 条 hidden / private / shared-subset 线索仍保持隔离。</p>
+        </div>
+      </details>
+      <section id="knowledge-next-places" class="surface">
+        <div class="surface-header">
+          <div>
+            <h2>下一步</h2>
+            <p>沿用现有工作区入口，不在资料页自动推进任何场景。</p>
+          </div>
+        </div>
+        <div class="link-stack">{navigation_html}</div>
+      </section>
+    """
+
+
 def _render_knowledge_index_page(
     *,
     sources: list[dict[str, Any]],
     session_id: str | None = None,
+    session_snapshot: dict[str, Any] | None = None,
 ) -> HTMLResponse:
     ingested_count = sum(1 for source in sources if source.get("ingest_status") == "ingested")
     character_sheet_count = sum(1 for source in sources if source.get("source_kind") == "character_sheet")
     body = (
         _page_head(
-            eyebrow="Knowledge Workspace",
-            title="准备资料 / 模板卡 / 扫描",
-            summary="knowledge / template-card / scenario scan 更适合作为独立 workspace，再从 create flow 和 keeper 工作区回跳过来，而不是硬塞进 session 详细页。",
+            eyebrow="资料 / Knowledge Workspace",
+            title="案件资料与线索库",
+            summary="先查看当前会话中允许公开的线索与未解事项；资料源和 provenance 按需展开。",
             actions=[
                 ("登记或扫描资料", "/playtest/knowledge", ""),
                 ((f"返回当前 Session" if session_id else "返回 Sessions"), (f"/app/sessions/{session_id}" if session_id else "/app/sessions"), "ghost"),
                 ("旧版 Knowledge", "/playtest/knowledge", "ghost"),
             ],
         )
+        + _render_knowledge_clue_archive_surface(
+            session_id=session_id,
+            session_snapshot=session_snapshot,
+        )
         + f"""
+        <details class="surface collapsible-surface">
+          <summary class="collapsible-summary">
+            <div>
+              <p class="eyebrow">高级 / Debug / Provenance</p>
+              <h2>准备资料 / 模板卡 / 扫描</h2>
+              <p>原始 source ids、格式、chunk 计数与 legacy ingest 入口默认折叠。</p>
+            </div>
+          </summary>
+          <div class="collapsible-body">
         <section class="surface">
           <div class="metric-grid">
             <article class="metric">
@@ -10605,11 +10820,13 @@ def _render_knowledge_index_page(
             }
           </div>
         </section>
+          </div>
+        </details>
         """
     )
     sidebar_snapshot = {"session_id": session_id} if session_id else None
     return render_web_app_shell(
-        title="Knowledge Workspace",
+        title="案件资料与线索库",
         sidebar_html=_render_sidebar(active_section="knowledge", session_snapshot=sidebar_snapshot),
         body_html=body,
     )
@@ -14386,10 +14603,18 @@ async def web_app_investigator_first_aid(
 def web_app_knowledge_index(
     session_id: str | None = None,
     knowledge_service: KnowledgeService = Depends(get_knowledge_service),
+    session_service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
+    session_snapshot: dict[str, Any] | None = None
+    if session_id:
+        try:
+            session_snapshot = session_service.snapshot_session(session_id)
+        except LookupError:
+            session_snapshot = None
     return _render_knowledge_index_page(
         sources=[source.model_dump(mode="json") for source in knowledge_service.list_sources()],
         session_id=session_id,
+        session_snapshot=session_snapshot,
     )
 
 
