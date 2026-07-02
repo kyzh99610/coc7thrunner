@@ -4599,6 +4599,7 @@ def _render_experimental_ai_demo_workspace_strip(
     demo_boot: bool = False,
     one_shot_run_visible: bool = False,
 ) -> str:
+    short_session_id = _short_session_id(session_id)
     selected_label = "未选择"
     for item in investigator_candidates:
         actor_id = str(item.get("actor_id") or "")
@@ -4663,11 +4664,11 @@ def _render_experimental_ai_demo_workspace_strip(
     workflow_tags_html = "".join(
         f'<span class="tag{(" " + tone) if tone else ""}">{label}</span>'
         for label, tone in (
-            ("Launcher 入口壳", workflow_step_tones["launcher"]),
-            ("Setup / Reuse", workflow_step_tones["setup"]),
-            ("Run / Preview", workflow_step_tones["run"]),
-            ("Observer / 回看", workflow_step_tones["observe"]),
-            ("Rerun / Fresh", workflow_step_tones["rerun"]),
+            ("Launcher 已打开", workflow_step_tones["launcher"]),
+            ("会话准备", workflow_step_tones["setup"]),
+            ("人工监督草稿", workflow_step_tones["run"]),
+            ("观察 / 回顾", workflow_step_tones["observe"]),
+            ("重开 / 新会话", workflow_step_tones["rerun"]),
         )
     )
     demo_setup_href = _experimental_ai_demo_setup_boot_href_with_recall(
@@ -4685,22 +4686,46 @@ def _render_experimental_ai_demo_workspace_strip(
       <section id="experimental-demo-workspace-strip" class="surface experimental-workspace-strip">
         <div class="surface-header">
           <div>
-            <p class="eyebrow">Local Web App Shell</p>
-            <h2>Demo Control Surface</h2>
-            <p>Launcher 小窗只负责打开当前本地 Web 工作台；setup、run、observe、rerun 与 fresh 的主操作都收在这页完成。</p>
+            <p class="eyebrow">Local CoC Table</p>
+            <h2>开始本地会话</h2>
+            <p>选择下一步：继续当前会话、开始一轮人工监督草稿，或查看会话状态。</p>
           </div>
-          <span class="tag warn">workflow-first MVP</span>
+          <span class="tag warn">人工监督模式</span>
         </div>
         <article id="experimental-demo-shell-identity" class="assistant-source-echo">
           <div class="list-head">
-            <h3>本地 Web App 壳身份</h3>
-            <span class="tag">shell identity</span>
+            <h3>当前会话与下一步</h3>
+            <span class="tag">本地 / internal</span>
           </div>
-          <p>当前页是 keeper/internal demo 的主表面；launcher 只是 very small opener，不承担更多 workflow。</p>
+          <p>Launcher 小窗只负责打开当前本地 Web 工作台；跑团推进、观察和人工审查都在这里完成。</p>
+          <div class="human-action-grid">
+            <a class="human-action-card" href="/app/sessions/{escape(session_id)}/experimental-ai-demo">
+              <div>
+                <h3>继续当前会话</h3>
+                <p>回到当前 session，不重置本地状态。</p>
+              </div>
+              <span class="action-hint">继续 / Continue</span>
+            </a>
+            <a class="human-action-card recommended" href="#experimental-demo-one-shot-control">
+              <div>
+                <h3>开始一轮人工监督草稿</h3>
+                <p>生成或推进一轮 bounded supervised draft；AI 草稿仍需人工审查。</p>
+              </div>
+              <span class="action-hint">推荐下一步</span>
+            </a>
+            <a class="human-action-card" href="/app/sessions/{escape(session_id)}">
+              <div>
+                <h3>查看会话总览</h3>
+                <p>查看当前会话、角色、资料与审查状态。</p>
+              </div>
+              <span class="action-hint">总览 / Overview</span>
+            </a>
+          </div>
           <div class="metric-grid">
             <div class="metric">
-              <p class="metric-label">当前 Demo</p>
-              <strong>session {escape(session_id)}</strong>
+              <p class="metric-label">当前会话</p>
+              <strong>会话进行中</strong>
+              <span class="mono">{escape(short_session_id)}</span>
               <span>{escape(entry_label)}</span>
             </div>
             <div class="metric">
@@ -4716,28 +4741,35 @@ def _render_experimental_ai_demo_workspace_strip(
             <div class="metric">
               <p class="metric-label">下一步</p>
               <strong>{escape(next_action_label)}</strong>
-              <span>setup -> run -> observe -> rerun / fresh</span>
+              <span>准备 → 人工监督草稿 → 观察 / 审查</span>
             </div>
           </div>
           <div id="experimental-demo-workflow-strip" class="pill-row">
             {workflow_tags_html}
           </div>
-        <p class="helper"><strong>Workflow-first</strong>：setup 用于建新 demo 或 fresh 重开；单轮、预演和 bounded supervised draft run 在当前页运行，observer 回看也留在当前页完成。</p>
-          <div class="toolbar">
-            <a class="button-link secondary" href="{escape(demo_setup_href)}">Demo Setup</a>
-            <a class="button-link ghost" href="/app/sessions/{escape(session_id)}">当前 Session 总览</a>
-            <a class="button-link ghost" href="{escape(recent_demo_href)}">续看最近 Demo</a>
-            <a class="button-link ghost" href="{escape(fresh_demo_href)}">启动全新 Demo</a>
-          </div>
+          <details class="web-shell-advanced">
+            <summary>高级 / Debug</summary>
+            <p>Legacy identity: Local Web App Shell / Demo Control Surface / AI KP + AI Investigator Demo Harness</p>
+            <p>本地 Web App 壳身份 · workflow-first MVP · Single-screen KP Workspace</p>
+            <p>Setup / Reuse · Run / Preview · Observer / 回看 · Rerun / Fresh</p>
+            <p>当前完整 session id：<code>{escape(session_id)}</code></p>
+            <p><strong>Experimental / Non-authoritative</strong>：不是完整 Keeper / investigator workspace，也不是最终消费者 app shell。</p>
+            <div class="toolbar">
+              <a class="button-link secondary" href="{escape(demo_setup_href)}">Demo Setup</a>
+              <a class="button-link ghost" href="/app/sessions/{escape(session_id)}">当前 Session 总览</a>
+              <a class="button-link ghost" href="{escape(recent_demo_href)}">续看最近 Demo</a>
+              <a class="button-link ghost" href="{escape(fresh_demo_href)}">启动全新 Demo</a>
+            </div>
+          </details>
         </article>
         <div class="surface-header experimental-workspace-section-head">
           <div>
-            <h3>Single-screen KP Workspace</h3>
+            <h3>主持人单屏工作区</h3>
             <p>首屏优先保留 supervised draft 控制、observer 状态与最近结果；低频输入、输出、预演与评估细节收进下方折叠区。</p>
           </div>
-          <span class="tag warn">single-screen MVP</span>
+          <span class="tag warn">Single-screen KP Workspace</span>
         </div>
-        <p class="helper"><strong>Experimental / Non-authoritative</strong>：这仍是 keeper/internal experimental workspace，不是完整 Keeper / investigator workspace，也不是最终消费者 app shell；AI 输出不会绕过人工 review gate。</p>
+        <p class="helper"><strong>人工监督边界</strong>：AI 输出不会绕过人工 review gate，也不会自动写入正式跑团状态。</p>
         <div class="experimental-workspace-grid">
           <div class="card-list">
             {controls_html}
@@ -5654,6 +5686,12 @@ def _page_head(
     )
 
 
+def _short_session_id(session_id: str) -> str:
+    if len(session_id) <= 18:
+        return session_id
+    return f"{session_id[:12]}…{session_id[-4:]}"
+
+
 def _app_link(
     *,
     label: str,
@@ -5681,6 +5719,7 @@ def _render_sidebar(
     active_viewer_id: str | None = None,
 ) -> str:
     session_id = str((session_snapshot or {}).get("session_id") or "")
+    short_session_id = _short_session_id(session_id)
     participants = [
         participant
         for participant in (session_snapshot or {}).get("participants") or []
@@ -5700,44 +5739,44 @@ def _render_sidebar(
     current_scene, current_beat_id, current_beat_title = _scene_and_beat(session_snapshot or {})
     primary_links = [
         _app_link(
-            label="Sessions",
+            label="会话",
             href="/app/sessions",
             active=active_section == "sessions",
-            meta="index / group / launcher / setup",
+            meta="Sessions",
         ),
         _app_link(
-            label="Keeper",
+            label="主持人",
             href=(f"/app/sessions/{session_id}/keeper" if session_id else "/app/sessions"),
             active=active_section == "keeper",
-            meta="主持人工作区",
+            meta="Keeper Workspace",
             disabled=not session_id,
         ),
         _app_link(
-            label="Investigator",
+            label="调查员",
             href=(
                 f"/app/sessions/{session_id}/investigator/{default_investigator_id}"
                 if session_id and default_investigator_id
                 else "/app/sessions"
             ),
             active=active_section == "investigator",
-            meta=("调查员工作区" if default_investigator_id else "先选择会话"),
+            meta=("Investigator" if default_investigator_id else "先选择会话"),
             disabled=not (session_id and default_investigator_id),
         ),
         _app_link(
-            label="Knowledge",
+            label="资料",
             href=(
                 f"/app/knowledge?{urlencode({'session_id': session_id})}"
                 if session_id
                 else "/app/knowledge"
             ),
             active=active_section == "knowledge",
-            meta="资料 / 模板卡 / 扫描",
+            meta="Knowledge",
         ),
         _app_link(
-            label="Recap / Review",
+            label="回顾 / 审查",
             href=(f"/app/sessions/{session_id}/recap" if session_id else "/app/sessions"),
             active=active_section == "recap",
-            meta="回顾 / 审阅 / closeout",
+            meta="Recap / Review",
             disabled=not session_id,
         ),
     ]
@@ -5762,12 +5801,12 @@ def _render_sidebar(
         )
         context_html = f"""
           <section class="context-card">
-            <h2>Current Session</h2>
+            <h2>当前会话</h2>
             <div class="context-stack">
               <div>
-                <p class="eyebrow">Session</p>
+                <p class="eyebrow">Current Session</p>
                 <p><strong>{escape(session_title)}</strong></p>
-                <p class="meta-line"><code>{escape(session_id)}</code></p>
+                <span class="session-short-id mono">{escape(short_session_id)}</span>
               </div>
               <div class="pill-row">
                 {_status_pill((session_snapshot or {}).get("status"))}
@@ -5779,26 +5818,36 @@ def _render_sidebar(
                 <li>KP：{escape(str((session_snapshot or {}).get("keeper_name") or "KP"))}</li>
                 <li>分组：{group_value}</li>
               </ul>
+              <details class="web-shell-advanced">
+                <summary>高级 / Debug</summary>
+                <p>完整 session id：<code>{escape(session_id)}</code></p>
+              </details>
             </div>
           </section>
           <section class="context-card">
-            <h2>Workspace Links</h2>
+            <h2>工作区</h2>
             <div class="link-stack">
-              <a class="context-link" href="/app/sessions/{session_id}"><span>Session Overview</span><span class="nav-meta">launcher</span></a>
-              <a class="context-link" href="/app/sessions/{session_id}/keeper"><span>Keeper Workspace</span><span class="nav-meta">主持人</span></a>
+              <a class="context-link" href="/app/sessions/{session_id}"><span>会话总览</span><span class="nav-meta">Session Overview</span></a>
+              <a class="context-link" href="/app/sessions/{session_id}/keeper"><span>主持人工作区</span><span class="nav-meta">Keeper Workspace</span></a>
               {investigator_links or '<p class="empty">当前没有可进入的调查员工作区。</p>'}
-              <a class="context-link" href="/app/sessions/{session_id}/recap"><span>Recap / Review</span><span class="nav-meta">时间线</span></a>
+              <a class="context-link" href="/app/sessions/{session_id}/recap"><span>回顾 / 审查</span><span class="nav-meta">Recap / Review</span></a>
             </div>
           </section>
         """
     return f"""
       <section class="brand">
-        <p class="brand-kicker">Call of Cthulhu 7e</p>
-        <h1>Local Web App Shell</h1>
-        <p>Launcher 只负责打开本地服务与 demo 入口；sessions / keeper / investigator / demo workspace 才是主要 workflow 表面。</p>
+        <p class="brand-kicker">internal / local web app</p>
+        <h1>本地跑团工作台</h1>
+        <p><strong>Local CoC Workspace</strong><br />Launcher 只负责打开本地服务；主要流程在这里完成：会话、主持人、调查员、资料和审查。</p>
+        <details class="web-shell-advanced">
+          <summary>高级 / Debug</summary>
+          <p>Legacy identity: Local Web App Shell</p>
+          <p>Launcher 只负责打开本地服务与 demo 入口；sessions / keeper / investigator / demo workspace 是 legacy workflow 描述。</p>
+          <p>Call of Cthulhu 7e · internal workflow surface</p>
+        </details>
       </section>
       <section class="nav-group">
-        <h2>Navigation</h2>
+        <h2>导航</h2>
         <div class="nav-stack">
           {"".join(primary_links)}
         </div>
@@ -10406,21 +10455,26 @@ def _render_experimental_ai_demo_page(
     )
     body = (
         _page_head(
-            eyebrow="Local Web App Shell",
-            title="AI KP + AI Investigator Demo Harness",
-        summary="当前本地 Web App Shell 的受控 demo 操作台：把 launcher demo boot、bounded supervised observer、单轮实验与 rerun / fresh 回链收进同一工作表面。仍是 experimental / non-authoritative，不是完整自动 runtime。",
+            eyebrow="internal / local web app · Local CoC Table",
+            title="本地克苏鲁跑团桌面",
+            summary="继续本地会话、推进一轮人工监督草稿、审查 AI 草稿。所有内容仍需人工审查。",
             actions=[
                 (
-                    "Demo Setup / Fresh",
+                    "开始 / 继续",
                     _experimental_ai_demo_setup_boot_href_with_recall(
                         fresh=True,
                         recall=next_last_run_recall,
                     ),
                     "secondary",
                 ),
-                ("Keeper Workspace", f"/app/sessions/{session_id}/keeper", "ghost"),
-                ("Session Overview", f"/app/sessions/{session_id}", "ghost"),
+                ("主持人工作区", f"/app/sessions/{session_id}/keeper", "ghost"),
+                ("会话总览", f"/app/sessions/{session_id}", "ghost"),
             ],
+        )
+        + (
+            '<div class="local-safety-banner">'
+            "仅本地 · AI 草稿需人工审查 · 不自动执行 recovery · 不自动写入生产状态"
+            "</div>"
         )
         + _notice_block(notice)
         + _detail_block(detail)

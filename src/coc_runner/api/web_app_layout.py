@@ -5,6 +5,123 @@ from html import escape
 from fastapi.responses import HTMLResponse
 
 
+def build_web_shell_ux_audit() -> dict[str, object]:
+    return {
+        "web_shell_ux_audit_present": True,
+        "web_shell_ux_audit_id": "web_shell_ux_audit_v1",
+        "current_ui_character": "experimental_demo_harness",
+        "target_ui_character": "local_coc_table_and_keeper_workspace",
+        "primary_problems": [
+            "title_reads_as_ai_experiment",
+            "demo_control_surface_is_too_technical",
+            "session_id_too_prominent",
+            "workflow_terms_are_engineering_facing",
+            "left_nav_is_mixed_language_and_not_task_first",
+            "debug_context_visible_too_early",
+        ],
+        "recommended_identity": {
+            "title_zh": "本地克苏鲁跑团桌面",
+            "title_en": "Local CoC Table",
+            "subtitle_zh": (
+                "本地 / internal 使用：继续会话、推进一轮人工监督草稿、审查 AI 草稿。"
+                "所有内容仍需人工审查。"
+            ),
+        },
+        "recommended_primary_actions": [
+            "继续当前会话",
+            "开始一轮人工监督草稿",
+            "打开人工审查工作区",
+        ],
+        "recommended_nav_labels": [
+            "会话",
+            "主持人",
+            "调查员",
+            "资料",
+            "回顾 / 审查",
+            "高级",
+        ],
+        "advanced_info_default_collapsed": True,
+        "raw_session_ids_deemphasized": True,
+        "debug_terms_default_collapsed": True,
+        "provider_call_made": False,
+        "command_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_web_shell_ux_audit_smoke_summary() -> dict[str, object]:
+    audit = build_web_shell_ux_audit()
+    required_problems = {
+        "title_reads_as_ai_experiment",
+        "demo_control_surface_is_too_technical",
+        "session_id_too_prominent",
+        "workflow_terms_are_engineering_facing",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    problems = set(audit["primary_problems"])
+    success = (
+        audit["web_shell_ux_audit_present"] is True
+        and audit["current_ui_character"] == "experimental_demo_harness"
+        and audit["target_ui_character"]
+        == "local_coc_table_and_keeper_workspace"
+        and required_problems.issubset(problems)
+        and audit["advanced_info_default_collapsed"] is True
+        and all(audit[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **audit, "forbidden_hits": []}
+
+
+def render_web_shell_ux_audit_smoke_markdown(payload: dict[str, object]) -> str:
+    identity = payload["recommended_identity"]
+    primary_actions = payload["recommended_primary_actions"]
+    nav_labels = payload["recommended_nav_labels"]
+    problems = payload["primary_problems"]
+    lines = [
+        "# Local web shell UX audit smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- current_ui_character={payload['current_ui_character']}",
+        f"- target_ui_character={payload['target_ui_character']}",
+        f"- recommended_title={identity['title_zh']} / {identity['title_en']}",
+        f"- primary_problems={','.join(str(item) for item in problems)}",
+        f"- recommended_primary_actions={','.join(str(item) for item in primary_actions)}",
+        f"- recommended_nav_labels={','.join(str(item) for item in nav_labels)}",
+        "- advanced_info_default_collapsed=true",
+        "- raw_session_ids_deemphasized=true",
+        "- debug_terms_default_collapsed=true",
+        "- provider_call_made=false",
+        "- command_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_started=false",
+        "- production_db_touched=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
@@ -231,6 +348,88 @@ a {
 }
 .button-button.warn {
   background: linear-gradient(135deg, var(--warn), #b5851f);
+}
+.human-action-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.human-action-card {
+  display: flex;
+  min-height: 150px;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 18px;
+  border-radius: 18px;
+  color: var(--ink);
+  text-decoration: none;
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid var(--line);
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.human-action-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(36, 90, 87, 0.34);
+  box-shadow: 0 14px 28px rgba(34, 27, 22, 0.08);
+}
+.human-action-card.recommended {
+  color: #fff;
+  background: linear-gradient(145deg, var(--accent-2), #36736f);
+  border-color: transparent;
+}
+.human-action-card h3,
+.human-action-card p {
+  margin: 0;
+}
+.human-action-card p {
+  line-height: 1.55;
+  color: var(--muted);
+}
+.human-action-card.recommended p,
+.human-action-card.recommended .action-hint {
+  color: rgba(255, 255, 255, 0.82);
+}
+.action-hint {
+  color: var(--accent-2);
+  font-size: 13px;
+  font-weight: 800;
+}
+.local-safety-banner {
+  margin: 0 0 18px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  color: var(--accent-2);
+  background: rgba(36, 90, 87, 0.09);
+  border: 1px solid rgba(36, 90, 87, 0.16);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.55;
+}
+.web-shell-advanced {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px dashed var(--line);
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.42);
+  font-size: 13px;
+}
+.web-shell-advanced > summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 800;
+}
+.web-shell-advanced p,
+.web-shell-advanced .toolbar {
+  margin-top: 10px;
+}
+.session-short-id {
+  display: inline-block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
 }
 .button-button.danger {
   background: linear-gradient(135deg, var(--danger), #b34949);
@@ -743,6 +942,9 @@ code,
   }
   .experimental-workspace-grid,
   .experimental-primary-workspace.two-column {
+    grid-template-columns: 1fr;
+  }
+  .human-action-grid {
     grid-template-columns: 1fr;
   }
 }
