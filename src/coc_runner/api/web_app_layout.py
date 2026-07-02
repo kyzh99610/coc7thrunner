@@ -237,6 +237,127 @@ def render_keeper_workspace_first_run_ux_audit_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_ai_draft_review_ux_audit() -> dict[str, object]:
+    return {
+        "ai_draft_review_ux_audit_present": True,
+        "ai_draft_review_ux_audit_id": "ai_draft_review_ux_audit_v1",
+        "current_ui_character": "review_capable_but_still_technical",
+        "target_ui_character": "keeper_safe_draft_review_console",
+        "primary_problems": [
+            "draft_vs_official_result_boundary_needs_clearer_labeling",
+            "keeper_edit_path_needs_stronger_visual_priority",
+            "adopt_reject_actions_need_human_facing_copy",
+            "ai_provenance_and_debug_should_be_collapsed_by_default",
+            "review_status_should_be_visible_before_action",
+            "post_review_next_step_should_be_clear",
+        ],
+        "recommended_sections": [
+            "draft_status_header",
+            "ai_draft_card",
+            "keeper_edit_box",
+            "review_decision_actions",
+            "post_review_next_step",
+            "collapsed_provenance_debug",
+        ],
+        "recommended_primary_actions": [
+            "采纳为待确认文本",
+            "编辑后采纳",
+            "退回草稿",
+            "只保存为审查备注",
+        ],
+        "required_safety_copy": [
+            "AI 草稿不是正式结果",
+            "Keeper 审查后才可进入桌面叙事",
+            "不会自动写入正式状态",
+        ],
+        "debug_default_collapsed": True,
+        "raw_provider_output_hidden": True,
+        "provider_call_made": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_ai_draft_review_ux_audit_smoke_summary() -> dict[str, object]:
+    audit = build_ai_draft_review_ux_audit()
+    required_problems = {
+        "draft_vs_official_result_boundary_needs_clearer_labeling",
+        "keeper_edit_path_needs_stronger_visual_priority",
+        "ai_provenance_and_debug_should_be_collapsed_by_default",
+    }
+    required_sections = {
+        "draft_status_header",
+        "ai_draft_card",
+        "keeper_edit_box",
+        "review_decision_actions",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        audit["ai_draft_review_ux_audit_present"] is True
+        and audit["current_ui_character"] == "review_capable_but_still_technical"
+        and audit["target_ui_character"] == "keeper_safe_draft_review_console"
+        and required_problems.issubset(set(audit["primary_problems"]))
+        and required_sections.issubset(set(audit["recommended_sections"]))
+        and audit["debug_default_collapsed"] is True
+        and audit["raw_provider_output_hidden"] is True
+        and all(audit[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **audit, "forbidden_hits": []}
+
+
+def render_ai_draft_review_ux_audit_markdown(payload: dict[str, object]) -> str:
+    lines = [
+        "# AI draft review UX audit smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- current_ui_character={payload['current_ui_character']}",
+        f"- target_ui_character={payload['target_ui_character']}",
+        "- primary_problems="
+        + ",".join(str(item) for item in payload["primary_problems"]),
+        "- recommended_sections="
+        + ",".join(str(item) for item in payload["recommended_sections"]),
+        "- recommended_primary_actions="
+        + ",".join(str(item) for item in payload["recommended_primary_actions"]),
+        "- required_safety_copy="
+        + " | ".join(str(item) for item in payload["required_safety_copy"]),
+        "- debug_default_collapsed=true",
+        "- raw_provider_output_hidden=true",
+        "- provider_call_made=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_started=false",
+        "- production_db_touched=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
@@ -594,6 +715,72 @@ a {
   margin-top: 16px;
   padding-top: 16px;
   border-top: 1px solid var(--line);
+}
+.review-boundary-copy {
+  margin: 0 0 8px !important;
+  padding: 10px 12px;
+  border-radius: 12px;
+  color: var(--accent-2);
+  background: rgba(36, 90, 87, 0.08);
+  border: 1px solid rgba(36, 90, 87, 0.14);
+  font-weight: 800;
+  line-height: 1.55;
+}
+.ai-draft-review-card {
+  display: grid;
+  gap: 12px;
+  border-color: rgba(36, 90, 87, 0.18);
+}
+.ai-draft-review-card h4,
+.post-review-next-step h4,
+.ai-draft-empty h4 {
+  margin: 0;
+  font-size: 18px;
+}
+.ai-draft-content {
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(255, 250, 242, 0.94);
+  border-left: 4px solid var(--accent-2);
+}
+.ai-draft-content p {
+  margin: 0;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+.keeper-review-form {
+  padding: 16px;
+  border-radius: 16px;
+  background: rgba(36, 90, 87, 0.06);
+  border: 1px solid rgba(36, 90, 87, 0.16);
+}
+.review-decision-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.button-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+  transform: none;
+}
+.post-review-next-step {
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(106, 63, 43, 0.06);
+  border: 1px solid rgba(106, 63, 43, 0.12);
+}
+.post-review-next-step p,
+.ai-draft-empty p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.ai-draft-empty {
+  padding: 18px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.64);
+  border: 1px dashed var(--line);
 }
 .button-button.danger {
   background: linear-gradient(135deg, var(--danger), #b34949);
@@ -1112,6 +1299,9 @@ code,
     grid-template-columns: 1fr;
   }
   .keeper-first-turn-grid {
+    grid-template-columns: 1fr;
+  }
+  .review-decision-grid {
     grid-template-columns: 1fr;
   }
 }

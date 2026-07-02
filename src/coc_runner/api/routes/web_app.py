@@ -8331,7 +8331,13 @@ def _render_draft_cards(
     assistant_adoption: dict[str, str] | None = None,
 ) -> str:
     if not drafts:
-        return '<p class="empty">当前没有待审草稿。</p>'
+        return (
+            '<div class="ai-draft-empty">'
+            '<h4>暂无 AI 草稿</h4>'
+            '<p>暂无 AI 草稿；开始一轮人工监督草稿后会显示在这里。</p>'
+            '<p class="helper">当前没有待审草稿。</p>'
+            "</div>"
+        )
     cards: list[str] = []
     for draft in drafts[:4]:
         draft_id = str(draft.get("draft_id") or "draft")
@@ -8348,30 +8354,24 @@ def _render_draft_cards(
         )
         cards.append(
             f"""
-            <article class="list-card">
+            <article class="list-card ai-draft-review-card">
               <div class="list-head">
-                <h3>{escape(_excerpt(draft.get('draft_text'), limit=56) or '未命名草稿')}</h3>
-                <span class="tag warn">{escape(str(draft.get('risk_level') or 'low'))}</span>
+                <div>
+                  <p class="eyebrow">AI 生成草稿</p>
+                  <h4>{escape(_excerpt(draft.get('draft_text'), limit=56) or '未命名草稿')}</h4>
+                </div>
+                <span class="tag warn">{escape(str(draft.get('review_status') or 'pending'))} · 需审查</span>
               </div>
-              <p>{escape(_excerpt(draft.get('rationale_summary') or '待人工审核'))}</p>
-              {ai_provenance_html}
-              <p class="helper review-gate-note">审核提示：AI 草稿不会自动改写权威历史；若 provenance 显示 version stale，请重新生成或人工编辑后再决定。</p>
-              {_render_draft_generation_preview(draft, local_context=draft_local_context)}
-              <form method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/assistant">
-                <button class="button-button secondary" type="submit">为这条草稿生成审阅说明</button>
-              </form>
-              {_render_draft_generation_source_echo(
-                  draft,
-                  local_context=draft_local_context,
-                  assistant_scope=assistant_scope,
-                  assistant_adoption=assistant_adoption,
-                  draft_id=draft_id,
-              )}
-              <form method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/review">
+              <div class="ai-draft-content">
+                <p>{escape(str(draft.get('draft_text') or '当前草稿没有可显示文本。'))}</p>
+              </div>
+              <p class="helper">请检查语气、线索公开、规则影响与玩家可见性。</p>
+              <form class="keeper-review-form" method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/review">
                 <input type="hidden" name="reviewer_id" value="{escape(reviewer_id)}" />
                 <label>
-                  editor_notes（可选）
-                  <textarea id="{escape(note_target_id)}" name="editor_notes" rows="2" placeholder="可选。顺手留一句审阅说明。"></textarea>
+                  <strong>Keeper 审查文本</strong>
+                  <span class="helper">你可以直接修改 AI 草稿，再决定是否采纳。</span>
+                  <textarea id="{escape(note_target_id)}" name="editor_notes" rows="5" placeholder="写下修改后的文本或审阅说明；留空也不会触发自动写入。"></textarea>
                 </label>
                 {_render_assistant_adopt_button(
                     assistant_adoption=assistant_adoption,
@@ -8398,9 +8398,11 @@ def _render_draft_cards(
                     )
                     else ""
                 }
-                <div class="inline-form-grid">
-                  <button class="button-button secondary" type="submit" name="decision" value="approve">批准草稿</button>
-                  <button class="button-button danger" type="submit" name="decision" value="reject">驳回草稿</button>
+                <div class="review-decision-grid">
+                  <button class="button-button ghost" type="button" disabled aria-disabled="true" title="稍后实现：当前后端没有仅保存待确认文本的独立状态。">采纳为待确认文本 · 稍后实现</button>
+                  <button class="button-button secondary" type="submit" name="decision" value="approve">编辑后采纳</button>
+                  <button class="button-button danger" type="submit" name="decision" value="reject">退回草稿</button>
+                  <button class="button-button ghost" type="button" disabled aria-disabled="true" title="稍后实现：当前后端没有只保存审查备注的独立动作。">只保存为审查备注 · 稍后实现</button>
                 </div>
               </form>
               {
@@ -8410,9 +8412,38 @@ def _render_draft_cards(
                   if (completion_notices or {}).get(draft_id)
                   else ""
               }
-              <div class="toolbar">
-                <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/keeper#draft-review-targets">旧版草稿审阅区</a>
-              </div>
+              <section class="post-review-next-step">
+                <h4>审查后下一步</h4>
+                <p>确认文本后，再决定是否公开线索、推进场景或记录为回顾。</p>
+              </section>
+              <form method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/assistant">
+                <button class="button-button ghost" type="submit" aria-label="为这条草稿生成审阅说明">生成审阅说明草稿</button>
+              </form>
+              <details class="web-shell-advanced ai-draft-provenance">
+                <summary>高级 / Debug / Provenance</summary>
+                <p>风险级别：{escape(str(draft.get('risk_level') or 'low'))}</p>
+                <p>理由摘要：{escape(_excerpt(draft.get('rationale_summary') or '待人工审核'))}</p>
+                {ai_provenance_html}
+                <p class="helper review-gate-note">审核提示：AI 草稿不会自动改写权威历史；若 provenance 显示 version stale，请重新生成或人工编辑后再决定。</p>
+                {_render_draft_generation_preview(draft, local_context=draft_local_context)}
+              </details>
+              <details class="web-shell-advanced ai-draft-provenance">
+                <summary>高级 / Debug / 生成来源</summary>
+                {_render_draft_generation_source_echo(
+                    draft,
+                    local_context=draft_local_context,
+                    assistant_scope=assistant_scope,
+                    assistant_adoption=assistant_adoption,
+                    draft_id=draft_id,
+                ) or '<p class="empty">当前没有额外生成来源回显。</p>'}
+              </details>
+              <details class="web-shell-advanced">
+                <summary>高级 / Debug</summary>
+                <p>Legacy label: Draft Review</p>
+                <div class="toolbar">
+                  <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/keeper#draft-review-targets">旧版草稿审阅区</a>
+                </div>
+              </details>
             </article>
             """
         )
@@ -9108,9 +9139,14 @@ def _render_keeper_workspace_page(
                 </article>
                 <article id="keeper-draft-review" class="list-card">
                   <div class="list-head">
-                    <h3>Draft Review</h3>
-                    <span class="tag warn">{escape(str(len(keeper_view.get('visible_draft_actions') or [])))}</span>
+                    <div>
+                      <p class="eyebrow">Keeper review gate</p>
+                      <h3>AI 草稿审查</h3>
+                    </div>
+                    <span class="tag warn">草稿 · 需 Keeper 审查</span>
                   </div>
+                  <p class="review-boundary-copy">AI 草稿不是正式结果；Keeper 审查后才可进入桌面叙事。</p>
+                  <p class="helper">不会自动写入正式状态。当前有 {escape(str(len(keeper_view.get('visible_draft_actions') or [])))} 条待审草稿。</p>
                   <div class="card-list">
                     {_render_draft_cards(
                         list(keeper_view.get('visible_draft_actions') or []),
@@ -9120,9 +9156,13 @@ def _render_keeper_workspace_page(
                         current_state_version=keeper_view.get('state_version'),
                         completion_notices=draft_completion_notices,
                         assistant_scope=assistant_scope,
-                        assistant_adoption=assistant_adoption,
+                      assistant_adoption=assistant_adoption,
                     )}
                   </div>
+                  <details class="web-shell-advanced">
+                    <summary>高级 / Debug</summary>
+                    <p>Legacy section: Draft Review</p>
+                  </details>
                 </article>
               </div>
             </section>
