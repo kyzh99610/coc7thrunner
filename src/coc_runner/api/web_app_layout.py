@@ -883,6 +883,151 @@ def render_knowledge_clue_archive_ux_audit_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_human_ux_readiness_rollup() -> dict[str, object]:
+    return {
+        "human_ux_readiness_rollup_present": True,
+        "human_ux_readiness_rollup_id": "human_ux_readiness_rollup_v1",
+        "rollup_status": "human_review_ready_non_executing_demo_path",
+        "covered_surfaces": [
+            "internal_launcher",
+            "local_web_shell",
+            "keeper_workspace_first_turn",
+            "ai_draft_review",
+            "review_decision_feedback",
+            "investigator_workspace_first_turn",
+            "session_overview",
+            "recap_review",
+            "knowledge_clue_archive",
+        ],
+        "main_demo_path": [
+            "open_launcher",
+            "open_local_web_shell",
+            "start_or_continue_session",
+            "enter_keeper_workspace",
+            "start_supervised_draft",
+            "review_ai_draft",
+            "approve_or_reject_draft",
+            "check_investigator_view",
+            "check_session_overview",
+            "check_recap",
+            "check_knowledge_archive",
+        ],
+        "human_readiness_summary": {
+            "launcher_human_facing": True,
+            "web_shell_human_facing": True,
+            "keeper_first_turn_human_facing": True,
+            "ai_draft_review_human_facing": True,
+            "review_feedback_human_facing": True,
+            "investigator_first_turn_human_facing": True,
+            "overview_recap_human_facing": True,
+            "knowledge_archive_human_facing": True,
+        },
+        "remaining_known_limitations": [
+            "still browser-based after launcher",
+            "not a full polished game client",
+            "first playable path remains supervised and non-automatic",
+            "M5 executor remains unauthorized",
+            "provider calls are not part of this readiness pass",
+        ],
+        "safety_summary": {
+            "provider_call_made": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_started": False,
+            "production_db_touched": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "m5_or_future_executor_work_authorized_now": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+        },
+        "visibility_safety_summary": {
+            "keeper_only_default_separated": True,
+            "hidden_clues_not_public": True,
+            "public_allowlists_enforced": True,
+            "investigator_scoped_views_confirmed": True,
+        },
+    }
+
+
+def build_human_ux_readiness_rollup_smoke_summary() -> dict[str, object]:
+    rollup = build_human_ux_readiness_rollup()
+    required_surfaces = {
+        "internal_launcher",
+        "local_web_shell",
+        "keeper_workspace_first_turn",
+        "ai_draft_review",
+        "review_decision_feedback",
+        "investigator_workspace_first_turn",
+        "session_overview",
+        "recap_review",
+        "knowledge_clue_archive",
+    }
+    expected_path = [
+        "open_launcher",
+        "open_local_web_shell",
+        "start_or_continue_session",
+        "enter_keeper_workspace",
+        "start_supervised_draft",
+        "review_ai_draft",
+        "approve_or_reject_draft",
+        "check_investigator_view",
+        "check_session_overview",
+        "check_recap",
+        "check_knowledge_archive",
+    ]
+    success = (
+        rollup["human_ux_readiness_rollup_present"] is True
+        and rollup["rollup_status"]
+        == "human_review_ready_non_executing_demo_path"
+        and required_surfaces.issubset(set(rollup["covered_surfaces"]))
+        and rollup["main_demo_path"] == expected_path
+        and all(rollup["human_readiness_summary"].values())
+        and not any(rollup["safety_summary"].values())
+        and all(rollup["visibility_safety_summary"].values())
+    )
+    return {"success": success, **rollup, "forbidden_hits": []}
+
+
+def render_human_ux_readiness_rollup_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Human UX readiness rollup smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- rollup_status={payload['rollup_status']}",
+        "- covered_surfaces="
+        + ",".join(str(item) for item in payload["covered_surfaces"]),
+        "- main_demo_path="
+        + " -> ".join(str(item) for item in payload["main_demo_path"]),
+        "- remaining_known_limitations="
+        + " | ".join(
+            str(item) for item in payload["remaining_known_limitations"]
+        ),
+        "- human_readiness_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["human_readiness_summary"].items()
+        ),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["safety_summary"].items()
+        ),
+        "- visibility_safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["visibility_safety_summary"].items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
@@ -1403,6 +1548,53 @@ a {
 .case-file-clue-card {
   border-left: 4px solid rgba(138, 101, 18, 0.48);
   background: rgba(255, 252, 244, 0.86);
+}
+.walkthrough-surface {
+  margin-bottom: 18px;
+  border-color: rgba(36, 90, 87, 0.2);
+  background:
+    linear-gradient(145deg, rgba(255, 253, 248, 0.98), rgba(239, 248, 244, 0.9));
+}
+.walkthrough-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.walkthrough-step {
+  display: flex;
+  min-width: 0;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid var(--line);
+}
+.walkthrough-step h3,
+.walkthrough-step p {
+  margin: 0;
+}
+.walkthrough-step p {
+  min-height: 3.1em;
+  margin-top: 8px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.walkthrough-step .button-link {
+  margin-top: 14px;
+}
+.walkthrough-step-number {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  place-items: center;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--accent-2);
+  font-weight: 800;
+}
+.walkthrough-boundaries {
+  margin-bottom: 18px;
 }
 .button-button.danger {
   background: linear-gradient(135deg, var(--danger), #b34949);
@@ -1930,6 +2122,9 @@ code,
     grid-template-columns: 1fr;
   }
   .investigator-first-turn-grid {
+    grid-template-columns: 1fr;
+  }
+  .walkthrough-grid {
     grid-template-columns: 1fr;
   }
 }

@@ -7870,6 +7870,189 @@ def _render_setup_page(
     )
 
 
+def _render_first_playable_walkthrough_page(
+    *,
+    latest_session: dict[str, Any] | None,
+) -> HTMLResponse:
+    session = latest_session or {}
+    session_id = str(session.get("session_id") or "")
+    participants = [
+        item
+        for item in session.get("participants") or []
+        if isinstance(item, dict)
+    ]
+    investigators = _human_investigators(
+        participants,
+        keeper_id=session.get("keeper_id"),
+    )
+    first_investigator_id = str(
+        (investigators[0].get("actor_id") if investigators else "") or ""
+    )
+    overview_href = f"/app/sessions/{session_id}" if session_id else "/app/sessions"
+    keeper_href = (
+        f"/app/sessions/{session_id}/keeper" if session_id else "/app/sessions"
+    )
+    supervised_href = (
+        f"/app/sessions/{session_id}/experimental-ai-demo"
+        "#experimental-demo-one-shot-control"
+        if session_id
+        else "/app/setup"
+    )
+    investigator_href = (
+        f"/app/sessions/{session_id}/investigator/{first_investigator_id}"
+        if session_id and first_investigator_id
+        else overview_href
+    )
+    recap_href = (
+        f"/app/sessions/{session_id}/recap" if session_id else "/app/sessions"
+    )
+    knowledge_href = (
+        f"/app/knowledge?{urlencode({'session_id': session_id})}"
+        if session_id
+        else "/app/knowledge"
+    )
+    steps = [
+        (
+            "打开本地跑团桌面",
+            "从 launcher 进入 Local CoC Table。",
+            "/app/sessions",
+            "打开桌面",
+        ),
+        (
+            "开始或继续会话",
+            "选择已有会话，或创建一局新的本地会话。",
+            overview_href if session_id else "/app/setup",
+            "开始 / 继续",
+        ),
+        (
+            "进入主持人工作区",
+            "先确认当前场景、桌面状态和待审内容。",
+            keeper_href,
+            "打开 Keeper Workspace",
+        ),
+        (
+            "开始一轮人工监督草稿",
+            "进入现有 bounded supervised draft 控制；不会自动采纳结果。",
+            supervised_href,
+            "打开监督草稿",
+        ),
+        (
+            "审查 AI 草稿",
+            "检查语气、线索公开、规则影响与玩家可见性。",
+            f"{keeper_href}#keeper-draft-review",
+            "查看待审草稿",
+        ),
+        (
+            "编辑后采纳或退回草稿",
+            "沿用现有 approve/reject 表单，决定是否写入当前会话历史。",
+            f"{keeper_href}#keeper-draft-review",
+            "进入审查决定",
+        ),
+        (
+            "检查调查员视图",
+            "确认玩家只看到该调查员可见的信息。",
+            investigator_href,
+            "打开 Investigator Workspace",
+        ),
+        (
+            "查看会话总览与回顾",
+            "从 Overview 看当前故事状态，再到 Recap 检查公开回顾。",
+            recap_href,
+            "查看 Overview / Recap",
+        ),
+        (
+            "查看案件资料",
+            "检查 public/shared_clue，并确认受限线索没有进入玩家区域。",
+            knowledge_href,
+            "打开 Knowledge / Clue Archive",
+        ),
+    ]
+    step_html = "".join(
+        f"""
+        <article class="walkthrough-step">
+          <span class="walkthrough-step-number">{index}</span>
+          <div>
+            <h3>{escape(title)}</h3>
+            <p>{escape(helper)}</p>
+            <a class="button-link ghost" href="{escape(href, quote=True)}">{escape(label)}</a>
+          </div>
+        </article>
+        """
+        for index, (title, helper, href, label) in enumerate(steps, start=1)
+    )
+    body = (
+        _page_head(
+            eyebrow="First Playable Walkthrough",
+            title="首次可玩路径",
+            summary="这是一条人工监督 demo 路径：AI 草稿不会自动成为正式结果，Keeper 始终需要审查。",
+            actions=[
+                ("开始 / 继续会话", overview_href, ""),
+                ("返回会话列表", "/app/sessions", "ghost"),
+            ],
+        )
+        + f"""
+        <div class="local-safety-banner">
+          只读导航 · 不调用 provider · 不执行 recovery · 不自动推进 table-loop · M5 未授权
+        </div>
+        <section class="surface walkthrough-surface">
+          <div class="surface-header">
+            <div>
+              <h2>人工监督 Demo Checklist</h2>
+              <p>按顺序走完现有页面；每一步都需要人类明确选择下一步。</p>
+            </div>
+            <span class="tag success">9 步</span>
+          </div>
+          <div class="walkthrough-grid">{step_html}</div>
+        </section>
+        <section class="content-grid walkthrough-boundaries">
+          <section class="surface">
+            <div class="surface-header">
+              <div>
+                <h2>不会自动发生的事</h2>
+                <p>这份 walkthrough 只提供导航，不会执行任何动作。</p>
+              </div>
+            </div>
+            <ul class="meta-list">
+              <li>不会自动调用 provider</li>
+              <li>不会自动执行 recovery</li>
+              <li>不会自动开始下一轮 table-loop</li>
+              <li>不会自动授权 M5 executor</li>
+              <li>不会自动公开 Keeper-only / hidden 内容</li>
+            </ul>
+          </section>
+          <section class="surface">
+            <div class="surface-header">
+              <div>
+                <h2>当前限制</h2>
+                <p>这是 readiness guide，不是商业客户端或无人值守运行器。</p>
+              </div>
+            </div>
+            <ul class="meta-list">
+              <li>当前仍是本地浏览器工作台，不是完整商业游戏客户端。</li>
+              <li>这条路径是人工监督 demo，不是无人值守跑团。</li>
+              <li>真实 provider / executor / M5 仍未授权。</li>
+            </ul>
+          </section>
+        </section>
+        <details class="web-shell-advanced">
+          <summary>高级 / Debug</summary>
+          <p>当前 walkthrough session：<code>{escape(session_id or 'none')}</code></p>
+          <p>route_mode=read_only_navigation</p>
+          <p>provider_call_made=false · command_executed=false · m5_authorized=false</p>
+        </details>
+        """
+    )
+    sidebar_snapshot = session if session_id else None
+    return render_web_app_shell(
+        title="首次可玩路径",
+        sidebar_html=_render_sidebar(
+            active_section="sessions",
+            session_snapshot=sidebar_snapshot,
+        ),
+        body_html=body,
+    )
+
+
 def _render_sessions_page(*, sessions: list[dict[str, Any]]) -> HTMLResponse:
     grouped: dict[str, list[dict[str, Any]]] = {}
     order: list[str] = []
@@ -7914,6 +8097,7 @@ def _render_sessions_page(*, sessions: list[dict[str, Any]]) -> HTMLResponse:
             summary="现有 launcher / group / recap / keeper / investigator 已经具备后端语义，这里把它们收成统一入口，并把 create flow 收进 app shell。",
             actions=[
                 ("创建新局", "/app/setup", ""),
+                ("首次可玩路径", "/app/first-playable", "secondary"),
                 ("准备资料", "/app/knowledge", "secondary"),
                 ("旧版 Session 列表", "/playtest/sessions", "ghost"),
             ],
@@ -12366,6 +12550,17 @@ def _render_app_investigator_from_service(
 @router.get("/", include_in_schema=False)
 def web_app_root() -> RedirectResponse:
     return RedirectResponse(url="/app/sessions", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@router.get("/first-playable", response_class=HTMLResponse)
+def web_app_first_playable(
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    sessions = service.list_sessions()
+    latest_session = sessions[0].model_dump(mode="json") if sessions else None
+    return _render_first_playable_walkthrough_page(
+        latest_session=latest_session,
+    )
 
 
 @router.get("/setup", response_class=HTMLResponse)
