@@ -65,6 +65,7 @@ from coc_runner.domain.models import (
     StartCombatContextRequest,
     UpdateKeeperPromptRequest,
     UpdateSessionLifecycleRequest,
+    VisibilityScope,
     ViewerRole,
 )
 from coc_runner.domain.scenario_examples import (
@@ -8034,6 +8035,316 @@ def _render_audit_cards(
     )
 
 
+_PUBLIC_RECAP_VISIBILITY_SCOPES = {
+    VisibilityScope.PUBLIC.value,
+    VisibilityScope.SHARED_CLUE.value,
+}
+
+
+def _public_recap_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        item
+        for item in items
+        if isinstance(item, dict)
+        and str(item.get("visibility_scope") or "")
+        in _PUBLIC_RECAP_VISIBILITY_SCOPES
+    ]
+
+
+def _render_public_event_cards(
+    events: list[dict[str, Any]],
+    *,
+    empty_text: str,
+    limit: int = 6,
+) -> str:
+    items = events[:limit]
+    if not items:
+        return f'<p class="empty">{escape(empty_text)}</p>'
+    return "".join(
+        f"""
+        <article class="list-card">
+          <div class="list-head">
+            <h3>{escape(str(item.get('text') or '公开事件'))}</h3>
+            <span class="tag success">玩家可见</span>
+          </div>
+          <p class="list-meta">{escape(str(item.get('created_at') or ''))}</p>
+        </article>
+        """
+        for item in items
+    )
+
+
+def _render_session_overview_human_surface(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+) -> str:
+    participants = [
+        item
+        for item in snapshot.get("participants") or []
+        if isinstance(item, dict)
+    ]
+    participant_by_id = _participant_map(participants)
+    investigators = _human_investigators(
+        participants,
+        keeper_id=snapshot.get("keeper_id"),
+    )
+    character_states = {
+        str(actor_id): state
+        for actor_id, state in (snapshot.get("character_states") or {}).items()
+        if isinstance(state, dict)
+    }
+    current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
+    current_scene_payload = snapshot.get("current_scene") or {}
+    combat_context = snapshot.get("combat_context") or {}
+    current_actor_id = str(combat_context.get("current_actor_id") or "")
+    current_actor_name = str(
+        (participant_by_id.get(current_actor_id) or {}).get("display_name")
+        or "尚未指定"
+    )
+    clues = [
+        item
+        for item in (snapshot.get("scenario") or {}).get("clues") or []
+        if isinstance(item, dict)
+    ]
+    visible_clues = _public_recap_items(clues)
+    restricted_clue_count = len(clues) - len(visible_clues)
+    timeline = [
+        item for item in snapshot.get("timeline") or [] if isinstance(item, dict)
+    ]
+    visible_events = list(reversed(_public_recap_items(timeline)))
+    restricted_event_count = len(timeline) - len(_public_recap_items(timeline))
+    pending_review_count = sum(
+        1
+        for item in snapshot.get("draft_actions") or []
+        if isinstance(item, dict)
+        and str(item.get("review_status") or "pending") == "pending"
+    )
+    party_html = (
+        "".join(
+            f"""
+            <article class="list-card">
+              <div class="list-head">
+                <h3>{escape(str(item.get('display_name') or '调查员'))}</h3>
+                <span class="tag">{escape(str((item.get('character') or {}).get('occupation') or '调查员'))}</span>
+              </div>
+              {_character_snapshot(
+                  participant_by_id.get(str(item.get('actor_id') or '')),
+                  character_states.get(str(item.get('actor_id') or '')),
+              )}
+              <a class="button-link ghost" href="/app/sessions/{escape(session_id)}/investigator/{escape(str(item.get('actor_id') or ''))}">进入调查员工作区</a>
+            </article>
+            """
+            for item in investigators
+        )
+        if investigators
+        else '<p class="empty">当前还没有可显示的调查员。</p>'
+    )
+    first_investigator_href = (
+        f"/app/sessions/{session_id}/investigator/"
+        f"{str(investigators[0].get('actor_id') or '')}"
+        if investigators
+        else f"/app/sessions/{session_id}"
+    )
+    return f"""
+      <section id="session-current-story-status" class="surface session-story-surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Table status at a glance</p>
+            <h2>当前故事状态</h2>
+            <p>先看故事进行到哪里、谁在桌上，以及哪些内容已经可以公开。</p>
+          </div>
+          <span class="tag success">只读总览</span>
+        </div>
+        <div class="metric-grid">
+          <article class="metric">
+            <p class="metric-label">当前场景</p>
+            <strong>{escape(current_scene)}</strong>
+            <span>{escape(_excerpt(current_scene_payload.get('summary'), limit=72))}</span>
+          </article>
+          <article class="metric">
+            <p class="metric-label">当前阶段 / Beat</p>
+            <strong>{escape(str(beat_title or current_scene_payload.get('phase') or '调查进行中'))}</strong>
+            <span>故事推进节点</span>
+          </article>
+          <article class="metric">
+            <p class="metric-label">主持人</p>
+            <strong>{escape(str(snapshot.get('keeper_name') or 'KP'))}</strong>
+            <span>当前桌面主持</span>
+          </article>
+          <article class="metric">
+            <p class="metric-label">审查状态</p>
+            <strong>{escape(str(pending_review_count))} 条待审</strong>
+            <span>正式结果仍由 Keeper 决定</span>
+          </article>
+        </div>
+      </section>
+      <section id="session-table-party" class="surface">
+        <div class="surface-header">
+          <div>
+            <h2>桌面成员</h2>
+            <p>当前行动焦点：{escape(current_actor_name)}。每位调查员仍只在自己的工作区看到私密信息。</p>
+          </div>
+          <span class="tag">{escape(str(len(investigators)))} 名调查员</span>
+        </div>
+        <div class="surface-grid">{party_html}</div>
+      </section>
+      <section class="content-grid session-overview-grid">
+        <div class="card-list">
+          <section id="session-visible-clues" class="surface">
+            <div class="surface-header">
+              <div>
+                <h2>线索与未解事项</h2>
+                <p>主区域只列出玩家可见的线索；其余内容需要 Keeper 确认可见性。</p>
+              </div>
+              <span class="tag">{escape(str(len(visible_clues)))} 条玩家可见</span>
+            </div>
+            <div class="card-list">
+              {_render_clue_cards(visible_clues) if visible_clues else '<p class="empty">当前还没有可公开的线索或未解事项。</p>'}
+            </div>
+            <p class="helper">可见性需 Keeper 确认：{escape(str(restricted_clue_count))} 条未进入公开摘要。</p>
+          </section>
+          <section id="session-recent-events" class="surface">
+            <div class="surface-header">
+              <div>
+                <h2>最近发生</h2>
+                <p>只展示已标记为玩家可见的真实事件，不补写故事内容。</p>
+              </div>
+            </div>
+            <div class="card-list">
+              {_render_public_event_cards(visible_events, empty_text='当前还没有玩家可见的最近事件。', limit=5)}
+            </div>
+            <p class="helper">另有 {escape(str(restricted_event_count))} 条受限事件未显示在公开摘要中。</p>
+          </section>
+        </div>
+        <div class="card-list">
+          <section id="session-next-places" class="surface session-next-places">
+            <div class="surface-header">
+              <div>
+                <h2>下一步</h2>
+                <p>根据你当前的桌面角色，进入对应工作区继续。</p>
+              </div>
+            </div>
+            <div class="link-stack">
+              <a class="context-link" href="/app/sessions/{escape(session_id)}/keeper"><span>进入主持人工作区</span><span class="nav-meta">Keeper</span></a>
+              <a class="context-link" href="{escape(first_investigator_href, quote=True)}"><span>进入调查员工作区</span><span class="nav-meta">Investigator</span></a>
+              <a class="context-link" href="/app/sessions/{escape(session_id)}/recap"><span>查看回顾 / 审查</span><span class="nav-meta">Recap</span></a>
+              <a class="context-link" href="/app/knowledge?{escape(urlencode({'session_id': session_id}), quote=True)}"><span>查看资料</span><span class="nav-meta">Knowledge</span></a>
+            </div>
+          </section>
+          <details class="surface collapsible-surface">
+            <summary class="collapsible-summary">
+              <div>
+                <p class="eyebrow">高级 / Debug</p>
+                <h2>内部会话详情</h2>
+                <p>raw ids、visibility scopes 与内部状态默认折叠。</p>
+              </div>
+            </summary>
+            <div class="collapsible-body">
+              <ul class="meta-list">
+                <li>完整 session id：<code>{escape(session_id)}</code></li>
+                <li>beat id：<code>{escape(str(beat_id or '无'))}</code></li>
+                <li>current actor id：<code>{escape(current_actor_id or '无')}</code></li>
+                <li>state version：<code>{escape(str(snapshot.get('state_version') or '—'))}</code></li>
+                <li>受限线索：{escape(str(restricted_clue_count))}</li>
+                <li>受限事件：{escape(str(restricted_event_count))}</li>
+              </ul>
+            </div>
+          </details>
+        </div>
+      </section>
+    """
+
+
+def _render_public_recap_human_surface(
+    *,
+    snapshot: dict[str, Any],
+) -> str:
+    clues = [
+        item
+        for item in (snapshot.get("scenario") or {}).get("clues") or []
+        if isinstance(item, dict)
+    ]
+    visible_clues = _public_recap_items(clues)
+    unresolved_clues = [
+        item
+        for item in visible_clues
+        if str(item.get("status") or "undiscovered") != "shared_with_party"
+    ]
+    timeline = [
+        item for item in snapshot.get("timeline") or [] if isinstance(item, dict)
+    ]
+    public_events = list(reversed(_public_recap_items(timeline)))
+    reviewed_actions = [
+        item
+        for item in snapshot.get("reviewed_actions") or []
+        if isinstance(item, dict)
+    ]
+    rejected_drafts = [
+        item
+        for item in snapshot.get("draft_actions") or []
+        if isinstance(item, dict)
+        and str(item.get("review_status") or "") == "rejected"
+    ]
+    authoritative_count = len(snapshot.get("authoritative_actions") or [])
+    return f"""
+      <div class="local-safety-banner">
+        公开回顾只包含玩家可见信息；Keeper-only 内容默认不会公开。回顾页面不会自动推进场景。
+      </div>
+      <section id="session-public-recap" class="surface session-public-recap">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Player-visible recap</p>
+            <h2>公开回顾</h2>
+            <p>这里应只包含玩家已知或可公开的信息。</p>
+          </div>
+          <span class="tag success">玩家可见</span>
+        </div>
+        <div class="card-list">
+          {_render_public_event_cards(public_events, empty_text='当前还没有可写入公开回顾的事件。', limit=8)}
+        </div>
+      </section>
+      <section class="content-grid session-recap-grid">
+        <section id="session-unresolved-threads" class="surface">
+          <div class="surface-header">
+            <div>
+              <h2>未解事项</h2>
+              <p>只列出已经公开、但仍需要调查员继续追查的线索。</p>
+            </div>
+          </div>
+          <div class="card-list">
+            {_render_clue_cards(unresolved_clues) if unresolved_clues else '<p class="empty">当前没有已公开且尚待追查的线索。</p>'}
+          </div>
+        </section>
+        <section id="session-review-decisions" class="surface">
+          <div class="surface-header">
+            <div>
+              <h2>审查决定</h2>
+              <p>区分已审查动作、被退回草稿与已经写入会话历史的动作。</p>
+            </div>
+          </div>
+          <div class="metric-grid">
+            <article class="metric">
+              <p class="metric-label">已审查动作</p>
+              <strong>{escape(str(len(reviewed_actions)))}</strong>
+              <span>ReviewedAction</span>
+            </article>
+            <article class="metric">
+              <p class="metric-label">退回草稿</p>
+              <strong>{escape(str(len(rejected_drafts)))}</strong>
+              <span>未创建 authoritative action</span>
+            </article>
+            <article class="metric">
+              <p class="metric-label">会话历史动作</p>
+              <strong>{escape(str(authoritative_count))}</strong>
+              <span>AuthoritativeAction</span>
+            </article>
+          </div>
+        </section>
+      </section>
+    """
+
+
 def _render_session_overview_page(*, session_id: str, snapshot: dict[str, Any]) -> HTMLResponse:
     participants = [
         participant
@@ -8077,16 +8388,35 @@ def _render_session_overview_page(*, session_id: str, snapshot: dict[str, Any]) 
         investigator_cards = '<p class="empty">当前没有可进入的调查员工作区。</p>'
     body = (
         _page_head(
-            eyebrow="Session Overview",
+            eyebrow="会话总览 / Session Overview",
             title=str((snapshot.get("scenario") or {}).get("title") or "未命名会话"),
-            summary="这里承接旧 launcher 语义，但把 keeper / investigator / knowledge / recap 收进一套统一导航和上下文。",
+            summary="快速确认当前故事、桌面成员和玩家已知信息，再进入对应工作区继续。",
             actions=[
-                ("Keeper Workspace", f"/app/sessions/{session_id}/keeper", ""),
-                ("Knowledge", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
-                ("Legacy Launcher", f"/playtest/sessions/{session_id}/home", "ghost"),
+                ("进入主持人工作区", f"/app/sessions/{session_id}/keeper", ""),
+                ("查看资料", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
+                ("旧版入口", f"/playtest/sessions/{session_id}/home", "ghost"),
             ],
         )
+        + (
+            '<div class="local-safety-banner">'
+            f"只读桌面总览 · 分组：{escape(_group_label(snapshot.get('playtest_group')))} · "
+            "受限内容不会进入玩家可见摘要"
+            "</div>"
+        )
+        + _render_session_overview_human_surface(
+            session_id=session_id,
+            snapshot=snapshot,
+        )
         + f"""
+        <details class="surface collapsible-surface">
+          <summary class="collapsible-summary">
+            <div>
+              <p class="eyebrow">高级 / Debug</p>
+              <h2>Legacy Session Overview</h2>
+              <p>旧版指标、launcher 入口与完整推进记录保留在折叠区。</p>
+            </div>
+          </summary>
+          <div class="collapsible-body">
         <section class="surface">
           <div class="metric-grid">
             <article class="metric">
@@ -8214,10 +8544,12 @@ def _render_session_overview_page(*, session_id: str, snapshot: dict[str, Any]) 
             </section>
           </div>
         </section>
+          </div>
+        </details>
         """
     )
     return render_web_app_shell(
-        title=f"Session {session_id} Overview",
+        title=f"{str((snapshot.get('scenario') or {}).get('title') or '未命名会话')} - 会话总览",
         sidebar_html=_render_sidebar(active_section="sessions", session_snapshot=snapshot),
         body_html=body,
     )
@@ -10510,16 +10842,42 @@ def _render_recap_page(
     authoritative_count = len(snapshot.get("authoritative_actions") or [])
     body = (
         _page_head(
-            eyebrow="Recap / Review",
+            eyebrow="回顾 / 审查 · Recap / Review",
             title=f"{str((snapshot.get('scenario') or {}).get('title') or session_id)} 回顾",
-            summary="recap 不再只是 session 尾页，而是 session workspace 的固定一层，用来看时间线、audit 与 review closeout。",
+            summary="先看玩家可见的故事回顾与未解事项；Keeper 私密上下文和内部审计默认折叠。",
             actions=[
-                ("Session Overview", f"/app/sessions/{session_id}", "ghost"),
-                ("Keeper Workspace", f"/app/sessions/{session_id}/keeper", "secondary"),
-                ("Legacy Recap", f"/playtest/sessions/{session_id}/recap", ""),
+                ("会话总览", f"/app/sessions/{session_id}", "ghost"),
+                ("主持人工作区", f"/app/sessions/{session_id}/keeper", "secondary"),
+                ("旧版回顾", f"/playtest/sessions/{session_id}/recap", ""),
             ],
         )
+        + _render_public_recap_human_surface(snapshot=snapshot)
         + f"""
+        <details id="session-keeper-private-notes" class="surface collapsible-surface">
+          <summary class="collapsible-summary">
+            <div>
+              <p class="eyebrow">Keeper only</p>
+              <h2>Keeper 私密备注</h2>
+              <p>不要直接公开给玩家。这里只报告受限内容数量，不复制私密正文。</p>
+            </div>
+          </summary>
+          <div class="collapsible-body">
+            <ul class="meta-list">
+              <li>受限事件：{escape(str(len(snapshot.get('timeline') or []) - len(_public_recap_items(list(snapshot.get('timeline') or [])))))}</li>
+              <li>管理审计：{escape(str(len(snapshot.get('audit_log') or [])))}</li>
+              <li>Keeper context：在下方高级工作区中按需查看。</li>
+            </ul>
+          </div>
+        </details>
+        <details class="surface collapsible-surface">
+          <summary class="collapsible-summary">
+            <div>
+              <p class="eyebrow">高级 / Debug</p>
+              <h2>Keeper Recap 工具与内部记录</h2>
+              <p>完整时间线、audit、context pack 与可选 assistant 默认折叠。</p>
+            </div>
+          </summary>
+          <div class="collapsible-body">
         <section class="surface">
           <div class="metric-grid">
             <article class="metric">
@@ -10632,10 +10990,12 @@ def _render_recap_page(
             </section>
           </div>
         </section>
+          </div>
+        </details>
         """
     )
     return render_web_app_shell(
-        title=f"Session {session_id} Recap",
+        title=f"{str((snapshot.get('scenario') or {}).get('title') or '未命名会话')} - 回顾",
         sidebar_html=_render_sidebar(active_section="recap", session_snapshot=snapshot),
         body_html=body,
     )

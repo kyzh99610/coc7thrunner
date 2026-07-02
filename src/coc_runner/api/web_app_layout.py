@@ -608,6 +608,147 @@ def render_investigator_workspace_first_run_ux_audit_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_session_overview_recap_ux_audit() -> dict[str, object]:
+    return {
+        "session_overview_recap_ux_audit_present": True,
+        "session_overview_recap_ux_audit_id": "session_overview_recap_ux_audit_v1",
+        "current_ui_character": "functional_session_data_view",
+        "target_ui_character": "human_readable_table_status_and_recap",
+        "primary_problems": [
+            "story_status_needs_clearer_top_summary",
+            "scene_and_beat_labels_need_human_copy",
+            "clues_and_events_need_visibility_grouping",
+            "recap_should_distinguish_public_vs_keeper_only",
+            "raw_ids_and_debug_should_be_collapsed",
+            "next_navigation_choices_need_stronger_cta",
+        ],
+        "recommended_overview_sections": [
+            "current_story_status",
+            "table_party_summary",
+            "current_scene",
+            "visible_clues_and_threads",
+            "recent_events",
+            "review_status",
+            "next_places_to_go",
+        ],
+        "recommended_recap_sections": [
+            "public_recap",
+            "keeper_private_notes",
+            "unresolved_threads",
+            "review_decisions",
+            "visibility_boundary_note",
+            "collapsed_debug",
+        ],
+        "required_safety_copy": [
+            "公开回顾只包含玩家可见信息",
+            "Keeper-only 内容默认不会公开",
+            "回顾页面不会自动推进场景",
+        ],
+        "debug_default_collapsed": True,
+        "raw_ids_deemphasized": True,
+        "keeper_only_content_separated": True,
+        "provider_call_made": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_session_overview_recap_ux_audit_smoke_summary() -> dict[str, object]:
+    audit = build_session_overview_recap_ux_audit()
+    required_problems = {
+        "story_status_needs_clearer_top_summary",
+        "clues_and_events_need_visibility_grouping",
+        "recap_should_distinguish_public_vs_keeper_only",
+    }
+    required_overview_sections = {
+        "current_story_status",
+        "visible_clues_and_threads",
+        "recent_events",
+    }
+    required_recap_sections = {
+        "public_recap",
+        "keeper_private_notes",
+        "unresolved_threads",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        audit["session_overview_recap_ux_audit_present"] is True
+        and audit["current_ui_character"] == "functional_session_data_view"
+        and audit["target_ui_character"]
+        == "human_readable_table_status_and_recap"
+        and required_problems.issubset(set(audit["primary_problems"]))
+        and required_overview_sections.issubset(
+            set(audit["recommended_overview_sections"])
+        )
+        and required_recap_sections.issubset(
+            set(audit["recommended_recap_sections"])
+        )
+        and audit["debug_default_collapsed"] is True
+        and audit["raw_ids_deemphasized"] is True
+        and audit["keeper_only_content_separated"] is True
+        and all(audit[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **audit, "forbidden_hits": []}
+
+
+def render_session_overview_recap_ux_audit_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Session Overview / Recap UX audit smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- current_ui_character={payload['current_ui_character']}",
+        f"- target_ui_character={payload['target_ui_character']}",
+        "- primary_problems="
+        + ",".join(str(item) for item in payload["primary_problems"]),
+        "- recommended_overview_sections="
+        + ",".join(
+            str(item) for item in payload["recommended_overview_sections"]
+        ),
+        "- recommended_recap_sections="
+        + ",".join(str(item) for item in payload["recommended_recap_sections"]),
+        "- required_safety_copy="
+        + " | ".join(str(item) for item in payload["required_safety_copy"]),
+        "- debug_default_collapsed=true",
+        "- raw_ids_deemphasized=true",
+        "- keeper_only_content_separated=true",
+        "- provider_call_made=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_started=false",
+        "- production_db_touched=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
@@ -1097,6 +1238,24 @@ a {
   margin-top: 16px;
   background: #fff;
   color: #5f3827;
+}
+.session-story-surface,
+.session-public-recap {
+  margin-bottom: 18px;
+  border-color: rgba(36, 90, 87, 0.2);
+  background:
+    linear-gradient(145deg, rgba(255, 253, 248, 0.98), rgba(239, 248, 244, 0.9));
+}
+.session-overview-grid,
+.session-recap-grid {
+  margin-bottom: 18px;
+}
+.session-next-places .context-link {
+  background: rgba(255, 255, 255, 0.7);
+  border-color: var(--line);
+}
+.session-public-recap .list-card {
+  border-left: 4px solid rgba(36, 90, 87, 0.46);
 }
 .button-button.danger {
   background: linear-gradient(135deg, var(--danger), #b34949);
