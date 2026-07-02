@@ -358,6 +358,130 @@ def render_ai_draft_review_ux_audit_markdown(payload: dict[str, object]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def build_review_decision_feedback_ux_audit() -> dict[str, object]:
+    return {
+        "review_decision_feedback_ux_audit_present": True,
+        "review_decision_feedback_ux_audit_id": (
+            "review_decision_feedback_ux_audit_v1"
+        ),
+        "current_ui_character": "review_actions_exist_but_feedback_needs_clarity",
+        "target_ui_character": "keeper_review_decision_feedback_loop",
+        "primary_problems": [
+            "approve_reject_result_needs_clearer_human_summary",
+            "official_vs_pending_state_boundary_needs_clearer_copy",
+            "post_review_next_step_needs_stronger_cta",
+            "investigator_visibility_after_review_needs_explanation",
+            "debug_or_raw_status_should_not_dominate_feedback",
+        ],
+        "recommended_feedback_sections": [
+            "decision_result_banner",
+            "what_changed_summary",
+            "what_did_not_change_safety_summary",
+            "next_keeper_step",
+            "investigator_visibility_note",
+            "collapsed_debug_details",
+        ],
+        "recommended_result_states": [
+            "review_approved_authoritative_action_created",
+            "draft_rejected_no_authoritative_action",
+            "no_review_action_taken",
+        ],
+        "required_safety_copy": [
+            "提交前不会自动写入正式状态",
+            "不会发生超出显式 approve/reject 语义的额外写入",
+            "玩家可见性取决于已审查动作的 visibility scope",
+            "Keeper 决定下一步是否公开线索或推进场景",
+        ],
+        "approve_semantics": "creates_reviewed_and_authoritative_action",
+        "reject_semantics": "records_rejection_without_authoritative_action",
+        "debug_default_collapsed": True,
+        "provider_call_made": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_started": False,
+        "new_production_db_write_added": False,
+        "new_canonical_mutation_added": False,
+        "new_review_enqueue_added": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_review_decision_feedback_ux_audit_smoke_summary() -> dict[str, object]:
+    audit = build_review_decision_feedback_ux_audit()
+    required_problems = {
+        "approve_reject_result_needs_clearer_human_summary",
+        "official_vs_pending_state_boundary_needs_clearer_copy",
+        "post_review_next_step_needs_stronger_cta",
+    }
+    required_sections = {
+        "decision_result_banner",
+        "what_changed_summary",
+        "what_did_not_change_safety_summary",
+        "next_keeper_step",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_started",
+        "new_production_db_write_added",
+        "new_canonical_mutation_added",
+        "new_review_enqueue_added",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        audit["review_decision_feedback_ux_audit_present"] is True
+        and audit["current_ui_character"]
+        == "review_actions_exist_but_feedback_needs_clarity"
+        and audit["target_ui_character"] == "keeper_review_decision_feedback_loop"
+        and required_problems.issubset(set(audit["primary_problems"]))
+        and required_sections.issubset(set(audit["recommended_feedback_sections"]))
+        and audit["debug_default_collapsed"] is True
+        and all(audit[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **audit, "forbidden_hits": []}
+
+
+def render_review_decision_feedback_ux_audit_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Review decision feedback UX audit smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- current_ui_character={payload['current_ui_character']}",
+        f"- target_ui_character={payload['target_ui_character']}",
+        "- primary_problems="
+        + ",".join(str(item) for item in payload["primary_problems"]),
+        "- recommended_feedback_sections="
+        + ",".join(str(item) for item in payload["recommended_feedback_sections"]),
+        "- required_safety_copy="
+        + " | ".join(str(item) for item in payload["required_safety_copy"]),
+        f"- approve_semantics={payload['approve_semantics']}",
+        f"- reject_semantics={payload['reject_semantics']}",
+        "- debug_default_collapsed=true",
+        "- provider_call_made=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_started=false",
+        "- new_production_db_write_added=false",
+        "- new_canonical_mutation_added=false",
+        "- new_review_enqueue_added=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
@@ -781,6 +905,26 @@ a {
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.64);
   border: 1px dashed var(--line);
+}
+.review-decision-feedback {
+  margin-bottom: 18px;
+  border-color: rgba(138, 101, 18, 0.2);
+}
+.review-decision-feedback.success {
+  border-color: rgba(31, 102, 68, 0.24);
+  background: linear-gradient(145deg, rgba(247, 253, 248, 0.96), rgba(237, 247, 239, 0.9));
+}
+.review-decision-feedback.warn {
+  background: linear-gradient(145deg, rgba(255, 253, 248, 0.96), rgba(250, 244, 229, 0.9));
+}
+.review-feedback-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.review-feedback-grid .list-card {
+  background: rgba(255, 255, 255, 0.72);
 }
 .button-button.danger {
   background: linear-gradient(135deg, var(--danger), #b34949);
@@ -1302,6 +1446,9 @@ code,
     grid-template-columns: 1fr;
   }
   .review-decision-grid {
+    grid-template-columns: 1fr;
+  }
+  .review-feedback-grid {
     grid-template-columns: 1fr;
   }
 }

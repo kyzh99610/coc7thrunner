@@ -8712,15 +8712,117 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
             lines.append(f"备注：{note}")
         return _render_feedback_panel(title="Keeper Prompt 已更新", lines=lines)
     if kind == "draft_review":
-        lines = [
-            str(payload.get("message") or ""),
-            f"grounding_degraded：{_bool_label(payload.get('grounding_degraded'))}",
-        ]
-        note = str(action_result.get("editor_notes") or "").strip()
-        if note:
-            lines.append(f"审阅说明：{note}")
-        return _render_feedback_panel(title="Draft Review 已提交", lines=lines)
+        return ""
     return ""
+
+
+def _render_review_decision_feedback_panel(
+    *,
+    session_id: str,
+    action_result: dict[str, Any] | None,
+) -> str:
+    if action_result is not None and action_result.get("kind") != "draft_review":
+        return ""
+    payload = (action_result or {}).get("payload") or {}
+    decision = str((action_result or {}).get("decision") or "")
+    reviewed_action = payload.get("reviewed_action") or {}
+    authoritative_action = payload.get("authoritative_action") or {}
+    editor_notes = str((action_result or {}).get("editor_notes") or "").strip()
+    state_version = payload.get("state_version")
+    target_id = str((action_result or {}).get("target_id") or "")
+    tone = "warn"
+    if decision == "approve":
+        tone = "success"
+        title = "已采纳并写入当前会话历史"
+        result_copy = (
+            "这次显式 approve 已按既有 review gate 语义创建 ReviewedAction 与 "
+            "AuthoritativeAction；它不再只是待确认草稿。"
+        )
+        changed_copy = (
+            "已记录 Keeper 的审查决定，并将批准后的最终文本写入当前会话权威历史。"
+        )
+        unchanged_items = (
+            "没有额外调用 provider",
+            "没有执行 recovery 或命令",
+            "没有自动开始下一轮或继续 table-loop",
+        )
+        visibility_copy = (
+            "玩家是否能看到这条结果取决于已批准动作的 visibility scope；请在调查员视图核对，"
+            "不要把 Keeper-only 内容误当作已公开。"
+        )
+    elif decision == "reject":
+        title = "草稿已退回"
+        result_copy = "这条 AI 草稿未被采纳；本次拒绝没有创建 authoritative action。"
+        changed_copy = "仅记录了草稿拒绝状态与本次审查审计；正式场景内容没有采用该草稿。"
+        unchanged_items = (
+            "没有自动公开给玩家",
+            "没有自动推进场景",
+            "没有创建 authoritative action",
+            "没有额外调用 provider",
+        )
+        visibility_copy = "拒绝结果不会把这条草稿公开给玩家；调查员可见内容不会因该草稿而增加。"
+    else:
+        title = "等待 Keeper 审查"
+        result_copy = "请先检查 AI 草稿，再决定编辑后采纳或退回。"
+        changed_copy = "当前没有提交新的审查动作，桌面状态保持原样。"
+        unchanged_items = (
+            "没有自动公开给玩家",
+            "没有自动推进场景",
+            "没有自动写入正式状态",
+            "没有自动调用 provider",
+        )
+        visibility_copy = "只有 Keeper 明确提交审查并遵守 visibility scope 后，玩家可见内容才可能改变。"
+    unchanged_html = "".join(
+        f"<li>{escape(item)}</li>" for item in unchanged_items
+    )
+    return f"""
+      <section id="review-decision-feedback" class="surface review-decision-feedback {tone}">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">审查结果</p>
+            <h2>{escape(title)}</h2>
+            <p>{escape(result_copy)}</p>
+          </div>
+          <span class="tag {tone}">{'已完成' if decision else '待处理'}</span>
+        </div>
+        <div class="review-feedback-grid">
+          <article class="list-card">
+            <h3>这次操作改变了什么</h3>
+            <p>{escape(changed_copy)}</p>
+            {f'<p class="helper">Keeper 审阅说明：{escape(editor_notes)}</p>' if editor_notes else ''}
+          </article>
+          <article class="list-card">
+            <h3>没有额外自动发生的事</h3>
+            <ul class="meta-list">{unchanged_html}</ul>
+          </article>
+          <article class="list-card">
+            <h3>玩家 / 调查员可见性</h3>
+            <p>{escape(visibility_copy)}</p>
+          </article>
+        </div>
+        <section class="post-review-next-step">
+          <h3>审查后下一步</h3>
+          <p>由 Keeper 决定是否公开线索、推进场景，或继续下一轮人工监督草稿。</p>
+          <div class="toolbar">
+            <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/keeper#keeper-draft-review">回到主持人工作区</a>
+            <a class="button-link ghost" href="/app/sessions/{escape(session_id)}">查看会话总览</a>
+            <a class="button-link ghost" href="/app/sessions/{escape(session_id)}/experimental-ai-demo#experimental-demo-one-shot-control">继续人工监督草稿</a>
+          </div>
+        </section>
+        <details class="web-shell-advanced">
+          <summary>高级 / Debug</summary>
+          <ul class="meta-list">
+            <li>Legacy feedback: Draft Review 已提交</li>
+            <li>decision：<code>{escape(decision or 'none')}</code></li>
+            <li>draft id：<code>{escape(target_id or 'none')}</code></li>
+            <li>state version：<span class="mono">{escape(str(state_version or '—'))}</span></li>
+            <li>review id：<code>{escape(str(reviewed_action.get('review_id') or 'none'))}</code></li>
+            <li>authoritative action id：<code>{escape(str(authoritative_action.get('action_id') or 'none'))}</code></li>
+            <li>grounding degraded：{escape(_bool_label(payload.get('grounding_degraded')))}</li>
+          </ul>
+        </details>
+      </section>
+    """
 
 
 def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, Any]) -> str:
@@ -9035,6 +9137,10 @@ def _render_keeper_workspace_page(
         + _notice_block(notice)
         + _detail_block(detail)
         + _render_keeper_operation_result(action_result)
+        + _render_review_decision_feedback_panel(
+            session_id=session_id,
+            action_result=action_result,
+        )
         + _render_keeper_first_turn_human_surface(
             session_id=session_id,
             snapshot=snapshot,
@@ -13371,6 +13477,7 @@ async def web_app_keeper_draft_review(
             action_result={
                 "kind": "draft_review",
                 "target_id": draft_id,
+                "decision": str(form.get("decision") or ""),
                 "payload": response.model_dump(mode="json"),
                 "editor_notes": editor_notes,
             },
