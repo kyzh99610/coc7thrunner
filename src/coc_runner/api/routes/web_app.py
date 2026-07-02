@@ -7987,6 +7987,7 @@ def _render_first_playable_walkthrough_page(
             summary="这是一条人工监督 demo 路径：AI 草稿不会自动成为正式结果，Keeper 始终需要审查。",
             actions=[
                 ("开始 / 继续会话", overview_href, ""),
+                ("打开人工 QA 清单", "/app/manual-qa", "secondary"),
                 ("返回会话列表", "/app/sessions", "ghost"),
             ],
         )
@@ -8049,6 +8050,146 @@ def _render_first_playable_walkthrough_page(
             active_section="sessions",
             session_snapshot=sidebar_snapshot,
         ),
+        body_html=body,
+    )
+
+
+def _render_manual_qa_checklist_page() -> HTMLResponse:
+    groups = [
+        (
+            "Launcher",
+            [
+                "双击 CoCRunnerInternalLauncher.exe",
+                "确认标题、推荐操作、状态卡与安全条可读",
+                "确认不会自动调用 provider 或启动无人值守流程",
+            ],
+        ),
+        (
+            "Local Web Shell",
+            [
+                "进入本地克苏鲁跑团桌面",
+                "确认首页显示首次可玩路径",
+                "确认高级 / Debug 默认折叠",
+            ],
+        ),
+        (
+            "Keeper Workspace",
+            [
+                "进入主持人工作区",
+                "确认当前跑团状态、下一步建议、人工审查说明可读",
+            ],
+        ),
+        (
+            "AI Draft Review",
+            [
+                "开始一轮人工监督草稿",
+                "确认 AI 草稿审查面板明确显示草稿不是正式结果",
+                "确认 Keeper 编辑框比 Debug 更突出",
+            ],
+        ),
+        (
+            "Review Feedback",
+            [
+                "测试编辑后采纳",
+                "确认 approve 显示已写入当前会话历史",
+                "测试退回草稿",
+                "确认 reject 不创建 authoritative action",
+            ],
+        ),
+        (
+            "Investigator Workspace",
+            [
+                "进入调查员工作区",
+                "确认只显示调查员可见信息",
+                "确认 Keeper-only 和其他调查员私密信息没有泄漏",
+            ],
+        ),
+        (
+            "Overview / Recap",
+            [
+                "查看会话总览",
+                "查看回顾 / 审查",
+                "确认公开回顾只包含 public/shared_clue",
+                "确认 Keeper 私密备注默认折叠",
+            ],
+        ),
+        (
+            "Knowledge / Clue Archive",
+            [
+                "查看案件资料",
+                "确认玩家可见线索只包含 public/shared_clue",
+                "确认受限线索只显示安全计数，不显示标题或正文",
+            ],
+        ),
+        (
+            "Safety / Boundary",
+            [
+                "确认没有自动调用 provider",
+                "确认没有自动执行 recovery",
+                "确认没有自动开始 table-loop",
+                "确认没有 M5 executor authorization",
+                "确认没有外部资源/CDN",
+            ],
+        ),
+    ]
+    group_html = "".join(
+        f"""
+        <article class="manual-qa-group">
+          <div class="list-head">
+            <h3>{escape(title)}</h3>
+            <span class="tag">{escape(str(len(items)))} 项</span>
+          </div>
+          <ul class="manual-qa-list">
+            {''.join(f'<li><span class="manual-check-box" aria-hidden="true"></span>{escape(item)}</li>' for item in items)}
+          </ul>
+        </article>
+        """
+        for title, items in groups
+    )
+    body = (
+        _page_head(
+            eyebrow="Manual QA Checklist",
+            title="人工 QA 清单",
+            summary="用于验证当前 first playable supervised demo 是否真的像人用。此页面只提供检查步骤，不执行任何动作。",
+            actions=[
+                ("打开首次可玩路径", "/app/first-playable", ""),
+                ("返回会话列表", "/app/sessions", "ghost"),
+            ],
+        )
+        + """
+        <div class="local-safety-banner">
+          纯人工检查 · 0 个执行表单 · 不调用 provider · 不执行 recovery · M5 未授权
+        </div>
+        <section class="surface manual-qa-surface">
+          <div class="surface-header">
+            <div>
+              <h2>Human UX Beta Manual QA</h2>
+              <p>逐项点击现有页面并手工确认；此清单不会替你运行测试。</p>
+            </div>
+            <span class="tag success">9 组</span>
+          </div>
+          <div class="manual-qa-grid">
+        """
+        + group_html
+        + """
+          </div>
+        </section>
+        <section class="surface manual-qa-footer">
+          <h2>完成标准</h2>
+          <p>通过此清单不代表完整发行版本；它只表示当前本地 supervised demo 达到人工 QA 入口标准。</p>
+          <p class="helper">任何可见性泄漏、自动执行或边界文案不实都应视为未通过。</p>
+        </section>
+        <details class="web-shell-advanced">
+          <summary>高级 / Debug</summary>
+          <p>route_mode=read_only_manual_checklist</p>
+          <p>manual_qa_form_count=0</p>
+          <p>provider_call_made=false · command_executed=false · m5_authorized=false</p>
+        </details>
+        """
+    )
+    return render_web_app_shell(
+        title="人工 QA 清单",
+        sidebar_html=_render_sidebar(active_section="sessions"),
         body_html=body,
     )
 
@@ -12561,6 +12702,11 @@ def web_app_first_playable(
     return _render_first_playable_walkthrough_page(
         latest_session=latest_session,
     )
+
+
+@router.get("/manual-qa", response_class=HTMLResponse)
+def web_app_manual_qa() -> HTMLResponse:
+    return _render_manual_qa_checklist_page()
 
 
 @router.get("/setup", response_class=HTMLResponse)

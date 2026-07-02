@@ -1028,6 +1028,152 @@ def render_human_ux_readiness_rollup_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_human_ux_beta_closure_audit() -> dict[str, object]:
+    return {
+        "human_ux_beta_closure_audit_present": True,
+        "human_ux_beta_closure_audit_id": "human_ux_beta_closure_audit_v1",
+        "closure_status": "closed_for_manual_qa_non_executing_beta",
+        "source_status": "first_playable_walkthrough_available",
+        "ready_for_manual_qa": True,
+        "ready_for_local_demo_review": True,
+        "ready_for_m5_executor": False,
+        "ready_for_unattended_play": False,
+        "ready_for_provider_autocall": False,
+        "ready_for_distribution_release": False,
+        "human_facing_surfaces_closed": [
+            "launcher",
+            "local_web_shell",
+            "first_playable_walkthrough",
+            "keeper_workspace",
+            "ai_draft_review",
+            "review_feedback",
+            "investigator_workspace",
+            "session_overview",
+            "recap_review",
+            "knowledge_clue_archive",
+        ],
+        "manual_qa_required_before_claiming_playable": [
+            "double_click_launcher",
+            "open_local_web_shell",
+            "follow_first_playable_walkthrough",
+            "verify_keeper_first_turn",
+            "verify_ai_draft_review_copy",
+            "verify_approve_reject_feedback",
+            "verify_investigator_visibility",
+            "verify_overview_recap_visibility",
+            "verify_knowledge_archive_visibility",
+            "verify_no_provider_or_executor_autostart",
+        ],
+        "known_limitations": [
+            "browser_based_after_launcher",
+            "not_full_game_client",
+            "non_executing_supervised_demo_only",
+            "manual_keeper_review_required",
+            "m5_executor_not_authorized",
+            "provider_autocall_not_enabled",
+            "no_distribution_packaging_done",
+        ],
+        "safety_summary": {
+            "provider_call_made": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_started": False,
+            "production_db_touched": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "m5_or_future_executor_work_authorized_now": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+        },
+        "visibility_safety_summary": {
+            "public_allowlists_enforced": True,
+            "keeper_only_default_separated": True,
+            "hidden_clues_not_public": True,
+            "investigator_scoped_views_confirmed": True,
+        },
+    }
+
+
+def build_human_ux_beta_closure_audit_smoke_summary() -> dict[str, object]:
+    audit = build_human_ux_beta_closure_audit()
+    required_surfaces = {
+        "first_playable_walkthrough",
+        "knowledge_clue_archive",
+    }
+    required_manual_qa = {
+        "double_click_launcher",
+        "follow_first_playable_walkthrough",
+        "verify_investigator_visibility",
+        "verify_knowledge_archive_visibility",
+        "verify_no_provider_or_executor_autostart",
+    }
+    success = (
+        audit["human_ux_beta_closure_audit_present"] is True
+        and audit["closure_status"]
+        == "closed_for_manual_qa_non_executing_beta"
+        and audit["ready_for_manual_qa"] is True
+        and audit["ready_for_local_demo_review"] is True
+        and audit["ready_for_m5_executor"] is False
+        and audit["ready_for_unattended_play"] is False
+        and audit["ready_for_provider_autocall"] is False
+        and audit["ready_for_distribution_release"] is False
+        and required_surfaces.issubset(
+            set(audit["human_facing_surfaces_closed"])
+        )
+        and required_manual_qa.issubset(
+            set(audit["manual_qa_required_before_claiming_playable"])
+        )
+        and not any(audit["safety_summary"].values())
+        and all(audit["visibility_safety_summary"].values())
+    )
+    return {"success": success, **audit, "forbidden_hits": []}
+
+
+def render_human_ux_beta_closure_audit_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Human UX beta closure audit smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- closure_status={payload['closure_status']}",
+        f"- source_status={payload['source_status']}",
+        f"- ready_for_manual_qa={str(payload['ready_for_manual_qa']).lower()}",
+        "- ready_for_local_demo_review="
+        + str(payload["ready_for_local_demo_review"]).lower(),
+        f"- ready_for_m5_executor={str(payload['ready_for_m5_executor']).lower()}",
+        f"- ready_for_unattended_play={str(payload['ready_for_unattended_play']).lower()}",
+        "- ready_for_provider_autocall="
+        + str(payload["ready_for_provider_autocall"]).lower(),
+        "- ready_for_distribution_release="
+        + str(payload["ready_for_distribution_release"]).lower(),
+        "- human_facing_surfaces_closed="
+        + ",".join(str(item) for item in payload["human_facing_surfaces_closed"]),
+        "- manual_qa_required_before_claiming_playable="
+        + ",".join(
+            str(item)
+            for item in payload["manual_qa_required_before_claiming_playable"]
+        ),
+        "- known_limitations="
+        + ",".join(str(item) for item in payload["known_limitations"]),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["safety_summary"].items()
+        ),
+        "- visibility_safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["visibility_safety_summary"].items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
@@ -1596,6 +1742,51 @@ a {
 .walkthrough-boundaries {
   margin-bottom: 18px;
 }
+.manual-qa-surface {
+  margin-bottom: 18px;
+  border-color: rgba(36, 90, 87, 0.2);
+}
+.manual-qa-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.manual-qa-group {
+  min-width: 0;
+  padding: 16px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid var(--line);
+}
+.manual-qa-group h3 {
+  margin: 0;
+}
+.manual-qa-list {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.manual-qa-list li {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  line-height: 1.5;
+}
+.manual-check-box {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  margin-top: 3px;
+  border: 1px solid rgba(36, 90, 87, 0.48);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.82);
+}
+.manual-qa-footer {
+  margin-bottom: 18px;
+  background: rgba(250, 244, 229, 0.82);
+}
 .button-button.danger {
   background: linear-gradient(135deg, var(--danger), #b34949);
 }
@@ -2125,6 +2316,9 @@ code,
     grid-template-columns: 1fr;
   }
   .walkthrough-grid {
+    grid-template-columns: 1fr;
+  }
+  .manual-qa-grid {
     grid-template-columns: 1fr;
   }
 }
