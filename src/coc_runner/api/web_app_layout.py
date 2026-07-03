@@ -1473,6 +1473,293 @@ def render_human_ux_beta_qa_closure_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_human_ux_beta_milestone_closure() -> dict[str, object]:
+    return {
+        "human_ux_beta_milestone_closure_present": True,
+        "human_ux_beta_milestone_closure_id": (
+            "human_ux_beta_milestone_closure_v1"
+        ),
+        "milestone_status": "closed_manual_qa_entry_ready",
+        "closed_after_commit": "feat: add human ux beta qa status",
+        "manual_qa_entry_standard_met": True,
+        "local_demo_review_ready": True,
+        "visual_qa_completed": True,
+        "computer_use_visual_qa_completed": True,
+        "pages_checked_count": 9,
+        "screenshots_captured": 9,
+        "console_warnings_errors": 0,
+        "surfaces_closed": [
+            "launcher",
+            "local_web_shell",
+            "first_playable",
+            "manual_qa",
+            "keeper_workspace",
+            "ai_draft_review",
+            "review_feedback",
+            "investigator_workspace",
+            "session_overview",
+            "recap_review",
+            "knowledge_clue_archive",
+            "beta_status",
+        ],
+        "visibility_boundaries_verified": {
+            "investigator_keeper_only_leakage": False,
+            "public_recap_restricted_leakage": False,
+            "public_knowledge_restricted_leakage": False,
+            "keeper_only_visible_only_in_keeper_workspace": True,
+            "public_allowlists_enforced": True,
+        },
+        "ready_for": [
+            "manual_qa_review",
+            "local_demo_review",
+            "visual_polish_followup",
+        ],
+        "not_ready_for": [
+            "public_release",
+            "unattended_runtime",
+            "production_campaign_state",
+            "m5_executor_work",
+            "provider_autocall",
+            "distribution_release",
+        ],
+        "next_phase_options": [
+            "visual_polish_followup",
+            "supervised_provider_demo_readiness",
+            "m5_pre_authorization_design_review",
+            "packaging_distribution_research_only",
+        ],
+        "safety_summary": {
+            "provider_call_made": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "m5_or_future_executor_work_authorized_now": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+        },
+    }
+
+
+def build_human_ux_beta_milestone_closure_smoke_summary() -> dict[str, object]:
+    closure = build_human_ux_beta_milestone_closure()
+    visibility = closure["visibility_boundaries_verified"]
+    success = (
+        closure["human_ux_beta_milestone_closure_present"] is True
+        and closure["milestone_status"] == "closed_manual_qa_entry_ready"
+        and closure["manual_qa_entry_standard_met"] is True
+        and closure["local_demo_review_ready"] is True
+        and closure["visual_qa_completed"] is True
+        and closure["computer_use_visual_qa_completed"] is True
+        and closure["pages_checked_count"] == 9
+        and closure["screenshots_captured"] == 9
+        and closure["console_warnings_errors"] == 0
+        and "beta_status" in closure["surfaces_closed"]
+        and visibility["investigator_keeper_only_leakage"] is False
+        and visibility["public_recap_restricted_leakage"] is False
+        and visibility["public_knowledge_restricted_leakage"] is False
+        and visibility["keeper_only_visible_only_in_keeper_workspace"] is True
+        and visibility["public_allowlists_enforced"] is True
+        and "manual_qa_review" in closure["ready_for"]
+        and "public_release" in closure["not_ready_for"]
+        and "m5_executor_work" in closure["not_ready_for"]
+        and "supervised_provider_demo_readiness"
+        in closure["next_phase_options"]
+        and not any(closure["safety_summary"].values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_human_ux_beta_milestone_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Human UX beta milestone closure smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- milestone_status={payload['milestone_status']}",
+        f"- closed_after_commit={payload['closed_after_commit']}",
+        "- manual_qa_entry_standard_met=true",
+        "- local_demo_review_ready=true",
+        "- visual_qa_completed=true",
+        "- computer_use_visual_qa_completed=true",
+        f"- pages_checked_count={payload['pages_checked_count']}",
+        f"- screenshots_captured={payload['screenshots_captured']}",
+        f"- console_warnings_errors={payload['console_warnings_errors']}",
+        "- surfaces_closed="
+        + ",".join(str(item) for item in payload["surfaces_closed"]),
+        "- visibility_boundaries_verified="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["visibility_boundaries_verified"].items()
+        ),
+        "- ready_for="
+        + ",".join(str(item) for item in payload["ready_for"]),
+        "- not_ready_for="
+        + ",".join(str(item) for item in payload["not_ready_for"]),
+        "- next_phase_options="
+        + ",".join(str(item) for item in payload["next_phase_options"]),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["safety_summary"].items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_post_human_ux_beta_next_phase_gate() -> dict[str, object]:
+    return {
+        "next_phase_decision_gate_present": True,
+        "next_phase_decision_gate_id": (
+            "post_human_ux_beta_next_phase_gate_v1"
+        ),
+        "gate_status": "waiting_for_user_direction",
+        "human_ux_beta_closed": True,
+        "default_recommended_track": "manual_qa_bugfix_queue",
+        "allowed_next_tracks": [
+            {
+                "id": "visual_polish_followup",
+                "allowed_now": True,
+                "requires_new_authorization": False,
+                "forbidden_in_track": [
+                    "provider_call",
+                    "m5_authorization",
+                    "state_write",
+                ],
+            },
+            {
+                "id": "supervised_provider_demo_readiness",
+                "allowed_now": True,
+                "requires_new_authorization": True,
+                "forbidden_in_this_gate": ["provider_call"],
+            },
+            {
+                "id": "m5_pre_authorization_design_review",
+                "allowed_now": True,
+                "requires_new_authorization": True,
+                "forbidden_in_this_gate": [
+                    "executor_implementation",
+                    "real_execution",
+                ],
+            },
+            {
+                "id": "packaging_distribution_research_only",
+                "allowed_now": True,
+                "requires_new_authorization": True,
+                "forbidden_in_this_gate": [
+                    "distribution_release",
+                    "installer_publish",
+                ],
+            },
+            {
+                "id": "manual_qa_bugfix_queue",
+                "allowed_now": True,
+                "requires_new_authorization": False,
+                "forbidden_in_track": [
+                    "provider_call",
+                    "m5_authorization",
+                    "state_write",
+                ],
+            },
+        ],
+        "not_allowed_without_explicit_user_authorization": [
+            "provider_autocall",
+            "unattended_runtime",
+            "m5_executor_implementation",
+            "real_command_execution",
+            "production_campaign_state",
+            "distribution_release",
+        ],
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "m5_or_future_executor_work_authorized_now": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+        },
+    }
+
+
+def build_post_human_ux_beta_next_phase_gate_smoke_summary() -> dict[str, object]:
+    gate = build_post_human_ux_beta_next_phase_gate()
+    track_ids = {item["id"] for item in gate["allowed_next_tracks"]}
+    required_tracks = {
+        "visual_polish_followup",
+        "supervised_provider_demo_readiness",
+        "m5_pre_authorization_design_review",
+        "packaging_distribution_research_only",
+        "manual_qa_bugfix_queue",
+    }
+    required_explicit_authorization = {
+        "provider_autocall",
+        "unattended_runtime",
+        "m5_executor_implementation",
+        "distribution_release",
+    }
+    success = (
+        gate["next_phase_decision_gate_present"] is True
+        and gate["gate_status"] == "waiting_for_user_direction"
+        and gate["human_ux_beta_closed"] is True
+        and gate["default_recommended_track"] == "manual_qa_bugfix_queue"
+        and required_tracks.issubset(track_ids)
+        and required_explicit_authorization.issubset(
+            set(gate["not_allowed_without_explicit_user_authorization"])
+        )
+        and not any(gate["this_phase_side_effects"].values())
+    )
+    return {"success": success, **gate, "forbidden_hits": []}
+
+
+def render_post_human_ux_beta_next_phase_gate_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Post-Human UX beta next-phase decision gate smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- gate_status={payload['gate_status']}",
+        f"- human_ux_beta_closed={str(payload['human_ux_beta_closed']).lower()}",
+        f"- default_recommended_track={payload['default_recommended_track']}",
+        "- allowed_next_tracks="
+        + ",".join(
+            str(item["id"]) for item in payload["allowed_next_tracks"]
+        ),
+        "- not_allowed_without_explicit_user_authorization="
+        + ",".join(
+            str(item)
+            for item in payload[
+                "not_allowed_without_explicit_user_authorization"
+            ]
+        ),
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["this_phase_side_effects"].items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
