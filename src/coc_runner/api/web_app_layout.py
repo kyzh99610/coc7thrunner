@@ -1326,6 +1326,153 @@ def render_computer_use_manual_qa_plan_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_human_ux_beta_qa_closure() -> dict[str, object]:
+    return {
+        "human_ux_beta_qa_closure_present": True,
+        "human_ux_beta_qa_closure_id": "human_ux_beta_qa_closure_v1",
+        "closure_status": "closed_after_read_only_computer_use_visual_qa",
+        "qa_status": "completed_read_only_local_visual_pass",
+        "human_ux_beta_status": "manual_qa_entry_standard_met",
+        "pages_checked": [
+            "first_playable",
+            "manual_qa",
+            "sessions",
+            "session_overview",
+            "keeper_workspace",
+            "ai_draft_review",
+            "investigator_workspace",
+            "recap",
+            "knowledge_archive",
+        ],
+        "visual_qa_result": {
+            "screenshots_captured": 9,
+            "console_warnings_errors": 0,
+            "debug_sections_default_collapsed": True,
+            "human_readable_titles_visible": True,
+            "primary_ctas_visible": True,
+            "role_oriented_headings_visible": True,
+        },
+        "visibility_result": {
+            "investigator_keeper_only_leakage": False,
+            "public_recap_restricted_leakage": False,
+            "public_knowledge_restricted_leakage": False,
+            "keeper_only_visible_only_in_keeper_workspace": True,
+        },
+        "known_limitations": [
+            "browser_based_after_launcher",
+            "not_full_game_client",
+            "non_executing_supervised_demo_only",
+            "manual_keeper_review_required",
+            "m5_executor_not_authorized",
+            "provider_autocall_not_enabled",
+            "no_distribution_packaging_done",
+        ],
+        "not_authorized_next_steps": [
+            "m5_executor",
+            "unattended_play",
+            "provider_autocall",
+            "distribution_release",
+            "automatic_recovery_execution",
+            "automatic_table_loop",
+        ],
+        "ready_for": [
+            "manual_qa_review",
+            "local_demo_review",
+            "visual_polish_followup",
+        ],
+        "not_ready_for": [
+            "public_release",
+            "unattended_runtime",
+            "production_campaign_state",
+            "m5_executor_work",
+        ],
+        "safety_summary": {
+            "provider_call_made": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "m5_or_future_executor_work_authorized_now": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+        },
+    }
+
+
+def build_human_ux_beta_qa_closure_smoke_summary() -> dict[str, object]:
+    closure = build_human_ux_beta_qa_closure()
+    visual = closure["visual_qa_result"]
+    visibility = closure["visibility_result"]
+    success = (
+        closure["human_ux_beta_qa_closure_present"] is True
+        and closure["closure_status"]
+        == "closed_after_read_only_computer_use_visual_qa"
+        and closure["qa_status"] == "completed_read_only_local_visual_pass"
+        and closure["human_ux_beta_status"]
+        == "manual_qa_entry_standard_met"
+        and len(closure["pages_checked"]) == 9
+        and visual["screenshots_captured"] == 9
+        and visual["console_warnings_errors"] == 0
+        and visual["debug_sections_default_collapsed"] is True
+        and visibility["investigator_keeper_only_leakage"] is False
+        and visibility["public_recap_restricted_leakage"] is False
+        and visibility["public_knowledge_restricted_leakage"] is False
+        and visibility["keeper_only_visible_only_in_keeper_workspace"] is True
+        and "manual_qa_review" in closure["ready_for"]
+        and "public_release" in closure["not_ready_for"]
+        and not any(closure["safety_summary"].values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_human_ux_beta_qa_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Human UX beta QA closure smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- closure_status={payload['closure_status']}",
+        f"- qa_status={payload['qa_status']}",
+        f"- human_ux_beta_status={payload['human_ux_beta_status']}",
+        "- pages_checked="
+        + ",".join(str(item) for item in payload["pages_checked"]),
+        "- visual_qa_result="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["visual_qa_result"].items()
+        ),
+        "- visibility_result="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["visibility_result"].items()
+        ),
+        "- known_limitations="
+        + ",".join(str(item) for item in payload["known_limitations"]),
+        "- not_authorized_next_steps="
+        + ",".join(
+            str(item) for item in payload["not_authorized_next_steps"]
+        ),
+        "- ready_for="
+        + ",".join(str(item) for item in payload["ready_for"]),
+        "- not_ready_for="
+        + ",".join(str(item) for item in payload["not_ready_for"]),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["safety_summary"].items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;

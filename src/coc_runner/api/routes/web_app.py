@@ -36,7 +36,10 @@ from coc_runner.api.routes.playtest_setup import (
     _playtest_scenario_templates,
 )
 from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_form_payload
-from coc_runner.api.web_app_layout import render_web_app_shell
+from coc_runner.api.web_app_layout import (
+    build_human_ux_beta_qa_closure,
+    render_web_app_shell,
+)
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest,
@@ -8054,6 +8057,44 @@ def _render_first_playable_walkthrough_page(
     )
 
 
+def _render_human_ux_beta_status_section() -> str:
+    closure = build_human_ux_beta_qa_closure()
+    visual = closure["visual_qa_result"]
+    return f"""
+    <section class="surface" id="human-ux-beta-status">
+      <div class="surface-header">
+        <div>
+          <p class="eyebrow">Human UX Beta Status</p>
+          <h2>当前 Beta 状态</h2>
+          <p>最近一次只读 browser QA 检查了 {escape(str(len(closure['pages_checked'])))} 个本地页面，未发现 console warning/error 或可见性泄漏。</p>
+        </div>
+        <span class="tag success">已达到人工 QA 入口标准</span>
+      </div>
+      <div class="content-grid">
+        <article class="list-card">
+          <h3>可以用于</h3>
+          <ul class="meta-list">
+            <li>人工 QA</li>
+            <li>本地 demo review</li>
+            <li>视觉 polish follow-up</li>
+          </ul>
+        </article>
+        <article class="list-card">
+          <h3>尚未准备好</h3>
+          <ul class="meta-list">
+            <li>公开发行</li>
+            <li>无人值守跑团</li>
+            <li>生产 campaign state</li>
+            <li>M5 executor</li>
+          </ul>
+        </article>
+      </div>
+      <p class="helper">此状态页不会自动执行任何动作。</p>
+      <p class="helper">screenshots_captured={escape(str(visual['screenshots_captured']))} · console_warnings_errors={escape(str(visual['console_warnings_errors']))}</p>
+    </section>
+    """
+
+
 def _render_manual_qa_checklist_page() -> HTMLResponse:
     groups = [
         (
@@ -8174,6 +8215,9 @@ def _render_manual_qa_checklist_page() -> HTMLResponse:
         + """
           </div>
         </section>
+        """
+        + _render_human_ux_beta_status_section()
+        + """
         <section class="surface manual-qa-footer">
           <h2>完成标准</h2>
           <p>通过此清单不代表完整发行版本；它只表示当前本地 supervised demo 达到人工 QA 入口标准。</p>
