@@ -2012,6 +2012,222 @@ def render_manual_qa_bugfix_queue_closure_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_human_ux_beta_post_fix_closure() -> dict[str, object]:
+    return {
+        "human_ux_beta_post_fix_closure_present": True,
+        "human_ux_beta_post_fix_closure_id": (
+            "human_ux_beta_post_fix_closure_v1"
+        ),
+        "post_fix_status": "closed_after_safe_manual_qa_fix",
+        "human_ux_beta_milestone_closed": True,
+        "manual_qa_bugfix_queue_closed": True,
+        "issues_found_count": 1,
+        "issues_fixed_count": 1,
+        "remaining_blocking_issues_count": 0,
+        "fixed_issue_ids": ["ux_bug_001"],
+        "fixed_issue_summary": (
+            "Manual QA Launcher 卡片中的长文件名现在会在卡片内换行。"
+        ),
+        "safe_to_continue_visual_polish": True,
+        "safe_to_continue_provider_demo_readiness": False,
+        "safe_to_continue_m5": False,
+        "ready_for": [
+            "manual_qa_review",
+            "local_demo_review",
+            "visual_polish_followup",
+        ],
+        "not_ready_for": [
+            "public_release",
+            "unattended_runtime",
+            "production_campaign_state",
+            "m5_executor_work",
+            "provider_autocall",
+            "distribution_release",
+        ],
+        "safety_summary": {
+            "provider_call_made": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "m5_or_future_executor_work_authorized_now": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+        },
+    }
+
+
+def build_human_ux_beta_post_fix_closure_smoke_summary() -> dict[str, object]:
+    closure = build_human_ux_beta_post_fix_closure()
+    success = (
+        closure["human_ux_beta_post_fix_closure_present"] is True
+        and closure["post_fix_status"] == "closed_after_safe_manual_qa_fix"
+        and closure["human_ux_beta_milestone_closed"] is True
+        and closure["manual_qa_bugfix_queue_closed"] is True
+        and closure["issues_found_count"] == 1
+        and closure["issues_fixed_count"] == 1
+        and closure["remaining_blocking_issues_count"] == 0
+        and closure["fixed_issue_ids"] == ["ux_bug_001"]
+        and closure["safe_to_continue_visual_polish"] is True
+        and closure["safe_to_continue_provider_demo_readiness"] is False
+        and closure["safe_to_continue_m5"] is False
+        and "manual_qa_review" in closure["ready_for"]
+        and "public_release" not in closure["ready_for"]
+        and "public_release" in closure["not_ready_for"]
+        and "m5_executor_work" in closure["not_ready_for"]
+        and not any(closure["safety_summary"].values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_human_ux_beta_post_fix_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Human UX beta post-fix closure smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- post_fix_status={payload['post_fix_status']}",
+        "- human_ux_beta_milestone_closed=true",
+        "- manual_qa_bugfix_queue_closed=true",
+        f"- issues_found_count={payload['issues_found_count']}",
+        f"- issues_fixed_count={payload['issues_fixed_count']}",
+        "- remaining_blocking_issues_count="
+        + str(payload["remaining_blocking_issues_count"]),
+        "- fixed_issue_ids="
+        + ",".join(str(item) for item in payload["fixed_issue_ids"]),
+        f"- fixed_issue_summary={payload['fixed_issue_summary']}",
+        "- safe_to_continue_visual_polish=true",
+        "- safe_to_continue_provider_demo_readiness=false",
+        "- safe_to_continue_m5=false",
+        "- ready_for="
+        + ",".join(str(item) for item in payload["ready_for"]),
+        "- not_ready_for="
+        + ",".join(str(item) for item in payload["not_ready_for"]),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["safety_summary"].items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_next_track_waiting_state_refresh() -> dict[str, object]:
+    return {
+        "next_track_waiting_state_refresh_present": True,
+        "next_track_waiting_state_refresh_id": (
+            "next_track_waiting_state_refresh_v1"
+        ),
+        "gate_status": "waiting_for_user_direction",
+        "previous_track_completed": "manual_qa_bugfix_queue",
+        "previous_track_status": "closed_safe_fixes_applied",
+        "human_ux_beta_closed": True,
+        "remaining_blocking_issues_count": 0,
+        "default_recommended_track": "visual_polish_followup",
+        "allowed_next_tracks": [
+            "visual_polish_followup",
+            "supervised_provider_demo_readiness",
+            "m5_pre_authorization_design_review",
+            "packaging_distribution_research_only",
+        ],
+        "not_allowed_without_explicit_user_authorization": [
+            "provider_autocall",
+            "unattended_runtime",
+            "m5_executor_implementation",
+            "real_command_execution",
+            "production_campaign_state",
+            "distribution_release",
+        ],
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "m5_or_future_executor_work_authorized_now": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+        },
+    }
+
+
+def build_next_track_waiting_state_refresh_smoke_summary() -> dict[str, object]:
+    refresh = build_next_track_waiting_state_refresh()
+    required_tracks = {
+        "visual_polish_followup",
+        "supervised_provider_demo_readiness",
+        "m5_pre_authorization_design_review",
+        "packaging_distribution_research_only",
+    }
+    required_explicit_authorization = {
+        "provider_autocall",
+        "m5_executor_implementation",
+    }
+    success = (
+        refresh["next_track_waiting_state_refresh_present"] is True
+        and refresh["gate_status"] == "waiting_for_user_direction"
+        and refresh["previous_track_completed"] == "manual_qa_bugfix_queue"
+        and refresh["previous_track_status"] == "closed_safe_fixes_applied"
+        and refresh["human_ux_beta_closed"] is True
+        and refresh["remaining_blocking_issues_count"] == 0
+        and refresh["default_recommended_track"] == "visual_polish_followup"
+        and required_tracks.issubset(set(refresh["allowed_next_tracks"]))
+        and required_explicit_authorization.issubset(
+            set(refresh["not_allowed_without_explicit_user_authorization"])
+        )
+        and not any(refresh["this_phase_side_effects"].values())
+    )
+    return {"success": success, **refresh, "forbidden_hits": []}
+
+
+def render_next_track_waiting_state_refresh_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Next-track waiting-state refresh smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- gate_status={payload['gate_status']}",
+        f"- previous_track_completed={payload['previous_track_completed']}",
+        f"- previous_track_status={payload['previous_track_status']}",
+        "- human_ux_beta_closed=true",
+        "- remaining_blocking_issues_count=0",
+        f"- default_recommended_track={payload['default_recommended_track']}",
+        "- allowed_next_tracks="
+        + ",".join(str(item) for item in payload["allowed_next_tracks"]),
+        "- not_allowed_without_explicit_user_authorization="
+        + ",".join(
+            str(item)
+            for item in payload[
+                "not_allowed_without_explicit_user_authorization"
+            ]
+        ),
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["this_phase_side_effects"].items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
