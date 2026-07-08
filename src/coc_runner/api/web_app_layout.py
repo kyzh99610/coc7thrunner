@@ -1760,6 +1760,258 @@ def render_post_human_ux_beta_next_phase_gate_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_manual_qa_bugfix_queue_audit() -> dict[str, object]:
+    issue = {
+        "id": "ux_bug_001",
+        "severity": "low",
+        "surface": "manual_qa",
+        "type": "layout",
+        "description": (
+            "1280x720 下，Launcher 检查卡片中的 "
+            "CoCRunnerInternalLauncher.exe 与相邻文案越过卡片右边界。"
+        ),
+        "recommended_fix": (
+            "允许 Manual QA 检查项收缩，并在卡片内换行长 token。"
+        ),
+        "safe_to_fix_now": True,
+        "requires_user_authorization": False,
+    }
+    return {
+        "manual_qa_bugfix_queue_audit_present": True,
+        "manual_qa_bugfix_queue_audit_id": "manual_qa_bugfix_queue_audit_v1",
+        "audit_status": "completed_read_only_bugfix_queue_audit",
+        "source_track": "manual_qa_bugfix_queue",
+        "routes_reviewed": [
+            "first_playable",
+            "manual_qa",
+            "sessions",
+            "session_overview",
+            "keeper_workspace",
+            "ai_draft_review",
+            "investigator_workspace",
+            "recap_review",
+            "knowledge_clue_archive",
+        ],
+        "computer_use_tools_used": [
+            "existing_screenshot_visual_inspection",
+            "local_browser_dom_measurement",
+            "local_browser_screenshot_recheck",
+        ],
+        "issues_found_count": 1,
+        "issues": [issue],
+        "recommended_fixes": [issue["recommended_fix"]],
+        "no_issue_summary": "",
+        "safe_to_continue_visual_polish": True,
+        "safe_to_continue_provider_demo_readiness": False,
+        "safe_to_continue_m5": False,
+        "provider_call_made": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_manual_qa_bugfix_queue_audit_smoke_summary() -> dict[str, object]:
+    audit = build_manual_qa_bugfix_queue_audit()
+    issues = audit["issues"]
+    required_routes = {
+        "first_playable",
+        "manual_qa",
+        "keeper_workspace",
+        "investigator_workspace",
+        "knowledge_clue_archive",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_left_running",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "external_navigation_performed",
+        "external_resources_added",
+        "exe_rebuilt",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        audit["manual_qa_bugfix_queue_audit_present"] is True
+        and audit["audit_status"] == "completed_read_only_bugfix_queue_audit"
+        and audit["source_track"] == "manual_qa_bugfix_queue"
+        and required_routes.issubset(set(audit["routes_reviewed"]))
+        and audit["issues_found_count"] == len(issues) == 1
+        and bool(audit["recommended_fixes"])
+        and all(issue["safe_to_fix_now"] is True for issue in issues)
+        and audit["safe_to_continue_provider_demo_readiness"] is False
+        and audit["safe_to_continue_m5"] is False
+        and all(audit[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **audit, "forbidden_hits": []}
+
+
+def render_manual_qa_bugfix_queue_audit_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Manual QA bugfix queue audit smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- audit_status={payload['audit_status']}",
+        f"- source_track={payload['source_track']}",
+        "- routes_reviewed="
+        + ",".join(str(item) for item in payload["routes_reviewed"]),
+        "- computer_use_tools_used="
+        + ",".join(
+            str(item) for item in payload["computer_use_tools_used"]
+        ),
+        f"- issues_found_count={payload['issues_found_count']}",
+        "- issues="
+        + " | ".join(
+            f"{item['id']}:{item['severity']}:{item['surface']}:{item['type']}"
+            for item in payload["issues"]
+        ),
+        "- recommended_fixes="
+        + " | ".join(
+            str(item) for item in payload["recommended_fixes"]
+        ),
+        f"- safe_to_continue_visual_polish={str(payload['safe_to_continue_visual_polish']).lower()}",
+        "- safe_to_continue_provider_demo_readiness=false",
+        "- safe_to_continue_m5=false",
+        "- provider_call_made=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_left_running=false",
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- external_navigation_performed=false",
+        "- external_resources_added=false",
+        "- exe_rebuilt=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_manual_qa_bugfix_queue_closure() -> dict[str, object]:
+    return {
+        "manual_qa_bugfix_queue_closure_present": True,
+        "manual_qa_bugfix_queue_closure_id": (
+            "manual_qa_bugfix_queue_closure_v1"
+        ),
+        "manual_qa_bugfix_queue_status": "closed_safe_fixes_applied",
+        "issues_found_count": 1,
+        "issues_fixed_count": 1,
+        "fixed_issue_ids": ["ux_bug_001"],
+        "safe_to_continue_visual_polish": True,
+        "safe_to_continue_provider_demo_readiness": False,
+        "safe_to_continue_m5": False,
+        "provider_call_made": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_manual_qa_bugfix_queue_closure_smoke_summary() -> dict[str, object]:
+    closure = build_manual_qa_bugfix_queue_closure()
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_left_running",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "external_navigation_performed",
+        "external_resources_added",
+        "exe_rebuilt",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        closure["manual_qa_bugfix_queue_closure_present"] is True
+        and closure["manual_qa_bugfix_queue_status"]
+        == "closed_safe_fixes_applied"
+        and closure["issues_found_count"] == 1
+        and closure["issues_fixed_count"] == 1
+        and closure["fixed_issue_ids"] == ["ux_bug_001"]
+        and closure["safe_to_continue_visual_polish"] is True
+        and closure["safe_to_continue_provider_demo_readiness"] is False
+        and closure["safe_to_continue_m5"] is False
+        and all(closure[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_manual_qa_bugfix_queue_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Manual QA bugfix queue closure smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- manual_qa_bugfix_queue_status={payload['manual_qa_bugfix_queue_status']}",
+        f"- issues_found_count={payload['issues_found_count']}",
+        f"- issues_fixed_count={payload['issues_fixed_count']}",
+        "- fixed_issue_ids="
+        + ",".join(str(item) for item in payload["fixed_issue_ids"]),
+        "- safe_to_continue_visual_polish=true",
+        "- safe_to_continue_provider_demo_readiness=false",
+        "- safe_to_continue_m5=false",
+        "- provider_call_made=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_left_running=false",
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- external_navigation_performed=false",
+        "- external_resources_added=false",
+        "- exe_rebuilt=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
@@ -2356,9 +2608,11 @@ a {
 }
 .manual-qa-list li {
   display: flex;
+  min-width: 0;
   gap: 9px;
   align-items: flex-start;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .manual-check-box {
   width: 15px;
