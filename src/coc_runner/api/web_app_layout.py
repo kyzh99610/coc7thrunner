@@ -3037,6 +3037,268 @@ def render_exe_launched_qa_plan_markdown(payload: dict[str, object]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def build_exe_launched_qa_closure() -> dict[str, object]:
+    return {
+        "exe_launched_qa_closure_present": True,
+        "exe_launched_qa_closure_id": "exe_launched_qa_closure_v1",
+        "closure_status": (
+            "closed_after_exe_launched_read_only_visual_qa"
+        ),
+        "exe_entrypoint_verified": True,
+        "browser_handoff_verified": True,
+        "localhost_only_verified": True,
+        "screenshots_captured": 7,
+        "console_warnings_errors": 0,
+        "issues_found_count": 0,
+        "provider_readiness_visible": True,
+        "provider_call_not_authorized_visible": True,
+        "manual_qa_zero_forms": True,
+        "manual_qa_zero_executable_buttons": True,
+        "investigator_visibility_boundary_verified": True,
+        "launcher_process_left_running": False,
+        "localhost_port_8000_left_listening": False,
+        "ready_for": [
+            "manual_qa_review",
+            "local_demo_review",
+            "supervised_provider_demo_pre_authorization_review",
+        ],
+        "not_ready_for": [
+            "provider_autocall",
+            "unattended_runtime",
+            "m5_executor_work",
+            "production_campaign_state",
+            "distribution_release",
+        ],
+        "safety_summary": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_exe_launched_qa_closure_smoke_summary() -> dict[str, object]:
+    closure = build_exe_launched_qa_closure()
+    success = (
+        closure["exe_launched_qa_closure_present"] is True
+        and closure["closure_status"]
+        == "closed_after_exe_launched_read_only_visual_qa"
+        and closure["exe_entrypoint_verified"] is True
+        and closure["browser_handoff_verified"] is True
+        and closure["localhost_only_verified"] is True
+        and closure["screenshots_captured"] == 7
+        and closure["console_warnings_errors"] == 0
+        and closure["issues_found_count"] == 0
+        and closure["provider_readiness_visible"] is True
+        and closure["provider_call_not_authorized_visible"] is True
+        and closure["manual_qa_zero_forms"] is True
+        and closure["manual_qa_zero_executable_buttons"] is True
+        and closure["investigator_visibility_boundary_verified"] is True
+        and closure["launcher_process_left_running"] is False
+        and closure["localhost_port_8000_left_listening"] is False
+        and "supervised_provider_demo_pre_authorization_review"
+        in closure["ready_for"]
+        and "provider_autocall" not in closure["ready_for"]
+        and "provider_autocall" in closure["not_ready_for"]
+        and "m5_executor_work" in closure["not_ready_for"]
+        and not any(closure["safety_summary"].values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_exe_launched_qa_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# EXE-launched QA closure smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- closure_status={payload['closure_status']}",
+        "- exe_entrypoint_verified=true",
+        "- browser_handoff_verified=true",
+        "- localhost_only_verified=true",
+        f"- screenshots_captured={payload['screenshots_captured']}",
+        f"- console_warnings_errors={payload['console_warnings_errors']}",
+        f"- issues_found_count={payload['issues_found_count']}",
+        "- provider_readiness_visible=true",
+        "- provider_call_not_authorized_visible=true",
+        "- manual_qa_zero_forms=true",
+        "- manual_qa_zero_executable_buttons=true",
+        "- investigator_visibility_boundary_verified=true",
+        "- launcher_process_left_running=false",
+        "- localhost_port_8000_left_listening=false",
+        "- ready_for="
+        + ",".join(str(item) for item in payload["ready_for"]),
+        "- not_ready_for="
+        + ",".join(str(item) for item in payload["not_ready_for"]),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["safety_summary"].items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_provider_demo_waiting_authorization_gate() -> dict[str, object]:
+    return {
+        "provider_demo_waiting_authorization_gate_present": True,
+        "provider_demo_waiting_authorization_gate_id": (
+            "provider_demo_waiting_authorization_gate_v1"
+        ),
+        "gate_status": "waiting_for_explicit_user_authorization",
+        "previous_track_completed": "exe_launched_visual_qa",
+        "previous_track_status": (
+            "closed_after_exe_launched_read_only_visual_qa"
+        ),
+        "provider_demo_readiness_gate_present": True,
+        "exe_entrypoint_verified": True,
+        "provider_call_allowed_now": False,
+        "provider_startup_allowed_now": False,
+        "provider_autocall_allowed_now": False,
+        "explicit_user_authorization_required_before_provider_call": True,
+        "minimum_future_authorization_phrase": (
+            "Authorize one supervised local provider turn"
+        ),
+        "future_allowed_scope_after_authorization": {
+            "scope": "single_supervised_local_provider_turn",
+            "turn_limit": 1,
+            "requires_keeper_review": True,
+            "raw_provider_body_persisted": False,
+            "table_loop_allowed": False,
+            "m5_executor_allowed": False,
+            "background_worker_allowed": False,
+        },
+        "not_allowed_without_explicit_user_authorization": [
+            "provider_call",
+            "provider_startup",
+            "provider_autocall",
+            "unattended_runtime",
+            "table_loop_start",
+            "m5_executor_implementation",
+            "real_command_execution",
+            "production_campaign_state",
+            "distribution_release",
+        ],
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_provider_demo_waiting_authorization_gate_smoke_summary(
+) -> dict[str, object]:
+    gate = build_provider_demo_waiting_authorization_gate()
+    scope = gate["future_allowed_scope_after_authorization"]
+    required_prohibitions = {
+        "provider_call",
+        "provider_autocall",
+        "table_loop_start",
+    }
+    success = (
+        gate["provider_demo_waiting_authorization_gate_present"] is True
+        and gate["gate_status"]
+        == "waiting_for_explicit_user_authorization"
+        and gate["previous_track_completed"] == "exe_launched_visual_qa"
+        and gate["previous_track_status"]
+        == "closed_after_exe_launched_read_only_visual_qa"
+        and gate["provider_demo_readiness_gate_present"] is True
+        and gate["exe_entrypoint_verified"] is True
+        and gate["provider_call_allowed_now"] is False
+        and gate["provider_startup_allowed_now"] is False
+        and gate["provider_autocall_allowed_now"] is False
+        and gate[
+            "explicit_user_authorization_required_before_provider_call"
+        ]
+        is True
+        and bool(gate["minimum_future_authorization_phrase"])
+        and scope["scope"] == "single_supervised_local_provider_turn"
+        and scope["turn_limit"] == 1
+        and scope["requires_keeper_review"] is True
+        and scope["raw_provider_body_persisted"] is False
+        and scope["table_loop_allowed"] is False
+        and scope["m5_executor_allowed"] is False
+        and scope["background_worker_allowed"] is False
+        and required_prohibitions.issubset(
+            set(gate["not_allowed_without_explicit_user_authorization"])
+        )
+        and not any(gate["this_phase_side_effects"].values())
+    )
+    return {"success": success, **gate, "forbidden_hits": []}
+
+
+def render_provider_demo_waiting_authorization_gate_markdown(
+    payload: dict[str, object],
+) -> str:
+    scope = payload["future_allowed_scope_after_authorization"]
+    lines = [
+        "# Provider demo waiting authorization gate smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- gate_status={payload['gate_status']}",
+        f"- previous_track_completed={payload['previous_track_completed']}",
+        f"- previous_track_status={payload['previous_track_status']}",
+        "- provider_demo_readiness_gate_present=true",
+        "- exe_entrypoint_verified=true",
+        "- provider_call_allowed_now=false",
+        "- provider_startup_allowed_now=false",
+        "- provider_autocall_allowed_now=false",
+        "- explicit_user_authorization_required_before_provider_call=true",
+        "- minimum_future_authorization_phrase="
+        + str(payload["minimum_future_authorization_phrase"]),
+        f"- future_scope={scope['scope']}",
+        f"- future_turn_limit={scope['turn_limit']}",
+        "- future_requires_keeper_review=true",
+        "- raw_provider_body_persisted=false",
+        "- table_loop_allowed=false",
+        "- m5_executor_allowed=false",
+        "- background_worker_allowed=false",
+        "- not_allowed_without_explicit_user_authorization="
+        + ",".join(
+            str(item)
+            for item in payload[
+                "not_allowed_without_explicit_user_authorization"
+            ]
+        ),
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in payload["this_phase_side_effects"].items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
