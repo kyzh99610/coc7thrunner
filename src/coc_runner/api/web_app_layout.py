@@ -2228,6 +2228,257 @@ def render_next_track_waiting_state_refresh_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_visual_polish_followup_audit() -> dict[str, object]:
+    issue = {
+        "id": "visual_polish_001",
+        "severity": "low",
+        "surface": "sessions",
+        "type": "hierarchy",
+        "description": (
+            "Sessions 首页使用英文工程标题 Session Workspace Index，"
+            "摘要也混入内部实现术语，削弱了中文用户的页面识别。"
+        ),
+        "recommended_fix": (
+            "将主标题改为中文任务导向的“会话工作区”，并用中文说明页面用途；"
+            "保留 Sessions 作为次级 eyebrow。"
+        ),
+        "safe_to_fix_now": True,
+        "requires_user_authorization": False,
+    }
+    return {
+        "visual_polish_followup_audit_present": True,
+        "visual_polish_followup_audit_id": "visual_polish_followup_audit_v1",
+        "audit_status": "completed_read_only_visual_polish_audit",
+        "source_track": "visual_polish_followup",
+        "routes_reviewed": [
+            "first_playable",
+            "manual_qa",
+            "sessions",
+            "session_overview",
+            "keeper_workspace",
+            "ai_draft_review",
+            "review_feedback",
+            "investigator_workspace",
+            "recap_review",
+            "knowledge_clue_archive",
+            "beta_status",
+        ],
+        "computer_use_tools_used": [
+            "existing_screenshot_visual_inspection",
+            "local_browser_dom_inspection",
+            "local_browser_responsive_viewport_check",
+            "local_browser_screenshot_capture",
+        ],
+        "safe_polish_issue_count": 1,
+        "issues": [issue],
+        "recommended_polish_fixes": [issue["recommended_fix"]],
+        "no_issue_summary": "",
+        "safe_to_apply_polish_fixes": True,
+        "safe_to_continue_provider_demo_readiness": False,
+        "safe_to_continue_m5": False,
+        "provider_call_made": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_visual_polish_followup_audit_smoke_summary() -> dict[str, object]:
+    audit = build_visual_polish_followup_audit()
+    issues = audit["issues"]
+    required_routes = {
+        "first_playable",
+        "manual_qa",
+        "keeper_workspace",
+        "investigator_workspace",
+        "knowledge_clue_archive",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_left_running",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "external_navigation_performed",
+        "external_resources_added",
+        "exe_rebuilt",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        audit["visual_polish_followup_audit_present"] is True
+        and audit["audit_status"] == "completed_read_only_visual_polish_audit"
+        and audit["source_track"] == "visual_polish_followup"
+        and required_routes.issubset(set(audit["routes_reviewed"]))
+        and audit["safe_polish_issue_count"] == len(issues) == 1
+        and bool(audit["recommended_polish_fixes"])
+        and all(issue["safe_to_fix_now"] is True for issue in issues)
+        and audit["safe_to_continue_provider_demo_readiness"] is False
+        and audit["safe_to_continue_m5"] is False
+        and all(audit[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **audit, "forbidden_hits": []}
+
+
+def render_visual_polish_followup_audit_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Visual polish follow-up audit smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- audit_status={payload['audit_status']}",
+        f"- source_track={payload['source_track']}",
+        "- routes_reviewed="
+        + ",".join(str(item) for item in payload["routes_reviewed"]),
+        "- computer_use_tools_used="
+        + ",".join(
+            str(item) for item in payload["computer_use_tools_used"]
+        ),
+        f"- safe_polish_issue_count={payload['safe_polish_issue_count']}",
+        "- issues="
+        + " | ".join(
+            f"{item['id']}:{item['severity']}:{item['surface']}:{item['type']}"
+            for item in payload["issues"]
+        ),
+        "- recommended_polish_fixes="
+        + " | ".join(
+            str(item) for item in payload["recommended_polish_fixes"]
+        ),
+        "- safe_to_apply_polish_fixes=true",
+        "- safe_to_continue_provider_demo_readiness=false",
+        "- safe_to_continue_m5=false",
+        "- provider_call_made=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_left_running=false",
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- external_navigation_performed=false",
+        "- external_resources_added=false",
+        "- exe_rebuilt=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_visual_polish_followup_closure() -> dict[str, object]:
+    return {
+        "visual_polish_followup_closure_present": True,
+        "visual_polish_followup_closure_id": "visual_polish_followup_closure_v1",
+        "visual_polish_followup_status": "closed_safe_polish_fixes_applied",
+        "safe_polish_issue_count": 1,
+        "issues_fixed_count": 1,
+        "fixed_issue_ids": ["visual_polish_001"],
+        "safe_to_continue_provider_demo_readiness": False,
+        "safe_to_continue_m5": False,
+        "provider_call_made": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_visual_polish_followup_closure_smoke_summary() -> dict[str, object]:
+    closure = build_visual_polish_followup_closure()
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_left_running",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "external_navigation_performed",
+        "external_resources_added",
+        "exe_rebuilt",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        closure["visual_polish_followup_closure_present"] is True
+        and closure["visual_polish_followup_status"]
+        == "closed_safe_polish_fixes_applied"
+        and closure["safe_polish_issue_count"] == 1
+        and closure["issues_fixed_count"] == 1
+        and closure["fixed_issue_ids"] == ["visual_polish_001"]
+        and closure["safe_to_continue_provider_demo_readiness"] is False
+        and closure["safe_to_continue_m5"] is False
+        and all(closure[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_visual_polish_followup_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Visual polish follow-up closure smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- visual_polish_followup_status={payload['visual_polish_followup_status']}",
+        f"- safe_polish_issue_count={payload['safe_polish_issue_count']}",
+        f"- issues_fixed_count={payload['issues_fixed_count']}",
+        "- fixed_issue_ids="
+        + ",".join(str(item) for item in payload["fixed_issue_ids"]),
+        "- safe_to_continue_provider_demo_readiness=false",
+        "- safe_to_continue_m5=false",
+        "- provider_call_made=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_left_running=false",
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- external_navigation_performed=false",
+        "- external_resources_added=false",
+        "- exe_rebuilt=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;

@@ -8278,8 +8278,8 @@ def _render_sessions_page(*, sessions: list[dict[str, Any]]) -> HTMLResponse:
     body = (
         _page_head(
             eyebrow="Sessions",
-            title="Session Workspace Index",
-            summary="现有 launcher / group / recap / keeper / investigator 已经具备后端语义，这里把它们收成统一入口，并把 create flow 收进 app shell。",
+            title="会话工作区",
+            summary="集中查看当前会话与分组，并从这里进入主持人、调查员、回顾和资料工作区。",
             actions=[
                 ("创建新局", "/app/setup", ""),
                 ("首次可玩路径", "/app/first-playable", "secondary"),
@@ -8312,7 +8312,7 @@ def _render_sessions_page(*, sessions: list[dict[str, Any]]) -> HTMLResponse:
         """
     )
     return render_web_app_shell(
-        title="Web GUI Sessions",
+        title="会话工作区",
         sidebar_html=_render_sidebar(active_section="sessions"),
         body_html=body,
     )

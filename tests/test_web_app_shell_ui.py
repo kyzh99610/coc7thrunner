@@ -611,7 +611,8 @@ def test_web_app_sessions_and_group_pages_unify_navigation_shell(
     html = response.text
     assert "Local Web App Shell" in html
     assert "Launcher 只负责打开本地服务与 demo 入口" in html
-    assert "Session Workspace Index" in html
+    assert "会话工作区" in html
+    assert "集中查看当前会话与分组" in html
     assert "Sessions" in html
     assert "Keeper" in html
     assert "Investigator" in html
