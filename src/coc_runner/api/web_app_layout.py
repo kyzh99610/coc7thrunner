@@ -2874,6 +2874,169 @@ def render_supervised_provider_demo_readiness_audit_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_exe_launched_qa_plan() -> dict[str, object]:
+    return {
+        "exe_launched_qa_plan_present": True,
+        "exe_launched_qa_plan_id": "exe_launched_qa_plan_v1",
+        "plan_status": "ready_for_exe_launched_read_only_visual_qa",
+        "exe_path": (
+            "D:\\dev\\coc7thrunner\\CoCRunnerInternalLauncher.exe"
+        ),
+        "allowed_computer_use": True,
+        "expected_launcher_ui": [
+            "CoC Runner Local KP Console",
+            "chinese_first_title_copy",
+            "recommended_action_card",
+            "primary_actions",
+            "status_cards",
+            "safety_strip",
+        ],
+        "allowed_clicks": [
+            "check_environment",
+            "open_local_browser_navigation_only",
+            "expand_collapse_advanced_info",
+        ],
+        "forbidden_clicks": [
+            "provider_call",
+            "recovery_execution",
+            "command_execution",
+            "approve_reject_submit",
+            "player_action_submit",
+            "table_loop_start",
+            "m5_executor_control",
+        ],
+        "screenshot_targets": [
+            "launcher_window",
+            "browser_page_opened_from_launcher",
+            "first_playable",
+            "manual_qa",
+            "provider_readiness_section",
+            "role_workspace",
+        ],
+        "required_checks": [
+            "launcher_does_not_autocall_provider",
+            "allowed_launcher_action_opens_local_browser_only",
+            "no_external_navigation",
+            "browser_console_warning_error_count",
+            "no_provider_startup",
+            "no_db_or_state_write",
+            "server_and_launcher_process_cleanup",
+        ],
+        "must_not_happen": [
+            "provider_startup",
+            "provider_call",
+            "recovery_execution",
+            "command_execution",
+            "state_write",
+            "external_navigation",
+            "m5_authorization",
+        ],
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_exe_launched_qa_plan_smoke_summary() -> dict[str, object]:
+    plan = build_exe_launched_qa_plan()
+    required_forbidden_clicks = {
+        "provider_call",
+        "approve_reject_submit",
+        "player_action_submit",
+    }
+    required_screenshots = {
+        "launcher_window",
+        "provider_readiness_section",
+    }
+    required_prohibitions = {
+        "provider_startup",
+        "state_write",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "provider_startup_performed",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_left_running",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "external_navigation_performed",
+        "external_resources_added",
+        "exe_rebuilt",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        plan["exe_launched_qa_plan_present"] is True
+        and plan["plan_status"]
+        == "ready_for_exe_launched_read_only_visual_qa"
+        and str(plan["exe_path"]).endswith("CoCRunnerInternalLauncher.exe")
+        and plan["allowed_computer_use"] is True
+        and "open_local_browser_navigation_only" in plan["allowed_clicks"]
+        and required_forbidden_clicks.issubset(
+            set(plan["forbidden_clicks"])
+        )
+        and required_screenshots.issubset(set(plan["screenshot_targets"]))
+        and required_prohibitions.issubset(set(plan["must_not_happen"]))
+        and all(plan[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_exe_launched_qa_plan_markdown(payload: dict[str, object]) -> str:
+    lines = [
+        "# EXE-launched read-only visual QA plan smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- plan_status={payload['plan_status']}",
+        f"- exe_path={payload['exe_path']}",
+        "- allowed_computer_use=true",
+        "- allowed_clicks="
+        + ",".join(str(item) for item in payload["allowed_clicks"]),
+        "- forbidden_clicks="
+        + ",".join(str(item) for item in payload["forbidden_clicks"]),
+        "- screenshot_targets="
+        + ",".join(str(item) for item in payload["screenshot_targets"]),
+        "- must_not_happen="
+        + ",".join(str(item) for item in payload["must_not_happen"]),
+        "- provider_call_made=false",
+        "- provider_startup_performed=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_left_running=false",
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- external_navigation_performed=false",
+        "- external_resources_added=false",
+        "- exe_rebuilt=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
