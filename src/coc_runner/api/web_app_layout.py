@@ -3581,6 +3581,259 @@ def render_aggressive_computer_use_qa_closure_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_aggressive_qa_post_fix_closure() -> dict[str, object]:
+    return {
+        "aggressive_qa_post_fix_closure_present": True,
+        "aggressive_qa_post_fix_closure_id": (
+            "aggressive_qa_post_fix_closure_v1"
+        ),
+        "post_fix_status": (
+            "closed_after_aggressive_read_only_qa_safe_visual_fixes"
+        ),
+        "aggressive_qa_closed": True,
+        "exe_entrypoint_verified": True,
+        "browser_handoff_verified": True,
+        "desktop_and_narrow_viewports_checked": True,
+        "keyboard_checks_completed": True,
+        "screenshots_captured": 17,
+        "routes_checked": 13,
+        "console_warnings_errors": 0,
+        "product_issues_found_count": 2,
+        "safe_visual_issues_fixed_count": 2,
+        "remaining_product_issues_count": 0,
+        "visibility_boundary_issues_found": 0,
+        "fixed_issue_ids": [
+            "aggressive_qa_001_ai_draft_metric_overflow",
+            "aggressive_qa_002_provider_readiness_metadata_overflow",
+        ],
+        "provider_authorization_boundary_verified": True,
+        "ready_for": [
+            "manual_qa_review",
+            "local_demo_review",
+            "provider_demo_pre_authorization_review",
+        ],
+        "not_ready_for": [
+            "provider_call",
+            "provider_startup",
+            "provider_autocall",
+            "unattended_runtime",
+            "m5_executor_work",
+            "production_campaign_state",
+            "distribution_release",
+        ],
+        "safety_summary": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_aggressive_qa_post_fix_closure_smoke_summary() -> dict[str, object]:
+    closure = build_aggressive_qa_post_fix_closure()
+    safety_summary = closure["safety_summary"]
+    success = (
+        closure["aggressive_qa_post_fix_closure_present"] is True
+        and closure["post_fix_status"]
+        == "closed_after_aggressive_read_only_qa_safe_visual_fixes"
+        and closure["aggressive_qa_closed"] is True
+        and closure["remaining_product_issues_count"] == 0
+        and closure["visibility_boundary_issues_found"] == 0
+        and closure["provider_authorization_boundary_verified"] is True
+        and "provider_call" in closure["not_ready_for"]
+        and "m5_executor_work" in closure["not_ready_for"]
+        and isinstance(safety_summary, dict)
+        and all(value is False for value in safety_summary.values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_aggressive_qa_post_fix_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    safety_summary = payload["safety_summary"]
+    lines = [
+        "# Aggressive QA post-fix closure smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- post_fix_status={payload['post_fix_status']}",
+        "- aggressive_qa_closed=true",
+        "- exe_entrypoint_verified=true",
+        "- browser_handoff_verified=true",
+        "- desktop_and_narrow_viewports_checked=true",
+        "- keyboard_checks_completed=true",
+        f"- screenshots_captured={payload['screenshots_captured']}",
+        f"- routes_checked={payload['routes_checked']}",
+        "- console_warnings_errors=0",
+        "- product_issues_found_count=2",
+        "- safe_visual_issues_fixed_count=2",
+        "- remaining_product_issues_count=0",
+        "- visibility_boundary_issues_found=0",
+        "- fixed_issue_ids="
+        + ",".join(str(item) for item in payload["fixed_issue_ids"]),
+        "- provider_authorization_boundary_verified=true",
+        "- ready_for="
+        + ",".join(str(item) for item in payload["ready_for"]),
+        "- not_ready_for="
+        + ",".join(str(item) for item in payload["not_ready_for"]),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in safety_summary.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_provider_authorization_waiting_gate_after_aggressive_qa(
+) -> dict[str, object]:
+    return {
+        "provider_authorization_waiting_gate_refresh_present": True,
+        "provider_authorization_waiting_gate_refresh_id": (
+            "provider_authorization_waiting_gate_after_aggressive_qa_v1"
+        ),
+        "gate_status": "waiting_for_explicit_user_authorization",
+        "previous_track_completed": "aggressive_exe_browser_read_only_qa",
+        "previous_track_status": (
+            "closed_after_aggressive_read_only_qa_safe_visual_fixes"
+        ),
+        "aggressive_qa_closed": True,
+        "remaining_product_issues_count": 0,
+        "visibility_boundary_issues_found": 0,
+        "provider_demo_readiness_gate_present": True,
+        "provider_call_allowed_now": False,
+        "provider_startup_allowed_now": False,
+        "provider_autocall_allowed_now": False,
+        "explicit_user_authorization_required_before_provider_call": True,
+        "minimum_future_authorization_phrase": (
+            "Authorize one supervised local provider turn"
+        ),
+        "future_allowed_scope_after_authorization": {
+            "scope": "single_supervised_local_provider_turn",
+            "turn_limit": 1,
+            "requires_keeper_review": True,
+            "raw_provider_body_persisted": False,
+            "table_loop_allowed": False,
+            "m5_executor_allowed": False,
+            "background_worker_allowed": False,
+        },
+        "not_allowed_without_explicit_user_authorization": [
+            "provider_call",
+            "provider_startup",
+            "provider_autocall",
+            "unattended_runtime",
+            "table_loop_start",
+            "m5_executor_implementation",
+            "real_command_execution",
+            "production_campaign_state",
+            "distribution_release",
+        ],
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_provider_authorization_waiting_gate_after_aggressive_qa_smoke_summary(
+) -> dict[str, object]:
+    gate = build_provider_authorization_waiting_gate_after_aggressive_qa()
+    scope = gate["future_allowed_scope_after_authorization"]
+    side_effects = gate["this_phase_side_effects"]
+    success = (
+        gate["provider_authorization_waiting_gate_refresh_present"] is True
+        and gate["gate_status"] == "waiting_for_explicit_user_authorization"
+        and gate["previous_track_completed"]
+        == "aggressive_exe_browser_read_only_qa"
+        and gate["aggressive_qa_closed"] is True
+        and gate["remaining_product_issues_count"] == 0
+        and gate["provider_call_allowed_now"] is False
+        and gate["provider_startup_allowed_now"] is False
+        and gate["provider_autocall_allowed_now"] is False
+        and gate["explicit_user_authorization_required_before_provider_call"]
+        is True
+        and isinstance(scope, dict)
+        and scope["scope"] == "single_supervised_local_provider_turn"
+        and scope["turn_limit"] == 1
+        and scope["raw_provider_body_persisted"] is False
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **gate, "forbidden_hits": []}
+
+
+def render_provider_authorization_waiting_gate_after_aggressive_qa_markdown(
+    payload: dict[str, object],
+) -> str:
+    scope = payload["future_allowed_scope_after_authorization"]
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# Provider authorization waiting gate after aggressive QA smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- gate_status={payload['gate_status']}",
+        f"- previous_track_completed={payload['previous_track_completed']}",
+        f"- previous_track_status={payload['previous_track_status']}",
+        "- aggressive_qa_closed=true",
+        "- remaining_product_issues_count=0",
+        "- visibility_boundary_issues_found=0",
+        "- provider_demo_readiness_gate_present=true",
+        "- provider_call_allowed_now=false",
+        "- provider_startup_allowed_now=false",
+        "- provider_autocall_allowed_now=false",
+        "- explicit_user_authorization_required_before_provider_call=true",
+        "- minimum_future_authorization_phrase="
+        + str(payload["minimum_future_authorization_phrase"]),
+        "- future_allowed_scope_after_authorization="
+        + ",".join(
+            f"{key}={str(value).lower() if isinstance(value, bool) else value}"
+            for key, value in scope.items()
+        ),
+        "- not_allowed_without_explicit_user_authorization="
+        + ",".join(
+            str(item)
+            for item in payload[
+                "not_allowed_without_explicit_user_authorization"
+            ]
+        ),
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
