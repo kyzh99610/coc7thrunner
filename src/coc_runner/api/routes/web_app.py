@@ -38,6 +38,7 @@ from coc_runner.api.routes.playtest_setup import (
 from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_form_payload
 from coc_runner.api.web_app_layout import (
     build_human_ux_beta_qa_closure,
+    build_supervised_provider_demo_readiness_audit,
     render_web_app_shell,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
@@ -8095,6 +8096,60 @@ def _render_human_ux_beta_status_section() -> str:
     """
 
 
+def _render_supervised_provider_demo_readiness_section() -> str:
+    audit = build_supervised_provider_demo_readiness_audit()
+    scope = audit["demo_scope_recommendation"]
+    precondition_labels = {
+        "human_ux_beta_closed": "Human UX beta 已关闭",
+        "manual_qa_entry_standard_met": "已达到人工 QA 入口标准",
+        "visual_polish_followup_closed": "Visual polish follow-up 已关闭",
+        "review_gate_required": "必须经过 Keeper review gate",
+    }
+    preconditions = "".join(
+        f"<li>{escape(precondition_labels[item])}</li>"
+        for item in precondition_labels
+    )
+    return f"""
+    <section class="surface" id="provider-demo-readiness">
+      <div class="surface-header">
+        <div>
+          <p class="eyebrow">Supervised Provider Demo Readiness</p>
+          <h2>Provider Demo 准备状态</h2>
+          <p>当前只完成了 supervised provider demo 的准备检查。任何真实 provider 调用都需要用户再次明确授权。</p>
+        </div>
+        <span class="tag warn">尚未授权 provider 调用</span>
+      </div>
+      <div class="content-grid">
+        <article class="list-card">
+          <h3>未来允许的最小范围</h3>
+          <p>单轮、本地、人工监督、Keeper 审查。</p>
+          <p class="helper">scope={escape(str(scope['allowed_future_scope']))} · turn_limit={escape(str(scope['default_turn_limit']))}</p>
+        </article>
+        <article class="list-card">
+          <h3>调用前条件</h3>
+          <ul class="meta-list">
+            {preconditions}
+            <li>provider 调用前必须再次取得用户确认</li>
+          </ul>
+        </article>
+        <article class="list-card">
+          <h3>当前不允许</h3>
+          <ul class="meta-list">
+            <li>自动调用 provider</li>
+            <li>无人值守运行</li>
+            <li>自动 table-loop</li>
+            <li>M5 executor</li>
+            <li>未经审查写入正式状态</li>
+            <li>保存 raw provider body</li>
+          </ul>
+        </article>
+      </div>
+      <p class="helper">readiness_result={escape(str(audit['readiness_result']))}</p>
+      <p class="helper">此区块只读，不会启动 provider、执行命令或写入状态。</p>
+    </section>
+    """
+
+
 def _render_manual_qa_checklist_page() -> HTMLResponse:
     groups = [
         (
@@ -8217,6 +8272,7 @@ def _render_manual_qa_checklist_page() -> HTMLResponse:
         </section>
         """
         + _render_human_ux_beta_status_section()
+        + _render_supervised_provider_demo_readiness_section()
         + """
         <section class="surface manual-qa-footer">
           <h2>完成标准</h2>

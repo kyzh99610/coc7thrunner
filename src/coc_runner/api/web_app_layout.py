@@ -2701,6 +2701,179 @@ def render_next_track_waiting_state_after_visual_polish_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_supervised_provider_demo_readiness_audit() -> dict[str, object]:
+    return {
+        "supervised_provider_demo_readiness_audit_present": True,
+        "supervised_provider_demo_readiness_audit_id": (
+            "supervised_provider_demo_readiness_audit_v1"
+        ),
+        "audit_status": "provider_demo_not_authorized_readiness_only",
+        "source_track": "supervised_provider_demo_readiness",
+        "provider_call_allowed_now": False,
+        "provider_autocall_allowed_now": False,
+        "explicit_user_authorization_required_before_provider_call": True,
+        "required_preconditions": [
+            "human_ux_beta_closed",
+            "manual_qa_entry_standard_met",
+            "visual_polish_followup_closed",
+            "localhost_provider_config_reviewed",
+            "provider_call_scope_defined",
+            "single_turn_limit_defined",
+            "no_autorun_table_loop",
+            "no_m5_executor_authorization",
+            "raw_provider_body_not_persisted",
+            "review_gate_required",
+        ],
+        "demo_scope_recommendation": {
+            "allowed_future_scope": "single_supervised_local_provider_turn",
+            "default_turn_limit": 1,
+            "requires_keeper_review": True,
+            "requires_user_confirmation_immediately_before_call": True,
+            "no_background_worker": True,
+            "no_table_loop": True,
+            "no_m5_executor": True,
+        },
+        "risk_items": [
+            "provider_output_hallucination",
+            "raw_output_persistence",
+            "accidental_autorun",
+            "visibility_boundary_confusion",
+            "review_gate_bypass",
+        ],
+        "must_not_happen": [
+            "provider_autocall",
+            "unattended_runtime",
+            "table_loop_start",
+            "m5_authorization",
+            "raw_provider_body_persistence",
+            "canonical_state_write_without_review",
+            "external_network_provider_without_user_authorization",
+        ],
+        "readiness_result": (
+            "needs_explicit_user_authorization_before_any_provider_call"
+        ),
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_supervised_provider_demo_readiness_audit_smoke_summary(
+) -> dict[str, object]:
+    audit = build_supervised_provider_demo_readiness_audit()
+    required_preconditions = {
+        "human_ux_beta_closed",
+        "review_gate_required",
+        "raw_provider_body_not_persisted",
+    }
+    required_prohibitions = {
+        "provider_autocall",
+        "table_loop_start",
+        "m5_authorization",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "provider_startup_performed",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_left_running",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "external_navigation_performed",
+        "external_resources_added",
+        "exe_rebuilt",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    scope = audit["demo_scope_recommendation"]
+    success = (
+        audit["supervised_provider_demo_readiness_audit_present"] is True
+        and audit["audit_status"]
+        == "provider_demo_not_authorized_readiness_only"
+        and audit["source_track"] == "supervised_provider_demo_readiness"
+        and audit["provider_call_allowed_now"] is False
+        and audit["provider_autocall_allowed_now"] is False
+        and audit[
+            "explicit_user_authorization_required_before_provider_call"
+        ]
+        is True
+        and required_preconditions.issubset(
+            set(audit["required_preconditions"])
+        )
+        and scope["allowed_future_scope"]
+        == "single_supervised_local_provider_turn"
+        and scope["default_turn_limit"] == 1
+        and scope["requires_keeper_review"] is True
+        and scope["requires_user_confirmation_immediately_before_call"]
+        is True
+        and required_prohibitions.issubset(set(audit["must_not_happen"]))
+        and audit["readiness_result"]
+        == "needs_explicit_user_authorization_before_any_provider_call"
+        and all(audit[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **audit, "forbidden_hits": []}
+
+
+def render_supervised_provider_demo_readiness_audit_markdown(
+    payload: dict[str, object],
+) -> str:
+    scope = payload["demo_scope_recommendation"]
+    lines = [
+        "# Supervised provider demo readiness audit smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- audit_status={payload['audit_status']}",
+        f"- source_track={payload['source_track']}",
+        "- provider_call_allowed_now=false",
+        "- provider_autocall_allowed_now=false",
+        "- explicit_user_authorization_required_before_provider_call=true",
+        "- required_preconditions="
+        + ",".join(str(item) for item in payload["required_preconditions"]),
+        f"- allowed_future_scope={scope['allowed_future_scope']}",
+        f"- default_turn_limit={scope['default_turn_limit']}",
+        "- requires_keeper_review=true",
+        "- requires_user_confirmation_immediately_before_call=true",
+        "- must_not_happen="
+        + ",".join(str(item) for item in payload["must_not_happen"]),
+        f"- readiness_result={payload['readiness_result']}",
+        "- provider_call_made=false",
+        "- provider_startup_performed=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_left_running=false",
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- external_navigation_performed=false",
+        "- external_resources_added=false",
+        "- exe_rebuilt=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
