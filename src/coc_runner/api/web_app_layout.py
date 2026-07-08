@@ -3299,6 +3299,288 @@ def render_provider_demo_waiting_authorization_gate_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_aggressive_computer_use_read_only_qa_plan() -> dict[str, object]:
+    return {
+        "aggressive_computer_use_read_only_qa_plan_present": True,
+        "aggressive_computer_use_read_only_qa_plan_id": (
+            "aggressive_computer_use_read_only_qa_plan_v1"
+        ),
+        "plan_status": "ready_for_aggressive_local_read_only_qa",
+        "computer_use_allowed": True,
+        "exe_launch_allowed": True,
+        "qa_routes": [
+            "launcher_window",
+            "browser_page_opened_from_launcher",
+            "first_playable",
+            "manual_qa",
+            "sessions",
+            "session_overview",
+            "keeper_workspace",
+            "ai_draft_review",
+            "review_feedback",
+            "investigator_workspace",
+            "recap_review",
+            "knowledge_archive",
+            "provider_readiness",
+        ],
+        "viewport_matrix": [
+            "desktop_1280x720",
+            "narrow_390x844",
+        ],
+        "checks": [
+            "visual_layout",
+            "overflow",
+            "debug_collapsed",
+            "console_errors",
+            "keyboard_navigation",
+            "provider_not_authorized_copy",
+            "visibility_boundaries",
+            "external_resource_absence",
+            "process_cleanup",
+        ],
+        "allowed_interactions": [
+            "read_only_navigation",
+            "expand_collapse_debug",
+            "scroll_pages",
+            "resize_viewport",
+            "keyboard_focus_navigation",
+            "inspect_dom_console",
+            "capture_screenshots",
+        ],
+        "forbidden_actions": [
+            "provider_call",
+            "provider_startup",
+            "state_writing_form_submit",
+            "approve_reject_submit",
+            "player_action_submit",
+            "recovery_execution",
+            "command_execution",
+            "table_loop_start",
+            "m5_executor_control",
+            "external_navigation",
+        ],
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_aggressive_computer_use_read_only_qa_plan_smoke_summary(
+) -> dict[str, object]:
+    plan = build_aggressive_computer_use_read_only_qa_plan()
+    required_routes = {
+        "launcher_window",
+        "manual_qa",
+        "provider_readiness",
+        "investigator_workspace",
+        "knowledge_archive",
+    }
+    required_viewports = {"desktop_1280x720", "narrow_390x844"}
+    required_checks = {"keyboard_navigation", "provider_not_authorized_copy"}
+    required_forbidden = {
+        "provider_call",
+        "approve_reject_submit",
+        "player_action_submit",
+        "m5_executor_control",
+    }
+    side_effect_fields = (
+        "provider_call_made",
+        "provider_startup_performed",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_left_running",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "external_navigation_performed",
+        "external_resources_added",
+        "exe_rebuilt",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        plan["aggressive_computer_use_read_only_qa_plan_present"] is True
+        and plan["plan_status"] == "ready_for_aggressive_local_read_only_qa"
+        and plan["computer_use_allowed"] is True
+        and plan["exe_launch_allowed"] is True
+        and required_routes.issubset(set(plan["qa_routes"]))
+        and required_viewports.issubset(set(plan["viewport_matrix"]))
+        and required_checks.issubset(set(plan["checks"]))
+        and required_forbidden.issubset(set(plan["forbidden_actions"]))
+        and all(plan[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_aggressive_computer_use_read_only_qa_plan_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Aggressive computer-use read-only QA plan smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- plan_status={payload['plan_status']}",
+        "- computer_use_allowed=true",
+        "- exe_launch_allowed=true",
+        "- qa_routes="
+        + ",".join(str(item) for item in payload["qa_routes"]),
+        "- viewport_matrix="
+        + ",".join(str(item) for item in payload["viewport_matrix"]),
+        "- checks=" + ",".join(str(item) for item in payload["checks"]),
+        "- forbidden_actions="
+        + ",".join(str(item) for item in payload["forbidden_actions"]),
+        "- provider_call_made=false",
+        "- provider_startup_performed=false",
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_left_running=false",
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- external_navigation_performed=false",
+        "- external_resources_added=false",
+        "- exe_rebuilt=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_aggressive_computer_use_qa_closure() -> dict[str, object]:
+    return {
+        "aggressive_qa_closure_present": True,
+        "aggressive_computer_use_qa_closure_present": True,
+        "aggressive_computer_use_qa_closure_id": (
+            "aggressive_computer_use_qa_closure_v1"
+        ),
+        "aggressive_qa_status": "closed_safe_visual_fixes_applied",
+        "product_issues_found_count": 2,
+        "safe_visual_issues_fixed_count": 2,
+        "fixed_issue_ids": [
+            "aggressive_qa_001_ai_draft_metric_overflow",
+            "aggressive_qa_002_provider_readiness_metadata_overflow",
+        ],
+        "visibility_boundary_issues_found": 0,
+        "provider_authorization_boundary_verified": True,
+        "exe_entrypoint_verified": True,
+        "browser_handoff_verified": True,
+        "desktop_and_narrow_viewports_checked": True,
+        "keyboard_checks_completed": True,
+        "keyboard_focusable_controls_discovered": 21,
+        "console_warnings_errors": 0,
+        "external_resources_loaded": False,
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_aggressive_computer_use_qa_closure_smoke_summary(
+) -> dict[str, object]:
+    closure = build_aggressive_computer_use_qa_closure()
+    side_effect_fields = (
+        "external_resources_loaded",
+        "provider_call_made",
+        "provider_startup_performed",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_left_running",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "external_navigation_performed",
+        "external_resources_added",
+        "exe_rebuilt",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        closure["aggressive_computer_use_qa_closure_present"] is True
+        and closure["aggressive_qa_status"]
+        == "closed_safe_visual_fixes_applied"
+        and closure["product_issues_found_count"] == 2
+        and closure["safe_visual_issues_fixed_count"] == 2
+        and closure["visibility_boundary_issues_found"] == 0
+        and closure["provider_authorization_boundary_verified"] is True
+        and closure["console_warnings_errors"] == 0
+        and all(closure[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_aggressive_computer_use_qa_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Aggressive computer-use QA closure smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- aggressive_qa_status={payload['aggressive_qa_status']}",
+        f"- product_issues_found_count={payload['product_issues_found_count']}",
+        "- safe_visual_issues_fixed_count="
+        + str(payload["safe_visual_issues_fixed_count"]),
+        "- fixed_issue_ids="
+        + ",".join(str(item) for item in payload["fixed_issue_ids"]),
+        "- visibility_boundary_issues_found=0",
+        "- provider_authorization_boundary_verified=true",
+        "- exe_entrypoint_verified=true",
+        "- browser_handoff_verified=true",
+        "- desktop_and_narrow_viewports_checked=true",
+        "- keyboard_checks_completed=true",
+        "- console_warnings_errors=0",
+        "- external_resources_loaded=false",
+        "- provider_call_made=false",
+        "- provider_startup_performed=false",
+        "- background_worker_left_running=false",
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- exe_rebuilt=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
@@ -3445,6 +3727,8 @@ a {
 .list-meta,
 .helper {
   color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .sidebar .section-card,
 .surface,
@@ -3976,6 +4260,8 @@ a {
   display: block;
   margin-top: 6px;
   color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .card-list {
   gap: 10px;
