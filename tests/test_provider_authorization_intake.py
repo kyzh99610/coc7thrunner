@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from coc_runner.api.web_app_layout import (
+    build_local_provider_remediation_plan,
+    build_local_provider_remediation_plan_smoke_summary,
     build_provider_authorization_intake,
     build_provider_authorization_intake_smoke_summary,
     build_single_supervised_provider_turn_preflight,
     build_single_supervised_provider_turn_preflight_smoke_summary,
+    render_local_provider_remediation_plan_markdown,
     render_provider_authorization_intake_markdown,
     render_single_supervised_provider_turn_preflight_markdown,
 )
@@ -109,3 +112,32 @@ def test_single_supervised_provider_turn_preflight_can_block_safely() -> None:
     assert smoke["provider_call_made"] is False
     assert smoke["provider_text_generation_performed"] is False
     assert smoke["preflight_blockers"] == ["missing_local_provider"]
+
+
+def test_local_provider_remediation_plan_is_inspection_only() -> None:
+    plan = build_local_provider_remediation_plan()
+    smoke = build_local_provider_remediation_plan_smoke_summary()
+    markdown = render_local_provider_remediation_plan_markdown(smoke)
+
+    assert plan["local_provider_remediation_plan_present"] is True
+    assert plan["local_provider_remediation_plan_id"] == (
+        "local_provider_remediation_plan_v1"
+    )
+    assert plan["previous_blocker"] == "blocked_missing_local_provider"
+    assert plan["target_provider"] == "ollama_localhost"
+    assert plan["target_url"] == "http://127.0.0.1:11434"
+    assert "start_existing_ollama_if_installed" in plan["allowed_actions"]
+    assert "download_model_without_user_authorization" in plan["forbidden_actions"]
+    assert "provider_autocall" in plan["forbidden_actions"]
+    assert "table_loop_start" in plan["forbidden_actions"]
+    assert "m5_executor" in plan["forbidden_actions"]
+    assert plan["provider_text_generation_performed"] is False
+    assert plan["provider_call_made"] is False
+    assert plan["command_executed_for_provider_text"] is False
+    assert plan["recovery_executed"] is False
+    assert plan["table_loop_used"] is False
+    assert plan["m5_or_future_executor_work_authorized_now"] is False
+    assert smoke["success"] is True
+    assert smoke["forbidden_hits"] == []
+    assert "target_provider=ollama_localhost" in markdown
+    assert "download_model_without_user_authorization" in markdown

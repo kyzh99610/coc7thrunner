@@ -4096,6 +4096,89 @@ def render_single_supervised_provider_turn_preflight_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_local_provider_remediation_plan() -> dict[str, object]:
+    return {
+        "local_provider_remediation_plan_present": True,
+        "local_provider_remediation_plan_id": (
+            "local_provider_remediation_plan_v1"
+        ),
+        "previous_blocker": "blocked_missing_local_provider",
+        "target_provider": "ollama_localhost",
+        "target_url": "http://127.0.0.1:11434",
+        "allowed_actions": [
+            "check_ollama_executable",
+            "check_port_11434",
+            "check_ollama_process",
+            "start_existing_ollama_if_installed",
+            "list_local_models_if_available",
+        ],
+        "forbidden_actions": [
+            "download_model_without_user_authorization",
+            "external_provider_call",
+            "provider_autocall",
+            "multi_turn_loop",
+            "table_loop_start",
+            "m5_executor",
+            "raw_provider_body_persistence",
+        ],
+        "provider_text_generation_performed": False,
+        "provider_call_made": False,
+        "command_executed_for_provider_text": False,
+        "recovery_executed": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_local_provider_remediation_plan_smoke_summary() -> dict[str, object]:
+    plan = build_local_provider_remediation_plan()
+    success = (
+        plan["local_provider_remediation_plan_present"] is True
+        and plan["previous_blocker"] == "blocked_missing_local_provider"
+        and plan["target_provider"] == "ollama_localhost"
+        and plan["target_url"] == "http://127.0.0.1:11434"
+        and "start_existing_ollama_if_installed" in plan["allowed_actions"]
+        and "download_model_without_user_authorization" in plan[
+            "forbidden_actions"
+        ]
+        and "provider_autocall" in plan["forbidden_actions"]
+        and "table_loop_start" in plan["forbidden_actions"]
+        and "m5_executor" in plan["forbidden_actions"]
+        and plan["provider_text_generation_performed"] is False
+        and plan["provider_call_made"] is False
+        and plan["command_executed_for_provider_text"] is False
+        and plan["recovery_executed"] is False
+        and plan["table_loop_used"] is False
+        and plan["m5_or_future_executor_work_authorized_now"] is False
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_local_provider_remediation_plan_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Local provider remediation plan smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- previous_blocker={payload['previous_blocker']}",
+        f"- target_provider={payload['target_provider']}",
+        f"- target_url={payload['target_url']}",
+        "- allowed_actions="
+        + ",".join(str(item) for item in payload["allowed_actions"]),
+        "- forbidden_actions="
+        + ",".join(str(item) for item in payload["forbidden_actions"]),
+        "- provider_text_generation_performed=false",
+        "- provider_call_made=false",
+        "- command_executed_for_provider_text=false",
+        "- recovery_executed=false",
+        "- table_loop_used=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
