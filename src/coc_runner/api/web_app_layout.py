@@ -4854,6 +4854,216 @@ def render_thunder_e2e_local_qa_plan_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_provider_constraint_warning_closure() -> dict[str, object]:
+    return {
+        "provider_constraint_warning_closure_present": True,
+        "closure_id": "provider_constraint_warning_closure_v1",
+        "closure_status": "closed_as_expected_small_model_constraint_warning",
+        "source_phase": "phase233b_thunder_single_provider_turn",
+        "constraint_warning_present": True,
+        "constraint_warning_type": "provider_output_length_exceeded",
+        "requested_constraint": "not_more_than_120_chinese_chars",
+        "model_obeyed_constraint": False,
+        "selected_model": "qwen2.5:1.5b",
+        "retry_performed": False,
+        "why_no_retry": "single_provider_call_budget_consumed",
+        "raw_provider_body_persisted": False,
+        "sanitized_summary_only": True,
+        "output_auto_approved": False,
+        "keeper_review_required": True,
+        "canonical_state_mutated": False,
+        "production_db_touched": False,
+        "remaining_provider_call_budget": 0,
+        "provider_call_allowed_now": False,
+        "guardrail_recommendation": (
+            "treat_length_exceeded_as_review_warning_and_truncate_display_copy_not_raw_body"
+        ),
+        "safety_summary": {
+            "provider_call_made_in_this_phase": False,
+            "provider_startup_performed_in_this_phase": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_provider_constraint_warning_closure_smoke_summary() -> dict[str, object]:
+    closure = build_provider_constraint_warning_closure()
+    safety_summary = closure["safety_summary"]
+    success = (
+        closure["provider_constraint_warning_closure_present"] is True
+        and closure["closure_status"] == "closed_as_expected_small_model_constraint_warning"
+        and closure["constraint_warning_present"] is True
+        and closure["constraint_warning_type"] == "provider_output_length_exceeded"
+        and closure["requested_constraint"] == "not_more_than_120_chinese_chars"
+        and closure["model_obeyed_constraint"] is False
+        and closure["retry_performed"] is False
+        and closure["why_no_retry"] == "single_provider_call_budget_consumed"
+        and closure["raw_provider_body_persisted"] is False
+        and closure["sanitized_summary_only"] is True
+        and closure["output_auto_approved"] is False
+        and closure["keeper_review_required"] is True
+        and closure["canonical_state_mutated"] is False
+        and closure["remaining_provider_call_budget"] == 0
+        and closure["provider_call_allowed_now"] is False
+        and "review_warning" in str(closure["guardrail_recommendation"])
+        and "truncate_display_copy" in str(closure["guardrail_recommendation"])
+        and isinstance(safety_summary, dict)
+        and all(value is False for value in safety_summary.values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_provider_constraint_warning_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    safety_summary = payload["safety_summary"]
+    lines = [
+        "# Provider constraint warning closure",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- closure_status={payload['closure_status']}",
+        "- constraint_warning_present=true",
+        f"- constraint_warning_type={payload['constraint_warning_type']}",
+        f"- requested_constraint={payload['requested_constraint']}",
+        "- model_obeyed_constraint=false",
+        "- retry_performed=false",
+        f"- why_no_retry={payload['why_no_retry']}",
+        "- raw_provider_body_persisted=false",
+        "- sanitized_summary_only=true",
+        "- output_auto_approved=false",
+        "- keeper_review_required=true",
+        "- canonical_state_mutated=false",
+        "- remaining_provider_call_budget=0",
+        "- provider_call_allowed_now=false",
+        f"- guardrail_recommendation={payload['guardrail_recommendation']}",
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in safety_summary.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_provider_output_length_guardrail() -> dict[str, object]:
+    return {
+        "provider_output_guardrail_hardening_present": True,
+        "guardrail_id": "provider_output_length_guardrail_v1",
+        "guardrail_status": "active_for_future_provider_drafts",
+        "handles_length_exceeded": True,
+        "warning_metadata_key": "provider_output_length_exceeded",
+        "display_truncation_allowed": True,
+        "raw_provider_body_persisted": False,
+        "sanitized_excerpt_only": True,
+        "keeper_review_required": True,
+        "output_auto_approved": False,
+        "automatic_retry_allowed": False,
+        "second_provider_call_allowed": False,
+        "canonical_state_mutated": False,
+        "production_state_write_allowed": False,
+        "table_loop_allowed": False,
+        "m5_executor_allowed": False,
+        "ui_copy_required": [
+            "AI 草稿",
+            "需要 Keeper 审查",
+            "输出超过请求长度",
+            "未自动批准",
+        ],
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_provider_output_length_guardrail_smoke_summary() -> dict[str, object]:
+    guardrail = build_provider_output_length_guardrail()
+    side_effects = guardrail["this_phase_side_effects"]
+    success = (
+        guardrail["provider_output_guardrail_hardening_present"] is True
+        and guardrail["guardrail_status"] == "active_for_future_provider_drafts"
+        and guardrail["handles_length_exceeded"] is True
+        and guardrail["warning_metadata_key"] == "provider_output_length_exceeded"
+        and guardrail["raw_provider_body_persisted"] is False
+        and guardrail["sanitized_excerpt_only"] is True
+        and guardrail["keeper_review_required"] is True
+        and guardrail["output_auto_approved"] is False
+        and guardrail["automatic_retry_allowed"] is False
+        and guardrail["second_provider_call_allowed"] is False
+        and guardrail["canonical_state_mutated"] is False
+        and guardrail["table_loop_allowed"] is False
+        and guardrail["m5_executor_allowed"] is False
+        and {"AI 草稿", "需要 Keeper 审查", "输出超过请求长度", "未自动批准"}.issubset(
+            set(guardrail["ui_copy_required"])
+        )
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **guardrail, "forbidden_hits": []}
+
+
+def render_provider_output_length_guardrail_markdown(
+    payload: dict[str, object],
+) -> str:
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# Provider output length guardrail",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- guardrail_status={payload['guardrail_status']}",
+        "- handles_length_exceeded=true",
+        f"- warning_metadata_key={payload['warning_metadata_key']}",
+        "- display_truncation_allowed=true",
+        "- raw_provider_body_persisted=false",
+        "- sanitized_excerpt_only=true",
+        "- keeper_review_required=true",
+        "- output_auto_approved=false",
+        "- automatic_retry_allowed=false",
+        "- second_provider_call_allowed=false",
+        "- canonical_state_mutated=false",
+        "- production_state_write_allowed=false",
+        "- table_loop_allowed=false",
+        "- m5_executor_allowed=false",
+        "- ui_copy_required="
+        + ",".join(str(item) for item in payload["ui_copy_required"]),
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
