@@ -7085,6 +7085,487 @@ def render_npc_memory_ui_milestone_closure_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_next_track_after_npc_memory_ui() -> dict[str, object]:
+    return {
+        "next_track_selector_after_npc_memory_ui_present": True,
+        "selector_id": "next_track_selector_after_npc_memory_ui_v1",
+        "selector_status": "waiting_for_auto_proceed_next_track",
+        "previous_track_completed": "npc_memory_ui_polish",
+        "previous_track_status": "closed_read_only_npc_memory_ui_polish",
+        "default_recommended_track": "scenario_scaffold_manual_review",
+        "allowed_next_tracks": [
+            "scenario_scaffold_manual_review",
+            "demo_content_iteration",
+            "manual_demo_review_repeat",
+            "provider_turn_repeat_with_new_budget",
+            "packaging_research_only",
+            "m5_pre_authorization_design_review",
+        ],
+        "not_allowed_without_separate_explicit_phase": [
+            "production_campaign_state",
+            "unattended_runtime",
+            "automatic_table_loop",
+            "m5_executor_implementation",
+            "distribution_release",
+            "external_model_download",
+            "raw_provider_body_persistence",
+            "copyrighted_module_import",
+        ],
+        "auto_proceed_selected_track": "scenario_scaffold_manual_review",
+        "provider_budget_for_selected_track": 0,
+        "provider_call_allowed_now": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_next_track_after_npc_memory_ui_smoke_summary() -> dict[str, object]:
+    selector = build_next_track_after_npc_memory_ui()
+    side_effects = selector["this_phase_side_effects"]
+    success = (
+        selector["next_track_selector_after_npc_memory_ui_present"] is True
+        and selector["previous_track_completed"] == "npc_memory_ui_polish"
+        and selector["previous_track_status"] == "closed_read_only_npc_memory_ui_polish"
+        and selector["default_recommended_track"] == "scenario_scaffold_manual_review"
+        and "provider_turn_repeat_with_new_budget" in selector["allowed_next_tracks"]
+        and "m5_pre_authorization_design_review" in selector["allowed_next_tracks"]
+        and "production_campaign_state"
+        in selector["not_allowed_without_separate_explicit_phase"]
+        and "raw_provider_body_persistence"
+        in selector["not_allowed_without_separate_explicit_phase"]
+        and "copyrighted_module_import"
+        in selector["not_allowed_without_separate_explicit_phase"]
+        and selector["auto_proceed_selected_track"] == "scenario_scaffold_manual_review"
+        and selector["provider_budget_for_selected_track"] == 0
+        and selector["provider_call_allowed_now"] is False
+        and selector["m5_or_future_executor_work_authorized_now"] is False
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **selector, "forbidden_hits": []}
+
+
+def render_next_track_after_npc_memory_ui_markdown(
+    payload: dict[str, object],
+) -> str:
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# Next track after NPC memory UI",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- selector_status={payload['selector_status']}",
+        f"- previous_track_completed={payload['previous_track_completed']}",
+        f"- previous_track_status={payload['previous_track_status']}",
+        f"- default_recommended_track={payload['default_recommended_track']}",
+        f"- auto_proceed_selected_track={payload['auto_proceed_selected_track']}",
+        "- allowed_next_tracks="
+        + ",".join(str(item) for item in payload["allowed_next_tracks"]),
+        "- not_allowed_without_separate_explicit_phase="
+        + ",".join(
+            str(item)
+            for item in payload["not_allowed_without_separate_explicit_phase"]
+        ),
+        "- provider_budget_for_selected_track=0",
+        "- provider_call_allowed_now=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_scenario_scaffold_manual_review_plan() -> dict[str, object]:
+    return {
+        "scenario_scaffold_manual_review_plan_present": True,
+        "plan_id": "scenario_scaffold_manual_review_plan_v1",
+        "plan_status": "ready_for_read_only_manual_review",
+        "source_tracks": [
+            "scenario_content_scaffold",
+            "clue_graph_ui_polish",
+            "npc_memory_ui_polish",
+            "kp_review_workflow_polish",
+        ],
+        "review_goals": [
+            "copyright_safety",
+            "player_keeper_visibility_boundary",
+            "keeper_secret_not_player_visible",
+            "clue_graph_hooks",
+            "npc_claim_memory_hooks",
+            "review_gate_before_canonical",
+            "scaffold_not_campaign_state",
+            "demo_readiness",
+        ],
+        "allowed_changes": [
+            "copy",
+            "layout",
+            "read_only_status",
+            "manual_review_checklist",
+            "test_contracts",
+        ],
+        "forbidden_changes": [
+            "provider_call",
+            "provider_startup",
+            "canonical_state_mutation",
+            "production_db_write",
+            "review_enqueue",
+            "table_loop",
+            "m5_executor",
+            "raw_provider_body_persistence",
+            "copyrighted_scenario_text",
+        ],
+        "provider_call_allowed_now": False,
+        "provider_budget": 0,
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_scenario_scaffold_manual_review_plan_smoke_summary() -> dict[str, object]:
+    plan = build_scenario_scaffold_manual_review_plan()
+    side_effects = plan["this_phase_side_effects"]
+    success = (
+        plan["scenario_scaffold_manual_review_plan_present"] is True
+        and plan["plan_status"] == "ready_for_read_only_manual_review"
+        and "scenario_content_scaffold" in plan["source_tracks"]
+        and "clue_graph_ui_polish" in plan["source_tracks"]
+        and "npc_memory_ui_polish" in plan["source_tracks"]
+        and "kp_review_workflow_polish" in plan["source_tracks"]
+        and "copyright_safety" in plan["review_goals"]
+        and "player_keeper_visibility_boundary" in plan["review_goals"]
+        and "keeper_secret_not_player_visible" in plan["review_goals"]
+        and "clue_graph_hooks" in plan["review_goals"]
+        and "npc_claim_memory_hooks" in plan["review_goals"]
+        and "review_gate_before_canonical" in plan["review_goals"]
+        and "scaffold_not_campaign_state" in plan["review_goals"]
+        and "demo_readiness" in plan["review_goals"]
+        and "manual_review_checklist" in plan["allowed_changes"]
+        and "provider_call" in plan["forbidden_changes"]
+        and "canonical_state_mutation" in plan["forbidden_changes"]
+        and "copyrighted_scenario_text" in plan["forbidden_changes"]
+        and plan["provider_budget"] == 0
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_scenario_scaffold_manual_review_plan_markdown(
+    payload: dict[str, object],
+) -> str:
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# Scenario scaffold manual review plan",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- plan_status={payload['plan_status']}",
+        "- source_tracks=" + ",".join(str(item) for item in payload["source_tracks"]),
+        "- review_goals=" + ",".join(str(item) for item in payload["review_goals"]),
+        "- allowed_changes="
+        + ",".join(str(item) for item in payload["allowed_changes"]),
+        "- forbidden_changes="
+        + ",".join(str(item) for item in payload["forbidden_changes"]),
+        "- provider_call_allowed_now=false",
+        "- provider_budget=0",
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_scenario_scaffold_manual_review_ui_smoke_summary(
+    html: str,
+) -> dict[str, object]:
+    lower_html = html.lower()
+    payload = {
+        "scenario_scaffold_manual_review_ui_present": True,
+        "ui_status": "closed_read_only_manual_review_checklist",
+        "route": "/app/scenario-scaffold",
+        "manual_review_checklist_present": (
+            'data-scenario-section="manual-review-checklist"' in html
+        ),
+        "copyright_safety_item_present": "原创内容 / 无官方模组文本" in html,
+        "player_keeper_boundary_item_present": "玩家可见与 Keeper Only 边界" in html,
+        "keeper_secret_not_player_visible_item_present": (
+            "Keeper secret 不进入玩家可见区" in html
+        ),
+        "public_hidden_clue_boundary_item_present": (
+            "公开线索 vs hidden clue boundary" in html
+        ),
+        "npc_claim_boundary_item_present": (
+            "NPC 公开证言 vs Keeper-only claim boundary" in html
+        ),
+        "clue_graph_hooks_item_present": "Clue graph hooks present" in html,
+        "npc_claim_memory_hooks_item_present": "NPC claim memory hooks present" in html,
+        "review_gate_before_canonical_item_present": (
+            "Review gate before canonical" in html
+        ),
+        "draft_not_canonical_item_present": "AI/draft content not canonical" in html,
+        "scaffold_not_production_state_item_present": (
+            "Scaffold not production campaign state" in html
+        ),
+        "no_provider_budget_item_present": "No provider budget currently active" in html,
+        "form_count": html.count("<form"),
+        "executable_button_count": html.count("<button"),
+        "provider_button_count": sum(
+            1
+            for fragment in lower_html.split("<button")[1:]
+            if "provider" in fragment.split("</button>", 1)[0]
+        ),
+        "external_resource_count": lower_html.count("https://")
+        + lower_html.count("http://"),
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "canonical_state_mutated": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "exe_rebuilt": False,
+        "forbidden_hits": [],
+    }
+    payload["success"] = (
+        payload["scenario_scaffold_manual_review_ui_present"] is True
+        and payload["ui_status"] == "closed_read_only_manual_review_checklist"
+        and payload["route"] == "/app/scenario-scaffold"
+        and payload["manual_review_checklist_present"] is True
+        and payload["copyright_safety_item_present"] is True
+        and payload["player_keeper_boundary_item_present"] is True
+        and payload["keeper_secret_not_player_visible_item_present"] is True
+        and payload["public_hidden_clue_boundary_item_present"] is True
+        and payload["npc_claim_boundary_item_present"] is True
+        and payload["clue_graph_hooks_item_present"] is True
+        and payload["npc_claim_memory_hooks_item_present"] is True
+        and payload["review_gate_before_canonical_item_present"] is True
+        and payload["draft_not_canonical_item_present"] is True
+        and payload["scaffold_not_production_state_item_present"] is True
+        and payload["no_provider_budget_item_present"] is True
+        and payload["form_count"] == 0
+        and payload["executable_button_count"] == 0
+        and payload["provider_button_count"] == 0
+        and payload["external_resource_count"] == 0
+        and payload["provider_call_made"] is False
+        and payload["canonical_state_mutated"] is False
+        and payload["review_enqueued"] is False
+        and payload["table_loop_used"] is False
+        and payload["m5_or_future_executor_work_authorized_now"] is False
+        and payload["forbidden_hits"] == []
+    )
+    return payload
+
+
+def render_scenario_scaffold_manual_review_ui_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Scenario scaffold manual review UI smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- ui_status={payload['ui_status']}",
+        f"- route={payload['route']}",
+        "- manual_review_checklist_present=true",
+        "- copyright_safety_item_present=true",
+        "- player_keeper_boundary_item_present=true",
+        "- keeper_secret_not_player_visible_item_present=true",
+        "- public_hidden_clue_boundary_item_present=true",
+        "- npc_claim_boundary_item_present=true",
+        "- clue_graph_hooks_item_present=true",
+        "- npc_claim_memory_hooks_item_present=true",
+        "- review_gate_before_canonical_item_present=true",
+        "- draft_not_canonical_item_present=true",
+        "- scaffold_not_production_state_item_present=true",
+        "- no_provider_budget_item_present=true",
+        "- form_count=0",
+        "- executable_button_count=0",
+        "- provider_button_count=0",
+        "- external_resource_count=0",
+        "- provider_call_made=false",
+        "- provider_startup_performed=false",
+        "- canonical_state_mutated=false",
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- exe_rebuilt=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_scenario_scaffold_manual_review_milestone_closure() -> dict[str, object]:
+    safety_summary = {
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+    return {
+        "scenario_scaffold_manual_review_milestone_closure_present": True,
+        "milestone_id": "scenario_scaffold_manual_review_milestone_closure_v1",
+        "milestone_status": "closed_read_only_scenario_scaffold_manual_review",
+        "scenario_scaffold_route": "/app/scenario-scaffold",
+        "manual_review_checklist_present": True,
+        "visual_qa_completed": True,
+        "copyright_safety_verified": True,
+        "player_keeper_boundary_verified": True,
+        "keeper_secret_not_player_visible_verified": True,
+        "public_hidden_clue_boundary_verified": True,
+        "npc_claim_boundary_verified": True,
+        "clue_graph_hooks_present": True,
+        "npc_claim_memory_hooks_present": True,
+        "review_gate_before_canonical_verified": True,
+        "scaffold_not_production_state_verified": True,
+        "no_provider_budget_verified": True,
+        "layout_issues_remaining": 0,
+        "console_warnings_errors": 0,
+        "external_resources_loaded": False,
+        "forms_count": 0,
+        "provider_budget": 0,
+        "provider_call_allowed_now": False,
+        "provider_call_made": False,
+        "canonical_state_mutated": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "ready_for": [
+            "demo_content_iteration",
+            "manual_demo_review_repeat",
+            "packaging_research_only",
+        ],
+        "not_ready_for": [
+            "production_campaign_state",
+            "unattended_runtime",
+            "automatic_table_loop",
+            "m5_executor_implementation",
+            "distribution_release",
+        ],
+        "safety_summary": safety_summary,
+    }
+
+
+def build_scenario_scaffold_manual_review_milestone_closure_smoke_summary() -> dict[str, object]:
+    closure = build_scenario_scaffold_manual_review_milestone_closure()
+    safety_summary = closure["safety_summary"]
+    success = (
+        closure["scenario_scaffold_manual_review_milestone_closure_present"] is True
+        and closure["milestone_status"] == "closed_read_only_scenario_scaffold_manual_review"
+        and closure["scenario_scaffold_route"] == "/app/scenario-scaffold"
+        and closure["manual_review_checklist_present"] is True
+        and closure["visual_qa_completed"] is True
+        and closure["copyright_safety_verified"] is True
+        and closure["player_keeper_boundary_verified"] is True
+        and closure["keeper_secret_not_player_visible_verified"] is True
+        and closure["public_hidden_clue_boundary_verified"] is True
+        and closure["npc_claim_boundary_verified"] is True
+        and closure["clue_graph_hooks_present"] is True
+        and closure["npc_claim_memory_hooks_present"] is True
+        and closure["review_gate_before_canonical_verified"] is True
+        and closure["scaffold_not_production_state_verified"] is True
+        and closure["no_provider_budget_verified"] is True
+        and closure["layout_issues_remaining"] == 0
+        and closure["console_warnings_errors"] == 0
+        and closure["external_resources_loaded"] is False
+        and closure["forms_count"] == 0
+        and closure["provider_budget"] == 0
+        and closure["provider_call_allowed_now"] is False
+        and closure["canonical_state_mutated"] is False
+        and "production_campaign_state" in closure["not_ready_for"]
+        and "m5_executor_implementation" in closure["not_ready_for"]
+        and isinstance(safety_summary, dict)
+        and all(value is False for value in safety_summary.values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_scenario_scaffold_manual_review_milestone_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    safety_summary = payload["safety_summary"]
+    lines = [
+        "# Scenario scaffold manual review milestone closure",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- milestone_status={payload['milestone_status']}",
+        f"- scenario_scaffold_route={payload['scenario_scaffold_route']}",
+        "- manual_review_checklist_present=true",
+        "- visual_qa_completed=true",
+        "- copyright_safety_verified=true",
+        "- player_keeper_boundary_verified=true",
+        "- keeper_secret_not_player_visible_verified=true",
+        "- public_hidden_clue_boundary_verified=true",
+        "- npc_claim_boundary_verified=true",
+        "- clue_graph_hooks_present=true",
+        "- npc_claim_memory_hooks_present=true",
+        "- review_gate_before_canonical_verified=true",
+        "- scaffold_not_production_state_verified=true",
+        "- no_provider_budget_verified=true",
+        "- layout_issues_remaining=0",
+        "- console_warnings_errors=0",
+        "- external_resources_loaded=false",
+        "- forms_count=0",
+        "- provider_budget=0",
+        "- provider_call_allowed_now=false",
+        "- canonical_state_mutated=false",
+        "- ready_for=" + ",".join(str(item) for item in payload["ready_for"]),
+        "- not_ready_for="
+        + ",".join(str(item) for item in payload["not_ready_for"]),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in safety_summary.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;

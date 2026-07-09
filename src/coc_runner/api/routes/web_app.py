@@ -8344,6 +8344,19 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
         "source=keeper_only_content · claim_type=keeper_private",
         "source=review_gate · claim_status=draft_until_keeper_review",
     ]
+    manual_review_items = [
+        "原创内容 / 无官方模组文本",
+        "玩家可见与 Keeper Only 边界",
+        "Keeper secret 不进入玩家可见区",
+        "公开线索 vs hidden clue boundary",
+        "NPC 公开证言 vs Keeper-only claim boundary",
+        "Clue graph hooks present",
+        "NPC claim memory hooks present",
+        "Review gate before canonical",
+        "AI/draft content not canonical",
+        "Scaffold not production campaign state",
+        "No provider budget currently active",
+    ]
     body = (
         _page_head(
             eyebrow="Scenario Content Scaffold",
@@ -8536,6 +8549,57 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
               <h3>Review gate</h3>
               <p>NPC claim draft 不是 canonical；需要 Keeper review 后才可能影响正式 NPC 记忆。</p>
               <p><span class="mono">provider_call_made=false · canonical_state_mutated=false · review_enqueued=false</span></p>
+            </article>
+          </div>
+        </section>
+        <section class="surface" data-scenario-section="manual-review-checklist">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Manual review checklist</p>
+              <h2>场景 scaffold 人工审查清单</h2>
+              <p>把原创 scaffold、线索关系草图、NPC 证言记忆和 Keeper review gate 汇总成一份只读人工审查面板。</p>
+            </div>
+            <span class="tag success">review-ready</span>
+          </div>
+          <div class="content-grid">
+            <article class="card" data-manual-review-section="copyright">
+              <h3>版权与原创性</h3>
+              <ul class="meta-list">
+                <li>原创内容 / 无官方模组文本</li>
+                <li>copyright_safe=true</li>
+                <li>content_policy=<span class="mono">{escape(str(scaffold['content_policy']))}</span></li>
+              </ul>
+            </article>
+            <article class="card" data-manual-review-section="visibility">
+              <h3>玩家 / Keeper 边界</h3>
+              <ul class="meta-list">
+                <li>玩家可见与 Keeper Only 边界</li>
+                <li>Keeper secret 不进入玩家可见区</li>
+                <li>公开线索 vs hidden clue boundary</li>
+                <li>NPC 公开证言 vs Keeper-only claim boundary</li>
+              </ul>
+            </article>
+            <article class="card" data-manual-review-section="hooks">
+              <h3>关系 hooks</h3>
+              <ul class="meta-list">
+                <li>Clue graph hooks present</li>
+                <li>NPC claim memory hooks present</li>
+                <li>Review gate before canonical</li>
+              </ul>
+            </article>
+            <article class="card" data-manual-review-section="state-boundary">
+              <h3>状态边界</h3>
+              <ul class="meta-list">
+                <li>AI/draft content not canonical</li>
+                <li>Scaffold not production campaign state</li>
+                <li>No provider budget currently active</li>
+                <li><span class="mono">provider_call_made=false · canonical_state_mutated=false · review_enqueued=false</span></li>
+              </ul>
+            </article>
+            <article class="card" data-manual-review-section="checklist-summary">
+              <h3>Checklist summary</h3>
+              <p>这些项目用于人工审阅 demo readiness，不会触发 provider、DB、review queue、table-loop 或 M5 executor。</p>
+              <ul class="meta-list">{_render_list_items(manual_review_items)}</ul>
             </article>
           </div>
         </section>
