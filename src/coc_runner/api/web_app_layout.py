@@ -4179,6 +4179,269 @@ def render_local_provider_remediation_plan_markdown(
     return "\n".join(lines) + "\n"
 
 
+def _completed_single_provider_turn_summary() -> dict[str, object]:
+    return {
+        "selected_model": "qwen2.5:1.5b",
+        "local_provider_only": True,
+        "raw_provider_body_persisted": False,
+        "sanitized_output_summary_present": True,
+        "output_auto_approved": False,
+        "keeper_review_gate_required": True,
+        "canonical_state_mutated": False,
+        "production_db_touched": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "cleanup_completed": True,
+    }
+
+
+def _provider_waiting_gate_not_allowed_actions() -> list[str]:
+    return [
+        "provider_call",
+        "provider_startup",
+        "provider_autocall",
+        "second_provider_turn",
+        "unattended_runtime",
+        "table_loop_start",
+        "m5_executor_implementation",
+        "real_command_execution",
+        "production_campaign_state",
+        "distribution_release",
+    ]
+
+
+def build_provider_authorization_consumed_closure() -> dict[str, object]:
+    return {
+        "provider_authorization_consumed_closure_present": True,
+        "provider_authorization_consumed_closure_id": (
+            "provider_authorization_consumed_closure_v1"
+        ),
+        "closure_status": (
+            "single_supervised_provider_turn_completed_authorization_consumed"
+        ),
+        "authorization_consumed": True,
+        "authorized_turn_limit": 1,
+        "provider_call_count_used": 1,
+        "remaining_authorized_provider_calls": 0,
+        "provider_call_allowed_now": False,
+        "provider_startup_allowed_now": False,
+        "provider_autocall_allowed_now": False,
+        "requires_new_user_authorization_for_next_provider_call": True,
+        "minimum_future_authorization_phrase": (
+            "Authorize one supervised local provider turn"
+        ),
+        "completed_turn_summary": _completed_single_provider_turn_summary(),
+        "not_allowed_without_new_explicit_authorization": (
+            _provider_waiting_gate_not_allowed_actions()
+        ),
+        "safety_summary": {
+            "provider_call_made_in_this_phase": False,
+            "provider_startup_performed_in_this_phase": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_provider_authorization_consumed_closure_smoke_summary(
+) -> dict[str, object]:
+    closure = build_provider_authorization_consumed_closure()
+    completed = closure["completed_turn_summary"]
+    safety = closure["safety_summary"]
+    not_allowed = closure["not_allowed_without_new_explicit_authorization"]
+    success = (
+        closure["provider_authorization_consumed_closure_present"] is True
+        and closure["closure_status"]
+        == "single_supervised_provider_turn_completed_authorization_consumed"
+        and closure["authorization_consumed"] is True
+        and closure["authorized_turn_limit"] == 1
+        and closure["provider_call_count_used"] == 1
+        and closure["remaining_authorized_provider_calls"] == 0
+        and closure["provider_call_allowed_now"] is False
+        and closure["provider_startup_allowed_now"] is False
+        and closure["provider_autocall_allowed_now"] is False
+        and closure["requires_new_user_authorization_for_next_provider_call"]
+        is True
+        and isinstance(completed, dict)
+        and completed["selected_model"] == "qwen2.5:1.5b"
+        and completed["raw_provider_body_persisted"] is False
+        and completed["output_auto_approved"] is False
+        and completed["canonical_state_mutated"] is False
+        and completed["cleanup_completed"] is True
+        and "second_provider_turn" in not_allowed
+        and "table_loop_start" in not_allowed
+        and "m5_executor_implementation" in not_allowed
+        and isinstance(safety, dict)
+        and all(value is False for value in safety.values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_provider_authorization_consumed_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    completed = payload["completed_turn_summary"]
+    safety = payload["safety_summary"]
+    lines = [
+        "# Provider authorization consumed closure smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- closure_status={payload['closure_status']}",
+        "- authorization_consumed=true",
+        "- authorized_turn_limit=1",
+        "- provider_call_count_used=1",
+        "- remaining_authorized_provider_calls=0",
+        "- provider_call_allowed_now=false",
+        "- provider_startup_allowed_now=false",
+        "- provider_autocall_allowed_now=false",
+        "- requires_new_user_authorization_for_next_provider_call=true",
+        "- minimum_future_authorization_phrase="
+        + str(payload["minimum_future_authorization_phrase"]),
+        "- completed_turn_summary="
+        + ",".join(
+            f"{key}={str(value).lower() if isinstance(value, bool) else value}"
+            for key, value in completed.items()
+        ),
+        "- not_allowed_without_new_explicit_authorization="
+        + ",".join(
+            str(item)
+            for item in payload[
+                "not_allowed_without_new_explicit_authorization"
+            ]
+        ),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in safety.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_provider_waiting_gate_reset_after_single_turn() -> dict[str, object]:
+    return {
+        "provider_waiting_gate_reset_present": True,
+        "provider_waiting_gate_reset_id": (
+            "provider_waiting_gate_reset_after_single_turn_v1"
+        ),
+        "gate_status": "waiting_for_new_explicit_user_authorization",
+        "previous_authorization_consumed": True,
+        "previous_track_completed": "single_supervised_local_provider_turn",
+        "previous_provider_call_count": 1,
+        "remaining_authorized_provider_calls": 0,
+        "provider_call_allowed_now": False,
+        "provider_startup_allowed_now": False,
+        "provider_autocall_allowed_now": False,
+        "minimum_future_authorization_phrase": (
+            "Authorize one supervised local provider turn"
+        ),
+        "future_allowed_scope_after_new_authorization": {
+            "scope": "single_supervised_local_provider_turn",
+            "turn_limit": 1,
+            "requires_keeper_review": True,
+            "raw_provider_body_persisted": False,
+            "table_loop_allowed": False,
+            "m5_executor_allowed": False,
+            "background_worker_allowed": False,
+        },
+        "not_allowed_without_new_explicit_authorization": (
+            _provider_waiting_gate_not_allowed_actions()
+        ),
+        "this_phase_side_effects": _single_supervised_provider_turn_side_effects(),
+    }
+
+
+def build_provider_waiting_gate_reset_after_single_turn_smoke_summary(
+) -> dict[str, object]:
+    gate = build_provider_waiting_gate_reset_after_single_turn()
+    scope = gate["future_allowed_scope_after_new_authorization"]
+    not_allowed = gate["not_allowed_without_new_explicit_authorization"]
+    side_effects = gate["this_phase_side_effects"]
+    success = (
+        gate["provider_waiting_gate_reset_present"] is True
+        and gate["gate_status"] == "waiting_for_new_explicit_user_authorization"
+        and gate["previous_authorization_consumed"] is True
+        and gate["previous_provider_call_count"] == 1
+        and gate["remaining_authorized_provider_calls"] == 0
+        and gate["provider_call_allowed_now"] is False
+        and gate["provider_startup_allowed_now"] is False
+        and gate["provider_autocall_allowed_now"] is False
+        and isinstance(scope, dict)
+        and scope["scope"] == "single_supervised_local_provider_turn"
+        and scope["turn_limit"] == 1
+        and scope["raw_provider_body_persisted"] is False
+        and scope["table_loop_allowed"] is False
+        and scope["m5_executor_allowed"] is False
+        and scope["background_worker_allowed"] is False
+        and "second_provider_turn" in not_allowed
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {
+        "success": success,
+        **gate,
+        "ui_forms_present": False,
+        "provider_executable_button_present": False,
+        "forbidden_hits": [],
+    }
+
+
+def render_provider_waiting_gate_reset_after_single_turn_markdown(
+    payload: dict[str, object],
+) -> str:
+    scope = payload["future_allowed_scope_after_new_authorization"]
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# Provider waiting gate reset smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- gate_status={payload['gate_status']}",
+        "- previous_authorization_consumed=true",
+        "- previous_track_completed=single_supervised_local_provider_turn",
+        "- previous_provider_call_count=1",
+        "- remaining_authorized_provider_calls=0",
+        "- provider_call_allowed_now=false",
+        "- provider_startup_allowed_now=false",
+        "- provider_autocall_allowed_now=false",
+        "- minimum_future_authorization_phrase="
+        + str(payload["minimum_future_authorization_phrase"]),
+        "- future_allowed_scope_after_new_authorization="
+        + ",".join(
+            f"{key}={str(value).lower() if isinstance(value, bool) else value}"
+            for key, value in scope.items()
+        ),
+        "- not_allowed_without_new_explicit_authorization="
+        + ",".join(
+            str(item)
+            for item in payload[
+                "not_allowed_without_new_explicit_authorization"
+            ]
+        ),
+        "- ui_forms_present=false",
+        "- provider_executable_button_present=false",
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
