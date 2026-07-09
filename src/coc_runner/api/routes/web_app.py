@@ -8324,6 +8324,26 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
         f"{public_content['known_locations'][1]} -> 钟声来源与后门路线",
         f"{public_content['known_locations'][2]} -> 账册缺页与 NPC 证言",
     ]
+    public_claims = [
+        "阿岚愿意公开确认：午夜前旅店公共厅仍有人听见钟声。",
+        "周伯可以公开说明：旧钟楼外侧广场常被海雾遮住。",
+        "沈青可公开追问：第三声钟响后雾里似乎有人回应。",
+    ]
+    claim_to_clue_hooks = [
+        "阿岚 -> 旅店账册缺页",
+        "周伯 -> 旧钟楼钥匙与钟锤盐晶",
+        "沈青 -> 钟声方向矛盾与雾中回话",
+    ]
+    claim_to_location_hooks = [
+        "阿岚 -> 潮线旅店公共厅",
+        "周伯 -> 旧钟楼外侧广场",
+        "沈青 -> 雾港码头到旧钟楼路线",
+    ]
+    claim_provenance = [
+        "source=scenario_scaffold_v1 · claim_type=public_safe",
+        "source=keeper_only_content · claim_type=keeper_private",
+        "source=review_gate · claim_status=draft_until_keeper_review",
+    ]
     body = (
         _page_head(
             eyebrow="Scenario Content Scaffold",
@@ -8473,6 +8493,48 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
             <article class="card" data-clue-graph-section="review-gate">
               <h3>Review gate</h3>
               <p>AI 或线索草稿不是 canonical；需要 Keeper review 后才可能成为正式线索状态。</p>
+              <p><span class="mono">provider_call_made=false · canonical_state_mutated=false · review_enqueued=false</span></p>
+            </article>
+          </div>
+        </section>
+        <section class="surface" data-scenario-section="npc-memory">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Read-only NPC memory</p>
+              <h2>NPC 证言记忆草图</h2>
+              <p>把 NPC 说过什么、哪些说法仅供 Keeper 使用、以及证言如何连接线索和地点放在同一只读视图里。</p>
+            </div>
+            <span class="tag success">read-only</span>
+          </div>
+          <div class="content-grid">
+            <article class="card" data-npc-memory-section="public-claims">
+              <h3>公开证言</h3>
+              <p>这些是可安全暴露给调查员的证言入口；Keeper-only 证言默认不进入玩家视图。</p>
+              <ul class="meta-list">{_render_list_items(public_claims)}</ul>
+            </article>
+            <article class="card" data-npc-memory-section="keeper-only-claims">
+              <h3>Keeper Only 证言</h3>
+              <p>私有 claim 只帮助 Keeper 追踪矛盾和追问方向，不能默认公开。</p>
+              <ul class="meta-list">{_render_list_items(keeper_content['npc_private_claims'])}</ul>
+            </article>
+            <article class="card" data-npc-memory-section="claim-clue-hooks">
+              <h3>关联线索</h3>
+              <p>claim-to-clue hook 只做关系提示，不自动确认线索真相。</p>
+              <ul class="meta-list">{_render_list_items(claim_to_clue_hooks)}</ul>
+            </article>
+            <article class="card" data-npc-memory-section="claim-location-hooks">
+              <h3>关联地点</h3>
+              <p>claim-to-location hook 帮助 Keeper 把追问导向场景，而不是自动推进剧情。</p>
+              <ul class="meta-list">{_render_list_items(claim_to_location_hooks)}</ul>
+            </article>
+            <article class="card" data-npc-memory-section="claim-provenance">
+              <h3>证言来源 / provenance</h3>
+              <p>每条 claim 都需要来源和状态，避免把草稿误当正式记忆。</p>
+              <ul class="meta-list">{_render_list_items(claim_provenance)}</ul>
+            </article>
+            <article class="card" data-npc-memory-section="review-gate">
+              <h3>Review gate</h3>
+              <p>NPC claim draft 不是 canonical；需要 Keeper review 后才可能影响正式 NPC 记忆。</p>
               <p><span class="mono">provider_call_made=false · canonical_state_mutated=false · review_enqueued=false</span></p>
             </article>
           </div>
