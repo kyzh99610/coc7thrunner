@@ -4713,6 +4713,147 @@ def render_auto_proceed_readiness_probe_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_thunder_e2e_local_qa_plan() -> dict[str, object]:
+    return {
+        "thunder_e2e_local_qa_plan_present": True,
+        "plan_id": "thunder_e2e_local_qa_plan_v1",
+        "plan_status": "ready_for_full_access_project_local_e2e",
+        "auto_proceed_charter_active": True,
+        "computer_use_allowed": True,
+        "exe_launch_allowed": True,
+        "local_app_server_allowed": True,
+        "local_provider_allowed_when_phase_scoped": True,
+        "provider_call_budget_for_this_plan": 1,
+        "provider_scope": "single_supervised_local_provider_turn",
+        "local_provider_only": True,
+        "already_installed_model_only": True,
+        "raw_provider_body_persisted": False,
+        "keeper_review_required": True,
+        "table_loop_allowed": False,
+        "m5_executor_allowed": False,
+        "background_provider_loop_allowed": False,
+        "qa_routes": [
+            "launcher_window",
+            "browser_page_opened_from_launcher",
+            "first_playable",
+            "manual_qa",
+            "sessions",
+            "session_overview",
+            "keeper_workspace",
+            "ai_draft_review",
+            "review_feedback",
+            "investigator_workspace",
+            "recap_review",
+            "knowledge_archive",
+            "provider_readiness",
+            "provider_authorization_status",
+        ],
+        "viewport_matrix": [
+            "desktop_1280x720",
+            "narrow_390x844",
+        ],
+        "checks": [
+            "visual_layout",
+            "overflow",
+            "debug_collapsed",
+            "console_errors",
+            "keyboard_navigation",
+            "provider_not_authorized_or_scoped_copy",
+            "visibility_boundaries",
+            "external_resource_absence",
+            "process_cleanup",
+            "provider_preflight",
+            "single_provider_turn",
+            "authorization_consumed_reset",
+        ],
+        "hard_stop_conditions": [
+            "external_download_required",
+            "software_install_required",
+            "external_provider_required",
+            "provider_call_budget_exceeded",
+            "raw_provider_body_persistence_required",
+            "production_state_write_required",
+            "m5_executor_required",
+            "table_loop_required",
+            "distribution_release_required",
+        ],
+        "this_phase_side_effects": {
+            "provider_generation_call_made": False,
+            "provider_startup_performed": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "m5_or_future_executor_work_authorized_now": False,
+            "exe_rebuilt": False,
+        },
+    }
+
+
+def build_thunder_e2e_local_qa_plan_smoke_summary() -> dict[str, object]:
+    plan = build_thunder_e2e_local_qa_plan()
+    side_effects = plan["this_phase_side_effects"]
+    success = (
+        plan["thunder_e2e_local_qa_plan_present"] is True
+        and plan["plan_status"] == "ready_for_full_access_project_local_e2e"
+        and plan["auto_proceed_charter_active"] is True
+        and plan["computer_use_allowed"] is True
+        and plan["exe_launch_allowed"] is True
+        and plan["local_provider_allowed_when_phase_scoped"] is True
+        and plan["provider_call_budget_for_this_plan"] == 1
+        and plan["local_provider_only"] is True
+        and plan["raw_provider_body_persisted"] is False
+        and plan["keeper_review_required"] is True
+        and plan["table_loop_allowed"] is False
+        and plan["m5_executor_allowed"] is False
+        and "provider_readiness" in plan["qa_routes"]
+        and "authorization_consumed_reset" in plan["checks"]
+        and "provider_call_budget_exceeded" in plan["hard_stop_conditions"]
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_thunder_e2e_local_qa_plan_markdown(
+    payload: dict[str, object],
+) -> str:
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# Thunder E2E local QA plan smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- plan_status={payload['plan_status']}",
+        "- auto_proceed_charter_active=true",
+        "- computer_use_allowed=true",
+        "- exe_launch_allowed=true",
+        "- local_app_server_allowed=true",
+        "- local_provider_allowed_when_phase_scoped=true",
+        "- provider_call_budget_for_this_plan=1",
+        "- provider_scope=single_supervised_local_provider_turn",
+        "- local_provider_only=true",
+        "- already_installed_model_only=true",
+        "- raw_provider_body_persisted=false",
+        "- keeper_review_required=true",
+        "- table_loop_allowed=false",
+        "- m5_executor_allowed=false",
+        "- background_provider_loop_allowed=false",
+        "- qa_routes=" + ",".join(str(item) for item in payload["qa_routes"]),
+        "- viewport_matrix="
+        + ",".join(str(item) for item in payload["viewport_matrix"]),
+        "- checks=" + ",".join(str(item) for item in payload["checks"]),
+        "- hard_stop_conditions="
+        + ",".join(str(item) for item in payload["hard_stop_conditions"]),
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
