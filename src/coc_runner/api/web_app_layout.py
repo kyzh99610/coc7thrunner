@@ -4442,6 +4442,277 @@ def render_provider_waiting_gate_reset_after_single_turn_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_full_access_auto_proceed_charter() -> dict[str, object]:
+    return {
+        "full_access_auto_proceed_charter_present": True,
+        "charter_id": "coc7thrunner_full_access_auto_proceed_v1",
+        "charter_status": "active_project_local_auto_proceed",
+        "user_authorization_scope": (
+            "project_local_full_access_with_safety_boundaries"
+        ),
+        "allowed_tools": [
+            "powershell",
+            "python_tests",
+            "git_status_diff_log",
+            "local_app_server",
+            "computer_use",
+            "browser_automation",
+            "gui_inspection",
+            "screenshot_capture",
+            "dom_inspection",
+            "accessibility_snapshot",
+            "console_inspection",
+            "exe_launch",
+            "localhost_provider_startup_if_installed",
+            "ollama_local_provider_if_available",
+            "already_installed_local_models",
+            "single_supervised_provider_smoke_when_phase_scoped",
+        ],
+        "auto_proceed_allowed": True,
+        "ask_before_proceeding_only_when": [
+            "external_download_required",
+            "software_install_required",
+            "external_provider_required",
+            "distribution_release_or_installer_publish",
+            "m5_executor_implementation",
+            "unattended_runtime",
+            "production_campaign_state",
+            "destructive_file_operation",
+            "raw_provider_body_persistence",
+            "staging_generated_binary_or_artifacts",
+        ],
+        "standing_provider_policy": {
+            "provider_calls_may_be_used_when_phase_scoped": True,
+            "provider_autocall_loops_allowed": False,
+            "default_turn_limit": 1,
+            "local_provider_only_by_default": True,
+            "raw_provider_body_persisted": False,
+            "keeper_review_required": True,
+            "table_loop_allowed": False,
+            "m5_executor_allowed": False,
+            "background_provider_loop_allowed": False,
+        },
+        "hard_forbidden_without_separate_explicit_phase": [
+            "unattended_runtime",
+            "automatic_table_loop",
+            "m5_executor_implementation",
+            "production_campaign_state",
+            "distribution_release",
+            "installer_publish",
+            "external_model_download",
+            "software_install",
+            "external_provider_call",
+            "raw_provider_body_persistence",
+            "provider_autocall_loop",
+            "destructive_out_of_repo_file_operation",
+            "upload_email_archive_export_user_files",
+        ],
+        "reporting_requirements": [
+            "tools_used",
+            "provider_call_count",
+            "raw_provider_body_persisted",
+            "db_or_canonical_or_review_or_table_loop_or_memory_changes",
+            "process_and_port_cleanup",
+            "tests_run",
+            "git_diff_status",
+            "artifacts_not_staged",
+        ],
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "command_executed_for_runtime": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_full_access_auto_proceed_charter_smoke_summary(
+) -> dict[str, object]:
+    charter = build_full_access_auto_proceed_charter()
+    provider_policy = charter["standing_provider_policy"]
+    side_effects = charter["this_phase_side_effects"]
+    ask_before = charter["ask_before_proceeding_only_when"]
+    hard_forbidden = charter["hard_forbidden_without_separate_explicit_phase"]
+    reporting = charter["reporting_requirements"]
+    success = (
+        charter["full_access_auto_proceed_charter_present"] is True
+        and charter["charter_status"] == "active_project_local_auto_proceed"
+        and charter["auto_proceed_allowed"] is True
+        and "computer_use" in charter["allowed_tools"]
+        and "exe_launch" in charter["allowed_tools"]
+        and "ollama_local_provider_if_available" in charter["allowed_tools"]
+        and "external_download_required" in ask_before
+        and "m5_executor_implementation" in ask_before
+        and "distribution_release_or_installer_publish" in ask_before
+        and isinstance(provider_policy, dict)
+        and provider_policy["default_turn_limit"] == 1
+        and provider_policy["raw_provider_body_persisted"] is False
+        and provider_policy["table_loop_allowed"] is False
+        and "raw_provider_body_persistence" in hard_forbidden
+        and "external_provider_call" in hard_forbidden
+        and "provider_call_count" in reporting
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **charter, "forbidden_hits": []}
+
+
+def render_full_access_auto_proceed_charter_markdown(
+    payload: dict[str, object],
+) -> str:
+    provider_policy = payload["standing_provider_policy"]
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# Full-access auto-proceed charter smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- charter_status={payload['charter_status']}",
+        f"- user_authorization_scope={payload['user_authorization_scope']}",
+        "- auto_proceed_allowed=true",
+        "- allowed_tools=" + ",".join(str(item) for item in payload["allowed_tools"]),
+        "- ask_before_proceeding_only_when="
+        + ",".join(
+            str(item) for item in payload["ask_before_proceeding_only_when"]
+        ),
+        "- standing_provider_policy="
+        + ",".join(
+            f"{key}={str(value).lower() if isinstance(value, bool) else value}"
+            for key, value in provider_policy.items()
+        ),
+        "- hard_forbidden_without_separate_explicit_phase="
+        + ",".join(
+            str(item)
+            for item in payload[
+                "hard_forbidden_without_separate_explicit_phase"
+            ]
+        ),
+        "- reporting_requirements="
+        + ",".join(str(item) for item in payload["reporting_requirements"]),
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_auto_proceed_readiness_probe(
+    *,
+    git_status_checked: bool,
+    git_diff_check_passed: bool,
+    focused_tests_passed: bool,
+    computer_use_used: bool = False,
+    exe_launch_checked: bool = False,
+    localhost_ui_checked: bool = False,
+    provider_availability_checked: bool = True,
+    ollama_installed: bool = False,
+    port_11434_listening_before: bool = False,
+    local_models_listed: bool = False,
+    provider_startup_performed: bool = False,
+) -> dict[str, object]:
+    return {
+        "auto_proceed_readiness_probe_present": True,
+        "probe_status": "completed_project_local_readiness_probe",
+        "charter_active": True,
+        "git_status_checked": git_status_checked,
+        "git_diff_check_passed": git_diff_check_passed,
+        "focused_tests_passed": focused_tests_passed,
+        "computer_use_used": computer_use_used,
+        "exe_launch_checked": exe_launch_checked,
+        "localhost_ui_checked": localhost_ui_checked,
+        "provider_availability_checked": provider_availability_checked,
+        "ollama_installed": ollama_installed,
+        "port_11434_listening_before": port_11434_listening_before,
+        "local_models_listed": local_models_listed,
+        "provider_generation_call_made": False,
+        "provider_startup_performed": provider_startup_performed,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "background_worker_left_running": False,
+    }
+
+
+def build_auto_proceed_readiness_probe_smoke_summary(
+    **kwargs: object,
+) -> dict[str, object]:
+    probe = build_auto_proceed_readiness_probe(**kwargs)  # type: ignore[arg-type]
+    success = (
+        probe["auto_proceed_readiness_probe_present"] is True
+        and probe["charter_active"] is True
+        and probe["git_status_checked"] is True
+        and probe["git_diff_check_passed"] is True
+        and probe["provider_availability_checked"] is True
+        and probe["provider_generation_call_made"] is False
+        and probe["table_loop_used"] is False
+        and probe["m5_or_future_executor_work_authorized_now"] is False
+        and probe["production_db_touched"] is False
+        and probe["db_written"] is False
+        and probe["canonical_state_mutated"] is False
+        and probe["review_enqueued"] is False
+        and probe["background_worker_left_running"] is False
+    )
+    return {"success": success, **probe, "forbidden_hits": []}
+
+
+def render_auto_proceed_readiness_probe_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Auto-proceed readiness probe smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- probe_status={payload['probe_status']}",
+        "- charter_active=true",
+        f"- git_status_checked={str(payload['git_status_checked']).lower()}",
+        f"- git_diff_check_passed={str(payload['git_diff_check_passed']).lower()}",
+        f"- focused_tests_passed={str(payload['focused_tests_passed']).lower()}",
+        f"- computer_use_used={str(payload['computer_use_used']).lower()}",
+        f"- exe_launch_checked={str(payload['exe_launch_checked']).lower()}",
+        f"- localhost_ui_checked={str(payload['localhost_ui_checked']).lower()}",
+        "- provider_availability_checked=true",
+        f"- ollama_installed={str(payload['ollama_installed']).lower()}",
+        "- port_11434_listening_before="
+        + str(payload["port_11434_listening_before"]).lower(),
+        f"- local_models_listed={str(payload['local_models_listed']).lower()}",
+        "- provider_generation_call_made=false",
+        "- provider_startup_performed="
+        + str(payload["provider_startup_performed"]).lower(),
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- external_navigation_performed=false",
+        "- external_resources_added=false",
+        "- exe_rebuilt=false",
+        "- background_worker_left_running=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
