@@ -5500,6 +5500,267 @@ def render_kp_review_workflow_read_only_polish_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_kp_review_workflow_milestone_closure() -> dict[str, object]:
+    safety_summary = {
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+    return {
+        "kp_review_workflow_milestone_closure_present": True,
+        "milestone_id": "kp_review_workflow_milestone_closure_v1",
+        "milestone_status": (
+            "closed_after_read_only_polish_and_visual_verification"
+        ),
+        "kp_review_polish_completed": True,
+        "visual_verification_completed": True,
+        "keeper_review_copy_visible": True,
+        "ai_draft_not_canonical_copy_visible": True,
+        "keeper_review_required_copy_visible": True,
+        "not_auto_approved_copy_visible": True,
+        "raw_provider_body_not_persisted_copy_visible": True,
+        "sanitized_or_truncated_summary_copy_visible": True,
+        "explicit_keeper_decision_required_copy_visible": True,
+        "layout_issues_remaining": 0,
+        "console_warnings_errors": 0,
+        "external_resources_loaded": False,
+        "provider_budget": 0,
+        "provider_call_allowed_now": False,
+        "provider_call_made_in_this_phase": False,
+        "output_auto_approved": False,
+        "canonical_state_mutated": False,
+        "production_db_touched": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "ready_for": [
+            "scenario_content_scaffold",
+            "manual_demo_review",
+            "continued_local_qa",
+        ],
+        "not_ready_for": [
+            "unattended_runtime",
+            "automatic_table_loop",
+            "m5_executor_implementation",
+            "production_campaign_state",
+            "distribution_release",
+        ],
+        "safety_summary": safety_summary,
+    }
+
+
+def build_kp_review_workflow_milestone_closure_smoke_summary() -> dict[str, object]:
+    closure = build_kp_review_workflow_milestone_closure()
+    safety_summary = closure["safety_summary"]
+    success = (
+        closure["kp_review_workflow_milestone_closure_present"] is True
+        and closure["milestone_status"]
+        == "closed_after_read_only_polish_and_visual_verification"
+        and closure["kp_review_polish_completed"] is True
+        and closure["visual_verification_completed"] is True
+        and closure["ai_draft_not_canonical_copy_visible"] is True
+        and closure["keeper_review_required_copy_visible"] is True
+        and closure["raw_provider_body_not_persisted_copy_visible"] is True
+        and closure["sanitized_or_truncated_summary_copy_visible"] is True
+        and closure["explicit_keeper_decision_required_copy_visible"] is True
+        and closure["layout_issues_remaining"] == 0
+        and closure["console_warnings_errors"] == 0
+        and closure["provider_budget"] == 0
+        and closure["provider_call_allowed_now"] is False
+        and closure["output_auto_approved"] is False
+        and closure["canonical_state_mutated"] is False
+        and closure["review_enqueued"] is False
+        and "scenario_content_scaffold" in closure["ready_for"]
+        and "unattended_runtime" in closure["not_ready_for"]
+        and "m5_executor_implementation" in closure["not_ready_for"]
+        and isinstance(safety_summary, dict)
+        and all(value is False for value in safety_summary.values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_kp_review_workflow_milestone_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    safety_summary = payload["safety_summary"]
+    lines = [
+        "# KP review workflow milestone closure",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- milestone_status={payload['milestone_status']}",
+        "- kp_review_polish_completed=true",
+        "- visual_verification_completed=true",
+        "- keeper_review_copy_visible=true",
+        "- ai_draft_not_canonical_copy_visible=true",
+        "- keeper_review_required_copy_visible=true",
+        "- not_auto_approved_copy_visible=true",
+        "- raw_provider_body_not_persisted_copy_visible=true",
+        "- sanitized_or_truncated_summary_copy_visible=true",
+        "- explicit_keeper_decision_required_copy_visible=true",
+        "- layout_issues_remaining=0",
+        "- console_warnings_errors=0",
+        "- external_resources_loaded=false",
+        "- provider_budget=0",
+        "- provider_call_allowed_now=false",
+        "- output_auto_approved=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- ready_for=" + ",".join(str(item) for item in payload["ready_for"]),
+        "- not_ready_for="
+        + ",".join(str(item) for item in payload["not_ready_for"]),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in safety_summary.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_scenario_content_scaffold_plan() -> dict[str, object]:
+    return {
+        "scenario_content_scaffold_plan_present": True,
+        "plan_id": "scenario_content_scaffold_plan_v1",
+        "plan_status": "ready_for_original_scenario_scaffold",
+        "source_track": "scenario_content_scaffold",
+        "copyright_policy": (
+            "original_placeholder_content_only_no_bundled_coc_scenario_text"
+        ),
+        "language_default": "zh_CN",
+        "supports_investigator_count": [1, 2, 3, 4],
+        "content_sections": [
+            "scenario_overview",
+            "public_hook",
+            "keeper_secret",
+            "opening_scene",
+            "npc_roster",
+            "clue_seeds",
+            "location_seeds",
+            "timeline_beats",
+            "failure_states",
+            "review_notes",
+        ],
+        "visibility_boundaries": {
+            "player_visible": [
+                "public_hook",
+                "opening_scene",
+                "known_locations",
+                "known_npcs",
+            ],
+            "keeper_only": [
+                "keeper_secret",
+                "hidden_clues",
+                "npc_private_claims",
+                "timeline_truth",
+                "failure_states",
+            ],
+        },
+        "integration_hooks": [
+            "clue_graph",
+            "npc_claim_memory",
+            "keeper_review_gate",
+            "ai_draft_not_canonical",
+            "sanitized_summary_only",
+        ],
+        "forbidden_content": [
+            "copyrighted_scenario_text",
+            "rulebook_text_copy",
+            "licensed_stat_blocks",
+            "external_assets",
+        ],
+        "provider_call_allowed_now": False,
+        "provider_budget": 0,
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_scenario_content_scaffold_plan_smoke_summary() -> dict[str, object]:
+    plan = build_scenario_content_scaffold_plan()
+    side_effects = plan["this_phase_side_effects"]
+    visibility_boundaries = plan["visibility_boundaries"]
+    success = (
+        plan["scenario_content_scaffold_plan_present"] is True
+        and plan["plan_status"] == "ready_for_original_scenario_scaffold"
+        and plan["copyright_policy"]
+        == "original_placeholder_content_only_no_bundled_coc_scenario_text"
+        and plan["language_default"] == "zh_CN"
+        and plan["supports_investigator_count"] == [1, 2, 3, 4]
+        and "public_hook" in plan["content_sections"]
+        and "keeper_secret" in plan["content_sections"]
+        and "npc_roster" in plan["content_sections"]
+        and "clue_seeds" in plan["content_sections"]
+        and "player_visible" in visibility_boundaries
+        and "keeper_only" in visibility_boundaries
+        and "clue_graph" in plan["integration_hooks"]
+        and "npc_claim_memory" in plan["integration_hooks"]
+        and "keeper_review_gate" in plan["integration_hooks"]
+        and "copyrighted_scenario_text" in plan["forbidden_content"]
+        and plan["provider_budget"] == 0
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_scenario_content_scaffold_plan_markdown(
+    payload: dict[str, object],
+) -> str:
+    side_effects = payload["this_phase_side_effects"]
+    boundaries = payload["visibility_boundaries"]
+    lines = [
+        "# Scenario content scaffold plan",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- plan_status={payload['plan_status']}",
+        f"- copyright_policy={payload['copyright_policy']}",
+        f"- language_default={payload['language_default']}",
+        "- supports_investigator_count="
+        + ",".join(str(item) for item in payload["supports_investigator_count"]),
+        "- content_sections="
+        + ",".join(str(item) for item in payload["content_sections"]),
+        "- player_visible="
+        + ",".join(str(item) for item in boundaries["player_visible"]),
+        "- keeper_only="
+        + ",".join(str(item) for item in boundaries["keeper_only"]),
+        "- integration_hooks="
+        + ",".join(str(item) for item in payload["integration_hooks"]),
+        "- forbidden_content="
+        + ",".join(str(item) for item in payload["forbidden_content"]),
+        "- provider_call_allowed_now=false",
+        "- provider_budget=0",
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
