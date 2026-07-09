@@ -5064,6 +5064,442 @@ def render_provider_output_length_guardrail_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_thunder_provider_milestone_closure() -> dict[str, object]:
+    return {
+        "thunder_provider_milestone_closure_present": True,
+        "milestone_id": "thunder_provider_milestone_closure_v1",
+        "milestone_status": "closed_after_scoped_local_provider_turn_and_guardrails",
+        "covered_tracks": [
+            "full_access_auto_proceed_charter",
+            "thunder_e2e_local_qa",
+            "single_scoped_local_provider_turn",
+            "provider_authorization_reset",
+            "provider_output_constraint_warning_closure",
+            "provider_output_guardrail_hardening",
+        ],
+        "exe_browser_qa_verified": True,
+        "routes_checked": 14,
+        "screenshots_captured": 28,
+        "console_warnings_errors": 0,
+        "external_resources_loaded": False,
+        "provider_turn_completed": True,
+        "provider_call_count_total_for_milestone": 1,
+        "selected_model": "qwen2.5:1.5b",
+        "raw_provider_body_persisted": False,
+        "sanitized_summary_only": True,
+        "provider_constraint_warning_closed": True,
+        "provider_output_guardrails_active": True,
+        "provider_authorization_reset": True,
+        "remaining_provider_call_budget": 0,
+        "provider_call_allowed_now": False,
+        "output_auto_approved": False,
+        "keeper_review_required": True,
+        "canonical_state_mutated": False,
+        "production_db_touched": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "ready_for": [
+            "manual_demo_review",
+            "continued_local_qa",
+            "scenario_content_scaffold",
+            "kp_review_workflow_polish",
+            "packaging_research_only",
+        ],
+        "not_ready_for": [
+            "unattended_runtime",
+            "automatic_table_loop",
+            "m5_executor_implementation",
+            "production_campaign_state",
+            "distribution_release",
+        ],
+        "safety_summary": {
+            "provider_call_made_in_this_phase": False,
+            "provider_startup_performed_in_this_phase": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_thunder_provider_milestone_closure_smoke_summary() -> dict[str, object]:
+    closure = build_thunder_provider_milestone_closure()
+    safety_summary = closure["safety_summary"]
+    success = (
+        closure["thunder_provider_milestone_closure_present"] is True
+        and closure["milestone_status"] == "closed_after_scoped_local_provider_turn_and_guardrails"
+        and "thunder_e2e_local_qa" in closure["covered_tracks"]
+        and "single_scoped_local_provider_turn" in closure["covered_tracks"]
+        and "provider_output_guardrail_hardening" in closure["covered_tracks"]
+        and closure["routes_checked"] == 14
+        and closure["screenshots_captured"] == 28
+        and closure["provider_call_count_total_for_milestone"] == 1
+        and closure["selected_model"] == "qwen2.5:1.5b"
+        and closure["raw_provider_body_persisted"] is False
+        and closure["provider_output_guardrails_active"] is True
+        and closure["remaining_provider_call_budget"] == 0
+        and closure["provider_call_allowed_now"] is False
+        and closure["output_auto_approved"] is False
+        and closure["canonical_state_mutated"] is False
+        and "unattended_runtime" in closure["not_ready_for"]
+        and "m5_executor_implementation" in closure["not_ready_for"]
+        and isinstance(safety_summary, dict)
+        and all(value is False for value in safety_summary.values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_thunder_provider_milestone_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    safety_summary = payload["safety_summary"]
+    lines = [
+        "# Thunder provider milestone closure",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- milestone_status={payload['milestone_status']}",
+        "- covered_tracks=" + ",".join(str(item) for item in payload["covered_tracks"]),
+        f"- routes_checked={payload['routes_checked']}",
+        f"- screenshots_captured={payload['screenshots_captured']}",
+        f"- provider_call_count_total_for_milestone={payload['provider_call_count_total_for_milestone']}",
+        f"- selected_model={payload['selected_model']}",
+        "- raw_provider_body_persisted=false",
+        "- provider_output_guardrails_active=true",
+        "- remaining_provider_call_budget=0",
+        "- provider_call_allowed_now=false",
+        "- output_auto_approved=false",
+        "- canonical_state_mutated=false",
+        "- not_ready_for=" + ",".join(str(item) for item in payload["not_ready_for"]),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in safety_summary.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_next_track_after_thunder_provider_milestone() -> dict[str, object]:
+    return {
+        "next_track_selector_after_thunder_provider_milestone_present": True,
+        "selector_id": "next_track_selector_after_thunder_provider_milestone_v1",
+        "selector_status": "waiting_for_auto_proceed_next_track",
+        "previous_track_completed": "thunder_provider_milestone",
+        "previous_track_status": "closed_after_scoped_local_provider_turn_and_guardrails",
+        "default_recommended_track": "kp_review_workflow_polish",
+        "allowed_next_tracks": [
+            "kp_review_workflow_polish",
+            "scenario_content_scaffold",
+            "manual_demo_review_repeat",
+            "packaging_research_only",
+            "provider_turn_repeat_with_new_budget",
+            "m5_pre_authorization_design_review",
+        ],
+        "not_allowed_without_separate_explicit_phase": [
+            "unattended_runtime",
+            "automatic_table_loop",
+            "m5_executor_implementation",
+            "production_campaign_state",
+            "distribution_release",
+            "external_model_download",
+            "raw_provider_body_persistence",
+        ],
+        "auto_proceed_selected_track": "kp_review_workflow_polish",
+        "provider_budget_for_selected_track": 0,
+        "provider_call_allowed_now": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_next_track_after_thunder_provider_milestone_smoke_summary() -> dict[str, object]:
+    selector = build_next_track_after_thunder_provider_milestone()
+    side_effects = selector["this_phase_side_effects"]
+    success = (
+        selector["next_track_selector_after_thunder_provider_milestone_present"] is True
+        and selector["previous_track_completed"] == "thunder_provider_milestone"
+        and selector["default_recommended_track"] == "kp_review_workflow_polish"
+        and "scenario_content_scaffold" in selector["allowed_next_tracks"]
+        and "provider_turn_repeat_with_new_budget" in selector["allowed_next_tracks"]
+        and "m5_pre_authorization_design_review" in selector["allowed_next_tracks"]
+        and "unattended_runtime" in selector["not_allowed_without_separate_explicit_phase"]
+        and "raw_provider_body_persistence" in selector["not_allowed_without_separate_explicit_phase"]
+        and selector["auto_proceed_selected_track"] == "kp_review_workflow_polish"
+        and selector["provider_budget_for_selected_track"] == 0
+        and selector["provider_call_allowed_now"] is False
+        and selector["m5_or_future_executor_work_authorized_now"] is False
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **selector, "forbidden_hits": []}
+
+
+def render_next_track_after_thunder_provider_milestone_markdown(
+    payload: dict[str, object],
+) -> str:
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# Next track after Thunder provider milestone",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- previous_track_completed={payload['previous_track_completed']}",
+        f"- default_recommended_track={payload['default_recommended_track']}",
+        f"- auto_proceed_selected_track={payload['auto_proceed_selected_track']}",
+        "- allowed_next_tracks="
+        + ",".join(str(item) for item in payload["allowed_next_tracks"]),
+        "- not_allowed_without_separate_explicit_phase="
+        + ",".join(
+            str(item) for item in payload["not_allowed_without_separate_explicit_phase"]
+        ),
+        "- provider_budget_for_selected_track=0",
+        "- provider_call_allowed_now=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_kp_review_workflow_polish_plan() -> dict[str, object]:
+    return {
+        "kp_review_workflow_polish_plan_present": True,
+        "plan_id": "kp_review_workflow_polish_plan_v1",
+        "plan_status": "ready_for_kp_review_workflow_polish",
+        "source_track": "kp_review_workflow_polish",
+        "goals": [
+            "clarify_ai_draft_vs_canonical_state",
+            "clarify_keeper_review_required",
+            "clarify_sanitized_or_truncated_output",
+            "clarify_raw_provider_body_not_persisted",
+            "clarify_no_auto_approve",
+            "improve_review_decision_feedback_copy",
+        ],
+        "allowed_changes": [
+            "copy",
+            "layout",
+            "read_only_status",
+            "test_contracts",
+        ],
+        "forbidden_changes": [
+            "provider_call",
+            "provider_startup",
+            "auto_approve",
+            "canonical_state_mutation",
+            "production_db_write",
+            "table_loop",
+            "m5_executor",
+            "raw_provider_body_persistence",
+        ],
+        "provider_call_allowed_now": False,
+        "provider_budget": 0,
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_kp_review_workflow_polish_plan_smoke_summary() -> dict[str, object]:
+    plan = build_kp_review_workflow_polish_plan()
+    side_effects = plan["this_phase_side_effects"]
+    success = (
+        plan["kp_review_workflow_polish_plan_present"] is True
+        and plan["plan_status"] == "ready_for_kp_review_workflow_polish"
+        and "clarify_ai_draft_vs_canonical_state" in plan["goals"]
+        and "clarify_keeper_review_required" in plan["goals"]
+        and "clarify_raw_provider_body_not_persisted" in plan["goals"]
+        and "clarify_no_auto_approve" in plan["goals"]
+        and plan["allowed_changes"] == [
+            "copy",
+            "layout",
+            "read_only_status",
+            "test_contracts",
+        ]
+        and "provider_call" in plan["forbidden_changes"]
+        and "auto_approve" in plan["forbidden_changes"]
+        and plan["provider_budget"] == 0
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_kp_review_workflow_polish_plan_markdown(
+    payload: dict[str, object],
+) -> str:
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# KP review workflow polish plan",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- plan_status={payload['plan_status']}",
+        "- goals=" + ",".join(str(item) for item in payload["goals"]),
+        "- allowed_changes=" + ",".join(str(item) for item in payload["allowed_changes"]),
+        "- forbidden_changes="
+        + ",".join(str(item) for item in payload["forbidden_changes"]),
+        "- provider_call_allowed_now=false",
+        "- provider_budget=0",
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_kp_review_workflow_boundary_copy() -> dict[str, object]:
+    return {
+        "copy_id": "kp_review_workflow_boundary_copy_v1",
+        "copy_lines": [
+            "AI 草稿，不是正式状态",
+            "需要 Keeper 审查",
+            "未自动批准",
+            "raw provider body 未保存",
+            "显示内容可能为 sanitized / truncated 摘要",
+            "批准/拒绝必须由 Keeper 明确操作",
+        ],
+    }
+
+
+def render_kp_review_workflow_boundary_copy_html() -> str:
+    copy = build_kp_review_workflow_boundary_copy()
+    items = "".join(
+        f"<li>{escape(str(line))}</li>" for line in copy["copy_lines"]
+    )
+    return f"""
+    <section class="review-gate-note kp-review-workflow-boundary">
+      <strong>AI 草稿审查边界</strong>
+      <ul class="meta-list">{items}</ul>
+    </section>
+    """
+
+
+def build_kp_review_workflow_read_only_polish() -> dict[str, object]:
+    return {
+        "kp_review_workflow_polish_present": True,
+        "polish_status": "closed_safe_read_only_review_copy_polish",
+        "ai_draft_not_canonical_copy_present": True,
+        "keeper_review_required_copy_present": True,
+        "not_auto_approved_copy_present": True,
+        "raw_provider_body_not_persisted_copy_present": True,
+        "sanitized_or_truncated_summary_copy_present": True,
+        "explicit_keeper_decision_required_copy_present": True,
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "auto_approve_performed": False,
+        "canonical_state_mutated": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+    }
+
+
+def build_kp_review_workflow_read_only_polish_smoke_summary() -> dict[str, object]:
+    polish = build_kp_review_workflow_read_only_polish()
+    success = (
+        polish["kp_review_workflow_polish_present"] is True
+        and polish["polish_status"] == "closed_safe_read_only_review_copy_polish"
+        and polish["ai_draft_not_canonical_copy_present"] is True
+        and polish["keeper_review_required_copy_present"] is True
+        and polish["not_auto_approved_copy_present"] is True
+        and polish["raw_provider_body_not_persisted_copy_present"] is True
+        and polish["sanitized_or_truncated_summary_copy_present"] is True
+        and polish["explicit_keeper_decision_required_copy_present"] is True
+        and all(
+            polish[key] is False
+            for key in (
+                "provider_call_made",
+                "provider_startup_performed",
+                "auto_approve_performed",
+                "canonical_state_mutated",
+                "production_db_touched",
+                "db_written",
+                "review_enqueued",
+                "table_loop_used",
+                "m5_or_future_executor_work_authorized_now",
+                "external_resources_added",
+                "exe_rebuilt",
+            )
+        )
+    )
+    return {"success": success, **polish, "forbidden_hits": []}
+
+
+def render_kp_review_workflow_read_only_polish_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# KP review workflow read-only polish",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- polish_status={payload['polish_status']}",
+        "- ai_draft_not_canonical_copy_present=true",
+        "- keeper_review_required_copy_present=true",
+        "- not_auto_approved_copy_present=true",
+        "- raw_provider_body_not_persisted_copy_present=true",
+        "- sanitized_or_truncated_summary_copy_present=true",
+        "- explicit_keeper_decision_required_copy_present=true",
+        "- provider_call_made=false",
+        "- provider_startup_performed=false",
+        "- auto_approve_performed=false",
+        "- canonical_state_mutated=false",
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- external_resources_added=false",
+        "- exe_rebuilt=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;

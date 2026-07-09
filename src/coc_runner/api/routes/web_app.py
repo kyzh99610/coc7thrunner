@@ -39,6 +39,7 @@ from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_fo
 from coc_runner.api.web_app_layout import (
     build_human_ux_beta_qa_closure,
     build_supervised_provider_demo_readiness_audit,
+    render_kp_review_workflow_boundary_copy_html,
     render_web_app_shell,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
@@ -9123,6 +9124,7 @@ def _render_draft_cards(
                 <p>{escape(str(draft.get('draft_text') or '当前草稿没有可显示文本。'))}</p>
               </div>
               <p class="helper">请检查语气、线索公开、规则影响与玩家可见性。</p>
+              {render_kp_review_workflow_boundary_copy_html()}
               <form class="keeper-review-form" method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/review">
                 <input type="hidden" name="reviewer_id" value="{escape(reviewer_id)}" />
                 <label>
