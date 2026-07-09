@@ -3834,6 +3834,268 @@ def render_provider_authorization_waiting_gate_after_aggressive_qa_markdown(
     return "\n".join(lines) + "\n"
 
 
+def _single_supervised_provider_turn_side_effects() -> dict[str, bool]:
+    return {
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+
+
+def build_provider_authorization_intake() -> dict[str, object]:
+    return {
+        "provider_authorization_intake_present": True,
+        "provider_authorization_intake_id": "provider_authorization_intake_v1",
+        "authorization_status": (
+            "authorized_for_one_supervised_local_provider_turn"
+        ),
+        "authorization_source": "user_message_current_session",
+        "authorization_phrase_equivalent": (
+            "Authorize one supervised local provider turn"
+        ),
+        "provider_call_allowed_now": True,
+        "provider_startup_allowed_now": True,
+        "provider_autocall_allowed_now": False,
+        "scope": "single_supervised_local_provider_turn",
+        "turn_limit": 1,
+        "requires_keeper_review": True,
+        "raw_provider_body_persisted": False,
+        "table_loop_allowed": False,
+        "m5_executor_allowed": False,
+        "background_worker_allowed": False,
+        "unattended_runtime_allowed": False,
+        "production_campaign_state_allowed": False,
+        "distribution_release_allowed": False,
+        "allowed_provider_types": ["local_provider_only"],
+        "forbidden_even_with_this_authorization": [
+            "provider_autocall",
+            "multi_turn_loop",
+            "table_loop_start",
+            "m5_executor_implementation",
+            "real_command_execution",
+            "production_campaign_state",
+            "distribution_release",
+            "raw_provider_body_persistence",
+            "background_worker_provider_loop",
+        ],
+        "this_phase_side_effects": _single_supervised_provider_turn_side_effects(),
+    }
+
+
+def build_provider_authorization_intake_smoke_summary() -> dict[str, object]:
+    intake = build_provider_authorization_intake()
+    side_effects = intake["this_phase_side_effects"]
+    forbidden = intake["forbidden_even_with_this_authorization"]
+    success = (
+        intake["provider_authorization_intake_present"] is True
+        and intake["authorization_status"]
+        == "authorized_for_one_supervised_local_provider_turn"
+        and intake["authorization_source"] == "user_message_current_session"
+        and intake["provider_call_allowed_now"] is True
+        and intake["provider_startup_allowed_now"] is True
+        and intake["provider_autocall_allowed_now"] is False
+        and intake["scope"] == "single_supervised_local_provider_turn"
+        and intake["turn_limit"] == 1
+        and intake["requires_keeper_review"] is True
+        and intake["raw_provider_body_persisted"] is False
+        and intake["table_loop_allowed"] is False
+        and intake["m5_executor_allowed"] is False
+        and intake["background_worker_allowed"] is False
+        and intake["unattended_runtime_allowed"] is False
+        and intake["production_campaign_state_allowed"] is False
+        and intake["distribution_release_allowed"] is False
+        and "raw_provider_body_persistence" in forbidden
+        and "table_loop_start" in forbidden
+        and "m5_executor_implementation" in forbidden
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **intake, "forbidden_hits": []}
+
+
+def render_provider_authorization_intake_markdown(
+    payload: dict[str, object],
+) -> str:
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# Provider authorization intake smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- authorization_status={payload['authorization_status']}",
+        f"- authorization_source={payload['authorization_source']}",
+        "- authorization_phrase_equivalent="
+        + str(payload["authorization_phrase_equivalent"]),
+        "- provider_call_allowed_now=true",
+        "- provider_startup_allowed_now=true",
+        "- provider_autocall_allowed_now=false",
+        f"- scope={payload['scope']}",
+        "- turn_limit=1",
+        "- requires_keeper_review=true",
+        "- raw_provider_body_persisted=false",
+        "- table_loop_allowed=false",
+        "- m5_executor_allowed=false",
+        "- background_worker_allowed=false",
+        "- unattended_runtime_allowed=false",
+        "- production_campaign_state_allowed=false",
+        "- distribution_release_allowed=false",
+        "- allowed_provider_types="
+        + ",".join(str(item) for item in payload["allowed_provider_types"]),
+        "- forbidden_even_with_this_authorization="
+        + ",".join(
+            str(item) for item in payload["forbidden_even_with_this_authorization"]
+        ),
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_single_supervised_provider_turn_preflight(
+    *,
+    provider_health_check_performed: bool = False,
+    provider_startup_performed: bool = False,
+    preflight_blockers: tuple[str, ...] = (),
+) -> dict[str, object]:
+    side_effects = _single_supervised_provider_turn_side_effects()
+    side_effects["provider_startup_performed"] = provider_startup_performed
+    return {
+        "single_supervised_provider_turn_preflight_present": True,
+        "preflight_status": (
+            "ready_for_single_supervised_local_provider_turn"
+            if not preflight_blockers
+            else "blocked_" + preflight_blockers[0]
+        ),
+        "provider_scope": "local_only",
+        "turn_limit": 1,
+        "fixture_or_demo_input_only": True,
+        "review_gate_required": True,
+        "raw_provider_body_persisted": False,
+        "sanitized_output_only": True,
+        "table_loop_allowed": False,
+        "m5_executor_allowed": False,
+        "background_worker_allowed": False,
+        "production_state_write_allowed": False,
+        "provider_health_check_performed": provider_health_check_performed,
+        "provider_text_generation_performed": False,
+        "preflight_blockers": list(preflight_blockers),
+        **side_effects,
+    }
+
+
+def build_single_supervised_provider_turn_preflight_smoke_summary(
+    *,
+    provider_health_check_performed: bool = False,
+    provider_startup_performed: bool = False,
+    preflight_blockers: tuple[str, ...] = (),
+) -> dict[str, object]:
+    preflight = build_single_supervised_provider_turn_preflight(
+        provider_health_check_performed=provider_health_check_performed,
+        provider_startup_performed=provider_startup_performed,
+        preflight_blockers=preflight_blockers,
+    )
+    side_effect_fields = (
+        "provider_call_made",
+        "command_executed",
+        "recovery_executed",
+        "automatic_retry_used",
+        "background_worker_left_running",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "external_navigation_performed",
+        "external_resources_added",
+        "exe_rebuilt",
+        "m5_or_future_executor_work_authorized_now",
+    )
+    success = (
+        preflight["single_supervised_provider_turn_preflight_present"] is True
+        and str(preflight["preflight_status"]).startswith(
+            (
+                "ready_for_single_supervised_local_provider_turn",
+                "blocked_",
+            )
+        )
+        and preflight["provider_scope"] == "local_only"
+        and preflight["turn_limit"] == 1
+        and preflight["fixture_or_demo_input_only"] is True
+        and preflight["review_gate_required"] is True
+        and preflight["raw_provider_body_persisted"] is False
+        and preflight["sanitized_output_only"] is True
+        and preflight["table_loop_allowed"] is False
+        and preflight["m5_executor_allowed"] is False
+        and preflight["background_worker_allowed"] is False
+        and preflight["production_state_write_allowed"] is False
+        and preflight["provider_text_generation_performed"] is False
+        and all(preflight[field] is False for field in side_effect_fields)
+    )
+    return {"success": success, **preflight, "forbidden_hits": []}
+
+
+def render_single_supervised_provider_turn_preflight_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Single supervised provider turn preflight smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- preflight_status={payload['preflight_status']}",
+        "- provider_scope=local_only",
+        "- turn_limit=1",
+        "- fixture_or_demo_input_only=true",
+        "- review_gate_required=true",
+        "- raw_provider_body_persisted=false",
+        "- sanitized_output_only=true",
+        "- table_loop_allowed=false",
+        "- m5_executor_allowed=false",
+        "- background_worker_allowed=false",
+        "- production_state_write_allowed=false",
+        "- provider_health_check_performed="
+        + str(payload["provider_health_check_performed"]).lower(),
+        "- provider_text_generation_performed=false",
+        "- preflight_blockers="
+        + ",".join(str(item) for item in payload["preflight_blockers"]),
+        "- provider_call_made=false",
+        "- provider_startup_performed="
+        + str(payload["provider_startup_performed"]).lower(),
+        "- command_executed=false",
+        "- recovery_executed=false",
+        "- automatic_retry_used=false",
+        "- background_worker_left_running=false",
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- behavior_memory_updated=false",
+        "- external_navigation_performed=false",
+        "- external_resources_added=false",
+        "- exe_rebuilt=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
