@@ -37,6 +37,8 @@ from coc_runner.api.routes.playtest_setup import (
 )
 from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_form_payload
 from coc_runner.api.web_app_layout import (
+    build_original_scenario_scaffold_contract,
+    build_scenario_scaffold_read_only_ui_smoke_summary,
     build_human_ux_beta_qa_closure,
     build_supervised_provider_demo_readiness_audit,
     render_kp_review_workflow_boundary_copy_html,
@@ -5785,6 +5787,12 @@ def _render_sidebar(
             meta="Recap / Review",
             disabled=not session_id,
         ),
+        _app_link(
+            label="场景 scaffold",
+            href="/app/scenario-scaffold",
+            active=active_section == "scenario_scaffold",
+            meta="Original scaffold",
+        ),
     ]
     context_html = ""
     if session_id:
@@ -8293,6 +8301,184 @@ def _render_manual_qa_checklist_page() -> HTMLResponse:
         sidebar_html=_render_sidebar(active_section="sessions"),
         body_html=body,
     )
+
+
+def _render_list_items(items: list[object]) -> str:
+    return "".join(f"<li>{escape(str(item))}</li>" for item in items)
+
+
+def _render_scenario_scaffold_page() -> HTMLResponse:
+    scaffold = build_original_scenario_scaffold_contract()
+    overview = scaffold["scenario_overview"]
+    public_content = scaffold["public_player_content"]
+    keeper_content = scaffold["keeper_only_content"]
+    entities = scaffold["scaffold_entities"]
+    hooks = scaffold["integration_hooks"]
+    boundary = scaffold["visibility_boundaries"]
+    body = (
+        _page_head(
+            eyebrow="Scenario Content Scaffold",
+            title=f"原创场景 scaffold：{scaffold['scenario_title']}",
+            summary=(
+                "中文优先的本地 demo 场景骨架；只展示原创占位结构，"
+                "不创建正式 campaign state。"
+            ),
+            actions=[
+                ("返回会话列表", "/app/sessions", "ghost"),
+                ("打开人工 QA 清单", "/app/manual-qa", "ghost"),
+            ],
+        )
+        + """
+        <div class="local-safety-banner">
+          原创占位内容，不包含官方模组文本 · 这是 scaffold，不是正式 campaign state
+        </div>
+        """
+        + f"""
+        <section class="surface">
+          <div class="surface-header">
+            <div>
+              <h2>场景概览</h2>
+              <p>这是一份 read-only contract projection，用于后续人工内容迭代和安全审查。</p>
+            </div>
+            <span class="tag success">read-only</span>
+          </div>
+          <div class="metric-grid">
+            <article class="metric">
+              <p class="metric-label">NPC</p>
+              <strong>{escape(str(entities['npc_count']))}</strong>
+            </article>
+            <article class="metric">
+              <p class="metric-label">地点</p>
+              <strong>{escape(str(entities['location_count']))}</strong>
+            </article>
+            <article class="metric">
+              <p class="metric-label">线索种子</p>
+              <strong>{escape(str(entities['clue_seed_count']))}</strong>
+            </article>
+            <article class="metric">
+              <p class="metric-label">时间线 beats</p>
+              <strong>{escape(str(entities['timeline_beat_count']))}</strong>
+            </article>
+          </div>
+          <ul class="meta-list">
+            <li>content_policy=<span class="mono">{escape(str(scaffold['content_policy']))}</span></li>
+            <li>language_default=<span class="mono">{escape(str(scaffold['language_default']))}</span></li>
+            <li>investigator_count_supported=<span class="mono">1,2,3,4</span></li>
+            <li>tone tags：{escape(' / '.join(str(item) for item in overview['tone_tags']))}</li>
+          </ul>
+        </section>
+        <section class="surface" data-scenario-section="player-visible">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Player Visible</p>
+              <h2>玩家可见</h2>
+              <p>这里可以直接给调查员看到；不会包含主持人隐藏真相或未公开线索正文。</p>
+            </div>
+            <span class="tag success">public-safe</span>
+          </div>
+          <div class="content-grid">
+            <article class="card">
+              <h3>Public hook</h3>
+              <p>{escape(str(public_content['public_hook']))}</p>
+            </article>
+            <article class="card">
+              <h3>Opening scene</h3>
+              <p>{escape(str(public_content['opening_scene']))}</p>
+            </article>
+            <article class="card">
+              <h3>Known locations</h3>
+              <ul class="meta-list">{_render_list_items(public_content['known_locations'])}</ul>
+            </article>
+            <article class="card">
+              <h3>Known NPCs</h3>
+              <ul class="meta-list">{_render_list_items(public_content['known_npcs'])}</ul>
+            </article>
+            <article class="card">
+              <h3>Initial questions</h3>
+              <ul class="meta-list">{_render_list_items(public_content['initial_questions'])}</ul>
+            </article>
+          </div>
+        </section>
+        <section class="surface" data-scenario-section="keeper-only">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Keeper Only</p>
+              <h2>Keeper Only / 隐藏规划</h2>
+              <p>这一区域明确标记为 Keeper-only；不能默认出现在玩家可见区。</p>
+            </div>
+            <span class="tag warn">Keeper Only</span>
+          </div>
+          <div class="content-grid">
+            <article class="card">
+              <h3>Keeper secret</h3>
+              <p>{escape(str(keeper_content['keeper_secret']))}</p>
+            </article>
+            <article class="card">
+              <h3>线索种子 / Hidden clue seeds</h3>
+              <ul class="meta-list">{_render_list_items(keeper_content['hidden_clues'])}</ul>
+            </article>
+            <article class="card">
+              <h3>NPC 记忆 hooks / private claims</h3>
+              <ul class="meta-list">{_render_list_items(keeper_content['npc_private_claims'])}</ul>
+            </article>
+            <article class="card">
+              <h3>Timeline truth</h3>
+              <ul class="meta-list">{_render_list_items(keeper_content['timeline_truth'])}</ul>
+            </article>
+            <article class="card">
+              <h3>Failure states</h3>
+              <ul class="meta-list">{_render_list_items(keeper_content['failure_states'])}</ul>
+            </article>
+          </div>
+        </section>
+        <section class="surface">
+          <div class="surface-header">
+            <div>
+              <h2>Integration hooks</h2>
+              <p>这些只是未来接入点，当前页面不执行任何动作。</p>
+            </div>
+            <span class="tag">contract</span>
+          </div>
+          <div class="content-grid">
+            <article class="card">
+              <h3>Clue graph hooks</h3>
+              <p><span class="mono">clue_graph_hooks_present={str(hooks['clue_graph_hooks_present']).lower()}</span></p>
+            </article>
+            <article class="card">
+              <h3>NPC 记忆 hooks</h3>
+              <p><span class="mono">npc_claim_memory_hooks_present={str(hooks['npc_claim_memory_hooks_present']).lower()}</span></p>
+            </article>
+            <article class="card">
+              <h3>Review gate notes</h3>
+              <p>Keeper review gate present；AI draft not canonical；sanitized summary only。</p>
+            </article>
+            <article class="card">
+              <h3>Visibility boundary</h3>
+              <ul class="meta-list">
+                <li><span class="mono">player_visible_never_contains_keeper_secret={str(boundary['player_visible_never_contains_keeper_secret']).lower()}</span></li>
+                <li><span class="mono">hidden_clues_not_player_visible_by_default={str(boundary['hidden_clues_not_player_visible_by_default']).lower()}</span></li>
+                <li><span class="mono">keeper_only_marked={str(boundary['keeper_only_marked']).lower()}</span></li>
+              </ul>
+            </article>
+          </div>
+        </section>
+        <details class="web-shell-advanced">
+          <summary>高级 / Debug</summary>
+          <p>route_mode=read_only_original_scenario_scaffold</p>
+          <p>form_count=0 · executable_button_count=0 · provider_button_count=0</p>
+          <p>db_written=false · canonical_state_mutated=false · review_enqueued=false · table_loop_used=false</p>
+        </details>
+        """
+    )
+    response = render_web_app_shell(
+        title="原创场景 scaffold",
+        sidebar_html=_render_sidebar(active_section="scenario_scaffold"),
+        body_html=body,
+    )
+    assert build_scenario_scaffold_read_only_ui_smoke_summary(response.body.decode("utf-8"))[
+        "success"
+    ] is True
+    return response
 
 
 def _render_sessions_page(*, sessions: list[dict[str, Any]]) -> HTMLResponse:
@@ -12809,6 +12995,11 @@ def web_app_first_playable(
 @router.get("/manual-qa", response_class=HTMLResponse)
 def web_app_manual_qa() -> HTMLResponse:
     return _render_manual_qa_checklist_page()
+
+
+@router.get("/scenario-scaffold", response_class=HTMLResponse)
+def web_app_scenario_scaffold() -> HTMLResponse:
+    return _render_scenario_scaffold_page()
 
 
 @router.get("/setup", response_class=HTMLResponse)

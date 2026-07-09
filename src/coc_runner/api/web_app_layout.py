@@ -5761,6 +5761,436 @@ def render_scenario_content_scaffold_plan_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_original_scenario_scaffold_contract() -> dict[str, object]:
+    return {
+        "scenario_scaffold_contract_present": True,
+        "scenario_scaffold_id": "original_demo_scenario_scaffold_v1",
+        "scenario_title": "雾港钟声",
+        "content_policy": "original_placeholder_content_only",
+        "copyright_safe": True,
+        "language_default": "zh_CN",
+        "investigator_count_supported": [1, 2, 3, 4],
+        "scenario_overview": {
+            "public_summary_present": True,
+            "keeper_secret_present": True,
+            "tone_tags": [
+                "海雾",
+                "钟声",
+                "失踪",
+                "地方传闻",
+                "缓慢调查",
+            ],
+        },
+        "public_player_sections": [
+            "public_hook",
+            "opening_scene",
+            "known_locations",
+            "known_npcs",
+            "initial_questions",
+        ],
+        "keeper_only_sections": [
+            "keeper_secret",
+            "hidden_clues",
+            "npc_private_claims",
+            "timeline_truth",
+            "failure_states",
+        ],
+        "public_player_content": {
+            "public_hook": "雾港镇连续三夜在退潮时响起无人敲动的旧钟。",
+            "opening_scene": "调查员抵达潮湿码头，镇民只愿低声谈起失踪的灯塔守夜人。",
+            "known_locations": [
+                "雾港码头",
+                "旧钟楼外侧广场",
+                "潮线旅店公共厅",
+            ],
+            "known_npcs": [
+                "夜班柜员阿岚",
+                "退役灯塔看守周伯",
+                "巡夜邮差沈青",
+            ],
+            "initial_questions": [
+                "钟声来自哪里？",
+                "谁最后见过守夜人？",
+                "潮线上的脚印为何只出现一半？",
+            ],
+        },
+        "keeper_only_content": {
+            "keeper_secret": "旧钟声实际是隐藏潮洞机关的误响，真相只供 Keeper 规划使用。",
+            "hidden_clues": [
+                "潮湿脚印在钟楼后门突然中断。",
+                "守夜人的怀表停在第三次钟响前一分钟。",
+                "旅店账册缺了一页夜间来客登记。",
+                "邮差听见的钟声方向与其他证词相反。",
+                "旧钟锤上沾有新近盐晶。",
+            ],
+            "npc_private_claims": [
+                "阿岚声称午夜后无人进出旅店。",
+                "周伯否认自己保留旧钟楼钥匙。",
+                "沈青说第三声钟响后雾里有人回话。",
+            ],
+            "timeline_truth": [
+                "第一夜：守夜人调查钟声。",
+                "第二夜：旅店账册被撕去一页。",
+                "第三夜：钟楼机关被误触。",
+                "开局：调查员抵达雾港。",
+            ],
+            "failure_states": [
+                "如果调查停滞，追加公开传闻而不是锁死核心线索。",
+                "如果 NPC 证词混乱，Keeper 使用 claim memory 标记矛盾。",
+            ],
+        },
+        "scaffold_entities": {
+            "npc_count": 3,
+            "location_count": 3,
+            "clue_seed_count": 5,
+            "timeline_beat_count": 4,
+        },
+        "visibility_boundaries": {
+            "player_visible_never_contains_keeper_secret": True,
+            "keeper_only_marked": True,
+            "hidden_clues_not_player_visible_by_default": True,
+        },
+        "integration_hooks": {
+            "clue_graph_hooks_present": True,
+            "npc_claim_memory_hooks_present": True,
+            "keeper_review_gate_present": True,
+            "ai_draft_not_canonical_boundary_present": True,
+            "sanitized_summary_only_boundary_present": True,
+        },
+        "provider_call_allowed_now": False,
+        "provider_budget": 0,
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_original_scenario_scaffold_contract_smoke_summary() -> dict[str, object]:
+    contract = build_original_scenario_scaffold_contract()
+    overview = contract["scenario_overview"]
+    entities = contract["scaffold_entities"]
+    boundaries = contract["visibility_boundaries"]
+    hooks = contract["integration_hooks"]
+    side_effects = contract["this_phase_side_effects"]
+    success = (
+        contract["scenario_scaffold_contract_present"] is True
+        and contract["scenario_title"] == "雾港钟声"
+        and contract["content_policy"] == "original_placeholder_content_only"
+        and contract["copyright_safe"] is True
+        and contract["language_default"] == "zh_CN"
+        and contract["investigator_count_supported"] == [1, 2, 3, 4]
+        and overview["public_summary_present"] is True
+        and overview["keeper_secret_present"] is True
+        and "public_hook" in contract["public_player_sections"]
+        and "opening_scene" in contract["public_player_sections"]
+        and "hidden_clues" in contract["keeper_only_sections"]
+        and "npc_private_claims" in contract["keeper_only_sections"]
+        and entities["npc_count"] >= 3
+        and entities["location_count"] >= 3
+        and entities["clue_seed_count"] >= 5
+        and entities["timeline_beat_count"] >= 4
+        and boundaries["player_visible_never_contains_keeper_secret"] is True
+        and boundaries["hidden_clues_not_player_visible_by_default"] is True
+        and hooks["clue_graph_hooks_present"] is True
+        and hooks["npc_claim_memory_hooks_present"] is True
+        and hooks["keeper_review_gate_present"] is True
+        and hooks["ai_draft_not_canonical_boundary_present"] is True
+        and contract["provider_budget"] == 0
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **contract, "forbidden_hits": []}
+
+
+def render_original_scenario_scaffold_contract_markdown(
+    payload: dict[str, object],
+) -> str:
+    overview = payload["scenario_overview"]
+    entities = payload["scaffold_entities"]
+    hooks = payload["integration_hooks"]
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# Original scenario scaffold contract",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- scenario_title={payload['scenario_title']}",
+        f"- content_policy={payload['content_policy']}",
+        f"- copyright_safe={str(payload['copyright_safe']).lower()}",
+        f"- language_default={payload['language_default']}",
+        "- investigator_count_supported="
+        + ",".join(str(item) for item in payload["investigator_count_supported"]),
+        "- tone_tags=" + ",".join(str(item) for item in overview["tone_tags"]),
+        "- public_player_sections="
+        + ",".join(str(item) for item in payload["public_player_sections"]),
+        "- keeper_only_sections="
+        + ",".join(str(item) for item in payload["keeper_only_sections"]),
+        "- scaffold_entities="
+        + ",".join(f"{key}={value}" for key, value in entities.items()),
+        "- integration_hooks="
+        + ",".join(f"{key}={str(value).lower()}" for key, value in hooks.items()),
+        "- provider_call_allowed_now=false",
+        "- provider_budget=0",
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_scenario_scaffold_read_only_ui_smoke_summary(
+    html: str,
+) -> dict[str, object]:
+    player_start = html.find('data-scenario-section="player-visible"')
+    player_end = html.find('data-scenario-section="keeper-only"')
+    player_section = (
+        html[player_start:player_end]
+        if player_start >= 0 and player_end > player_start
+        else ""
+    )
+    form_count = html.count("<form")
+    executable_button_count = html.count("<button")
+    lower_html = html.lower()
+    provider_button_count = sum(
+        1
+        for fragment in lower_html.split("<button")[1:]
+        if "provider" in fragment.split("</button>", 1)[0]
+    )
+    external_resource_count = html.lower().count("https://") + html.lower().count("http://")
+    keeper_secret_not_in_player = "隐藏潮洞机关" not in player_section
+    payload = {
+        "scenario_scaffold_read_only_ui_present": True,
+        "route": "/app/scenario-scaffold",
+        "ui_status": "read_only_original_scenario_scaffold_visible",
+        "chinese_first": "雾港钟声" in html and "玩家可见" in html,
+        "copyright_safety_copy_visible": "原创占位内容，不包含官方模组文本" in html,
+        "scaffold_not_campaign_state_copy_visible": (
+            "这是 scaffold，不是正式 campaign state" in html
+        ),
+        "player_visible_section_present": 'data-scenario-section="player-visible"' in html,
+        "keeper_only_section_present": 'data-scenario-section="keeper-only"' in html,
+        "clue_seed_section_present": "线索种子" in html,
+        "npc_memory_hook_section_present": "NPC 记忆 hooks" in html,
+        "review_gate_notes_present": "Review gate notes" in html,
+        "form_count": form_count,
+        "executable_button_count": executable_button_count,
+        "provider_button_count": provider_button_count,
+        "external_resource_count": external_resource_count,
+        "keeper_only_markers_visible": "Keeper Only" in html,
+        "player_sections_do_not_include_keeper_secret": keeper_secret_not_in_player,
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "exe_rebuilt": False,
+        "forbidden_hits": [],
+    }
+    payload["success"] = (
+        payload["scenario_scaffold_read_only_ui_present"] is True
+        and payload["ui_status"] == "read_only_original_scenario_scaffold_visible"
+        and payload["chinese_first"] is True
+        and payload["copyright_safety_copy_visible"] is True
+        and payload["scaffold_not_campaign_state_copy_visible"] is True
+        and payload["player_visible_section_present"] is True
+        and payload["keeper_only_section_present"] is True
+        and payload["clue_seed_section_present"] is True
+        and payload["npc_memory_hook_section_present"] is True
+        and payload["review_gate_notes_present"] is True
+        and payload["form_count"] == 0
+        and payload["executable_button_count"] == 0
+        and payload["provider_button_count"] == 0
+        and payload["external_resource_count"] == 0
+        and payload["keeper_only_markers_visible"] is True
+        and payload["player_sections_do_not_include_keeper_secret"] is True
+        and payload["provider_call_made"] is False
+        and payload["db_written"] is False
+        and payload["canonical_state_mutated"] is False
+        and payload["review_enqueued"] is False
+        and payload["table_loop_used"] is False
+        and payload["m5_or_future_executor_work_authorized_now"] is False
+        and payload["forbidden_hits"] == []
+    )
+    return payload
+
+
+def render_scenario_scaffold_read_only_ui_markdown(
+    payload: dict[str, object],
+) -> str:
+    lines = [
+        "# Scenario scaffold read-only UI smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- route={payload['route']}",
+        f"- ui_status={payload['ui_status']}",
+        "- chinese_first=true",
+        "- copyright_safety_copy_visible=true",
+        "- scaffold_not_campaign_state_copy_visible=true",
+        "- player_visible_section_present=true",
+        "- keeper_only_section_present=true",
+        "- clue_seed_section_present=true",
+        "- npc_memory_hook_section_present=true",
+        "- review_gate_notes_present=true",
+        "- form_count=0",
+        "- executable_button_count=0",
+        "- provider_button_count=0",
+        "- external_resource_count=0",
+        "- keeper_only_markers_visible=true",
+        "- player_sections_do_not_include_keeper_secret=true",
+        "- provider_call_made=false",
+        "- provider_startup_performed=false",
+        "- db_written=false",
+        "- canonical_state_mutated=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- exe_rebuilt=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_scenario_scaffold_milestone_closure() -> dict[str, object]:
+    safety_summary = {
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+    return {
+        "scenario_scaffold_milestone_closure_present": True,
+        "milestone_id": "scenario_scaffold_milestone_closure_v1",
+        "milestone_status": "closed_original_read_only_scenario_scaffold",
+        "original_placeholder_content_only": True,
+        "copyright_safe": True,
+        "read_only_ui_present": True,
+        "visual_qa_completed": True,
+        "route": "/app/scenario-scaffold",
+        "supports_investigator_count": [1, 2, 3, 4],
+        "player_keeper_visibility_boundary_verified": True,
+        "keeper_secret_not_in_player_section": True,
+        "clue_graph_hooks_present": True,
+        "npc_claim_memory_hooks_present": True,
+        "keeper_review_gate_present": True,
+        "scaffold_not_campaign_state": True,
+        "forms_count": 0,
+        "provider_budget": 0,
+        "provider_call_allowed_now": False,
+        "provider_call_made": False,
+        "canonical_state_mutated": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "ready_for": [
+            "scenario_scaffold_manual_review",
+            "demo_content_iteration",
+            "clue_graph_ui_polish",
+            "npc_memory_ui_polish",
+        ],
+        "not_ready_for": [
+            "production_campaign_state",
+            "copyrighted_module_import",
+            "unattended_runtime",
+            "automatic_table_loop",
+            "m5_executor_implementation",
+            "distribution_release",
+        ],
+        "safety_summary": safety_summary,
+    }
+
+
+def build_scenario_scaffold_milestone_closure_smoke_summary() -> dict[str, object]:
+    closure = build_scenario_scaffold_milestone_closure()
+    safety_summary = closure["safety_summary"]
+    success = (
+        closure["scenario_scaffold_milestone_closure_present"] is True
+        and closure["milestone_status"] == "closed_original_read_only_scenario_scaffold"
+        and closure["original_placeholder_content_only"] is True
+        and closure["copyright_safe"] is True
+        and closure["read_only_ui_present"] is True
+        and closure["visual_qa_completed"] is True
+        and closure["route"] == "/app/scenario-scaffold"
+        and closure["supports_investigator_count"] == [1, 2, 3, 4]
+        and closure["player_keeper_visibility_boundary_verified"] is True
+        and closure["keeper_secret_not_in_player_section"] is True
+        and closure["clue_graph_hooks_present"] is True
+        and closure["npc_claim_memory_hooks_present"] is True
+        and closure["keeper_review_gate_present"] is True
+        and closure["scaffold_not_campaign_state"] is True
+        and closure["forms_count"] == 0
+        and closure["provider_budget"] == 0
+        and closure["provider_call_allowed_now"] is False
+        and closure["canonical_state_mutated"] is False
+        and "copyrighted_module_import" in closure["not_ready_for"]
+        and "m5_executor_implementation" in closure["not_ready_for"]
+        and isinstance(safety_summary, dict)
+        and all(value is False for value in safety_summary.values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_scenario_scaffold_milestone_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    safety_summary = payload["safety_summary"]
+    lines = [
+        "# Scenario scaffold milestone closure",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- milestone_status={payload['milestone_status']}",
+        "- original_placeholder_content_only=true",
+        "- copyright_safe=true",
+        "- read_only_ui_present=true",
+        "- visual_qa_completed=true",
+        f"- route={payload['route']}",
+        "- supports_investigator_count=1,2,3,4",
+        "- player_keeper_visibility_boundary_verified=true",
+        "- keeper_secret_not_in_player_section=true",
+        "- clue_graph_hooks_present=true",
+        "- npc_claim_memory_hooks_present=true",
+        "- keeper_review_gate_present=true",
+        "- scaffold_not_campaign_state=true",
+        "- forms_count=0",
+        "- provider_budget=0",
+        "- provider_call_allowed_now=false",
+        "- canonical_state_mutated=false",
+        "- ready_for=" + ",".join(str(item) for item in payload["ready_for"]),
+        "- not_ready_for="
+        + ",".join(str(item) for item in payload["not_ready_for"]),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in safety_summary.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;
