@@ -81,6 +81,7 @@ FORBIDDEN_MARKERS = (
 )
 
 MISLEADING_PHRASES = (
+    "real provider success",
     "real provider started",
     "review was enqueued",
     "canonical state updated",
@@ -103,6 +104,10 @@ ALLOWED_BOUNDARY_PHRASES = (
     "真实 provider 已跑通",
     "Localhost Ollama",
     "max_rounds_reached",
+    "real provider success: `true`",
+    "real provider success: true",
+    "real provider success: `false`",
+    "real provider success: false",
     "Not authoritative",
     "Requires human review for handoff",
     "table_loop_used",
@@ -267,7 +272,6 @@ def _strip_allowed_boundary_phrases(value: str) -> str:
     stripped = value
     for phrase in ALLOWED_BOUNDARY_PHRASES:
         stripped = stripped.replace(phrase, "")
-        stripped = stripped.replace(phrase.casefold(), "")
     return stripped
 
 

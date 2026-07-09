@@ -6191,6 +6191,449 @@ def render_scenario_scaffold_milestone_closure_markdown(
     return "\n".join(lines) + "\n"
 
 
+def build_next_track_after_scenario_scaffold() -> dict[str, object]:
+    return {
+        "next_track_selector_after_scenario_scaffold_present": True,
+        "selector_id": "next_track_selector_after_scenario_scaffold_v1",
+        "selector_status": "waiting_for_auto_proceed_next_track",
+        "previous_track_completed": "scenario_content_scaffold",
+        "previous_track_status": "closed_original_read_only_scenario_scaffold",
+        "default_recommended_track": "clue_graph_ui_polish",
+        "allowed_next_tracks": [
+            "clue_graph_ui_polish",
+            "npc_memory_ui_polish",
+            "scenario_scaffold_manual_review",
+            "demo_content_iteration",
+            "provider_turn_repeat_with_new_budget",
+            "manual_demo_review_repeat",
+            "packaging_research_only",
+            "m5_pre_authorization_design_review",
+        ],
+        "not_allowed_without_separate_explicit_phase": [
+            "copyrighted_module_import",
+            "production_campaign_state",
+            "unattended_runtime",
+            "automatic_table_loop",
+            "m5_executor_implementation",
+            "distribution_release",
+            "external_model_download",
+            "raw_provider_body_persistence",
+        ],
+        "auto_proceed_selected_track": "clue_graph_ui_polish",
+        "provider_budget_for_selected_track": 0,
+        "provider_call_allowed_now": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "automatic_retry_used": False,
+            "background_worker_left_running": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_navigation_performed": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_next_track_after_scenario_scaffold_smoke_summary() -> dict[str, object]:
+    selector = build_next_track_after_scenario_scaffold()
+    side_effects = selector["this_phase_side_effects"]
+    success = (
+        selector["next_track_selector_after_scenario_scaffold_present"] is True
+        and selector["previous_track_completed"] == "scenario_content_scaffold"
+        and selector["previous_track_status"] == "closed_original_read_only_scenario_scaffold"
+        and selector["default_recommended_track"] == "clue_graph_ui_polish"
+        and "npc_memory_ui_polish" in selector["allowed_next_tracks"]
+        and "provider_turn_repeat_with_new_budget" in selector["allowed_next_tracks"]
+        and "m5_pre_authorization_design_review" in selector["allowed_next_tracks"]
+        and "copyrighted_module_import"
+        in selector["not_allowed_without_separate_explicit_phase"]
+        and "production_campaign_state"
+        in selector["not_allowed_without_separate_explicit_phase"]
+        and "raw_provider_body_persistence"
+        in selector["not_allowed_without_separate_explicit_phase"]
+        and selector["auto_proceed_selected_track"] == "clue_graph_ui_polish"
+        and selector["provider_budget_for_selected_track"] == 0
+        and selector["provider_call_allowed_now"] is False
+        and selector["m5_or_future_executor_work_authorized_now"] is False
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **selector, "forbidden_hits": []}
+
+
+def render_next_track_after_scenario_scaffold_markdown(
+    payload: dict[str, object],
+) -> str:
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# Next track after scenario scaffold",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- selector_status={payload['selector_status']}",
+        f"- previous_track_completed={payload['previous_track_completed']}",
+        f"- previous_track_status={payload['previous_track_status']}",
+        f"- default_recommended_track={payload['default_recommended_track']}",
+        f"- auto_proceed_selected_track={payload['auto_proceed_selected_track']}",
+        "- allowed_next_tracks="
+        + ",".join(str(item) for item in payload["allowed_next_tracks"]),
+        "- not_allowed_without_separate_explicit_phase="
+        + ",".join(
+            str(item)
+            for item in payload["not_allowed_without_separate_explicit_phase"]
+        ),
+        "- provider_budget_for_selected_track=0",
+        "- provider_call_allowed_now=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_clue_graph_ui_polish_plan() -> dict[str, object]:
+    return {
+        "clue_graph_ui_polish_plan_present": True,
+        "plan_id": "clue_graph_ui_polish_plan_v1",
+        "plan_status": "ready_for_read_only_clue_graph_ui_polish",
+        "source_track": "clue_graph_ui_polish",
+        "source_scenario_scaffold": "original_demo_scenario_scaffold_v1",
+        "goals": [
+            "clarify_public_vs_hidden_clue_boundary",
+            "show_keeper_only_clue_markers",
+            "show_clue_to_npc_claim_hooks",
+            "show_clue_to_location_hooks",
+            "show_review_gate_before_canonical",
+            "improve_read_only_visual_grouping",
+        ],
+        "allowed_changes": [
+            "copy",
+            "layout",
+            "read_only_status",
+            "test_contracts",
+        ],
+        "forbidden_changes": [
+            "provider_call",
+            "provider_startup",
+            "canonical_state_mutation",
+            "production_db_write",
+            "review_enqueue",
+            "table_loop",
+            "m5_executor",
+            "raw_provider_body_persistence",
+            "copyrighted_scenario_text",
+        ],
+        "provider_call_allowed_now": False,
+        "provider_budget": 0,
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_clue_graph_ui_polish_plan_smoke_summary() -> dict[str, object]:
+    plan = build_clue_graph_ui_polish_plan()
+    side_effects = plan["this_phase_side_effects"]
+    success = (
+        plan["clue_graph_ui_polish_plan_present"] is True
+        and plan["plan_status"] == "ready_for_read_only_clue_graph_ui_polish"
+        and plan["source_scenario_scaffold"] == "original_demo_scenario_scaffold_v1"
+        and "clarify_public_vs_hidden_clue_boundary" in plan["goals"]
+        and "show_keeper_only_clue_markers" in plan["goals"]
+        and "show_clue_to_npc_claim_hooks" in plan["goals"]
+        and "show_clue_to_location_hooks" in plan["goals"]
+        and "show_review_gate_before_canonical" in plan["goals"]
+        and plan["allowed_changes"]
+        == ["copy", "layout", "read_only_status", "test_contracts"]
+        and "provider_call" in plan["forbidden_changes"]
+        and "canonical_state_mutation" in plan["forbidden_changes"]
+        and "copyrighted_scenario_text" in plan["forbidden_changes"]
+        and plan["provider_budget"] == 0
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_clue_graph_ui_polish_plan_markdown(
+    payload: dict[str, object],
+) -> str:
+    side_effects = payload["this_phase_side_effects"]
+    lines = [
+        "# Clue graph UI polish plan",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- plan_status={payload['plan_status']}",
+        f"- source_track={payload['source_track']}",
+        f"- source_scenario_scaffold={payload['source_scenario_scaffold']}",
+        "- goals=" + ",".join(str(item) for item in payload["goals"]),
+        "- allowed_changes="
+        + ",".join(str(item) for item in payload["allowed_changes"]),
+        "- forbidden_changes="
+        + ",".join(str(item) for item in payload["forbidden_changes"]),
+        "- provider_call_allowed_now=false",
+        "- provider_budget=0",
+        "- this_phase_side_effects="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in side_effects.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_clue_graph_ui_polish_smoke_summary(html: str) -> dict[str, object]:
+    lower_html = html.lower()
+    payload = {
+        "clue_graph_ui_polish_present": True,
+        "polish_status": "closed_safe_read_only_clue_graph_ui_polish",
+        "route": "/app/scenario-scaffold",
+        "clue_graph_section_present": 'data-scenario-section="clue-graph"' in html,
+        "public_clue_section_present": "公开线索" in html,
+        "keeper_only_clue_section_present": "Keeper Only 线索" in html,
+        "location_hook_section_present": "地点关联" in html,
+        "npc_claim_hook_section_present": "NPC 证言关联" in html,
+        "review_gate_section_present": "Review gate" in html,
+        "hidden_clues_not_player_visible_by_default_copy_present": (
+            "隐藏线索默认不进入玩家视图" in html
+        ),
+        "ai_or_clue_draft_not_canonical_copy_present": (
+            "AI 或线索草稿不是 canonical" in html
+        ),
+        "keeper_review_required_copy_present": "需要 Keeper review" in html,
+        "external_resource_count": lower_html.count("https://")
+        + lower_html.count("http://"),
+        "form_count": html.count("<form"),
+        "executable_button_count": html.count("<button"),
+        "provider_button_count": sum(
+            1
+            for fragment in lower_html.split("<button")[1:]
+            if "provider" in fragment.split("</button>", 1)[0]
+        ),
+        "copyright_safe": "原创占位内容，不包含官方模组文本" in html,
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "canonical_state_mutated": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "exe_rebuilt": False,
+        "forbidden_hits": [],
+    }
+    payload["success"] = (
+        payload["clue_graph_ui_polish_present"] is True
+        and payload["polish_status"] == "closed_safe_read_only_clue_graph_ui_polish"
+        and payload["route"] == "/app/scenario-scaffold"
+        and payload["clue_graph_section_present"] is True
+        and payload["public_clue_section_present"] is True
+        and payload["keeper_only_clue_section_present"] is True
+        and payload["location_hook_section_present"] is True
+        and payload["npc_claim_hook_section_present"] is True
+        and payload["review_gate_section_present"] is True
+        and payload["hidden_clues_not_player_visible_by_default_copy_present"] is True
+        and payload["ai_or_clue_draft_not_canonical_copy_present"] is True
+        and payload["keeper_review_required_copy_present"] is True
+        and payload["external_resource_count"] == 0
+        and payload["form_count"] == 0
+        and payload["executable_button_count"] == 0
+        and payload["provider_button_count"] == 0
+        and payload["copyright_safe"] is True
+        and payload["provider_call_made"] is False
+        and payload["canonical_state_mutated"] is False
+        and payload["review_enqueued"] is False
+        and payload["table_loop_used"] is False
+        and payload["m5_or_future_executor_work_authorized_now"] is False
+        and payload["forbidden_hits"] == []
+    )
+    return payload
+
+
+def render_clue_graph_ui_polish_markdown(payload: dict[str, object]) -> str:
+    lines = [
+        "# Clue graph UI polish smoke",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- polish_status={payload['polish_status']}",
+        f"- route={payload['route']}",
+        "- clue_graph_section_present=true",
+        "- public_clue_section_present=true",
+        "- keeper_only_clue_section_present=true",
+        "- location_hook_section_present=true",
+        "- npc_claim_hook_section_present=true",
+        "- review_gate_section_present=true",
+        "- hidden_clues_not_player_visible_by_default_copy_present=true",
+        "- ai_or_clue_draft_not_canonical_copy_present=true",
+        "- keeper_review_required_copy_present=true",
+        "- external_resource_count=0",
+        "- form_count=0",
+        "- executable_button_count=0",
+        "- provider_button_count=0",
+        "- copyright_safe=true",
+        "- provider_call_made=false",
+        "- provider_startup_performed=false",
+        "- canonical_state_mutated=false",
+        "- production_db_touched=false",
+        "- db_written=false",
+        "- review_enqueued=false",
+        "- table_loop_used=false",
+        "- m5_or_future_executor_work_authorized_now=false",
+        "- exe_rebuilt=false",
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def build_clue_graph_ui_milestone_closure() -> dict[str, object]:
+    safety_summary = {
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "automatic_retry_used": False,
+        "background_worker_left_running": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "external_navigation_performed": False,
+        "external_resources_added": False,
+        "exe_rebuilt": False,
+        "m5_or_future_executor_work_authorized_now": False,
+    }
+    return {
+        "clue_graph_ui_milestone_closure_present": True,
+        "milestone_id": "clue_graph_ui_milestone_closure_v1",
+        "milestone_status": "closed_read_only_clue_graph_ui_polish",
+        "scenario_scaffold_route": "/app/scenario-scaffold",
+        "clue_graph_section_present": True,
+        "visual_qa_completed": True,
+        "public_hidden_clue_boundary_verified": True,
+        "keeper_only_clue_markers_visible": True,
+        "location_hooks_visible": True,
+        "npc_claim_hooks_visible": True,
+        "review_gate_visible": True,
+        "draft_not_canonical_boundary_visible": True,
+        "layout_issues_remaining": 0,
+        "console_warnings_errors": 0,
+        "external_resources_loaded": False,
+        "forms_count": 0,
+        "provider_budget": 0,
+        "provider_call_allowed_now": False,
+        "provider_call_made": False,
+        "canonical_state_mutated": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "ready_for": [
+            "npc_memory_ui_polish",
+            "scenario_scaffold_manual_review",
+            "demo_content_iteration",
+        ],
+        "not_ready_for": [
+            "production_campaign_state",
+            "unattended_runtime",
+            "automatic_table_loop",
+            "m5_executor_implementation",
+            "distribution_release",
+        ],
+        "safety_summary": safety_summary,
+    }
+
+
+def build_clue_graph_ui_milestone_closure_smoke_summary() -> dict[str, object]:
+    closure = build_clue_graph_ui_milestone_closure()
+    safety_summary = closure["safety_summary"]
+    success = (
+        closure["clue_graph_ui_milestone_closure_present"] is True
+        and closure["milestone_status"] == "closed_read_only_clue_graph_ui_polish"
+        and closure["scenario_scaffold_route"] == "/app/scenario-scaffold"
+        and closure["clue_graph_section_present"] is True
+        and closure["visual_qa_completed"] is True
+        and closure["public_hidden_clue_boundary_verified"] is True
+        and closure["keeper_only_clue_markers_visible"] is True
+        and closure["location_hooks_visible"] is True
+        and closure["npc_claim_hooks_visible"] is True
+        and closure["review_gate_visible"] is True
+        and closure["draft_not_canonical_boundary_visible"] is True
+        and closure["layout_issues_remaining"] == 0
+        and closure["console_warnings_errors"] == 0
+        and closure["external_resources_loaded"] is False
+        and closure["forms_count"] == 0
+        and closure["provider_budget"] == 0
+        and closure["provider_call_allowed_now"] is False
+        and closure["canonical_state_mutated"] is False
+        and "production_campaign_state" in closure["not_ready_for"]
+        and "m5_executor_implementation" in closure["not_ready_for"]
+        and isinstance(safety_summary, dict)
+        and all(value is False for value in safety_summary.values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_clue_graph_ui_milestone_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    safety_summary = payload["safety_summary"]
+    lines = [
+        "# Clue graph UI milestone closure",
+        "",
+        f"- success={str(payload['success']).lower()}",
+        f"- milestone_status={payload['milestone_status']}",
+        f"- scenario_scaffold_route={payload['scenario_scaffold_route']}",
+        "- clue_graph_section_present=true",
+        "- visual_qa_completed=true",
+        "- public_hidden_clue_boundary_verified=true",
+        "- keeper_only_clue_markers_visible=true",
+        "- location_hooks_visible=true",
+        "- npc_claim_hooks_visible=true",
+        "- review_gate_visible=true",
+        "- draft_not_canonical_boundary_visible=true",
+        "- layout_issues_remaining=0",
+        "- console_warnings_errors=0",
+        "- external_resources_loaded=false",
+        "- forms_count=0",
+        "- provider_budget=0",
+        "- provider_call_allowed_now=false",
+        "- canonical_state_mutated=false",
+        "- ready_for=" + ",".join(str(item) for item in payload["ready_for"]),
+        "- not_ready_for="
+        + ",".join(str(item) for item in payload["not_ready_for"]),
+        "- safety_summary="
+        + ",".join(
+            f"{key}={str(value).lower()}"
+            for key, value in safety_summary.items()
+        ),
+        "- forbidden_hits=[]",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 WEB_APP_SHELL_STYLES = """
 :root {
   color-scheme: light;

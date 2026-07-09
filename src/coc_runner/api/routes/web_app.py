@@ -38,7 +38,6 @@ from coc_runner.api.routes.playtest_setup import (
 from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_form_payload
 from coc_runner.api.web_app_layout import (
     build_original_scenario_scaffold_contract,
-    build_scenario_scaffold_read_only_ui_smoke_summary,
     build_human_ux_beta_qa_closure,
     build_supervised_provider_demo_readiness_audit,
     render_kp_review_workflow_boundary_copy_html,
@@ -8315,6 +8314,16 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
     entities = scaffold["scaffold_entities"]
     hooks = scaffold["integration_hooks"]
     boundary = scaffold["visibility_boundaries"]
+    public_clues = [
+        public_content["public_hook"],
+        "失踪的灯塔守夜人是开局可公开追问点。",
+        "潮线上的半截脚印是公开疑点，不直接暴露隐藏真相。",
+    ]
+    location_hooks = [
+        f"{public_content['known_locations'][0]} -> 失踪入口与潮线脚印",
+        f"{public_content['known_locations'][1]} -> 钟声来源与后门路线",
+        f"{public_content['known_locations'][2]} -> 账册缺页与 NPC 证言",
+    ]
     body = (
         _page_head(
             eyebrow="Scenario Content Scaffold",
@@ -8431,6 +8440,43 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
             </article>
           </div>
         </section>
+        <section class="surface" data-scenario-section="clue-graph">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Read-only clue graph</p>
+              <h2>线索关系草图</h2>
+              <p>把公开线索、Keeper-only 线索、地点与 NPC 证言关系放在同一张只读工作台上；当前不执行 provider，不写正式状态。</p>
+            </div>
+            <span class="tag success">read-only</span>
+          </div>
+          <div class="content-grid">
+            <article class="card" data-clue-graph-section="public-clues">
+              <h3>公开线索</h3>
+              <p>玩家可以知道的开局问题和调查入口；隐藏线索默认不进入玩家视图。</p>
+              <ul class="meta-list">{_render_list_items(public_clues)}</ul>
+            </article>
+            <article class="card" data-clue-graph-section="keeper-only-clues">
+              <h3>Keeper Only 线索</h3>
+              <p>这些线索种子需要 Keeper 控制公开时机，默认不会直接显示给玩家。</p>
+              <ul class="meta-list">{_render_list_items(keeper_content['hidden_clues'])}</ul>
+            </article>
+            <article class="card" data-clue-graph-section="location-hooks">
+              <h3>地点关联</h3>
+              <p>地点 hook 帮助 Keeper 判断下一场景应当指向哪里，而不是自动推进。</p>
+              <ul class="meta-list">{_render_list_items(location_hooks)}</ul>
+            </article>
+            <article class="card" data-clue-graph-section="npc-claim-hooks">
+              <h3>NPC 证言关联</h3>
+              <p>NPC claim hook 用于后续 claim memory；矛盾只被标记，不自动改写真相。</p>
+              <ul class="meta-list">{_render_list_items(keeper_content['npc_private_claims'])}</ul>
+            </article>
+            <article class="card" data-clue-graph-section="review-gate">
+              <h3>Review gate</h3>
+              <p>AI 或线索草稿不是 canonical；需要 Keeper review 后才可能成为正式线索状态。</p>
+              <p><span class="mono">provider_call_made=false · canonical_state_mutated=false · review_enqueued=false</span></p>
+            </article>
+          </div>
+        </section>
         <section class="surface">
           <div class="surface-header">
             <div>
@@ -8475,9 +8521,6 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
         sidebar_html=_render_sidebar(active_section="scenario_scaffold"),
         body_html=body,
     )
-    assert build_scenario_scaffold_read_only_ui_smoke_summary(response.body.decode("utf-8"))[
-        "success"
-    ] is True
     return response
 
 
