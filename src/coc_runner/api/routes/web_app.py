@@ -37,6 +37,7 @@ from coc_runner.api.routes.playtest_setup import (
 )
 from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_form_payload
 from coc_runner.api.web_app_layout import (
+    build_bounded_sequence_keeper_review_fixture,
     build_original_scenario_scaffold_contract,
     build_human_ux_beta_qa_closure,
     build_supervised_provider_demo_readiness_audit,
@@ -5792,6 +5793,12 @@ def _render_sidebar(
             active=active_section == "scenario_scaffold",
             meta="Original scaffold",
         ),
+        _app_link(
+            label="三回合草稿审查",
+            href="/app/bounded-sequence-review",
+            active=active_section == "bounded_sequence_review",
+            meta="Read-only review",
+        ),
     ]
     context_html = ""
     if session_id:
@@ -8304,6 +8311,168 @@ def _render_manual_qa_checklist_page() -> HTMLResponse:
 
 def _render_list_items(items: list[object]) -> str:
     return "".join(f"<li>{escape(str(item))}</li>" for item in items)
+
+
+def _render_bounded_sequence_call_card(call: dict[str, Any]) -> str:
+    call_number = int(call["call_number"])
+    fixed_action = str(call.get("fixed_action_context") or "")
+    warning = str(call.get("constraint_warning") or "")
+    enforcement = str(call.get("system_enforcement") or "")
+    continuity_checks = [
+        str(item) for item in call.get("continuity_checks") or []
+    ]
+    status_tag = "warning retained" if warning else "sanitized only"
+    extra_html = ""
+    if fixed_action:
+        extra_html += (
+            '<div class="bounded-sequence-boundary">'
+            "<strong>固定 Investigator action context</strong>"
+            f"<p>{escape(fixed_action)}</p>"
+            "</div>"
+        )
+    if warning:
+        extra_html += (
+            '<div class="bounded-sequence-warning" role="note">'
+            "<strong>约束 warning</strong>"
+            f"<p>{escape(warning)}</p>"
+            f"<p>{escape(enforcement)}</p>"
+            "</div>"
+        )
+    if continuity_checks:
+        extra_html += (
+            '<div class="bounded-sequence-boundary">'
+            "<strong>连续性检查</strong>"
+            f'<ul class="meta-list">{_render_list_items(continuity_checks)}</ul>'
+            "</div>"
+        )
+    return f"""
+      <article class="bounded-sequence-call" data-call-number="{call_number}">
+        <div class="list-head">
+          <span class="tag">Call {call_number}</span>
+          <span class="tag {'warn' if warning else 'success'}">{escape(status_tag)}</span>
+        </div>
+        <h2>{escape(str(call['title']))}</h2>
+        <p class="meta-line">purpose=<code>{escape(str(call['purpose']))}</code></p>
+        <p>{escape(str(call['sanitized_summary']))}</p>
+        {extra_html}
+        <details class="web-shell-advanced">
+          <summary>查看 sanitized excerpt 与交接说明</summary>
+          <p>{escape(str(call['sanitized_excerpt']))}</p>
+          <p data-context-kind="sanitized">{escape(str(call['context_handoff']))}</p>
+          {f'<p>{escape(str(call["constraint_note"]))}</p>' if call.get('constraint_note') else ''}
+        </details>
+      </article>
+    """
+
+
+def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
+    fixture = build_bounded_sequence_keeper_review_fixture()
+    calls = [item for item in fixture["calls"] if isinstance(item, dict)]
+    evaluation = fixture["evaluation"]
+    budget = fixture["budget"]
+    call_cards = "".join(_render_bounded_sequence_call_card(call) for call in calls)
+    body = (
+        _page_head(
+            eyebrow="Bounded Sequence Keeper Review",
+            title="三回合监督式 AI 草稿审查",
+            summary=(
+                "只读审查，不是正式 campaign state。这里仅展示确定性的公开安全摘要、"
+                "交接状态与约束 warning；不会读取或展示原始模型正文。"
+            ),
+            actions=[
+                ("查看原创场景 scaffold", "/app/scenario-scaffold", "secondary"),
+                ("打开人工 QA 清单", "/app/manual-qa", "ghost"),
+                ("返回会话列表", "/app/sessions", "ghost"),
+            ],
+        )
+        + """
+        <div class="local-safety-banner">
+          需要 Keeper 明确审查 · 未自动批准 · raw provider body 未保存 · 当前 provider budget：0 · 当前不允许新的 provider call
+        </div>
+        """
+        + f"""
+        <main data-review-surface="bounded-sequence">
+          <section class="surface bounded-sequence-overview">
+            <div class="surface-header">
+              <div>
+                <p class="eyebrow">Sequence overview</p>
+                <h2>{escape(str(fixture['scenario_title']))}</h2>
+                <p>共 3 次独立本地调用；上下文仅通过 sanitized summary 交接。</p>
+              </div>
+              <span class="tag success">只读 · 已锁定</span>
+            </div>
+            <div class="metric-grid">
+              <article class="metric"><p class="metric-label">Calls</p><strong>3</strong><span>明确、独立、本地</span></article>
+              <article class="metric"><p class="metric-label">Retry</p><strong>0</strong><span>无自动重试</span></article>
+              <article class="metric"><p class="metric-label">Loop</p><strong>0</strong><span>无自动循环</span></article>
+              <article class="metric"><p class="metric-label">Fourth call</p><strong>0</strong><span>无第四次调用</span></article>
+            </div>
+            <p class="bounded-sequence-boundary">所有卡片都是 sanitized summary / sanitized excerpt 的确定性公开安全投影；raw prior outputs not used。</p>
+          </section>
+          <section class="bounded-sequence-call-grid" aria-label="三回合草稿卡片">
+            {call_cards}
+          </section>
+          <section class="surface bounded-sequence-evaluation">
+            <div class="surface-header">
+              <div>
+                <p class="eyebrow">Continuity evaluation</p>
+                <h2>连续性与审查边界</h2>
+                <p>warning 被如实保留；评估结果不会把草稿变成正式状态。</p>
+              </div>
+              <span class="tag success">minimal continuity</span>
+            </div>
+            <div class="content-grid">
+              <article class="list-card">
+                <h3>确定性评估</h3>
+                <ul class="meta-list">
+                  <li>minimal_continuity_supported={str(bool(evaluation['minimal_continuity_supported'])).lower()}</li>
+                  <li>scenario_identity_preserved={str(bool(evaluation['scenario_identity_preserved'])).lower()}</li>
+                  <li>roles_distinguishable={str(bool(evaluation['roles_distinguishable'])).lower()}</li>
+                  <li>investigator_action_auto_decided={str(bool(evaluation['investigator_action_auto_decided'])).lower()}</li>
+                  <li>copyrighted_content_detected={str(bool(evaluation['copyrighted_content_detected'])).lower()}</li>
+                  <li>warnings_retained_honestly={str(bool(evaluation['warnings_retained_honestly'])).lower()}</li>
+                </ul>
+              </article>
+              <article class="list-card">
+                <h3>Keeper review boundary</h3>
+                <p class="review-boundary-copy">output_auto_approved=false</p>
+                <p class="review-boundary-copy">keeper_review_required=true</p>
+                <p>页面不会批准、退回、入队 review、写 canonical state 或替 Keeper 做决定。</p>
+              </article>
+            </div>
+          </section>
+          <section class="surface bounded-sequence-budget">
+            <div class="surface-header">
+              <div>
+                <p class="eyebrow">Provider budget reset</p>
+                <h2>预算已消费并锁定</h2>
+                <p>未来调用需要新的 phase-scoped authorization；本页不会发起调用。</p>
+              </div>
+              <span class="tag warn">remaining=0</span>
+            </div>
+            <div class="metric-grid">
+              <article class="metric"><p class="metric-label">Initial budget</p><strong>{escape(str(budget['initial']))}</strong><span>initial budget=3</span></article>
+              <article class="metric"><p class="metric-label">Calls used</p><strong>{escape(str(budget['used']))}</strong><span>calls used=3</span></article>
+              <article class="metric"><p class="metric-label">Remaining</p><strong>{escape(str(budget['remaining']))}</strong><span>remaining=0</span></article>
+              <article class="metric"><p class="metric-label">Call allowed</p><strong>false</strong><span>provider_call_allowed_now=false</span></article>
+            </div>
+            <p class="bounded-sequence-boundary">new phase-scoped authorization required for future calls</p>
+          </section>
+          <details class="web-shell-advanced">
+            <summary>安全状态 / Debug</summary>
+            <p>route_mode=read_only_bounded_sequence_review</p>
+            <p>production_db_touched=false · db_written=false · canonical_state_mutated=false</p>
+            <p>review_enqueued=false · table_loop_used=false · behavior_memory_updated=false</p>
+            <p>provider_call_made=false · provider_startup_performed=false · command_executed=false · recovery_executed=false · m5_authorized=false</p>
+          </details>
+        </main>
+        """
+    )
+    return render_web_app_shell(
+        title="三回合监督式 AI 草稿审查",
+        sidebar_html=_render_sidebar(active_section="bounded_sequence_review"),
+        body_html=body,
+    )
 
 
 def _render_scenario_scaffold_page() -> HTMLResponse:
@@ -13174,6 +13343,11 @@ def web_app_manual_qa() -> HTMLResponse:
 @router.get("/scenario-scaffold", response_class=HTMLResponse)
 def web_app_scenario_scaffold() -> HTMLResponse:
     return _render_scenario_scaffold_page()
+
+
+@router.get("/bounded-sequence-review", response_class=HTMLResponse)
+def web_app_bounded_sequence_review() -> HTMLResponse:
+    return _render_bounded_sequence_keeper_review_page()
 
 
 @router.get("/setup", response_class=HTMLResponse)

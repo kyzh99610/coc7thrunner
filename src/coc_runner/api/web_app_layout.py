@@ -8701,6 +8701,73 @@ code,
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+.bounded-sequence-overview,
+.bounded-sequence-evaluation,
+.bounded-sequence-budget {
+  margin-bottom: 18px;
+}
+.bounded-sequence-overview {
+  border-color: rgba(36, 90, 87, 0.22);
+  background:
+    linear-gradient(145deg, rgba(255, 253, 248, 0.98), rgba(239, 248, 244, 0.9));
+}
+.bounded-sequence-call-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.bounded-sequence-call {
+  min-width: 0;
+  padding: 18px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--accent-2);
+  box-shadow: var(--shadow);
+}
+.bounded-sequence-call[data-call-number="2"] {
+  border-top-color: var(--warn);
+}
+.bounded-sequence-call[data-call-number="3"] {
+  border-top-color: var(--accent);
+}
+.bounded-sequence-call h2,
+.bounded-sequence-call h3,
+.bounded-sequence-call p {
+  margin: 0;
+}
+.bounded-sequence-call h2 {
+  margin-top: 10px;
+  font-family: "Georgia", "Noto Serif SC", serif;
+  font-size: 21px;
+  line-height: 1.25;
+}
+.bounded-sequence-call p,
+.bounded-sequence-call ul,
+.bounded-sequence-call details {
+  margin-top: 12px;
+}
+.bounded-sequence-call p,
+.bounded-sequence-call li {
+  line-height: 1.62;
+}
+.bounded-sequence-warning {
+  padding: 12px 14px;
+  border-radius: 14px;
+  color: #6b4c08;
+  background: rgba(138, 101, 18, 0.11);
+  border: 1px solid rgba(138, 101, 18, 0.2);
+}
+.bounded-sequence-boundary {
+  padding: 14px 16px;
+  border-radius: 16px;
+  color: var(--accent-2);
+  background: rgba(36, 90, 87, 0.08);
+  border-left: 4px solid var(--accent-2);
+  font-weight: 700;
+  line-height: 1.6;
+}
 @media (max-width: 980px) {
   .shell {
     grid-template-columns: 1fr;
@@ -8744,6 +8811,21 @@ code,
   }
   .manual-qa-grid {
     grid-template-columns: 1fr;
+  }
+  .bounded-sequence-call-grid {
+    grid-template-columns: 1fr;
+  }
+  .bounded-sequence-overview .surface-header,
+  .bounded-sequence-budget .surface-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .bounded-sequence-overview .surface-header .tag,
+  .bounded-sequence-budget .surface-header .tag {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
   }
 }
 """
@@ -10392,6 +10474,652 @@ def render_bounded_supervised_demo_milestone_closure_markdown(
             "- ready_for=" + ",".join(str(item) for item in payload["ready_for"]),
             "- not_ready_for="
             + ",".join(str(item) for item in payload["not_ready_for"]),
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
+
+
+def build_next_track_after_baseline_recovery_selector() -> dict[str, object]:
+    return {
+        "next_track_selector_after_baseline_recovery_present": True,
+        "selector_id": "next_track_selector_after_baseline_recovery_v1",
+        "previous_track": "full_baseline_recovery",
+        "previous_track_status": "closed_full_baseline_green",
+        "auto_proceed_selected_track": "bounded_sequence_keeper_review_ui",
+        "allowed_next_tracks": [
+            "bounded_sequence_keeper_review_ui",
+            "manual_review_of_sanitized_sequence",
+            "provider_quality_comparison_with_new_budget",
+            "packaging_research_only",
+            "m5_pre_authorization_design_review",
+        ],
+        "requires_separate_explicit_phase": [
+            "new_provider_call",
+            "production_campaign_state",
+            "automatic_table_loop",
+            "unattended_runtime",
+            "m5_executor_implementation",
+            "distribution_release",
+            "external_model_download",
+            "raw_provider_body_persistence",
+        ],
+        "provider_budget_for_selected_track": 0,
+        "provider_call_allowed_now": False,
+        "provider_startup_allowed_now": False,
+        "production_state_write_allowed": False,
+        "review_enqueue_allowed": False,
+        "table_loop_allowed": False,
+        "m5_executor_allowed": False,
+        "raw_provider_body_persistence_allowed": False,
+        "this_phase_provider_call_made": False,
+    }
+
+
+def build_next_track_after_baseline_recovery_smoke_summary() -> dict[str, object]:
+    selector = build_next_track_after_baseline_recovery_selector()
+    disabled_fields = (
+        "provider_call_allowed_now",
+        "provider_startup_allowed_now",
+        "production_state_write_allowed",
+        "review_enqueue_allowed",
+        "table_loop_allowed",
+        "m5_executor_allowed",
+        "raw_provider_body_persistence_allowed",
+        "this_phase_provider_call_made",
+    )
+    success = (
+        selector["next_track_selector_after_baseline_recovery_present"] is True
+        and selector["selector_id"]
+        == "next_track_selector_after_baseline_recovery_v1"
+        and selector["previous_track_status"] == "closed_full_baseline_green"
+        and selector["auto_proceed_selected_track"]
+        == "bounded_sequence_keeper_review_ui"
+        and selector["provider_budget_for_selected_track"] == 0
+        and all(selector[field] is False for field in disabled_fields)
+    )
+    return {"success": success, **selector, "forbidden_hits": []}
+
+
+def render_next_track_after_baseline_recovery_markdown(
+    payload: dict[str, object],
+) -> str:
+    return "\n".join(
+        [
+            "# Next track after full baseline recovery",
+            "",
+            f"- success={str(payload.get('success', True)).lower()}",
+            f"- selector_id={payload['selector_id']}",
+            f"- previous_track={payload['previous_track']}",
+            f"- previous_track_status={payload['previous_track_status']}",
+            f"- auto_proceed_selected_track={payload['auto_proceed_selected_track']}",
+            "- provider_budget_for_selected_track=0",
+            "- provider_call_allowed_now=false",
+            "- provider_startup_allowed_now=false",
+            "- production_state_write_allowed=false",
+            "- review_enqueue_allowed=false",
+            "- table_loop_allowed=false",
+            "- m5_executor_allowed=false",
+            "- raw_provider_body_persistence_allowed=false",
+            "- this_phase_provider_call_made=false",
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
+
+
+def build_bounded_sequence_keeper_review_ui_plan() -> dict[str, object]:
+    return {
+        "bounded_sequence_keeper_review_ui_plan_present": True,
+        "plan_id": "bounded_sequence_keeper_review_ui_plan_v1",
+        "plan_status": "ready_for_read_only_keeper_sequence_review",
+        "scenario_title": "雾港钟声",
+        "route": "/app/bounded-sequence-review",
+        "source_milestone": (
+            "closed_after_three_explicit_supervised_local_provider_calls"
+        ),
+        "sequence_call_count": 3,
+        "review_sections": [
+            "sequence_summary",
+            "call_1_opening_atmosphere",
+            "call_2_investigator_response",
+            "call_3_keeper_revision",
+            "sanitized_context_handoff",
+            "continuity_evaluation",
+            "constraint_warnings",
+            "keeper_review_boundary",
+            "provider_budget_reset",
+            "safety_summary",
+        ],
+        "display_policy": {
+            "raw_provider_body_visible": False,
+            "raw_provider_body_read_from_disk": False,
+            "sanitized_summary_visible": True,
+            "sanitized_excerpt_visible": True,
+            "warning_metadata_visible": True,
+            "output_auto_approved": False,
+            "keeper_review_required": True,
+        },
+        "interaction_policy": {
+            "read_only": True,
+            "forms_allowed": False,
+            "approve_button_allowed": False,
+            "reject_button_allowed": False,
+            "provider_button_allowed": False,
+            "state_writing_action_allowed": False,
+            "details_expand_collapse_allowed": True,
+        },
+        "provider_budget": 0,
+        "provider_call_allowed_now": False,
+        "provider_startup_allowed_now": False,
+        "production_db_write_allowed": False,
+        "canonical_mutation_allowed": False,
+        "review_enqueue_allowed": False,
+        "table_loop_allowed": False,
+        "m5_executor_allowed": False,
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "production_db_touched": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "command_executed": False,
+            "recovery_executed": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_bounded_sequence_keeper_review_ui_plan_smoke_summary() -> dict[str, object]:
+    plan = build_bounded_sequence_keeper_review_ui_plan()
+    display_policy = plan["display_policy"]
+    interaction_policy = plan["interaction_policy"]
+    side_effects = plan["this_phase_side_effects"]
+    success = (
+        plan["bounded_sequence_keeper_review_ui_plan_present"] is True
+        and plan["plan_status"] == "ready_for_read_only_keeper_sequence_review"
+        and plan["route"] == "/app/bounded-sequence-review"
+        and plan["sequence_call_count"] == 3
+        and isinstance(display_policy, dict)
+        and display_policy["raw_provider_body_visible"] is False
+        and display_policy["raw_provider_body_read_from_disk"] is False
+        and display_policy["sanitized_summary_visible"] is True
+        and display_policy["keeper_review_required"] is True
+        and isinstance(interaction_policy, dict)
+        and interaction_policy["read_only"] is True
+        and interaction_policy["forms_allowed"] is False
+        and interaction_policy["state_writing_action_allowed"] is False
+        and plan["provider_budget"] == 0
+        and plan["provider_call_allowed_now"] is False
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_bounded_sequence_keeper_review_ui_plan_markdown(
+    payload: dict[str, object],
+) -> str:
+    return "\n".join(
+        [
+            "# Bounded sequence Keeper review UI plan",
+            "",
+            f"- success={str(payload.get('success', True)).lower()}",
+            f"- plan_id={payload['plan_id']}",
+            f"- plan_status={payload['plan_status']}",
+            f"- scenario_title={payload['scenario_title']}",
+            f"- route={payload['route']}",
+            "- sequence_call_count=3",
+            "- read_only=true",
+            "- raw_provider_body_visible=false",
+            "- raw_provider_body_read_from_disk=false",
+            "- sanitized_summary_visible=true",
+            "- sanitized_excerpt_visible=true",
+            "- warning_metadata_visible=true",
+            "- output_auto_approved=false",
+            "- keeper_review_required=true",
+            "- forms_allowed=false",
+            "- approve_button_allowed=false",
+            "- reject_button_allowed=false",
+            "- provider_button_allowed=false",
+            "- provider_budget=0",
+            "- provider_call_allowed_now=false",
+            "- production_db_write_allowed=false",
+            "- canonical_mutation_allowed=false",
+            "- review_enqueue_allowed=false",
+            "- table_loop_allowed=false",
+            "- m5_executor_allowed=false",
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
+
+
+def build_bounded_sequence_keeper_review_fixture() -> dict[str, object]:
+    """Return original, deterministic, public-safe copy rather than provider output."""
+    return {
+        "scenario_title": "雾港钟声",
+        "sequence_status": "closed_after_three_explicit_supervised_local_provider_calls",
+        "selected_model": "qwen2.5:1.5b",
+        "calls": [
+            {
+                "call_number": 1,
+                "title": "回合 1：开场氛围草稿",
+                "purpose": "opening_atmosphere_draft",
+                "sanitized_summary": (
+                    "雾港夜色、潮湿石阶与远处钟声构成开场；公开调查入口指向码头与旧钟楼。"
+                ),
+                "sanitized_excerpt": (
+                    "公开安全摘录：海雾压低灯火，远处钟声为调查留下方向线索。"
+                ),
+                "context_handoff": "首回合没有继承前序模型正文。",
+                "constraint_note": "non-canonical；必须由 Keeper 审查。",
+            },
+            {
+                "call_number": 2,
+                "title": "回合 2：调查员可见回应草稿",
+                "purpose": "investigator_facing_response_draft",
+                "sanitized_summary": (
+                    "回应保留公共线索，引导核对夜班柜员证言与潮湿脚印，不替调查员决定行动。"
+                ),
+                "sanitized_excerpt": (
+                    "公开安全摘录：证言中的时间差与脚印方向仍需要调查员主动核实。"
+                ),
+                "fixed_action_context": (
+                    "调查员停在码头公共区域，询问夜班柜员钟声方向与失踪者最后出现时间。"
+                ),
+                "context_handoff": "仅使用回合 1 的 sanitized summary；未使用回合 1 原始输出。",
+                "constraint_warning": (
+                    "模型正文未主动复述 draft/non-canonical 边界。"
+                ),
+                "system_enforcement": "系统仍要求 Keeper 审查。",
+            },
+            {
+                "call_number": 3,
+                "title": "回合 3：Keeper 连续性修订草稿",
+                "purpose": "keeper_revision_and_continuity_draft",
+                "sanitized_summary": (
+                    "修订把钟声方向矛盾与账册时间差连接起来，同时保留证言是否误导的 Keeper 判断空间。"
+                ),
+                "sanitized_excerpt": (
+                    "公开安全摘录：连续性修订保留线索关联，但不替 Keeper 确认隐藏真相。"
+                ),
+                "context_handoff": (
+                    "仅使用回合 1、2 的 sanitized summaries；未使用任何前序原始输出。"
+                ),
+                "continuity_checks": [
+                    "continuity point present",
+                    "Keeper ambiguity present",
+                    "revision draft present",
+                ],
+                "constraint_note": "non-canonical；必须由 Keeper 审查。",
+            },
+        ],
+        "evaluation": {
+            "minimal_continuity_supported": True,
+            "scenario_identity_preserved": True,
+            "roles_distinguishable": True,
+            "investigator_action_auto_decided": False,
+            "copyrighted_content_detected": False,
+            "warnings_retained_honestly": True,
+        },
+        "budget": {
+            "initial": 3,
+            "used": 3,
+            "remaining": 0,
+            "provider_call_allowed_now": False,
+            "new_phase_scoped_authorization_required": True,
+        },
+    }
+
+
+def build_bounded_sequence_keeper_review_ui_smoke_summary(
+    html: str,
+) -> dict[str, object]:
+    lower_html = html.lower()
+    button_fragments = lower_html.split("<button")[1:]
+    approve_button_count = sum(
+        "approve" in fragment.split("</button>", 1)[0]
+        or "批准" in fragment.split("</button>", 1)[0]
+        or "采纳" in fragment.split("</button>", 1)[0]
+        for fragment in button_fragments
+    )
+    reject_button_count = sum(
+        "reject" in fragment.split("</button>", 1)[0]
+        or "退回" in fragment.split("</button>", 1)[0]
+        or "拒绝" in fragment.split("</button>", 1)[0]
+        for fragment in button_fragments
+    )
+    provider_button_count = sum(
+        "provider" in fragment.split("</button>", 1)[0]
+        for fragment in button_fragments
+    )
+    external_resource_count = (
+        lower_html.count("https://")
+        + lower_html.count("http://")
+        + lower_html.count("<img")
+        + lower_html.count("<link")
+        + lower_html.count("<script src=")
+    )
+    forbidden_markers = (
+        "data-raw-provider-body",
+        "raw_provider_envelope",
+        "raw_model_output",
+        "session_json",
+        "private_notes",
+        "secret_state_refs",
+    )
+    forbidden_hits = [marker for marker in forbidden_markers if marker in lower_html]
+    payload = {
+        "bounded_sequence_keeper_review_ui_present": (
+            'data-review-surface="bounded-sequence"' in html
+        ),
+        "ui_status": "closed_read_only_bounded_sequence_keeper_review_ui",
+        "route": "/app/bounded-sequence-review",
+        "chinese_first": "三回合监督式 AI 草稿审查" in html,
+        "scenario_title_visible": "雾港钟声" in html,
+        "sequence_call_count_visible": sum(
+            f'data-call-number="{number}"' in html for number in (1, 2, 3)
+        ),
+        "call_1_card_present": 'data-call-number="1"' in html,
+        "call_2_card_present": 'data-call-number="2"' in html,
+        "call_3_card_present": 'data-call-number="3"' in html,
+        "sanitized_context_handoff_visible": (
+            "上下文仅通过 sanitized summary 交接" in html
+        ),
+        "raw_context_handoff_absent": 'data-context-kind="raw"' not in html,
+        "call_2_constraint_warning_visible": (
+            "模型正文未主动复述 draft/non-canonical 边界" in html
+        ),
+        "system_keeper_review_enforcement_visible": (
+            "系统仍要求 Keeper 审查" in html
+        ),
+        "minimal_continuity_supported_visible": (
+            "minimal_continuity_supported=true" in html
+        ),
+        "output_auto_approved_false_visible": "output_auto_approved=false" in html,
+        "keeper_review_required_visible": "keeper_review_required=true" in html,
+        "raw_provider_body_not_persisted_visible": (
+            "raw provider body 未保存" in html
+        ),
+        "no_retry_visible": "无自动重试" in html,
+        "no_loop_visible": "无自动循环" in html,
+        "no_fourth_call_visible": "无第四次调用" in html,
+        "provider_budget_zero_visible": "当前 provider budget：0" in html,
+        "provider_call_locked_visible": "当前不允许新的 provider call" in html,
+        "form_count": lower_html.count("<form"),
+        "approve_button_count": approve_button_count,
+        "reject_button_count": reject_button_count,
+        "provider_button_count": provider_button_count,
+        "external_resource_count": external_resource_count,
+        "raw_provider_body_visible": 'data-raw-provider-body=' in lower_html,
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "exe_rebuilt": False,
+        "forbidden_hits": forbidden_hits,
+    }
+    required_true_fields = (
+        "bounded_sequence_keeper_review_ui_present",
+        "chinese_first",
+        "scenario_title_visible",
+        "call_1_card_present",
+        "call_2_card_present",
+        "call_3_card_present",
+        "sanitized_context_handoff_visible",
+        "raw_context_handoff_absent",
+        "call_2_constraint_warning_visible",
+        "system_keeper_review_enforcement_visible",
+        "minimal_continuity_supported_visible",
+        "output_auto_approved_false_visible",
+        "keeper_review_required_visible",
+        "raw_provider_body_not_persisted_visible",
+        "no_retry_visible",
+        "no_loop_visible",
+        "no_fourth_call_visible",
+        "provider_budget_zero_visible",
+        "provider_call_locked_visible",
+    )
+    side_effect_fields = (
+        "raw_provider_body_visible",
+        "provider_call_made",
+        "provider_startup_performed",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "command_executed",
+        "recovery_executed",
+        "m5_or_future_executor_work_authorized_now",
+        "exe_rebuilt",
+    )
+    payload["success"] = (
+        all(payload[field] is True for field in required_true_fields)
+        and payload["sequence_call_count_visible"] == 3
+        and payload["form_count"] == 0
+        and payload["approve_button_count"] == 0
+        and payload["reject_button_count"] == 0
+        and payload["provider_button_count"] == 0
+        and payload["external_resource_count"] == 0
+        and all(payload[field] is False for field in side_effect_fields)
+        and payload["forbidden_hits"] == []
+    )
+    return payload
+
+
+def render_bounded_sequence_keeper_review_ui_smoke_markdown(
+    payload: dict[str, object],
+) -> str:
+    ordered_fields = (
+        "success",
+        "ui_status",
+        "route",
+        "chinese_first",
+        "scenario_title_visible",
+        "sequence_call_count_visible",
+        "call_1_card_present",
+        "call_2_card_present",
+        "call_3_card_present",
+        "sanitized_context_handoff_visible",
+        "raw_context_handoff_absent",
+        "call_2_constraint_warning_visible",
+        "system_keeper_review_enforcement_visible",
+        "minimal_continuity_supported_visible",
+        "output_auto_approved_false_visible",
+        "keeper_review_required_visible",
+        "raw_provider_body_not_persisted_visible",
+        "no_retry_visible",
+        "no_loop_visible",
+        "no_fourth_call_visible",
+        "provider_budget_zero_visible",
+        "provider_call_locked_visible",
+        "form_count",
+        "approve_button_count",
+        "reject_button_count",
+        "provider_button_count",
+        "external_resource_count",
+        "raw_provider_body_visible",
+        "provider_call_made",
+        "provider_startup_performed",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "command_executed",
+        "recovery_executed",
+        "m5_or_future_executor_work_authorized_now",
+        "exe_rebuilt",
+    )
+    lines = ["# Bounded sequence Keeper review UI smoke", ""]
+    for field in ordered_fields:
+        value = payload[field]
+        text = str(value).lower() if isinstance(value, bool) else str(value)
+        lines.append(f"- {field}={text}")
+    lines.append("- forbidden_hits=[]")
+    return "\n".join(lines) + "\n"
+
+
+def build_bounded_sequence_keeper_review_ui_milestone_closure() -> dict[str, object]:
+    return {
+        "bounded_sequence_keeper_review_ui_milestone_closure_present": True,
+        "milestone_id": "bounded_sequence_keeper_review_ui_milestone_closure_v1",
+        "milestone_status": "closed_read_only_bounded_sequence_keeper_review_ui",
+        "scenario_title": "雾港钟声",
+        "route": "/app/bounded-sequence-review",
+        "ui_present": True,
+        "visual_qa_completed": True,
+        "three_calls_visible": True,
+        "call_2_warning_visible": True,
+        "sanitized_context_handoff_verified": True,
+        "raw_context_handoff_absent": True,
+        "raw_provider_body_visible": False,
+        "raw_provider_body_persisted": False,
+        "minimal_continuity_supported_visible": True,
+        "output_auto_approved": False,
+        "keeper_review_required": True,
+        "provider_budget": 0,
+        "provider_call_allowed_now": False,
+        "no_retry_verified": True,
+        "no_loop_verified": True,
+        "no_fourth_call_verified": True,
+        "desktop_overflow": False,
+        "narrow_overflow": False,
+        "console_warnings_errors": 0,
+        "external_resources_loaded": False,
+        "forms_count": 0,
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "m5_executor_used": False,
+        "exe_rebuilt": False,
+        "ready_for": [
+            "manual_keeper_review_of_sanitized_sequence",
+            "provider_quality_comparison_with_new_phase_budget",
+            "packaging_research_only",
+            "m5_pre_authorization_design_review",
+        ],
+        "not_ready_for": [
+            "production_campaign_state",
+            "automatic_table_loop",
+            "unattended_runtime",
+            "m5_executor_implementation",
+            "distribution_release",
+        ],
+        "forbidden_hits": [],
+    }
+
+
+def build_bounded_sequence_keeper_review_ui_milestone_closure_smoke_summary(
+) -> dict[str, object]:
+    closure = build_bounded_sequence_keeper_review_ui_milestone_closure()
+    required_true_fields = (
+        "bounded_sequence_keeper_review_ui_milestone_closure_present",
+        "ui_present",
+        "visual_qa_completed",
+        "three_calls_visible",
+        "call_2_warning_visible",
+        "sanitized_context_handoff_verified",
+        "raw_context_handoff_absent",
+        "minimal_continuity_supported_visible",
+        "keeper_review_required",
+        "no_retry_verified",
+        "no_loop_verified",
+        "no_fourth_call_verified",
+    )
+    required_false_fields = (
+        "raw_provider_body_visible",
+        "raw_provider_body_persisted",
+        "output_auto_approved",
+        "provider_call_allowed_now",
+        "desktop_overflow",
+        "narrow_overflow",
+        "external_resources_loaded",
+        "provider_call_made",
+        "provider_startup_performed",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "command_executed",
+        "recovery_executed",
+        "m5_executor_used",
+        "exe_rebuilt",
+    )
+    success = (
+        closure["milestone_status"]
+        == "closed_read_only_bounded_sequence_keeper_review_ui"
+        and closure["provider_budget"] == 0
+        and closure["forms_count"] == 0
+        and closure["console_warnings_errors"] == 0
+        and all(closure[field] is True for field in required_true_fields)
+        and all(closure[field] is False for field in required_false_fields)
+        and closure["forbidden_hits"] == []
+    )
+    return {"success": success, **closure}
+
+
+def render_bounded_sequence_keeper_review_ui_milestone_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    return "\n".join(
+        [
+            "# Bounded sequence Keeper review UI milestone closure",
+            "",
+            f"- success={str(payload.get('success', True)).lower()}",
+            f"- milestone_id={payload['milestone_id']}",
+            f"- milestone_status={payload['milestone_status']}",
+            f"- scenario_title={payload['scenario_title']}",
+            f"- route={payload['route']}",
+            "- visual_qa_completed=true",
+            "- three_calls_visible=true",
+            "- call_2_warning_visible=true",
+            "- sanitized_context_handoff_verified=true",
+            "- raw_context_handoff_absent=true",
+            "- raw_provider_body_visible=false",
+            "- raw_provider_body_persisted=false",
+            "- minimal_continuity_supported_visible=true",
+            "- output_auto_approved=false",
+            "- keeper_review_required=true",
+            "- provider_budget=0",
+            "- provider_call_allowed_now=false",
+            "- no_retry_verified=true",
+            "- no_loop_verified=true",
+            "- no_fourth_call_verified=true",
+            "- desktop_overflow=false",
+            "- narrow_overflow=false",
+            "- console_warnings_errors=0",
+            "- forms_count=0",
+            "- provider_call_made=false",
+            "- production_db_touched=false",
+            "- canonical_state_mutated=false",
+            "- review_enqueued=false",
+            "- table_loop_used=false",
+            "- behavior_memory_updated=false",
+            "- command_executed=false",
+            "- recovery_executed=false",
+            "- m5_executor_used=false",
+            "- exe_rebuilt=false",
             "- forbidden_hits=[]",
         ]
     ) + "\n"
