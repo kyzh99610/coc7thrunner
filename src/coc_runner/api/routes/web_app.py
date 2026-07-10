@@ -44,6 +44,9 @@ from coc_runner.api.web_app_layout import (
     render_kp_review_workflow_boundary_copy_html,
     render_web_app_shell,
 )
+from coc_runner.application.ai_sandbox_bounded_demo_prompt_selection import (
+    build_bounded_demo_investigator_prompt_adoption_contract,
+)
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest,
@@ -8367,6 +8370,7 @@ def _render_bounded_sequence_call_card(call: dict[str, Any]) -> str:
 
 def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
     fixture = build_bounded_sequence_keeper_review_fixture()
+    prompt_adoption = build_bounded_demo_investigator_prompt_adoption_contract()
     calls = [item for item in fixture["calls"] if isinstance(item, dict)]
     evaluation = fixture["evaluation"]
     budget = fixture["budget"]
@@ -8438,6 +8442,58 @@ def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
                 <p class="review-boundary-copy">output_auto_approved=false</p>
                 <p class="review-boundary-copy">keeper_review_required=true</p>
                 <p>页面不会批准、退回、入队 review、写 canonical state 或替 Keeper 做决定。</p>
+              </article>
+            </div>
+          </section>
+          <section
+            class="surface bounded-demo-prompt-adoption"
+            data-prompt-adoption-surface="bounded-demo-investigator"
+            data-runtime-path-present="false"
+          >
+            <div class="surface-header">
+              <div>
+                <p class="eyebrow">Prompt boundary comparison</p>
+                <h2>Investigator 回应 prompt 对照</h2>
+                <p>同模型、同公开安全上下文与同参数的两次显式比较；这里只展示确定性采用状态。</p>
+              </div>
+              <span class="tag success">推荐方案：Guardrailed</span>
+            </div>
+            <div class="metric-grid">
+              <article class="metric">
+                <p class="metric-label">Baseline</p>
+                <strong>1 / 3</strong>
+                <span>Baseline：1 / 3</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Guardrailed</p>
+                <strong>3 / 3</strong>
+                <span>Guardrailed：3 / 3</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Future default</p>
+                <strong>Guardrailed</strong>
+                <span>未来 bounded demo 默认：Guardrailed</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Provider budget</p>
+                <strong>0</strong>
+                <span>当前 provider budget：0</span>
+              </article>
+            </div>
+            <div class="content-grid">
+              <article class="list-card">
+                <h3>采用状态</h3>
+                <p>bounded-demo selector 已接入。</p>
+                <p>推荐默认已记录到 dev-only selector。</p>
+                <p>尚无可调用的 bounded-demo runtime path。</p>
+                <p><code>runtime_scope={escape(str(prompt_adoption['runtime_scope']))}</code></p>
+              </article>
+              <article class="list-card">
+                <h3>保留与隔离</h3>
+                <p>Baseline 仍保留用于回归与 A/B。</p>
+                <p>未修改全局 provider 默认。</p>
+                <p>本页面不会触发 provider call。</p>
+                <p><code>preferred_prompt_file={escape(str(prompt_adoption['preferred_prompt_file']))}</code></p>
               </article>
             </div>
           </section>

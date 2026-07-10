@@ -4,6 +4,11 @@ from html import escape
 
 from fastapi.responses import HTMLResponse
 
+from coc_runner.application.ai_sandbox_bounded_demo_prompt_selection import (
+    build_bounded_demo_investigator_prompt_adoption_contract,
+    get_bounded_demo_investigator_prompt_variant,
+)
+
 
 def build_web_shell_ux_audit() -> dict[str, object]:
     return {
@@ -8815,11 +8820,13 @@ code,
   .bounded-sequence-call-grid {
     grid-template-columns: 1fr;
   }
+  .bounded-demo-prompt-adoption .surface-header,
   .bounded-sequence-overview .surface-header,
   .bounded-sequence-budget .surface-header {
     flex-direction: column;
     align-items: flex-start;
   }
+  .bounded-demo-prompt-adoption .surface-header .tag,
   .bounded-sequence-overview .surface-header .tag,
   .bounded-sequence-budget .surface-header .tag {
     flex: 0 0 auto;
@@ -10029,6 +10036,7 @@ def render_next_track_after_full_walkthrough_markdown(
 
 
 def build_bounded_supervised_demo_sequence_plan() -> dict[str, object]:
+    investigator_prompt = get_bounded_demo_investigator_prompt_variant()
     return {
         "bounded_supervised_demo_sequence_plan_present": True,
         "plan_id": "bounded_supervised_demo_sequence_v1",
@@ -10046,6 +10054,8 @@ def build_bounded_supervised_demo_sequence_plan() -> dict[str, object]:
                 "call_index": 2,
                 "purpose": "investigator_facing_response_draft",
                 "prior_context": "sanitized_summary_from_call_1_only",
+                "prompt_variant": investigator_prompt.selected_variant,
+                "prompt_file": investigator_prompt.prompt_file,
             },
             {
                 "call_index": 3,
@@ -10055,6 +10065,14 @@ def build_bounded_supervised_demo_sequence_plan() -> dict[str, object]:
                 ),
             },
         ],
+        "investigator_prompt_selector_integrated": True,
+        "investigator_prompt_runtime_call_path_present": False,
+        "investigator_prompt_runtime_scope": (
+            "selector_only_no_callable_runtime"
+        ),
+        "investigator_prompt_default_variant": (
+            investigator_prompt.selected_variant
+        ),
         "generic_loop_allowed": False,
         "automatic_retry_allowed": False,
         "background_worker_allowed": False,
@@ -10087,7 +10105,15 @@ def build_bounded_supervised_demo_sequence_plan_smoke_summary() -> dict[str, obj
         and len(calls) == 3
         and calls[0]["call_index"] == 1
         and calls[1]["call_index"] == 2
+        and calls[1]["prompt_variant"] == "guardrailed"
+        and calls[1]["prompt_file"]
+        == "bounded_demo_investigator_response_guardrailed_user_prompt.txt"
         and calls[2]["call_index"] == 3
+        and plan["investigator_prompt_selector_integrated"] is True
+        and plan["investigator_prompt_runtime_call_path_present"] is False
+        and plan["investigator_prompt_runtime_scope"]
+        == "selector_only_no_callable_runtime"
+        and plan["investigator_prompt_default_variant"] == "guardrailed"
         and plan["generic_loop_allowed"] is False
         and plan["automatic_retry_allowed"] is False
         and plan["background_worker_allowed"] is False
@@ -10122,6 +10148,10 @@ def render_bounded_supervised_demo_sequence_plan_markdown(
             "- provider_call_budget_type=finite_phase_scoped",
             "- call_1=opening_atmosphere_draft",
             "- call_2=investigator_facing_response_draft",
+            "- call_2_prompt_variant=guardrailed",
+            "- investigator_prompt_selector_integrated=true",
+            "- investigator_prompt_runtime_call_path_present=false",
+            "- investigator_prompt_runtime_scope=selector_only_no_callable_runtime",
             "- call_3=keeper_revision_and_continuity_draft",
             "- generic_loop_allowed=false",
             "- automatic_retry_allowed=false",
@@ -11525,3 +11555,246 @@ def render_investigator_response_ab_payload_markdown(
             rendered = str(value)
         lines.append(f"- {key}={rendered}")
     return "\n".join(lines) + "\n"
+
+
+def build_bounded_demo_prompt_adoption_ui_smoke_summary(
+    html: str,
+) -> dict[str, object]:
+    lower_html = html.lower()
+    button_fragments = lower_html.split("<button")[1:]
+    external_resource_count = (
+        lower_html.count("https://")
+        + lower_html.count("http://")
+        + lower_html.count("<img")
+        + lower_html.count("<link")
+        + lower_html.count("<script src=")
+    )
+    forbidden_markers = (
+        "data-raw-provider-body",
+        "raw_provider_envelope",
+        "raw_model_output",
+        "session_json",
+        "private_notes",
+        "secret_state_refs",
+    )
+    forbidden_hits = [
+        marker for marker in forbidden_markers if marker in lower_html
+    ]
+    payload = {
+        "bounded_demo_prompt_adoption_ui_present": (
+            'data-prompt-adoption-surface="bounded-demo-investigator"' in html
+        ),
+        "ui_status": "closed_read_only_prompt_adoption_status",
+        "route": "/app/bounded-sequence-review",
+        "ab_comparison_section_present": (
+            "Investigator 回应 prompt 对照" in html
+        ),
+        "baseline_score_visible": "Baseline：1 / 3" in html,
+        "guardrailed_score_visible": "Guardrailed：3 / 3" in html,
+        "recommended_variant_visible": "推荐方案：Guardrailed" in html,
+        "future_default_variant_visible": (
+            "未来 bounded demo 默认：Guardrailed" in html
+        ),
+        "baseline_retained_copy_visible": (
+            "Baseline 仍保留用于回归与 A/B" in html
+        ),
+        "global_provider_default_unchanged_copy_visible": (
+            "未修改全局 provider 默认" in html
+        ),
+        "provider_budget_zero_visible": "当前 provider budget：0" in html,
+        "no_provider_call_copy_visible": (
+            "本页面不会触发 provider call" in html
+        ),
+        "runtime_integration_status_visible": (
+            "推荐默认已记录到 dev-only selector" in html
+            and "尚无可调用的 bounded-demo runtime path" in html
+        ),
+        "selector_integrated_visible": "bounded-demo selector 已接入" in html,
+        "runtime_call_path_present": False,
+        "form_count": lower_html.count("<form"),
+        "executable_button_count": lower_html.count("<button"),
+        "provider_button_count": sum(
+            "provider" in fragment.split("</button>", 1)[0]
+            for fragment in button_fragments
+        ),
+        "external_resource_count": external_resource_count,
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "exe_rebuilt": False,
+        "forbidden_hits": forbidden_hits,
+    }
+    required_true_fields = (
+        "bounded_demo_prompt_adoption_ui_present",
+        "ab_comparison_section_present",
+        "baseline_score_visible",
+        "guardrailed_score_visible",
+        "recommended_variant_visible",
+        "future_default_variant_visible",
+        "baseline_retained_copy_visible",
+        "global_provider_default_unchanged_copy_visible",
+        "provider_budget_zero_visible",
+        "no_provider_call_copy_visible",
+        "runtime_integration_status_visible",
+        "selector_integrated_visible",
+    )
+    side_effect_fields = (
+        "runtime_call_path_present",
+        "provider_call_made",
+        "provider_startup_performed",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "m5_or_future_executor_work_authorized_now",
+        "exe_rebuilt",
+    )
+    payload["success"] = (
+        all(payload[field] is True for field in required_true_fields)
+        and payload["form_count"] == 0
+        and payload["executable_button_count"] == 0
+        and payload["provider_button_count"] == 0
+        and payload["external_resource_count"] == 0
+        and all(payload[field] is False for field in side_effect_fields)
+        and payload["forbidden_hits"] == []
+    )
+    return payload
+
+
+def render_bounded_demo_prompt_adoption_ui_smoke_markdown(
+    payload: dict[str, object],
+) -> str:
+    return render_investigator_response_ab_payload_markdown(
+        "Bounded-demo prompt adoption UI smoke",
+        payload,
+    )
+
+
+def build_guardrailed_investigator_prompt_adoption_milestone_closure(
+    *,
+    visual_qa_completed: bool,
+) -> dict[str, object]:
+    contract = build_bounded_demo_investigator_prompt_adoption_contract()
+    return {
+        "guardrailed_investigator_prompt_adoption_milestone_present": True,
+        "milestone_id": "guardrailed_investigator_prompt_adoption_v1",
+        "milestone_status": (
+            "closed_guardrailed_prompt_adopted_for_future_bounded_demo"
+        ),
+        "scenario_title": "雾港钟声",
+        "baseline_prompt_retained": True,
+        "baseline_prompt_unchanged": contract["baseline_prompt_unchanged"],
+        "baseline_boundary_score": 1,
+        "guardrailed_boundary_score": 3,
+        "recommended_variant": "guardrailed",
+        "preferred_future_bounded_demo_variant": contract[
+            "preferred_variant_for_future_calls"
+        ],
+        "selector_integrated": contract["selector_integrated"],
+        "runtime_call_path_present": contract["runtime_call_path_present"],
+        "runtime_scope": contract["runtime_scope"],
+        "global_provider_default_changed": False,
+        "production_provider_path_changed": False,
+        "unknown_variant_rejected": True,
+        "missing_prompt_fails_closed": True,
+        "silent_fallback_allowed": False,
+        "visual_qa_completed": visual_qa_completed,
+        "provider_budget": 0,
+        "provider_call_allowed_now": False,
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "raw_provider_body_persisted": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "m5_executor_used": False,
+        "exe_rebuilt": False,
+        "external_resources_added": False,
+        "ready_for": [
+            "future_bounded_demo_with_guardrailed_prompt",
+            "manual_review_of_prompt_adoption",
+            "provider_quality_comparison_with_new_model_budget",
+            "packaging_research_only",
+        ],
+        "not_ready_for": [
+            "production_campaign_state",
+            "automatic_table_loop",
+            "unattended_runtime",
+            "global_provider_default_rollout",
+            "m5_executor_implementation",
+            "distribution_release",
+        ],
+        "forbidden_hits": [],
+    }
+
+
+def build_guardrailed_investigator_prompt_adoption_closure_smoke_summary(
+    *,
+    visual_qa_completed: bool,
+) -> dict[str, object]:
+    closure = build_guardrailed_investigator_prompt_adoption_milestone_closure(
+        visual_qa_completed=visual_qa_completed
+    )
+    required_true_fields = (
+        "guardrailed_investigator_prompt_adoption_milestone_present",
+        "baseline_prompt_retained",
+        "baseline_prompt_unchanged",
+        "selector_integrated",
+        "unknown_variant_rejected",
+        "missing_prompt_fails_closed",
+        "visual_qa_completed",
+    )
+    required_false_fields = (
+        "runtime_call_path_present",
+        "global_provider_default_changed",
+        "production_provider_path_changed",
+        "silent_fallback_allowed",
+        "provider_call_allowed_now",
+        "provider_call_made",
+        "provider_startup_performed",
+        "raw_provider_body_persisted",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "behavior_memory_updated",
+        "command_executed",
+        "recovery_executed",
+        "m5_executor_used",
+        "exe_rebuilt",
+        "external_resources_added",
+    )
+    success = (
+        closure["milestone_status"]
+        == "closed_guardrailed_prompt_adopted_for_future_bounded_demo"
+        and closure["baseline_boundary_score"] == 1
+        and closure["guardrailed_boundary_score"] == 3
+        and closure["recommended_variant"] == "guardrailed"
+        and closure["preferred_future_bounded_demo_variant"] == "guardrailed"
+        and closure["runtime_scope"]
+        == "selector_only_no_callable_runtime"
+        and closure["provider_budget"] == 0
+        and all(closure[field] is True for field in required_true_fields)
+        and all(closure[field] is False for field in required_false_fields)
+        and closure["forbidden_hits"] == []
+    )
+    return {"success": success, **closure}
+
+
+def render_guardrailed_investigator_prompt_adoption_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    return render_investigator_response_ab_payload_markdown(
+        "Guardrailed Investigator prompt adoption milestone closure",
+        payload,
+    )

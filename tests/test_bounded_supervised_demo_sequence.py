@@ -43,6 +43,10 @@ def test_bounded_sequence_plan_has_three_explicit_calls_and_no_executor() -> Non
             "call_index": 2,
             "purpose": "investigator_facing_response_draft",
             "prior_context": "sanitized_summary_from_call_1_only",
+            "prompt_variant": "guardrailed",
+            "prompt_file": (
+                "bounded_demo_investigator_response_guardrailed_user_prompt.txt"
+            ),
         },
         {
             "call_index": 3,
@@ -50,6 +54,12 @@ def test_bounded_sequence_plan_has_three_explicit_calls_and_no_executor() -> Non
             "prior_context": "sanitized_summaries_from_call_1_and_call_2_only",
         },
     ]
+    assert plan["investigator_prompt_selector_integrated"] is True
+    assert plan["investigator_prompt_runtime_call_path_present"] is False
+    assert plan["investigator_prompt_runtime_scope"] == (
+        "selector_only_no_callable_runtime"
+    )
+    assert plan["investigator_prompt_default_variant"] == "guardrailed"
     assert plan["generic_loop_allowed"] is False
     assert plan["automatic_retry_allowed"] is False
     assert plan["background_worker_allowed"] is False
@@ -224,4 +234,3 @@ def test_bounded_sequence_closure_preserves_manual_review_boundary() -> None:
     assert smoke["forbidden_hits"] == []
     assert "provider_calls_remaining=0" in markdown
     assert "keeper_review_required=true" in markdown
-
