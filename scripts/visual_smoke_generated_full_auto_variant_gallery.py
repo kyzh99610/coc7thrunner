@@ -11,6 +11,9 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.visual_smoke_internal_shell_static_mock import _capture_screenshot
+from scripts.visual_smoke_generated_full_auto_replay_viewer import (
+    strip_explicit_negative_safety_fields,
+)
 
 
 REQUIRED_TEXTS = (
@@ -94,7 +97,6 @@ ALLOWED_BOUNDARY_PHRASES = (
     "real_provider_touched",
     "raw_provider_body_persisted",
     "behavior_memory_updated",
-    "behavior memory updated",
     "not_authoritative",
     "requires_human_review_for_handoff",
 )
@@ -286,7 +288,7 @@ def _manifest_violations(manifest: dict[str, Any]) -> list[str]:
 
 
 def _strip_allowed_boundary_phrases(value: str) -> str:
-    stripped = value
+    stripped = strip_explicit_negative_safety_fields(value)
     for phrase in ALLOWED_BOUNDARY_PHRASES:
         stripped = stripped.replace(phrase, "")
         stripped = stripped.replace(phrase.casefold(), "")

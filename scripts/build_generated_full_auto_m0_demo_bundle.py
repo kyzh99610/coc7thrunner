@@ -43,6 +43,7 @@ from coc_runner.cli.ai_sandbox_generated_provider_full_auto_report_html import (
 )
 from scripts.visual_smoke_generated_full_auto_replay_viewer import (
     run_visual_smoke as run_replay_viewer_visual_smoke,
+    strip_explicit_negative_safety_fields,
 )
 from scripts.visual_smoke_generated_provider_full_auto_report import (
     run_visual_smoke as run_report_visual_smoke,
@@ -794,7 +795,7 @@ def _strip_allowed_boundary_text(text: str) -> str:
         "KP-only truth fingerprint only": "kp-truth-fingerprint-only",
         "player-private profiles": "player-private-profiles-boundary",
     }
-    normalized = text
+    normalized = strip_explicit_negative_safety_fields(text)
     for source, replacement in replacements.items():
         normalized = normalized.replace(source, replacement)
         normalized = normalized.replace(source.casefold(), replacement.casefold())

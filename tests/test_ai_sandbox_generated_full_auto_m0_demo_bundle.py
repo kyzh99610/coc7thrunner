@@ -8,7 +8,13 @@ from typing import Any
 
 import pytest
 
-from scripts.build_generated_full_auto_m0_demo_bundle import run
+from scripts.build_generated_full_auto_m0_demo_bundle import (
+    _scan_forbidden_text,
+    run,
+)
+from scripts.visual_smoke_generated_full_auto_replay_viewer import (
+    strip_explicit_negative_safety_fields,
+)
 
 
 FLAGS = (
@@ -297,6 +303,43 @@ def test_rejects_data_coc_runner_db_output(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    "explicit_negative",
+    (
+        '"behavior_memory_updated": false',
+        "behavior_memory_updated=false",
+        "behavior memory updated: false",
+        "behavior memory updated=false",
+        "behavior memory updated: no",
+        "<dt>behavior memory updated</dt><dd>false</dd>",
+    ),
+)
+def test_bundle_scanner_allows_explicit_negative_behavior_memory_fields(
+    explicit_negative: str,
+) -> None:
+    assert _scan_forbidden_text(explicit_negative) is None
+
+
+@pytest.mark.parametrize(
+    "misleading_text",
+    (
+        "behavior memory updated",
+        "behavior memory updated=true",
+        "behavior memory updated: true",
+        "behavior memory updated successfully",
+        "behavior memory updated=false but later updated successfully",
+        "some_other_field=false; behavior memory updated",
+        "false - behavior memory updated",
+    ),
+)
+def test_bundle_scanner_rejects_ambiguous_or_positive_behavior_memory_claims(
+    misleading_text: str,
+) -> None:
+    assert _scan_forbidden_text(misleading_text) == (
+        "misleading phrase found: behavior memory updated"
+    )
+
+
+@pytest.mark.parametrize(
     "marker",
     (
         "raw_context",
@@ -417,7 +460,7 @@ def _artifact_text_without_allowed_boundaries(result: DemoBundleResult) -> str:
         "KP-only truth fingerprint only": "kp-truth-fingerprint-only",
         "player-private profiles": "player-private-profiles-boundary",
     }
-    sanitized = result.artifact_text
+    sanitized = strip_explicit_negative_safety_fields(result.artifact_text)
     for source, replacement in replacements.items():
         sanitized = sanitized.replace(source, replacement)
     return sanitized

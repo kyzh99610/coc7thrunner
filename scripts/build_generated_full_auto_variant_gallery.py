@@ -39,6 +39,9 @@ from coc_runner.application.ai_sandbox_turn_action_semantics import (
 from scripts.visual_smoke_generated_full_auto_variant_gallery import (
     run_visual_smoke as run_gallery_visual_smoke,
 )
+from scripts.visual_smoke_generated_full_auto_replay_viewer import (
+    strip_explicit_negative_safety_fields,
+)
 
 
 JsonObject = dict[str, Any]
@@ -873,7 +876,6 @@ def _strip_allowed_boundary_text(text: str) -> str:
         "raw provider body persisted": "raw-provider-body-boundary-copy",
         "No behavior memory update": "behavior-memory-not-updated",
         "behavior_memory_updated": "behavior-memory-boundary-field",
-        "behavior memory updated": "behavior-memory-boundary-copy",
         "Not authoritative": "not-authoritative-boundary",
         "not_authoritative": "not-authoritative-field",
         "Requires human review for handoff": "human-review-required-for-handoff",
@@ -881,7 +883,7 @@ def _strip_allowed_boundary_text(text: str) -> str:
         "KP-only truth fingerprint only": "kp-truth-fingerprint-only",
         "player-private profiles": "player-private-profiles-boundary",
     }
-    normalized = text
+    normalized = strip_explicit_negative_safety_fields(text)
     for source, replacement in replacements.items():
         normalized = normalized.replace(source, replacement)
         normalized = normalized.replace(source.casefold(), replacement.casefold())

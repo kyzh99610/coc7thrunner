@@ -3,7 +3,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from scripts.visual_smoke_generated_full_auto_replay_viewer import run_visual_smoke
+import pytest
+
+from scripts.visual_smoke_generated_full_auto_replay_viewer import (
+    REQUIRED_TEXTS,
+    run_visual_smoke,
+    scan_html_source,
+)
 from tests.test_ai_sandbox_generated_full_auto_replay_viewer_cli import _render_viewer
 
 
@@ -76,3 +82,49 @@ def test_visual_smoke_rejects_forbidden_markers(tmp_path: Path) -> None:
 
     assert payload["success"] is False
     assert "raw_context" in payload["forbidden_marker_hits"]
+
+
+@pytest.mark.parametrize(
+    "explicit_negative",
+    (
+        '"behavior_memory_updated": false',
+        "behavior_memory_updated=false",
+        "behavior memory updated: false",
+        "behavior memory updated=false",
+        "behavior memory updated: no",
+        "<dt>behavior memory updated</dt><dd>false</dd>",
+    ),
+)
+def test_visual_smoke_allows_explicit_negative_behavior_memory_fields(
+    explicit_negative: str,
+) -> None:
+    payload = scan_html_source(_required_html(explicit_negative))
+
+    assert payload["source_success"] is True
+    assert payload["misleading_phrase_hits"] == []
+
+
+@pytest.mark.parametrize(
+    "misleading_text",
+    (
+        "behavior memory updated",
+        "behavior memory updated=true",
+        "behavior memory updated: true",
+        "behavior memory updated successfully",
+        "behavior memory updated=false but later updated successfully",
+        "some_other_field=false; behavior memory updated",
+        "false - behavior memory updated",
+        "behavior memory updated false",
+    ),
+)
+def test_visual_smoke_rejects_ambiguous_or_positive_behavior_memory_claims(
+    misleading_text: str,
+) -> None:
+    payload = scan_html_source(_required_html(misleading_text))
+
+    assert payload["source_success"] is False
+    assert "behavior memory updated" in payload["misleading_phrase_hits"]
+
+
+def _required_html(extra_text: str) -> str:
+    return "\n".join((*REQUIRED_TEXTS, extra_text))

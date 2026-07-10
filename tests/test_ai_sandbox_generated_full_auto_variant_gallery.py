@@ -8,7 +8,10 @@ from typing import Any
 
 import pytest
 
-from scripts.build_generated_full_auto_variant_gallery import run
+from scripts.build_generated_full_auto_variant_gallery import (
+    _scan_forbidden_text,
+    run,
+)
 
 
 GALLERY_FLAGS = (
@@ -410,6 +413,43 @@ def test_rejects_output_traversal(tmp_path: Path) -> None:
 
     assert result["code"] == 2
     assert "traversal" in result["stderr"]
+
+
+@pytest.mark.parametrize(
+    "explicit_negative",
+    (
+        '"behavior_memory_updated": false',
+        "behavior_memory_updated=false",
+        "behavior memory updated: false",
+        "behavior memory updated=false",
+        "behavior memory updated: no",
+        "<dt>behavior memory updated</dt><dd>false</dd>",
+    ),
+)
+def test_gallery_scanner_allows_explicit_negative_behavior_memory_fields(
+    explicit_negative: str,
+) -> None:
+    assert _scan_forbidden_text(explicit_negative) is None
+
+
+@pytest.mark.parametrize(
+    "misleading_text",
+    (
+        "behavior memory updated",
+        "behavior memory updated=true",
+        "behavior memory updated: true",
+        "behavior memory updated successfully",
+        "behavior memory updated=false but later updated successfully",
+        "some_other_field=false; behavior memory updated",
+        "false - behavior memory updated",
+    ),
+)
+def test_gallery_scanner_rejects_ambiguous_or_positive_behavior_memory_claims(
+    misleading_text: str,
+) -> None:
+    assert _scan_forbidden_text(misleading_text) == (
+        "misleading phrase found: behavior memory updated"
+    )
 
 
 def test_rejects_data_coc_runner_db_output(tmp_path: Path) -> None:

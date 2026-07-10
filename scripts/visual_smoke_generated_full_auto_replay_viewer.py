@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import TextIO
@@ -218,10 +219,31 @@ def scan_html_source(html_source: str) -> dict[str, object]:
 
 
 def _strip_allowed_boundary_phrases(value: str) -> str:
-    stripped = value
+    stripped = strip_explicit_negative_safety_fields(value)
     for phrase in ALLOWED_BOUNDARY_PHRASES:
         stripped = stripped.replace(phrase, "")
         stripped = stripped.replace(phrase.casefold(), "")
+    return stripped
+
+
+def strip_explicit_negative_safety_fields(value: str) -> str:
+    patterns = (
+        re.compile(
+            r"(?im)^[ \t]*[\"']?behavior_memory_updated[\"']?"
+            r"[ \t]*[:=][ \t]*(?:false|no)[ \t]*,?[ \t]*$"
+        ),
+        re.compile(
+            r"(?im)^[ \t]*[\"']?behavior[ \t]+memory[ \t]+updated[\"']?"
+            r"[ \t]*[:=][ \t]*(?:false|no)[ \t]*,?[ \t]*$"
+        ),
+        re.compile(
+            r"(?is)<dt(?:\s[^>]*)?>\s*behavior memory updated\s*</dt>"
+            r"\s*<dd(?:\s[^>]*)?>\s*(?:false|no)\s*</dd>"
+        ),
+    )
+    stripped = value
+    for pattern in patterns:
+        stripped = pattern.sub("behavior-memory-explicit-negative", stripped)
     return stripped
 
 

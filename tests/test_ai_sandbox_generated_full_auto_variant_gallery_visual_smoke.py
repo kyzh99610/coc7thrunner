@@ -152,6 +152,32 @@ def test_visual_smoke_rejects_remote_images(gallery_artifacts: GalleryArtifacts)
     assert ' src="http' in payload["external_asset_hits"]
 
 
+@pytest.mark.parametrize(
+    "misleading_text",
+    (
+        "behavior memory updated",
+        "behavior memory updated=true",
+        "behavior memory updated successfully",
+        "behavior memory updated=false but later updated successfully",
+        "some_other_field=false; behavior memory updated",
+    ),
+)
+def test_gallery_visual_smoke_rejects_behavior_memory_false_bypasses(
+    gallery_artifacts: GalleryArtifacts,
+    misleading_text: str,
+) -> None:
+    index_source = (
+        gallery_artifacts.index_html.read_text(encoding="utf-8")
+        + "\n"
+        + misleading_text
+    )
+    manifest = json.loads(gallery_artifacts.manifest_json.read_text(encoding="utf-8"))
+    payload = scan_sources(index_source=index_source, manifest=manifest)
+
+    assert payload["source_success"] is False
+    assert "behavior memory updated" in payload["misleading_phrase_hits"]
+
+
 def _run_smoke(
     tmp_path: Path,
     gallery_artifacts: GalleryArtifacts,
