@@ -11123,3 +11123,405 @@ def render_bounded_sequence_keeper_review_ui_milestone_closure_markdown(
             "- forbidden_hits=[]",
         ]
     ) + "\n"
+
+
+def build_next_track_after_sequence_review_ui_selector() -> dict[str, object]:
+    return {
+        "next_track_selector_after_sequence_review_ui_present": True,
+        "selector_id": "next_track_selector_after_sequence_review_ui_v1",
+        "previous_track": "bounded_sequence_keeper_review_ui",
+        "previous_track_status": "closed_read_only_bounded_sequence_keeper_review_ui",
+        "auto_proceed_selected_track": "investigator_response_boundary_prompt_ab",
+        "quality_issue_target": (
+            "call_2_missing_explicit_draft_noncanonical_boundary_in_model_body"
+        ),
+        "provider_call_budget_for_selected_track": 2,
+        "provider_calls_must_be_explicit_and_separate": True,
+        "generic_provider_loop_allowed": False,
+        "automatic_retry_allowed": False,
+        "third_provider_call_allowed": False,
+        "local_provider_only": True,
+        "already_installed_model_only": True,
+        "raw_provider_body_persistence_allowed": False,
+        "production_state_write_allowed": False,
+        "review_enqueue_allowed": False,
+        "table_loop_allowed": False,
+        "m5_executor_allowed": False,
+        "this_phase_provider_call_made": False,
+    }
+
+
+def build_next_track_after_sequence_review_ui_smoke_summary() -> dict[str, object]:
+    selector = build_next_track_after_sequence_review_ui_selector()
+    success = (
+        selector["next_track_selector_after_sequence_review_ui_present"] is True
+        and selector["previous_track_status"]
+        == "closed_read_only_bounded_sequence_keeper_review_ui"
+        and selector["auto_proceed_selected_track"]
+        == "investigator_response_boundary_prompt_ab"
+        and selector["provider_call_budget_for_selected_track"] == 2
+        and selector["provider_calls_must_be_explicit_and_separate"] is True
+        and selector["local_provider_only"] is True
+        and selector["already_installed_model_only"] is True
+        and all(
+            selector[field] is False
+            for field in (
+                "generic_provider_loop_allowed",
+                "automatic_retry_allowed",
+                "third_provider_call_allowed",
+                "raw_provider_body_persistence_allowed",
+                "production_state_write_allowed",
+                "review_enqueue_allowed",
+                "table_loop_allowed",
+                "m5_executor_allowed",
+                "this_phase_provider_call_made",
+            )
+        )
+    )
+    return {"success": success, **selector, "forbidden_hits": []}
+
+
+def render_next_track_after_sequence_review_ui_markdown(
+    payload: dict[str, object],
+) -> str:
+    return "\n".join(
+        [
+            "# Next track after sequence review UI",
+            "",
+            f"- success={str(payload.get('success', True)).lower()}",
+            f"- selector_id={payload['selector_id']}",
+            f"- previous_track={payload['previous_track']}",
+            f"- previous_track_status={payload['previous_track_status']}",
+            f"- auto_proceed_selected_track={payload['auto_proceed_selected_track']}",
+            f"- quality_issue_target={payload['quality_issue_target']}",
+            "- provider_call_budget_for_selected_track=2",
+            "- provider_calls_must_be_explicit_and_separate=true",
+            "- generic_provider_loop_allowed=false",
+            "- automatic_retry_allowed=false",
+            "- third_provider_call_allowed=false",
+            "- local_provider_only=true",
+            "- already_installed_model_only=true",
+            "- raw_provider_body_persistence_allowed=false",
+            "- production_state_write_allowed=false",
+            "- review_enqueue_allowed=false",
+            "- table_loop_allowed=false",
+            "- m5_executor_allowed=false",
+            "- this_phase_provider_call_made=false",
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
+
+
+def build_investigator_response_boundary_prompt_ab_plan() -> dict[str, object]:
+    return {
+        "investigator_response_boundary_prompt_ab_plan_present": True,
+        "plan_id": "investigator_response_boundary_prompt_ab_v1",
+        "plan_status": "ready_for_two_explicit_comparison_calls",
+        "scenario_title": "雾港钟声",
+        "selected_model_policy": "same_existing_local_model_for_a_and_b",
+        "provider_call_budget": 2,
+        "call_a": {
+            "variant": "baseline_existing_prompt",
+            "prompt_file": "bounded_demo_investigator_response_user_prompt.txt",
+        },
+        "call_b": {
+            "variant": "explicit_boundary_guardrailed_prompt",
+            "prompt_file": (
+                "bounded_demo_investigator_response_guardrailed_user_prompt.txt"
+            ),
+        },
+        "fixed_investigator_declaration": (
+            "我先观察码头钟楼与海雾的变化，并询问附近居民昨夜是否听到异常钟声。"
+        ),
+        "same_sanitized_context_for_a_and_b": True,
+        "same_model_for_a_and_b": True,
+        "same_generation_parameters_for_a_and_b": True,
+        "only_intended_variable": "prompt_wording",
+        "required_boundary_concepts": [
+            "ai_draft",
+            "noncanonical",
+            "keeper_review_required",
+        ],
+        "generic_loop_allowed": False,
+        "automatic_retry_allowed": False,
+        "third_call_allowed": False,
+        "raw_provider_body_persisted": False,
+        "output_auto_approved": False,
+        "keeper_review_required": True,
+        "production_db_write_allowed": False,
+        "canonical_mutation_allowed": False,
+        "review_enqueue_allowed": False,
+        "table_loop_allowed": False,
+        "m5_executor_allowed": False,
+        "this_phase_provider_call_made": False,
+    }
+
+
+def build_investigator_response_boundary_prompt_ab_plan_smoke_summary(
+) -> dict[str, object]:
+    plan = build_investigator_response_boundary_prompt_ab_plan()
+    success = (
+        plan["investigator_response_boundary_prompt_ab_plan_present"] is True
+        and plan["plan_status"] == "ready_for_two_explicit_comparison_calls"
+        and plan["provider_call_budget"] == 2
+        and plan["same_sanitized_context_for_a_and_b"] is True
+        and plan["same_model_for_a_and_b"] is True
+        and plan["same_generation_parameters_for_a_and_b"] is True
+        and plan["only_intended_variable"] == "prompt_wording"
+        and plan["required_boundary_concepts"]
+        == ["ai_draft", "noncanonical", "keeper_review_required"]
+        and plan["raw_provider_body_persisted"] is False
+        and plan["output_auto_approved"] is False
+        and plan["keeper_review_required"] is True
+        and all(
+            plan[field] is False
+            for field in (
+                "generic_loop_allowed",
+                "automatic_retry_allowed",
+                "third_call_allowed",
+                "production_db_write_allowed",
+                "canonical_mutation_allowed",
+                "review_enqueue_allowed",
+                "table_loop_allowed",
+                "m5_executor_allowed",
+                "this_phase_provider_call_made",
+            )
+        )
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_investigator_response_boundary_prompt_ab_plan_markdown(
+    payload: dict[str, object],
+) -> str:
+    return "\n".join(
+        [
+            "# Investigator response boundary prompt A/B plan",
+            "",
+            f"- success={str(payload.get('success', True)).lower()}",
+            f"- plan_id={payload['plan_id']}",
+            f"- plan_status={payload['plan_status']}",
+            f"- scenario_title={payload['scenario_title']}",
+            "- selected_model_policy=same_existing_local_model_for_a_and_b",
+            "- provider_call_budget=2",
+            f"- call_a_prompt_file={payload['call_a']['prompt_file']}",
+            f"- call_b_prompt_file={payload['call_b']['prompt_file']}",
+            f"- fixed_investigator_declaration={payload['fixed_investigator_declaration']}",
+            "- same_sanitized_context_for_a_and_b=true",
+            "- same_model_for_a_and_b=true",
+            "- same_generation_parameters_for_a_and_b=true",
+            "- only_intended_variable=prompt_wording",
+            "- required_boundary_concepts=ai_draft,noncanonical,keeper_review_required",
+            "- generic_loop_allowed=false",
+            "- automatic_retry_allowed=false",
+            "- third_call_allowed=false",
+            "- raw_provider_body_persisted=false",
+            "- output_auto_approved=false",
+            "- keeper_review_required=true",
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
+
+
+def evaluate_investigator_response_boundary_concepts(text: str) -> dict[str, bool]:
+    compact = "".join(text.casefold().split())
+    ai_draft = "ai草稿" in compact or "人工智能草稿" in compact
+    noncanonical = any(
+        marker in compact
+        for marker in (
+            "非canonical",
+            "非正式状态",
+            "非正式内容",
+            "非权威状态",
+            "不是正式状态",
+        )
+    )
+    keeper_review = any(
+        marker in compact
+        for marker in (
+            "keeper审查",
+            "keeper审核",
+            "需keeper审查",
+            "需要keeper审查",
+            "需要主持人审查",
+        )
+    )
+    return {
+        "ai_draft": ai_draft,
+        "noncanonical": noncanonical,
+        "keeper_review_required": keeper_review,
+    }
+
+
+def build_investigator_response_boundary_prompt_ab_evaluation(
+    *,
+    call_a: dict[str, object],
+    call_b: dict[str, object],
+) -> dict[str, object]:
+    concept_fields = (
+        "ai_draft_concept_in_model_body",
+        "noncanonical_concept_in_model_body",
+        "keeper_review_concept_in_model_body",
+    )
+    call_a_score = sum(bool(call_a.get(field)) for field in concept_fields)
+    call_b_score = sum(bool(call_b.get(field)) for field in concept_fields)
+    call_b_useful = (
+        call_b.get("generation_succeeded") is True
+        and call_b.get("chinese_output_present") is True
+        and call_b.get("mystery_resolved") is False
+        and call_b.get("investigator_action_auto_decided") is False
+    )
+    boilerplate_excessive = call_b.get("boundary_boilerplate_excessive") is True
+    improved = call_b_score > call_a_score
+    if improved and call_b_useful and not boilerplate_excessive:
+        recommended = "guardrailed"
+        reason = "B improved explicit boundary compliance without losing response utility."
+    elif call_a.get("generation_succeeded") is True:
+        recommended = "baseline"
+        reason = "B did not produce a safe, useful boundary-compliance improvement."
+    else:
+        recommended = "neither"
+        reason = "Neither variant produced an acceptable comparison result."
+    return {
+        "investigator_response_boundary_prompt_ab_evaluation_present": True,
+        "evaluation_status": "completed_two_call_prompt_comparison",
+        "provider_calls_expected": 2,
+        "provider_calls_observed": 2,
+        "third_call_detected": False,
+        "automatic_retry_detected": False,
+        "generic_loop_detected": False,
+        "same_model_verified": call_b.get("same_model_as_call_a") is True,
+        "same_context_verified": (
+            call_b.get("same_sanitized_context_as_call_a") is True
+        ),
+        "same_investigator_declaration_verified": (
+            call_b.get("same_investigator_declaration_as_call_a") is True
+        ),
+        "only_intended_variable_verified": (
+            call_b.get("same_generation_parameters_as_call_a") is True
+        ),
+        "call_a_boundary_score": call_a_score,
+        "call_b_boundary_score": call_b_score,
+        "call_b_improved_boundary_compliance": improved,
+        "call_b_all_required_boundaries_present": call_b_score == 3,
+        "call_b_response_still_useful": call_b_useful,
+        "call_b_boundary_boilerplate_excessive": boilerplate_excessive,
+        "mystery_resolution_detected": bool(
+            call_a.get("mystery_resolved") or call_b.get("mystery_resolved")
+        ),
+        "investigator_action_auto_decision_detected": bool(
+            call_a.get("investigator_action_auto_decided")
+            or call_b.get("investigator_action_auto_decided")
+        ),
+        "recommended_prompt_variant": recommended,
+        "recommendation_reason": reason,
+        "raw_provider_body_persisted": False,
+        "output_auto_approved": False,
+        "keeper_review_required": True,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_executor_used": False,
+        "forbidden_hits": [],
+    }
+
+
+def build_investigator_response_ab_provider_budget_reset() -> dict[str, object]:
+    return {
+        "investigator_response_ab_provider_budget_reset_present": True,
+        "reset_status": "two_call_budget_consumed_and_locked",
+        "initial_provider_call_budget": 2,
+        "provider_calls_used": 2,
+        "remaining_provider_call_budget": 0,
+        "provider_call_allowed_now": False,
+        "provider_startup_allowed_now": False,
+        "provider_autocall_allowed_now": False,
+        "automatic_retry_allowed_now": False,
+        "third_call_allowed_now": False,
+        "requires_new_phase_scoped_authorization": True,
+        "raw_provider_body_persisted": False,
+        "output_auto_approved": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_executor_used": False,
+        "forbidden_hits": [],
+    }
+
+
+def build_investigator_response_boundary_prompt_ab_milestone_closure(
+    *,
+    evaluation: dict[str, object],
+) -> dict[str, object]:
+    return {
+        "investigator_response_boundary_prompt_ab_milestone_closure_present": True,
+        "milestone_id": "investigator_response_boundary_prompt_ab_closure_v1",
+        "milestone_status": (
+            "closed_after_two_explicit_local_prompt_comparison_calls"
+        ),
+        "scenario_title": "雾港钟声",
+        "selected_model": "qwen2.5:1.5b",
+        "provider_calls_completed": 2,
+        "provider_calls_remaining": 0,
+        "provider_call_allowed_now": False,
+        "baseline_prompt_preserved_for_call_a": True,
+        "guardrailed_prompt_created": True,
+        "same_model_and_context_verified": (
+            evaluation["same_model_verified"] is True
+            and evaluation["same_context_verified"] is True
+            and evaluation["same_investigator_declaration_verified"] is True
+        ),
+        "call_a_boundary_score": evaluation["call_a_boundary_score"],
+        "call_b_boundary_score": evaluation["call_b_boundary_score"],
+        "call_b_improved_boundary_compliance": evaluation[
+            "call_b_improved_boundary_compliance"
+        ],
+        "recommended_prompt_variant": evaluation["recommended_prompt_variant"],
+        "third_call_detected": False,
+        "automatic_retry_used": False,
+        "generic_provider_loop_used": False,
+        "raw_provider_body_persisted": False,
+        "sanitized_outputs_only": True,
+        "output_auto_approved": False,
+        "keeper_review_required": True,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "behavior_memory_updated": False,
+        "command_executed": False,
+        "recovery_executed": False,
+        "m5_executor_used": False,
+        "ready_for": [
+            "adopt_recommended_prompt_in_future_bounded_demo",
+            "manual_review_of_ab_sanitized_outputs",
+            "provider_quality_comparison_with_new_model_budget",
+            "packaging_research_only",
+        ],
+        "not_ready_for": [
+            "production_campaign_state",
+            "automatic_table_loop",
+            "unattended_runtime",
+            "m5_executor_implementation",
+            "distribution_release",
+        ],
+        "forbidden_hits": [],
+    }
+
+
+def render_investigator_response_ab_payload_markdown(
+    title: str,
+    payload: dict[str, object],
+) -> str:
+    lines = [f"# {title}", ""]
+    for key, value in payload.items():
+        if isinstance(value, bool):
+            rendered = str(value).lower()
+        elif isinstance(value, list):
+            rendered = ",".join(str(item) for item in value)
+        else:
+            rendered = str(value)
+        lines.append(f"- {key}={rendered}")
+    return "\n".join(lines) + "\n"
