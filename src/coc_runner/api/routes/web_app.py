@@ -8314,20 +8314,16 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
     entities = scaffold["scaffold_entities"]
     hooks = scaffold["integration_hooks"]
     boundary = scaffold["visibility_boundaries"]
-    public_clues = [
-        public_content["public_hook"],
-        "失踪的灯塔守夜人是开局可公开追问点。",
-        "潮线上的半截脚印是公开疑点，不直接暴露隐藏真相。",
-    ]
+    public_clues = list(public_content["public_clue_seeds"])
     location_hooks = [
-        f"{public_content['known_locations'][0]} -> 失踪入口与潮线脚印",
-        f"{public_content['known_locations'][1]} -> 钟声来源与后门路线",
-        f"{public_content['known_locations'][2]} -> 账册缺页与 NPC 证言",
+        "雾港码头 -> 半串潮湿脚印与未寄短信",
+        "旧钟楼外侧广场 -> 钟声来源、后门路线与潮洞渗水",
+        "潮线旅店公共厅 -> 账册缺页、目击者证言与湿纽扣",
     ]
     public_claims = [
-        "阿岚愿意公开确认：午夜前旅店公共厅仍有人听见钟声。",
-        "周伯可以公开说明：旧钟楼外侧广场常被海雾遮住。",
-        "沈青可公开追问：第三声钟响后雾里似乎有人回应。",
+        "阿岚愿意公开确认：第三夜公共厅里至少有三桌客人听见钟声。",
+        "周伯可以公开说明：旧钟楼没有可用钟锤，后门却常被海盐卡住。",
+        "沈青可公开追问：第三声钟响后，海雾里似乎有人回应林守潮。",
     ]
     claim_to_clue_hooks = [
         "阿岚 -> 旅店账册缺页",
@@ -8420,23 +8416,28 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
           </div>
           <div class="content-grid">
             <article class="card">
-              <h3>Public hook</h3>
+              <h3>公开引子 / Public hook</h3>
               <p>{escape(str(public_content['public_hook']))}</p>
             </article>
-            <article class="card">
-              <h3>Opening scene</h3>
+            <article class="card" data-demo-content="opening-scene">
+              <h3>开场场景 / Opening scene</h3>
               <p>{escape(str(public_content['opening_scene']))}</p>
             </article>
-            <article class="card">
-              <h3>Known locations</h3>
+            <article class="card" data-demo-content="known-locations">
+              <h3>已知地点 / Known locations</h3>
               <ul class="meta-list">{_render_list_items(public_content['known_locations'])}</ul>
             </article>
-            <article class="card">
-              <h3>Known NPCs</h3>
+            <article class="card" data-demo-content="known-npcs">
+              <h3>已知 NPC / Known NPCs</h3>
               <ul class="meta-list">{_render_list_items(public_content['known_npcs'])}</ul>
             </article>
+            <article class="card" data-demo-content="public-clue-seeds">
+              <h3>公开线索种子 / Public clue seeds</h3>
+              <p>这些只是玩家可见的调查入口，不直接给出隐藏结论。</p>
+              <ul class="meta-list">{_render_list_items(public_content['public_clue_seeds'])}</ul>
+            </article>
             <article class="card">
-              <h3>Initial questions</h3>
+              <h3>开局问题 / Initial questions</h3>
               <ul class="meta-list">{_render_list_items(public_content['initial_questions'])}</ul>
             </article>
           </div>
@@ -8451,8 +8452,8 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
             <span class="tag warn">Keeper Only</span>
           </div>
           <div class="content-grid">
-            <article class="card">
-              <h3>Keeper secret</h3>
+            <article class="card" data-demo-content="keeper-secret-summary">
+              <h3>Keeper-only secret summary</h3>
               <p>{escape(str(keeper_content['keeper_secret']))}</p>
             </article>
             <article class="card">
@@ -8463,13 +8464,17 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
               <h3>NPC 记忆 hooks / private claims</h3>
               <ul class="meta-list">{_render_list_items(keeper_content['npc_private_claims'])}</ul>
             </article>
-            <article class="card">
-              <h3>Timeline truth</h3>
+            <article class="card" data-demo-content="timeline-beats">
+              <h3>时间线 beats / Timeline truth</h3>
               <ul class="meta-list">{_render_list_items(keeper_content['timeline_truth'])}</ul>
             </article>
-            <article class="card">
-              <h3>Failure states</h3>
+            <article class="card" data-demo-content="failure-state-notes">
+              <h3>停滞与失败状态说明 / Failure states</h3>
               <ul class="meta-list">{_render_list_items(keeper_content['failure_states'])}</ul>
+            </article>
+            <article class="card" data-demo-content="review-notes">
+              <h3>人工审查说明 / Review notes</h3>
+              <ul class="meta-list">{_render_list_items(keeper_content['review_notes'])}</ul>
             </article>
           </div>
         </section>
