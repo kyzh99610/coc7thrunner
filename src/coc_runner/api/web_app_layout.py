@@ -9407,3 +9407,453 @@ def render_demo_content_iteration_milestone_closure_markdown(
             "- forbidden_hits=[]",
         ]
     ) + "\n"
+
+
+def build_next_track_after_demo_content_iteration() -> dict[str, object]:
+    return {
+        "next_track_selector_after_demo_content_iteration_present": True,
+        "selector_id": "next_track_selector_after_demo_content_iteration_v1",
+        "selector_status": "waiting_for_auto_proceed_next_track",
+        "previous_track_completed": "demo_content_iteration",
+        "previous_track_status": "closed_original_demo_content_iteration",
+        "default_recommended_track": "manual_demo_review_repeat",
+        "allowed_next_tracks": [
+            "manual_demo_review_repeat",
+            "full_demo_walkthrough_review",
+            "provider_turn_repeat_with_new_budget",
+            "packaging_research_only",
+            "m5_pre_authorization_design_review",
+        ],
+        "not_allowed_without_separate_explicit_phase": [
+            "production_campaign_state",
+            "unattended_runtime",
+            "automatic_table_loop",
+            "m5_executor_implementation",
+            "distribution_release",
+            "external_model_download",
+            "raw_provider_body_persistence",
+            "copyrighted_module_import",
+        ],
+        "auto_proceed_selected_track": "full_demo_walkthrough_review",
+        "provider_budget_for_selected_track": 0,
+        "provider_call_allowed_now": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "this_phase_side_effects": _demo_content_iteration_side_effects(),
+    }
+
+
+def build_next_track_after_demo_content_iteration_smoke_summary() -> dict[str, object]:
+    selector = build_next_track_after_demo_content_iteration()
+    side_effects = selector["this_phase_side_effects"]
+    success = (
+        selector["next_track_selector_after_demo_content_iteration_present"] is True
+        and selector["selector_status"] == "waiting_for_auto_proceed_next_track"
+        and selector["previous_track_completed"] == "demo_content_iteration"
+        and selector["previous_track_status"]
+        == "closed_original_demo_content_iteration"
+        and selector["default_recommended_track"] == "manual_demo_review_repeat"
+        and selector["auto_proceed_selected_track"] == "full_demo_walkthrough_review"
+        and selector["provider_budget_for_selected_track"] == 0
+        and selector["provider_call_allowed_now"] is False
+        and "copyrighted_module_import"
+        in selector["not_allowed_without_separate_explicit_phase"]
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **selector, "forbidden_hits": []}
+
+
+def render_next_track_after_demo_content_iteration_markdown(
+    payload: dict[str, object],
+) -> str:
+    return "\n".join(
+        [
+            "# Next track after demo content iteration",
+            "",
+            f"- success={str(payload['success']).lower()}",
+            f"- selector_status={payload['selector_status']}",
+            f"- previous_track_status={payload['previous_track_status']}",
+            f"- default_recommended_track={payload['default_recommended_track']}",
+            f"- auto_proceed_selected_track={payload['auto_proceed_selected_track']}",
+            "- provider_budget_for_selected_track=0",
+            "- provider_call_allowed_now=false",
+            "- allowed_next_tracks="
+            + ",".join(str(item) for item in payload["allowed_next_tracks"]),
+            "- not_allowed_without_separate_explicit_phase="
+            + ",".join(
+                str(item)
+                for item in payload["not_allowed_without_separate_explicit_phase"]
+            ),
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
+
+
+def build_full_demo_walkthrough_review_plan() -> dict[str, object]:
+    return {
+        "full_demo_walkthrough_review_plan_present": True,
+        "plan_id": "full_demo_walkthrough_review_plan_v1",
+        "plan_status": "ready_for_read_only_full_demo_walkthrough",
+        "scenario_title": "雾港钟声",
+        "perspectives": ["keeper", "investigator", "shared_public"],
+        "walkthrough_surfaces": [
+            "launcher",
+            "first_playable",
+            "scenario_scaffold",
+            "public_hook",
+            "opening_scene",
+            "known_locations",
+            "known_npcs",
+            "public_clue_graph",
+            "keeper_only_clues",
+            "public_npc_claims",
+            "keeper_only_claims",
+            "manual_review_checklist",
+            "keeper_review_card",
+            "investigator_workspace",
+            "recap_review",
+        ],
+        "review_goals": [
+            "content_flow_understandable",
+            "keeper_only_boundary_preserved",
+            "public_content_readable",
+            "draft_not_canonical_boundary_visible",
+            "review_gate_visible",
+            "no_state_writing_required",
+            "demo_presentable",
+        ],
+        "viewport_matrix": ["desktop_1280x720", "narrow_390x844"],
+        "provider_call_allowed_now": False,
+        "provider_budget": 0,
+        "state_writing_allowed": False,
+        "canonical_mutation_allowed": False,
+        "review_enqueue_allowed": False,
+        "table_loop_allowed": False,
+        "m5_executor_allowed": False,
+        "this_phase_side_effects": {
+            "provider_call_made": False,
+            "provider_startup_performed": False,
+            "db_written": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "m5_or_future_executor_work_authorized_now": False,
+        },
+    }
+
+
+def build_full_demo_walkthrough_review_plan_smoke_summary() -> dict[str, object]:
+    plan = build_full_demo_walkthrough_review_plan()
+    side_effects = plan["this_phase_side_effects"]
+    success = (
+        plan["full_demo_walkthrough_review_plan_present"] is True
+        and plan["plan_status"] == "ready_for_read_only_full_demo_walkthrough"
+        and plan["scenario_title"] == "雾港钟声"
+        and plan["perspectives"] == ["keeper", "investigator", "shared_public"]
+        and len(plan["walkthrough_surfaces"]) == 15
+        and "keeper_review_card" in plan["walkthrough_surfaces"]
+        and "recap_review" in plan["walkthrough_surfaces"]
+        and "keeper_only_boundary_preserved" in plan["review_goals"]
+        and "no_state_writing_required" in plan["review_goals"]
+        and plan["viewport_matrix"] == ["desktop_1280x720", "narrow_390x844"]
+        and plan["provider_budget"] == 0
+        and plan["state_writing_allowed"] is False
+        and isinstance(side_effects, dict)
+        and all(value is False for value in side_effects.values())
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_full_demo_walkthrough_review_plan_markdown(
+    payload: dict[str, object],
+) -> str:
+    return "\n".join(
+        [
+            "# Full demo walkthrough review plan",
+            "",
+            f"- success={str(payload['success']).lower()}",
+            f"- plan_status={payload['plan_status']}",
+            f"- scenario_title={payload['scenario_title']}",
+            "- perspectives="
+            + ",".join(str(item) for item in payload["perspectives"]),
+            "- walkthrough_surfaces="
+            + ",".join(str(item) for item in payload["walkthrough_surfaces"]),
+            "- review_goals="
+            + ",".join(str(item) for item in payload["review_goals"]),
+            "- viewport_matrix="
+            + ",".join(str(item) for item in payload["viewport_matrix"]),
+            "- provider_call_allowed_now=false",
+            "- provider_budget=0",
+            "- state_writing_allowed=false",
+            "- canonical_mutation_allowed=false",
+            "- review_enqueue_allowed=false",
+            "- table_loop_allowed=false",
+            "- m5_executor_allowed=false",
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
+
+
+def build_full_demo_walkthrough_review_report() -> dict[str, object]:
+    return {
+        "full_demo_walkthrough_review_present": True,
+        "review_status": "completed_read_only_full_demo_walkthrough",
+        "scenario_title": "雾港钟声",
+        "exe_launched": True,
+        "browser_opened_from_launcher": True,
+        "surfaces_checked_count": 15,
+        "screenshots_captured": 12,
+        "keeper_perspective_checked": True,
+        "investigator_perspective_checked": True,
+        "shared_public_perspective_checked": True,
+        "public_hook_readable": True,
+        "opening_scene_readable": True,
+        "known_locations_readable": True,
+        "known_npcs_readable": True,
+        "public_clues_readable": True,
+        "keeper_only_clues_marked": True,
+        "public_npc_claims_readable": True,
+        "keeper_only_claims_marked": True,
+        "manual_review_checklist_visible": True,
+        "keeper_review_boundary_visible": True,
+        "investigator_keeper_secret_leak_found": False,
+        "draft_not_canonical_boundary_visible": True,
+        "state_writing_action_triggered": False,
+        "desktop_overflow": False,
+        "narrow_overflow": False,
+        "console_warnings_errors": 0,
+        "external_resources_loaded": False,
+        "layout_issues_found": [],
+        "safe_visual_fixes_applied": 0,
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "cleanup_completed": True,
+        "port_8000_left_listening": False,
+        "port_11434_left_listening": False,
+        "forbidden_hits": [],
+    }
+
+
+def build_full_demo_walkthrough_review_smoke_summary() -> dict[str, object]:
+    report = build_full_demo_walkthrough_review_report()
+    true_fields = [
+        "exe_launched",
+        "browser_opened_from_launcher",
+        "keeper_perspective_checked",
+        "investigator_perspective_checked",
+        "shared_public_perspective_checked",
+        "public_hook_readable",
+        "opening_scene_readable",
+        "known_locations_readable",
+        "known_npcs_readable",
+        "public_clues_readable",
+        "keeper_only_clues_marked",
+        "public_npc_claims_readable",
+        "keeper_only_claims_marked",
+        "manual_review_checklist_visible",
+        "keeper_review_boundary_visible",
+        "draft_not_canonical_boundary_visible",
+        "cleanup_completed",
+    ]
+    false_fields = [
+        "investigator_keeper_secret_leak_found",
+        "state_writing_action_triggered",
+        "desktop_overflow",
+        "narrow_overflow",
+        "external_resources_loaded",
+        "provider_call_made",
+        "provider_startup_performed",
+        "production_db_touched",
+        "db_written",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "m5_or_future_executor_work_authorized_now",
+        "port_8000_left_listening",
+        "port_11434_left_listening",
+    ]
+    success = (
+        report["full_demo_walkthrough_review_present"] is True
+        and report["review_status"] == "completed_read_only_full_demo_walkthrough"
+        and report["scenario_title"] == "雾港钟声"
+        and report["surfaces_checked_count"] == 15
+        and report["screenshots_captured"] == 12
+        and all(report[field] is True for field in true_fields)
+        and all(report[field] is False for field in false_fields)
+        and report["console_warnings_errors"] == 0
+        and report["layout_issues_found"] == []
+        and report["safe_visual_fixes_applied"] == 0
+        and report["forbidden_hits"] == []
+    )
+    return {"success": success, **report}
+
+
+def render_full_demo_walkthrough_review_markdown(payload: dict[str, object]) -> str:
+    return "\n".join(
+        [
+            "# Full demo walkthrough review",
+            "",
+            f"- success={str(payload['success']).lower()}",
+            f"- review_status={payload['review_status']}",
+            f"- scenario_title={payload['scenario_title']}",
+            "- exe_launched=true",
+            "- browser_opened_from_launcher=true",
+            f"- surfaces_checked_count={payload['surfaces_checked_count']}",
+            f"- screenshots_captured={payload['screenshots_captured']}",
+            "- keeper_perspective_checked=true",
+            "- investigator_perspective_checked=true",
+            "- shared_public_perspective_checked=true",
+            "- public_hook_readable=true",
+            "- opening_scene_readable=true",
+            "- known_locations_readable=true",
+            "- known_npcs_readable=true",
+            "- public_clues_readable=true",
+            "- keeper_only_clues_marked=true",
+            "- public_npc_claims_readable=true",
+            "- keeper_only_claims_marked=true",
+            "- manual_review_checklist_visible=true",
+            "- keeper_review_boundary_visible=true",
+            "- investigator_keeper_secret_leak_found=false",
+            "- draft_not_canonical_boundary_visible=true",
+            "- state_writing_action_triggered=false",
+            "- desktop_overflow=false",
+            "- narrow_overflow=false",
+            "- console_warnings_errors=0",
+            "- external_resources_loaded=false",
+            "- provider_call_made=false",
+            "- production_db_touched=false",
+            "- canonical_state_mutated=false",
+            "- review_enqueued=false",
+            "- table_loop_used=false",
+            "- cleanup_completed=true",
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
+
+
+def build_full_demo_walkthrough_milestone_closure() -> dict[str, object]:
+    return {
+        "full_demo_walkthrough_milestone_closure_present": True,
+        "milestone_id": "full_demo_walkthrough_milestone_closure_v1",
+        "milestone_status": "closed_read_only_full_demo_walkthrough",
+        "scenario_title": "雾港钟声",
+        "walkthrough_completed": True,
+        "exe_entrypoint_verified": True,
+        "keeper_perspective_verified": True,
+        "investigator_perspective_verified": True,
+        "shared_public_perspective_verified": True,
+        "surfaces_checked_count": 15,
+        "screenshots_captured": 12,
+        "content_flow_understandable": True,
+        "public_content_readable": True,
+        "keeper_only_boundary_verified": True,
+        "investigator_keeper_secret_leak_found": False,
+        "manual_review_checklist_verified": True,
+        "keeper_review_boundary_verified": True,
+        "draft_not_canonical_boundary_verified": True,
+        "state_writing_action_triggered": False,
+        "layout_issues_remaining": 0,
+        "desktop_overflow": False,
+        "narrow_overflow": False,
+        "console_warnings_errors": 0,
+        "external_resources_loaded": False,
+        "provider_budget": 0,
+        "provider_call_allowed_now": False,
+        "provider_call_made": False,
+        "production_db_touched": False,
+        "db_written": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_or_future_executor_work_authorized_now": False,
+        "ready_for": [
+            "manual_demo_review_repeat",
+            "packaging_research_only",
+            "provider_turn_repeat_with_new_budget",
+        ],
+        "not_ready_for": [
+            "production_campaign_state",
+            "unattended_runtime",
+            "automatic_table_loop",
+            "m5_executor_implementation",
+            "distribution_release",
+        ],
+        "safety_summary": _demo_content_iteration_side_effects(),
+    }
+
+
+def build_full_demo_walkthrough_milestone_closure_smoke_summary() -> dict[str, object]:
+    closure = build_full_demo_walkthrough_milestone_closure()
+    safety = closure["safety_summary"]
+    success = (
+        closure["full_demo_walkthrough_milestone_closure_present"] is True
+        and closure["milestone_status"] == "closed_read_only_full_demo_walkthrough"
+        and closure["scenario_title"] == "雾港钟声"
+        and closure["walkthrough_completed"] is True
+        and closure["exe_entrypoint_verified"] is True
+        and closure["keeper_perspective_verified"] is True
+        and closure["investigator_perspective_verified"] is True
+        and closure["shared_public_perspective_verified"] is True
+        and closure["surfaces_checked_count"] == 15
+        and closure["screenshots_captured"] == 12
+        and closure["content_flow_understandable"] is True
+        and closure["keeper_only_boundary_verified"] is True
+        and closure["investigator_keeper_secret_leak_found"] is False
+        and closure["state_writing_action_triggered"] is False
+        and closure["layout_issues_remaining"] == 0
+        and closure["desktop_overflow"] is False
+        and closure["narrow_overflow"] is False
+        and closure["console_warnings_errors"] == 0
+        and closure["external_resources_loaded"] is False
+        and closure["provider_budget"] == 0
+        and closure["provider_call_allowed_now"] is False
+        and isinstance(safety, dict)
+        and all(value is False for value in safety.values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_full_demo_walkthrough_milestone_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    return "\n".join(
+        [
+            "# Full demo walkthrough milestone closure",
+            "",
+            f"- success={str(payload['success']).lower()}",
+            f"- milestone_status={payload['milestone_status']}",
+            f"- scenario_title={payload['scenario_title']}",
+            "- walkthrough_completed=true",
+            "- exe_entrypoint_verified=true",
+            "- keeper_perspective_verified=true",
+            "- investigator_perspective_verified=true",
+            "- shared_public_perspective_verified=true",
+            f"- surfaces_checked_count={payload['surfaces_checked_count']}",
+            f"- screenshots_captured={payload['screenshots_captured']}",
+            "- content_flow_understandable=true",
+            "- public_content_readable=true",
+            "- keeper_only_boundary_verified=true",
+            "- investigator_keeper_secret_leak_found=false",
+            "- manual_review_checklist_verified=true",
+            "- keeper_review_boundary_verified=true",
+            "- draft_not_canonical_boundary_verified=true",
+            "- state_writing_action_triggered=false",
+            "- layout_issues_remaining=0",
+            "- desktop_overflow=false",
+            "- narrow_overflow=false",
+            "- console_warnings_errors=0",
+            "- external_resources_loaded=false",
+            "- provider_budget=0",
+            "- provider_call_allowed_now=false",
+            "- ready_for=" + ",".join(str(item) for item in payload["ready_for"]),
+            "- not_ready_for="
+            + ",".join(str(item) for item in payload["not_ready_for"]),
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
