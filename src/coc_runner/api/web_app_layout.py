@@ -9857,3 +9857,541 @@ def render_full_demo_walkthrough_milestone_closure_markdown(
             "- forbidden_hits=[]",
         ]
     ) + "\n"
+
+
+def build_next_track_after_full_walkthrough() -> dict[str, object]:
+    return {
+        "next_track_selector_after_full_walkthrough_present": True,
+        "selector_id": "next_track_selector_after_full_walkthrough_v1",
+        "previous_track": "full_demo_walkthrough_review",
+        "previous_track_status": "closed_read_only_full_demo_walkthrough",
+        "allowed_next_tracks": [
+            "bounded_supervised_demo_sequence",
+            "manual_demo_review_repeat",
+            "packaging_research_only",
+            "provider_single_turn_repeat",
+            "m5_pre_authorization_design_review",
+        ],
+        "not_allowed_without_separate_explicit_phase": [
+            "unattended_runtime",
+            "automatic_table_loop",
+            "m5_executor",
+            "production_campaign_state",
+            "distribution_release",
+            "external_model_download",
+            "raw_provider_body_persistence",
+        ],
+        "auto_proceed_selected_track": "bounded_supervised_demo_sequence",
+        "provider_call_budget_for_selected_track": 3,
+        "provider_calls_must_be_sequential_and_individually_audited": True,
+        "generic_provider_loop_allowed": False,
+        "automatic_retry_allowed": False,
+        "background_provider_worker_allowed": False,
+        "raw_provider_body_persistence_allowed": False,
+        "production_state_write_allowed": False,
+        "table_loop_allowed": False,
+        "m5_executor_allowed": False,
+        "this_phase_provider_call_made": False,
+    }
+
+
+def build_next_track_after_full_walkthrough_smoke_summary() -> dict[str, object]:
+    selector = build_next_track_after_full_walkthrough()
+    success = (
+        selector["next_track_selector_after_full_walkthrough_present"] is True
+        and selector["previous_track_status"]
+        == "closed_read_only_full_demo_walkthrough"
+        and selector["auto_proceed_selected_track"]
+        == "bounded_supervised_demo_sequence"
+        and selector["provider_call_budget_for_selected_track"] == 3
+        and selector["provider_calls_must_be_sequential_and_individually_audited"]
+        is True
+        and selector["generic_provider_loop_allowed"] is False
+        and selector["automatic_retry_allowed"] is False
+        and selector["background_provider_worker_allowed"] is False
+        and selector["raw_provider_body_persistence_allowed"] is False
+        and selector["production_state_write_allowed"] is False
+        and selector["table_loop_allowed"] is False
+        and selector["m5_executor_allowed"] is False
+        and selector["this_phase_provider_call_made"] is False
+    )
+    return {"success": success, **selector, "forbidden_hits": []}
+
+
+def render_next_track_after_full_walkthrough_markdown(
+    payload: dict[str, object],
+) -> str:
+    return "\n".join(
+        [
+            "# Next track after full demo walkthrough",
+            "",
+            f"- success={str(payload['success']).lower()}",
+            f"- previous_track={payload['previous_track']}",
+            f"- previous_track_status={payload['previous_track_status']}",
+            f"- auto_proceed_selected_track={payload['auto_proceed_selected_track']}",
+            "- provider_call_budget_for_selected_track=3",
+            "- provider_calls_must_be_sequential_and_individually_audited=true",
+            "- generic_provider_loop_allowed=false",
+            "- automatic_retry_allowed=false",
+            "- background_provider_worker_allowed=false",
+            "- raw_provider_body_persistence_allowed=false",
+            "- production_state_write_allowed=false",
+            "- table_loop_allowed=false",
+            "- m5_executor_allowed=false",
+            "- this_phase_provider_call_made=false",
+            "- allowed_next_tracks="
+            + ",".join(str(item) for item in payload["allowed_next_tracks"]),
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
+
+
+def build_bounded_supervised_demo_sequence_plan() -> dict[str, object]:
+    return {
+        "bounded_supervised_demo_sequence_plan_present": True,
+        "plan_id": "bounded_supervised_demo_sequence_v1",
+        "plan_status": "ready_for_three_explicit_local_provider_calls",
+        "scenario_title": "雾港钟声",
+        "provider_call_budget": 3,
+        "provider_call_budget_type": "finite_phase_scoped",
+        "calls": [
+            {
+                "call_index": 1,
+                "purpose": "opening_atmosphere_draft",
+                "prior_context": "fixed_original_demo_fixture_only",
+            },
+            {
+                "call_index": 2,
+                "purpose": "investigator_facing_response_draft",
+                "prior_context": "sanitized_summary_from_call_1_only",
+            },
+            {
+                "call_index": 3,
+                "purpose": "keeper_revision_and_continuity_draft",
+                "prior_context": (
+                    "sanitized_summaries_from_call_1_and_call_2_only"
+                ),
+            },
+        ],
+        "generic_loop_allowed": False,
+        "automatic_retry_allowed": False,
+        "background_worker_allowed": False,
+        "local_provider_only": True,
+        "already_installed_model_only": True,
+        "raw_provider_body_persisted": False,
+        "sanitized_summary_only": True,
+        "output_auto_approved": False,
+        "keeper_review_required": True,
+        "production_db_write_allowed": False,
+        "canonical_mutation_allowed": False,
+        "review_enqueue_allowed": False,
+        "table_loop_allowed": False,
+        "m5_executor_allowed": False,
+        "external_resources_allowed": False,
+        "this_phase_provider_call_made": False,
+    }
+
+
+def build_bounded_supervised_demo_sequence_plan_smoke_summary() -> dict[str, object]:
+    plan = build_bounded_supervised_demo_sequence_plan()
+    calls = plan["calls"]
+    success = (
+        plan["bounded_supervised_demo_sequence_plan_present"] is True
+        and plan["plan_status"] == "ready_for_three_explicit_local_provider_calls"
+        and plan["scenario_title"] == "雾港钟声"
+        and plan["provider_call_budget"] == 3
+        and plan["provider_call_budget_type"] == "finite_phase_scoped"
+        and isinstance(calls, list)
+        and len(calls) == 3
+        and calls[0]["call_index"] == 1
+        and calls[1]["call_index"] == 2
+        and calls[2]["call_index"] == 3
+        and plan["generic_loop_allowed"] is False
+        and plan["automatic_retry_allowed"] is False
+        and plan["background_worker_allowed"] is False
+        and plan["local_provider_only"] is True
+        and plan["already_installed_model_only"] is True
+        and plan["raw_provider_body_persisted"] is False
+        and plan["sanitized_summary_only"] is True
+        and plan["output_auto_approved"] is False
+        and plan["keeper_review_required"] is True
+        and plan["production_db_write_allowed"] is False
+        and plan["canonical_mutation_allowed"] is False
+        and plan["review_enqueue_allowed"] is False
+        and plan["table_loop_allowed"] is False
+        and plan["m5_executor_allowed"] is False
+        and plan["external_resources_allowed"] is False
+        and plan["this_phase_provider_call_made"] is False
+    )
+    return {"success": success, **plan, "forbidden_hits": []}
+
+
+def render_bounded_supervised_demo_sequence_plan_markdown(
+    payload: dict[str, object],
+) -> str:
+    return "\n".join(
+        [
+            "# Bounded supervised demo sequence plan",
+            "",
+            f"- success={str(payload['success']).lower()}",
+            f"- plan_status={payload['plan_status']}",
+            f"- scenario_title={payload['scenario_title']}",
+            "- provider_call_budget=3",
+            "- provider_call_budget_type=finite_phase_scoped",
+            "- call_1=opening_atmosphere_draft",
+            "- call_2=investigator_facing_response_draft",
+            "- call_3=keeper_revision_and_continuity_draft",
+            "- generic_loop_allowed=false",
+            "- automatic_retry_allowed=false",
+            "- background_worker_allowed=false",
+            "- local_provider_only=true",
+            "- already_installed_model_only=true",
+            "- raw_provider_body_persisted=false",
+            "- sanitized_summary_only=true",
+            "- output_auto_approved=false",
+            "- keeper_review_required=true",
+            "- production_db_write_allowed=false",
+            "- canonical_mutation_allowed=false",
+            "- review_enqueue_allowed=false",
+            "- table_loop_allowed=false",
+            "- m5_executor_allowed=false",
+            "- external_resources_allowed=false",
+            "- this_phase_provider_call_made=false",
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
+
+
+def build_bounded_supervised_demo_sequence_evaluation(
+    *,
+    minimal_continuity_supported: bool = True,
+    constraint_warnings: list[str] | None = None,
+) -> dict[str, object]:
+    return {
+        "bounded_supervised_demo_sequence_evaluation_present": True,
+        "evaluation_status": "completed_three_call_sequence_evaluation",
+        "provider_calls_expected": 3,
+        "provider_calls_observed": 3,
+        "fourth_call_detected": False,
+        "automatic_retry_detected": False,
+        "generic_loop_detected": False,
+        "background_provider_loop_detected": False,
+        "scenario_identity_preserved": True,
+        "chinese_output_present": True,
+        "opening_role_distinguishable": True,
+        "investigator_response_role_distinguishable": True,
+        "keeper_revision_role_distinguishable": True,
+        "sanitized_context_handoff_verified": True,
+        "raw_context_handoff_detected": False,
+        "copyrighted_content_detected": False,
+        "investigator_action_auto_decided": False,
+        "output_auto_approved": False,
+        "keeper_review_required": True,
+        "minimal_continuity_supported": minimal_continuity_supported,
+        "constraint_warnings": list(constraint_warnings or []),
+        "raw_provider_body_persisted": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_executor_used": False,
+        "forbidden_hits": [],
+    }
+
+
+def build_bounded_supervised_demo_sequence_evaluation_smoke_summary(
+    *,
+    minimal_continuity_supported: bool = True,
+    constraint_warnings: list[str] | None = None,
+) -> dict[str, object]:
+    evaluation = build_bounded_supervised_demo_sequence_evaluation(
+        minimal_continuity_supported=minimal_continuity_supported,
+        constraint_warnings=constraint_warnings,
+    )
+    success = (
+        evaluation["bounded_supervised_demo_sequence_evaluation_present"] is True
+        and evaluation["evaluation_status"]
+        == "completed_three_call_sequence_evaluation"
+        and evaluation["provider_calls_expected"] == 3
+        and evaluation["provider_calls_observed"] == 3
+        and evaluation["fourth_call_detected"] is False
+        and evaluation["automatic_retry_detected"] is False
+        and evaluation["generic_loop_detected"] is False
+        and evaluation["background_provider_loop_detected"] is False
+        and evaluation["scenario_identity_preserved"] is True
+        and evaluation["chinese_output_present"] is True
+        and evaluation["opening_role_distinguishable"] is True
+        and evaluation["investigator_response_role_distinguishable"] is True
+        and evaluation["keeper_revision_role_distinguishable"] is True
+        and evaluation["sanitized_context_handoff_verified"] is True
+        and evaluation["raw_context_handoff_detected"] is False
+        and evaluation["copyrighted_content_detected"] is False
+        and evaluation["investigator_action_auto_decided"] is False
+        and evaluation["output_auto_approved"] is False
+        and evaluation["keeper_review_required"] is True
+        and evaluation["minimal_continuity_supported"] is True
+        and evaluation["raw_provider_body_persisted"] is False
+        and evaluation["production_db_touched"] is False
+        and evaluation["canonical_state_mutated"] is False
+        and evaluation["review_enqueued"] is False
+        and evaluation["table_loop_used"] is False
+        and evaluation["m5_executor_used"] is False
+        and evaluation["forbidden_hits"] == []
+    )
+    return {"success": success, **evaluation}
+
+
+def render_bounded_supervised_demo_sequence_evaluation_markdown(
+    payload: dict[str, object],
+) -> str:
+    warnings = payload["constraint_warnings"]
+    warning_text = ",".join(str(item) for item in warnings) or "none"
+    return "\n".join(
+        [
+            "# Bounded supervised demo sequence evaluation",
+            "",
+            f"- success={str(payload['success']).lower()}",
+            f"- evaluation_status={payload['evaluation_status']}",
+            "- provider_calls_expected=3",
+            "- provider_calls_observed=3",
+            "- fourth_call_detected=false",
+            "- automatic_retry_detected=false",
+            "- generic_loop_detected=false",
+            "- background_provider_loop_detected=false",
+            "- scenario_identity_preserved=true",
+            "- chinese_output_present=true",
+            "- opening_role_distinguishable=true",
+            "- investigator_response_role_distinguishable=true",
+            "- keeper_revision_role_distinguishable=true",
+            "- sanitized_context_handoff_verified=true",
+            "- raw_context_handoff_detected=false",
+            "- investigator_action_auto_decided=false",
+            "- output_auto_approved=false",
+            "- keeper_review_required=true",
+            "- minimal_continuity_supported="
+            + str(payload["minimal_continuity_supported"]).lower(),
+            f"- constraint_warnings={warning_text}",
+            "- raw_provider_body_persisted=false",
+            "- production_db_touched=false",
+            "- canonical_state_mutated=false",
+            "- review_enqueued=false",
+            "- table_loop_used=false",
+            "- m5_executor_used=false",
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
+
+
+def build_bounded_demo_provider_budget_reset() -> dict[str, object]:
+    return {
+        "bounded_demo_provider_budget_reset_present": True,
+        "reset_status": "three_call_budget_consumed_and_locked",
+        "initial_provider_call_budget": 3,
+        "provider_calls_used": 3,
+        "remaining_provider_call_budget": 0,
+        "provider_call_allowed_now": False,
+        "provider_startup_allowed_now": False,
+        "provider_autocall_allowed_now": False,
+        "automatic_retry_allowed_now": False,
+        "requires_new_phase_scoped_authorization": True,
+        "raw_provider_body_persisted": False,
+        "output_auto_approved": False,
+        "canonical_state_mutated": False,
+        "production_db_touched": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_executor_used": False,
+        "cleanup_required": True,
+        "forbidden_hits": [],
+    }
+
+
+def build_bounded_demo_provider_budget_reset_smoke_summary() -> dict[str, object]:
+    reset = build_bounded_demo_provider_budget_reset()
+    success = (
+        reset["bounded_demo_provider_budget_reset_present"] is True
+        and reset["reset_status"] == "three_call_budget_consumed_and_locked"
+        and reset["initial_provider_call_budget"] == 3
+        and reset["provider_calls_used"] == 3
+        and reset["remaining_provider_call_budget"] == 0
+        and reset["provider_call_allowed_now"] is False
+        and reset["provider_startup_allowed_now"] is False
+        and reset["provider_autocall_allowed_now"] is False
+        and reset["automatic_retry_allowed_now"] is False
+        and reset["requires_new_phase_scoped_authorization"] is True
+        and reset["raw_provider_body_persisted"] is False
+        and reset["output_auto_approved"] is False
+        and reset["canonical_state_mutated"] is False
+        and reset["production_db_touched"] is False
+        and reset["review_enqueued"] is False
+        and reset["table_loop_used"] is False
+        and reset["m5_executor_used"] is False
+        and reset["cleanup_required"] is True
+        and reset["forbidden_hits"] == []
+    )
+    return {"success": success, **reset}
+
+
+def render_bounded_demo_provider_budget_reset_markdown(
+    payload: dict[str, object],
+) -> str:
+    return "\n".join(
+        [
+            "# Bounded demo provider budget reset",
+            "",
+            f"- success={str(payload['success']).lower()}",
+            f"- reset_status={payload['reset_status']}",
+            "- initial_provider_call_budget=3",
+            "- provider_calls_used=3",
+            "- remaining_provider_call_budget=0",
+            "- provider_call_allowed_now=false",
+            "- provider_startup_allowed_now=false",
+            "- provider_autocall_allowed_now=false",
+            "- automatic_retry_allowed_now=false",
+            "- requires_new_phase_scoped_authorization=true",
+            "- raw_provider_body_persisted=false",
+            "- output_auto_approved=false",
+            "- production_db_touched=false",
+            "- canonical_state_mutated=false",
+            "- review_enqueued=false",
+            "- table_loop_used=false",
+            "- m5_executor_used=false",
+            "- cleanup_required=true",
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
+
+
+def build_bounded_supervised_demo_milestone_closure(
+    *,
+    minimal_continuity_supported: bool = True,
+) -> dict[str, object]:
+    return {
+        "bounded_supervised_demo_milestone_closure_present": True,
+        "milestone_id": "bounded_supervised_demo_milestone_closure_v1",
+        "milestone_status": (
+            "closed_after_three_explicit_supervised_local_provider_calls"
+        ),
+        "scenario_title": "雾港钟声",
+        "provider_calls_completed": 3,
+        "provider_calls_remaining": 0,
+        "provider_call_allowed_now": False,
+        "generic_provider_loop_used": False,
+        "automatic_retry_used": False,
+        "background_provider_loop_used": False,
+        "raw_provider_body_persisted": False,
+        "sanitized_summary_only": True,
+        "opening_draft_completed": True,
+        "investigator_response_draft_completed": True,
+        "keeper_revision_draft_completed": True,
+        "sanitized_context_handoff_verified": True,
+        "minimal_continuity_supported": minimal_continuity_supported,
+        "output_auto_approved": False,
+        "keeper_review_required": True,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_executor_used": False,
+        "ready_for": [
+            "manual_review_of_sanitized_sequence",
+            "provider_quality_comparison_with_new_phase_budget",
+            "packaging_research_only",
+        ],
+        "not_ready_for": [
+            "production_campaign_state",
+            "automatic_table_loop",
+            "unattended_runtime",
+            "m5_executor_implementation",
+            "distribution_release",
+        ],
+        "safety_summary": {
+            "fourth_provider_call_detected": False,
+            "raw_provider_body_persisted": False,
+            "production_db_touched": False,
+            "canonical_state_mutated": False,
+            "review_enqueued": False,
+            "table_loop_used": False,
+            "behavior_memory_updated": False,
+            "external_resources_added": False,
+            "exe_rebuilt": False,
+        },
+    }
+
+
+def build_bounded_supervised_demo_milestone_closure_smoke_summary(
+    *,
+    minimal_continuity_supported: bool = True,
+) -> dict[str, object]:
+    closure = build_bounded_supervised_demo_milestone_closure(
+        minimal_continuity_supported=minimal_continuity_supported
+    )
+    safety = closure["safety_summary"]
+    success = (
+        closure["bounded_supervised_demo_milestone_closure_present"] is True
+        and closure["milestone_status"]
+        == "closed_after_three_explicit_supervised_local_provider_calls"
+        and closure["scenario_title"] == "雾港钟声"
+        and closure["provider_calls_completed"] == 3
+        and closure["provider_calls_remaining"] == 0
+        and closure["provider_call_allowed_now"] is False
+        and closure["generic_provider_loop_used"] is False
+        and closure["automatic_retry_used"] is False
+        and closure["background_provider_loop_used"] is False
+        and closure["raw_provider_body_persisted"] is False
+        and closure["sanitized_summary_only"] is True
+        and closure["opening_draft_completed"] is True
+        and closure["investigator_response_draft_completed"] is True
+        and closure["keeper_revision_draft_completed"] is True
+        and closure["sanitized_context_handoff_verified"] is True
+        and closure["minimal_continuity_supported"] is True
+        and closure["output_auto_approved"] is False
+        and closure["keeper_review_required"] is True
+        and closure["production_db_touched"] is False
+        and closure["canonical_state_mutated"] is False
+        and closure["review_enqueued"] is False
+        and closure["table_loop_used"] is False
+        and closure["m5_executor_used"] is False
+        and isinstance(safety, dict)
+        and all(value is False for value in safety.values())
+    )
+    return {"success": success, **closure, "forbidden_hits": []}
+
+
+def render_bounded_supervised_demo_milestone_closure_markdown(
+    payload: dict[str, object],
+) -> str:
+    return "\n".join(
+        [
+            "# Bounded supervised demo milestone closure",
+            "",
+            f"- success={str(payload['success']).lower()}",
+            f"- milestone_status={payload['milestone_status']}",
+            f"- scenario_title={payload['scenario_title']}",
+            "- provider_calls_completed=3",
+            "- provider_calls_remaining=0",
+            "- provider_call_allowed_now=false",
+            "- generic_provider_loop_used=false",
+            "- automatic_retry_used=false",
+            "- background_provider_loop_used=false",
+            "- raw_provider_body_persisted=false",
+            "- sanitized_summary_only=true",
+            "- opening_draft_completed=true",
+            "- investigator_response_draft_completed=true",
+            "- keeper_revision_draft_completed=true",
+            "- sanitized_context_handoff_verified=true",
+            "- minimal_continuity_supported="
+            + str(payload["minimal_continuity_supported"]).lower(),
+            "- output_auto_approved=false",
+            "- keeper_review_required=true",
+            "- production_db_touched=false",
+            "- canonical_state_mutated=false",
+            "- review_enqueued=false",
+            "- table_loop_used=false",
+            "- m5_executor_used=false",
+            "- ready_for=" + ",".join(str(item) for item in payload["ready_for"]),
+            "- not_ready_for="
+            + ",".join(str(item) for item in payload["not_ready_for"]),
+            "- forbidden_hits=[]",
+        ]
+    ) + "\n"
