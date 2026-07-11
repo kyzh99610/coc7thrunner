@@ -8617,6 +8617,60 @@ def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
               </article>
             </div>
           </section>
+          <section
+            class="surface bounded-demo-dry-run-cli"
+            data-dry-run-cli-status="connected"
+            data-cli-network-enabled="false"
+            data-cli-provider-execution-enabled="false"
+          >
+            <div class="surface-header">
+              <div>
+                <p class="eyebrow">Network-free developer inspection</p>
+                <h2>Developer dry-run CLI：已接入</h2>
+                <p>模式：仅准备检查</p>
+              </div>
+              <span class="tag success">默认 variant：Guardrailed</span>
+            </div>
+            <div class="metric-grid">
+              <article class="metric">
+                <p class="metric-label">Transport</p>
+                <strong>0</strong>
+                <span>不会调用 transport</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Provider calls</p>
+                <strong>0</strong>
+                <span>不会调用 provider</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Provider budget</p>
+                <strong>0</strong>
+                <span>当前 provider budget：0</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Runtime</p>
+                <strong>dry-run</strong>
+                <span>不是 production runtime</span>
+              </article>
+            </div>
+            <div class="content-grid">
+              <article class="list-card">
+                <h3>固定输入与选择</h3>
+                <p>Baseline：可显式检查</p>
+                <p>只使用内置 original-demo 公开安全 fixture</p>
+                <p>不接受任意 context、endpoint 或 URL</p>
+                <p>不包含 execute flag</p>
+                <p><code>python -m coc_runner.cli.ai_sandbox_bounded_demo_dry_run --json</code></p>
+              </article>
+              <article class="list-card">
+                <h3>执行隔离</h3>
+                <p>不会启动 Ollama</p>
+                <p>不会显示或保存 rendered prompt</p>
+                <p>未接入 Web execution action</p>
+                <p><code>dry_run_only=true · network_free=true</code></p>
+              </article>
+            </div>
+          </section>
           <section class="surface bounded-sequence-budget">
             <div class="surface-header">
               <div>
