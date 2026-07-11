@@ -30,8 +30,8 @@ def test_bounded_demo_prompt_adoption_status_is_visible_and_read_only(
         "本页面不会触发 provider call",
         "bounded-demo selector 已接入",
         "推荐默认已记录到 dev-only selector",
-        "尚无可调用的 bounded-demo runtime path",
-        "runtime_scope=selector_only_no_callable_runtime",
+        "callable request preparation 已接入；execution path 仍未包含",
+        "selector_runtime_scope=selector_only_no_callable_runtime",
         (
             "preferred_prompt_file="
             "bounded_demo_investigator_response_guardrailed_user_prompt.txt"
@@ -41,6 +41,7 @@ def test_bounded_demo_prompt_adoption_status_is_visible_and_read_only(
         assert copy in html
 
     assert "runtime integrated" not in html
+    assert "尚无可调用的 bounded-demo runtime path" not in html
     assert "未来 Investigator-response draft 默认使用 Guardrailed" not in html
     assert "<form" not in html.lower()
     assert "<button" not in html.lower()

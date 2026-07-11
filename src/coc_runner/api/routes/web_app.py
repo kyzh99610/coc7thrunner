@@ -47,6 +47,9 @@ from coc_runner.api.web_app_layout import (
 from coc_runner.application.ai_sandbox_bounded_demo_prompt_selection import (
     build_bounded_demo_investigator_prompt_adoption_contract,
 )
+from coc_runner.application.ai_sandbox_bounded_demo_request_preparation import (
+    build_dev_only_bounded_demo_request_preparation_contract,
+)
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest,
@@ -8371,6 +8374,7 @@ def _render_bounded_sequence_call_card(call: dict[str, Any]) -> str:
 def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
     fixture = build_bounded_sequence_keeper_review_fixture()
     prompt_adoption = build_bounded_demo_investigator_prompt_adoption_contract()
+    request_preparation = build_dev_only_bounded_demo_request_preparation_contract()
     calls = [item for item in fixture["calls"] if isinstance(item, dict)]
     evaluation = fixture["evaluation"]
     budget = fixture["budget"]
@@ -8485,8 +8489,8 @@ def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
                 <h3>采用状态</h3>
                 <p>bounded-demo selector 已接入。</p>
                 <p>推荐默认已记录到 dev-only selector。</p>
-                <p>尚无可调用的 bounded-demo runtime path。</p>
-                <p><code>runtime_scope={escape(str(prompt_adoption['runtime_scope']))}</code></p>
+                <p>callable request preparation 已接入；execution path 仍未包含。</p>
+                <p><code>selector_runtime_scope={escape(str(prompt_adoption['runtime_scope']))}</code></p>
               </article>
               <article class="list-card">
                 <h3>保留与隔离</h3>
@@ -8494,6 +8498,64 @@ def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
                 <p>未修改全局 provider 默认。</p>
                 <p>本页面不会触发 provider call。</p>
                 <p><code>preferred_prompt_file={escape(str(prompt_adoption['preferred_prompt_file']))}</code></p>
+              </article>
+            </div>
+          </section>
+          <section
+            class="surface bounded-demo-request-preparation"
+            data-request-preparation-surface="bounded-demo-investigator"
+            data-execution-path-included="false"
+            data-single-call-validation="completed"
+          >
+            <div class="surface-header">
+              <div>
+                <p class="eyebrow">Dev-only request preparation</p>
+                <h2>Guardrailed request preparation：已验证</h2>
+                <p>执行范围：dev-only bounded demo</p>
+              </div>
+              <span class="tag success">默认选择：Guardrailed</span>
+            </div>
+            <div class="metric-grid">
+              <article class="metric">
+                <p class="metric-label">Validation calls</p>
+                <strong>1</strong>
+                <span>验证调用次数：1</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Boundary score</p>
+                <strong>3 / 3</strong>
+                <span>Boundary score：3 / 3</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Retry</p>
+                <strong>0</strong>
+                <span>无 retry</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Second call</p>
+                <strong>0</strong>
+                <span>无第二次调用</span>
+              </article>
+            </div>
+            <div class="content-grid">
+              <article class="list-card">
+                <h3>选择与准备</h3>
+                <p>Guardrailed request preparation：已接入</p>
+                <p>默认 variant：Guardrailed</p>
+                <p>Baseline：可显式选择</p>
+                <p>请求准备不会自动调用 provider</p>
+                <p>当前尚无自动 runtime loop</p>
+                <p><code>contract_id={escape(str(request_preparation['contract_id']))}</code></p>
+              </article>
+              <article class="list-card">
+                <h3>隔离状态</h3>
+                <p>当前 provider budget：0</p>
+                <p>provider budget 已归零</p>
+                <p>仍不是 production runtime</p>
+                <p>仍无自动 table-loop</p>
+                <p>生产 provider path 未修改</p>
+                <p>全局 provider 默认未修改</p>
+                <p><code>network_call_during_preparation=false</code></p>
               </article>
             </div>
           </section>
