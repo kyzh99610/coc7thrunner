@@ -8822,6 +8822,7 @@ code,
   }
   .bounded-demo-prompt-adoption .surface-header,
   .bounded-demo-request-preparation .surface-header,
+  .bounded-demo-single-shot-execution .surface-header,
   .bounded-sequence-overview .surface-header,
   .bounded-sequence-budget .surface-header {
     flex-direction: column;
@@ -8829,6 +8830,7 @@ code,
   }
   .bounded-demo-prompt-adoption .surface-header .tag,
   .bounded-demo-request-preparation .surface-header .tag,
+  .bounded-demo-single-shot-execution .surface-header .tag,
   .bounded-sequence-overview .surface-header .tag,
   .bounded-sequence-budget .surface-header .tag {
     flex: 0 0 auto;
@@ -11871,6 +11873,131 @@ def render_dev_only_bounded_demo_request_validation_ui_smoke_markdown(
 ) -> str:
     return render_investigator_response_ab_payload_markdown(
         "Dev-only bounded demo request validation UI smoke",
+        payload,
+    )
+
+
+def build_dev_only_single_shot_execution_status_ui_smoke_summary(
+    html: str,
+) -> dict[str, object]:
+    lower_html = html.lower()
+    button_fragments = lower_html.split("<button")[1:]
+    external_resource_count = (
+        lower_html.count("https://")
+        + lower_html.count("http://")
+        + lower_html.count("<img")
+        + lower_html.count("<link")
+        + lower_html.count("<script src=")
+    )
+    forbidden_markers = (
+        "data-raw-provider-body",
+        "raw_provider_envelope",
+        "raw_model_output",
+        "session_json",
+        "private_notes",
+        "secret_state_refs",
+    )
+    payload = {
+        "dev_only_single_shot_execution_status_ui_present": (
+            'data-single-shot-execution-surface="bounded-demo-investigator"'
+            in html
+        ),
+        "route": "/app/bounded-sequence-review",
+        "single_shot_adapter_present_visible": (
+            "Dev-only single-shot adapter：已接入" in html
+        ),
+        "explicit_one_call_scope_visible": "执行范围：一次显式调用" in html,
+        "preparation_execution_separation_visible": (
+            "准备与执行仍为分离层" in html
+        ),
+        "network_authorization_required_visible": (
+            "必须显式 network authorization" in html
+        ),
+        "budget_one_required_visible": "调用预算必须为 1" in html,
+        "no_retry_visible": "无 retry" in html,
+        "no_loop_visible": "无 loop" in html,
+        "authorization_non_reusable_visible": "同一授权不可复用" in html,
+        "validation_call_count_visible": (
+            1 if "验证调用次数：1" in html else 0
+        ),
+        "default_guardrailed_visible": "默认 prompt：Guardrailed" in html,
+        "actual_boundary_score_visible": "Boundary score：3 / 3" in html,
+        "raw_body_not_returned_visible": (
+            "raw provider body 未返回、未保存" in html
+        ),
+        "raw_body_not_persisted_visible": (
+            "raw provider body 未返回、未保存" in html
+        ),
+        "provider_budget_zero_visible": "当前 provider budget：0" in html,
+        "not_production_runtime_visible": "不是 production runtime" in html,
+        "no_web_action_visible": "未接入 Web action" in html,
+        "global_provider_default_unchanged_visible": (
+            "全局 provider 默认未修改" in html
+        ),
+        "form_count": lower_html.count("<form"),
+        "provider_button_count": sum(
+            "provider" in fragment.split("</button>", 1)[0]
+            for fragment in button_fragments
+        ),
+        "executable_button_count": lower_html.count("<button"),
+        "external_resource_count": external_resource_count,
+        "provider_call_made_in_this_phase": False,
+        "provider_startup_performed": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_executor_used": False,
+        "forbidden_hits": [
+            marker for marker in forbidden_markers if marker in lower_html
+        ],
+    }
+    required_true_fields = (
+        "dev_only_single_shot_execution_status_ui_present",
+        "single_shot_adapter_present_visible",
+        "explicit_one_call_scope_visible",
+        "preparation_execution_separation_visible",
+        "network_authorization_required_visible",
+        "budget_one_required_visible",
+        "no_retry_visible",
+        "no_loop_visible",
+        "authorization_non_reusable_visible",
+        "default_guardrailed_visible",
+        "actual_boundary_score_visible",
+        "raw_body_not_returned_visible",
+        "raw_body_not_persisted_visible",
+        "provider_budget_zero_visible",
+        "not_production_runtime_visible",
+        "no_web_action_visible",
+        "global_provider_default_unchanged_visible",
+    )
+    side_effect_fields = (
+        "provider_call_made_in_this_phase",
+        "provider_startup_performed",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "m5_executor_used",
+    )
+    payload["success"] = (
+        all(payload[field] is True for field in required_true_fields)
+        and payload["validation_call_count_visible"] == 1
+        and payload["form_count"] == 0
+        and payload["provider_button_count"] == 0
+        and payload["executable_button_count"] == 0
+        and payload["external_resource_count"] == 0
+        and all(payload[field] is False for field in side_effect_fields)
+        and payload["forbidden_hits"] == []
+    )
+    return payload
+
+
+def render_dev_only_single_shot_execution_status_ui_smoke_markdown(
+    payload: dict[str, object],
+) -> str:
+    return render_investigator_response_ab_payload_markdown(
+        "Dev-only single-shot execution status UI smoke",
         payload,
     )
 

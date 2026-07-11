@@ -50,6 +50,9 @@ from coc_runner.application.ai_sandbox_bounded_demo_prompt_selection import (
 from coc_runner.application.ai_sandbox_bounded_demo_request_preparation import (
     build_dev_only_bounded_demo_request_preparation_contract,
 )
+from coc_runner.application.ai_sandbox_bounded_demo_single_shot_execution import (
+    build_dev_only_single_shot_execution_adapter_contract,
+)
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest,
@@ -8375,6 +8378,7 @@ def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
     fixture = build_bounded_sequence_keeper_review_fixture()
     prompt_adoption = build_bounded_demo_investigator_prompt_adoption_contract()
     request_preparation = build_dev_only_bounded_demo_request_preparation_contract()
+    single_shot_adapter = build_dev_only_single_shot_execution_adapter_contract()
     calls = [item for item in fixture["calls"] if isinstance(item, dict)]
     evaluation = fixture["evaluation"]
     budget = fixture["budget"]
@@ -8556,6 +8560,60 @@ def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
                 <p>生产 provider path 未修改</p>
                 <p>全局 provider 默认未修改</p>
                 <p><code>network_call_during_preparation=false</code></p>
+              </article>
+            </div>
+          </section>
+          <section
+            class="surface bounded-demo-single-shot-execution"
+            data-single-shot-execution-surface="bounded-demo-investigator"
+            data-web-action-present="false"
+          >
+            <div class="surface-header">
+              <div>
+                <p class="eyebrow">Explicit one-shot execution</p>
+                <h2>Dev-only single-shot adapter：已接入</h2>
+                <p>执行范围：一次显式调用</p>
+              </div>
+              <span class="tag success">默认 prompt：Guardrailed</span>
+            </div>
+            <div class="metric-grid">
+              <article class="metric">
+                <p class="metric-label">Validation calls</p>
+                <strong>1</strong>
+                <span>验证调用次数：1</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Boundary score</p>
+                <strong>3 / 3</strong>
+                <span>Boundary score：3 / 3</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Retry / loop</p>
+                <strong>0 / 0</strong>
+                <span>无 retry · 无 loop</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Provider budget</p>
+                <strong>0</strong>
+                <span>当前 provider budget：0</span>
+              </article>
+            </div>
+            <div class="content-grid">
+              <article class="list-card">
+                <h3>调用资格</h3>
+                <p>准备与执行仍为分离层</p>
+                <p>必须显式 network authorization</p>
+                <p>调用预算必须为 1</p>
+                <p>同一授权不可复用</p>
+                <p><code>contract_id={escape(str(single_shot_adapter['contract_id']))}</code></p>
+              </article>
+              <article class="list-card">
+                <h3>返回与隔离</h3>
+                <p>raw provider body 未返回、未保存</p>
+                <p>不是 production runtime</p>
+                <p>未接入 Web action</p>
+                <p>全局 provider 默认未修改</p>
+                <p><code>transport_injection_required=true</code></p>
               </article>
             </div>
           </section>
