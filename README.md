@@ -53,7 +53,10 @@ Windows-specific setup and repair:
 
 该命令只准备固定 `original-demo` 请求并显示公开安全 metadata；不会创建
 transport、启动或调用 Ollama，也不会消费 provider budget。需要机器可读输出时追加
-`--json`。
+`--json`。检查结果中的下一步命令会保留当前选择的 variant、fixture 与 model；JSON
+输出同时提供可直接执行的 `next_command` 字段。
+其中 prompt 内边界提示与执行安全边界会分开显示；即使检查 baseline 对照，执行结果
+仍不会自动批准，并且始终需要 Keeper 审查。
 
 只有 operator 已确认本地 Ollama 与模型可用时，才显式执行一次：
 

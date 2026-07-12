@@ -24,7 +24,9 @@ from coc_runner.cli.ai_sandbox_bounded_demo_execute_once import (
 )
 
 
-MODULE_COMMAND = "python -m coc_runner.cli.bounded_demo"
+MODULE_COMMAND = (
+    r".\.venv\Scripts\python.exe -m coc_runner.cli.bounded_demo"
+)
 INSPECT_COMMAND = f"{MODULE_COMMAND} inspect"
 EXECUTE_COMMAND = (
     f"{MODULE_COMMAND} execute-once --authorize-localhost --budget 1 "
@@ -68,6 +70,7 @@ class OperatorErrorSpec:
     boundary_zh: str
     next_step_zh: str
     exit_code: int
+    next_command: str | None = None
 
 
 def _spec(
@@ -77,6 +80,8 @@ def _spec(
     boundary: str,
     next_step: str,
     exit_code: int = EXIT_USAGE_ERROR,
+    *,
+    next_command: str | None = None,
 ) -> OperatorErrorSpec:
     return OperatorErrorSpec(
         code=code,
@@ -85,6 +90,7 @@ def _spec(
         boundary_zh=boundary,
         next_step_zh=next_step,
         exit_code=exit_code,
+        next_command=next_command,
     )
 
 
@@ -95,6 +101,7 @@ _ERROR_SPECS: dict[str, OperatorErrorSpec] = {
         "需要明确选择 inspect 或 execute-once。",
         "CLI 不会根据环境自动猜测是否应调用 provider。",
         f"先运行 `{INSPECT_COMMAND}`；查看全部选项可运行 `{MODULE_COMMAND} --help`。",
+        next_command=INSPECT_COMMAND,
     ),
     "invalid_arguments": _spec(
         "bounded_demo_invalid_arguments",
@@ -102,6 +109,7 @@ _ERROR_SPECS: dict[str, OperatorErrorSpec] = {
         "参数缺失、格式错误，或包含本 CLI 不支持的选项。",
         "不接受任意 endpoint、prompt、context、stdin、output file、retry 或循环参数。",
         f"运行 `{MODULE_COMMAND} --help` 或对应子命令的 `--help`。",
+        next_command=f"{MODULE_COMMAND} --help",
     ),
     "unsupported_variant": _spec(
         "bounded_demo_variant_unsupported",
@@ -109,6 +117,7 @@ _ERROR_SPECS: dict[str, OperatorErrorSpec] = {
         "当前只保留 baseline 与 guardrailed 两个确定性 selector。",
         "未知 variant 会被拒绝，不会静默 fallback，也不会创建 transport。",
         f"运行 `{INSPECT_COMMAND} --variant guardrailed`。",
+        next_command=f"{INSPECT_COMMAND} --variant guardrailed",
     ),
     "unsupported_fixture": _spec(
         "bounded_demo_fixture_unsupported",
@@ -116,6 +125,7 @@ _ERROR_SPECS: dict[str, OperatorErrorSpec] = {
         "当前短入口只允许内置 original-demo 公开安全 fixture。",
         "CLI 不接受任意场景文件、context file 或 stdin。",
         f"运行 `{INSPECT_COMMAND} --fixture {DEFAULT_FIXTURE}`。",
+        next_command=f"{INSPECT_COMMAND} --fixture {DEFAULT_FIXTURE}",
     ),
     "invalid_model": _spec(
         "bounded_demo_model_label_invalid",
@@ -123,6 +133,7 @@ _ERROR_SPECS: dict[str, OperatorErrorSpec] = {
         "模型标签必须是简短的本地 Ollama 标识，不得包含空白或控制字符。",
         "CLI 不会下载模型，也不会把无效标签传给 provider。",
         f"先运行 `{INSPECT_COMMAND} --model {DEFAULT_MODEL}`。",
+        next_command=f"{INSPECT_COMMAND} --model {DEFAULT_MODEL}",
     ),
     "network_authorization_required": _spec(
         "bounded_demo_network_authorization_required",
@@ -130,6 +141,7 @@ _ERROR_SPECS: dict[str, OperatorErrorSpec] = {
         "execute-once 必须显式提供 --authorize-localhost。",
         "没有明确网络授权时，CLI 会在创建 transport 前停止。",
         f"确认本地服务后运行 `{EXECUTE_COMMAND}`。",
+        next_command=EXECUTE_COMMAND,
     ),
     "invalid_call_budget": _spec(
         "bounded_demo_budget_must_equal_one",
@@ -137,6 +149,7 @@ _ERROR_SPECS: dict[str, OperatorErrorSpec] = {
         "execute-once 不接受缺失、0、负数或大于 1 的预算。",
         "预算不能默认、累计或隐式扩展；同一授权只允许一次调用。",
         f"使用 `--budget 1`，完整示例：`{EXECUTE_COMMAND}`。",
+        next_command=EXECUTE_COMMAND,
     ),
     "confirmation_required": _spec(
         "bounded_demo_confirmation_required",
@@ -144,6 +157,7 @@ _ERROR_SPECS: dict[str, OperatorErrorSpec] = {
         f"必须明确输入固定确认 token {CONFIRMATION_TOKEN}。",
         "CLI 不提供自动确认，也不会从环境变量或配置文件补全 token。",
         f"完整示例：`{EXECUTE_COMMAND}`。",
+        next_command=EXECUTE_COMMAND,
     ),
     "invalid_timeout": _spec(
         "bounded_demo_timeout_invalid",
@@ -151,6 +165,9 @@ _ERROR_SPECS: dict[str, OperatorErrorSpec] = {
         "timeout 必须是 1 到 120 秒之间的整数。",
         "有界 timeout 不会转化为自动 retry。",
         f"运行 `{EXECUTE_COMMAND} --timeout {DEFAULT_SINGLE_SHOT_TIMEOUT_SECONDS}`。",
+        next_command=(
+            f"{EXECUTE_COMMAND} --timeout {DEFAULT_SINGLE_SHOT_TIMEOUT_SECONDS}"
+        ),
     ),
     "prompt_missing": _spec(
         "bounded_demo_prompt_missing",
@@ -345,8 +362,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     execute.add_argument(
         "--timeout",
-        type=int,
-        default=DEFAULT_SINGLE_SHOT_TIMEOUT_SECONDS,
+        default=str(DEFAULT_SINGLE_SHOT_TIMEOUT_SECONDS),
         help="有界 timeout 秒数，范围 1-120；不会触发 retry",
     )
     return parser
@@ -426,6 +442,10 @@ def run_bounded_demo_cli(
             validation_error,
             subcommand=args.operator_command,
             as_json=bool(args.json),
+            next_command_override=_validation_next_command(
+                args,
+                validation_error,
+            ),
         )
 
     try:
@@ -484,13 +504,13 @@ def _validate_arguments(args: argparse.Namespace) -> OperatorErrorSpec | None:
         return _ERROR_SPECS["invalid_call_budget"]
     if args.confirm != CONFIRMATION_TOKEN:
         return _ERROR_SPECS["confirmation_required"]
-    if (
-        isinstance(args.timeout, bool)
-        or not isinstance(args.timeout, int)
-        or args.timeout < 1
-        or args.timeout > 120
-    ):
+    try:
+        normalized_timeout = int(args.timeout)
+    except (TypeError, ValueError):
         return _ERROR_SPECS["invalid_timeout"]
+    if isinstance(args.timeout, bool) or not 1 <= normalized_timeout <= 120:
+        return _ERROR_SPECS["invalid_timeout"]
+    args.timeout = normalized_timeout
     return None
 
 
@@ -562,16 +582,21 @@ def _enrich_success_payload(
     subcommand: str,
 ) -> dict[str, object]:
     enriched = dict(payload)
+    next_command = (
+        _build_execute_command(payload)
+        if subcommand == "inspect"
+        else None
+    )
     enriched.update(
         {
             "entrypoint": "bounded_demo",
             "ok": True,
             "operator_subcommand": subcommand,
-            "operator_next_step": (
-                EXECUTE_COMMAND
-                if subcommand == "inspect"
-                else "在 /app/bounded-sequence-review 进行 Keeper 复核"
-            ),
+            "next_command": next_command,
+            "operator_next_step": next_command
+            or "在 /app/bounded-sequence-review 进行 Keeper 复核",
+            "keeper_review_required": True,
+            "output_auto_approved": False,
             "raw_provider_body_output": False,
             "raw_provider_body_persisted": False,
             "rendered_prompt_output": False,
@@ -579,6 +604,65 @@ def _enrich_success_payload(
         }
     )
     return enriched
+
+
+def _build_execute_command(metadata: Mapping[str, object]) -> str:
+    return _build_execute_command_for_selection(
+        variant=str(metadata["selected_variant"]),
+        fixture=str(metadata["fixture"]),
+        model=str(metadata["model"]),
+    )
+
+
+def _build_execute_command_for_selection(
+    *,
+    variant: str,
+    fixture: str,
+    model: str,
+    timeout: int | None = None,
+) -> str:
+    timeout_parts = (
+        ("--timeout", str(timeout))
+        if timeout is not None
+        else ()
+    )
+    return " ".join(
+        (
+            EXECUTE_COMMAND,
+            "--variant",
+            variant,
+            "--fixture",
+            fixture,
+            "--model",
+            model,
+            *timeout_parts,
+        )
+    )
+
+
+def _validation_next_command(
+    args: argparse.Namespace,
+    spec: OperatorErrorSpec,
+) -> str | None:
+    dynamic_specs = {
+        _ERROR_SPECS["network_authorization_required"].code,
+        _ERROR_SPECS["invalid_call_budget"].code,
+        _ERROR_SPECS["confirmation_required"].code,
+        _ERROR_SPECS["invalid_timeout"].code,
+    }
+    if spec.code not in dynamic_specs:
+        return None
+    timeout = (
+        DEFAULT_SINGLE_SHOT_TIMEOUT_SECONDS
+        if spec.code == _ERROR_SPECS["invalid_timeout"].code
+        else None
+    )
+    return _build_execute_command_for_selection(
+        variant=args.variant,
+        fixture=args.fixture,
+        model=args.model,
+        timeout=timeout,
+    )
 
 
 def _legacy_error_spec(payload: Mapping[str, object]) -> OperatorErrorSpec:
@@ -612,10 +696,17 @@ def _write_operator_error(
     subcommand: str | None,
     as_json: bool,
     legacy_metadata: Mapping[str, object] | None = None,
+    next_command_override: str | None = None,
 ) -> int:
     legacy = legacy_metadata or {}
     authorization_consumed = bool(legacy.get("authorization_consumed", False))
     remaining = legacy.get("provider_budget_remaining", 0)
+    next_command = next_command_override or spec.next_command
+    next_step = (
+        "修正上述 preflight 条件后，使用下方命令重新运行。"
+        if next_command_override is not None
+        else spec.next_step_zh
+    )
     payload = {
         "authorization_consumed": authorization_consumed,
         "dev_only": True,
@@ -623,7 +714,8 @@ def _write_operator_error(
         "error_code": spec.code,
         "exit_code": spec.exit_code,
         "message_zh": spec.title_zh,
-        "next_step_zh": spec.next_step_zh,
+        "next_command": next_command,
+        "next_step_zh": next_step,
         "ok": False,
         "operator_subcommand": subcommand,
         "provider_budget_remaining": remaining,
@@ -638,13 +730,19 @@ def _write_operator_error(
     if as_json:
         stream.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
     else:
+        copy_command = (
+            (f"可复制命令：{next_command}",)
+            if next_command is not None
+            else ()
+        )
         stream.write(
             "\n".join(
                 (
                     f"无法继续：{spec.title_zh}",
                     f"发生了什么：{spec.reason_zh}",
                     f"安全边界：{spec.boundary_zh}",
-                    f"下一步：{spec.next_step_zh}",
+                    f"下一步：{next_step}",
+                    *copy_command,
                     f"错误代码：{spec.code}",
                 )
             )
@@ -662,19 +760,20 @@ def _render_inspect_success(metadata: Mapping[str, object]) -> str:
             "Bounded Demo 检查完成",
             "状态：零网络，仅准备检查",
             f"Fixture：{metadata['fixture']}",
-            f"默认 prompt：{metadata['selected_variant']}",
+            f"当前 Prompt variant：{metadata['selected_variant']}",
             f"Prompt 文件：{metadata['prompt_file']}",
             f"Prompt SHA-256：{metadata['prompt_sha256']}",
             f"本地模型标签：{metadata['model']}",
             (
-                "安全要求："
+                "Prompt 内边界提示："
                 f"AI 草稿={_bool_text(boundaries.get('ai_draft'))}，"
                 f"非正式状态={_bool_text(boundaries.get('noncanonical'))}，"
                 f"Keeper 审查={_bool_text(boundaries.get('keeper_review'))}"
             ),
+            "执行安全边界：结果不自动批准，始终需要 Keeper 审查",
             "网络调用：0 · Transport：0 · Provider budget 消费：0",
             "Rendered prompt：未显示、未保存",
-            f"下一步：如需显式执行一次，运行 `{EXECUTE_COMMAND}`。",
+            f"下一步命令：{metadata['next_command']}",
         )
     ) + "\n"
 

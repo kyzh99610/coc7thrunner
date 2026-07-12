@@ -178,10 +178,12 @@ def test_inspect_human_output_is_chinese_and_network_free(
     assert stderr == ""
     assert "Bounded Demo 检查完成" in stdout
     assert "状态：零网络" in stdout
-    assert "默认 prompt：guardrailed" in stdout
+    assert "当前 Prompt variant：guardrailed" in stdout
+    assert "Prompt 内边界提示：" in stdout
+    assert "执行安全边界：结果不自动批准，始终需要 Keeper 审查" in stdout
     assert "网络调用：0" in stdout
     assert "Provider budget 消费：0" in stdout
-    assert cli.EXECUTE_COMMAND in stdout
+    assert f"{cli.EXECUTE_COMMAND} --variant guardrailed" in stdout
     assert transport.calls == []  # type: ignore[attr-defined]
 
 
@@ -199,10 +201,39 @@ def test_inspect_json_is_safe_and_deterministic() -> None:
     assert payload["provider_call_performed"] is False
     assert payload["transport_invocation_performed"] is False
     assert payload["provider_budget_consumed"] == 0
+    assert payload["next_command"].startswith(cli.EXECUTE_COMMAND)
+    assert "--variant guardrailed" in payload["next_command"]
+    assert "--fixture original-demo" in payload["next_command"]
+    assert "--model qwen2.5:1.5b" in payload["next_command"]
+    assert payload["operator_next_step"] == payload["next_command"]
+    assert payload["keeper_review_required"] is True
+    assert payload["output_auto_approved"] is False
     assert payload["raw_provider_body_persisted"] is False
     assert payload["rendered_prompt_persisted"] is False
     assert '"prompt"' not in first[1]
     assert "http://" not in first[1]
+
+
+def test_inspect_next_command_preserves_explicit_safe_selection() -> None:
+    exit_code, stdout, stderr, transport = _run(
+        "inspect",
+        "--variant",
+        "baseline",
+        "--model",
+        "qwen2.5:7b",
+    )
+
+    assert exit_code == 0
+    assert stderr == ""
+    assert "当前 Prompt variant：baseline" in stdout
+    assert "默认 prompt：baseline" not in stdout
+    assert "Keeper 审查=否" in stdout
+    assert "执行安全边界：结果不自动批准，始终需要 Keeper 审查" in stdout
+    assert (
+        f"{cli.EXECUTE_COMMAND} --variant baseline "
+        "--fixture original-demo --model qwen2.5:7b"
+    ) in stdout
+    assert transport.calls == []  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize(
@@ -275,6 +306,11 @@ def test_inspect_expected_errors_are_specific_and_do_not_echo_values(
             "timeout_invalid",
             "超时时间不在允许范围",
         ),
+        (
+            (*_execute_args(), "--timeout", "abc"),
+            "timeout_invalid",
+            "超时时间不在允许范围",
+        ),
     ],
 )
 def test_execute_preflight_errors_stop_before_transport(
@@ -290,6 +326,7 @@ def test_execute_preflight_errors_stop_before_transport(
     assert copy in stderr
     assert "安全边界" in stderr
     assert "下一步" in stderr
+    assert "可复制命令：" in stderr
     assert "Traceback" not in stderr
     assert transport.calls == []  # type: ignore[attr-defined]
 
@@ -473,7 +510,38 @@ def test_json_error_is_structured_safe_and_reports_consumed_authorization() -> N
     assert payload["rendered_prompt_output"] is False
     assert payload["rendered_prompt_persisted"] is False
     assert payload["traceback_included"] is False
+    assert payload["next_command"] is None
     assert "private timeout detail" not in stderr
+
+
+def test_json_preflight_error_has_stable_copyable_next_command() -> None:
+    exit_code, stdout, stderr, transport = _run(
+        "execute-once",
+        "--budget",
+        "1",
+        "--confirm",
+        "DEV_ONLY_SINGLE_SHOT",
+        "--variant",
+        "baseline",
+        "--model",
+        "qwen2.5:7b",
+        "--json",
+    )
+
+    assert exit_code == cli.EXIT_USAGE_ERROR
+    assert stdout == ""
+    payload = json.loads(stderr)
+    assert payload["error_code"] == "bounded_demo_network_authorization_required"
+    assert payload["next_command"].startswith(cli.EXECUTE_COMMAND)
+    assert "--variant baseline" in payload["next_command"]
+    assert "--fixture original-demo" in payload["next_command"]
+    assert "--model qwen2.5:7b" in payload["next_command"]
+    assert payload["next_step_zh"] == (
+        "修正上述 preflight 条件后，使用下方命令重新运行。"
+    )
+    assert cli.EXECUTE_COMMAND not in payload["next_step_zh"]
+    assert "`" not in payload["next_command"]
+    assert transport.calls == []  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize(
@@ -664,4 +732,5 @@ def test_readme_documents_short_commands_and_legacy_compatibility() -> None:
     assert "DEV_ONLY_SINGLE_SHOT" in readme
     assert "不会创建" in readme
     assert "不会自动启动 Ollama" in readme
+    assert "`next_command`" in readme
     assert "原有 `ai_sandbox_bounded_demo_dry_run`" in readme
