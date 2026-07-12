@@ -10,6 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
+
 from coc_runner.internal_local_launcher import (
     DEFAULT_EXPERIMENTAL_DEMO_PATH,
     DEFAULT_EXPERIMENTAL_LIVE_BETA_BOOT_QUERY,
@@ -24,10 +26,12 @@ from coc_runner.internal_local_launcher import (
     build_internal_launcher_layout_model,
     build_internal_launcher_human_layout_smoke_summary,
     build_launcher_status_card_values,
+    build_launcher_subprocess_env,
     build_electron_live_beta_command,
     build_electron_runner_command_prefix,
     build_service_command,
     collect_environment_snapshot,
+    default_launcher_demo_db_url,
     local_electron_runner,
     probe_healthz,
     report_fatal_launcher_error,
@@ -35,6 +39,7 @@ from coc_runner.internal_local_launcher import (
     run_headless_smoke,
     render_internal_launcher_ux_audit_smoke_markdown,
     render_internal_launcher_human_layout_smoke_markdown,
+    select_launcher_demo_port,
     _should_surface_windowed_fatal_error,
 )
 
@@ -125,8 +130,10 @@ def test_internal_launcher_human_layout_model_preserves_existing_actions() -> No
     assert callbacks["midnight_archive"] == "launch_electron_midnight_archive"
     assert callbacks["sessions_home"] == "open_browser"
     assert callbacks["recent_demo"] == "open_experimental_demo"
+    assert layout["scenario_action_label"] == "启动雨夜档案馆试玩"
     assert smoke["success"] is True
-    assert "仅本地 · 不自动调用 provider" in markdown
+    assert "隔离 demo DB · 不触碰 production DB" in markdown
+    assert "启动人工监督试玩 / Start Supervised Demo" in markdown
     assert "advanced_default_collapsed=true" in markdown
     assert "raw_urls_default_collapsed=true" in markdown
 
@@ -179,7 +186,7 @@ def test_internal_launcher_source_uses_human_layout_without_render_side_effects(
         "环境状态 / Environment Status",
         "显示高级信息 / Show Advanced Info",
         "隐藏高级信息 / Hide Advanced Info",
-        "仅本地 · 不自动调用 provider · 不自动执行 recovery · AI 草稿需人工审查",
+        "隔离 demo DB · 不触碰 production DB · 不自动调用 provider · AI 草稿需人工审查",
         'style="Primary.TButton"',
         'style="Card.TLabelframe"',
     ):
@@ -213,6 +220,69 @@ def test_build_service_command_uses_uvicorn_factory_without_reload() -> None:
     assert "--reload" not in command
 
 
+def test_launcher_subprocess_env_defaults_to_isolated_demo_database(
+    tmp_path: Path,
+) -> None:
+    env = build_launcher_subprocess_env(tmp_path, {"PATH": "test-path"})
+
+    assert env["COC_RUNNER_DB_URL"] == default_launcher_demo_db_url(tmp_path)
+    assert "/build-artifacts/local-launcher/" in env["COC_RUNNER_DB_URL"].replace(
+        "\\", "/"
+    )
+    assert "/data/coc_runner.db" not in env["COC_RUNNER_DB_URL"]
+
+
+def test_launcher_subprocess_env_preserves_explicit_dev_database(
+    tmp_path: Path,
+) -> None:
+    dev_db_url = f"sqlite:///{(tmp_path / 'operator-dev.db').as_posix()}"
+
+    env = build_launcher_subprocess_env(
+        tmp_path,
+        {"PATH": "test-path", "COC_RUNNER_DB_URL": dev_db_url},
+    )
+
+    assert env["COC_RUNNER_DB_URL"] == dev_db_url
+
+
+def test_launcher_subprocess_env_rejects_production_database(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="refuses to use data/coc_runner.db"):
+        build_launcher_subprocess_env(
+            tmp_path,
+            {
+                "PATH": "test-path",
+                "COC_RUNNER_DB_URL": "sqlite:///./data/coc_runner.db",
+            },
+        )
+
+
+def test_launcher_demo_port_avoids_unknown_local_service() -> None:
+    selected_port = select_launcher_demo_port(
+        host=DEFAULT_HOST,
+        preferred_port=8000,
+        owns_process=False,
+        health_probe=lambda _url: True,
+    )
+
+    assert selected_port != 8000
+    assert selected_port > 0
+
+
+def test_launcher_demo_port_reuses_only_owned_or_unoccupied_port() -> None:
+    assert select_launcher_demo_port(
+        host=DEFAULT_HOST,
+        preferred_port=8000,
+        owns_process=True,
+        health_probe=lambda _url: True,
+    ) == 8000
+    assert select_launcher_demo_port(
+        host=DEFAULT_HOST,
+        preferred_port=8000,
+        owns_process=False,
+        health_probe=lambda _url: False,
+    ) == 8000
+
+
 def test_build_electron_live_beta_command_stays_wrapper_only_and_local() -> None:
     command, env, entry = build_electron_live_beta_command(
         project_root=PROJECT_ROOT,
@@ -235,6 +305,20 @@ def test_build_electron_live_beta_command_stays_wrapper_only_and_local() -> None
     assert env["PYTHONPATH"].split(os.pathsep)[0] == str(PROJECT_ROOT / "src")
     assert env["TMP"] == str(PROJECT_ROOT / ".tmp")
     assert env["TEMP"] == str(PROJECT_ROOT / ".tmp")
+    assert env["COC_RUNNER_DB_URL"] == default_launcher_demo_db_url(PROJECT_ROOT)
+    assert "/data/coc_runner.db" not in env["COC_RUNNER_DB_URL"]
+
+
+def test_electron_wrapper_defaults_direct_launch_to_isolated_demo_database() -> None:
+    body = (PROJECT_ROOT / "desktop" / "electron" / "main.cjs").read_text(
+        encoding="utf-8"
+    )
+
+    assert '"build-artifacts"' in body
+    assert '"local-launcher"' in body
+    assert '"coc_runner-launcher-demo.db"' in body
+    assert "targetsProductionDatabase" in body
+    assert "Electron demo refuses to use data/coc_runner.db" in body
 
 
 def test_electron_runner_prefers_local_pinned_install_when_available() -> None:
@@ -750,7 +834,10 @@ def test_local_service_manager_open_experimental_demo_uses_launcher_deep_link() 
         browser_opener=fake_opener,
     )
 
-    with patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True):
+    with (
+        patch.object(manager, "_process", object()),
+        patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True),
+    ):
         assert manager.open_experimental_demo() is True
 
     assert manager.experimental_demo_url.endswith(DEFAULT_EXPERIMENTAL_DEMO_PATH)
@@ -770,7 +857,10 @@ def test_local_service_manager_open_experimental_demo_fresh_uses_fresh_bypass_de
         browser_opener=fake_opener,
     )
 
-    with patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True):
+    with (
+        patch.object(manager, "_process", object()),
+        patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True),
+    ):
         assert manager.open_experimental_demo(fresh=True) is True
 
     assert opened_urls == [manager.experimental_demo_fresh_boot_url]
@@ -789,7 +879,10 @@ def test_local_service_manager_open_experimental_demo_live_beta_uses_launcher_de
         browser_opener=fake_opener,
     )
 
-    with patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True):
+    with (
+        patch.object(manager, "_process", object()),
+        patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True),
+    ):
         assert manager.open_experimental_demo(live_beta=True) is True
 
     assert opened_urls == [manager.experimental_live_beta_boot_url]
@@ -808,7 +901,10 @@ def test_local_service_manager_open_experimental_demo_live_beta_can_target_midni
         browser_opener=fake_opener,
     )
 
-    with patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True):
+    with (
+        patch.object(manager, "_process", object()),
+        patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True),
+    ):
         assert (
             manager.open_experimental_demo(
                 live_beta=True,
@@ -818,6 +914,22 @@ def test_local_service_manager_open_experimental_demo_live_beta_can_target_midni
         )
 
     assert opened_urls == [manager.experimental_midnight_archive_live_beta_boot_url]
+
+
+def test_local_service_manager_refuses_unknown_external_demo_service() -> None:
+    opened_urls: list[str] = []
+    manager = LocalServiceManager(
+        project_root=PROJECT_ROOT,
+        service_python=Path(sys.executable),
+        browser_opener=lambda url: opened_urls.append(url) or True,
+    )
+
+    with patch("coc_runner.internal_local_launcher.probe_healthz", return_value=True):
+        assert manager.open_experimental_demo(fresh=True) is False
+
+    assert opened_urls == []
+    assert "未打开或复用未知服务" not in manager.snapshot().last_error
+    assert "未打开 demo boot URL" in manager.snapshot().last_error
 
 
 def test_local_service_manager_open_experimental_demo_requires_running_service() -> None:

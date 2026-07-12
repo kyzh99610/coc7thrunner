@@ -35,6 +35,9 @@ STARTUP_TIMEOUT_SECONDS = 15.0
 PROJECT_ROOT_SENTINEL = Path("src") / "coc_runner" / "main.py"
 DEFAULT_ELECTRON_ENTRY_DIR = Path("desktop") / "electron"
 DEFAULT_ELECTRON_RUNTIME_SPEC = "electron@41.1.1"
+DEFAULT_LAUNCHER_DEMO_DB = (
+    Path("build-artifacts") / "local-launcher" / "coc_runner-launcher-demo.db"
+)
 LOCAL_ELECTRON_BINARY = (
     DEFAULT_ELECTRON_ENTRY_DIR
     / "node_modules"
@@ -184,26 +187,26 @@ def build_internal_launcher_ux_audit() -> LauncherUXAudit:
                 label_zh="继续当前 Demo",
                 label_en="Continue Demo",
                 recommended_when="已有本地 demo 会话时",
-                safety_note="仅打开本地页面，不会自动执行 recovery 或 provider",
+                safety_note="仅使用隔离 demo DB，不会自动执行 recovery 或 provider",
             ),
             LauncherPrimaryActionUX(
                 action_id="fresh_demo",
                 label_zh="启动全新 Demo",
                 label_en="Start Fresh Demo",
                 recommended_when="第一次体验或想重置本地 demo 时",
-                safety_note="仅使用本地 demo boot 参数",
+                safety_note="在隔离 demo DB 新建会话，不触碰 production DB",
             ),
             LauncherPrimaryActionUX(
                 action_id="supervised_review_shell",
-                label_zh="打开人工监督 Review Shell",
-                label_en="Open Supervised Review Shell",
-                recommended_when="需要人工审查 AI 草稿时",
-                safety_note="AI 草稿仍需人工审查",
+                label_zh="启动人工监督试玩",
+                label_en="Start Supervised Demo",
+                recommended_when="需要新建一局可审查试玩时",
+                safety_note="使用隔离 demo DB；AI 草稿仍需人工审查",
             ),
         ),
         secondary_actions=(
             "检查环境",
-            "打开雨夜档案 Review Shell",
+            "启动雨夜档案馆试玩",
             "停止本地服务",
         ),
         status_cards=(
@@ -385,6 +388,23 @@ def local_electron_runner(project_root: Path) -> Path:
     return project_root / LOCAL_ELECTRON_BINARY
 
 
+def default_launcher_demo_db_path(project_root: Path) -> Path:
+    return (project_root / DEFAULT_LAUNCHER_DEMO_DB).resolve()
+
+
+def default_launcher_demo_db_url(project_root: Path) -> str:
+    return f"sqlite:///{default_launcher_demo_db_path(project_root).as_posix()}"
+
+
+def _targets_production_database(db_url: str, project_root: Path) -> bool:
+    normalized = db_url.strip().replace("\\", "/").casefold()
+    production_path = (project_root / "data" / "coc_runner.db").resolve()
+    return (
+        "/data/coc_runner.db" in normalized
+        or production_path.as_posix().casefold() in normalized
+    )
+
+
 def build_electron_runner_command_prefix(
     *,
     project_root: Path,
@@ -413,6 +433,19 @@ def build_launcher_subprocess_env(
     temp_root.mkdir(parents=True, exist_ok=True)
     env["TMP"] = str(temp_root)
     env["TEMP"] = str(temp_root)
+    configured_db_url = env.get("COC_RUNNER_DB_URL", "").strip()
+    if configured_db_url and _targets_production_database(
+        configured_db_url,
+        project_root,
+    ):
+        raise ValueError(
+            "Local launcher refuses to use data/coc_runner.db; "
+            "provide an isolated dev/test SQLite URL instead."
+        )
+    if not configured_db_url:
+        demo_db_path = default_launcher_demo_db_path(project_root)
+        demo_db_path.parent.mkdir(parents=True, exist_ok=True)
+        env["COC_RUNNER_DB_URL"] = default_launcher_demo_db_url(project_root)
     return env
 
 
@@ -582,6 +615,22 @@ def _find_free_port(host: str = DEFAULT_HOST) -> int:
         return int(sock.getsockname()[1])
 
 
+def select_launcher_demo_port(
+    *,
+    host: str,
+    preferred_port: int,
+    owns_process: bool,
+    health_probe: Callable[[str], bool] | None = None,
+) -> int:
+    if owns_process:
+        return preferred_port
+    probe = health_probe or probe_healthz
+    health_url = f"http://{host}:{preferred_port}{DEFAULT_HEALTH_PATH}"
+    if not probe(health_url):
+        return preferred_port
+    return _find_free_port(host)
+
+
 def _environment_snapshot_payload(snapshot: EnvironmentSnapshot | None) -> dict[str, object]:
     if snapshot is None:
         return {}
@@ -680,6 +729,7 @@ class LocalServiceManager:
         self.base_env = dict(base_env or os.environ)
         self.browser_opener = browser_opener or webbrowser.open
         self._process: subprocess.Popen[str] | None = None
+        self._log_thread: threading.Thread | None = None
         self._log_queue: queue.Queue[str] = queue.Queue()
         self._log_lines: list[str] = []
         self._status = "not_running"
@@ -765,10 +815,20 @@ class LocalServiceManager:
         self.poll()
         if self._process is not None:
             return False
+        selected_port = select_launcher_demo_port(
+            host=self.host,
+            preferred_port=self.port,
+            owns_process=False,
+        )
+        if selected_port != self.port:
+            self.port = selected_port
+            self._status = "not_running"
+            self._status_text = "已切换隔离端口"
+            self._last_error = "检测到未知本地服务；launcher 已改用新的隔离端口。"
         if probe_healthz(self.health_url):
             self._status = "running_external"
             self._status_text = "已运行（外部）"
-            self._last_error = "检测到已有服务占用当前 URL；此窗口不会重复启动第二个实例。"
+            self._last_error = "无法取得安全的隔离端口；未打开或复用未知服务。"
             return False
         snapshot = self.refresh_environment()
         if not snapshot.python_available or not snapshot.app_importable or not snapshot.uvicorn_available:
@@ -827,6 +887,7 @@ class LocalServiceManager:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=5)
+        self._close_process_output(process)
         self._process = None
         self._drain_log_queue()
         if probe_healthz(self.health_url):
@@ -853,6 +914,13 @@ class LocalServiceManager:
             self.poll()
             self._last_error = "当前服务未运行；请先启动本地应用后再打开 experimental AI demo。"
             return False
+        if self._process is None:
+            self._status = "running_external"
+            self._status_text = "已运行（外部）"
+            self._last_error = (
+                "检测到非 launcher 持有的本地服务；为保护 DB，未打开 demo boot URL。"
+            )
+            return False
         return self._open_url(
             self.build_experimental_demo_boot_url(
                 fresh=fresh,
@@ -862,11 +930,16 @@ class LocalServiceManager:
         )
 
     def launch_electron_live_beta(self, *, scenario_template: str | None = None) -> bool:
+        electron_port = select_launcher_demo_port(
+            host=self.host,
+            preferred_port=self.port,
+            owns_process=self._process is not None,
+        )
         command, env, entry = build_electron_live_beta_command(
             project_root=self.project_root,
             service_python=self.service_python,
             host=self.host,
-            port=self.port,
+            port=electron_port,
             scenario_template=scenario_template,
             base_env=self.base_env,
         )
@@ -926,6 +999,7 @@ class LocalServiceManager:
                 self._status = "starting"
                 self._status_text = "启动中"
             return self.snapshot()
+        self._close_process_output(process)
         self._process = None
         self._drain_log_queue()
         if self._status == "stopping":
@@ -952,8 +1026,23 @@ class LocalServiceManager:
                 if cleaned:
                     self._log_queue.put(cleaned)
 
-        thread = threading.Thread(target=_reader, name="coc-runner-launcher-log-reader", daemon=True)
+        thread = threading.Thread(
+            target=_reader,
+            name="coc-runner-launcher-log-reader",
+            daemon=True,
+        )
+        self._log_thread = thread
         thread.start()
+
+    def _close_process_output(self, process: subprocess.Popen[str]) -> None:
+        thread = self._log_thread
+        if thread is not None:
+            thread.join(timeout=1.0)
+        if process.stdout is not None and not process.stdout.closed:
+            process.stdout.close()
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=0.5)
+        self._log_thread = None
 
     def _drain_log_queue(self) -> None:
         while True:
@@ -1069,7 +1158,7 @@ def build_internal_launcher_layout_model() -> dict[str, object]:
     return {
         "title": "CoC Runner Local KP Console",
         "subtitle": (
-            "本地 / internal 使用：启动 demo、打开人工审查 shell "
+            "本地 / internal 使用：在隔离 demo DB 中启动试玩和人工审查 shell "
             "(Electron supervised review shell)、查看环境状态。"
             "AI 草稿仍需人工审核，所有内容仍需人工审查。"
         ),
@@ -1077,13 +1166,13 @@ def build_internal_launcher_layout_model() -> dict[str, object]:
         "recommended_action_lines": (
             "第一次体验：启动全新 Demo",
             "已有会话：继续当前 Demo",
-            "需要审查：打开人工监督 Review Shell",
+            "需要审查：启动人工监督试玩",
         ),
         "primary_group_title": "主要操作 / Primary Actions",
         "scenario_group_title": "案件模板 / Scenario",
         "tools_group_title": "工具 / Tools",
         "primary_actions": audit.primary_actions,
-        "scenario_action_label": "打开 Review Shell（雨夜档案馆）",
+        "scenario_action_label": "启动雨夜档案馆试玩",
         "tool_action_labels": ("检查环境", "停止本地服务"),
         "status_cards": audit.status_cards,
         "advanced_toggle_show": "显示高级信息 / Show Advanced Info",
@@ -1091,7 +1180,7 @@ def build_internal_launcher_layout_model() -> dict[str, object]:
         "advanced_default_collapsed": True,
         "raw_urls_default_collapsed": True,
         "safety_strip": (
-            "仅本地 · 不自动调用 provider · 不自动执行 recovery · AI 草稿需人工审查"
+            "隔离 demo DB · 不触碰 production DB · 不自动调用 provider · AI 草稿需人工审查"
         ),
         "callback_map": {
             "continue_demo": "start_service_reuse_demo",
@@ -1188,7 +1277,7 @@ def render_internal_launcher_human_layout_smoke_markdown(
         "## 主要操作 / Primary Actions",
         "- 继续当前 Demo / Continue Demo",
         "- 启动全新 Demo / Start Fresh Demo",
-        "- 打开人工监督 Review Shell / Open Supervised Review Shell",
+        "- 启动人工监督试玩 / Start Supervised Demo",
         "## 案件模板 / Scenario",
         f"- {payload.get('scenario_action_label')}",
         "## 工具 / Tools",
@@ -1427,7 +1516,7 @@ def run_launcher_window(
     ).pack(fill="x")
     ttk.Label(
         scenario_frame,
-        text="使用既有本地案件模板；AI 草稿仍需人工审查。",
+        text="在隔离 demo DB 新建雨夜档案馆试玩；不会写入 production DB。",
         style="CardBody.TLabel",
     ).pack(anchor="w", pady=(6, 0))
     tools_frame = ttk.LabelFrame(

@@ -20,6 +20,12 @@ const OLLAMA_LIVE_BETA_TIMEOUT_FLOOR_SECONDS = 20.0;
 const WINDOW_TITLE = "CoC Runner - Supervised Review Shell";
 const REACT_SHELL_LIVE_BETA_PATH = "/app/experimental-ai-demo/react-shell";
 const DEFAULT_PROTECTIVE_ABORT_SCENARIO_TEMPLATE = "whispering_guesthouse";
+const DEFAULT_LAUNCHER_DEMO_DB = path.join(
+  REPO_ROOT,
+  "build-artifacts",
+  "local-launcher",
+  "coc_runner-launcher-demo.db",
+);
 
 let ownedServiceProcess = null;
 let ownedServiceLogs = [];
@@ -193,6 +199,18 @@ function describeRecoveryClickThroughProfile(options) {
   return "default";
 }
 
+function targetsProductionDatabase(dbUrl) {
+  const normalized = String(dbUrl || "").replace(/\\/g, "/").toLowerCase();
+  const productionPath = path
+    .join(REPO_ROOT, "data", "coc_runner.db")
+    .replace(/\\/g, "/")
+    .toLowerCase();
+  return (
+    normalized.includes("/data/coc_runner.db") ||
+    normalized.includes(productionPath)
+  );
+}
+
 function buildServiceEnv({
   smokeMode,
   smokeProtectiveAbort,
@@ -217,6 +235,14 @@ function buildServiceEnv({
     if (!smokeAllowsLocalLLM()) {
       env.COC_RUNNER_LOCAL_LLM_ENABLED = "0";
     }
+  } else if (!env.COC_RUNNER_DB_URL) {
+    fs.mkdirSync(path.dirname(DEFAULT_LAUNCHER_DEMO_DB), { recursive: true });
+    env.COC_RUNNER_DB_URL = `sqlite:///${DEFAULT_LAUNCHER_DEMO_DB.replace(/\\/g, "/")}`;
+  }
+  if (targetsProductionDatabase(env.COC_RUNNER_DB_URL)) {
+    throw new Error(
+      "Electron demo refuses to use data/coc_runner.db; configure an isolated dev/test DB.",
+    );
   }
   if (smokeProtectiveAbort) {
     env.COC_RUNNER_ELECTRON_SMOKE_ALLOW_LOCAL_LLM = "1";
