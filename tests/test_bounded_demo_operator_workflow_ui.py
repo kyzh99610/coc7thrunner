@@ -35,6 +35,12 @@ def test_bounded_demo_operator_workflow_keeps_execution_out_of_web(
     assert "复核 sanitized result" in html
     assert "检查命令" in html
     assert "单次执行命令" in html
+    assert "python -m coc_runner.cli.bounded_demo inspect" in html
+    assert (
+        "python -m coc_runner.cli.bounded_demo execute-once "
+        "--authorize-localhost --budget 1 --confirm DEV_ONLY_SINGLE_SHOT"
+    ) in html
+    assert "旧模块入口仍兼容" in html
     assert "output_auto_approved=false" in html
     assert "keeper_review_required=true" in html
     assert "provider_calls_remaining=0" in html
@@ -60,6 +66,8 @@ def test_protocol_details_are_collapsed_without_hiding_contract_evidence(
     assert "Dev-only single-shot adapter：已接入" in details_html
     assert "Developer dry-run CLI：已接入" in details_html
     assert "Explicit single-shot CLI：已验证" in details_html
+    assert "coc_runner.cli.ai_sandbox_bounded_demo_dry_run" in details_html
+    assert "coc_runner.cli.ai_sandbox_bounded_demo_execute_once" in details_html
 
 
 def test_bounded_demo_operator_workflow_has_responsive_local_css(

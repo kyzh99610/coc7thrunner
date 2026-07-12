@@ -8466,12 +8466,12 @@ def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
               <article>
                 <p class="eyebrow">Step 1 · Network-free</p>
                 <strong>检查命令</strong>
-                <code>python -m coc_runner.cli.ai_sandbox_bounded_demo_dry_run --json</code>
+                <code>python -m coc_runner.cli.bounded_demo inspect</code>
               </article>
               <article>
                 <p class="eyebrow">Step 2 · New authorization required</p>
                 <strong>单次执行命令</strong>
-                <code>python -m coc_runner.cli.ai_sandbox_bounded_demo_execute_once --execute-once --network-authorized --budget 1 --confirm DEV_ONLY_SINGLE_SHOT --json</code>
+                <code>python -m coc_runner.cli.bounded_demo execute-once --authorize-localhost --budget 1 --confirm DEV_ONLY_SINGLE_SHOT</code>
               </article>
             </div>
             <div class="bounded-demo-workflow-status" aria-label="当前验证状态">
@@ -8480,7 +8480,7 @@ def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
               <span><strong>当前预算</strong> 0</span>
               <span><strong>网页执行</strong> disabled</span>
             </div>
-            <p class="bounded-sequence-boundary">这是只读操作指引，不会从网页执行命令；再次调用 provider 必须取得新的显式授权。</p>
+            <p class="bounded-sequence-boundary">这是只读操作指引，不会从网页执行命令；再次调用 provider 必须取得新的显式授权。旧模块入口仍兼容，并保留在下方高级细节中。</p>
           </section>
           <section class="bounded-sequence-call-grid" aria-label="三回合草稿卡片">
             {call_cards}
