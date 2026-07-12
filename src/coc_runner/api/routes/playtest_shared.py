@@ -102,7 +102,7 @@ def _build_validation_detail(exc: ValidationError) -> dict[str, Any]:
 
 def _playtest_status_for_exception(exc: Exception) -> int:
     if isinstance(exc, ValidationError):
-        return status.HTTP_422_UNPROCESSABLE_ENTITY
+        return status.HTTP_422_UNPROCESSABLE_CONTENT
     if isinstance(exc, LookupError):
         return status.HTTP_404_NOT_FOUND
     if isinstance(exc, PermissionError):
