@@ -5870,6 +5870,163 @@ def build_original_scenario_scaffold_contract() -> dict[str, object]:
                 "本 scaffold 只用于本地 demo，不能直接写入 production campaign state。",
             ],
         },
+        "keeper_run_sheet": {
+            "one_sentence_premise": (
+                "退潮触发的旧机械钟声正在掩护夜间搬运；失踪的守夜人林守潮仍在等待"
+                "调查员把码头、旅店与钟楼的证据连起来。"
+            ),
+            "opening_read_aloud": (
+                "傍晚六点，末班渡船把你们送到被海雾吞没的雾港码头。潮水正在退去，"
+                "湿石阶上只剩半串朝镇内延伸的脚印；远处没有钟锤的旧钟楼，传来一声沉闷余响。"
+            ),
+            "keeper_goal": (
+                "先让调查员自由选择码头、旅店或钟楼外围；在下一次退潮前，让他们获得"
+                "至少两条彼此独立的线索，再开放钟楼后门。"
+            ),
+            "tension": "海雾逐渐封路，下一次退潮会让潮洞机械再次启动。",
+            "first_keeper_move": (
+                "朗读开场后问：你们先查看突然中断的脚印，还是先找最后见过林守潮的人？"
+            ),
+            "likely_actions": [
+                {
+                    "player_action": "沿脚印去钟楼",
+                    "keeper_response": "给出脚印纹路相同这一事实；成功检定可额外发现门槛异常干燥。",
+                },
+                {
+                    "player_action": "询问旅店居民",
+                    "keeper_response": "先给出三桌客人都听见钟声；再让阿岚的账册缺页成为追问方向。",
+                },
+                {
+                    "player_action": "做计划外调查",
+                    "keeper_response": "把安全的感官证据接到新地点，但不替玩家决定钟声真相。",
+                },
+            ],
+            "escalation_condition": (
+                "取得两条独立线索，或提出能合理突破钟楼外围的计划时，开放后门与潮洞渗水迹象。"
+            ),
+        },
+        "scene_beats": [
+            {
+                "beat_id": "arrival",
+                "title": "雾中抵达",
+                "when": "开局",
+                "player_signal": "半串潮湿脚印、没有钟锤的余响。",
+                "keeper_move": "给出两个等价入口：追脚印，或寻找最后目击者。",
+                "required_order": False,
+            },
+            {
+                "beat_id": "first_inquiry",
+                "title": "第一次调查",
+                "when": "玩家选择任一地点或 NPC",
+                "player_signal": "每个入口都能获得一条可行动的新信息。",
+                "keeper_move": "失败也给核心事实；成功只增加细节、速度或更安全的位置。",
+                "required_order": False,
+            },
+            {
+                "beat_id": "contradiction",
+                "title": "证言出现矛盾",
+                "when": "询问第二名目击者后",
+                "player_signal": "钟声方向互相冲突，说明至少一份证言不完整。",
+                "keeper_move": "指出矛盾属于谁，不宣布谁在撒谎，让玩家决定追问方向。",
+                "required_order": False,
+            },
+            {
+                "beat_id": "rising_tide",
+                "title": "退潮压力逼近",
+                "when": "调查停滞、拖延或制造公开冲突时",
+                "player_signal": "海雾变浓、礁岸露出，远处机械再次震动。",
+                "keeper_move": "用时间代价推动环境变化，不没收玩家当前计划。",
+                "required_order": False,
+            },
+            {
+                "beat_id": "back_door",
+                "title": "钟楼后门开放",
+                "when": "两条独立线索已连接，或玩家提出可靠突破方案",
+                "player_signal": "后门、盐晶与潮洞渗水把调查带向下一场景。",
+                "keeper_move": "开放新场景而非直接揭晓林守潮位置或搬运者身份。",
+                "required_order": False,
+            },
+        ],
+        "clue_playbook": [
+            {
+                "title": "半串潮湿脚印",
+                "core": True,
+                "tells_players": "同一个人从码头走向钟楼，但踪迹在不合理的位置中断。",
+                "sources": ["雾港码头", "钟楼后门"],
+                "fail_forward": "若检定失败，让潮水退去后显出同纹路鞋印；代价是退潮压力推进。",
+            },
+            {
+                "title": "未寄出的短信",
+                "core": True,
+                "tells_players": "林守潮预料自己可能失联，并在主动追查某件事。",
+                "sources": ["旅店柜台", "沈青的送信记录"],
+                "fail_forward": "若忽略柜台，让沈青主动提到未送达的信，但保留他隐瞒路线的矛盾。",
+            },
+            {
+                "title": "第三夜账册缺页",
+                "core": True,
+                "tells_players": "有人刻意抹掉第三夜的来客记录，钟声可能在掩护行动。",
+                "sources": ["旅店账册", "蓝色复写纸压痕", "阿岚的湿纽扣证言"],
+                "fail_forward": "若没有发现压痕，允许阿岚在被追问时承认自己锁起过缺页账册。",
+            },
+        ],
+        "npc_quick_play": [
+            {
+                "name": "阿岚",
+                "public_role": "潮线旅店夜班柜员",
+                "current_goal": "保护旅店声誉，同时确认调查员是否可信。",
+                "surface_attitude": "谨慎、准确，先回答可核对的事实。",
+                "hidden_concern": "她藏起了缺页账册，也看见过一枚湿纽扣。",
+                "knows": "第三夜客人分布、账册何时缺页、谁在午夜后接近柜台。",
+                "resists": "承认自己移动或锁起过证物。",
+                "pressure_response": "被证据施压时先纠正一个时间细节，再交出账册藏处。",
+                "voice_cue": "先报时间，再说人；很少使用猜测语气。",
+            },
+            {
+                "name": "周伯",
+                "public_role": "退役灯塔看守",
+                "current_goal": "阻止外来者鲁莽进入钟楼，又不暴露自己保留钥匙。",
+                "surface_attitude": "不耐烦但重视安全，喜欢用旧规矩压住追问。",
+                "hidden_concern": "他知道后门锁芯和备用钥匙的真实状态。",
+                "knows": "钟楼结构、旧海堤、盐晶不可能来自普通海雾。",
+                "resists": "直接交出钥匙或承认最近去过后门。",
+                "pressure_response": "被指出锁芯细节后会沉默，转而要求调查员证明进入方案安全。",
+                "voice_cue": "短句、反问；谈到潮汐时会突然变得精确。",
+            },
+            {
+                "name": "沈青",
+                "public_role": "巡夜邮差",
+                "current_goal": "把调查引向林守潮留下的路线，但隐瞒自己替他送过短信。",
+                "surface_attitude": "愿意帮忙，叙述时不断确认周围有没有人偷听。",
+                "hidden_concern": "承认送信会暴露他违反邮务规定。",
+                "knows": "第三声钟响后的回应、夜路方向、林守潮最后一次托付。",
+                "resists": "解释自己为何出现在不属于巡夜路线的礁岸。",
+                "pressure_response": "被反复追问时保持钟声说法不变，只松口短信与路线。",
+                "voice_cue": "先说听见什么，再补充自己当时站在哪里。",
+            },
+        ],
+        "improvisation_aids": [
+            {
+                "situation": "玩家忽视主线线索",
+                "keeper_response": "让环境或 NPC 把一条核心事实带到玩家当前地点，并推进退潮压力作为代价。",
+            },
+            {
+                "situation": "玩家前往计划外地点",
+                "keeper_response": "提供海雾、盐晶或钟声方向等感官证据，把新地点连接回一个已知人物或地点。",
+            },
+            {
+                "situation": "玩家完全卡住",
+                "keeper_response": "直接给出尚未获得的核心线索事实；检定只决定是否附带额外优势，不决定线索是否存在。",
+            },
+            {
+                "situation": "玩家暴力突破",
+                "keeper_response": "允许进入，但增加镇民敌意、受伤或时间代价；不要销毁后续必要证据。",
+            },
+            {
+                "situation": "反复询问同一 NPC",
+                "keeper_response": "保持公开证言稳定，指出新增矛盾来自压力反应，并在 claim memory 中区分原话与修正。",
+            },
+        ],
         "scaffold_entities": {
             "npc_count": 3,
             "location_count": 3,
@@ -9017,6 +9174,201 @@ code,
   font-weight: 700;
   line-height: 1.6;
 }
+.scenario-jump-nav {
+  position: sticky;
+  top: 10px;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgba(106, 63, 43, 0.14);
+  border-radius: 18px;
+  background: rgba(250, 246, 238, 0.94);
+  box-shadow: 0 10px 24px rgba(67, 45, 32, 0.08);
+  backdrop-filter: blur(12px);
+}
+.scenario-jump-nav a {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border-radius: 999px;
+  color: var(--accent-2);
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(36, 90, 87, 0.15);
+  font-size: 13px;
+  font-weight: 800;
+  text-decoration: none;
+}
+.scenario-jump-nav a:hover,
+.scenario-jump-nav a:focus-visible {
+  color: #fff;
+  background: var(--accent-2);
+  outline: none;
+}
+.scenario-anchor-target {
+  scroll-margin-top: 84px;
+}
+.scenario-keeper-brief {
+  border-top: 5px solid var(--accent-2);
+  background:
+    radial-gradient(circle at 96% 8%, rgba(36, 90, 87, 0.12), transparent 30%),
+    rgba(255, 255, 255, 0.78);
+}
+.scenario-read-aloud {
+  margin: 0;
+  padding: 20px 22px;
+  border: 0;
+  border-left: 5px solid var(--warn);
+  border-radius: 4px 18px 18px 4px;
+  background: rgba(255, 247, 226, 0.9);
+  color: #4a3826;
+}
+.scenario-read-aloud span,
+.scenario-card-kicker {
+  color: var(--warn);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.scenario-read-aloud p {
+  margin: 8px 0 0;
+  font-family: "Georgia", "Noto Serif SC", serif;
+  font-size: clamp(18px, 2vw, 22px);
+  line-height: 1.75;
+}
+.scenario-brief-grid,
+.scenario-action-grid,
+.scenario-clue-grid,
+.scenario-npc-grid,
+.scenario-improv-grid {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+.scenario-brief-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.scenario-action-grid,
+.scenario-clue-grid,
+.scenario-npc-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.scenario-improv-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.scenario-brief-card,
+.scenario-action-card,
+.scenario-clue-card,
+.scenario-npc-card,
+.scenario-improv-card {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid rgba(106, 63, 43, 0.14);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.76);
+}
+.scenario-brief-card-wide {
+  grid-column: 1 / -1;
+  border-color: rgba(36, 90, 87, 0.2);
+  background: rgba(36, 90, 87, 0.06);
+}
+.scenario-action-card h3,
+.scenario-clue-card h3,
+.scenario-npc-card h3,
+.scenario-improv-card h3 {
+  margin: 5px 0 8px;
+}
+.scenario-action-card p,
+.scenario-clue-card p,
+.scenario-npc-card p,
+.scenario-improv-card p {
+  line-height: 1.65;
+}
+.scenario-subsection-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-top: 22px;
+}
+.scenario-subsection-heading h3,
+.scenario-subsection-heading p {
+  margin: 0;
+}
+.scenario-escalation,
+.scenario-fail-forward {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(138, 101, 18, 0.09);
+  border-left: 4px solid var(--warn);
+}
+.scenario-escalation {
+  margin: 14px 0 0;
+}
+.scenario-beat-list {
+  display: grid;
+  gap: 10px;
+}
+.scenario-beat-card {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 14px;
+  padding: 15px;
+  border: 1px solid rgba(36, 90, 87, 0.14);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.68);
+}
+.scenario-beat-index {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 14px;
+  color: #fff;
+  background: var(--accent-2);
+  font-family: "Georgia", serif;
+  font-weight: 800;
+}
+.scenario-beat-card h3,
+.scenario-beat-card p {
+  margin: 0 0 7px;
+}
+.scenario-flex-note {
+  color: var(--accent-2);
+  font-size: 13px;
+  font-weight: 800;
+}
+.scenario-clue-card {
+  border-top: 4px solid var(--warn);
+}
+.scenario-npc-card {
+  border-top: 4px solid var(--accent-2);
+}
+.scenario-field-list {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 8px 10px;
+  margin: 14px 0 0;
+}
+.scenario-field-list dt {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 900;
+}
+.scenario-field-list dd {
+  min-width: 0;
+  margin: 0;
+  line-height: 1.55;
+}
+.scenario-development-reference {
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.48);
+}
+.scenario-development-reference > .collapsible-body > .surface {
+  margin: 0;
+  box-shadow: none;
+}
 @media (max-width: 980px) {
   .shell {
     grid-template-columns: 1fr;
@@ -9075,6 +9427,33 @@ code,
   .content {
     min-width: 0;
     padding: 22px 18px 42px;
+  }
+  .scenario-jump-nav {
+    position: static;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .scenario-brief-grid,
+  .scenario-action-grid,
+  .scenario-clue-grid,
+  .scenario-npc-grid,
+  .scenario-improv-grid {
+    grid-template-columns: 1fr;
+  }
+  .scenario-subsection-heading {
+    display: block;
+  }
+  .scenario-subsection-heading p {
+    margin-top: 4px;
+  }
+  .scenario-field-list {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+  .scenario-field-list dd + dt {
+    margin-top: 7px;
   }
   .content-grid {
     grid-template-columns: 1fr;

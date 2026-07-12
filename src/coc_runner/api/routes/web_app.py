@@ -5797,10 +5797,10 @@ def _render_sidebar(
             disabled=not session_id,
         ),
         _app_link(
-            label="场景 scaffold",
+            label="主持手册",
             href="/app/scenario-scaffold",
             active=active_section == "scenario_scaffold",
-            meta="Original scaffold",
+            meta="雾港钟声",
         ),
         _app_link(
             label="三回合草稿审查",
@@ -8910,6 +8910,11 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
     overview = scaffold["scenario_overview"]
     public_content = scaffold["public_player_content"]
     keeper_content = scaffold["keeper_only_content"]
+    run_sheet = scaffold["keeper_run_sheet"]
+    scene_beats = list(scaffold["scene_beats"])
+    clue_playbook = list(scaffold["clue_playbook"])
+    npc_quick_play = list(scaffold["npc_quick_play"])
+    improvisation_aids = list(scaffold["improvisation_aids"])
     entities = scaffold["scaffold_entities"]
     hooks = scaffold["integration_hooks"]
     boundary = scaffold["visibility_boundaries"]
@@ -8952,25 +8957,201 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
         "Scaffold not production campaign state",
         "No provider budget currently active",
     ]
+    likely_action_cards = "".join(
+        f"""
+        <article class="scenario-action-card">
+          <h3>{escape(str(item['player_action']))}</h3>
+          <p>{escape(str(item['keeper_response']))}</p>
+        </article>
+        """
+        for item in run_sheet["likely_actions"]
+    )
+    scene_beat_cards = "".join(
+        f"""
+        <article class="scenario-beat-card" data-beat-id="{escape(str(item['beat_id']))}">
+          <div class="scenario-beat-index">{index:02d}</div>
+          <div>
+            <p class="eyebrow">触发：{escape(str(item['when']))}</p>
+            <h3>{escape(str(item['title']))}</h3>
+            <p><strong>玩家感知：</strong>{escape(str(item['player_signal']))}</p>
+            <p><strong>Keeper 动作：</strong>{escape(str(item['keeper_move']))}</p>
+            <p class="scenario-flex-note">非强制顺序 · 根据玩家选择前后移动</p>
+          </div>
+        </article>
+        """
+        for index, item in enumerate(scene_beats, start=1)
+    )
+    clue_cards = "".join(
+        f"""
+        <article class="scenario-clue-card">
+          <div class="scenario-card-kicker">核心线索 · 不因一次失败永久错过</div>
+          <h3>{escape(str(item['title']))}</h3>
+          <p><strong>它告诉玩家：</strong>{escape(str(item['tells_players']))}</p>
+          <p><strong>可从哪里获得：</strong>{escape(' / '.join(str(source) for source in item['sources']))}</p>
+          <p class="scenario-fail-forward"><strong>错过时怎么补：</strong>{escape(str(item['fail_forward']))}</p>
+        </article>
+        """
+        for item in clue_playbook
+    )
+    npc_cards = "".join(
+        f"""
+        <article class="scenario-npc-card">
+          <p class="eyebrow">{escape(str(item['public_role']))}</p>
+          <h3>{escape(str(item['name']))}</h3>
+          <dl class="scenario-field-list">
+            <dt>当前目标</dt><dd>{escape(str(item['current_goal']))}</dd>
+            <dt>表面态度</dt><dd>{escape(str(item['surface_attitude']))}</dd>
+            <dt>隐藏顾虑</dt><dd>{escape(str(item['hidden_concern']))}</dd>
+            <dt>知道什么</dt><dd>{escape(str(item['knows']))}</dd>
+            <dt>不愿说</dt><dd>{escape(str(item['resists']))}</dd>
+            <dt>被施压时</dt><dd>{escape(str(item['pressure_response']))}</dd>
+            <dt>说话提示</dt><dd>{escape(str(item['voice_cue']))}</dd>
+          </dl>
+        </article>
+        """
+        for item in npc_quick_play
+    )
+    improvisation_cards = "".join(
+        f"""
+        <article class="scenario-improv-card">
+          <h3>{escape(str(item['situation']))}</h3>
+          <p>{escape(str(item['keeper_response']))}</p>
+        </article>
+        """
+        for item in improvisation_aids
+    )
     body = (
         _page_head(
-            eyebrow="Scenario Content Scaffold",
-            title=f"原创场景 scaffold：{scaffold['scenario_title']}",
+            eyebrow="Keeper Scenario Guide",
+            title=f"{scaffold['scenario_title']} · Keeper 主持手册",
             summary=(
-                "中文优先的本地 demo 场景骨架；只展示原创占位结构，"
-                "不创建正式 campaign state。"
+                "一页掌握开场、推进、核心线索与 NPC 反应。先照着跑起来，"
+                "再按调查员的选择调整顺序。"
             ),
             actions=[
+                ("开始一场本地团", "/app/first-playable", "primary"),
                 ("返回会话列表", "/app/sessions", "ghost"),
-                ("打开人工 QA 清单", "/app/manual-qa", "ghost"),
             ],
         )
         + """
         <div class="local-safety-banner">
+          主持人页面 · “可直接朗读 / 可公开”内容已明确标记 · 其余默认仅供 Keeper<br />
           原创占位内容，不包含官方模组文本 · 这是 scaffold，不是正式 campaign state
         </div>
         """
         + f"""
+        <nav class="scenario-jump-nav" aria-label="场景主持目录">
+          <a href="#keeper-brief">30 秒开场</a>
+          <a href="#scene-beats">场景节拍</a>
+          <a href="#clue-playbook">核心线索</a>
+          <a href="#npc-quick-play">NPC 快速扮演</a>
+          <a href="#keeper-improv">临场应变</a>
+          <a href="#player-safe-reference">玩家可见素材</a>
+        </nav>
+        <section id="keeper-brief" class="surface scenario-anchor-target scenario-keeper-brief">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Start here</p>
+              <h2>30 秒开场</h2>
+              <p>{escape(str(run_sheet['one_sentence_premise']))}</p>
+            </div>
+            <span class="tag success">可直接主持</span>
+          </div>
+          <blockquote class="scenario-read-aloud">
+            <span>可直接朗读</span>
+            <p>{escape(str(run_sheet['opening_read_aloud']))}</p>
+          </blockquote>
+          <div class="scenario-brief-grid">
+            <article class="scenario-brief-card">
+              <p class="eyebrow">Keeper 当前目标</p>
+              <p>{escape(str(run_sheet['keeper_goal']))}</p>
+            </article>
+            <article class="scenario-brief-card">
+              <p class="eyebrow">场景张力</p>
+              <p>{escape(str(run_sheet['tension']))}</p>
+            </article>
+            <article class="scenario-brief-card scenario-brief-card-wide">
+              <p class="eyebrow">下一步主持动作</p>
+              <p>{escape(str(run_sheet['first_keeper_move']))}</p>
+            </article>
+          </div>
+          <div class="scenario-subsection-heading">
+            <h3>调查员可能怎么做</h3>
+            <p>以下是响应参考，不是必须选择的菜单。</p>
+          </div>
+          <div class="scenario-action-grid">{likely_action_cards}</div>
+          <p class="scenario-escalation"><strong>升级条件：</strong>{escape(str(run_sheet['escalation_condition']))}</p>
+        </section>
+        <section id="scene-beats" class="surface scenario-anchor-target">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Flexible scene flow</p>
+              <h2>场景节拍</h2>
+              <p>它们是可前后移动的主持锚点，不是必须按顺序完成的铁路。</p>
+            </div>
+            <span class="tag">顺序可变</span>
+          </div>
+          <div class="scenario-beat-list">{scene_beat_cards}</div>
+        </section>
+        <section id="clue-playbook" class="surface scenario-anchor-target">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Fail-forward investigation</p>
+              <h2>核心线索</h2>
+              <p>每条核心线索至少有两个来源；检定决定代价和细节，不决定调查能否继续。</p>
+            </div>
+            <span class="tag success">不会永久错过</span>
+          </div>
+          <div class="scenario-clue-grid">{clue_cards}</div>
+        </section>
+        <section id="npc-quick-play" class="surface scenario-anchor-target">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Named NPC playbook</p>
+              <h2>NPC 快速扮演</h2>
+              <p>先抓目标和态度；只有调查员施压或拿出证据时，才逐步松动隐藏顾虑。</p>
+            </div>
+            <span class="tag warn">Keeper Only</span>
+          </div>
+          <div class="scenario-npc-grid">{npc_cards}</div>
+        </section>
+        <section id="keeper-improv" class="surface scenario-anchor-target">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Keeper improvisation</p>
+              <h2>临场应变</h2>
+              <p>允许玩家偏离计划，同时保持线索可达、人物说法稳定、后续场景仍能成立。</p>
+            </div>
+            <span class="tag">不替玩家决定</span>
+          </div>
+          <div class="scenario-improv-grid">{improvisation_cards}</div>
+        </section>
+        <section id="player-safe-reference" class="surface scenario-anchor-target" data-scenario-section="player-safe-reference">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Player-safe reference</p>
+              <h2>玩家可见素材</h2>
+              <p>以下内容可以直接复述或展示；不含 Keeper 隐藏真相与私有证言。</p>
+            </div>
+            <span class="tag success">可公开</span>
+          </div>
+          <div class="content-grid">
+            <article class="card"><h3>公开引子</h3><p>{escape(str(public_content['public_hook']))}</p></article>
+            <article class="card"><h3>已知地点</h3><ul class="meta-list">{_render_list_items(public_content['known_locations'])}</ul></article>
+            <article class="card"><h3>已知人物</h3><ul class="meta-list">{_render_list_items(public_content['known_npcs'])}</ul></article>
+            <article class="card"><h3>开局调查入口</h3><ul class="meta-list">{_render_list_items(public_content['public_clue_seeds'])}</ul></article>
+          </div>
+        </section>
+        <details id="development-reference" class="surface collapsible-surface scenario-development-reference">
+          <summary class="collapsible-summary">
+            <div>
+              <p class="eyebrow">Development &amp; safety reference</p>
+              <h2>开发与安全资料</h2>
+              <p>旧 scaffold、隐藏真相、clue graph、NPC memory 与人工 QA；主持时通常不需要展开。</p>
+            </div>
+          </summary>
+          <div class="collapsible-body">
+            <p class="helper">Legacy view：原创场景 scaffold：{escape(str(scaffold['scenario_title']))}</p>
         <section class="surface">
           <div class="surface-header">
             <div>
@@ -9238,6 +9419,8 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
             </article>
           </div>
         </section>
+          </div>
+        </details>
         <details class="web-shell-advanced">
           <summary>高级 / Debug</summary>
           <p>route_mode=read_only_original_scenario_scaffold</p>
@@ -9247,7 +9430,7 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
         """
     )
     response = render_web_app_shell(
-        title="原创场景 scaffold",
+        title=f"{scaffold['scenario_title']} · Keeper 主持手册",
         sidebar_html=_render_sidebar(active_section="scenario_scaffold"),
         body_html=body,
     )
