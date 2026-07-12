@@ -454,6 +454,16 @@ def _sanitize_single_response(
             SingleShotExecutionErrorCode.MALFORMED_RESPONSE,
             "The transport response does not match the safe response contract.",
         )
+    if response.error_code == "invalid_json":
+        raise SingleShotExecutionError(
+            SingleShotExecutionErrorCode.MALFORMED_RESPONSE,
+            "The localhost provider response is not valid JSON.",
+        )
+    if response.error_code == "response_too_large":
+        raise SingleShotExecutionError(
+            SingleShotExecutionErrorCode.RESPONSE_TOO_LARGE,
+            "The localhost provider response exceeds the transport byte limit.",
+        )
     if response.status_code != 200 or response.error_code:
         raise SingleShotExecutionError(
             SingleShotExecutionErrorCode.PROVIDER_ERROR,

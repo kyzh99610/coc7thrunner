@@ -300,6 +300,40 @@ def test_provider_error_fails_closed_without_retry() -> None:
     assert len(transport.calls) == 1
 
 
+@pytest.mark.parametrize(
+    ("response", "expected_code"),
+    [
+        (
+            _response(
+                status_code=200,
+                json_body=None,
+                error_code="invalid_json",
+            ),
+            "malformed_response",
+        ),
+        (
+            _response(
+                status_code=599,
+                json_body=None,
+                error_code="response_too_large",
+            ),
+            "response_too_large",
+        ),
+    ],
+)
+def test_safe_transport_error_codes_keep_specific_failure_semantics(
+    response: AiSandboxLiveDryRunHttpResponse,
+    expected_code: str,
+) -> None:
+    transport = FakeTransport(response=response)
+
+    with pytest.raises(SingleShotExecutionError) as exc_info:
+        _execute(transport=transport)
+
+    assert exc_info.value.code == expected_code
+    assert len(transport.calls) == 1
+
+
 def test_unsafe_response_marker_fails_closed() -> None:
     transport = FakeTransport(
         response=_response(text="raw_model_output must not pass")

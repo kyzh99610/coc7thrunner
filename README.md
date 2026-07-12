@@ -43,6 +43,35 @@ Windows-specific setup and repair:
 - [DEV_SETUP_WINDOWS.md](DEV_SETUP_WINDOWS.md)
 - [WINDOWS_PY312_REPAIR.md](WINDOWS_PY312_REPAIR.md)
 
+## Inspect Or Execute The Bounded Demo
+
+中文优先的短入口把零网络检查与显式单次执行分开。建议始终先检查：
+
+```powershell
+.\.venv\Scripts\python.exe -m coc_runner.cli.bounded_demo inspect
+```
+
+该命令只准备固定 `original-demo` 请求并显示公开安全 metadata；不会创建
+transport、启动或调用 Ollama，也不会消费 provider budget。需要机器可读输出时追加
+`--json`。
+
+只有 operator 已确认本地 Ollama 与模型可用时，才显式执行一次：
+
+```powershell
+.\.venv\Scripts\python.exe -m coc_runner.cli.bounded_demo execute-once `
+  --authorize-localhost `
+  --budget 1 `
+  --confirm DEV_ONLY_SINGLE_SHOT
+```
+
+执行入口仍只允许 localhost、固定 fixture 和一次预算；没有 retry、loop 或第二次
+调用。Raw provider body 与 rendered prompt 不会输出或保存，sanitized result 仍需
+Keeper 审查。CLI 不会自动启动 Ollama、下载模型、切换外部 provider 或写入正式团务
+状态。
+
+原有 `ai_sandbox_bounded_demo_dry_run` 与
+`ai_sandbox_bounded_demo_execute_once` 模块入口继续兼容，供既有脚本与回归测试使用。
+
 ## Run The Supervised App
 
 ```powershell
