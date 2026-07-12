@@ -27,6 +27,7 @@ DEFAULT_EXPERIMENTAL_DEMO_BOOT_QUERY = "?demo_boot=1"
 DEFAULT_EXPERIMENTAL_DEMO_FRESH_BOOT_QUERY = "?demo_boot=1&fresh=1"
 DEFAULT_EXPERIMENTAL_LIVE_BETA_BOOT_QUERY = "?demo_boot=1&fresh=1&live_beta=1"
 MIDNIGHT_ARCHIVE_SCENARIO_TEMPLATE = "midnight_archive"
+FOG_HARBOR_SCENARIO_TEMPLATE = "fog_harbor_bells"
 DEFAULT_HEALTH_PATH = "/healthz"
 MAX_LOG_LINES = 200
 ENV_PROBE_TIMEOUT_SECONDS = 15.0
@@ -777,6 +778,13 @@ class LocalServiceManager:
         return self.build_experimental_demo_boot_url(fresh=True)
 
     @property
+    def play_loop_setup_url(self) -> str:
+        return (
+            f"http://{self.host}:{self.port}/app/setup"
+            f"?scenario_template={FOG_HARBOR_SCENARIO_TEMPLATE}"
+        )
+
+    @property
     def experimental_live_beta_boot_url(self) -> str:
         return self.build_experimental_demo_boot_url(live_beta=True)
 
@@ -902,6 +910,18 @@ class LocalServiceManager:
 
     def open_browser(self) -> bool:
         return self._open_url(self.web_url)
+
+    def open_play_loop_setup(self) -> bool:
+        if not probe_healthz(self.health_url):
+            self.poll()
+            self._last_error = "当前服务未运行；请先启动本地应用后再开始雾港钟声 Demo。"
+            return False
+        if self._process is None:
+            self._status = "running_external"
+            self._status_text = "已运行（外部）"
+            self._last_error = "检测到非 launcher 持有的本地服务；为保护 DB，未打开新局入口。"
+            return False
+        return self._open_url(self.play_loop_setup_url)
 
     def open_experimental_demo(
         self,
@@ -1417,7 +1437,7 @@ def run_launcher_window(
 
     status_var = tk.StringVar(value=manager.snapshot().status_text)
     reuse_url_var = tk.StringVar(value=manager.experimental_demo_boot_url)
-    fresh_url_var = tk.StringVar(value=manager.experimental_demo_fresh_boot_url)
+    fresh_url_var = tk.StringVar(value=manager.play_loop_setup_url)
     live_beta_url_var = tk.StringVar(value=manager.experimental_live_beta_boot_url)
     midnight_archive_live_beta_url_var = tk.StringVar(
         value=manager.experimental_midnight_archive_live_beta_boot_url
@@ -1661,7 +1681,7 @@ def run_launcher_window(
     def _apply_snapshot(snapshot: LauncherSnapshot) -> None:
         status_var.set(snapshot.status_text)
         reuse_url_var.set(snapshot.url)
-        fresh_url_var.set(manager.experimental_demo_fresh_boot_url)
+        fresh_url_var.set(manager.play_loop_setup_url)
         live_beta_url_var.set(manager.experimental_live_beta_boot_url)
         midnight_archive_live_beta_url_var.set(
             manager.experimental_midnight_archive_live_beta_boot_url
@@ -1685,7 +1705,10 @@ def run_launcher_window(
             manager.wait_until_running(timeout_seconds=STARTUP_TIMEOUT_SECONDS)
         snapshot = manager.poll()
         if snapshot.status in {"running", "running_external"}:
-            manager.open_experimental_demo(fresh=fresh)
+            if fresh:
+                manager.open_play_loop_setup()
+            else:
+                manager.open_experimental_demo()
         _apply_snapshot(manager.snapshot())
 
     def _stop_service() -> None:

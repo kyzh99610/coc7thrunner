@@ -20,6 +20,7 @@ from coc_runner.api.routes.playtest_shared import (
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.scenario_examples import (
     blackout_clinic_payload,
+    fog_harbor_bells_payload,
     midnight_archive_payload,
     whispering_guesthouse_payload,
 )
@@ -32,6 +33,14 @@ router = APIRouter()
 
 def _playtest_scenario_templates() -> list[dict[str, Any]]:
     return [
+        {
+            "template_id": "fog_harbor_bells",
+            "title": "雾港钟声",
+            "summary": "退潮钟声、失踪守夜人与三名证人的矛盾，把码头、旅店和旧钟楼连成一场可连续推进的调查。",
+            "experience_hint": "推荐的受监督游玩循环",
+            "recommended_party": "推荐 1-4 名调查员",
+            "builder": fog_harbor_bells_payload,
+        },
         {
             "template_id": "whispering_guesthouse",
             "title": "雾港旅店的低语",

@@ -472,6 +472,8 @@ def filter_session_for_viewer(
 
     return InvestigatorView(
         session_id=session.session_id,
+        session_status=session.status,
+        playtest_group=session.playtest_group,
         viewer_id=viewer_id,
         viewer_role=viewer_role,
         keeper_name=session.keeper_name,

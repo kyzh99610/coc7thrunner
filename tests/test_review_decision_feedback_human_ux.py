@@ -105,7 +105,7 @@ def test_approve_feedback_reports_existing_authoritative_semantics(
     assert "审查后下一步" in html
     assert "回到主持人工作区" in html
     assert "查看会话总览" in html
-    assert "继续人工监督草稿" in html
+    assert "进入下一轮" in html
     assert '<details class="web-shell-advanced">' in html
     assert '<details class="web-shell-advanced" open>' not in html
     assert "decision：<code>approve</code>" in html

@@ -19,6 +19,7 @@ from coc_runner.domain.models import (
     SceneObjective,
     UpdateNPCAttitudeConsequence,
     ApplyStatusConsequence,
+    VisibilityScope,
 )
 
 
@@ -588,3 +589,247 @@ def build_blackout_clinic_scenario() -> ScenarioScaffold:
 
 def blackout_clinic_payload() -> dict[str, Any]:
     return build_blackout_clinic_scenario().model_dump(mode="json")
+
+
+def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
+    """Build the playable, review-gated Fog Harbor demo scenario."""
+
+    return ScenarioScaffold(
+        scenario_id="scenario.fog_harbor_bells",
+        title="雾港钟声",
+        hook=(
+            "雾港镇停摆二十年的旧钟连续三夜在退潮时鸣响。第三夜后，"
+            "灯塔守夜人林守潮失踪，调查员必须在下一次退潮前查清钟声与失踪的关系。"
+        ),
+        starting_location="雾港码头",
+        start_scene_id="scene.fog_harbor_dock",
+        tags=["调查", "海雾", "钟声", "失踪", "人工审查 Demo"],
+        scenes=[
+            ScenarioScene(
+                scene_id="scene.fog_harbor_dock",
+                title="雾港码头",
+                summary=(
+                    "傍晚六点，末班渡船刚刚离岸。潮水正在退去，湿石阶上只剩半串"
+                    "朝镇内延伸的脚印；远处没有钟锤的旧钟楼传来一声沉闷余响。"
+                ),
+                revealed=True,
+                linked_clue_ids=[
+                    "clue.fog_harbor_footprints",
+                    "clue.fog_harbor_unsent_message",
+                ],
+                scene_objectives=[
+                    SceneObjective(
+                        objective_id="objective.fog_harbor.choose_first_lead",
+                        text="选择追查潮湿脚印，或寻找最后见过林守潮的人",
+                        beat_id="beat.fog_harbor_arrival",
+                    )
+                ],
+                keeper_notes=[
+                    "失败也给出脚印朝镇内延伸这一核心事实；成功只增加鞋纹、速度或安全位置。"
+                ],
+            ),
+            ScenarioScene(
+                scene_id="scene.fog_harbor_inn",
+                title="潮线旅店公共厅",
+                summary=(
+                    "旅店公共厅里仍留着第三夜的座位痕迹。夜班柜员阿岚守着柜台，"
+                    "愿意先核对时间和可验证的来客记录。"
+                ),
+                linked_clue_ids=[
+                    "clue.fog_harbor_unsent_message",
+                    "clue.fog_harbor_missing_ledger_page",
+                ],
+                scene_objectives=[
+                    SceneObjective(
+                        objective_id="objective.fog_harbor.question_alan",
+                        text="核对阿岚关于第三夜的证言与旅店记录",
+                        beat_id="beat.fog_harbor_witness",
+                    )
+                ],
+                keeper_notes=[
+                    "阿岚先报时间再说人；她不会主动承认自己锁起过缺页账册。"
+                ],
+            ),
+            ScenarioScene(
+                scene_id="scene.fog_harbor_bell_tower",
+                title="旧钟楼外侧广场",
+                summary=(
+                    "封闭多年的钟楼俯瞰退潮海湾，后门朝向礁岸。门槛异常干燥，"
+                    "锁芯周围却结着新鲜盐晶。"
+                ),
+                linked_clue_ids=[
+                    "clue.fog_harbor_footprints",
+                    "clue.fog_harbor_missing_ledger_page",
+                ],
+                scene_objectives=[
+                    SceneObjective(
+                        objective_id="objective.fog_harbor.connect_evidence",
+                        text="把码头、旅店与钟楼的两条独立证据连接起来",
+                        beat_id="beat.fog_harbor_contradiction",
+                    )
+                ],
+                keeper_notes=[
+                    "只开放可验证的声源和盐晶证据，不直接揭示林守潮的位置或搬运者身份。"
+                ],
+            ),
+        ],
+        clues=[
+            ScenarioClue(
+                clue_id="clue.fog_harbor_footprints",
+                title="半串潮湿脚印",
+                text=(
+                    "码头与钟楼后门的鞋印纹路相同，却在一处不可能自然干燥的门槛前中断。"
+                ),
+                visibility_scope=VisibilityScope.KP_ONLY,
+                core_clue_flag=True,
+                alternate_paths=["等待潮水退去显出同纹路鞋印", "向周伯核对钟楼后门路线"],
+                fail_forward_text=(
+                    "即使侦查失败，退去的潮水也会显出同纹路鞋印；代价是退潮压力推进。"
+                ),
+                language_preference=LanguagePreference.ZH_CN,
+            ),
+            ScenarioClue(
+                clue_id="clue.fog_harbor_unsent_message",
+                title="未寄出的短信",
+                text=(
+                    "林守潮留下的短信提到第三声钟响与退潮时刻，并要求收信人核对旅店记录。"
+                ),
+                visibility_scope=VisibilityScope.KP_ONLY,
+                core_clue_flag=True,
+                alternate_paths=["检查旅店柜台", "询问巡夜邮差沈青的送信记录"],
+                fail_forward_text=(
+                    "若调查员忽略柜台，沈青会主动提起未送达的信，但仍隐瞒自己走过的路线。"
+                ),
+                language_preference=LanguagePreference.ZH_CN,
+            ),
+            ScenarioClue(
+                clue_id="clue.fog_harbor_missing_ledger_page",
+                title="第三夜账册缺页",
+                text=(
+                    "旅店账册第三夜的登记页被刻意撕去，蓝色复写纸仍留下午夜后来客的压痕。"
+                ),
+                visibility_scope=VisibilityScope.KP_ONLY,
+                core_clue_flag=True,
+                alternate_paths=["检查蓝色复写纸压痕", "用阿岚的时间证言交叉核对来客"],
+                fail_forward_text=(
+                    "若没有发现压痕，阿岚在持续追问下会承认自己锁起过缺页账册。"
+                ),
+                language_preference=LanguagePreference.ZH_CN,
+            ),
+        ],
+        beats=[
+            ScenarioBeat(
+                beat_id="beat.fog_harbor_arrival",
+                title="雾中抵达",
+                start_unlocked=True,
+                complete_conditions=BeatCondition.model_validate(
+                    {"clue_discovered": {"clue_id": "clue.fog_harbor_footprints"}}
+                ),
+                consequences=[
+                    BeatConsequence(
+                        reveal_scenes=[{"scene_id": "scene.fog_harbor_inn"}],
+                        mark_scene_objectives_complete=[
+                            MarkSceneObjectiveCompleteConsequence(
+                                objective_id="objective.fog_harbor.choose_first_lead",
+                                scene_id="scene.fog_harbor_dock",
+                            )
+                        ],
+                    )
+                ],
+                next_beats=["beat.fog_harbor_witness"],
+            ),
+            ScenarioBeat(
+                beat_id="beat.fog_harbor_witness",
+                title="核对最后目击证言",
+                unlock_conditions=BeatCondition.model_validate(
+                    {
+                        "beat_status_is": {
+                            "beat_id": "beat.fog_harbor_arrival",
+                            "status": "completed",
+                        }
+                    }
+                ),
+                complete_conditions=BeatCondition.model_validate(
+                    {"clue_discovered": {"clue_id": "clue.fog_harbor_unsent_message"}}
+                ),
+                consequences=[
+                    BeatConsequence(
+                        npc_attitude_updates=[
+                            UpdateNPCAttitudeConsequence(
+                                npc_id="npc.fog_harbor.alan",
+                                attitude="cautiously_cooperative",
+                                note="调查员核对了时间与短信，阿岚开始提供可验证细节。",
+                            )
+                        ],
+                        mark_scene_objectives_complete=[
+                            MarkSceneObjectiveCompleteConsequence(
+                                objective_id="objective.fog_harbor.question_alan",
+                                scene_id="scene.fog_harbor_inn",
+                            )
+                        ],
+                    )
+                ],
+                next_beats=["beat.fog_harbor_contradiction"],
+            ),
+            ScenarioBeat(
+                beat_id="beat.fog_harbor_contradiction",
+                title="连接账册与钟声矛盾",
+                unlock_conditions=BeatCondition.model_validate(
+                    {
+                        "beat_status_is": {
+                            "beat_id": "beat.fog_harbor_witness",
+                            "status": "completed",
+                        }
+                    }
+                ),
+                complete_conditions=BeatCondition.model_validate(
+                    {
+                        "clue_discovered": {
+                            "clue_id": "clue.fog_harbor_missing_ledger_page"
+                        }
+                    }
+                ),
+                consequences=[
+                    BeatConsequence(
+                        reveal_scenes=[{"scene_id": "scene.fog_harbor_bell_tower"}],
+                        mark_scene_objectives_complete=[
+                            MarkSceneObjectiveCompleteConsequence(
+                                objective_id="objective.fog_harbor.connect_evidence",
+                                scene_id="scene.fog_harbor_bell_tower",
+                            )
+                        ],
+                    )
+                ],
+            ),
+        ],
+        npcs=[
+            ScenarioNPC(
+                npc_id="npc.fog_harbor.alan",
+                name="阿岚",
+                role="潮线旅店夜班柜员",
+                initial_attitude="guarded",
+                keeper_notes=[
+                    "先报时间再说人；她藏起了缺页账册，也看见过一枚湿纽扣。"
+                ],
+            ),
+            ScenarioNPC(
+                npc_id="npc.fog_harbor.zhou",
+                name="周伯",
+                role="退役灯塔看守",
+                initial_attitude="protective",
+                keeper_notes=["否认保留钥匙，却能准确描述最近被海盐卡住的后门锁芯。"],
+            ),
+            ScenarioNPC(
+                npc_id="npc.fog_harbor.shen",
+                name="沈青",
+                role="巡夜邮差",
+                initial_attitude="helpful_but_nervous",
+                keeper_notes=["钟声说法保持不变，但隐瞒自己替林守潮送过短信。"],
+            ),
+        ],
+        language_preference=LanguagePreference.ZH_CN,
+    )
+
+
+def fog_harbor_bells_payload() -> dict[str, Any]:
+    return build_fog_harbor_bells_scenario().model_dump(mode="json")

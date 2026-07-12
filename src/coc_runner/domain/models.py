@@ -1647,6 +1647,8 @@ class SessionParticipantSummary(BaseModel):
 
 class InvestigatorView(BaseModel):
     session_id: str
+    session_status: SessionStatus = SessionStatus.PLANNED
+    playtest_group: str | None = None
     viewer_id: str | None = None
     viewer_role: ViewerRole
     keeper_name: str

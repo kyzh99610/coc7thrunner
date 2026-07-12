@@ -77,10 +77,12 @@ def test_ai_draft_review_page_render_is_read_only(client: TestClient) -> None:
     assert "AI 草稿不是正式结果；Keeper 审查后才可进入桌面叙事。" in html
     assert "AI 生成草稿" in html
     assert "请检查语气、线索公开、规则影响与玩家可见性。" in html
-    assert "Keeper 审查文本" in html
-    assert "你可以直接修改 AI 草稿，再决定是否采纳。" in html
-    assert 'name="editor_notes" rows="5"' in html
-    assert 'name="decision" value="approve">编辑后采纳</button>' in html
+    assert "Keeper 最终公开文本" in html
+    assert "修改这里的正文后，请用“采用修改后文本”" in html
+    assert 'name="final_text" rows="6" required' in html
+    assert 'name="editor_notes" rows="3"' in html
+    assert 'name="decision" value="edit">采用修改后文本</button>' in html
+    assert 'name="decision" value="approve">原样批准</button>' in html
     assert 'name="decision" value="reject">退回草稿</button>' in html
     assert "采纳为待确认文本 · 稍后实现" in html
     assert "只保存为审查备注 · 稍后实现" in html
@@ -90,7 +92,7 @@ def test_ai_draft_review_page_render_is_read_only(client: TestClient) -> None:
     assert "高级 / Debug / Provenance" in html
     assert '<details class="web-shell-advanced ai-draft-provenance">' in html
     assert '<details class="web-shell-advanced ai-draft-provenance" open>' not in html
-    assert html.index("Keeper 审查文本") < html.index("高级 / Debug / Provenance")
+    assert html.index("Keeper 最终公开文本") < html.index("高级 / Debug / Provenance")
     assert f'action="/app/sessions/{session_id}/draft-actions/' in html
     assert "raw_provider_body" not in html
     assert "raw_model_output" not in html
@@ -107,6 +109,6 @@ def test_ai_draft_review_panel_has_honest_empty_state() -> None:
         reviewer_id="keeper-1",
     )
 
-    assert "暂无 AI 草稿" in html
-    assert "暂无 AI 草稿；开始一轮人工监督草稿后会显示在这里。" in html
+    assert "暂无待审草稿" in html
+    assert "Investigator 提交行动后，Keeper 可在当前页准备一条 deterministic 待审草稿。" in html
     assert "当前没有待审草稿。" in html

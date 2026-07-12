@@ -53,6 +53,11 @@ from coc_runner.application.ai_sandbox_bounded_demo_request_preparation import (
 from coc_runner.application.ai_sandbox_bounded_demo_single_shot_execution import (
     build_dev_only_single_shot_execution_adapter_contract,
 )
+from coc_runner.application.demo_play_loop import (
+    FOG_HARBOR_SCENARIO_ID,
+    build_fog_harbor_demo_turn_draft,
+    require_isolated_demo_database,
+)
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.local_llm_service import (
     LocalLLMAssistantRequest,
@@ -76,6 +81,7 @@ from coc_runner.domain.models import (
     KeeperWoundResolution,
     KeeperContextPack,
     KeeperWoundResolutionRequest,
+    PlayerActionRequest,
     ReviewDraftRequest,
     SessionStatus,
     StartCombatContextRequest,
@@ -10230,11 +10236,14 @@ def _render_draft_cards(
     assistant_scope: dict[str, str] | None = None,
     assistant_adoption: dict[str, str] | None = None,
 ) -> str:
+    drafts = [
+        draft for draft in drafts if str(draft.get("review_status") or "") == "pending"
+    ]
     if not drafts:
         return (
             '<div class="ai-draft-empty">'
-            '<h4>暂无 AI 草稿</h4>'
-            '<p>暂无 AI 草稿；开始一轮人工监督草稿后会显示在这里。</p>'
+            '<h4>暂无待审草稿</h4>'
+            '<p>Investigator 提交行动后，Keeper 可在当前页准备一条 deterministic 待审草稿。</p>'
             '<p class="helper">当前没有待审草稿。</p>'
             "</div>"
         )
@@ -10270,9 +10279,14 @@ def _render_draft_cards(
               <form class="keeper-review-form" method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/review">
                 <input type="hidden" name="reviewer_id" value="{escape(reviewer_id)}" />
                 <label>
-                  <strong>Keeper 审查文本</strong>
-                  <span class="helper">你可以直接修改 AI 草稿，再决定是否采纳。</span>
-                  <textarea id="{escape(note_target_id)}" name="editor_notes" rows="5" placeholder="写下修改后的文本或审阅说明；留空也不会触发自动写入。"></textarea>
+                  <strong>Keeper 最终公开文本</strong>
+                  <span class="helper">修改这里的正文后，请用“采用修改后文本”；原样批准不会读取这处改动。</span>
+                  <textarea name="final_text" rows="6" required>{escape(str(draft.get('draft_text') or ''))}</textarea>
+                </label>
+                <label>
+                  <strong>审阅说明（可选）</strong>
+                  <span class="helper">这部分只记录审查理由，不会作为对玩家公开的正文。</span>
+                  <textarea id="{escape(note_target_id)}" name="editor_notes" rows="3" placeholder="例如：保留线索事实，删去未经确认的真相推断。"></textarea>
                 </label>
                 {_render_assistant_adopt_button(
                     assistant_adoption=assistant_adoption,
@@ -10301,7 +10315,8 @@ def _render_draft_cards(
                 }
                 <div class="review-decision-grid">
                   <button class="button-button ghost" type="button" disabled aria-disabled="true" title="稍后实现：当前后端没有仅保存待确认文本的独立状态。">采纳为待确认文本 · 稍后实现</button>
-                  <button class="button-button secondary" type="submit" name="decision" value="approve">编辑后采纳</button>
+                  <button class="button-button" type="submit" name="decision" value="edit">采用修改后文本</button>
+                  <button class="button-button secondary" type="submit" name="decision" value="approve">原样批准</button>
                   <button class="button-button danger" type="submit" name="decision" value="reject">退回草稿</button>
                   <button class="button-button ghost" type="button" disabled aria-disabled="true" title="稍后实现：当前后端没有只保存审查备注的独立动作。">只保存为审查备注 · 稍后实现</button>
                 </div>
@@ -10574,6 +10589,18 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
         return ""
     kind = str(action_result.get("kind") or "")
     payload = action_result.get("payload") or {}
+    if kind == "demo_turn_draft":
+        draft = payload.get("draft_action") or {}
+        return _render_feedback_panel(
+            title="本轮待审草稿已准备",
+            lines=[
+                str(payload.get("message") or "草稿已创建。"),
+                f"对应回合：{action_result.get('round_number') or '—'}",
+                f"公开线索候选：{action_result.get('clue_title') or '—'}",
+                f"草稿状态：{draft.get('review_status') or 'pending'}",
+                "尚未应用线索或场景效果；请在下方明确编辑、批准或退回。",
+            ],
+        )
     if kind == "lifecycle":
         lines = [
             str(payload.get("message") or ""),
@@ -10635,11 +10662,15 @@ def _render_review_decision_feedback_panel(
     state_version = payload.get("state_version")
     target_id = str((action_result or {}).get("target_id") or "")
     tone = "warn"
-    if decision == "approve":
+    if decision in {"approve", "edit"}:
         tone = "success"
-        title = "已采纳并写入当前会话历史"
+        title = (
+            "修改后的文本已采纳并写入当前会话历史"
+            if decision == "edit"
+            else "已采纳并写入当前会话历史"
+        )
         result_copy = (
-            "这次显式 approve 已按既有 review gate 语义创建 ReviewedAction 与 "
+            f"这次显式 {decision} 已按既有 review gate 语义创建 ReviewedAction 与 "
             "AuthoritativeAction；它不再只是待确认草稿。"
         )
         changed_copy = (
@@ -10704,13 +10735,18 @@ def _render_review_decision_feedback_panel(
             <p>{escape(visibility_copy)}</p>
           </article>
         </div>
+        {
+            '<p class="helper assistant-completion-status">当前草稿审阅已人工提交，对象卡已恢复默认状态，不再显示上一轮待提交提示。</p>'
+            if decision
+            else ''
+        }
         <section class="post-review-next-step">
           <h3>审查后下一步</h3>
           <p>由 Keeper 决定是否公开线索、推进场景，或继续下一轮人工监督草稿。</p>
           <div class="toolbar">
             <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/keeper#keeper-draft-review">回到主持人工作区</a>
             <a class="button-link ghost" href="/app/sessions/{escape(session_id)}">查看会话总览</a>
-            <a class="button-link ghost" href="/app/sessions/{escape(session_id)}/experimental-ai-demo#experimental-demo-one-shot-control">继续人工监督草稿</a>
+            <a class="button-link ghost" href="/app/sessions/{escape(session_id)}/keeper#keeper-demo-turn">进入下一轮</a>
           </div>
         </section>
         <details class="web-shell-advanced">
@@ -10856,7 +10892,7 @@ def _render_keeper_first_turn_human_surface(
     visible_drafts = [
         draft
         for draft in keeper_view.get("visible_draft_actions") or []
-        if isinstance(draft, dict)
+        if isinstance(draft, dict) and draft.get("review_status") == "pending"
     ]
     current_keeper_task = (
         str(active_prompts[0].get("prompt_text") or "").strip()
@@ -10877,6 +10913,72 @@ def _render_keeper_first_turn_human_surface(
         for event in reversed(list(keeper_view.get("visible_events") or []))
         if isinstance(event, dict)
     ]
+    is_fog_harbor = (
+        (snapshot.get("scenario") or {}).get("scenario_id") == FOG_HARBOR_SCENARIO_ID
+    )
+    latest_player_action = next(
+        (
+            action
+            for action in reversed(snapshot.get("authoritative_actions") or [])
+            if isinstance(action, dict) and action.get("source_type") == "human_player"
+        ),
+        None,
+    )
+    session_status = str(snapshot.get("status") or SessionStatus.PLANNED.value)
+    unresolved_demo_clues = [
+        clue
+        for clue in (snapshot.get("scenario") or {}).get("clues") or []
+        if isinstance(clue, dict) and clue.get("status") == "undiscovered"
+    ]
+    if is_fog_harbor:
+        if session_status != SessionStatus.ACTIVE.value:
+            demo_turn_body = (
+                "<p>先在下方 Lifecycle 区点击“开始本局”，再让 Investigator 提交行动。</p>"
+                '<a class="button-link ghost" href="#keeper-live-controls">查看 Lifecycle</a>'
+            )
+        elif visible_drafts:
+            demo_turn_body = (
+                "<p>当前已有待审草稿。先完成编辑、批准或退回，不会重复生成。</p>"
+                '<a class="button-link secondary" href="#keeper-draft-review">审查当前草稿</a>'
+            )
+        elif not unresolved_demo_clues:
+            demo_turn_body = f"""
+              <p>三条核心线索均已通过 Keeper 审查公开，本段受监督调查循环已完成。</p>
+              <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
+              <p class="helper">下一幕由 Keeper 人工决定；系统不会自动继续场景或 table-loop。</p>
+            """
+        else:
+            action_excerpt = _excerpt(
+                (latest_player_action or {}).get("text"),
+                limit=150,
+            )
+            demo_turn_body = f"""
+              <p>{escape(action_excerpt or '等待 Investigator 提交一条行动声明。')}</p>
+              <form method="post" action="/app/sessions/{escape(session_id)}/keeper/demo-turn-draft">
+                <button class="button-button secondary" type="submit" {'disabled aria-disabled="true"' if latest_player_action is None else ''}>准备本轮待审草稿</button>
+              </form>
+              <p class="helper">deterministic、0 provider call；只创建 pending draft，绝不自动批准。</p>
+            """
+        demo_turn_control = f"""
+          <article id="keeper-demo-turn" class="keeper-next-action-card">
+            <div>
+              <p class="eyebrow">雾港钟声 · 下一步</p>
+              <h3>根据 Investigator 行动准备结果草稿</h3>
+              {demo_turn_body}
+            </div>
+          </article>
+        """
+    else:
+        demo_turn_control = f"""
+          <article id="keeper-demo-turn" class="keeper-next-action-card">
+            <div>
+              <p class="eyebrow">下一步建议</p>
+              <h3>开始一轮人工监督草稿</h3>
+              <p>进入现有 bounded supervised draft 表单；AI 草稿不会自动成为正式结果。</p>
+            </div>
+            <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/experimental-ai-demo#experimental-demo-one-shot-control">开始一轮人工监督草稿</a>
+          </article>
+        """
     return f"""
       <section id="keeper-first-turn-surface" class="surface keeper-first-turn-surface">
         <div class="surface-header">
@@ -10910,14 +11012,7 @@ def _render_keeper_first_turn_human_surface(
           </article>
         </div>
         <div class="keeper-first-turn-grid">
-          <article id="keeper-next-action" class="keeper-next-action-card">
-            <div>
-              <p class="eyebrow">下一步建议</p>
-              <h3>开始一轮人工监督草稿</h3>
-              <p>这会进入现有 bounded supervised draft 表单；AI 草稿不会自动成为正式结果，Keeper 需要人工审查。</p>
-            </div>
-            <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/experimental-ai-demo#experimental-demo-one-shot-control">开始一轮人工监督草稿</a>
-          </article>
+          {demo_turn_control}
           <article id="keeper-review-explanation" class="keeper-review-note">
             <p class="eyebrow">人工审查说明</p>
             <h3>AI 只生成草稿</h3>
@@ -10997,6 +11092,11 @@ def _render_keeper_workspace_page(
     prompt_completion_notices, draft_completion_notices = _build_keeper_completion_notices(
         action_result,
     )
+    pending_drafts = [
+        draft
+        for draft in keeper_view.get("visible_draft_actions") or []
+        if isinstance(draft, dict) and draft.get("review_status") == "pending"
+    ]
     current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
     turn_order = combat_context.get("turn_order") or []
     next_actor = None
@@ -11021,17 +11121,20 @@ def _render_keeper_workspace_page(
         if warnings
         else '<p class="empty">当前没有额外导入或外部引用告警。</p>'
     )
+    keeper_head_actions = [
+        ("会话总览", f"/app/sessions/{session_id}", "ghost"),
+        ("资料", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
+        ("人工监督草稿", f"/app/sessions/{session_id}/experimental-ai-demo", "ghost"),
+        ("高级主持人详情", f"/playtest/sessions/{session_id}/keeper", ""),
+    ]
+    if (snapshot.get("scenario") or {}).get("scenario_id") == FOG_HARBOR_SCENARIO_ID:
+        keeper_head_actions.insert(1, ("打开主持手册", "/app/scenario-scaffold#scenario-run-sheet", "secondary"))
     body = (
         _page_head(
             eyebrow="主持人工作区 / Keeper Workspace",
             title=f"{str(snapshot.get('keeper_name') or 'KP')} 的主持台",
             summary="查看当前桌面状态、选择下一步，并在任何 AI 草稿进入正式跑团前完成人工审查。",
-            actions=[
-                ("会话总览", f"/app/sessions/{session_id}", "ghost"),
-                ("资料", f"/app/knowledge?{urlencode({'session_id': session_id})}", "secondary"),
-                ("人工监督草稿", f"/app/sessions/{session_id}/experimental-ai-demo", "ghost"),
-                ("高级主持人详情", f"/playtest/sessions/{session_id}/keeper", ""),
-            ],
+            actions=keeper_head_actions,
         )
         + (
             '<div class="local-safety-banner">'
@@ -11044,7 +11147,7 @@ def _render_keeper_workspace_page(
         + _render_review_decision_feedback_panel(
             session_id=session_id,
             action_result=action_result,
-            pending_draft_count=len(keeper_view.get("visible_draft_actions") or []),
+            pending_draft_count=len(pending_drafts),
         )
         + _render_keeper_first_turn_human_surface(
             session_id=session_id,
@@ -11062,7 +11165,7 @@ def _render_keeper_workspace_page(
             + "</div></details>"
         )
         + f"""
-        <section class="surface">
+        <section id="keeper-live-controls" class="surface">
           <div class="metric-grid">
             <article class="metric">
               <p class="metric-label">会话状态</p>
@@ -11086,7 +11189,7 @@ def _render_keeper_workspace_page(
             </article>
             <article class="metric">
               <p class="metric-label">Drafts</p>
-              <strong>{escape(str(len(keeper_view.get('visible_draft_actions') or [])))}</strong>
+              <strong>{escape(str(len(pending_drafts)))}</strong>
               <span>待审草稿</span>
             </article>
             <article class="metric">
@@ -11157,10 +11260,10 @@ def _render_keeper_workspace_page(
                     <span class="tag warn">草稿 · 需 Keeper 审查</span>
                   </div>
                   <p class="review-boundary-copy">AI 草稿不是正式结果；Keeper 审查后才可进入桌面叙事。</p>
-                  <p class="helper">不会自动写入正式状态。当前有 {escape(str(len(keeper_view.get('visible_draft_actions') or [])))} 条待审草稿。</p>
+                  <p class="helper">不会自动写入正式状态。当前有 {escape(str(len(pending_drafts)))} 条待审草稿。</p>
                   <div class="card-list">
                     {_render_draft_cards(
-                        list(keeper_view.get('visible_draft_actions') or []),
+                        pending_drafts,
                         snapshot=snapshot,
                         session_id=session_id,
                         reviewer_id=operator_id,
@@ -11385,6 +11488,17 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
     kind = str(action_result.get("kind") or "")
     payload = action_result.get("payload") or {}
     roll = payload.get("roll") or {}
+    if kind == "player_action":
+        action = payload.get("authoritative_action") or {}
+        return _render_feedback_panel(
+            title="行动已提交给 Keeper",
+            lines=[
+                str(payload.get("message") or "行动声明已记录。"),
+                f"你的声明：{action.get('text') or '—'}",
+                "下一步：等待 Keeper 准备并审查结果草稿。",
+                "当前没有自动调用 provider，也没有自动裁定线索或场景结果。",
+            ],
+        )
     if kind == "skill_check":
         return _render_feedback_panel(
             title="最近一次技能检定",
@@ -11754,6 +11868,77 @@ def _render_investigator_first_aid_form(
     """
 
 
+def _render_investigator_free_action_form(
+    *,
+    session_id: str,
+    viewer_id: str,
+    session_status: str,
+) -> str:
+    if session_status == SessionStatus.PLANNED.value:
+        return (
+            '<p class="empty">本局尚未开始。请等待 Keeper 在主持台点击“开始本局”。</p>'
+            f'<a class="button-link ghost" href="/app/sessions/{escape(session_id)}">返回会话总览</a>'
+        )
+    if session_status == SessionStatus.COMPLETED.value:
+        return '<p class="empty">本局已结束，当前不再接受新的调查行动。</p>'
+    if session_status == SessionStatus.PAUSED.value:
+        return '<p class="empty">本局已暂停；Keeper 恢复会话后才能提交下一步行动。</p>'
+    return f"""
+      <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/action" class="form-stack">
+        <label>
+          <strong>你这一轮要做什么？</strong>
+          <span class="helper">描述调查、询问、移动或计划。这里只记录玩家声明，不替 Keeper 裁定结果。</span>
+          <textarea name="action_text" rows="5" maxlength="1200" required placeholder="例如：我沿潮湿脚印检查石阶，并留意它在何处突然中断。"></textarea>
+        </label>
+        <button class="button-button" type="submit">提交行动给 Keeper</button>
+        <p class="helper">提交后行动声明会进入会话时间线；结果仍需 Keeper 准备并审查草稿。</p>
+      </form>
+    """
+
+
+def _render_investigator_turn_status(view: dict[str, Any]) -> str:
+    events = [
+        event
+        for event in view.get("visible_events") or []
+        if isinstance(event, dict)
+    ]
+    latest_player = next(
+        (event for event in reversed(events) if event.get("event_type") == "player_action"),
+        None,
+    )
+    latest_result = next(
+        (event for event in reversed(events) if event.get("event_type") == "reviewed_action"),
+        None,
+    )
+    player_time = str((latest_player or {}).get("created_at") or "")
+    result_time = str((latest_result or {}).get("created_at") or "")
+    if latest_player is not None and player_time > result_time:
+        return f"""
+          <article id="investigator-turn-status" class="investigator-first-turn-card">
+            <p class="eyebrow">本轮状态</p>
+            <h3>行动已提交，等待 Keeper</h3>
+            <p>{escape(_excerpt(latest_player.get('text'), limit=220))}</p>
+            <p class="helper">等待 Keeper 准备草稿并明确批准或退回；刷新页面不会重复提交。</p>
+          </article>
+        """
+    if latest_result is not None:
+        return f"""
+          <article id="investigator-turn-status" class="investigator-first-turn-card">
+            <p class="eyebrow">本轮回顾</p>
+            <h3>Keeper 已确认公开结果</h3>
+            <p>{escape(_excerpt(latest_result.get('text'), limit=260))}</p>
+            <p class="helper">已批准的公开线索会出现在“你已知的信息”；现在可以声明下一轮行动。</p>
+          </article>
+        """
+    return """
+      <article id="investigator-turn-status" class="investigator-first-turn-card">
+        <p class="eyebrow">本轮状态</p>
+        <h3>等待你的行动</h3>
+        <p>从当前公开场景、已知事实或人物中选择一个方向，声明你要如何调查。</p>
+      </article>
+    """
+
+
 def _render_investigator_first_turn_human_surface(
     *,
     session_id: str,
@@ -11855,6 +12040,7 @@ def _render_investigator_first_turn_human_surface(
             <a class="button-link" href="#investigator-action-tools">声明下一步行动</a>
             <p class="helper">不会自动调用 provider，也不会替 Keeper 决定结果。</p>
           </article>
+          {_render_investigator_turn_status(view)}
           <article id="investigator-known-information" class="investigator-first-turn-card">
             <p class="eyebrow">可见线索</p>
             <h3>你已知的信息</h3>
@@ -11910,6 +12096,8 @@ def _render_investigator_workspace_page(
     legacy_href = f"/playtest/sessions/{session_id}/investigator/{viewer_id}"
     sidebar_snapshot = {
         "session_id": session_id,
+        "status": view.get("session_status"),
+        "playtest_group": view.get("playtest_group"),
         "scenario": {"title": (view.get("scenario") or {}).get("title")},
         "participants": participants,
         "keeper_id": None,
@@ -11989,9 +12177,13 @@ def _render_investigator_workspace_page(
               <div class="surface-header">
                 <div>
                   <h2>行动与检定</h2>
-                  <p>选择适合当前声明的技能、属性或理智检定；提交后仍由 Keeper 处理桌面结果。</p>
+                  <p>先声明你要做什么；需要掷骰时，再选择技能、属性或理智检定。</p>
                 </div>
               </div>
+              <article id="investigator-free-action" class="list-card">
+                <h3>声明调查行动</h3>
+                {_render_investigator_free_action_form(session_id=session_id, viewer_id=viewer_id, session_status=session_status)}
+              </article>
               <div class="surface-grid">
                 <article class="list-card">
                   <h3>技能检定</h3>
@@ -13997,6 +14189,11 @@ def web_app_setup(
         if demo_boot_enabled
         else _default_playtest_setup_form_values()
     )
+    selected_template = _normalize_demo_boot_scenario_template_override(
+        scenario_template
+    )
+    if selected_template:
+        form_values["scenario_template"] = selected_template
     if normalized_group:
         form_values["playtest_group"] = normalized_group
     return _render_setup_page(
@@ -15757,6 +15954,7 @@ async def web_app_keeper_draft_review(
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
     form = await _read_form_payload(request)
+    final_text = _normalize_form_text(form.get("final_text")) or None
     editor_notes = _normalize_form_text(form.get("editor_notes")) or None
     try:
         response = service.review_draft_action(
@@ -15765,6 +15963,7 @@ async def web_app_keeper_draft_review(
             ReviewDraftRequest(
                 reviewer_id=form.get("reviewer_id", ""),
                 decision=form.get("decision"),
+                final_text=final_text,
                 editor_notes=editor_notes,
             ),
         )
@@ -15779,6 +15978,7 @@ async def web_app_keeper_draft_review(
                 "decision": str(form.get("decision") or ""),
                 "payload": response.model_dump(mode="json"),
                 "editor_notes": editor_notes,
+                "final_text": final_text,
             },
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
@@ -15802,6 +16002,93 @@ def web_app_investigator_workspace(
         session_id=session_id,
         viewer_id=viewer_id,
     )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/action",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_action(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    action_text = _normalize_form_text(form.get("action_text")) or ""
+    try:
+        response = service.submit_player_action(
+            session_id,
+            PlayerActionRequest(
+                actor_id=viewer_id,
+                action_text=action_text,
+                structured_action={"type": "free_text_action"},
+                visibility_scope=VisibilityScope.PUBLIC,
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice="行动已提交。等待 Keeper 准备并审查本轮结果。",
+            action_result={
+                "kind": "player_action",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/demo-turn-draft",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_demo_turn_draft(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    try:
+        require_isolated_demo_database(
+            str(request.app.state.settings.db_url),
+            project_root=Path(__file__).resolve().parents[4],
+        )
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        plan = build_fog_harbor_demo_turn_draft(session)
+        response = service.submit_kp_draft(session_id, plan.request)
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=(
+                f"第 {plan.round_number} 轮待审草稿已准备；"
+                "尚未应用线索或场景效果。"
+            ),
+            action_result={
+                "kind": "demo_turn_draft",
+                "payload": response.model_dump(mode="json"),
+                "round_number": plan.round_number,
+                "revision_number": plan.revision_number,
+                "clue_title": plan.clue_title,
+                "source_action_id": plan.source_action_id,
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
 
 
 @router.post("/sessions/{session_id}/keeper/lifecycle", response_class=HTMLResponse)

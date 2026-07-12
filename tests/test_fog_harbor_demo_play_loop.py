@@ -1,0 +1,330 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from coc_runner.application.demo_play_loop import (
+    FOG_HARBOR_SCENARIO_ID,
+    build_fog_harbor_demo_turn_draft,
+    require_isolated_demo_database,
+)
+from coc_runner.config import Settings
+from coc_runner.domain.models import ClueProgressState, ReviewStatus, SessionStatus, ViewerRole
+from coc_runner.domain.scenario_examples import build_fog_harbor_bells_scenario
+
+
+def _create_fog_harbor_session(client: TestClient) -> tuple[str, str, str]:
+    response = client.post(
+        "/app/setup",
+        data={
+            "keeper_name": "雷霆试玩 KP",
+            "playtest_group": "isolated-demo-play-loop",
+            "scenario_template": "fog_harbor_bells",
+            "investigator_1_name": "林舟",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    session_id = response.headers["location"].removeprefix("/app/sessions/")
+    snapshot = client.app.state.session_service.snapshot_session(session_id)
+    return session_id, snapshot["keeper_id"], snapshot["participants"][0]["actor_id"]
+
+
+def _start_session(client: TestClient, session_id: str, keeper_id: str) -> None:
+    response = client.post(
+        f"/app/sessions/{session_id}/keeper/lifecycle",
+        data={"operator_id": keeper_id, "target_status": "active"},
+    )
+    assert response.status_code == 200
+    assert "进行中" in response.text
+
+
+def _submit_action(
+    client: TestClient,
+    session_id: str,
+    investigator_id: str,
+    action_text: str,
+) -> None:
+    response = client.post(
+        f"/app/sessions/{session_id}/investigator/{investigator_id}/action",
+        data={"action_text": action_text},
+    )
+    assert response.status_code == 200
+    assert "行动已提交给 Keeper" in response.text
+    assert action_text in response.text
+    assert "等待 Keeper" in response.text
+
+
+def _prepare_draft(client: TestClient, session_id: str) -> dict[str, object]:
+    response = client.post(f"/app/sessions/{session_id}/keeper/demo-turn-draft")
+    assert response.status_code == 200
+    assert "本轮待审草稿已准备" in response.text
+    assert "采用修改后文本" in response.text
+    assert "原样批准" in response.text
+    snapshot = client.app.state.session_service.snapshot_session(session_id)
+    pending = [
+        draft
+        for draft in snapshot["draft_actions"]
+        if draft["review_status"] == ReviewStatus.PENDING.value
+    ]
+    assert len(pending) == 1
+    return pending[0]
+
+
+def _review_draft(
+    client: TestClient,
+    session_id: str,
+    keeper_id: str,
+    draft_id: str,
+    *,
+    decision: str,
+    final_text: str,
+) -> None:
+    response = client.post(
+        f"/app/sessions/{session_id}/draft-actions/{draft_id}/review",
+        data={
+            "reviewer_id": keeper_id,
+            "decision": decision,
+            "final_text": final_text,
+            "editor_notes": "Keeper 已核对公开范围。",
+        },
+    )
+    assert response.status_code == 200
+    if decision == "reject":
+        assert "草稿已退回" in response.text
+    else:
+        assert "已采纳并写入当前会话历史" in response.text
+
+
+def _clue(snapshot: dict[str, object], clue_id: str) -> dict[str, object]:
+    scenario = snapshot["scenario"]
+    assert isinstance(scenario, dict)
+    clues = scenario["clues"]
+    assert isinstance(clues, list)
+    return next(clue for clue in clues if clue["clue_id"] == clue_id)
+
+
+def test_fog_harbor_scenario_is_structured_for_fail_forward_play() -> None:
+    scenario = build_fog_harbor_bells_scenario()
+
+    assert scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
+    assert scenario.title == "雾港钟声"
+    assert scenario.start_scene_id == "scene.fog_harbor_dock"
+    assert len(scenario.scenes) == 3
+    assert len(scenario.npcs) == 3
+    assert [beat.beat_id for beat in scenario.beats] == [
+        "beat.fog_harbor_arrival",
+        "beat.fog_harbor_witness",
+        "beat.fog_harbor_contradiction",
+    ]
+    assert all(clue.core_clue_flag for clue in scenario.clues)
+    assert all(clue.alternate_paths and clue.fail_forward_text for clue in scenario.clues)
+    assert all(clue.visibility_scope.value == "kp_only" for clue in scenario.clues)
+
+
+def test_demo_database_guard_accepts_only_project_local_ignored_roots() -> None:
+    root = Path.cwd()
+
+    accepted = require_isolated_demo_database(
+        "sqlite:///./build-artifacts/play-loop-sprint/demo.db",
+        project_root=root,
+    )
+    assert accepted == (root / "build-artifacts/play-loop-sprint/demo.db").resolve()
+
+    for db_url in (
+        "sqlite:///./data/coc_runner.db",
+        "sqlite:///./other/demo.db",
+        "postgresql://localhost/demo",
+    ):
+        with pytest.raises(ValueError):
+            require_isolated_demo_database(db_url, project_root=root)
+
+
+def test_fog_harbor_web_loop_approves_two_rounds_and_keeps_investigator_safe(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, investigator_id = _create_fog_harbor_session(client)
+    setup_page = client.get("/app/setup?scenario_template=fog_harbor_bells")
+    assert setup_page.status_code == 200
+    assert 'value="fog_harbor_bells"' in setup_page.text
+    fog_input = setup_page.text.split('value="fog_harbor_bells"', 1)[1].split("/>", 1)[0]
+    assert "checked" in fog_input
+
+    planned_page = client.get(
+        f"/app/sessions/{session_id}/investigator/{investigator_id}"
+    )
+    assert "本局尚未开始" in planned_page.text
+    assert "潮洞机械" not in planned_page.text
+
+    _start_session(client, session_id, keeper_id)
+    investigator_page = client.get(
+        f"/app/sessions/{session_id}/investigator/{investigator_id}"
+    )
+    assert "进行中" in investigator_page.text
+    assert "isolated-demo-play-loop" in investigator_page.text
+    assert "提交行动给 Keeper" in investigator_page.text
+    assert "潮洞机械" not in investigator_page.text
+    safe_view = client.app.state.session_service.get_session_view(
+        session_id,
+        viewer_id=investigator_id,
+        viewer_role=ViewerRole.INVESTIGATOR,
+    )
+    assert safe_view.session_status == SessionStatus.ACTIVE
+    assert safe_view.playtest_group == "isolated-demo-play-loop"
+
+    first_action = "我沿潮湿脚印检查石阶，并确认它在哪里突然中断。"
+    _submit_action(client, session_id, investigator_id, first_action)
+    first_draft = _prepare_draft(client, session_id)
+    snapshot_before_review = client.app.state.session_service.snapshot_session(session_id)
+    assert _clue(
+        snapshot_before_review, "clue.fog_harbor_footprints"
+    )["status"] == ClueProgressState.UNDISCOVERED.value
+    reviewed_count_before = len(snapshot_before_review["reviewed_actions"])
+
+    edited_first_result = (
+        "Keeper 修订：码头与钟楼方向的鞋印纹路一致，并在异常干燥的门槛前中断。"
+    )
+    _review_draft(
+        client,
+        session_id,
+        keeper_id,
+        str(first_draft["draft_id"]),
+        decision="edit",
+        final_text=edited_first_result,
+    )
+    first_reviewed = client.app.state.session_service.snapshot_session(session_id)
+    assert len(first_reviewed["reviewed_actions"]) == reviewed_count_before + 1
+    assert first_reviewed["reviewed_actions"][-1]["final_text"] == edited_first_result
+    assert first_reviewed["authoritative_actions"][-1]["text"] == edited_first_result
+    assert _clue(
+        first_reviewed, "clue.fog_harbor_footprints"
+    )["status"] == ClueProgressState.SHARED_WITH_PARTY.value
+
+    recap = client.get(f"/app/sessions/{session_id}/investigator/{investigator_id}")
+    assert edited_first_result in recap.text
+    assert "半串潮湿脚印" in recap.text
+    assert "Keeper 已确认公开结果" in recap.text
+    assert "潮洞机械" not in recap.text
+
+    second_action = "我去潮线旅店询问阿岚，并核对林守潮留下的短信。"
+    _submit_action(client, session_id, investigator_id, second_action)
+    second_draft = _prepare_draft(client, session_id)
+    _review_draft(
+        client,
+        session_id,
+        keeper_id,
+        str(second_draft["draft_id"]),
+        decision="approve",
+        final_text=str(second_draft["draft_text"]),
+    )
+    second_reviewed = client.app.state.session_service.snapshot_session(session_id)
+    assert _clue(
+        second_reviewed, "clue.fog_harbor_unsent_message"
+    )["status"] == ClueProgressState.SHARED_WITH_PARTY.value
+    assert second_reviewed["current_scene"]["scene_id"] == "scene.fog_harbor_inn"
+    public_claim = second_reviewed["reviewed_actions"][-1]["final_structured_action"]
+    assert public_claim["public_npc_claim"]["npc_id"] == "npc.fog_harbor.alan"
+    assert public_claim["demo_round"] == 2
+
+    second_recap = client.get(
+        f"/app/sessions/{session_id}/investigator/{investigator_id}"
+    )
+    assert "未寄出的短信" in second_recap.text
+    assert "潮线旅店公共厅" in second_recap.text
+    assert "现在可以声明下一轮行动" in second_recap.text
+    assert "藏起了缺页账册" not in second_recap.text
+
+    _submit_action(
+        client,
+        session_id,
+        investigator_id,
+        "我把阿岚的时间证言与第三夜账册逐项核对。",
+    )
+    third_draft = _prepare_draft(client, session_id)
+    _review_draft(
+        client,
+        session_id,
+        keeper_id,
+        str(third_draft["draft_id"]),
+        decision="approve",
+        final_text=str(third_draft["draft_text"]),
+    )
+    completed_segment = client.get(f"/app/sessions/{session_id}/keeper")
+    assert "三条核心线索均已通过 Keeper 审查公开" in completed_segment.text
+    assert "查看本局回顾" in completed_segment.text
+    assert "系统不会自动继续场景或 table-loop" in completed_segment.text
+    assert "准备本轮待审草稿" not in completed_segment.text
+
+
+def test_rejected_demo_draft_never_applies_effects_and_can_be_rebuilt(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, investigator_id = _create_fog_harbor_session(client)
+    _start_session(client, session_id, keeper_id)
+    _submit_action(client, session_id, investigator_id, "我沿潮湿脚印检查石阶。")
+    draft = _prepare_draft(client, session_id)
+    before_reject = client.app.state.session_service.snapshot_session(session_id)
+
+    _review_draft(
+        client,
+        session_id,
+        keeper_id,
+        str(draft["draft_id"]),
+        decision="reject",
+        final_text=str(draft["draft_text"]),
+    )
+    rejected = client.app.state.session_service.snapshot_session(session_id)
+    assert len(rejected["reviewed_actions"]) == len(before_reject["reviewed_actions"])
+    assert len(rejected["authoritative_actions"]) == len(
+        before_reject["authoritative_actions"]
+    )
+    assert _clue(
+        rejected, "clue.fog_harbor_footprints"
+    )["status"] == ClueProgressState.UNDISCOVERED.value
+    assert rejected["draft_actions"][-1]["review_status"] == ReviewStatus.REJECTED.value
+
+    rebuilt = _prepare_draft(client, session_id)
+    assert rebuilt["structured_action"]["revision_number"] == 2
+    assert str(rebuilt["draft_text"]).startswith("Keeper 退回上一版后")
+    _review_draft(
+        client,
+        session_id,
+        keeper_id,
+        str(rebuilt["draft_id"]),
+        decision="approve",
+        final_text=str(rebuilt["draft_text"]),
+    )
+
+
+def test_demo_turn_route_fails_closed_when_runtime_settings_point_to_production(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, investigator_id = _create_fog_harbor_session(client)
+    _start_session(client, session_id, keeper_id)
+    _submit_action(client, session_id, investigator_id, "我检查码头上的潮湿脚印。")
+    original_settings = client.app.state.settings
+    client.app.state.settings = Settings(db_url="sqlite:///./data/coc_runner.db")
+    try:
+        response = client.post(f"/app/sessions/{session_id}/keeper/demo-turn-draft")
+    finally:
+        client.app.state.settings = original_settings
+
+    assert response.status_code == 400
+    assert "demo_play_loop_database_not_isolated" in response.text
+    snapshot = client.app.state.session_service.snapshot_session(session_id)
+    assert snapshot["draft_actions"] == []
+
+
+def test_planner_rejects_duplicate_pending_draft(client: TestClient) -> None:
+    session_id, keeper_id, investigator_id = _create_fog_harbor_session(client)
+    _start_session(client, session_id, keeper_id)
+    _submit_action(client, session_id, investigator_id, "我检查码头与钟楼方向的脚印。")
+    session, _, _, _ = client.app.state.session_service.get_keeper_workspace(session_id)
+    first = build_fog_harbor_demo_turn_draft(session)
+    client.app.state.session_service.submit_kp_draft(session_id, first.request)
+    updated, _, _, _ = client.app.state.session_service.get_keeper_workspace(session_id)
+
+    with pytest.raises(ValueError, match="draft_already_pending"):
+        build_fog_harbor_demo_turn_draft(updated)
