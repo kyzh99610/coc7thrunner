@@ -8671,6 +8671,72 @@ def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
               </article>
             </div>
           </section>
+          <section
+            class="surface bounded-demo-explicit-single-shot-cli"
+            data-explicit-single-shot-cli-status="connected"
+            data-web-execution-action-present="false"
+            data-real-validation-completed="true"
+          >
+            <div class="surface-header">
+              <div>
+                <p class="eyebrow">Explicit dev-only execution CLI</p>
+                <h2>Explicit single-shot CLI：已验证</h2>
+                <p>Dev-only explicit single-shot CLI：已接入</p>
+                <p>与 dry-run CLI 分离</p>
+              </div>
+              <span class="tag success">默认选择：Guardrailed</span>
+            </div>
+            <div class="metric-grid">
+              <article class="metric">
+                <p class="metric-label">Validation calls</p>
+                <strong>1</strong>
+                <span>验证调用次数：1</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Boundary score</p>
+                <strong>3 / 3</strong>
+                <span>Boundary score：3 / 3</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Provider budget</p>
+                <strong>0</strong>
+                <span>provider budget：0</span>
+              </article>
+              <article class="metric">
+                <p class="metric-label">Authorization</p>
+                <strong>consumed</strong>
+                <span>授权已消费</span>
+              </article>
+            </div>
+            <div class="content-grid">
+              <article class="list-card">
+                <h3>显式授权要求</h3>
+                <p>必须显式 --execute-once</p>
+                <p>必须显式 network authorization</p>
+                <p>budget 必须为 1</p>
+                <p>必须输入确认 token</p>
+                <p>仅允许 original-demo</p>
+                <p>默认 prompt：Guardrailed</p>
+                <p>无 retry</p>
+                <p>无 loop</p>
+                <p>无第二次调用</p>
+              </article>
+              <article class="list-card">
+                <h3>验证与隔离边界</h3>
+                <p>Dry-run CLI 仍不能执行 provider</p>
+                <p>不会显示或保存 raw body</p>
+                <p>不会显示或保存 rendered prompt</p>
+                <p>raw provider body 未输出、未保存</p>
+                <p>rendered prompt 未输出、未保存</p>
+                <p>不是 production runtime</p>
+                <p>未接入 Web execution action</p>
+                <p>全局 provider 默认未修改</p>
+              </article>
+            </div>
+            <p class="bounded-sequence-boundary">
+              <code>python -m coc_runner.cli.ai_sandbox_bounded_demo_execute_once --execute-once --network-authorized --budget 1 --confirm DEV_ONLY_SINGLE_SHOT --json</code>
+            </p>
+          </section>
           <section class="surface bounded-sequence-budget">
             <div class="surface-header">
               <div>

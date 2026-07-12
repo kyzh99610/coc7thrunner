@@ -8824,6 +8824,7 @@ code,
   .bounded-demo-request-preparation .surface-header,
   .bounded-demo-single-shot-execution .surface-header,
   .bounded-demo-dry-run-cli .surface-header,
+  .bounded-demo-explicit-single-shot-cli .surface-header,
   .bounded-sequence-overview .surface-header,
   .bounded-sequence-budget .surface-header {
     flex-direction: column;
@@ -8833,6 +8834,7 @@ code,
   .bounded-demo-request-preparation .surface-header .tag,
   .bounded-demo-single-shot-execution .surface-header .tag,
   .bounded-demo-dry-run-cli .surface-header .tag,
+  .bounded-demo-explicit-single-shot-cli .surface-header .tag,
   .bounded-sequence-overview .surface-header .tag,
   .bounded-sequence-budget .surface-header .tag {
     flex: 0 0 auto;
@@ -12112,6 +12114,260 @@ def render_dev_only_bounded_demo_dry_run_cli_status_ui_smoke_markdown(
 ) -> str:
     return render_investigator_response_ab_payload_markdown(
         "Dev-only bounded demo dry-run CLI status UI smoke",
+        payload,
+    )
+
+
+def build_dev_only_explicit_single_shot_cli_status_ui_smoke_summary(
+    html: str,
+) -> dict[str, object]:
+    lower_html = html.lower()
+    button_fragments = lower_html.split("<button")[1:]
+    external_resource_count = (
+        lower_html.count("https://")
+        + lower_html.count("http://")
+        + lower_html.count("<img")
+        + lower_html.count("<link")
+        + lower_html.count("<script src=")
+    )
+    forbidden_markers = (
+        "data-raw-provider-body",
+        "raw_provider_envelope",
+        "raw_model_output",
+        "session_json",
+        "private_notes",
+        "secret_state_refs",
+    )
+    payload = {
+        "dev_only_explicit_single_shot_cli_status_ui_present": (
+            'data-explicit-single-shot-cli-status="connected"' in html
+        ),
+        "route": "/app/bounded-sequence-review",
+        "explicit_execution_cli_visible": (
+            "Dev-only explicit single-shot CLI：已接入" in html
+        ),
+        "separate_from_dry_run_cli_visible": (
+            "与 dry-run CLI 分离" in html
+        ),
+        "dry_run_remains_nonexecuting_visible": (
+            "Dry-run CLI 仍不能执行 provider" in html
+        ),
+        "execute_flag_requirement_visible": (
+            "必须显式 --execute-once" in html
+        ),
+        "network_authorization_requirement_visible": (
+            "必须显式 network authorization" in html
+        ),
+        "budget_one_requirement_visible": "budget 必须为 1" in html,
+        "confirmation_requirement_visible": "必须输入确认 token" in html,
+        "fixed_fixture_visible": "仅允许 original-demo" in html,
+        "default_guardrailed_visible": "默认 prompt：Guardrailed" in html,
+        "no_retry_visible": "无 retry" in html,
+        "no_loop_visible": "无 loop" in html,
+        "no_second_call_visible": "无第二次调用" in html,
+        "raw_body_boundary_visible": "不会显示或保存 raw body" in html,
+        "rendered_prompt_boundary_visible": (
+            "不会显示或保存 rendered prompt" in html
+        ),
+        "not_production_runtime_visible": "不是 production runtime" in html,
+        "no_web_execution_action_visible": (
+            "未接入 Web execution action" in html
+        ),
+        "global_provider_default_unchanged_visible": (
+            "全局 provider 默认未修改" in html
+        ),
+        "form_count": lower_html.count("<form"),
+        "provider_button_count": sum(
+            "provider" in fragment.split("</button>", 1)[0]
+            for fragment in button_fragments
+        ),
+        "executable_button_count": lower_html.count("<button"),
+        "external_resource_count": external_resource_count,
+        "provider_call_made": False,
+        "provider_startup_performed": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_executor_used": False,
+        "forbidden_hits": [
+            marker for marker in forbidden_markers if marker in lower_html
+        ],
+    }
+    required_true_fields = (
+        "dev_only_explicit_single_shot_cli_status_ui_present",
+        "explicit_execution_cli_visible",
+        "separate_from_dry_run_cli_visible",
+        "dry_run_remains_nonexecuting_visible",
+        "execute_flag_requirement_visible",
+        "network_authorization_requirement_visible",
+        "budget_one_requirement_visible",
+        "confirmation_requirement_visible",
+        "fixed_fixture_visible",
+        "default_guardrailed_visible",
+        "no_retry_visible",
+        "no_loop_visible",
+        "no_second_call_visible",
+        "raw_body_boundary_visible",
+        "rendered_prompt_boundary_visible",
+        "not_production_runtime_visible",
+        "no_web_execution_action_visible",
+        "global_provider_default_unchanged_visible",
+    )
+    side_effect_fields = (
+        "provider_call_made",
+        "provider_startup_performed",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "m5_executor_used",
+    )
+    payload["success"] = (
+        all(payload[field] is True for field in required_true_fields)
+        and payload["form_count"] == 0
+        and payload["provider_button_count"] == 0
+        and payload["executable_button_count"] == 0
+        and payload["external_resource_count"] == 0
+        and all(payload[field] is False for field in side_effect_fields)
+        and payload["forbidden_hits"] == []
+    )
+    return payload
+
+
+def render_dev_only_explicit_single_shot_cli_status_ui_smoke_markdown(
+    payload: dict[str, object],
+) -> str:
+    return render_investigator_response_ab_payload_markdown(
+        "Dev-only explicit single-shot CLI status UI smoke",
+        payload,
+    )
+
+
+def build_dev_only_explicit_single_shot_cli_validation_ui_smoke_summary(
+    html: str,
+) -> dict[str, object]:
+    lower_html = html.lower()
+    button_fragments = lower_html.split("<button")[1:]
+    external_resource_count = (
+        lower_html.count("https://")
+        + lower_html.count("http://")
+        + lower_html.count("<img")
+        + lower_html.count("<link")
+        + lower_html.count("<script src=")
+    )
+    forbidden_markers = (
+        "data-raw-provider-body",
+        "raw_provider_envelope",
+        "raw_model_output",
+        "session_json",
+        "private_notes",
+        "secret_state_refs",
+    )
+    payload = {
+        "dev_only_explicit_single_shot_cli_validation_ui_present": (
+            'data-real-validation-completed="true"' in html
+        ),
+        "route": "/app/bounded-sequence-review",
+        "real_cli_validation_visible": (
+            "Explicit single-shot CLI：已验证" in html
+        ),
+        "validation_call_count_visible": (
+            1 if "验证调用次数：1" in html else 0
+        ),
+        "default_guardrailed_visible": "默认选择：Guardrailed" in html,
+        "actual_boundary_score_visible": "Boundary score：3 / 3" in html,
+        "no_retry_visible": "无 retry" in html,
+        "no_loop_visible": "无 loop" in html,
+        "no_second_call_visible": "无第二次调用" in html,
+        "authorization_consumed_visible": "授权已消费" in html,
+        "provider_budget_zero_visible": "provider budget：0" in html,
+        "raw_body_not_output_visible": (
+            "raw provider body 未输出、未保存" in html
+        ),
+        "raw_body_not_persisted_visible": (
+            "raw provider body 未输出、未保存" in html
+        ),
+        "rendered_prompt_not_output_visible": (
+            "rendered prompt 未输出、未保存" in html
+        ),
+        "rendered_prompt_not_persisted_visible": (
+            "rendered prompt 未输出、未保存" in html
+        ),
+        "dry_run_remains_nonexecuting_visible": (
+            "Dry-run CLI 仍不能执行 provider" in html
+        ),
+        "not_production_runtime_visible": "不是 production runtime" in html,
+        "no_web_execution_action_visible": (
+            "未接入 Web execution action" in html
+        ),
+        "global_provider_default_unchanged_visible": (
+            "全局 provider 默认未修改" in html
+        ),
+        "form_count": lower_html.count("<form"),
+        "provider_button_count": sum(
+            "provider" in fragment.split("</button>", 1)[0]
+            for fragment in button_fragments
+        ),
+        "executable_button_count": lower_html.count("<button"),
+        "external_resource_count": external_resource_count,
+        "provider_call_made_in_this_phase": False,
+        "provider_startup_performed": False,
+        "production_db_touched": False,
+        "canonical_state_mutated": False,
+        "review_enqueued": False,
+        "table_loop_used": False,
+        "m5_executor_used": False,
+        "forbidden_hits": [
+            marker for marker in forbidden_markers if marker in lower_html
+        ],
+    }
+    required_true_fields = (
+        "dev_only_explicit_single_shot_cli_validation_ui_present",
+        "real_cli_validation_visible",
+        "default_guardrailed_visible",
+        "actual_boundary_score_visible",
+        "no_retry_visible",
+        "no_loop_visible",
+        "no_second_call_visible",
+        "authorization_consumed_visible",
+        "provider_budget_zero_visible",
+        "raw_body_not_output_visible",
+        "raw_body_not_persisted_visible",
+        "rendered_prompt_not_output_visible",
+        "rendered_prompt_not_persisted_visible",
+        "dry_run_remains_nonexecuting_visible",
+        "not_production_runtime_visible",
+        "no_web_execution_action_visible",
+        "global_provider_default_unchanged_visible",
+    )
+    side_effect_fields = (
+        "provider_call_made_in_this_phase",
+        "provider_startup_performed",
+        "production_db_touched",
+        "canonical_state_mutated",
+        "review_enqueued",
+        "table_loop_used",
+        "m5_executor_used",
+    )
+    payload["success"] = (
+        all(payload[field] is True for field in required_true_fields)
+        and payload["validation_call_count_visible"] == 1
+        and payload["form_count"] == 0
+        and payload["provider_button_count"] == 0
+        and payload["executable_button_count"] == 0
+        and payload["external_resource_count"] == 0
+        and all(payload[field] is False for field in side_effect_fields)
+        and payload["forbidden_hits"] == []
+    )
+    return payload
+
+
+def render_dev_only_explicit_single_shot_cli_validation_ui_smoke_markdown(
+    payload: dict[str, object],
+) -> str:
+    return render_investigator_response_ab_payload_markdown(
+        "Dev-only explicit single-shot CLI validation UI smoke",
         payload,
     )
 

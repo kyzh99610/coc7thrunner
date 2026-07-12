@@ -32,8 +32,12 @@ def test_dry_run_cli_status_is_visible_and_read_only(client: TestClient) -> None
         assert copy in html
 
     lower_html = html.lower()
-    assert "--network-authorized" not in lower_html
-    assert "--run-provider" not in lower_html
+    dry_run_section = lower_html.split(
+        'class="surface bounded-demo-dry-run-cli"',
+        1,
+    )[1].split("</section>", 1)[0]
+    assert "--network-authorized" not in dry_run_section
+    assert "--run-provider" not in dry_run_section
     assert "<form" not in lower_html
     assert "<button" not in lower_html
     assert "<script src=" not in lower_html
