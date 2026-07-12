@@ -5875,12 +5875,12 @@ def _render_sidebar(
           <p>Call of Cthulhu 7e · internal workflow surface</p>
         </details>
       </section>
-      <section class="nav-group">
+      <nav class="nav-group" aria-label="主要导航">
         <h2>导航</h2>
         <div class="nav-stack">
           {"".join(primary_links)}
         </div>
-      </section>
+      </nav>
       {context_html}
     """
 
@@ -7939,6 +7939,27 @@ def _render_first_playable_walkthrough_page(
         if session_id
         else "/app/knowledge"
     )
+    scenario = session.get("scenario") or {}
+    scenario_title = str(scenario.get("title") or "尚未选择案件")
+    current_scene, _beat_id, beat_title = _scene_and_beat(session)
+    current_phase = str(beat_title or current_scene or "等待开场")
+    investigator_available = bool(session_id and first_investigator_id)
+    role_actions = (
+        [
+            ("进入 Keeper 主持台", keeper_href, ""),
+            (
+                "进入调查员视角",
+                investigator_href,
+                "secondary" if investigator_available else "ghost",
+            ),
+            ("查看会话总览", overview_href, "ghost"),
+        ]
+        if session_id
+        else [
+            ("创建试玩会话", "/app/setup", ""),
+            ("浏览已有会话", "/app/sessions", "secondary"),
+        ]
+    )
     steps = [
         (
             "打开本地跑团桌面",
@@ -8010,59 +8031,103 @@ def _render_first_playable_walkthrough_page(
     )
     body = (
         _page_head(
-            eyebrow="First Playable Walkthrough",
-            title="首次可玩路径",
-            summary="这是一条人工监督 demo 路径：AI 草稿不会自动成为正式结果，Keeper 始终需要审查。",
-            actions=[
-                ("开始 / 继续会话", overview_href, ""),
-                ("打开人工 QA 清单", "/app/manual-qa", "secondary"),
-                ("返回会话列表", "/app/sessions", "ghost"),
-            ],
+            eyebrow="首次可玩路径 / First Playable Walkthrough",
+            title="开始你的本地调查",
+            summary="选好角色就能进入当前案件：Keeper 主持与审查，Investigator 阅读公开现场并声明行动。",
+            actions=role_actions,
         )
         + f"""
         <div class="local-safety-banner">
-          只读导航 · 不调用 provider · 不执行 recovery · 不自动推进 table-loop · M5 未授权
+          本地人工监督：AI 草稿必须由 Keeper 审查后才会进入当前会话；调查员只看到其可见信息。
         </div>
-        <section class="surface walkthrough-surface">
+        <section class="surface playable-start-surface">
           <div class="surface-header">
             <div>
-              <h2>人工监督 Demo Checklist</h2>
-              <p>按顺序走完现有页面；每一步都需要人类明确选择下一步。</p>
+              <p class="eyebrow">当前案件 / Current Case</p>
+              <h2>{escape(scenario_title)}</h2>
+              <p>{'从下面选择角色，直接进入正在进行的调查。' if session_id else '先创建一局本地试玩会话，再选择 Keeper 或 Investigator。'}</p>
             </div>
-            <span class="tag success">9 步</span>
+            <span class="tag {'success' if session_id else 'warn'}">{'可以继续' if session_id else '等待开局'}</span>
           </div>
-          <div class="walkthrough-grid">{step_html}</div>
+          <div class="playable-case-strip">
+            <div><span>当前场景</span><strong>{escape(current_scene if session_id else '尚未开场')}</strong></div>
+            <div><span>调查阶段</span><strong>{escape(current_phase if session_id else '创建会话')}</strong></div>
+            <div><span>人工监督</span><strong>Keeper 最终裁定</strong></div>
+          </div>
+          <div class="playable-role-grid">
+            <article class="playable-role-card keeper-role-card">
+              <span class="playable-role-marker">KP</span>
+              <p class="eyebrow">Keeper</p>
+              <h3>主持场景，审查 AI 草稿</h3>
+              <p>先看当前场景与待审内容，再决定公开线索、修订叙事或推进调查。</p>
+              <a class="button-link" href="{escape(keeper_href if session_id else '/app/setup', quote=True)}">
+                {'进入 Keeper 主持台' if session_id else '创建试玩会话'}
+              </a>
+            </article>
+            <article class="playable-role-card investigator-role-card">
+              <span class="playable-role-marker">PL</span>
+              <p class="eyebrow">Investigator</p>
+              <h3>阅读现场，声明下一步行动</h3>
+              <p>只查看这名调查员已经知道的场景、线索和事件，不会看到 Keeper-only 内容。</p>
+              <a class="button-link secondary" href="{escape(investigator_href if investigator_available else ('/app/setup' if not session_id else overview_href), quote=True)}">
+                {'进入调查员视角' if investigator_available else ('创建试玩会话' if not session_id else '查看会话与调查员')}
+              </a>
+            </article>
+          </div>
         </section>
-        <section class="content-grid walkthrough-boundaries">
-          <section class="surface">
-            <div class="surface-header">
-              <div>
+        <section class="surface playable-loop-surface">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">一轮怎么玩</p>
+              <h2>声明行动 → Keeper 裁定 → 继续调查</h2>
+              <p>不用理解内部 contract；每一轮只需要完成这三个动作。</p>
+            </div>
+          </div>
+          <div class="playable-loop-grid">
+            <article><span>1</span><h3>调查员声明行动</h3><p>说清要调查谁、哪里或哪条线索。</p></article>
+            <article><span>2</span><h3>Keeper 裁定结果</h3><p>检查规则、可见性和 AI 草稿，再决定采用或修改。</p></article>
+            <article><span>3</span><h3>回到公开现场</h3><p>确认玩家新知道了什么，然后选择下一步调查。</p></article>
+          </div>
+        </section>
+        <details class="surface collapsible-surface first-playable-reference">
+          <summary class="collapsible-summary"><div>
+            <p class="eyebrow">QA / Workflow Reference</p>
+            <h2>完整 QA / 工作流参考</h2>
+            <p>需要走查全部页面或核对安全边界时再展开；它不是开始游玩的必经步骤。</p>
+          </div><span class="tag">9 步</span></summary>
+          <div class="collapsible-body">
+            <p>这是一条人工监督 demo 路径：AI 草稿不会自动成为正式结果，Keeper 始终需要审查。</p>
+            <div class="toolbar">
+              <a class="button-link ghost" href="/app/manual-qa">打开人工 QA 清单</a>
+            </div>
+            <section class="walkthrough-surface">
+              <div class="surface-header"><div><h2>人工监督 Demo Checklist</h2><p>按顺序走完现有页面；每一步都需要人类明确选择下一步。</p></div></div>
+              <div class="walkthrough-grid">{step_html}</div>
+            </section>
+            <section class="content-grid walkthrough-boundaries">
+              <section class="list-card">
                 <h2>不会自动发生的事</h2>
                 <p>这份 walkthrough 只提供导航，不会执行任何动作。</p>
-              </div>
-            </div>
-            <ul class="meta-list">
-              <li>不会自动调用 provider</li>
-              <li>不会自动执行 recovery</li>
-              <li>不会自动开始下一轮 table-loop</li>
-              <li>不会自动授权 M5 executor</li>
-              <li>不会自动公开 Keeper-only / hidden 内容</li>
-            </ul>
-          </section>
-          <section class="surface">
-            <div class="surface-header">
-              <div>
+                <ul class="meta-list">
+                  <li>不会自动调用 provider</li>
+                  <li>不会自动执行 recovery</li>
+                  <li>不会自动开始下一轮 table-loop</li>
+                  <li>不会自动授权 M5 executor</li>
+                  <li>不会自动公开 Keeper-only / hidden 内容</li>
+                </ul>
+              </section>
+              <section class="list-card">
                 <h2>当前限制</h2>
                 <p>这是 readiness guide，不是商业客户端或无人值守运行器。</p>
-              </div>
-            </div>
-            <ul class="meta-list">
-              <li>当前仍是本地浏览器工作台，不是完整商业游戏客户端。</li>
-              <li>这条路径是人工监督 demo，不是无人值守跑团。</li>
-              <li>真实 provider / executor / M5 仍未授权。</li>
-            </ul>
-          </section>
-        </section>
+                <ul class="meta-list">
+                  <li>当前仍是本地浏览器工作台，不是完整商业游戏客户端。</li>
+                  <li>这条路径是人工监督 demo，不是无人值守跑团。</li>
+                  <li>真实 provider / executor / M5 仍未授权。</li>
+                </ul>
+              </section>
+            </section>
+          </div>
+        </details>
         <details class="web-shell-advanced">
           <summary>高级 / Debug</summary>
           <p>当前 walkthrough session：<code>{escape(session_id or 'none')}</code></p>
@@ -10373,8 +10438,11 @@ def _render_review_decision_feedback_panel(
     *,
     session_id: str,
     action_result: dict[str, Any] | None,
+    pending_draft_count: int,
 ) -> str:
     if action_result is not None and action_result.get("kind") != "draft_review":
+        return ""
+    if action_result is None and pending_draft_count == 0:
         return ""
     payload = (action_result or {}).get("payload") or {}
     decision = str((action_result or {}).get("decision") or "")
@@ -10793,6 +10861,7 @@ def _render_keeper_workspace_page(
         + _render_review_decision_feedback_panel(
             session_id=session_id,
             action_result=action_result,
+            pending_draft_count=len(keeper_view.get("visible_draft_actions") or []),
         )
         + _render_keeper_first_turn_human_surface(
             session_id=session_id,

@@ -8120,6 +8120,133 @@ a {
   border-left: 4px solid rgba(138, 101, 18, 0.48);
   background: rgba(255, 252, 244, 0.86);
 }
+.playable-start-surface {
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 18px;
+  border-color: rgba(36, 90, 87, 0.24);
+  background:
+    radial-gradient(circle at 92% 8%, rgba(138, 101, 18, 0.16), transparent 26%),
+    linear-gradient(145deg, rgba(255, 253, 248, 0.98), rgba(235, 247, 242, 0.94));
+}
+.playable-case-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 18px 0;
+}
+.playable-case-strip div {
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(36, 90, 87, 0.14);
+}
+.playable-case-strip span,
+.playable-case-strip strong {
+  display: block;
+}
+.playable-case-strip span {
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+.playable-case-strip strong {
+  overflow-wrap: anywhere;
+}
+.playable-role-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.playable-role-card {
+  position: relative;
+  min-width: 0;
+  padding: 22px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid var(--line);
+  box-shadow: 0 14px 32px rgba(35, 29, 24, 0.08);
+}
+.playable-role-card h3,
+.playable-role-card p {
+  margin-top: 0;
+}
+.playable-role-card > p:not(.eyebrow) {
+  min-height: 3.2em;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.playable-role-card .button-link {
+  margin-top: 12px;
+}
+.keeper-role-card {
+  border-top: 4px solid var(--accent);
+}
+.investigator-role-card {
+  border-top: 4px solid var(--accent-2);
+}
+.playable-role-marker {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 12px;
+  color: #fff;
+  background: var(--accent);
+  font-family: "Georgia", "Noto Serif SC", serif;
+  font-weight: 800;
+}
+.investigator-role-card .playable-role-marker {
+  background: var(--accent-2);
+}
+.playable-loop-surface {
+  margin-bottom: 18px;
+}
+.playable-loop-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.playable-loop-grid article {
+  min-width: 0;
+  padding: 18px;
+  border-radius: 18px;
+  background: rgba(255, 250, 242, 0.84);
+  border: 1px solid var(--line);
+}
+.playable-loop-grid article > span {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  margin-bottom: 12px;
+  place-items: center;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--accent-2);
+  font-weight: 800;
+}
+.playable-loop-grid h3,
+.playable-loop-grid p {
+  margin: 0;
+}
+.playable-loop-grid p {
+  margin-top: 8px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.first-playable-reference {
+  margin-bottom: 18px;
+}
+.first-playable-reference .walkthrough-surface {
+  margin-top: 16px;
+  padding: 18px;
+  border-radius: 18px;
+}
 .walkthrough-surface {
   margin-bottom: 18px;
   border-color: rgba(36, 90, 87, 0.2);
@@ -8893,14 +9020,60 @@ code,
 @media (max-width: 980px) {
   .shell {
     grid-template-columns: 1fr;
+    width: 100%;
+    min-width: 0;
   }
   .sidebar {
     position: static;
+    min-width: 0;
     min-height: auto;
+    padding: 12px 14px 10px;
     border-right: none;
     border-bottom: 1px solid var(--line);
   }
+  .brand {
+    margin: 0;
+    padding: 11px 14px;
+    border-radius: 14px;
+  }
+  .brand-kicker,
+  .brand > p,
+  .brand > details,
+  .nav-group h2,
+  .sidebar > .context-card {
+    display: none;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 20px;
+  }
+  .nav-group {
+    margin-top: 9px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .nav-stack {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    gap: 7px;
+    overflow-x: auto;
+    padding-bottom: 3px;
+    scrollbar-width: thin;
+  }
+  .nav-link {
+    flex: 0 0 auto;
+    padding: 8px 11px;
+    white-space: nowrap;
+    background: rgba(255, 255, 255, 0.58);
+    border-color: rgba(106, 63, 43, 0.12);
+  }
+  .nav-link .nav-meta {
+    display: none;
+  }
   .content {
+    min-width: 0;
     padding: 22px 18px 42px;
   }
   .content-grid {
@@ -8930,6 +9103,14 @@ code,
   }
   .walkthrough-grid {
     grid-template-columns: 1fr;
+  }
+  .playable-case-strip,
+  .playable-role-grid,
+  .playable-loop-grid {
+    grid-template-columns: 1fr;
+  }
+  .playable-role-card > p:not(.eyebrow) {
+    min-height: auto;
   }
   .manual-qa-grid {
     grid-template-columns: 1fr;

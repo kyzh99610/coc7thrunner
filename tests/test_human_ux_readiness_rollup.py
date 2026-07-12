@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from coc_runner.api.web_app_layout import (
+    WEB_APP_SHELL_STYLES,
     build_human_ux_readiness_rollup,
     build_human_ux_readiness_rollup_smoke_summary,
     render_human_ux_readiness_rollup_markdown,
@@ -79,6 +80,13 @@ def test_first_playable_walkthrough_links_existing_surfaces_without_mutation(
     html = response.text
     assert "首次可玩路径" in html
     assert "First Playable Walkthrough" in html
+    assert "开始你的本地调查" in html
+    assert "当前案件 / Current Case" in html
+    assert "进入 Keeper 主持台" in html
+    assert "进入调查员视角" in html
+    assert "声明行动 → Keeper 裁定 → 继续调查" in html
+    assert "完整 QA / 工作流参考" in html
+    assert html.index("开始你的本地调查") < html.index("人工监督 Demo Checklist")
     assert (
         "这是一条人工监督 demo 路径：AI 草稿不会自动成为正式结果，"
         "Keeper 始终需要审查。"
@@ -134,7 +142,29 @@ def test_first_playable_walkthrough_has_safe_empty_session_fallback(
     assert 'href="/app/sessions"' in html
     assert "当前 walkthrough session：<code>none</code>" in html
     assert "route_mode=read_only_navigation" in html
+    assert "创建试玩会话" in html
+    assert "选好角色就能进入当前案件" in html
     assert "<form" not in html
+
+
+def test_mobile_web_shell_compacts_sidebar_before_playable_content(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+
+    response = client.get("/app/first-playable")
+
+    assert response.status_code == 200
+    assert '<nav class="nav-group" aria-label="主要导航">' in response.text
+    for expected in (
+        ".sidebar > .context-card",
+        "overflow-x: auto;",
+        "flex: 0 0 auto;",
+        ".playable-role-grid",
+        ".playable-loop-grid",
+    ):
+        assert expected in WEB_APP_SHELL_STYLES
+    assert f'href="/app/sessions/{session_id}/keeper"' in response.text
 
 
 def test_sessions_page_links_first_playable_walkthrough(client: TestClient) -> None:
@@ -143,4 +173,3 @@ def test_sessions_page_links_first_playable_walkthrough(client: TestClient) -> N
     assert response.status_code == 200
     assert "首次可玩路径" in response.text
     assert 'href="/app/first-playable"' in response.text
-

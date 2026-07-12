@@ -146,3 +146,19 @@ def test_no_action_feedback_waits_for_keeper_review(client: TestClient) -> None:
     assert "raw_provider_body" not in html
     assert "<script src=" not in html
     assert "https://" not in html
+
+
+def test_new_session_without_draft_does_not_show_false_pending_review(
+    client: TestClient,
+) -> None:
+    session_id = _start_keeper_dashboard_session(client)
+
+    response = client.get(f"/app/sessions/{session_id}/keeper")
+
+    assert response.status_code == 200
+    html = response.text
+    assert 'id="review-decision-feedback"' not in html
+    assert "等待 Keeper 审查" not in html
+    assert "当前没有待审 AI 草稿" in html
+    assert "当前跑团状态" in html
+    assert "开始一轮人工监督草稿" in html
