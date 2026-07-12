@@ -8716,6 +8716,123 @@ code,
   background:
     linear-gradient(145deg, rgba(255, 253, 248, 0.98), rgba(239, 248, 244, 0.9));
 }
+.bounded-demo-operator-workflow {
+  margin-bottom: 18px;
+  overflow: hidden;
+  border-color: rgba(150, 91, 46, 0.24);
+  background:
+    radial-gradient(circle at top right, rgba(210, 137, 76, 0.16), transparent 36%),
+    linear-gradient(150deg, rgba(255, 253, 248, 0.99), rgba(247, 239, 226, 0.94));
+}
+.bounded-demo-workflow-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: none;
+}
+.bounded-demo-workflow-steps li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid rgba(87, 64, 47, 0.14);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.7);
+}
+.bounded-demo-workflow-steps h3,
+.bounded-demo-workflow-steps p {
+  margin: 0;
+}
+.bounded-demo-workflow-steps h3 {
+  margin-top: 3px;
+  font-family: "Georgia", "Noto Serif SC", serif;
+  font-size: 18px;
+}
+.bounded-demo-workflow-steps li p:not(.eyebrow) {
+  margin-top: 8px;
+  line-height: 1.55;
+}
+.bounded-demo-workflow-number {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  color: #fffaf2;
+  background: var(--accent-2);
+  font-weight: 800;
+}
+.bounded-demo-workflow-commands {
+  display: grid;
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+  gap: 12px;
+  margin-top: 14px;
+}
+.bounded-demo-workflow-commands article {
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 16px;
+  color: #f9f1e7;
+  background: #263d3b;
+}
+.bounded-demo-workflow-commands p {
+  margin: 0 0 4px;
+  color: #c8ded9;
+}
+.bounded-demo-workflow-commands code {
+  display: block;
+  margin-top: 9px;
+  color: #fff9f0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.bounded-demo-workflow-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 16px;
+}
+.bounded-demo-workflow-status span {
+  padding: 7px 10px;
+  border: 1px solid rgba(36, 90, 87, 0.14);
+  border-radius: 999px;
+  color: var(--accent-2);
+  background: rgba(239, 248, 244, 0.86);
+  font-size: 13px;
+}
+.bounded-demo-protocol-details {
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.58);
+  box-shadow: 0 10px 28px rgba(72, 52, 37, 0.06);
+}
+.bounded-demo-protocol-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 17px 20px;
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 800;
+}
+.bounded-demo-protocol-details > summary small {
+  color: var(--muted);
+  font-weight: 500;
+  text-align: right;
+}
+.bounded-demo-protocol-stack {
+  padding: 0 14px 14px;
+}
+.bounded-demo-protocol-stack > .surface:last-child {
+  margin-bottom: 0;
+}
 .bounded-sequence-call-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -8819,6 +8936,29 @@ code,
   }
   .bounded-sequence-call-grid {
     grid-template-columns: 1fr;
+  }
+  .bounded-demo-workflow-steps {
+    grid-template-columns: 1fr;
+  }
+  .bounded-demo-workflow-commands {
+    grid-template-columns: 1fr;
+  }
+  .bounded-demo-operator-workflow .surface-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .bounded-demo-operator-workflow .surface-header .tag {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  .bounded-demo-protocol-details > summary {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .bounded-demo-protocol-details > summary small {
+    text-align: left;
   }
   .bounded-demo-prompt-adoption .surface-header,
   .bounded-demo-request-preparation .surface-header,

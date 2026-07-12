@@ -8421,6 +8421,67 @@ def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
             </div>
             <p class="bounded-sequence-boundary">所有卡片都是 sanitized summary / sanitized excerpt 的确定性公开安全投影；raw prior outputs not used。</p>
           </section>
+          <section
+            class="surface bounded-demo-operator-workflow"
+            data-bounded-demo-operator-workflow="read-only-guidance"
+            data-current-provider-budget="0"
+            data-web-execution-action="false"
+          >
+            <div class="surface-header">
+              <div>
+                <p class="eyebrow">Operator workflow</p>
+                <h2>开发者单次验证工作流</h2>
+                <p>先零网络检查，再凭新的显式授权执行一次，最后回到 Keeper 复核公开安全结果。</p>
+              </div>
+              <span class="tag warn">当前未授权 · budget=0</span>
+            </div>
+            <ol class="bounded-demo-workflow-steps" aria-label="开发者单次验证步骤">
+              <li data-workflow-step="inspect">
+                <span class="bounded-demo-workflow-number">1</span>
+                <div>
+                  <p class="eyebrow">Inspect</p>
+                  <h3>先做零网络检查</h3>
+                  <p>确认固定 fixture、Guardrailed 默认、prompt hash 与边界 metadata；不会创建 transport。</p>
+                </div>
+              </li>
+              <li data-workflow-step="execute-once">
+                <span class="bounded-demo-workflow-number">2</span>
+                <div>
+                  <p class="eyebrow">Explicit execution</p>
+                  <h3>获得新授权后，只执行一次</h3>
+                  <p>必须同时提供 execute flag、localhost network authorization、一次预算和确认 token。</p>
+                </div>
+              </li>
+              <li data-workflow-step="keeper-review">
+                <span class="bounded-demo-workflow-number">3</span>
+                <div>
+                  <p class="eyebrow">Keeper review</p>
+                  <h3>复核 sanitized result</h3>
+                  <p>只查看公开安全 summary / excerpt 与 warning；output_auto_approved=false，结果仍需 Keeper 审查。</p>
+                  <code>keeper_review_required=true · provider_calls_remaining=0</code>
+                </div>
+              </li>
+            </ol>
+            <div class="bounded-demo-workflow-commands" aria-label="开发者命令">
+              <article>
+                <p class="eyebrow">Step 1 · Network-free</p>
+                <strong>检查命令</strong>
+                <code>python -m coc_runner.cli.ai_sandbox_bounded_demo_dry_run --json</code>
+              </article>
+              <article>
+                <p class="eyebrow">Step 2 · New authorization required</p>
+                <strong>单次执行命令</strong>
+                <code>python -m coc_runner.cli.ai_sandbox_bounded_demo_execute_once --execute-once --network-authorized --budget 1 --confirm DEV_ONLY_SINGLE_SHOT --json</code>
+              </article>
+            </div>
+            <div class="bounded-demo-workflow-status" aria-label="当前验证状态">
+              <span><strong>默认方案</strong> Guardrailed</span>
+              <span><strong>已验证</strong> Boundary 3 / 3</span>
+              <span><strong>当前预算</strong> 0</span>
+              <span><strong>网页执行</strong> disabled</span>
+            </div>
+            <p class="bounded-sequence-boundary">这是只读操作指引，不会从网页执行命令；再次调用 provider 必须取得新的显式授权。</p>
+          </section>
           <section class="bounded-sequence-call-grid" aria-label="三回合草稿卡片">
             {call_cards}
           </section>
@@ -8453,6 +8514,12 @@ def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
               </article>
             </div>
           </section>
+          <details class="bounded-demo-protocol-details">
+            <summary>
+              <span>协议与历史验证细节</span>
+              <small>Prompt、request preparation、adapter 与 CLI contract（默认折叠）</small>
+            </summary>
+            <div class="bounded-demo-protocol-stack">
           <section
             class="surface bounded-demo-prompt-adoption"
             data-prompt-adoption-surface="bounded-demo-investigator"
@@ -8737,6 +8804,8 @@ def _render_bounded_sequence_keeper_review_page() -> HTMLResponse:
               <code>python -m coc_runner.cli.ai_sandbox_bounded_demo_execute_once --execute-once --network-authorized --budget 1 --confirm DEV_ONLY_SINGLE_SHOT --json</code>
             </p>
           </section>
+            </div>
+          </details>
           <section class="surface bounded-sequence-budget">
             <div class="surface-header">
               <div>
