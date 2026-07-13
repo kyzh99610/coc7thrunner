@@ -433,6 +433,30 @@ class SessionService:
         scenario = request.scenario.model_copy(
             update={"language_preference": request.scenario.language_preference or session_language}
         )
+        if request.session_id is not None:
+            existing = self.repository.get(request.session_id)
+            if existing is not None:
+                if not self._start_request_matches_existing_session(
+                    request=request,
+                    scenario=scenario,
+                    existing=existing,
+                ):
+                    raise ConflictError("session_start_idempotency_key_conflict")
+                return SessionStartResponse(
+                    message=(
+                        "该建局请求已经处理，继续使用现有会话。"
+                        if session_language == LanguagePreference.ZH_CN
+                        else "This setup request was already processed; continuing the existing session."
+                    ),
+                    session_id=existing.session_id,
+                    state_version=existing.state_version,
+                    language_preference=session_language,
+                    keeper_view=self._build_session_view(
+                        existing,
+                        viewer_id=None,
+                        viewer_role=ViewerRole.KEEPER,
+                    ),
+                )
         error_context = {
             "scenario_id": scenario.scenario_id,
             "participant_count": len(request.participants),
@@ -443,6 +467,7 @@ class SessionService:
         )
         try:
             session = SessionState(
+                **({"session_id": request.session_id} if request.session_id else {}),
                 keeper_id=request.keeper_id or self.DEFAULT_KEEPER_ID,
                 keeper_name=request.keeper_name,
                 playtest_group=request.playtest_group,
@@ -513,6 +538,29 @@ class SessionService:
             state_version=session.state_version,
             language_preference=session_language,
             keeper_view=keeper_view,
+        )
+
+    def _start_request_matches_existing_session(
+        self,
+        *,
+        request: SessionStartRequest,
+        scenario: ScenarioScaffold,
+        existing: SessionState,
+    ) -> bool:
+        requested_participants = [
+            (item.actor_id, item.display_name, item.kind)
+            for item in request.participants
+        ]
+        existing_participants = [
+            (item.actor_id, item.display_name, item.kind)
+            for item in existing.participants
+        ]
+        return (
+            existing.keeper_id == (request.keeper_id or self.DEFAULT_KEEPER_ID)
+            and existing.keeper_name == request.keeper_name
+            and existing.playtest_group == request.playtest_group
+            and existing.scenario.scenario_id == scenario.scenario_id
+            and existing_participants == requested_participants
         )
 
     def get_session_view(

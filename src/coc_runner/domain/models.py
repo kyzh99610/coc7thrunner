@@ -1674,6 +1674,12 @@ class InvestigatorView(BaseModel):
 
 
 class SessionStartRequest(BaseModel):
+    session_id: str | None = Field(
+        default=None,
+        min_length=9,
+        max_length=80,
+        pattern=r"^session-[A-Za-z0-9._-]+$",
+    )
     keeper_id: str | None = Field(default=None, min_length=1, max_length=80)
     keeper_name: str = Field(min_length=1, max_length=80)
     playtest_group: str | None = Field(default=None, max_length=80)
@@ -1701,7 +1707,7 @@ class SessionStartResponse(BaseModel):
 
 class PlayerActionRequest(BaseModel):
     actor_id: str
-    action_text: str = Field(min_length=1)
+    action_text: str = Field(min_length=1, max_length=1200)
     structured_action: dict[str, Any] = Field(default_factory=lambda: {"type": "free_text_action"})
     effects: ActionEffects | None = None
     rules_query_text: str | None = None
@@ -1998,7 +2004,7 @@ class InvestigatorSanCheckResponse(BaseModel):
 
 
 class KPDraftRequest(BaseModel):
-    draft_text: str = Field(min_length=1)
+    draft_text: str = Field(min_length=1, max_length=4000)
     structured_action: dict[str, Any] = Field(default_factory=lambda: {"type": "kp_note"})
     effects: ActionEffects | None = None
     rules_query_text: str | None = None
@@ -2012,15 +2018,15 @@ class KPDraftRequest(BaseModel):
 class ReviewDraftRequest(BaseModel):
     reviewer_id: str = Field(min_length=1, max_length=80)
     decision: ReviewDecisionType
-    final_text: str | None = None
+    final_text: str | None = Field(default=None, max_length=4000)
     final_structured_action: dict[str, Any] | None = None
     final_effects: ActionEffects | None = None
-    editor_notes: str | None = None
+    editor_notes: str | None = Field(default=None, max_length=1200)
     allow_stale_ai_provenance_override: bool = False
     stale_ai_override_reason: str | None = None
     learn_from_final: bool = True
     language_preference: LanguagePreference | None = None
-    regenerated_draft_text: str | None = None
+    regenerated_draft_text: str | None = Field(default=None, max_length=4000)
     regenerated_structured_action: dict[str, Any] | None = None
     regenerated_effects: ActionEffects | None = None
 

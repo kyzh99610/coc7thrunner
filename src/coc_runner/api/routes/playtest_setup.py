@@ -77,6 +77,7 @@ def _get_playtest_scenario_template(template_id: str) -> dict[str, Any] | None:
 
 def _default_playtest_setup_form_values() -> dict[str, Any]:
     return {
+        "start_request_id": "",
         "keeper_name": "",
         "playtest_group": "",
         "scenario_template": "whispering_guesthouse",
@@ -86,6 +87,7 @@ def _default_playtest_setup_form_values() -> dict[str, Any]:
 
 def _normalize_playtest_setup_form_values(form: dict[str, str]) -> dict[str, Any]:
     values = _default_playtest_setup_form_values()
+    values["start_request_id"] = form.get("start_request_id", "")
     values["keeper_name"] = form.get("keeper_name", "")
     values["playtest_group"] = form.get("playtest_group", "")
     values["scenario_template"] = form.get(
@@ -170,8 +172,24 @@ def _build_playtest_setup_request(form_values: dict[str, Any]) -> SessionStartRe
         }
         for index, name in enumerate(filtered_names, start=1)
     ]
+    start_request_id = _normalize_form_text(
+        str(form_values.get("start_request_id") or "")
+    )
+    if start_request_id and (
+        len(start_request_id) != 32
+        or any(character not in "0123456789abcdef" for character in start_request_id)
+    ):
+        raise ValueError(
+            _build_playtest_setup_error_detail(
+                message="建局请求标识无效，请刷新 setup 页面后重试。",
+                scenario_template=scenario_template,
+            )
+        )
     return SessionStartRequest.model_validate(
         {
+            "session_id": (
+                f"session-web-{start_request_id}" if start_request_id else None
+            ),
             "keeper_name": str(form_values.get("keeper_name") or ""),
             "playtest_group": _normalize_form_text(
                 str(form_values.get("playtest_group") or "")

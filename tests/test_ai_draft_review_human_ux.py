@@ -79,7 +79,7 @@ def test_ai_draft_review_page_render_is_read_only(client: TestClient) -> None:
     assert "请检查语气、线索公开、规则影响与玩家可见性。" in html
     assert "Keeper 最终公开文本" in html
     assert "修改这里的正文后，请用“采用修改后文本”" in html
-    assert 'name="final_text" rows="6" required' in html
+    assert 'name="final_text" rows="6" maxlength="4000" required' in html
     assert 'name="editor_notes" rows="3"' in html
     assert 'name="decision" value="edit">采用修改后文本</button>' in html
     assert 'name="decision" value="approve">原样批准</button>' in html

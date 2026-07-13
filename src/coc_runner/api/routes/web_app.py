@@ -8,6 +8,7 @@ from html import escape
 from pathlib import Path
 from typing import Any, Callable, Mapping, TypedDict
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import (
@@ -56,6 +57,8 @@ from coc_runner.application.ai_sandbox_bounded_demo_single_shot_execution import
 from coc_runner.application.demo_play_loop import (
     FOG_HARBOR_SCENARIO_ID,
     build_fog_harbor_demo_turn_draft,
+    require_demo_state_version,
+    require_fog_harbor_investigator_turn_open,
     require_isolated_demo_database,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
@@ -98,6 +101,90 @@ from coc_runner.error_details import extract_error_detail
 
 
 router = APIRouter(prefix="/app", tags=["web-app"])
+
+DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
+    "lifecycle-updated": "会话状态已更新。刷新当前页面不会重复执行该操作。",
+    "action-submitted": "行动已提交给 Keeper。刷新或返回本页不会重复提交。",
+    "draft-prepared": "本轮待审草稿已准备；尚未应用线索或场景效果。",
+    "review-approved": "草稿已原样批准并写入当前 demo 会话历史。",
+    "review-edited": "Keeper 修订文本已批准并写入当前 demo 会话历史。",
+    "review-rejected": "草稿已退回；没有 authoritative 结果或线索效果被应用。",
+}
+DEMO_LOOP_ERROR_COPY: dict[str, str] = {
+    "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
+    "action-waiting": "上一条调查行动仍在等待 Keeper 裁定，未重复记录新行动。",
+    "segment-completed": "三条核心线索已完成，本段 demo 不再接受新的调查行动。",
+    "draft-pending": "当前已经有一条待审草稿，未创建重复草稿。",
+    "action-resolved": "这条调查行动已经裁定，未创建重复结果。",
+    "review-finished": "这条草稿已经处理，未重复写入 authoritative history。",
+    "database-not-isolated": "当前数据库不属于隔离 demo 范围，写操作已拒绝。",
+    "invalid-input": "输入未通过校验，状态没有改变。请检查长度和必填字段。",
+    "operation-rejected": "操作未执行；请刷新页面并检查当前会话状态。",
+}
+
+
+def _demo_loop_redirect(
+    path: str,
+    *,
+    result: str | None = None,
+    error: str | None = None,
+    fragment: str | None = None,
+) -> RedirectResponse:
+    query = urlencode(
+        {
+            key: value
+            for key, value in (("demo_result", result), ("demo_error", error))
+            if value
+        }
+    )
+    location = path + (f"?{query}" if query else "")
+    if fragment:
+        location += f"#{quote(fragment, safe='-')}"
+    return RedirectResponse(url=location, status_code=status.HTTP_303_SEE_OTHER)
+
+
+def _demo_loop_error_code(exc: BaseException) -> str:
+    marker = str(exc)
+    if "demo_play_loop_stale_state" in marker or "state_version_required" in marker:
+        return "stale-state"
+    if "action_waiting_for_keeper" in marker:
+        return "action-waiting"
+    if "demo_play_loop_completed" in marker or "no_unresolved_clue" in marker:
+        return "segment-completed"
+    if "draft_already_pending" in marker:
+        return "draft-pending"
+    if "action_already_resolved" in marker:
+        return "action-resolved"
+    if "draft_not_pending" in marker or "draft_review_invalid" in marker:
+        return "review-finished"
+    if "database_not_isolated" in marker:
+        return "database-not-isolated"
+    if isinstance(exc, ValidationError):
+        return "invalid-input"
+    return "operation-rejected"
+
+
+def _demo_loop_feedback(
+    result: str | None,
+    error: str | None,
+) -> tuple[str | None, str | None]:
+    return DEMO_LOOP_NOTICE_COPY.get(result or ""), DEMO_LOOP_ERROR_COPY.get(error or "")
+
+
+def _guard_fog_harbor_demo_write(
+    *,
+    request: Request,
+    session: Any,
+    expected_state_version: str | int | None,
+) -> bool:
+    if session.scenario.scenario_id != FOG_HARBOR_SCENARIO_ID:
+        return False
+    require_isolated_demo_database(
+        str(request.app.state.settings.db_url),
+        project_root=Path(__file__).resolve().parents[4],
+    )
+    require_demo_state_version(session, expected_state_version)
+    return True
 
 EXPERIMENTAL_REACT_SHELL_ROOT = (
     Path(__file__).resolve().parents[4] / "desktop" / "react_renderer"
@@ -7712,7 +7799,11 @@ def _render_setup_page(
     detail: dict[str, Any] | str | None = None,
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
-    values = form_values or _default_playtest_setup_form_values()
+    values = dict(form_values or _default_playtest_setup_form_values())
+    start_request_id = _normalize_form_text(
+        str(values.get("start_request_id") or "")
+    ) or uuid4().hex
+    values["start_request_id"] = start_request_id
     selected_template = str(values.get("scenario_template") or "whispering_guesthouse")
     selected_template_meta = _get_playtest_scenario_template(
         selected_template
@@ -7771,7 +7862,10 @@ def _render_setup_page(
     section_summary = "保持现有模板建局语义，只把入口、层级和回链收进统一 app shell。"
     helper_text = "至少填写 1 名调查员。创建成功后直接进入新的 session overview，而不是跳回旧 launcher。"
     submit_label = "创建并进入 App Shell"
-    hidden_fields_html = ""
+    hidden_fields_html = (
+        '<input type="hidden" name="start_request_id" '
+        f'value="{escape(start_request_id)}" />'
+    )
     demo_boot_intro_html = ""
     if demo_boot:
         page_title = "创建 Demo Session 并进入 Bounded Supervised Draft Demo"
@@ -7789,11 +7883,6 @@ def _render_setup_page(
             "再直接复用现有 bounded supervised draft 主链展示 observer run；不会自动改写该 session 的 authoritative 历史。"
         )
         submit_label = "创建 Demo Session 并运行 Bounded Supervised Draft Run"
-        hidden_fields_html = """
-            <input type="hidden" name="demo_boot" value="1" />
-            <input type="hidden" name="launch_target" value="experimental_ai_demo" />
-            <input type="hidden" name="autorun_one_shot" value="1" />
-        """
         if live_beta:
             page_title = "创建 Demo Session 并运行 Supervised Review Playthrough Preview"
             page_summary = (
@@ -7810,11 +7899,17 @@ def _render_setup_page(
                 "直到形成 terminal demo arc 或停在 beta batch cap；不会写入 authoritative state。"
             )
             submit_label = "创建 Demo Session 并运行 Supervised Review Playthrough Preview"
-            hidden_fields_html = """
+            hidden_fields_html += """
                 <input type="hidden" name="demo_boot" value="1" />
                 <input type="hidden" name="live_beta" value="1" />
                 <input type="hidden" name="launch_target" value="experimental_ai_demo" />
                 <input type="hidden" name="autorun_live_playthrough" value="1" />
+            """
+        else:
+            hidden_fields_html += """
+                <input type="hidden" name="demo_boot" value="1" />
+                <input type="hidden" name="launch_target" value="experimental_ai_demo" />
+                <input type="hidden" name="autorun_one_shot" value="1" />
             """
         hidden_fields_html += _render_experimental_autopilot_last_run_recall_hidden_inputs(
             last_run_recall
@@ -10278,15 +10373,16 @@ def _render_draft_cards(
               {render_kp_review_workflow_boundary_copy_html()}
               <form class="keeper-review-form" method="post" action="/app/sessions/{escape(session_id)}/draft-actions/{escape(draft_id)}/review">
                 <input type="hidden" name="reviewer_id" value="{escape(reviewer_id)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(current_state_version if current_state_version is not None else ''))}" />
                 <label>
                   <strong>Keeper 最终公开文本</strong>
                   <span class="helper">修改这里的正文后，请用“采用修改后文本”；原样批准不会读取这处改动。</span>
-                  <textarea name="final_text" rows="6" required>{escape(str(draft.get('draft_text') or ''))}</textarea>
+                  <textarea name="final_text" rows="6" maxlength="4000" required>{escape(str(draft.get('draft_text') or ''))}</textarea>
                 </label>
                 <label>
                   <strong>审阅说明（可选）</strong>
                   <span class="helper">这部分只记录审查理由，不会作为对玩家公开的正文。</span>
-                  <textarea id="{escape(note_target_id)}" name="editor_notes" rows="3" placeholder="例如：保留线索事实，删去未经确认的真相推断。"></textarea>
+                  <textarea id="{escape(note_target_id)}" name="editor_notes" rows="3" maxlength="1200" placeholder="例如：保留线索事实，删去未经确认的真相推断。"></textarea>
                 </label>
                 {_render_assistant_adopt_button(
                     assistant_adoption=assistant_adoption,
@@ -10772,6 +10868,7 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/lifecycle">
           <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
           <input type="hidden" name="target_status" value="{escape(target_status)}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
           <button class="button-button {'ghost' if target_status != SessionStatus.COMPLETED.value else 'danger'}" type="submit">{escape(label)}</button>
         </form>
         """
@@ -10930,6 +11027,19 @@ def _render_keeper_first_turn_human_surface(
         for clue in (snapshot.get("scenario") or {}).get("clues") or []
         if isinstance(clue, dict) and clue.get("status") == "undiscovered"
     ]
+    resolved_demo_source_ids = {
+        str((reviewed.get("final_structured_action") or {}).get("source_player_action_id") or "")
+        for reviewed in snapshot.get("reviewed_actions") or []
+        if isinstance(reviewed, dict)
+        and reviewed.get("review_status") in {"approved", "edited"}
+        and isinstance(reviewed.get("final_structured_action"), dict)
+        and (reviewed.get("final_structured_action") or {}).get("type")
+        == "fog_harbor_supervised_outcome"
+    }
+    latest_action_resolved = bool(
+        latest_player_action
+        and str(latest_player_action.get("action_id") or "") in resolved_demo_source_ids
+    )
     if is_fog_harbor:
         if session_status != SessionStatus.ACTIVE.value:
             demo_turn_body = (
@@ -10947,6 +11057,11 @@ def _render_keeper_first_turn_human_surface(
               <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
               <p class="helper">下一幕由 Keeper 人工决定；系统不会自动继续场景或 table-loop。</p>
             """
+        elif latest_player_action is None or latest_action_resolved:
+            demo_turn_body = (
+                "<p>等待 Investigator 提交下一条行动声明；旧行动不会被重复生成。</p>"
+                f'<a class="button-link ghost" href="/app/sessions/{escape(session_id)}">查看会话总览</a>'
+            )
         else:
             action_excerpt = _excerpt(
                 (latest_player_action or {}).get("text"),
@@ -10955,6 +11070,7 @@ def _render_keeper_first_turn_human_surface(
             demo_turn_body = f"""
               <p>{escape(action_excerpt or '等待 Investigator 提交一条行动声明。')}</p>
               <form method="post" action="/app/sessions/{escape(session_id)}/keeper/demo-turn-draft">
+                <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
                 <button class="button-button secondary" type="submit" {'disabled aria-disabled="true"' if latest_player_action is None else ''}>准备本轮待审草稿</button>
               </form>
               <p class="helper">deterministic、0 provider call；只创建 pending draft，绝不自动批准。</p>
@@ -11868,11 +11984,44 @@ def _render_investigator_first_aid_form(
     """
 
 
+def _fog_harbor_investigator_action_block_reason(
+    view: dict[str, Any],
+) -> str | None:
+    scenario = view.get("scenario") or {}
+    if scenario.get("scenario_id") != FOG_HARBOR_SCENARIO_ID:
+        return None
+    completed_outcomes = [
+        event
+        for event in view.get("visible_events") or []
+        if isinstance(event, dict)
+        and event.get("event_type") == "reviewed_action"
+        and isinstance(event.get("structured_payload"), dict)
+        and (event.get("structured_payload") or {}).get("type")
+        == "fog_harbor_supervised_outcome"
+    ]
+    if len(completed_outcomes) >= 3:
+        return "三条核心线索已经公开，本段 demo 已完成，不再接受新的调查行动。"
+    latest_turn_event = next(
+        (
+            event
+            for event in reversed(view.get("visible_events") or [])
+            if isinstance(event, dict)
+            and event.get("event_type") in {"player_action", "reviewed_action"}
+        ),
+        None,
+    )
+    if latest_turn_event and latest_turn_event.get("event_type") == "player_action":
+        return "上一条行动已经提交，正在等待 Keeper 审查结果；请勿重复提交。"
+    return None
+
+
 def _render_investigator_free_action_form(
     *,
     session_id: str,
     viewer_id: str,
     session_status: str,
+    state_version: int,
+    block_reason: str | None,
 ) -> str:
     if session_status == SessionStatus.PLANNED.value:
         return (
@@ -11883,8 +12032,11 @@ def _render_investigator_free_action_form(
         return '<p class="empty">本局已结束，当前不再接受新的调查行动。</p>'
     if session_status == SessionStatus.PAUSED.value:
         return '<p class="empty">本局已暂停；Keeper 恢复会话后才能提交下一步行动。</p>'
+    if block_reason:
+        return f'<p class="empty">{escape(block_reason)}</p>'
     return f"""
       <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/action" class="form-stack">
+        <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
         <label>
           <strong>你这一轮要做什么？</strong>
           <span class="helper">描述调查、询问、移动或计划。这里只记录玩家声明，不替 Keeper 裁定结果。</span>
@@ -12182,7 +12334,13 @@ def _render_investigator_workspace_page(
               </div>
               <article id="investigator-free-action" class="list-card">
                 <h3>声明调查行动</h3>
-                {_render_investigator_free_action_form(session_id=session_id, viewer_id=viewer_id, session_status=session_status)}
+                {_render_investigator_free_action_form(
+                    session_id=session_id,
+                    viewer_id=viewer_id,
+                    session_status=session_status,
+                    state_version=int(view.get('state_version') or 0),
+                    block_reason=_fog_harbor_investigator_action_block_reason(view),
+                )}
               </article>
               <div class="surface-grid">
                 <article class="list-card">
@@ -14267,7 +14425,7 @@ async def web_app_create_session(
             url=f"/app/sessions/{response.session_id}",
             status_code=status.HTTP_303_SEE_OTHER,
         )
-    except (ValidationError, ValueError) as exc:
+    except (ValidationError, ConflictError, ValueError) as exc:
         return _render_setup_page(
             form_values=form,
             demo_boot=demo_boot_enabled,
@@ -14576,13 +14734,18 @@ def web_app_session_overview(
 @router.get("/sessions/{session_id}/keeper", response_class=HTMLResponse)
 def web_app_keeper_workspace(
     session_id: str,
+    demo_result: str | None = None,
+    demo_error: str | None = None,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
+    notice, detail = _demo_loop_feedback(demo_result, demo_error)
     return _render_app_keeper_from_service(
         service=service,
         session_id=session_id,
         local_llm_service=local_llm_service,
+        notice=notice,
+        detail=detail,
     )
 
 
@@ -15956,7 +16119,15 @@ async def web_app_keeper_draft_review(
     form = await _read_form_payload(request)
     final_text = _normalize_form_text(form.get("final_text")) or None
     editor_notes = _normalize_form_text(form.get("editor_notes")) or None
+    demo_session = False
     try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
         response = service.review_draft_action(
             session_id,
             draft_id,
@@ -15967,6 +16138,17 @@ async def web_app_keeper_draft_review(
                 editor_notes=editor_notes,
             ),
         )
+        if demo_session:
+            decision = str(form.get("decision") or "")
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/keeper",
+                result={
+                    "approve": "review-approved",
+                    "edit": "review-edited",
+                    "reject": "review-rejected",
+                }.get(decision, "lifecycle-updated"),
+                fragment="keeper-draft-review",
+            )
         return _render_app_keeper_from_service(
             service=service,
             session_id=session_id,
@@ -15982,6 +16164,12 @@ async def web_app_keeper_draft_review(
             },
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/keeper",
+                error=_demo_loop_error_code(exc),
+                fragment="keeper-draft-review",
+            )
         return _render_app_keeper_from_service(
             service=service,
             session_id=session_id,
@@ -15995,12 +16183,17 @@ async def web_app_keeper_draft_review(
 def web_app_investigator_workspace(
     session_id: str,
     viewer_id: str,
+    demo_result: str | None = None,
+    demo_error: str | None = None,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
+    notice, detail = _demo_loop_feedback(demo_result, demo_error)
     return _render_app_investigator_from_service(
         service=service,
         session_id=session_id,
         viewer_id=viewer_id,
+        notice=notice,
+        detail=detail,
     )
 
 
@@ -16016,7 +16209,16 @@ async def web_app_investigator_action(
 ) -> HTMLResponse:
     form = await _read_form_payload(request)
     action_text = _normalize_form_text(form.get("action_text")) or ""
+    demo_session = False
     try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        require_fog_harbor_investigator_turn_open(session)
         response = service.submit_player_action(
             session_id,
             PlayerActionRequest(
@@ -16026,6 +16228,12 @@ async def web_app_investigator_action(
                 visibility_scope=VisibilityScope.PUBLIC,
             ),
         )
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/investigator/{viewer_id}",
+                result="action-submitted",
+                fragment="investigator-turn-status",
+            )
         return _render_app_investigator_from_service(
             service=service,
             session_id=session_id,
@@ -16037,6 +16245,12 @@ async def web_app_investigator_action(
             },
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/investigator/{viewer_id}",
+                error=_demo_loop_error_code(exc),
+                fragment="investigator-free-action",
+            )
         return _render_app_investigator_from_service(
             service=service,
             session_id=session_id,
@@ -16056,14 +16270,24 @@ async def web_app_keeper_demo_turn_draft(
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    demo_session = False
     try:
-        require_isolated_demo_database(
-            str(request.app.state.settings.db_url),
-            project_root=Path(__file__).resolve().parents[4],
-        )
         session, _, _, _ = service.get_keeper_workspace(session_id)
+        demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
         plan = build_fog_harbor_demo_turn_draft(session)
         response = service.submit_kp_draft(session_id, plan.request)
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/keeper",
+                result="draft-prepared",
+                fragment="keeper-draft-review",
+            )
         return _render_app_keeper_from_service(
             service=service,
             session_id=session_id,
@@ -16082,6 +16306,12 @@ async def web_app_keeper_demo_turn_draft(
             },
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/keeper",
+                error=_demo_loop_error_code(exc),
+                fragment="keeper-demo-turn",
+            )
         return _render_app_keeper_from_service(
             service=service,
             session_id=session_id,
@@ -16099,7 +16329,15 @@ async def web_app_keeper_lifecycle(
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
     form = await _read_form_payload(request)
+    demo_session = False
     try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
         response = service.update_keeper_session_lifecycle(
             session_id,
             UpdateSessionLifecycleRequest(
@@ -16107,6 +16345,12 @@ async def web_app_keeper_lifecycle(
                 target_status=form.get("target_status", ""),
             ),
         )
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/keeper",
+                result="lifecycle-updated",
+                fragment="keeper-live-controls",
+            )
         return _render_app_keeper_from_service(
             service=service,
             session_id=session_id,
@@ -16115,6 +16359,12 @@ async def web_app_keeper_lifecycle(
             action_result={"kind": "lifecycle", "payload": response.model_dump(mode="json")},
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/keeper",
+                error=_demo_loop_error_code(exc),
+                fragment="keeper-live-controls",
+            )
         return _render_app_keeper_from_service(
             service=service,
             session_id=session_id,

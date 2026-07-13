@@ -33,12 +33,25 @@ def _create_fog_harbor_session(client: TestClient) -> tuple[str, str, str]:
 
 
 def _start_session(client: TestClient, session_id: str, keeper_id: str) -> None:
+    state_version = client.app.state.session_service.snapshot_session(session_id)[
+        "state_version"
+    ]
     response = client.post(
         f"/app/sessions/{session_id}/keeper/lifecycle",
-        data={"operator_id": keeper_id, "target_status": "active"},
+        data={
+            "operator_id": keeper_id,
+            "target_status": "active",
+            "expected_state_version": state_version,
+        },
+        follow_redirects=False,
     )
-    assert response.status_code == 200
-    assert "进行中" in response.text
+    assert response.status_code == 303
+    assert response.headers["location"].startswith(
+        f"/app/sessions/{session_id}/keeper?demo_result=lifecycle-updated"
+    )
+    page = client.get(response.headers["location"])
+    assert "进行中" in page.text
+    assert "刷新当前页面不会重复执行" in page.text
 
 
 def _submit_action(
@@ -47,22 +60,38 @@ def _submit_action(
     investigator_id: str,
     action_text: str,
 ) -> None:
+    state_version = client.app.state.session_service.snapshot_session(session_id)[
+        "state_version"
+    ]
     response = client.post(
         f"/app/sessions/{session_id}/investigator/{investigator_id}/action",
-        data={"action_text": action_text},
+        data={
+            "action_text": action_text,
+            "expected_state_version": state_version,
+        },
+        follow_redirects=False,
     )
-    assert response.status_code == 200
-    assert "行动已提交给 Keeper" in response.text
-    assert action_text in response.text
-    assert "等待 Keeper" in response.text
+    assert response.status_code == 303
+    page = client.get(response.headers["location"])
+    assert "行动已提交给 Keeper" in page.text
+    assert action_text in page.text
+    assert "等待 Keeper" in page.text
 
 
 def _prepare_draft(client: TestClient, session_id: str) -> dict[str, object]:
-    response = client.post(f"/app/sessions/{session_id}/keeper/demo-turn-draft")
-    assert response.status_code == 200
-    assert "本轮待审草稿已准备" in response.text
-    assert "采用修改后文本" in response.text
-    assert "原样批准" in response.text
+    state_version = client.app.state.session_service.snapshot_session(session_id)[
+        "state_version"
+    ]
+    response = client.post(
+        f"/app/sessions/{session_id}/keeper/demo-turn-draft",
+        data={"expected_state_version": state_version},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    page = client.get(response.headers["location"])
+    assert "本轮待审草稿已准备" in page.text
+    assert "采用修改后文本" in page.text
+    assert "原样批准" in page.text
     snapshot = client.app.state.session_service.snapshot_session(session_id)
     pending = [
         draft
@@ -82,6 +111,9 @@ def _review_draft(
     decision: str,
     final_text: str,
 ) -> None:
+    state_version = client.app.state.session_service.snapshot_session(session_id)[
+        "state_version"
+    ]
     response = client.post(
         f"/app/sessions/{session_id}/draft-actions/{draft_id}/review",
         data={
@@ -89,13 +121,16 @@ def _review_draft(
             "decision": decision,
             "final_text": final_text,
             "editor_notes": "Keeper 已核对公开范围。",
+            "expected_state_version": state_version,
         },
+        follow_redirects=False,
     )
-    assert response.status_code == 200
+    assert response.status_code == 303
+    page = client.get(response.headers["location"])
     if decision == "reject":
-        assert "草稿已退回" in response.text
+        assert "草稿已退回" in page.text
     else:
-        assert "已采纳并写入当前会话历史" in response.text
+        assert "写入当前 demo 会话历史" in page.text
 
 
 def _clue(snapshot: dict[str, object], clue_id: str) -> dict[str, object]:
@@ -307,12 +342,21 @@ def test_demo_turn_route_fails_closed_when_runtime_settings_point_to_production(
     original_settings = client.app.state.settings
     client.app.state.settings = Settings(db_url="sqlite:///./data/coc_runner.db")
     try:
-        response = client.post(f"/app/sessions/{session_id}/keeper/demo-turn-draft")
+        response = client.post(
+            f"/app/sessions/{session_id}/keeper/demo-turn-draft",
+            data={
+                "expected_state_version": client.app.state.session_service.snapshot_session(
+                    session_id
+                )["state_version"]
+            },
+            follow_redirects=False,
+        )
     finally:
         client.app.state.settings = original_settings
 
-    assert response.status_code == 400
-    assert "demo_play_loop_database_not_isolated" in response.text
+    assert response.status_code == 303
+    assert "demo_error=database-not-isolated" in response.headers["location"]
+    assert "隔离 demo 范围" in client.get(response.headers["location"]).text
     snapshot = client.app.state.session_service.snapshot_session(session_id)
     assert snapshot["draft_actions"] == []
 

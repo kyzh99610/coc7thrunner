@@ -9543,6 +9543,53 @@ code,
     word-break: normal;
   }
 }
+@media (max-width: 640px) {
+  .nav-stack {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    overflow-x: visible;
+  }
+  .nav-link {
+    min-width: 0;
+    justify-content: center;
+    text-align: center;
+    white-space: normal;
+  }
+  .content {
+    width: 100%;
+    max-width: 100vw;
+    padding: 16px 14px 32px;
+    overflow-x: hidden;
+  }
+  .page-head {
+    width: 100%;
+    max-width: 100%;
+    padding: 18px 16px;
+  }
+  .page-head h1 {
+    max-width: 100%;
+    font-size: 28px;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  .page-head .toolbar,
+  .metric-grid,
+  .surface-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .page-head .button-link,
+  .page-head .button-button {
+    width: 100%;
+    min-width: 0;
+    white-space: normal;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .surface-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
 """
 
 WEB_APP_SHELL_SCRIPT = """

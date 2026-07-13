@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     ActionEffects,
     AuthoritativeAction,
@@ -32,6 +33,50 @@ class DemoTurnDraftPlan:
     clue_title: str
     npc_id: str | None
     request: KPDraftRequest
+
+
+def require_demo_state_version(
+    session: SessionState,
+    expected_state_version: str | int | None,
+) -> None:
+    """Reject stale or incomplete writes before the demo state is mutated."""
+
+    if session.scenario.scenario_id != FOG_HARBOR_SCENARIO_ID:
+        return
+    try:
+        if expected_state_version is None:
+            raise TypeError
+        expected = int(expected_state_version)
+    except (TypeError, ValueError) as exc:
+        raise ConflictError("demo_play_loop_state_version_required") from exc
+    if expected != session.state_version:
+        raise ConflictError("demo_play_loop_stale_state")
+
+
+def require_fog_harbor_investigator_turn_open(session: SessionState) -> None:
+    """Allow one human declaration per supervised Fog Harbor round."""
+
+    if session.scenario.scenario_id != FOG_HARBOR_SCENARIO_ID:
+        return
+    if session.status != SessionStatus.ACTIVE:
+        raise ValueError("demo_play_loop_requires_active_session")
+    if not any(
+        clue.status == ClueProgressState.UNDISCOVERED
+        for clue in session.scenario.clues
+    ):
+        raise ValueError("demo_play_loop_completed")
+
+    source_action = _latest_human_player_action(session)
+    if source_action is None:
+        return
+    resolved_source_ids = {
+        str(reviewed.final_structured_action.get("source_player_action_id") or "")
+        for reviewed in session.reviewed_actions
+        if reviewed.review_status in {ReviewStatus.APPROVED, ReviewStatus.EDITED}
+        and reviewed.final_structured_action.get("type") == DEMO_DRAFT_ACTION_TYPE
+    }
+    if source_action.action_id not in resolved_source_ids:
+        raise ConflictError("demo_play_loop_action_waiting_for_keeper")
 
 
 def require_isolated_demo_database(db_url: str, *, project_root: Path) -> Path:
@@ -70,6 +115,11 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
         raise ValueError("demo_play_loop_requires_fog_harbor_scenario")
     if session.status != SessionStatus.ACTIVE:
         raise ValueError("demo_play_loop_requires_active_session")
+    if not any(
+        clue.status == ClueProgressState.UNDISCOVERED
+        for clue in session.scenario.clues
+    ):
+        raise ValueError("demo_play_loop_no_unresolved_clue")
 
     source_action = _latest_human_player_action(session)
     if source_action is None:
