@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 
 DEFAULT_HOST = "127.0.0.1"
+LOOPBACK_LAUNCHER_HOSTS = frozenset({"127.0.0.1", "localhost"})
 DEFAULT_PORT = 8000
 DEFAULT_WEB_PATH = "/app/sessions"
 DEFAULT_EXPERIMENTAL_DEMO_PATH = "/app/experimental-ai-demo"
@@ -461,6 +462,7 @@ def build_electron_live_beta_command(
     electron_entry: Path | None = None,
     base_env: Mapping[str, str] | None = None,
 ) -> tuple[list[str], dict[str, str], Path]:
+    host = require_loopback_launcher_host(host)
     entry = (electron_entry or default_electron_entry(project_root)).resolve()
     env = build_launcher_subprocess_env(project_root, base_env)
     env["COC_RUNNER_ELECTRON_SERVICE_PYTHON"] = str(service_python)
@@ -484,6 +486,7 @@ def build_service_command(
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
 ) -> list[str]:
+    host = require_loopback_launcher_host(host)
     return [
         str(service_python),
         "-m",
@@ -495,6 +498,13 @@ def build_service_command(
         "--port",
         str(port),
     ]
+
+
+def require_loopback_launcher_host(host: str) -> str:
+    normalized = host.strip().lower().rstrip(".")
+    if normalized not in LOOPBACK_LAUNCHER_HOSTS:
+        raise ValueError("Local launcher host must be a loopback address.")
+    return normalized
 
 
 def _run_json_probe(
@@ -724,7 +734,7 @@ class LocalServiceManager:
         browser_opener: Callable[[str], bool] | None = None,
     ) -> None:
         self.project_root = (project_root or project_root_from_module()).resolve()
-        self.host = host
+        self.host = require_loopback_launcher_host(host)
         self.port = port
         self.service_python = (service_python or default_service_python(self.project_root)).resolve()
         self.base_env = dict(base_env or os.environ)

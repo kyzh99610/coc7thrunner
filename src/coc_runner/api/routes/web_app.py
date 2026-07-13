@@ -186,6 +186,12 @@ def _guard_fog_harbor_demo_write(
     require_demo_state_version(session, expected_state_version)
     return True
 
+
+def _parse_optional_state_version(value: str | int | None) -> int | None:
+    if value is None or str(value).strip() == "":
+        return None
+    return int(value)
+
 EXPERIMENTAL_REACT_SHELL_ROOT = (
     Path(__file__).resolve().parents[4] / "desktop" / "react_renderer"
 )
@@ -16134,6 +16140,9 @@ async def web_app_keeper_draft_review(
             ReviewDraftRequest(
                 reviewer_id=form.get("reviewer_id", ""),
                 decision=form.get("decision"),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
                 final_text=final_text,
                 editor_notes=editor_notes,
             ),
@@ -16224,6 +16233,9 @@ async def web_app_investigator_action(
             PlayerActionRequest(
                 actor_id=viewer_id,
                 action_text=action_text,
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
                 structured_action={"type": "free_text_action"},
                 visibility_scope=VisibilityScope.PUBLIC,
             ),
@@ -16281,7 +16293,16 @@ async def web_app_keeper_demo_turn_draft(
             expected_state_version=form.get("expected_state_version"),
         )
         plan = build_fog_harbor_demo_turn_draft(session)
-        response = service.submit_kp_draft(session_id, plan.request)
+        response = service.submit_kp_draft(
+            session_id,
+            plan.request.model_copy(
+                update={
+                    "expected_state_version": _parse_optional_state_version(
+                        form.get("expected_state_version")
+                    )
+                }
+            ),
+        )
         if demo_session:
             return _demo_loop_redirect(
                 f"/app/sessions/{session_id}/keeper",
@@ -16343,6 +16364,9 @@ async def web_app_keeper_lifecycle(
             UpdateSessionLifecycleRequest(
                 operator_id=form.get("operator_id", ""),
                 target_status=form.get("target_status", ""),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
             ),
         )
         if demo_session:

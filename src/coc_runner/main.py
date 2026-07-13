@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
 from coc_runner.api.exception_handlers import request_validation_exception_handler
+from coc_runner.api.local_web_trust import LocalWebTrustBoundaryMiddleware
 from coc_runner.api.routes.health import router as health_router
 from coc_runner.api.routes.ai_sandbox_internal_shell import (
     router as ai_sandbox_internal_shell_router,
@@ -75,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
 
     app = FastAPI(title=runtime_settings.app_name, lifespan=lifespan)
+    app.add_middleware(LocalWebTrustBoundaryMiddleware)
     app.add_exception_handler(
         RequestValidationError,
         request_validation_exception_handler,

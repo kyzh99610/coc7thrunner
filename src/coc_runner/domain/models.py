@@ -1708,6 +1708,7 @@ class SessionStartResponse(BaseModel):
 class PlayerActionRequest(BaseModel):
     actor_id: str
     action_text: str = Field(min_length=1, max_length=1200)
+    expected_state_version: int | None = Field(default=None, ge=1)
     structured_action: dict[str, Any] = Field(default_factory=lambda: {"type": "free_text_action"})
     effects: ActionEffects | None = None
     rules_query_text: str | None = None
@@ -2005,6 +2006,7 @@ class InvestigatorSanCheckResponse(BaseModel):
 
 class KPDraftRequest(BaseModel):
     draft_text: str = Field(min_length=1, max_length=4000)
+    expected_state_version: int | None = Field(default=None, ge=1)
     structured_action: dict[str, Any] = Field(default_factory=lambda: {"type": "kp_note"})
     effects: ActionEffects | None = None
     rules_query_text: str | None = None
@@ -2018,6 +2020,7 @@ class KPDraftRequest(BaseModel):
 class ReviewDraftRequest(BaseModel):
     reviewer_id: str = Field(min_length=1, max_length=80)
     decision: ReviewDecisionType
+    expected_state_version: int | None = Field(default=None, ge=1)
     final_text: str | None = Field(default=None, max_length=4000)
     final_structured_action: dict[str, Any] | None = None
     final_effects: ActionEffects | None = None
@@ -2195,6 +2198,7 @@ class KeeperLiveControlRequest(BaseModel):
 class UpdateSessionLifecycleRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     target_status: SessionStatus
+    expected_state_version: int | None = Field(default=None, ge=1)
     language_preference: LanguagePreference | None = None
 
 

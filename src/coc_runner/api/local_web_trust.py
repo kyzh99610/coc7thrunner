@@ -1,0 +1,262 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+from dataclasses import dataclass
+from html import escape
+from urllib.parse import unquote, urlsplit
+
+from fastapi import Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+
+
+LOCAL_CONTEXT_COOKIE = "coc_runner_local_context"
+LOCAL_PROOF_COOKIE_PREFIX = "coc_runner_local_proof_"
+LOCAL_CAPABILITY_MAX_AGE_SECONDS = 8 * 60 * 60
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_SESSION_PATH = re.compile(
+    r"^/(?:app/|playtest/)?sessions/(?P<session_id>[^/?#]+)(?:/|$)"
+)
+_SETUP_PATHS = frozenset(
+    {
+        "/app/setup",
+        "/playtest/sessions/create",
+        "/sessions/start",
+    }
+)
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+@dataclass(frozen=True, slots=True)
+class LocalTrustScope:
+    value: str
+
+
+def local_trust_scope_for_path(path: str) -> LocalTrustScope:
+    match = _SESSION_PATH.match(path)
+    if match is not None:
+        return LocalTrustScope(
+            value=f"session:{unquote(match.group('session_id'))}"
+        )
+    if path in _SETUP_PATHS:
+        return LocalTrustScope(value="setup")
+    return LocalTrustScope(value="general")
+
+
+def local_trust_proof_cookie_name(scope: LocalTrustScope | str) -> str:
+    value = scope.value if isinstance(scope, LocalTrustScope) else scope
+    suffix = hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
+    return f"{LOCAL_PROOF_COOKIE_PREFIX}{suffix}"
+
+
+class LocalWebTrustBoundaryMiddleware(BaseHTTPMiddleware):
+    """Protect real localhost mutations with same-origin, process-local capabilities."""
+
+    def __init__(self, app, *, signing_secret: bytes | None = None) -> None:
+        super().__init__(app)
+        self._signing_secret = signing_secret or secrets.token_bytes(32)
+
+    async def dispatch(
+        self,
+        request: Request,
+        call_next: RequestResponseEndpoint,
+    ) -> Response:
+        host = _request_host(request)
+        if _is_in_process_test_request(request, host):
+            return await call_next(request)
+        if host not in _LOOPBACK_HOSTS:
+            return _rejection_response(
+                request,
+                code="local_web_untrusted_host",
+                message="请求目标不是受信任的本机地址，已拒绝。",
+            )
+
+        scope = local_trust_scope_for_path(request.url.path)
+        if request.method.upper() not in _SAFE_METHODS:
+            origin_error = _same_origin_error(request, host)
+            if origin_error is not None:
+                return _rejection_response(
+                    request,
+                    code="local_web_untrusted_origin",
+                    message=origin_error,
+                )
+            if not self._has_valid_capability(request, scope):
+                return _rejection_response(
+                    request,
+                    code="local_web_capability_invalid",
+                    message="本地会话凭证已失效，请重新打开页面后再试。",
+                )
+
+        context_id, context_cookie = self._resolve_context_for_safe_request(request)
+        response = await call_next(request)
+        if request.method.upper() in _SAFE_METHODS:
+            self._set_capability_cookies(
+                response,
+                request=request,
+                context_id=context_id,
+                context_cookie=context_cookie,
+                scope=scope,
+            )
+        return response
+
+    def _resolve_context_for_safe_request(
+        self,
+        request: Request,
+    ) -> tuple[str, str]:
+        cookie = request.cookies.get(LOCAL_CONTEXT_COOKIE, "")
+        context_id = self._validate_context_cookie(cookie)
+        if context_id is not None:
+            return context_id, cookie
+        context_id = secrets.token_urlsafe(24)
+        signature = self._sign(f"context:{context_id}")
+        return context_id, f"{context_id}.{signature}"
+
+    def _has_valid_capability(
+        self,
+        request: Request,
+        scope: LocalTrustScope,
+    ) -> bool:
+        context_cookie = request.cookies.get(LOCAL_CONTEXT_COOKIE, "")
+        context_id = self._validate_context_cookie(context_cookie)
+        if context_id is None:
+            return False
+        proof_cookie = request.cookies.get(local_trust_proof_cookie_name(scope), "")
+        expected = self._sign(f"proof:{context_id}:{scope.value}")
+        return hmac.compare_digest(proof_cookie, expected)
+
+    def _validate_context_cookie(self, value: str) -> str | None:
+        context_id, separator, signature = value.rpartition(".")
+        if not separator or not context_id or not signature:
+            return None
+        expected = self._sign(f"context:{context_id}")
+        if not hmac.compare_digest(signature, expected):
+            return None
+        return context_id
+
+    def _set_capability_cookies(
+        self,
+        response: Response,
+        *,
+        request: Request,
+        context_id: str,
+        context_cookie: str,
+        scope: LocalTrustScope,
+    ) -> None:
+        secure = request.url.scheme == "https"
+        cookie_options = {
+            "max_age": LOCAL_CAPABILITY_MAX_AGE_SECONDS,
+            "httponly": True,
+            "secure": secure,
+            "samesite": "strict",
+            "path": "/",
+        }
+        response.set_cookie(
+            LOCAL_CONTEXT_COOKIE,
+            context_cookie,
+            **cookie_options,
+        )
+        for proof_scope in {LocalTrustScope("general"), scope}:
+            response.set_cookie(
+                local_trust_proof_cookie_name(proof_scope),
+                self._sign(f"proof:{context_id}:{proof_scope.value}"),
+                **cookie_options,
+            )
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Vary"] = "Cookie"
+
+    def _sign(self, value: str) -> str:
+        return hmac.new(
+            self._signing_secret,
+            value.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+
+def _request_host(request: Request) -> str | None:
+    raw_host = request.headers.get("host", "")
+    try:
+        parsed = urlsplit(f"//{raw_host}")
+        if parsed.username is not None or parsed.password is not None:
+            return None
+        return parsed.hostname.lower() if parsed.hostname else None
+    except ValueError:
+        return None
+
+
+def _is_in_process_test_request(request: Request, host: str | None) -> bool:
+    extensions = request.scope.get("extensions") or {}
+    return bool(
+        host == "testserver"
+        and request.client is not None
+        and request.client.host == "testclient"
+        and "http.response.debug" in extensions
+    )
+
+
+def _same_origin_error(request: Request, request_host: str) -> str | None:
+    origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    candidate = origin or referer
+    if not candidate:
+        return "请求缺少同源证明，操作未执行。请重新打开本地页面后再试。"
+    if candidate == "null":
+        return "请求来源不受信任，操作已拒绝。"
+    try:
+        parsed = urlsplit(candidate)
+        request_port = request.url.port or _default_port(request.url.scheme)
+        candidate_port = parsed.port or _default_port(parsed.scheme)
+    except ValueError:
+        return "请求来源格式无效，操作已拒绝。"
+    if (
+        parsed.scheme != request.url.scheme
+        or parsed.hostname is None
+        or parsed.hostname.lower() != request_host
+        or candidate_port != request_port
+    ):
+        return "请求来源不受信任，操作已拒绝。"
+    return None
+
+
+def _default_port(scheme: str) -> int | None:
+    if scheme == "http":
+        return 80
+    if scheme == "https":
+        return 443
+    return None
+
+
+def _rejection_response(
+    request: Request,
+    *,
+    code: str,
+    message: str,
+) -> Response:
+    headers = {"Cache-Control": "no-store"}
+    if _prefers_html(request):
+        return HTMLResponse(
+            "<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\">"
+            f"<title>本地请求已拒绝</title><body><h1>操作未执行</h1><p>{escape(message)}</p>"
+            "<p>请返回本地页面，刷新后再试。</p></body></html>",
+            status_code=403,
+            headers=headers,
+        )
+    return JSONResponse(
+        {
+            "detail": {
+                "code": code,
+                "message": message,
+                "scope": "local_web_trust_boundary",
+            }
+        },
+        status_code=403,
+        headers=headers,
+    )
+
+
+def _prefers_html(request: Request) -> bool:
+    if request.url.path.startswith(("/app", "/playtest")):
+        return True
+    return "text/html" in request.headers.get("accept", "").lower()

@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 from typing import Protocol
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
@@ -66,24 +67,33 @@ class SqlAlchemySessionRepository:
         self.session_factory = session_factory
 
     def create(self, session: SessionState, *, reason: str) -> None:
-        with self.session_factory.begin() as db:
-            existing = db.get(SessionRecord, session.session_id)
-            if existing is not None:
-                raise ValueError(f"session {session.session_id} already exists")
-            serialized = self._serialize_session(session)
-            now = datetime.now(timezone.utc)
-            db.add(
-                SessionRecord(
-                    session_id=session.session_id,
-                    current_version=session.state_version,
-                    language_preference=session.language_preference.value,
-                    status=session.status.value,
-                    session_json=serialized,
-                    created_at=now,
-                    updated_at=now,
+        try:
+            with self.session_factory.begin() as db:
+                serialized = self._serialize_session(session)
+                now = datetime.now(timezone.utc)
+                db.add(
+                    SessionRecord(
+                        session_id=session.session_id,
+                        current_version=session.state_version,
+                        language_preference=session.language_preference.value,
+                        status=session.status.value,
+                        session_json=serialized,
+                        created_at=now,
+                        updated_at=now,
+                    )
                 )
-            )
-            db.add(self._build_snapshot_record(session, reason=reason, serialized=serialized))
+                db.add(
+                    self._build_snapshot_record(
+                        session,
+                        reason=reason,
+                        serialized=serialized,
+                    )
+                )
+        except IntegrityError as exc:
+            raise ConflictError("session_create_conflict") from exc
+        except OperationalError as exc:
+            self._raise_if_sqlite_busy(exc)
+            raise
 
     def get(self, session_id: str) -> SessionState | None:
         with self.session_factory() as db:
@@ -102,21 +112,49 @@ class SqlAlchemySessionRepository:
             return [SessionState.model_validate_json(record.session_json) for record in records]
 
     def save(self, session: SessionState, *, reason: str, expected_version: int) -> None:
-        with self.session_factory.begin() as db:
-            record = db.get(SessionRecord, session.session_id)
-            if record is None:
-                raise LookupError(f"session {session.session_id} was not found")
-            if record.current_version != expected_version:
-                raise ConflictError(
-                    f"expected session version {expected_version}, found {record.current_version}"
+        if session.state_version != expected_version + 1:
+            raise ValueError(
+                "session state_version must advance exactly once before repository save"
+            )
+        try:
+            with self.session_factory.begin() as db:
+                serialized = self._serialize_session(session)
+                now = datetime.now(timezone.utc)
+                result = db.execute(
+                    update(SessionRecord)
+                    .where(
+                        SessionRecord.session_id == session.session_id,
+                        SessionRecord.current_version == expected_version,
+                    )
+                    .values(
+                        current_version=session.state_version,
+                        language_preference=session.language_preference.value,
+                        status=session.status.value,
+                        session_json=serialized,
+                        updated_at=now,
+                    )
                 )
-            serialized = self._serialize_session(session)
-            record.current_version = session.state_version
-            record.language_preference = session.language_preference.value
-            record.status = session.status.value
-            record.session_json = serialized
-            record.updated_at = datetime.now(timezone.utc)
-            db.add(self._build_snapshot_record(session, reason=reason, serialized=serialized))
+                if result.rowcount != 1:
+                    current_version = db.execute(
+                        select(SessionRecord.current_version).where(
+                            SessionRecord.session_id == session.session_id
+                        )
+                    ).scalar_one_or_none()
+                    if current_version is None:
+                        raise LookupError(f"session {session.session_id} was not found")
+                    raise ConflictError(
+                        f"expected session version {expected_version}, found {current_version}"
+                    )
+                db.add(
+                    self._build_snapshot_record(
+                        session,
+                        reason=reason,
+                        serialized=serialized,
+                    )
+                )
+        except OperationalError as exc:
+            self._raise_if_sqlite_busy(exc)
+            raise
 
     def rollback(self, session_id: str, *, target_version: int, event_text: str) -> SessionState:
         with self.session_factory.begin() as db:
@@ -287,6 +325,12 @@ class SqlAlchemySessionRepository:
     @staticmethod
     def _serialize_session(session: SessionState) -> str:
         return json.dumps(session.model_dump(mode="json"), ensure_ascii=False)
+
+    @staticmethod
+    def _raise_if_sqlite_busy(exc: OperationalError) -> None:
+        message = str(exc.orig if exc.orig is not None else exc).lower()
+        if "database is locked" in message or "database table is locked" in message:
+            raise ConflictError("database_temporarily_busy") from exc
 
     @staticmethod
     def _build_snapshot_record(

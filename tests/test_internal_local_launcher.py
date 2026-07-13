@@ -220,6 +220,34 @@ def test_build_service_command_uses_uvicorn_factory_without_reload() -> None:
     assert "--reload" not in command
 
 
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.25", "example.test"])
+def test_local_launcher_rejects_non_loopback_service_hosts(host: str) -> None:
+    with pytest.raises(ValueError, match="loopback"):
+        build_service_command(
+            service_python=Path(sys.executable),
+            host=host,
+            port=8123,
+        )
+
+
+def test_local_launcher_normalizes_loopback_host_before_building_commands() -> None:
+    service_command = build_service_command(
+        service_python=Path(sys.executable),
+        host="LOCALHOST.",
+        port=8123,
+    )
+    _, electron_env, _ = build_electron_live_beta_command(
+        project_root=PROJECT_ROOT,
+        service_python=Path(sys.executable),
+        host="LOCALHOST.",
+        port=8123,
+        electron_runner="npx-test",
+    )
+
+    assert service_command[service_command.index("--host") + 1] == "localhost"
+    assert electron_env["COC_RUNNER_ELECTRON_HOST"] == "localhost"
+
+
 def test_launcher_subprocess_env_defaults_to_isolated_demo_database(
     tmp_path: Path,
 ) -> None:

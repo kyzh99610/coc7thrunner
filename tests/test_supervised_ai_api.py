@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 
@@ -11,6 +12,8 @@ from coc_runner.application.ai_turn_loop_service import (
     DeterministicFakeKeeperAgent,
     DeterministicFakePlayerAgent,
 )
+from coc_runner.application.session_service import SessionService
+from coc_runner.domain.models import SessionState
 from tests.test_keeper_dashboard_ui import (
     _start_keeper_dashboard_session,
 )
@@ -51,6 +54,22 @@ def _draft_ids(client: TestClient, session_id: str) -> set[str]:
 
 def _post_ai_step(client: TestClient, session_id: str, payload: dict) -> object:
     return client.post(f"/sessions/{session_id}/ai/supervised-step", json=payload)
+
+
+def _persist_test_session_mutation(
+    *,
+    service: SessionService,
+    session: SessionState,
+    reason: str,
+) -> None:
+    expected_version = session.state_version
+    session.state_version += 1
+    session.updated_at = datetime.now(timezone.utc)
+    service.repository.save(
+        session,
+        expected_version=expected_version,
+        reason=reason,
+    )
 
 
 def _assert_ai_provenance_safe(provenance: dict) -> None:
@@ -346,9 +365,9 @@ def test_supervised_ai_api_player_dry_run_is_read_only_and_secret_safe(
     session = service.repository.get(session_id)
     assert session is not None
     session.character_states["ai-1"].private_notes.append("AI_PLAYER_SECRET_MARKER")
-    service.repository.save(
-        session,
-        expected_version=session.state_version,
+    _persist_test_session_mutation(
+        service=service,
+        session=session,
         reason="test_ai_secret_marker",
     )
     before_state = _keeper_state(client, session_id)
@@ -393,9 +412,9 @@ def test_supervised_ai_api_player_stale_version_response_is_secret_safe(
     session = service.repository.get(session_id)
     assert session is not None
     session.character_states["ai-1"].private_notes.append("AI_PLAYER_SECRET_MARKER")
-    service.repository.save(
-        session,
-        expected_version=session.state_version,
+    _persist_test_session_mutation(
+        service=service,
+        session=session,
         reason="test_ai_stale_secret_marker",
     )
     before_state = _keeper_state(client, session_id)
@@ -1037,9 +1056,9 @@ def test_supervised_ai_api_disabled_player_provider_response_is_secret_safe(
     session = service.repository.get(session_id)
     assert session is not None
     session.character_states["ai-1"].private_notes.append("AI_PLAYER_SECRET_MARKER")
-    service.repository.save(
-        session,
-        expected_version=session.state_version,
+    _persist_test_session_mutation(
+        service=service,
+        session=session,
         reason="test_ai_provider_secret_marker",
     )
     before_state = _keeper_state(client, session_id)
@@ -1081,9 +1100,9 @@ def test_supervised_ai_api_rejects_invalid_agent_proposal_without_secret_echo(
     session = service.repository.get(session_id)
     assert session is not None
     session.character_states["ai-1"].private_notes.append("AI_PLAYER_SECRET_MARKER")
-    service.repository.save(
-        session,
-        expected_version=session.state_version,
+    _persist_test_session_mutation(
+        service=service,
+        session=session,
         reason="test_ai_api_secret_marker",
     )
     before_state = _keeper_state(client, session_id)

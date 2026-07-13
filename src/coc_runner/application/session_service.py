@@ -440,22 +440,12 @@ class SessionService:
                     request=request,
                     scenario=scenario,
                     existing=existing,
+                    language=session_language,
                 ):
                     raise ConflictError("session_start_idempotency_key_conflict")
-                return SessionStartResponse(
-                    message=(
-                        "该建局请求已经处理，继续使用现有会话。"
-                        if session_language == LanguagePreference.ZH_CN
-                        else "This setup request was already processed; continuing the existing session."
-                    ),
-                    session_id=existing.session_id,
-                    state_version=existing.state_version,
-                    language_preference=session_language,
-                    keeper_view=self._build_session_view(
-                        existing,
-                        viewer_id=None,
-                        viewer_role=ViewerRole.KEEPER,
-                    ),
+                return self._build_idempotent_start_response(
+                    existing,
+                    language=session_language,
                 )
         error_context = {
             "scenario_id": scenario.scenario_id,
@@ -526,7 +516,25 @@ class SessionService:
             session=session,
             current_time=current_time,
         )
-        self.repository.create(session, reason="session_started")
+        try:
+            self.repository.create(session, reason="session_started")
+        except ConflictError:
+            existing = (
+                self.repository.get(request.session_id)
+                if request.session_id is not None
+                else None
+            )
+            if existing is None or not self._start_request_matches_existing_session(
+                request=request,
+                scenario=scenario,
+                existing=existing,
+                language=session_language,
+            ):
+                raise
+            return self._build_idempotent_start_response(
+                existing,
+                language=session_language,
+            )
         keeper_view = self._build_session_view(
             session,
             viewer_id=None,
@@ -546,21 +554,70 @@ class SessionService:
         request: SessionStartRequest,
         scenario: ScenarioScaffold,
         existing: SessionState,
+        language: LanguagePreference,
     ) -> bool:
-        requested_participants = [
-            (item.actor_id, item.display_name, item.kind)
-            for item in request.participants
-        ]
-        existing_participants = [
-            (item.actor_id, item.display_name, item.kind)
-            for item in existing.participants
-        ]
         return (
             existing.keeper_id == (request.keeper_id or self.DEFAULT_KEEPER_ID)
             and existing.keeper_name == request.keeper_name
             and existing.playtest_group == request.playtest_group
-            and existing.scenario.scenario_id == scenario.scenario_id
-            and existing_participants == requested_participants
+            and existing.language_preference == language
+            and existing.allow_test_mode_self_review
+            == request.allow_test_mode_self_review
+            and self._session_start_scenario_fingerprint(existing.scenario)
+            == self._session_start_scenario_fingerprint(scenario)
+            and [
+                self._session_start_participant_fingerprint(item)
+                for item in existing.participants
+            ]
+            == [
+                self._session_start_participant_fingerprint(item)
+                for item in request.participants
+            ]
+        )
+
+    @staticmethod
+    def _session_start_scenario_fingerprint(
+        scenario: ScenarioScaffold,
+    ) -> dict[str, Any]:
+        payload = scenario.model_dump(mode="json")
+        for clue in payload["clues"]:
+            clue.pop("last_updated_at", None)
+        for beat in payload["beats"]:
+            beat.pop("status", None)
+        return payload
+
+    @staticmethod
+    def _session_start_participant_fingerprint(
+        participant: SessionParticipant,
+    ) -> dict[str, Any]:
+        payload = participant.model_dump(mode="json")
+        character = dict(payload["character"])
+        # Character IDs are generated when callers omit them, so they are not
+        # stable across an otherwise identical retried setup request.
+        character.pop("id", None)
+        payload["character"] = character
+        return payload
+
+    def _build_idempotent_start_response(
+        self,
+        session: SessionState,
+        *,
+        language: LanguagePreference,
+    ) -> SessionStartResponse:
+        return SessionStartResponse(
+            message=(
+                "该建局请求已经处理，继续使用现有会话。"
+                if language == LanguagePreference.ZH_CN
+                else "This setup request was already processed; continuing the existing session."
+            ),
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=language,
+            keeper_view=self._build_session_view(
+                session,
+                viewer_id=None,
+                viewer_role=ViewerRole.KEEPER,
+            ),
         )
 
     def get_session_view(
@@ -2677,7 +2734,11 @@ class SessionService:
                 visibility_scope=request.visibility_scope,
                 visible_to=request.visible_to,
             )
-            expected_version = session.state_version
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
             rules_grounding = self._ground_rules_for_action(
                 actor_id=request.actor_id,
                 actor_type=ActorType.INVESTIGATOR,
@@ -4515,7 +4576,11 @@ class SessionService:
                 visibility_scope=request.visibility_scope,
                 visible_to=request.visible_to,
             )
-            expected_version = session.state_version
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
             rules_grounding = self._ground_rules_for_action(
                 actor_id=session.keeper_id,
                 actor_type=ActorType.KEEPER,
@@ -5966,7 +6031,11 @@ class SessionService:
                     )
                 )
             current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
             session.status = request.target_status
             if request.target_status == SessionStatus.COMPLETED:
                 session.combat_context = None
@@ -6113,7 +6182,11 @@ class SessionService:
                 language=effective_language,
             )
             current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
 
             if request.decision in {
                 ReviewDecisionType.APPROVE,
@@ -10097,7 +10170,25 @@ class SessionService:
                 expected_version=expected_version,
             )
         except ConflictError as exc:
-            raise ConflictError(self._message("state_conflict", language)) from exc
+            message_key = (
+                "database_temporarily_busy"
+                if str(exc) == "database_temporarily_busy"
+                else "state_conflict"
+            )
+            raise ConflictError(self._message(message_key, language)) from exc
+
+    def _resolve_mutation_expected_version(
+        self,
+        session: SessionState,
+        requested_version: int | None,
+        *,
+        language: LanguagePreference,
+    ) -> int:
+        if requested_version is None:
+            return session.state_version
+        if requested_version != session.state_version:
+            raise ConflictError(self._message("state_conflict", language))
+        return requested_version
 
     def _append_audit_log(
         self,
@@ -10326,6 +10417,7 @@ class SessionService:
             "clue_already_revealed": "线索“{title}”已公开",
             "keeper_live_control_completed": "当前会话已完成，不能继续执行实时控场操作。",
             "state_conflict": "会话状态版本冲突，请重新加载后再试",
+            "database_temporarily_busy": "本地数据库正忙，请重新加载后再试",
             "draft_stale": "草稿 {draft_id} 已过期，当前版本 {current_version} 与草稿版本 {created_at_version} 差距过大",
             "draft_superseded": "草稿 {draft_id} 已被后续草稿取代，不能再生成权威结果",
             "execution_handoff_mismatch": "执行要求的确定性交接主题 {expected_topic} 与当前规则主题 {actual_topic} 不一致",
@@ -10500,6 +10592,7 @@ class SessionService:
             "clue_already_revealed": "Clue {title} is already revealed",
             "keeper_live_control_completed": "This session is completed and no longer accepts keeper live control actions.",
             "state_conflict": "Session state version conflict, reload and try again",
+            "database_temporarily_busy": "The local database is busy; reload and try again",
             "draft_stale": "Draft {draft_id} is stale because current version {current_version} is too far from draft version {created_at_version}",
             "draft_superseded": "Draft {draft_id} was superseded and cannot create another canonical outcome",
             "execution_handoff_mismatch": "Execution required deterministic handoff topic {expected_topic}, but current rules topic is {actual_topic}",
