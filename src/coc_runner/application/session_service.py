@@ -44,6 +44,7 @@ from coc_runner.domain.models import (
     CharacterStatEffect,
     CombatContext,
     CombatTurnEntry,
+    DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     ImportCharacterHookSeedRequest,
     ImportSceneHookSeedRequest,
     ImportTemplateCharacterHookRequest,
@@ -2939,6 +2940,18 @@ class SessionService:
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("skill_check_session_completed", effective_language))
 
+            current_time = datetime.now(timezone.utc)
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            visibility_scope, visible_to = self._resolve_rule_check_receipt_visibility(
+                session=session,
+                actor_id=request.actor_id,
+                source_player_action_id=request.source_player_action_id,
+            )
+
             normalized_skill_name = request.skill_name.strip()
             skill_scores = dict(participant.character.skills)
             character_state = session.character_states.get(request.actor_id)
@@ -2968,6 +2981,29 @@ class SessionService:
                 penalty_dice=request.penalty_dice,
                 pushed=request.pushed,
             )
+            authoritative_event, authoritative_action = (
+                self._record_investigator_rule_check_receipt(
+                    session=session,
+                    actor_id=request.actor_id,
+                    check_kind=DiceCheckKind.SKILL,
+                    check_label=normalized_skill_name,
+                    target_value=skill_value,
+                    dice_result=dice_result,
+                    source_player_action_id=request.source_player_action_id,
+                    visibility_scope=visibility_scope,
+                    visible_to=visible_to,
+                    language=effective_language,
+                    current_time=current_time,
+                )
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="investigator_skill_check_receipt",
+                language=effective_language,
+            )
             return InvestigatorSkillCheckResponse(
                 message=self._message("skill_check_recorded", effective_language),
                 session_id=session.session_id,
@@ -2979,7 +3015,22 @@ class SessionService:
                 pushed=request.pushed,
                 roll=dice_result.roll,
                 success=dice_result.success,
+                authoritative_event=authoritative_event,
+                authoritative_action=authoritative_action,
             )
+        except ConflictError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "state_conflict",
+                effective_language,
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="skill_check_state_conflict",
+                    message=message,
+                    scope="skill_check_state",
+                    **error_context,
+                )
+            ) from exc
         except ValueError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
                 "invalid_scene_transition",
@@ -3048,6 +3099,18 @@ class SessionService:
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("attribute_check_session_completed", effective_language))
 
+            current_time = datetime.now(timezone.utc)
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            visibility_scope, visible_to = self._resolve_rule_check_receipt_visibility(
+                session=session,
+                actor_id=request.actor_id,
+                source_player_action_id=request.source_player_action_id,
+            )
+
             normalized_attribute_name = request.attribute_name.strip()
             attribute_scores = participant.character.attributes.model_dump(mode="json")
             if normalized_attribute_name not in attribute_scores:
@@ -3071,6 +3134,29 @@ class SessionService:
                 penalty_dice=request.penalty_dice,
                 pushed=request.pushed,
             )
+            authoritative_event, authoritative_action = (
+                self._record_investigator_rule_check_receipt(
+                    session=session,
+                    actor_id=request.actor_id,
+                    check_kind=DiceCheckKind.ATTRIBUTE,
+                    check_label=self._attribute_check_label(normalized_attribute_name),
+                    target_value=attribute_value,
+                    dice_result=dice_result,
+                    source_player_action_id=request.source_player_action_id,
+                    visibility_scope=visibility_scope,
+                    visible_to=visible_to,
+                    language=effective_language,
+                    current_time=current_time,
+                )
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="investigator_attribute_check_receipt",
+                language=effective_language,
+            )
             return InvestigatorAttributeCheckResponse(
                 message=self._message("attribute_check_recorded", effective_language),
                 session_id=session.session_id,
@@ -3082,7 +3168,22 @@ class SessionService:
                 pushed=request.pushed,
                 roll=dice_result.roll,
                 success=dice_result.success,
+                authoritative_event=authoritative_event,
+                authoritative_action=authoritative_action,
             )
+        except ConflictError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "state_conflict",
+                effective_language,
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="attribute_check_state_conflict",
+                    message=message,
+                    scope="attribute_check_state",
+                    **error_context,
+                )
+            ) from exc
         except ValueError as exc:
             message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
                 "invalid_scene_transition",
@@ -7631,6 +7732,128 @@ class SessionService:
             created_at=created_at,
         )
 
+    def _resolve_rule_check_receipt_visibility(
+        self,
+        *,
+        session: SessionState,
+        actor_id: str,
+        source_player_action_id: str | None,
+    ) -> tuple[VisibilityScope, list[str]]:
+        if source_player_action_id is None:
+            return VisibilityScope.INVESTIGATOR_PRIVATE, [actor_id]
+        source_action = next(
+            (
+                action
+                for action in session.authoritative_actions
+                if action.action_id == source_player_action_id
+            ),
+            None,
+        )
+        if source_action is None:
+            raise ValueError("rule_check_receipt_source_not_found")
+        if (
+            source_action.source_type != AuthoritativeActionSource.HUMAN_PLAYER
+            or source_action.actor_id != actor_id
+            or source_action.structured_action.get("type") != "free_text_action"
+        ):
+            raise ValueError("rule_check_receipt_source_mismatch")
+        if any(
+            action.structured_action.get("type")
+            == DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
+            and action.structured_action.get("source_player_action_id")
+            == source_player_action_id
+            for action in session.authoritative_actions
+        ):
+            raise ConflictError("rule_check_receipt_already_recorded")
+        return source_action.visibility_scope, list(source_action.visible_to)
+
+    def _record_investigator_rule_check_receipt(
+        self,
+        *,
+        session: SessionState,
+        actor_id: str,
+        check_kind: DiceCheckKind,
+        check_label: str,
+        target_value: int,
+        dice_result: DiceExecutionResult,
+        source_player_action_id: str | None,
+        visibility_scope: VisibilityScope,
+        visible_to: list[str],
+        language: LanguagePreference,
+        current_time: datetime,
+    ) -> tuple[SessionEvent, AuthoritativeAction]:
+        outcome_label = self._rule_check_outcome_label(
+            dice_result.roll.outcome.value,
+            language=language,
+        )
+        if language == LanguagePreference.ZH_CN:
+            receipt_text = (
+                f"{check_label}检定：{dice_result.roll.total}/{target_value}，{outcome_label}。"
+                "规则结果已记录；叙事后果仍待 Keeper 审查。"
+            )
+        else:
+            receipt_text = (
+                f"{check_label} check: {dice_result.roll.total}/{target_value}, {outcome_label}. "
+                "The deterministic result is recorded; narrative consequences still require Keeper review."
+            )
+        structured_action: dict[str, Any] = {
+            "type": DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
+            "receipt_version": 1,
+            "check_kind": check_kind.value,
+            "check_label": check_label,
+            "target_value": target_value,
+            "roll": dice_result.roll.model_dump(mode="json"),
+            "success": dice_result.success,
+            "bonus_dice": dice_result.roll.bonus_dice,
+            "penalty_dice": dice_result.roll.penalty_dice,
+            "pushed": dice_result.pushed,
+            "dice_backend": dice_result.backend_name,
+            "deterministic_rule_receipt": True,
+            "narrative_consequence_applied": False,
+            "keeper_review_required_for_consequence": True,
+            "fail_forward_required": not dice_result.success,
+        }
+        if source_player_action_id is not None:
+            structured_action["source_player_action_id"] = source_player_action_id
+        authoritative_action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.HUMAN_PLAYER,
+            actor_id=actor_id,
+            actor_type=ActorType.INVESTIGATOR,
+            visibility_scope=visibility_scope,
+            visible_to=visible_to,
+            text=receipt_text,
+            structured_action=structured_action,
+            effects=ActionEffects(),
+            effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None,
+            language_preference=language,
+            created_at=current_time,
+        )
+        authoritative_event = self._append_authoritative_fact(
+            session=session,
+            authoritative_action=authoritative_action,
+            event_type=EventType.PLAYER_ACTION,
+            current_time=current_time,
+        )
+        return authoritative_event, authoritative_action
+
+    @staticmethod
+    def _rule_check_outcome_label(
+        outcome: str,
+        *,
+        language: LanguagePreference,
+    ) -> str:
+        labels = {
+            "critical_success": ("大成功", "critical success"),
+            "extreme_success": ("极难成功", "extreme success"),
+            "hard_success": ("困难成功", "hard success"),
+            "success": ("成功", "success"),
+            "failure": ("失败", "failure"),
+            "fumble": ("大失败", "fumble"),
+        }
+        zh_label, en_label = labels.get(outcome, (outcome, outcome))
+        return zh_label if language == LanguagePreference.ZH_CN else en_label
+
     @classmethod
     def _resolve_action_effect_contract(
         cls,
@@ -7860,6 +8083,46 @@ class SessionService:
         session.authoritative_actions.append(authoritative_action)
         session.timeline.append(canonical_event)
         return canonical_event
+
+    def _append_authoritative_fact(
+        self,
+        *,
+        session: SessionState,
+        authoritative_action: AuthoritativeAction,
+        event_type: EventType,
+        current_time: datetime,
+    ) -> SessionEvent:
+        effects = authoritative_action.effects
+        if any(
+            (
+                effects.scene_transitions,
+                effects.clue_state_effects,
+                effects.character_stat_effects,
+                effects.inventory_effects,
+                effects.visibility_effects,
+                effects.status_effects,
+            )
+        ):
+            raise ValueError("authoritative facts cannot declare state effects")
+        authoritative_action.applied_effects = []
+        authoritative_action.applied_beat_transitions = []
+        authoritative_action.execution_summary = None
+        authoritative_event = SessionEvent(
+            event_type=event_type,
+            actor_id=authoritative_action.actor_id,
+            actor_type=authoritative_action.actor_type,
+            visibility_scope=authoritative_action.visibility_scope,
+            visible_to=authoritative_action.visible_to,
+            text=authoritative_action.text,
+            structured_payload=self._build_authoritative_event_payload(authoritative_action),
+            is_authoritative=True,
+            language_preference=authoritative_action.language_preference,
+            created_at=current_time,
+        )
+        authoritative_action.canonical_event_id = authoritative_event.event_id
+        session.authoritative_actions.append(authoritative_action)
+        session.timeline.append(authoritative_event)
+        return authoritative_event
 
     @staticmethod
     def _build_authoritative_event_payload(

@@ -12,6 +12,7 @@ from coc_runner.domain.models import (
     AuthoritativeAction,
     AuthoritativeActionSource,
     ClueProgressState,
+    DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     ClueStateEffect,
     KPDraftRequest,
     ParticipantKind,
@@ -25,6 +26,7 @@ from coc_runner.domain.models import (
 
 FOG_HARBOR_SCENARIO_ID = "scenario.fog_harbor_bells"
 DEMO_DRAFT_ACTION_TYPE = "fog_harbor_supervised_outcome"
+RULE_CHECK_RECEIPT_ACTION_TYPE = DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +51,7 @@ class DemoTurnDraftPlan:
 class DemoRoundActionBatch:
     round_number: int
     source_actions: tuple[AuthoritativeAction, ...]
+    rule_check_receipts: tuple[AuthoritativeAction, ...]
     submitted_actor_ids: tuple[str, ...]
     waiting_actor_ids: tuple[str, ...]
     pending_draft: bool
@@ -127,6 +130,7 @@ def inspect_fog_harbor_demo_round(session: SessionState) -> DemoRoundActionBatch
         action
         for action in session.authoritative_actions
         if action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
+        and action.structured_action.get("type") == "free_text_action"
         and action.action_id not in resolved_source_ids
     )
     submitted_actor_ids = tuple(
@@ -134,6 +138,24 @@ def inspect_fog_harbor_demo_round(session: SessionState) -> DemoRoundActionBatch
     )
     if len(submitted_actor_ids) != len(source_actions):
         raise ConflictError("demo_play_loop_duplicate_actor_action_in_round")
+    source_action_by_id = {action.action_id: action for action in source_actions}
+    rule_check_receipts = tuple(
+        action
+        for action in session.authoritative_actions
+        if action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
+        and action.structured_action.get("type") == RULE_CHECK_RECEIPT_ACTION_TYPE
+        and str(action.structured_action.get("source_player_action_id") or "")
+        in source_action_by_id
+    )
+    receipt_source_ids: set[str] = set()
+    for receipt in rule_check_receipts:
+        source_id = str(receipt.structured_action["source_player_action_id"])
+        source_action = source_action_by_id[source_id]
+        if receipt.actor_id != source_action.actor_id:
+            raise ConflictError("demo_play_loop_rule_check_actor_mismatch")
+        if source_id in receipt_source_ids:
+            raise ConflictError("demo_play_loop_duplicate_rule_check_receipt")
+        receipt_source_ids.add(source_id)
     human_actor_ids = tuple(
         participant.actor_id
         for participant in session.participants
@@ -153,6 +175,7 @@ def inspect_fog_harbor_demo_round(session: SessionState) -> DemoRoundActionBatch
     return DemoRoundActionBatch(
         round_number=round_number,
         source_actions=source_actions,
+        rule_check_receipts=rule_check_receipts,
         submitted_actor_ids=submitted_actor_ids,
         waiting_actor_ids=waiting_actor_ids,
         pending_draft=pending_draft,
@@ -166,7 +189,13 @@ def build_fog_harbor_demo_round_token(session: SessionState) -> str:
     rebasable_declaration_count = sum(
         _is_rebasable_round_declaration(action) for action in batch.source_actions
     )
-    normalized_state_version = session.state_version - rebasable_declaration_count
+    rebasable_receipt_count = sum(
+        _is_rebasable_rule_check_receipt(action)
+        for action in batch.rule_check_receipts
+    )
+    normalized_state_version = (
+        session.state_version - rebasable_declaration_count - rebasable_receipt_count
+    )
     payload = {
         "session_id": session.session_id,
         "round_number": batch.round_number,
@@ -207,6 +236,65 @@ def resolve_fog_harbor_player_action_expected_version(
         raise ConflictError("demo_play_loop_stale_state")
     require_fog_harbor_investigator_turn_open(session, actor_id=actor_id)
     return session.state_version
+
+
+def resolve_fog_harbor_rule_check_expected_version(
+    session: SessionState,
+    *,
+    actor_id: str,
+    expected_state_version: str | int | None,
+    expected_round_token: str | None,
+) -> tuple[int, str]:
+    """Resolve a rule check against the actor's current declaration without rerolling stale state."""
+
+    try:
+        if expected_state_version is None:
+            raise TypeError
+        expected_version = int(expected_state_version)
+    except (TypeError, ValueError) as exc:
+        raise ConflictError("demo_play_loop_state_version_required") from exc
+
+    source_action = _require_fog_harbor_rule_check_open(session, actor_id=actor_id)
+    if expected_version == session.state_version:
+        return expected_version, source_action.action_id
+    if expected_version > session.state_version:
+        raise ConflictError("demo_play_loop_stale_state")
+    normalized_token = str(expected_round_token or "").strip()
+    if not normalized_token or normalized_token != build_fog_harbor_demo_round_token(session):
+        raise ConflictError("demo_play_loop_stale_state")
+    source_action = _require_fog_harbor_rule_check_open(session, actor_id=actor_id)
+    return session.state_version, source_action.action_id
+
+
+def _require_fog_harbor_rule_check_open(
+    session: SessionState,
+    *,
+    actor_id: str,
+) -> AuthoritativeAction:
+    if session.scenario.scenario_id != FOG_HARBOR_SCENARIO_ID:
+        raise ValueError("demo_play_loop_requires_fog_harbor_scenario")
+    if session.status != SessionStatus.ACTIVE:
+        raise ValueError("demo_play_loop_requires_active_session")
+    if not any(
+        clue.status == ClueProgressState.UNDISCOVERED
+        for clue in session.scenario.clues
+    ):
+        raise ValueError("demo_play_loop_completed")
+    batch = inspect_fog_harbor_demo_round(session)
+    if batch.pending_draft:
+        raise ConflictError("demo_play_loop_rule_check_waiting_for_keeper")
+    source_action = next(
+        (action for action in batch.source_actions if action.actor_id == actor_id),
+        None,
+    )
+    if source_action is None:
+        raise ConflictError("demo_play_loop_rule_check_requires_action")
+    if any(
+        receipt.structured_action.get("source_player_action_id") == source_action.action_id
+        for receipt in batch.rule_check_receipts
+    ):
+        raise ConflictError("demo_play_loop_rule_check_already_recorded")
+    return source_action
 
 
 def require_isolated_demo_database(db_url: str, *, project_root: Path) -> Path:
@@ -278,6 +366,25 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
     )
     if len(source_actor_ids) > 1:
         draft_text = f"本轮由 {len(source_actor_ids)} 名调查员协同行动。{draft_text}"
+    rule_check_summaries = [
+        _rule_check_receipt_summary(receipt)
+        for receipt in batch.rule_check_receipts
+    ]
+    failed_rule_check_count = sum(
+        not bool(summary["success"])
+        for summary in rule_check_summaries
+    )
+    if rule_check_summaries:
+        if failed_rule_check_count:
+            draft_text = (
+                "本轮规则检定未直接奏效；核心线索仍按 fail-forward 原则通过替代路径推进，"
+                "代价或复杂化须由 Keeper 审查。" + draft_text
+            )
+        else:
+            draft_text = (
+                "本轮确定性规则检定已记录；检定只支持判断，不自动应用叙事后果。"
+                + draft_text
+            )
     effects = ActionEffects(
         clue_state_effects=[
             ClueStateEffect(
@@ -310,6 +417,10 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
             for action in batch.source_actions
         ],
         "party_action_count": len(batch.source_actions),
+        "rule_check_receipt_count": len(rule_check_summaries),
+        "failed_rule_check_count": failed_rule_check_count,
+        "fail_forward_required": failed_rule_check_count > 0,
+        "rule_check_receipts": rule_check_summaries,
         "output_auto_approved": False,
         "keeper_review_required": True,
     }
@@ -335,7 +446,8 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
             visibility_scope=VisibilityScope.PUBLIC,
             rationale_summary=(
                 "基于最新 Investigator 行动准备的 deterministic demo 草稿；"
-                "只有 Keeper 明确批准或编辑后才会应用线索与场景效果。"
+                "规则回执不自动产生叙事后果，只有 Keeper 明确批准或编辑后"
+                "才会应用线索与场景效果。"
             ),
         ),
     )
@@ -347,9 +459,28 @@ def _latest_human_player_action(session: SessionState) -> AuthoritativeAction | 
             action
             for action in reversed(session.authoritative_actions)
             if action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
+            and action.structured_action.get("type") == "free_text_action"
         ),
         None,
     )
+
+
+def _rule_check_receipt_summary(receipt: AuthoritativeAction) -> dict[str, object]:
+    payload = receipt.structured_action
+    roll = payload.get("roll") if isinstance(payload.get("roll"), dict) else {}
+    return {
+        "receipt_action_id": receipt.action_id,
+        "source_player_action_id": str(payload.get("source_player_action_id") or ""),
+        "actor_id": receipt.actor_id,
+        "check_kind": str(payload.get("check_kind") or ""),
+        "check_label": str(payload.get("check_label") or ""),
+        "target_value": int(payload.get("target_value") or 0),
+        "roll_total": int(roll.get("total") or 0),
+        "outcome": str(roll.get("outcome") or ""),
+        "success": bool(payload.get("success")),
+        "pushed": bool(payload.get("pushed")),
+        "fail_forward_required": bool(payload.get("fail_forward_required")),
+    }
 
 
 def _select_next_clue_id(
@@ -402,6 +533,31 @@ def _is_rebasable_round_declaration(action: AuthoritativeAction) -> bool:
     if (
         action.source_type != AuthoritativeActionSource.HUMAN_PLAYER
         or action.structured_action.get("type") != "free_text_action"
+    ):
+        return False
+    effects = action.effects
+    has_declared_effects = any(
+        (
+            effects.scene_transitions,
+            effects.clue_state_effects,
+            effects.character_stat_effects,
+            effects.inventory_effects,
+            effects.visibility_effects,
+            effects.status_effects,
+        )
+    )
+    return not (
+        has_declared_effects
+        or action.applied_effects
+        or action.applied_beat_transitions
+    )
+
+
+def _is_rebasable_rule_check_receipt(action: AuthoritativeAction) -> bool:
+    if (
+        action.source_type != AuthoritativeActionSource.HUMAN_PLAYER
+        or action.structured_action.get("type") != RULE_CHECK_RECEIPT_ACTION_TYPE
+        or not action.structured_action.get("source_player_action_id")
     ):
         return False
     effects = action.effects

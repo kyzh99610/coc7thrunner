@@ -5,9 +5,12 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from coc_runner.application.demo_play_loop import (
+    RULE_CHECK_RECEIPT_ACTION_TYPE,
     build_fog_harbor_demo_round_token,
     inspect_fog_harbor_demo_round,
 )
+from coc_runner.application.dice_execution import LocalDiceExecutionBackend
+from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
 from coc_runner.domain.models import SessionState, StartCombatContextRequest
 
 
@@ -84,6 +87,69 @@ def _submit(
         session_id=session_id,
         data={"action_text": text},
     )
+
+
+def _use_fixed_rolls(client: TestClient, *totals: int) -> None:
+    remaining = iter(totals)
+
+    def roller(
+        target: int,
+        *,
+        seed: int | None = None,
+        bonus_dice: int = 0,
+        penalty_dice: int = 0,
+    ) -> D100Roll:
+        total = next(remaining)
+        selected_tens, unit_die = divmod(total if total < 100 else 0, 10)
+        return D100Roll(
+            seed=seed,
+            unit_die=unit_die,
+            tens_dice=[selected_tens],
+            selected_tens=selected_tens,
+            total=total,
+            target=target,
+            bonus_dice=bonus_dice,
+            penalty_dice=penalty_dice,
+            outcome=evaluate_d100_roll(total, target),
+        )
+
+    client.app.state.session_service.dice_execution_backend = LocalDiceExecutionBackend(
+        roller=roller
+    )
+
+
+def _submit_rule_check(
+    client: TestClient,
+    session_id: str,
+    actor_id: str,
+    *,
+    endpoint: str = "skill-check",
+    field_name: str = "skill_name",
+    field_value: str = "图书馆使用",
+    expected_state_version: int | None = None,
+    expected_round_token: str | None = None,
+) -> Any:
+    session = _session(client, session_id)
+    response = client.post(
+        f"/app/sessions/{session_id}/investigator/{actor_id}/{endpoint}",
+        data={
+            "expected_state_version": (
+                session.state_version
+                if expected_state_version is None
+                else expected_state_version
+            ),
+            "expected_demo_round_token": (
+                build_fog_harbor_demo_round_token(session)
+                if expected_round_token is None
+                else expected_round_token
+            ),
+            field_name: field_value,
+            "dice_modifier": "normal",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    return response
 
 
 def _prepare(client: TestClient, session_id: str) -> dict[str, Any]:
@@ -390,6 +456,265 @@ def test_stale_peer_form_rebases_only_with_the_same_round_token(
         )
         == 3
     )
+
+
+def test_rule_check_requires_a_declaration_and_never_rolls_when_blocked(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, actor_ids = _create_session(client, "林舟")
+    actor_id = actor_ids[0]
+    _start(client, session_id, keeper_id)
+    initial = _session(client, session_id)
+
+    page = client.get(f"/app/sessions/{session_id}/investigator/{actor_id}").text
+    assert "请先提交本轮行动声明" in page
+    assert (
+        f'action="/app/sessions/{session_id}/investigator/{actor_id}/skill-check"'
+        not in page
+    )
+
+    def unexpected_roll(
+        target: int,
+        *,
+        seed: int | None = None,
+        bonus_dice: int = 0,
+        penalty_dice: int = 0,
+    ) -> D100Roll:
+        raise AssertionError("blocked rule check must not consume a roll")
+
+    client.app.state.session_service.dice_execution_backend = LocalDiceExecutionBackend(
+        roller=unexpected_roll
+    )
+    blocked = client.post(
+        f"/app/sessions/{session_id}/investigator/{actor_id}/skill-check",
+        data={
+            "expected_state_version": initial.state_version,
+            "expected_demo_round_token": build_fog_harbor_demo_round_token(initial),
+            "skill_name": "图书馆使用",
+            "dice_modifier": "normal",
+        },
+        follow_redirects=False,
+    )
+
+    assert "demo_error=rule-check-action-required" in blocked.headers["location"]
+    after = _snapshot(client, session_id)
+    assert after["state_version"] == initial.state_version
+    assert after["authoritative_actions"] == []
+
+
+def test_skill_check_receipt_persists_for_refresh_and_keeper_review(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, actor_ids = _create_session(client, "林舟", "周岚")
+    actor_id = actor_ids[0]
+    _start(client, session_id, keeper_id)
+    _submit(client, session_id, actor_id, "我翻查旅店登记簿，寻找第三夜的缺页。")
+    session_after_action = _session(client, session_id)
+    before_receipt = _snapshot(client, session_id)
+    round_token = build_fog_harbor_demo_round_token(session_after_action)
+    _use_fixed_rolls(client, 24)
+
+    response = _submit_rule_check(client, session_id, actor_id)
+
+    assert "demo_result=rule-check-recorded" in response.headers["location"]
+    snapshot = _snapshot(client, session_id)
+    declaration, receipt = snapshot["authoritative_actions"]
+    structured = receipt["structured_action"]
+    assert declaration["structured_action"]["type"] == "free_text_action"
+    assert structured["type"] == RULE_CHECK_RECEIPT_ACTION_TYPE
+    assert structured["source_player_action_id"] == declaration["action_id"]
+    assert structured["check_kind"] == "skill"
+    assert structured["check_label"] == "图书馆使用"
+    assert structured["target_value"] == 70
+    assert structured["roll"]["total"] == 24
+    assert structured["success"] is True
+    assert structured["deterministic_rule_receipt"] is True
+    assert structured["narrative_consequence_applied"] is False
+    assert structured["keeper_review_required_for_consequence"] is True
+    assert structured["fail_forward_required"] is False
+    assert receipt["effects"] == {
+        "scene_transitions": [],
+        "clue_state_effects": [],
+        "character_stat_effects": [],
+        "inventory_effects": [],
+        "visibility_effects": [],
+        "status_effects": [],
+    }
+    assert receipt["applied_effects"] == []
+    assert receipt["applied_beat_transitions"] == []
+    for state_key in (
+        "current_scene",
+        "scenario",
+        "progress_state",
+        "character_states",
+        "canonical_state",
+    ):
+        assert snapshot[state_key] == before_receipt[state_key]
+    batch = inspect_fog_harbor_demo_round(_session(client, session_id))
+    assert batch.source_action_ids == (declaration["action_id"],)
+    assert tuple(item.action_id for item in batch.rule_check_receipts) == (
+        receipt["action_id"],
+    )
+    assert build_fog_harbor_demo_round_token(_session(client, session_id)) == round_token
+
+    refreshed_page = client.get(
+        f"/app/sessions/{session_id}/investigator/{actor_id}"
+    ).text
+    assert "规则检定已记录" in refreshed_page
+    assert "图书馆使用 24/70" in refreshed_page
+    assert "叙事后果仍待 Keeper 审查" in refreshed_page
+    keeper_page = client.get(f"/app/sessions/{session_id}/keeper").text
+    assert "规则回执：" in keeper_page
+    assert "图书馆使用 24/70" in keeper_page
+    assert "叙事后果待审" in keeper_page
+
+    before_duplicate = _snapshot(client, session_id)
+    duplicate = _submit_rule_check(client, session_id, actor_id)
+    assert "demo_error=rule-check-already-recorded" in duplicate.headers["location"]
+    after_duplicate = _snapshot(client, session_id)
+    assert after_duplicate["state_version"] == before_duplicate["state_version"]
+    assert len(after_duplicate["authoritative_actions"]) == 2
+    serialized = str(receipt)
+    for forbidden in (
+        "private_notes",
+        "secret_state_refs",
+        "raw_context",
+        "raw_provider_envelope",
+        "raw_model_output",
+    ):
+        assert forbidden not in serialized
+
+
+def test_failed_attribute_receipt_drives_fail_forward_draft_without_applying_clue(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, actor_ids = _create_session(client, "林舟")
+    actor_id = actor_ids[0]
+    _start(client, session_id, keeper_id)
+    _submit(client, session_id, actor_id, "我沿码头石阶追查潮湿脚印。")
+    _use_fixed_rolls(client, 95)
+
+    response = _submit_rule_check(
+        client,
+        session_id,
+        actor_id,
+        endpoint="attribute-check",
+        field_name="attribute_name",
+        field_value="education",
+    )
+
+    assert "demo_result=rule-check-recorded" in response.headers["location"]
+    before_draft = _snapshot(client, session_id)
+    receipt = before_draft["authoritative_actions"][-1]
+    assert receipt["structured_action"]["check_kind"] == "attribute"
+    assert receipt["structured_action"]["check_label"] == "教育"
+    assert receipt["structured_action"]["success"] is False
+    assert receipt["structured_action"]["fail_forward_required"] is True
+    assert _clue(before_draft, "clue.fog_harbor_footprints")["status"] == "undiscovered"
+
+    draft = _prepare(client, session_id)
+    structured = draft["structured_action"]
+    assert structured["rule_check_receipt_count"] == 1
+    assert structured["failed_rule_check_count"] == 1
+    assert structured["fail_forward_required"] is True
+    assert structured["rule_check_receipts"] == [
+        {
+            "receipt_action_id": receipt["action_id"],
+            "source_player_action_id": receipt["structured_action"][
+                "source_player_action_id"
+            ],
+            "actor_id": actor_id,
+            "check_kind": "attribute",
+            "check_label": "教育",
+            "target_value": 75,
+            "roll_total": 95,
+            "outcome": "failure",
+            "success": False,
+            "pushed": False,
+            "fail_forward_required": True,
+        }
+    ]
+    assert "核心线索仍按 fail-forward 原则通过替代路径推进" in draft["draft_text"]
+    after_draft = _snapshot(client, session_id)
+    assert _clue(after_draft, "clue.fog_harbor_footprints")["status"] == "undiscovered"
+    assert after_draft["reviewed_actions"] == []
+
+
+def test_peer_stale_round_token_survives_a_linked_rule_check_receipt(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, actor_ids = _create_session(client, "林舟", "周岚")
+    first_actor, second_actor = actor_ids
+    _start(client, session_id, keeper_id)
+    initial = _session(client, session_id)
+    initial_version = initial.state_version
+    round_token = build_fog_harbor_demo_round_token(initial)
+
+    first = client.post(
+        f"/app/sessions/{session_id}/investigator/{first_actor}/action",
+        data={
+            "expected_state_version": initial_version,
+            "expected_demo_round_token": round_token,
+            "action_text": "我核对潮湿脚印的鞋底纹路。",
+        },
+        follow_redirects=False,
+    )
+    assert "demo_result=action-submitted" in first.headers["location"]
+    _use_fixed_rolls(client, 31)
+    check = _submit_rule_check(client, session_id, first_actor)
+    assert "demo_result=rule-check-recorded" in check.headers["location"]
+    assert build_fog_harbor_demo_round_token(_session(client, session_id)) == round_token
+
+    stale_peer = client.post(
+        f"/app/sessions/{session_id}/investigator/{second_actor}/action",
+        data={
+            "expected_state_version": initial_version,
+            "expected_demo_round_token": round_token,
+            "action_text": "我从预先打开的页面询问目击者。",
+        },
+        follow_redirects=False,
+    )
+
+    assert "demo_result=action-submitted" in stale_peer.headers["location"]
+    batch = inspect_fog_harbor_demo_round(_session(client, session_id))
+    assert batch.submitted_actor_ids == tuple(actor_ids)
+    assert len(batch.source_actions) == 2
+    assert len(batch.rule_check_receipts) == 1
+
+
+def test_one_to_four_investigators_keep_declarations_and_rule_receipts_distinct(
+    client: TestClient,
+) -> None:
+    for party_size in range(1, 5):
+        names = tuple(f"检定组{party_size}-{index}" for index in range(1, party_size + 1))
+        session_id, keeper_id, actor_ids = _create_session(client, *names)
+        _start(client, session_id, keeper_id)
+        _use_fixed_rolls(client, *([35] * party_size))
+
+        for index, actor_id in enumerate(actor_ids):
+            _submit(client, session_id, actor_id, f"我负责调查路径 {index + 1}。")
+            if index % 2:
+                result = _submit_rule_check(
+                    client,
+                    session_id,
+                    actor_id,
+                    endpoint="attribute-check",
+                    field_name="attribute_name",
+                    field_value="education",
+                )
+            else:
+                result = _submit_rule_check(client, session_id, actor_id)
+            assert "demo_result=rule-check-recorded" in result.headers["location"]
+
+        batch = inspect_fog_harbor_demo_round(_session(client, session_id))
+        assert len(batch.source_actions) == party_size
+        assert len(batch.rule_check_receipts) == party_size
+        assert batch.submitted_actor_ids == tuple(actor_ids)
+        assert batch.waiting_actor_ids == ()
+        draft = _prepare(client, session_id)
+        assert draft["structured_action"]["party_action_count"] == party_size
+        assert draft["structured_action"]["rule_check_receipt_count"] == party_size
+        assert len(draft["structured_action"]["rule_check_receipts"]) == party_size
 
 
 def test_stale_round_token_rejects_a_real_gameplay_state_change(

@@ -57,12 +57,14 @@ from coc_runner.application.ai_sandbox_bounded_demo_single_shot_execution import
 from coc_runner.application.demo_play_loop import (
     DEMO_DRAFT_ACTION_TYPE,
     FOG_HARBOR_SCENARIO_ID,
+    RULE_CHECK_RECEIPT_ACTION_TYPE,
     build_fog_harbor_demo_round_token,
     build_fog_harbor_demo_turn_draft,
     inspect_fog_harbor_demo_round,
     require_demo_state_version,
     require_isolated_demo_database,
     resolve_fog_harbor_player_action_expected_version,
+    resolve_fog_harbor_rule_check_expected_version,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.local_llm_service import (
@@ -108,6 +110,7 @@ router = APIRouter(prefix="/app", tags=["web-app"])
 DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "lifecycle-updated": "会话状态已更新。刷新当前页面不会重复执行该操作。",
     "action-submitted": "行动已提交给 Keeper。刷新或返回本页不会重复提交。",
+    "rule-check-recorded": "确定性规则检定已记录并关联到本轮行动；叙事后果仍待 Keeper 审查。",
     "draft-prepared": "本轮待审草稿已准备；尚未应用线索或场景效果。",
     "review-approved": "草稿已原样批准并写入当前 demo 会话历史。",
     "review-edited": "Keeper 修订文本已批准并写入当前 demo 会话历史。",
@@ -116,6 +119,8 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
     "action-waiting": "你本轮的行动已提交，或 Keeper 已开始审查；未重复记录新行动。",
+    "rule-check-action-required": "请先声明本轮行动，再记录与该行动关联的技能或属性检定。",
+    "rule-check-already-recorded": "本轮行动已经有一条规则检定回执，未重复掷骰。",
     "segment-completed": "三条核心线索已完成，本段 demo 不再接受新的调查行动。",
     "draft-pending": "当前已经有一条待审草稿，未创建重复草稿。",
     "action-resolved": "这条调查行动已经裁定，未创建重复结果。",
@@ -153,8 +158,16 @@ def _demo_loop_error_code(exc: BaseException) -> str:
     if (
         "action_waiting_for_keeper" in marker
         or "actor_already_submitted_this_round" in marker
+        or "rule_check_waiting_for_keeper" in marker
     ):
         return "action-waiting"
+    if "rule_check_requires_action" in marker:
+        return "rule-check-action-required"
+    if (
+        "rule_check_already_recorded" in marker
+        or "rule_check_receipt_already_recorded" in marker
+    ):
+        return "rule-check-already-recorded"
     if "demo_play_loop_completed" in marker or "no_unresolved_clue" in marker:
         return "segment-completed"
     if "draft_already_pending" in marker:
@@ -213,6 +226,29 @@ def _guard_fog_harbor_player_action_write(
         expected_state_version=expected_state_version,
         expected_round_token=expected_round_token,
     )
+
+
+def _guard_fog_harbor_rule_check_write(
+    *,
+    request: Request,
+    session: Any,
+    actor_id: str,
+    expected_state_version: str | int | None,
+    expected_round_token: str | None,
+) -> tuple[int | None, str | None]:
+    if session.scenario.scenario_id != FOG_HARBOR_SCENARIO_ID:
+        return _parse_optional_state_version(expected_state_version), None
+    require_isolated_demo_database(
+        str(request.app.state.settings.db_url),
+        project_root=Path(__file__).resolve().parents[4],
+    )
+    expected_version, source_action_id = resolve_fog_harbor_rule_check_expected_version(
+        session,
+        actor_id=actor_id,
+        expected_state_version=expected_state_version,
+        expected_round_token=expected_round_token,
+    )
+    return expected_version, source_action_id
 
 
 def _parse_optional_state_version(value: str | int | None) -> int | None:
@@ -11021,8 +11057,31 @@ def _fog_harbor_snapshot_round_actions(
         for action in snapshot.get("authoritative_actions") or []
         if isinstance(action, dict)
         and action.get("source_type") == "human_player"
+        and isinstance(action.get("structured_action"), dict)
+        and (action.get("structured_action") or {}).get("type") == "free_text_action"
         and str(action.get("action_id") or "") not in resolved_source_ids
     ]
+
+
+def _fog_harbor_snapshot_round_rule_checks(
+    snapshot: dict[str, Any],
+    *,
+    source_actions: list[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    source_action_ids = {
+        str(action.get("action_id") or "") for action in source_actions
+    }
+    return {
+        str(structured.get("source_player_action_id") or ""): action
+        for action in snapshot.get("authoritative_actions") or []
+        if isinstance(action, dict)
+        and action.get("source_type") == "human_player"
+        and isinstance(action.get("structured_action"), dict)
+        and (structured := action.get("structured_action") or {}).get("type")
+        == RULE_CHECK_RECEIPT_ACTION_TYPE
+        and str(structured.get("source_player_action_id") or "")
+        in source_action_ids
+    }
 
 
 def _render_keeper_first_turn_human_surface(
@@ -11092,6 +11151,10 @@ def _render_keeper_first_turn_human_surface(
         if isinstance(clue, dict) and clue.get("status") == "undiscovered"
     ]
     current_round_actions = _fog_harbor_snapshot_round_actions(snapshot)
+    current_round_rule_checks = _fog_harbor_snapshot_round_rule_checks(
+        snapshot,
+        source_actions=current_round_actions,
+    )
     submitted_actor_ids = {
         str(action.get("actor_id") or "") for action in current_round_actions
     }
@@ -11130,9 +11193,24 @@ def _render_keeper_first_turn_human_surface(
                 display_name = str(
                     participant.get("display_name") or actor_id or "调查员"
                 )
+                source_action_id = str(action.get("action_id") or "")
+                rule_check = current_round_rule_checks.get(source_action_id)
+                rule_check_copy = ""
+                if rule_check is not None:
+                    structured = rule_check.get("structured_action") or {}
+                    roll = structured.get("roll") or {}
+                    rule_check_copy = (
+                        '<span class="helper">规则回执：'
+                        f"{escape(str(structured.get('check_label') or '检定'))} "
+                        f"{escape(str(roll.get('total') or '—'))}/"
+                        f"{escape(str(structured.get('target_value') or '—'))} · "
+                        f"{escape(_roll_outcome_label(roll.get('outcome')))}；"
+                        "叙事后果待审。</span>"
+                    )
                 action_item_parts.append(
                     f"<li><strong>{escape(display_name)}</strong>："
-                    f"{escape(_excerpt(action.get('text'), limit=150))}</li>"
+                    f"{escape(_excerpt(action.get('text'), limit=150))}"
+                    f"{rule_check_copy}</li>"
                 )
             action_items = "".join(action_item_parts)
             waiting_names = "、".join(
@@ -11782,17 +11860,28 @@ def _render_investigator_skill_form(
     viewer_id: str,
     skill_options: list[tuple[str, int]],
     session_status: str,
+    state_version: int,
+    demo_round_token: str | None,
+    block_reason: str | None,
 ) -> str:
     if session_status == SessionStatus.COMPLETED.value:
         return '<p class="empty">本局已结束，当前页面不再进行新的技能检定。</p>'
     if not skill_options:
         return '<p class="empty">当前角色没有可用的技能检定选项。</p>'
+    if block_reason:
+        return f'<p class="empty">{escape(block_reason)}</p>'
     options = "".join(
         f'<option value="{escape(skill_name)}">{escape(skill_name)} ({escape(str(skill_value))})</option>'
         for skill_name, skill_value in skill_options
     )
     return f"""
       <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/skill-check">
+        <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+        {
+            f'<input type="hidden" name="expected_demo_round_token" value="{escape(demo_round_token, quote=True)}" />'
+            if demo_round_token
+            else ''
+        }
         <label>
           技能
           <select name="skill_name">{options}</select>
@@ -11824,17 +11913,28 @@ def _render_investigator_attribute_form(
     viewer_id: str,
     attribute_options: list[tuple[str, str, int]],
     session_status: str,
+    state_version: int,
+    demo_round_token: str | None,
+    block_reason: str | None,
 ) -> str:
     if session_status == SessionStatus.COMPLETED.value:
         return '<p class="empty">本局已结束，当前页面不再进行新的属性检定。</p>'
     if not attribute_options:
         return '<p class="empty">当前角色没有可用的属性检定选项。</p>'
+    if block_reason:
+        return f'<p class="empty">{escape(block_reason)}</p>'
     options = "".join(
         f'<option value="{escape(attribute_name)}">{escape(label)} ({escape(str(attribute_value))})</option>'
         for attribute_name, label, attribute_value in attribute_options
     )
     return f"""
       <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/attribute-check">
+        <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+        {
+            f'<input type="hidden" name="expected_demo_round_token" value="{escape(demo_round_token, quote=True)}" />'
+            if demo_round_token
+            else ''
+        }
         <label>
           属性
           <select name="attribute_name">{options}</select>
@@ -12095,6 +12195,34 @@ def _fog_harbor_current_round_player_events(
         event
         for event in events[latest_outcome_index + 1 :]
         if event.get("event_type") == "player_action"
+        and isinstance(event.get("structured_payload"), dict)
+        and (event.get("structured_payload") or {}).get("type") == "free_text_action"
+    ]
+
+
+def _fog_harbor_current_round_rule_check_events(
+    view: dict[str, Any],
+) -> list[dict[str, Any]]:
+    events = [
+        event
+        for event in view.get("visible_events") or []
+        if isinstance(event, dict)
+    ]
+    latest_outcome_index = max(
+        (
+            index
+            for index, event in enumerate(events)
+            if _is_fog_harbor_demo_outcome_event(event)
+        ),
+        default=-1,
+    )
+    return [
+        event
+        for event in events[latest_outcome_index + 1 :]
+        if event.get("event_type") == "player_action"
+        and isinstance(event.get("structured_payload"), dict)
+        and (event.get("structured_payload") or {}).get("type")
+        == RULE_CHECK_RECEIPT_ACTION_TYPE
     ]
 
 
@@ -12137,6 +12265,46 @@ def _fog_harbor_investigator_action_block_reason(
         for event in _fog_harbor_current_round_player_events(view)
     ):
         return "上一条行动已经提交；你本轮已完成声明，请等待 Keeper 收束结果。"
+    return None
+
+
+def _fog_harbor_investigator_rule_check_block_reason(
+    view: dict[str, Any],
+    *,
+    viewer_id: str,
+) -> str | None:
+    scenario = view.get("scenario") or {}
+    if scenario.get("scenario_id") != FOG_HARBOR_SCENARIO_ID:
+        return None
+    completed_outcomes = [
+        event
+        for event in view.get("visible_events") or []
+        if isinstance(event, dict) and _is_fog_harbor_demo_outcome_event(event)
+    ]
+    if len(completed_outcomes) >= 3:
+        return "三条核心线索已经公开，本段 demo 已完成，不再接受新的规则检定。"
+    if _fog_harbor_pending_round_draft(view):
+        return "Keeper 已收束本轮行动并开始审查；当前不再接受新的规则检定。"
+    own_action = next(
+        (
+            event
+            for event in _fog_harbor_current_round_player_events(view)
+            if str(event.get("actor_id") or "") == viewer_id
+        ),
+        None,
+    )
+    if own_action is None:
+        return "请先提交本轮行动声明，再选择一项与该行动相关的技能或属性检定。"
+    source_action_id = str(
+        ((own_action.get("structured_payload") or {}).get("authoritative_action_id"))
+        or ""
+    )
+    if any(
+        str((event.get("structured_payload") or {}).get("source_player_action_id") or "")
+        == source_action_id
+        for event in _fog_harbor_current_round_rule_check_events(view)
+    ):
+        return "本轮行动的规则检定已经记录；请等待 Keeper 审查叙事后果。"
     return None
 
 
@@ -12195,6 +12363,9 @@ def _render_investigator_turn_status(
     current_round_events = (
         _fog_harbor_current_round_player_events(view) if is_fog_harbor else []
     )
+    current_round_rule_checks = (
+        _fog_harbor_current_round_rule_check_events(view) if is_fog_harbor else []
+    )
     own_current_action = next(
         (
             event
@@ -12208,8 +12379,35 @@ def _render_investigator_turn_status(
         for event in current_round_events
         if str(event.get("actor_id") or "") != viewer_id
     ]
+    own_rule_check = next(
+        (
+            event
+            for event in reversed(current_round_rule_checks)
+            if str(event.get("actor_id") or "") == viewer_id
+        ),
+        None,
+    )
+    own_rule_check_copy = ""
+    if own_rule_check is not None:
+        rule_payload = own_rule_check.get("structured_payload") or {}
+        roll_payload = rule_payload.get("roll") or {}
+        own_rule_check_copy = (
+            '<p class="helper"><strong>规则检定已记录：</strong>'
+            f"{escape(str(rule_payload.get('check_label') or '检定'))} "
+            f"{escape(str(roll_payload.get('total') or '—'))}/"
+            f"{escape(str(rule_payload.get('target_value') or '—'))} · "
+            f"{escape(_roll_outcome_label(roll_payload.get('outcome')))}。"
+            "叙事后果仍待 Keeper 审查。</p>"
+        )
     latest_player = next(
-        (event for event in reversed(events) if event.get("event_type") == "player_action"),
+        (
+            event
+            for event in reversed(events)
+            if event.get("event_type") == "player_action"
+            and isinstance(event.get("structured_payload"), dict)
+            and (event.get("structured_payload") or {}).get("type")
+            == "free_text_action"
+        ),
         None,
     )
     latest_result = next(
@@ -12229,6 +12427,7 @@ def _render_investigator_turn_status(
             <p class="eyebrow">本轮状态</p>
             <h3>Keeper 正在审查本轮汇总</h3>
             <p>{escape(submitted_copy)}</p>
+            {own_rule_check_copy}
             <p class="helper">本轮行动收集已经结束；只有 Keeper 批准后的公开结果才会进入时间线。</p>
           </article>
         """
@@ -12238,6 +12437,7 @@ def _render_investigator_turn_status(
             <p class="eyebrow">本轮状态</p>
             <h3>行动已提交，等待 Keeper</h3>
             <p>{escape(_excerpt(own_current_action.get('text'), limit=220))}</p>
+            {own_rule_check_copy}
             <p class="helper">其他调查员仍可各自声明一次；Keeper 可在当前行动到齐或有人暂不行动时收束本轮。</p>
           </article>
         """
@@ -12554,11 +12754,39 @@ def _render_investigator_workspace_page(
               <div class="surface-grid">
                 <article class="list-card">
                   <h3>技能检定</h3>
-                  {_render_investigator_skill_form(session_id=session_id, viewer_id=viewer_id, skill_options=skill_options, session_status=session_status)}
+                  {_render_investigator_skill_form(
+                      session_id=session_id,
+                      viewer_id=viewer_id,
+                      skill_options=skill_options,
+                      session_status=session_status,
+                      state_version=int(view.get('state_version') or 0),
+                      demo_round_token=str(
+                          (view.get("demo_round_status") or {}).get("round_token") or ""
+                      )
+                      or None,
+                      block_reason=_fog_harbor_investigator_rule_check_block_reason(
+                          view,
+                          viewer_id=viewer_id,
+                      ),
+                  )}
                 </article>
                 <article class="list-card">
                   <h3>属性检定</h3>
-                  {_render_investigator_attribute_form(session_id=session_id, viewer_id=viewer_id, attribute_options=attribute_options, session_status=session_status)}
+                  {_render_investigator_attribute_form(
+                      session_id=session_id,
+                      viewer_id=viewer_id,
+                      attribute_options=attribute_options,
+                      session_status=session_status,
+                      state_version=int(view.get('state_version') or 0),
+                      demo_round_token=str(
+                          (view.get("demo_round_status") or {}).get("round_token") or ""
+                      )
+                      or None,
+                      block_reason=_fog_harbor_investigator_rule_check_block_reason(
+                          view,
+                          viewer_id=viewer_id,
+                      ),
+                  )}
                 </article>
                 <article class="list-card">
                   <h3>理智检定</h3>
@@ -16720,7 +16948,19 @@ async def web_app_investigator_skill_check(
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     form = await _read_form_payload(request)
+    demo_session = False
     try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
+        expected_state_version, source_player_action_id = (
+            _guard_fog_harbor_rule_check_write(
+                request=request,
+                session=session,
+                actor_id=viewer_id,
+                expected_state_version=form.get("expected_state_version"),
+                expected_round_token=form.get("expected_demo_round_token"),
+            )
+        )
         bonus_dice, penalty_dice = _parse_investigator_dice_modifier(
             _normalize_form_text(form.get("dice_modifier")) or "normal"
         )
@@ -16732,8 +16972,16 @@ async def web_app_investigator_skill_check(
                 bonus_dice=bonus_dice,
                 penalty_dice=penalty_dice,
                 pushed=_normalize_form_text(form.get("pushed")) == "true",
+                expected_state_version=expected_state_version,
+                source_player_action_id=source_player_action_id,
             ),
         )
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/investigator/{viewer_id}",
+                result="rule-check-recorded",
+                fragment="investigator-turn-status",
+            )
         return _render_app_investigator_from_service(
             service=service,
             session_id=session_id,
@@ -16742,6 +16990,12 @@ async def web_app_investigator_skill_check(
             action_result={"kind": "skill_check", "payload": response.model_dump(mode="json")},
         )
     except (ValidationError, LookupError, ConflictError, ValueError) as exc:
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/investigator/{viewer_id}",
+                error=_demo_loop_error_code(exc),
+                fragment="investigator-action-tools",
+            )
         return _render_app_investigator_from_service(
             service=service,
             session_id=session_id,
@@ -16759,7 +17013,19 @@ async def web_app_investigator_attribute_check(
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
     form = await _read_form_payload(request)
+    demo_session = False
     try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
+        expected_state_version, source_player_action_id = (
+            _guard_fog_harbor_rule_check_write(
+                request=request,
+                session=session,
+                actor_id=viewer_id,
+                expected_state_version=form.get("expected_state_version"),
+                expected_round_token=form.get("expected_demo_round_token"),
+            )
+        )
         bonus_dice, penalty_dice = _parse_investigator_dice_modifier(
             _normalize_form_text(form.get("dice_modifier")) or "normal"
         )
@@ -16771,8 +17037,16 @@ async def web_app_investigator_attribute_check(
                 bonus_dice=bonus_dice,
                 penalty_dice=penalty_dice,
                 pushed=_normalize_form_text(form.get("pushed")) == "true",
+                expected_state_version=expected_state_version,
+                source_player_action_id=source_player_action_id,
             ),
         )
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/investigator/{viewer_id}",
+                result="rule-check-recorded",
+                fragment="investigator-turn-status",
+            )
         return _render_app_investigator_from_service(
             service=service,
             session_id=session_id,
@@ -16781,6 +17055,12 @@ async def web_app_investigator_attribute_check(
             action_result={"kind": "attribute_check", "payload": response.model_dump(mode="json")},
         )
     except (ValidationError, LookupError, ConflictError, ValueError) as exc:
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/investigator/{viewer_id}",
+                error=_demo_loop_error_code(exc),
+                fragment="investigator-action-tools",
+            )
         return _render_app_investigator_from_service(
             service=service,
             session_id=session_id,

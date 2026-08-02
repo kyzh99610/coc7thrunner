@@ -17,6 +17,10 @@ from coc_runner.application.dice_execution import (
 )
 from coc_runner.domain.dice import D100Roll, RollOutcome
 from coc_runner.domain.dice import HitLocation
+from coc_runner.domain.models import (
+    DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
+    ViewerRole,
+)
 
 from tests.helpers import make_participant
 from tests.test_session_import import (
@@ -390,6 +394,87 @@ def test_investigator_playtest_page_skill_check_submission_rerenders_with_result
     assert html.index("项目：图书馆使用") < html.index("数值：70")
     assert html.index("数值：70") < html.index("掷骰结果：35")
     assert html.index("掷骰结果：35") < html.index("判定：成功")
+
+
+def test_standalone_rule_check_receipt_is_private_persistent_and_not_an_action_declaration(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    session_id = _start_investigator_ui_session(
+        client,
+        participants=[
+            make_participant("investigator-1", "林舟"),
+            make_participant("investigator-2", "周岚"),
+        ],
+    )
+    before = _get_snapshot(client, session_id)
+
+    def fixed_roll(
+        target: int,
+        *,
+        seed: int | None = None,
+        bonus_dice: int = 0,
+        penalty_dice: int = 0,
+    ) -> D100Roll:
+        return D100Roll(
+            seed=seed,
+            unit_die=5,
+            tens_dice=[3],
+            selected_tens=3,
+            total=35,
+            target=target,
+            bonus_dice=bonus_dice,
+            penalty_dice=penalty_dice,
+            outcome=RollOutcome.SUCCESS,
+        )
+
+    monkeypatch.setattr(session_service_module, "roll_d100", fixed_roll)
+    response = client.post(
+        f"/app/sessions/{session_id}/investigator/investigator-1/skill-check",
+        data={"skill_name": "图书馆使用", "dice_modifier": "normal"},
+    )
+
+    assert response.status_code == 200
+    after = _get_snapshot(client, session_id)
+    assert after["state_version"] == before["state_version"] + 1
+    receipt = after["authoritative_actions"][-1]
+    assert receipt["structured_action"]["type"] == (
+        DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
+    )
+    assert receipt["visibility_scope"] == "investigator_private"
+    assert receipt["visible_to"] == ["investigator-1"]
+    assert receipt["structured_action"].get("source_player_action_id") is None
+
+    service = client.app.state.session_service
+    own_view = service.get_session_view(
+        session_id,
+        viewer_id="investigator-1",
+        viewer_role=ViewerRole.INVESTIGATOR,
+    )
+    peer_view = service.get_session_view(
+        session_id,
+        viewer_id="investigator-2",
+        viewer_role=ViewerRole.INVESTIGATOR,
+    )
+    _, keeper_view, _, _ = service.get_keeper_workspace(session_id)
+    assert [action.action_id for action in own_view.visible_authoritative_actions] == [
+        receipt["action_id"]
+    ]
+    assert peer_view.visible_authoritative_actions == []
+    assert [action.action_id for action in keeper_view.visible_authoritative_actions] == [
+        receipt["action_id"]
+    ]
+
+    own_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    ).text
+    peer_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-2"
+    ).text
+    assert "图书馆使用检定：35/70，成功" in own_page
+    assert "等待你的行动" in own_page
+    assert "行动已提交，等待 Keeper" not in own_page
+    assert "图书馆使用检定：35/70，成功" not in peer_page
 
 
 def test_investigator_playtest_page_attribute_check_submission_rerenders_with_result(

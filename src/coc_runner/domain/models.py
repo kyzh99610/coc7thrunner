@@ -17,6 +17,9 @@ from coc_runner.domain.dice import (
 )
 
 
+DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -1736,6 +1739,8 @@ class InvestigatorSkillCheckRequest(BaseModel):
     bonus_dice: int = Field(default=0, ge=0, le=2)
     penalty_dice: int = Field(default=0, ge=0, le=2)
     pushed: bool = False
+    expected_state_version: int | None = Field(default=None, ge=1)
+    source_player_action_id: str | None = Field(default=None, min_length=1, max_length=120)
     language_preference: LanguagePreference | None = None
 
 
@@ -1750,6 +1755,8 @@ class InvestigatorSkillCheckResponse(BaseModel):
     pushed: bool = False
     roll: D100Roll
     success: bool
+    authoritative_event: SessionEvent | None = None
+    authoritative_action: AuthoritativeAction | None = None
 
 
 class InvestigatorAttributeCheckRequest(BaseModel):
@@ -1758,6 +1765,8 @@ class InvestigatorAttributeCheckRequest(BaseModel):
     bonus_dice: int = Field(default=0, ge=0, le=2)
     penalty_dice: int = Field(default=0, ge=0, le=2)
     pushed: bool = False
+    expected_state_version: int | None = Field(default=None, ge=1)
+    source_player_action_id: str | None = Field(default=None, min_length=1, max_length=120)
     language_preference: LanguagePreference | None = None
 
 
@@ -1772,6 +1781,8 @@ class InvestigatorAttributeCheckResponse(BaseModel):
     pushed: bool = False
     roll: D100Roll
     success: bool
+    authoritative_event: SessionEvent | None = None
+    authoritative_action: AuthoritativeAction | None = None
 
 
 class InvestigatorOpposedCheckRequest(BaseModel):
