@@ -55,11 +55,14 @@ from coc_runner.application.ai_sandbox_bounded_demo_single_shot_execution import
     build_dev_only_single_shot_execution_adapter_contract,
 )
 from coc_runner.application.demo_play_loop import (
+    DEMO_DRAFT_ACTION_TYPE,
     FOG_HARBOR_SCENARIO_ID,
+    build_fog_harbor_demo_round_token,
     build_fog_harbor_demo_turn_draft,
+    inspect_fog_harbor_demo_round,
     require_demo_state_version,
-    require_fog_harbor_investigator_turn_open,
     require_isolated_demo_database,
+    resolve_fog_harbor_player_action_expected_version,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.local_llm_service import (
@@ -112,7 +115,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
-    "action-waiting": "上一条调查行动仍在等待 Keeper 裁定，未重复记录新行动。",
+    "action-waiting": "你本轮的行动已提交，或 Keeper 已开始审查；未重复记录新行动。",
     "segment-completed": "三条核心线索已完成，本段 demo 不再接受新的调查行动。",
     "draft-pending": "当前已经有一条待审草稿，未创建重复草稿。",
     "action-resolved": "这条调查行动已经裁定，未创建重复结果。",
@@ -147,7 +150,10 @@ def _demo_loop_error_code(exc: BaseException) -> str:
     marker = str(exc)
     if "demo_play_loop_stale_state" in marker or "state_version_required" in marker:
         return "stale-state"
-    if "action_waiting_for_keeper" in marker:
+    if (
+        "action_waiting_for_keeper" in marker
+        or "actor_already_submitted_this_round" in marker
+    ):
         return "action-waiting"
     if "demo_play_loop_completed" in marker or "no_unresolved_clue" in marker:
         return "segment-completed"
@@ -185,6 +191,28 @@ def _guard_fog_harbor_demo_write(
     )
     require_demo_state_version(session, expected_state_version)
     return True
+
+
+def _guard_fog_harbor_player_action_write(
+    *,
+    request: Request,
+    session: Any,
+    actor_id: str,
+    expected_state_version: str | int | None,
+    expected_round_token: str | None,
+) -> int | None:
+    if session.scenario.scenario_id != FOG_HARBOR_SCENARIO_ID:
+        return _parse_optional_state_version(expected_state_version)
+    require_isolated_demo_database(
+        str(request.app.state.settings.db_url),
+        project_root=Path(__file__).resolve().parents[4],
+    )
+    return resolve_fog_harbor_player_action_expected_version(
+        session,
+        actor_id=actor_id,
+        expected_state_version=expected_state_version,
+        expected_round_token=expected_round_token,
+    )
 
 
 def _parse_optional_state_version(value: str | int | None) -> int | None:
@@ -10959,6 +10987,44 @@ def _render_keeper_combat_controls(
     """
 
 
+def _demo_outcome_source_ids(structured_action: dict[str, Any]) -> tuple[str, ...]:
+    raw_ids = structured_action.get("source_player_action_ids")
+    if isinstance(raw_ids, list):
+        normalized = tuple(
+            value.strip()
+            for item in raw_ids
+            if (value := str(item).strip())
+        )
+        if normalized:
+            return normalized
+    legacy_id = str(structured_action.get("source_player_action_id") or "").strip()
+    return (legacy_id,) if legacy_id else ()
+
+
+def _fog_harbor_snapshot_round_actions(
+    snapshot: dict[str, Any],
+) -> list[dict[str, Any]]:
+    resolved_source_ids = {
+        source_id
+        for reviewed in snapshot.get("reviewed_actions") or []
+        if isinstance(reviewed, dict)
+        and reviewed.get("review_status") in {"approved", "edited"}
+        and isinstance(reviewed.get("final_structured_action"), dict)
+        and (reviewed.get("final_structured_action") or {}).get("type")
+        == DEMO_DRAFT_ACTION_TYPE
+        for source_id in _demo_outcome_source_ids(
+            reviewed.get("final_structured_action") or {}
+        )
+    }
+    return [
+        action
+        for action in snapshot.get("authoritative_actions") or []
+        if isinstance(action, dict)
+        and action.get("source_type") == "human_player"
+        and str(action.get("action_id") or "") not in resolved_source_ids
+    ]
+
+
 def _render_keeper_first_turn_human_surface(
     *,
     session_id: str,
@@ -11019,33 +11085,21 @@ def _render_keeper_first_turn_human_surface(
     is_fog_harbor = (
         (snapshot.get("scenario") or {}).get("scenario_id") == FOG_HARBOR_SCENARIO_ID
     )
-    latest_player_action = next(
-        (
-            action
-            for action in reversed(snapshot.get("authoritative_actions") or [])
-            if isinstance(action, dict) and action.get("source_type") == "human_player"
-        ),
-        None,
-    )
     session_status = str(snapshot.get("status") or SessionStatus.PLANNED.value)
     unresolved_demo_clues = [
         clue
         for clue in (snapshot.get("scenario") or {}).get("clues") or []
         if isinstance(clue, dict) and clue.get("status") == "undiscovered"
     ]
-    resolved_demo_source_ids = {
-        str((reviewed.get("final_structured_action") or {}).get("source_player_action_id") or "")
-        for reviewed in snapshot.get("reviewed_actions") or []
-        if isinstance(reviewed, dict)
-        and reviewed.get("review_status") in {"approved", "edited"}
-        and isinstance(reviewed.get("final_structured_action"), dict)
-        and (reviewed.get("final_structured_action") or {}).get("type")
-        == "fog_harbor_supervised_outcome"
+    current_round_actions = _fog_harbor_snapshot_round_actions(snapshot)
+    submitted_actor_ids = {
+        str(action.get("actor_id") or "") for action in current_round_actions
     }
-    latest_action_resolved = bool(
-        latest_player_action
-        and str(latest_player_action.get("action_id") or "") in resolved_demo_source_ids
-    )
+    waiting_investigators = [
+        investigator
+        for investigator in investigators
+        if str(investigator.get("actor_id") or "") not in submitted_actor_ids
+    ]
     if is_fog_harbor:
         if session_status != SessionStatus.ACTIVE.value:
             demo_turn_body = (
@@ -11063,29 +11117,51 @@ def _render_keeper_first_turn_human_surface(
               <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
               <p class="helper">下一幕由 Keeper 人工决定；系统不会自动继续场景或 table-loop。</p>
             """
-        elif latest_player_action is None or latest_action_resolved:
+        elif not current_round_actions:
             demo_turn_body = (
-                "<p>等待 Investigator 提交下一条行动声明；旧行动不会被重复生成。</p>"
+                f"<p>等待 Investigator 提交下一条行动声明；本轮 0/{len(investigators)} 人已提交。</p>"
                 f'<a class="button-link ghost" href="/app/sessions/{escape(session_id)}">查看会话总览</a>'
             )
         else:
-            action_excerpt = _excerpt(
-                (latest_player_action or {}).get("text"),
-                limit=150,
+            action_item_parts: list[str] = []
+            for action in current_round_actions:
+                actor_id = str(action.get("actor_id") or "")
+                participant = participant_by_id.get(actor_id) or {}
+                display_name = str(
+                    participant.get("display_name") or actor_id or "调查员"
+                )
+                action_item_parts.append(
+                    f"<li><strong>{escape(display_name)}</strong>："
+                    f"{escape(_excerpt(action.get('text'), limit=150))}</li>"
+                )
+            action_items = "".join(action_item_parts)
+            waiting_names = "、".join(
+                str(
+                    investigator.get("display_name")
+                    or investigator.get("actor_id")
+                    or "调查员"
+                )
+                for investigator in waiting_investigators
             )
             demo_turn_body = f"""
-              <p>{escape(action_excerpt or '等待 Investigator 提交一条行动声明。')}</p>
+              <p>本轮已有 {len(current_round_actions)}/{len(investigators)} 名调查员提交行动。</p>
+              <ul class="meta-list">{action_items}</ul>
+              {
+                  f'<p class="helper">尚未提交：{escape(waiting_names)}。Keeper 可以等待，也可以把他们视为本轮暂不行动并收束当前批次。</p>'
+                  if waiting_names
+                  else '<p class="helper">所有调查员均已提交，可以收束本轮。</p>'
+              }
               <form method="post" action="/app/sessions/{escape(session_id)}/keeper/demo-turn-draft">
                 <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0))}" />
-                <button class="button-button secondary" type="submit" {'disabled aria-disabled="true"' if latest_player_action is None else ''}>准备本轮待审草稿</button>
+                <button class="button-button secondary" type="submit">收束当前行动并准备待审草稿</button>
               </form>
-              <p class="helper">deterministic、0 provider call；只创建 pending draft，绝不自动批准。</p>
+              <p class="helper">deterministic、0 provider call；草稿会保留全部来源行动，只在 Keeper 批准后应用共同线索效果。</p>
             """
         demo_turn_control = f"""
           <article id="keeper-demo-turn" class="keeper-next-action-card">
             <div>
               <p class="eyebrow">雾港钟声 · 下一步</p>
-              <h3>根据 Investigator 行动准备结果草稿</h3>
+              <h3>汇总本轮调查员行动</h3>
               {demo_turn_body}
             </div>
           </article>
@@ -11990,8 +12066,56 @@ def _render_investigator_first_aid_form(
     """
 
 
+def _is_fog_harbor_demo_outcome_event(event: dict[str, Any]) -> bool:
+    return (
+        event.get("event_type") == "reviewed_action"
+        and isinstance(event.get("structured_payload"), dict)
+        and (event.get("structured_payload") or {}).get("type")
+        == DEMO_DRAFT_ACTION_TYPE
+    )
+
+
+def _fog_harbor_current_round_player_events(
+    view: dict[str, Any],
+) -> list[dict[str, Any]]:
+    events = [
+        event
+        for event in view.get("visible_events") or []
+        if isinstance(event, dict)
+    ]
+    latest_outcome_index = max(
+        (
+            index
+            for index, event in enumerate(events)
+            if _is_fog_harbor_demo_outcome_event(event)
+        ),
+        default=-1,
+    )
+    return [
+        event
+        for event in events[latest_outcome_index + 1 :]
+        if event.get("event_type") == "player_action"
+    ]
+
+
+def _fog_harbor_pending_round_draft(view: dict[str, Any]) -> bool:
+    round_status = view.get("demo_round_status")
+    if isinstance(round_status, dict):
+        return bool(round_status.get("keeper_review_in_progress"))
+    return any(
+        isinstance(draft, dict)
+        and draft.get("review_status") == "pending"
+        and isinstance(draft.get("structured_action"), dict)
+        and (draft.get("structured_action") or {}).get("type")
+        == DEMO_DRAFT_ACTION_TYPE
+        for draft in view.get("visible_draft_actions") or []
+    )
+
+
 def _fog_harbor_investigator_action_block_reason(
     view: dict[str, Any],
+    *,
+    viewer_id: str,
 ) -> str | None:
     scenario = view.get("scenario") or {}
     if scenario.get("scenario_id") != FOG_HARBOR_SCENARIO_ID:
@@ -12002,22 +12126,17 @@ def _fog_harbor_investigator_action_block_reason(
         if isinstance(event, dict)
         and event.get("event_type") == "reviewed_action"
         and isinstance(event.get("structured_payload"), dict)
-        and (event.get("structured_payload") or {}).get("type")
-        == "fog_harbor_supervised_outcome"
+        and _is_fog_harbor_demo_outcome_event(event)
     ]
     if len(completed_outcomes) >= 3:
         return "三条核心线索已经公开，本段 demo 已完成，不再接受新的调查行动。"
-    latest_turn_event = next(
-        (
-            event
-            for event in reversed(view.get("visible_events") or [])
-            if isinstance(event, dict)
-            and event.get("event_type") in {"player_action", "reviewed_action"}
-        ),
-        None,
-    )
-    if latest_turn_event and latest_turn_event.get("event_type") == "player_action":
-        return "上一条行动已经提交，正在等待 Keeper 审查结果；请勿重复提交。"
+    if _fog_harbor_pending_round_draft(view):
+        return "Keeper 已收束本轮行动并开始审查；请等待公开结果。"
+    if any(
+        str(event.get("actor_id") or "") == viewer_id
+        for event in _fog_harbor_current_round_player_events(view)
+    ):
+        return "上一条行动已经提交；你本轮已完成声明，请等待 Keeper 收束结果。"
     return None
 
 
@@ -12027,6 +12146,7 @@ def _render_investigator_free_action_form(
     viewer_id: str,
     session_status: str,
     state_version: int,
+    demo_round_token: str | None,
     block_reason: str | None,
 ) -> str:
     if session_status == SessionStatus.PLANNED.value:
@@ -12043,6 +12163,11 @@ def _render_investigator_free_action_form(
     return f"""
       <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/action" class="form-stack">
         <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+        {
+            f'<input type="hidden" name="expected_demo_round_token" value="{escape(demo_round_token, quote=True)}" />'
+            if demo_round_token
+            else ''
+        }
         <label>
           <strong>你这一轮要做什么？</strong>
           <span class="helper">描述调查、询问、移动或计划。这里只记录玩家声明，不替 Keeper 裁定结果。</span>
@@ -12054,11 +12179,34 @@ def _render_investigator_free_action_form(
     """
 
 
-def _render_investigator_turn_status(view: dict[str, Any]) -> str:
+def _render_investigator_turn_status(
+    view: dict[str, Any],
+    *,
+    viewer_id: str,
+) -> str:
     events = [
         event
         for event in view.get("visible_events") or []
         if isinstance(event, dict)
+    ]
+    is_fog_harbor = (
+        (view.get("scenario") or {}).get("scenario_id") == FOG_HARBOR_SCENARIO_ID
+    )
+    current_round_events = (
+        _fog_harbor_current_round_player_events(view) if is_fog_harbor else []
+    )
+    own_current_action = next(
+        (
+            event
+            for event in reversed(current_round_events)
+            if str(event.get("actor_id") or "") == viewer_id
+        ),
+        None,
+    )
+    teammate_current_actions = [
+        event
+        for event in current_round_events
+        if str(event.get("actor_id") or "") != viewer_id
     ]
     latest_player = next(
         (event for event in reversed(events) if event.get("event_type") == "player_action"),
@@ -12070,6 +12218,54 @@ def _render_investigator_turn_status(view: dict[str, Any]) -> str:
     )
     player_time = str((latest_player or {}).get("created_at") or "")
     result_time = str((latest_result or {}).get("created_at") or "")
+    if is_fog_harbor and _fog_harbor_pending_round_draft(view):
+        submitted_copy = (
+            _excerpt(own_current_action.get("text"), limit=220)
+            if own_current_action is not None
+            else "Keeper 已基于当前已提交的队伍行动准备本轮草稿。"
+        )
+        return f"""
+          <article id="investigator-turn-status" class="investigator-first-turn-card">
+            <p class="eyebrow">本轮状态</p>
+            <h3>Keeper 正在审查本轮汇总</h3>
+            <p>{escape(submitted_copy)}</p>
+            <p class="helper">本轮行动收集已经结束；只有 Keeper 批准后的公开结果才会进入时间线。</p>
+          </article>
+        """
+    if is_fog_harbor and own_current_action is not None:
+        return f"""
+          <article id="investigator-turn-status" class="investigator-first-turn-card">
+            <p class="eyebrow">本轮状态</p>
+            <h3>行动已提交，等待 Keeper</h3>
+            <p>{escape(_excerpt(own_current_action.get('text'), limit=220))}</p>
+            <p class="helper">其他调查员仍可各自声明一次；Keeper 可在当前行动到齐或有人暂不行动时收束本轮。</p>
+          </article>
+        """
+    if is_fog_harbor and teammate_current_actions:
+        participant_by_id = _participant_map(
+            [
+                participant
+                for participant in view.get("participants") or []
+                if isinstance(participant, dict)
+            ]
+        )
+        teammate_names = [
+            str(
+                (participant_by_id.get(str(event.get("actor_id") or "")) or {}).get(
+                    "display_name"
+                )
+                or "队友"
+            )
+            for event in teammate_current_actions
+        ]
+        return f"""
+          <article id="investigator-turn-status" class="investigator-first-turn-card">
+            <p class="eyebrow">本轮状态</p>
+            <h3>队友已提交，轮到你声明</h3>
+            <p>{escape('、'.join(teammate_names))} 已提交本轮行动；你仍可独立行动或配合调查。</p>
+            <p class="helper">系统不会替你跳过本轮，也不会替你选择行动。</p>
+          </article>
+        """
     if latest_player is not None and player_time > result_time:
         return f"""
           <article id="investigator-turn-status" class="investigator-first-turn-card">
@@ -12198,7 +12394,7 @@ def _render_investigator_first_turn_human_surface(
             <a class="button-link" href="#investigator-action-tools">声明下一步行动</a>
             <p class="helper">不会自动调用 provider，也不会替 Keeper 决定结果。</p>
           </article>
-          {_render_investigator_turn_status(view)}
+          {_render_investigator_turn_status(view, viewer_id=viewer_id)}
           <article id="investigator-known-information" class="investigator-first-turn-card">
             <p class="eyebrow">可见线索</p>
             <h3>你已知的信息</h3>
@@ -12345,7 +12541,14 @@ def _render_investigator_workspace_page(
                     viewer_id=viewer_id,
                     session_status=session_status,
                     state_version=int(view.get('state_version') or 0),
-                    block_reason=_fog_harbor_investigator_action_block_reason(view),
+                    demo_round_token=str(
+                        (view.get("demo_round_status") or {}).get("round_token") or ""
+                    )
+                    or None,
+                    block_reason=_fog_harbor_investigator_action_block_reason(
+                        view,
+                        viewer_id=viewer_id,
+                    ),
                 )}
               </article>
               <div class="surface-grid">
@@ -14267,6 +14470,18 @@ def _render_app_investigator_from_service(
             viewer_id=viewer_id,
             viewer_role=ViewerRole.INVESTIGATOR,
         ).model_dump(mode="json")
+        if (view.get("scenario") or {}).get("scenario_id") == FOG_HARBOR_SCENARIO_ID:
+            session, _, _, _ = service.get_keeper_workspace(session_id)
+            round_batch = inspect_fog_harbor_demo_round(session)
+            view["demo_round_status"] = {
+                "round_number": round_batch.round_number,
+                "submitted_count": len(round_batch.submitted_actor_ids),
+                "participant_count": len(round_batch.submitted_actor_ids)
+                + len(round_batch.waiting_actor_ids),
+                "own_submitted": viewer_id in round_batch.submitted_actor_ids,
+                "keeper_review_in_progress": round_batch.pending_draft,
+                "round_token": build_fog_harbor_demo_round_token(session),
+            }
     except LookupError as exc:
         body = _detail_block(extract_error_detail(exc)) + _page_head(
             eyebrow="Investigator Workspace",
@@ -16222,20 +16437,19 @@ async def web_app_investigator_action(
     try:
         session, _, _, _ = service.get_keeper_workspace(session_id)
         demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
-        _guard_fog_harbor_demo_write(
+        expected_state_version = _guard_fog_harbor_player_action_write(
             request=request,
             session=session,
+            actor_id=viewer_id,
             expected_state_version=form.get("expected_state_version"),
+            expected_round_token=form.get("expected_demo_round_token"),
         )
-        require_fog_harbor_investigator_turn_open(session)
         response = service.submit_player_action(
             session_id,
             PlayerActionRequest(
                 actor_id=viewer_id,
                 action_text=action_text,
-                expected_state_version=_parse_optional_state_version(
-                    form.get("expected_state_version")
-                ),
+                expected_state_version=expected_state_version,
                 structured_action={"type": "free_text_action"},
                 visibility_scope=VisibilityScope.PUBLIC,
             ),
@@ -16324,6 +16538,8 @@ async def web_app_keeper_demo_turn_draft(
                 "revision_number": plan.revision_number,
                 "clue_title": plan.clue_title,
                 "source_action_id": plan.source_action_id,
+                "source_action_ids": list(plan.source_action_ids),
+                "source_actor_ids": list(plan.source_actor_ids),
             },
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:

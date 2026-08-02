@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -12,6 +14,7 @@ from coc_runner.domain.models import (
     ClueProgressState,
     ClueStateEffect,
     KPDraftRequest,
+    ParticipantKind,
     ReviewStatus,
     SceneTransitionEffect,
     SessionStatus,
@@ -26,13 +29,33 @@ DEMO_DRAFT_ACTION_TYPE = "fog_harbor_supervised_outcome"
 
 @dataclass(frozen=True, slots=True)
 class DemoTurnDraftPlan:
-    source_action_id: str
+    source_action_ids: tuple[str, ...]
+    source_actor_ids: tuple[str, ...]
     round_number: int
     revision_number: int
     clue_id: str
     clue_title: str
     npc_id: str | None
     request: KPDraftRequest
+
+    @property
+    def source_action_id(self) -> str:
+        """Keep the legacy primary-source accessor for single-player callers."""
+
+        return self.source_action_ids[0]
+
+
+@dataclass(frozen=True, slots=True)
+class DemoRoundActionBatch:
+    round_number: int
+    source_actions: tuple[AuthoritativeAction, ...]
+    submitted_actor_ids: tuple[str, ...]
+    waiting_actor_ids: tuple[str, ...]
+    pending_draft: bool
+
+    @property
+    def source_action_ids(self) -> tuple[str, ...]:
+        return tuple(action.action_id for action in self.source_actions)
 
 
 def require_demo_state_version(
@@ -53,8 +76,12 @@ def require_demo_state_version(
         raise ConflictError("demo_play_loop_stale_state")
 
 
-def require_fog_harbor_investigator_turn_open(session: SessionState) -> None:
-    """Allow one human declaration per supervised Fog Harbor round."""
+def require_fog_harbor_investigator_turn_open(
+    session: SessionState,
+    *,
+    actor_id: str,
+) -> None:
+    """Allow each human investigator one declaration in the current round."""
 
     if session.scenario.scenario_id != FOG_HARBOR_SCENARIO_ID:
         return
@@ -66,17 +93,120 @@ def require_fog_harbor_investigator_turn_open(session: SessionState) -> None:
     ):
         raise ValueError("demo_play_loop_completed")
 
-    source_action = _latest_human_player_action(session)
-    if source_action is None:
-        return
-    resolved_source_ids = {
-        str(reviewed.final_structured_action.get("source_player_action_id") or "")
+    human_actor_ids = {
+        participant.actor_id
+        for participant in session.participants
+        if participant.kind == ParticipantKind.HUMAN
+    }
+    if actor_id not in human_actor_ids:
+        raise ValueError("demo_play_loop_actor_not_human_investigator")
+    batch = inspect_fog_harbor_demo_round(session)
+    if batch.pending_draft:
+        raise ConflictError("demo_play_loop_action_waiting_for_keeper")
+    if actor_id in batch.submitted_actor_ids:
+        raise ConflictError("demo_play_loop_actor_already_submitted_this_round")
+
+
+def inspect_fog_harbor_demo_round(session: SessionState) -> DemoRoundActionBatch:
+    """Return the unresolved human declarations for the next Keeper decision."""
+
+    if session.scenario.scenario_id != FOG_HARBOR_SCENARIO_ID:
+        raise ValueError("demo_play_loop_requires_fog_harbor_scenario")
+    reviewed_outcomes = [
+        reviewed
         for reviewed in session.reviewed_actions
         if reviewed.review_status in {ReviewStatus.APPROVED, ReviewStatus.EDITED}
         and reviewed.final_structured_action.get("type") == DEMO_DRAFT_ACTION_TYPE
+    ]
+    resolved_source_ids = {
+        source_id
+        for reviewed in reviewed_outcomes
+        for source_id in _demo_source_action_ids(reviewed.final_structured_action)
     }
-    if source_action.action_id not in resolved_source_ids:
-        raise ConflictError("demo_play_loop_action_waiting_for_keeper")
+    source_actions = tuple(
+        action
+        for action in session.authoritative_actions
+        if action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
+        and action.action_id not in resolved_source_ids
+    )
+    submitted_actor_ids = tuple(
+        dict.fromkeys(action.actor_id for action in source_actions)
+    )
+    if len(submitted_actor_ids) != len(source_actions):
+        raise ConflictError("demo_play_loop_duplicate_actor_action_in_round")
+    human_actor_ids = tuple(
+        participant.actor_id
+        for participant in session.participants
+        if participant.kind == ParticipantKind.HUMAN
+    )
+    submitted_actor_id_set = set(submitted_actor_ids)
+    waiting_actor_ids = tuple(
+        actor_id for actor_id in human_actor_ids if actor_id not in submitted_actor_id_set
+    )
+    round_number = len(reviewed_outcomes) + 1
+    pending_draft = any(
+        draft.review_status == ReviewStatus.PENDING
+        and draft.structured_action.get("type") == DEMO_DRAFT_ACTION_TYPE
+        and int(draft.structured_action.get("demo_round") or 0) == round_number
+        for draft in session.draft_actions
+    )
+    return DemoRoundActionBatch(
+        round_number=round_number,
+        source_actions=source_actions,
+        submitted_actor_ids=submitted_actor_ids,
+        waiting_actor_ids=waiting_actor_ids,
+        pending_draft=pending_draft,
+    )
+
+
+def build_fog_harbor_demo_round_token(session: SessionState) -> str:
+    """Fingerprint the round version while excluding no-effect peer declarations."""
+
+    batch = inspect_fog_harbor_demo_round(session)
+    rebasable_declaration_count = sum(
+        _is_rebasable_round_declaration(action) for action in batch.source_actions
+    )
+    normalized_state_version = session.state_version - rebasable_declaration_count
+    payload = {
+        "session_id": session.session_id,
+        "round_number": batch.round_number,
+        "normalized_state_version": normalized_state_version,
+        "session_status": session.status.value,
+    }
+    serialized = json.dumps(
+        payload,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:24]
+
+
+def resolve_fog_harbor_player_action_expected_version(
+    session: SessionState,
+    *,
+    actor_id: str,
+    expected_state_version: str | int | None,
+    expected_round_token: str | None,
+) -> int:
+    """Safely rebase a stale player form when only peers submitted actions."""
+
+    try:
+        if expected_state_version is None:
+            raise TypeError
+        expected_version = int(expected_state_version)
+    except (TypeError, ValueError) as exc:
+        raise ConflictError("demo_play_loop_state_version_required") from exc
+    if expected_version == session.state_version:
+        require_fog_harbor_investigator_turn_open(session, actor_id=actor_id)
+        return expected_version
+    if expected_version > session.state_version:
+        raise ConflictError("demo_play_loop_stale_state")
+    normalized_token = str(expected_round_token or "").strip()
+    if not normalized_token or normalized_token != build_fog_harbor_demo_round_token(session):
+        raise ConflictError("demo_play_loop_stale_state")
+    require_fog_harbor_investigator_turn_open(session, actor_id=actor_id)
+    return session.state_version
 
 
 def require_isolated_demo_database(db_url: str, *, project_root: Path) -> Path:
@@ -121,46 +251,40 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
     ):
         raise ValueError("demo_play_loop_no_unresolved_clue")
 
-    source_action = _latest_human_player_action(session)
-    if source_action is None:
+    batch = inspect_fog_harbor_demo_round(session)
+    if not batch.source_actions:
+        if _latest_human_player_action(session) is not None:
+            raise ValueError("demo_play_loop_action_already_resolved")
         raise ValueError("demo_play_loop_requires_investigator_action")
-
+    round_number = batch.round_number
     related_drafts = [
         draft
         for draft in session.draft_actions
         if draft.structured_action.get("type") == DEMO_DRAFT_ACTION_TYPE
-        and draft.structured_action.get("source_player_action_id") == source_action.action_id
+        and int(draft.structured_action.get("demo_round") or 0) == round_number
     ]
     if any(draft.review_status == ReviewStatus.PENDING for draft in related_drafts):
         raise ValueError("demo_play_loop_draft_already_pending")
-    if any(
-        draft.review_status in {ReviewStatus.APPROVED, ReviewStatus.EDITED}
-        for draft in related_drafts
-    ):
-        raise ValueError("demo_play_loop_action_already_resolved")
-
-    resolved_rounds = sum(
-        reviewed.final_structured_action.get("type") == DEMO_DRAFT_ACTION_TYPE
-        for reviewed in session.reviewed_actions
-        if reviewed.review_status in {ReviewStatus.APPROVED, ReviewStatus.EDITED}
-    )
-    round_number = resolved_rounds + 1
     revision_number = len(related_drafts) + 1
-    clue_id = _select_next_clue_id(session, source_action)
+    clue_id = _select_next_clue_id(session, batch.source_actions)
     clue = next(clue for clue in session.scenario.clues if clue.clue_id == clue_id)
-    actor_id = source_action.actor_id
+    source_actor_ids = batch.submitted_actor_ids
+    source_action_ids = batch.source_action_ids
+    combined_action_text = "；".join(action.text for action in batch.source_actions)
     npc_id, draft_text, scene_transition = _build_public_outcome(
         clue_id=clue_id,
-        action_text=source_action.text,
+        action_text=combined_action_text,
         revision_number=revision_number,
     )
+    if len(source_actor_ids) > 1:
+        draft_text = f"本轮由 {len(source_actor_ids)} 名调查员协同行动。{draft_text}"
     effects = ActionEffects(
         clue_state_effects=[
             ClueStateEffect(
                 clue_id=clue_id,
                 status=ClueProgressState.SHARED_WITH_PARTY,
-                add_discovered_by=[actor_id],
-                add_owner_actor_ids=[actor_id],
+                add_discovered_by=list(source_actor_ids),
+                add_owner_actor_ids=list(source_actor_ids),
                 discovered_via=f"keeper_reviewed_demo_round_{round_number}",
                 share_with_party=True,
             )
@@ -169,13 +293,23 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
     )
     structured_action = {
         "type": DEMO_DRAFT_ACTION_TYPE,
-        "source_player_action_id": source_action.action_id,
+        "source_player_action_id": source_action_ids[0],
+        "source_player_action_ids": list(source_action_ids),
+        "source_actor_ids": list(source_actor_ids),
         "demo_round": round_number,
         "revision_number": revision_number,
         "clue_id": clue_id,
         "clue_title": clue.title,
         "npc_id": npc_id,
-        "player_action_excerpt": source_action.text[:160],
+        "player_action_excerpt": batch.source_actions[0].text[:160],
+        "player_action_excerpts": [
+            {
+                "actor_id": action.actor_id,
+                "text": action.text[:160],
+            }
+            for action in batch.source_actions
+        ],
+        "party_action_count": len(batch.source_actions),
         "output_auto_approved": False,
         "keeper_review_required": True,
     }
@@ -187,7 +321,8 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
         }
 
     return DemoTurnDraftPlan(
-        source_action_id=source_action.action_id,
+        source_action_ids=source_action_ids,
+        source_actor_ids=source_actor_ids,
         round_number=round_number,
         revision_number=revision_number,
         clue_id=clue_id,
@@ -217,13 +352,16 @@ def _latest_human_player_action(session: SessionState) -> AuthoritativeAction | 
     )
 
 
-def _select_next_clue_id(session: SessionState, source_action: AuthoritativeAction) -> str:
+def _select_next_clue_id(
+    session: SessionState,
+    source_actions: tuple[AuthoritativeAction, ...],
+) -> str:
     undiscovered = {
         clue.clue_id
         for clue in session.scenario.clues
         if clue.status == ClueProgressState.UNDISCOVERED
     }
-    action_text = source_action.text
+    action_text = "\n".join(action.text for action in source_actions)
     semantic_order: list[str] = []
     if any(token in action_text for token in ("阿岚", "柜员", "旅店", "短信", "证言")):
         semantic_order.extend(
@@ -244,6 +382,44 @@ def _select_next_clue_id(session: SessionState, source_action: AuthoritativeActi
         if clue_id in undiscovered:
             return clue_id
     raise ValueError("demo_play_loop_no_unresolved_clue")
+
+
+def _demo_source_action_ids(structured_action: dict[str, object]) -> tuple[str, ...]:
+    raw_ids = structured_action.get("source_player_action_ids")
+    if isinstance(raw_ids, list):
+        normalized = tuple(
+            value.strip()
+            for item in raw_ids
+            if (value := str(item).strip())
+        )
+        if normalized:
+            return normalized
+    legacy_id = str(structured_action.get("source_player_action_id") or "").strip()
+    return (legacy_id,) if legacy_id else ()
+
+
+def _is_rebasable_round_declaration(action: AuthoritativeAction) -> bool:
+    if (
+        action.source_type != AuthoritativeActionSource.HUMAN_PLAYER
+        or action.structured_action.get("type") != "free_text_action"
+    ):
+        return False
+    effects = action.effects
+    has_declared_effects = any(
+        (
+            effects.scene_transitions,
+            effects.clue_state_effects,
+            effects.character_stat_effects,
+            effects.inventory_effects,
+            effects.visibility_effects,
+            effects.status_effects,
+        )
+    )
+    return not (
+        has_declared_effects
+        or action.applied_effects
+        or action.applied_beat_transitions
+    )
 
 
 def _build_public_outcome(
