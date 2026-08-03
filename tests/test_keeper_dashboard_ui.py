@@ -1143,6 +1143,10 @@ def test_keeper_dashboard_can_complete_san_aftermath_with_manual_adjudication_fi
     assert "持续：3 回合" in html
     assert note in html
     assert "自动随机疯狂结果" not in html
+    completed_snapshot = client.app.state.session_service.snapshot_session(session_id)
+    assert completed_snapshot["character_states"]["investigator-1"][
+        "temporary_conditions"
+    ] == ["理智后续：偏执怀疑（3 回合）"]
 
 
 def test_keeper_dashboard_requires_manual_adjudication_fields_to_complete_san_aftermath(

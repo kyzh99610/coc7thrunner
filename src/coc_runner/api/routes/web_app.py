@@ -78,6 +78,7 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
     AuditActionType,
+    ClearSanAftermathRequest,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
@@ -95,6 +96,9 @@ from coc_runner.domain.models import (
     InvestigatorSkillCheckRequest,
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+    KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
+    KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
+    KeeperPromptStatus,
     INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
     KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
     KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
@@ -141,6 +145,8 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "push-check-rejected": "Keeper 已拒绝孤注一掷；没有进行重掷或状态变更。",
     "push-check-resolved": "孤注一掷已结算一次；刷新页面不会重复掷骰。",
     "luck-spent": "幸运已按失败差值精确扣除；检定调整为普通成功，刷新不会重复扣点。",
+    "san-aftermath-resolved": "理智后续已由 Keeper 人工裁定，并写入该调查员的私密临时状态。",
+    "san-aftermath-cleared": "理智后续状态已由 Keeper 明确结束。",
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
@@ -171,6 +177,10 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "luck-spend-insufficient": "当前幸运不足以把这次失败调整为普通成功。",
     "luck-spend-already-resolved": "这条失败检定已选择过幸运或孤注一掷，没有重复扣点。",
     "luck-spend-stale": "页面状态已变化，没有扣除幸运；请刷新后重试。",
+    "san-aftermath-not-found": "未找到对应的理智后续记录，没有修改角色状态。",
+    "san-aftermath-already-cleared": "这条理智后续状态已经结束，无需重复操作。",
+    "san-aftermath-stale": "理智后续页面已过期，没有修改角色状态；请刷新后重试。",
+    "san-aftermath-invalid": "理智后续裁定不完整；请填写表现标签和持续回合。",
     "operation-rejected": "操作未执行；请刷新页面并检查当前会话状态。",
 }
 
@@ -197,6 +207,14 @@ def _demo_loop_redirect(
 
 def _demo_loop_error_code(exc: BaseException) -> str:
     marker = str(exc)
+    if "san_aftermath_state_conflict" in marker or "keeper_prompt_state_conflict" in marker:
+        return "san-aftermath-stale"
+    if "san_aftermath_resolution_not_found" in marker or "keeper_prompt_not_found" in marker:
+        return "san-aftermath-not-found"
+    if "san_aftermath_already_cleared" in marker:
+        return "san-aftermath-already-cleared"
+    if "san_aftermath" in marker or "keeper_prompt_invalid" in marker:
+        return "san-aftermath-invalid"
     if "luck_spend_state_conflict" in marker:
         return "luck-spend-stale"
     if "luck_spend_receipt_not_eligible" in marker:
@@ -6156,6 +6174,10 @@ def _character_snapshot(
         status_tags.append('<span class="tag warn">短时可救</span>')
     if state.get("death_confirmed"):
         status_tags.append('<span class="tag danger">已死亡</span>')
+    for status in list(state.get("status_effects") or [])[:4]:
+        status_tags.append(f'<span class="tag warn">{escape(str(status))}</span>')
+    for condition in list(state.get("temporary_conditions") or [])[:4]:
+        status_tags.append(f'<span class="tag warn">{escape(str(condition))}</span>')
     if not status_tags:
         status_tags.append('<span class="tag success">状态平稳</span>')
     return f"""
@@ -10425,6 +10447,25 @@ def _render_prompt_cards(
         current_notes = prompt.get("notes") or []
         notes_html = "".join(f"<li>{escape(str(note))}</li>" for note in current_notes[:3])
         prompt_local_context = _build_prompt_local_context(snapshot, prompt)
+        is_san_aftermath = prompt.get("category") == "san_aftermath"
+        prompt_status_actions = (
+            """
+              <button class="button-button ghost" type="submit" name="status" value="acknowledged">标记 acknowledged</button>
+              <a class="button-link secondary" href="#keeper-san-aftermath">前往人工裁定</a>
+              <button class="button-button danger" type="submit" name="status" value="dismissed">标记 dismissed</button>
+            """
+            if is_san_aftermath
+            else """
+              <button class="button-button ghost" type="submit" name="status" value="acknowledged">标记 acknowledged</button>
+              <button class="button-button secondary" type="submit" name="status" value="completed">标记 completed</button>
+              <button class="button-button danger" type="submit" name="status" value="dismissed">标记 dismissed</button>
+            """
+        )
+        legacy_prompt_link = (
+            ""
+            if is_san_aftermath
+            else f'<a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/keeper#prompt-targets">旧版提示处理区</a>'
+        )
         cards.append(
             f"""
             <article class="list-card">
@@ -10479,9 +10520,7 @@ def _render_prompt_cards(
                     else ""
                 }
                 <div class="inline-form-grid">
-                  <button class="button-button ghost" type="submit" name="status" value="acknowledged">标记 acknowledged</button>
-                  <button class="button-button secondary" type="submit" name="status" value="completed">标记 completed</button>
-                  <button class="button-button danger" type="submit" name="status" value="dismissed">标记 dismissed</button>
+                  {prompt_status_actions}
                 </div>
               </form>
               {
@@ -10491,9 +10530,7 @@ def _render_prompt_cards(
                   if (completion_notices or {}).get(prompt_id)
                   else ""
               }
-              <div class="toolbar">
-                <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/keeper#prompt-targets">旧版提示处理区</a>
-              </div>
+              <div class="toolbar">{legacy_prompt_link}</div>
             </article>
             """
         )
@@ -11585,6 +11622,179 @@ def _render_keeper_first_turn_human_surface(
     """
 
 
+def _active_san_aftermath_payloads(
+    actions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    cleared_ids = {
+        str(structured.get("resolution_action_id") or "")
+        for action in actions
+        if isinstance((structured := action.get("structured_action")), dict)
+        and structured.get("type") == KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE
+    }
+    payloads: list[dict[str, Any]] = []
+    for action in actions:
+        structured = action.get("structured_action")
+        action_id = str(action.get("action_id") or "")
+        if (
+            not isinstance(structured, dict)
+            or structured.get("type")
+            != KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE
+            or action_id in cleared_ids
+            or action.get("source_type") != "manual_operator"
+            or action.get("actor_type") != "keeper"
+        ):
+            continue
+        try:
+            duration_rounds = int(structured.get("duration_rounds") or 0)
+        except (TypeError, ValueError):
+            continue
+        target_actor_id = str(structured.get("target_actor_id") or "").strip()
+        target_actor_name = str(structured.get("target_actor_name") or "").strip()
+        aftermath_label = str(structured.get("aftermath_label") or "").strip()
+        temporary_condition = str(
+            structured.get("temporary_condition") or ""
+        ).strip()
+        if (
+            not action_id
+            or not target_actor_id
+            or not target_actor_name
+            or not aftermath_label
+            or not temporary_condition
+            or duration_rounds < 1
+        ):
+            continue
+        payloads.append(
+            {
+                "action_id": action_id,
+                "target_actor_id": target_actor_id,
+                "target_actor_name": target_actor_name,
+                "aftermath_label": aftermath_label,
+                "duration_rounds": duration_rounds,
+                "temporary_condition": temporary_condition,
+            }
+        )
+    return payloads
+
+
+def _render_keeper_san_aftermath_workspace(
+    *,
+    session_id: str,
+    operator_id: str,
+    state_version: int,
+    session_status: str,
+    progress_state: dict[str, Any],
+    authoritative_actions: list[dict[str, Any]],
+    suggestions_by_prompt_id: dict[str, list[dict[str, Any]]],
+) -> str:
+    pending_prompts = [
+        prompt
+        for prompt in progress_state.get("queued_kp_prompts") or []
+        if isinstance(prompt, dict)
+        and prompt.get("category") == "san_aftermath"
+        and prompt.get("status") in {"pending", "acknowledged"}
+    ]
+    prompt_cards: list[str] = []
+    for prompt in pending_prompts:
+        prompt_id = str(prompt.get("prompt_id") or "")
+        target_name = str(prompt.get("san_actor_name") or "调查员")
+        source_label = str(prompt.get("san_source_label") or "未知来源")
+        previous_sanity = prompt.get("san_previous_sanity")
+        current_sanity = prompt.get("san_current_sanity")
+        loss_applied = prompt.get("san_loss_applied")
+        suggestion_forms: list[str] = []
+        if session_status != SessionStatus.COMPLETED.value:
+            for item in suggestions_by_prompt_id.get(prompt_id) or []:
+                label = str(item.get("label") or "").strip()
+                duration = int(item.get("duration_rounds") or 0)
+                if not label or duration < 1:
+                    continue
+                suggestion_forms.append(
+                    f"""
+                    <form method="post" action="/app/sessions/{escape(session_id)}/keeper/san-aftermath/{escape(prompt_id)}/resolve">
+                      <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                      <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                      <input type="hidden" name="aftermath_label" value="{escape(label, quote=True)}" />
+                      <input type="hidden" name="duration_rounds" value="{escape(str(duration))}" />
+                      <button class="button-button secondary" type="submit">采用：{escape(label)} · {duration} 回合</button>
+                    </form>
+                    """
+                )
+        custom_form = ""
+        if session_status != SessionStatus.COMPLETED.value:
+            custom_form = f"""
+              <form class="stack-form" method="post" action="/app/sessions/{escape(session_id)}/keeper/san-aftermath/{escape(prompt_id)}/resolve">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <label>
+                  Keeper 自定义表现
+                  <input name="aftermath_label" maxlength="80" required placeholder="例如：偏执警觉" />
+                </label>
+                <label>
+                  持续回合
+                  <input type="number" name="duration_rounds" min="1" max="100" value="1" required />
+                </label>
+                <button class="button-button" type="submit">确认人工裁定</button>
+              </form>
+            """
+        prompt_cards.append(
+            f"""
+            <article class="list-card">
+              <div class="list-head">
+                <h3>{escape(target_name)} · 待裁定</h3>
+                <span class="tag warn">SAN {escape(str(previous_sanity if previous_sanity is not None else '—'))} → {escape(str(current_sanity if current_sanity is not None else '—'))}</span>
+              </div>
+              <p><strong>来源：</strong>{escape(source_label)}</p>
+              <p><strong>实际损失：</strong>{escape(str(loss_applied if loss_applied is not None else '—'))}</p>
+              <p class="helper">系统不会随机决定疯狂表现。以下内容只是基于角色与场景的本地建议，必须由 Keeper 明确选择或改写。</p>
+              <div class="toolbar">{''.join(suggestion_forms)}</div>
+              {custom_form}
+            </article>
+            """
+        )
+
+    active_cards: list[str] = []
+    for item in _active_san_aftermath_payloads(authoritative_actions):
+        clear_form = ""
+        if session_status != SessionStatus.COMPLETED.value:
+            clear_form = f"""
+              <form method="post" action="/app/sessions/{escape(session_id)}/keeper/san-aftermath/{escape(str(item['action_id']))}/clear">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <button class="button-button ghost" type="submit">结束该状态</button>
+              </form>
+            """
+        active_cards.append(
+            f"""
+            <article class="list-card">
+              <div class="list-head">
+                <h3>{escape(str(item['target_actor_name']))} · {escape(str(item['aftermath_label']))}</h3>
+                <span class="tag">{escape(str(item['duration_rounds']))} 回合</span>
+              </div>
+              <p>{escape(str(item['temporary_condition']))}</p>
+              <p class="helper">这是 Keeper 已确认的私密临时状态；不会自动倒计时，由 Keeper 在桌面叙事到达合适时点后明确结束。</p>
+              {clear_form}
+            </article>
+            """
+        )
+
+    return f"""
+      <section id="keeper-san-aftermath" class="surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Keeper 人工裁定</p>
+            <h2>理智后续</h2>
+            <p>记录大额冲击或短暂异常表现，但不让系统替 Keeper 决定角色如何行动。</p>
+          </div>
+          <span class="tag warn">待裁定 {len(prompt_cards)} · 生效中 {len(active_cards)}</span>
+        </div>
+        <div class="card-list">{''.join(prompt_cards) or '<p class="empty">当前没有待裁定的理智后续。</p>'}</div>
+        <div class="divider"></div>
+        <h3>生效中的临时状态</h3>
+        <div class="card-list">{''.join(active_cards) or '<p class="empty">当前没有已确认的理智后续状态。</p>'}</div>
+      </section>
+    """
+
+
 def _render_keeper_workspace_page(
     *,
     session_id: str,
@@ -11952,32 +12162,19 @@ def _render_keeper_workspace_page(
               </div>
               {_render_runtime_assistance(runtime_assistance, session_id=session_id)}
             </section>
-            <section class="surface">
-              <div class="surface-header">
-                <div>
-                  <h2>San Aftermath</h2>
-                  <p>仍由 KP 手动裁定；这里只聚合需要关注的建议数量。</p>
-                </div>
-                <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/keeper#san-aftermath">旧版处理区</a>
-              </div>
-              <div class="card-list">
-                {
-                    ''.join(
-                        f'''
-                        <article class="list-card">
-                          <div class="list-head">
-                            <h3>{escape(prompt_id)}</h3>
-                            <span class="tag warn">{escape(str(len(items)))} 条建议</span>
-                          </div>
-                          <p>{escape(_excerpt(' / '.join(str(item.get('label') or '') for item in items), limit=120))}</p>
-                        </article>
-                        '''
-                        for prompt_id, items in list(san_aftermath_suggestions.items())[:4]
-                    )
-                    or '<p class="empty">当前没有 SAN 后续处理建议。</p>'
-                }
-              </div>
-            </section>
+            {_render_keeper_san_aftermath_workspace(
+                session_id=session_id,
+                operator_id=operator_id,
+                state_version=int(snapshot.get('state_version') or 0),
+                session_status=str(snapshot.get('status') or ''),
+                progress_state=progress_state,
+                authoritative_actions=[
+                    action
+                    for action in keeper_view.get('visible_authoritative_actions') or []
+                    if isinstance(action, dict)
+                ],
+                suggestions_by_prompt_id=san_aftermath_suggestions,
+            )}
             <section class="surface">
               <div class="surface-header">
                 <div>
@@ -17638,6 +17835,103 @@ async def web_app_keeper_san_check_prompt_cancel(
             f"/app/sessions/{session_id}/keeper",
             error=_demo_loop_error_code(exc),
             fragment="keeper-san-check-control",
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/san-aftermath/{prompt_id}/resolve",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_san_aftermath_resolve(
+    session_id: str,
+    prompt_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        expected_state_version = _parse_optional_state_version(
+            form.get("expected_state_version")
+        )
+        if expected_state_version is None:
+            raise ValueError("san_aftermath_state_conflict")
+        service.update_keeper_prompt_status(
+            session_id,
+            prompt_id,
+            UpdateKeeperPromptRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=expected_state_version,
+                status=KeeperPromptStatus.COMPLETED,
+                aftermath_label=_normalize_form_text(
+                    form.get("aftermath_label")
+                ),
+                duration_rounds=form.get("duration_rounds"),
+            ),
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result="san-aftermath-resolved",
+            fragment="keeper-san-aftermath",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            error=(
+                "san-aftermath-invalid"
+                if isinstance(exc, ValidationError)
+                else _demo_loop_error_code(exc)
+            ),
+            fragment="keeper-san-aftermath",
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/san-aftermath/{resolution_action_id}/clear",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_san_aftermath_clear(
+    session_id: str,
+    resolution_action_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        expected_state_version = _parse_optional_state_version(
+            form.get("expected_state_version")
+        )
+        if expected_state_version is None:
+            raise ValueError("san_aftermath_state_conflict")
+        service.clear_keeper_san_aftermath(
+            session_id,
+            resolution_action_id,
+            ClearSanAftermathRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=expected_state_version,
+            ),
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result="san-aftermath-cleared",
+            fragment="keeper-san-aftermath",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            error=_demo_loop_error_code(exc),
+            fragment="keeper-san-aftermath",
         )
 
 

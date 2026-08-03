@@ -21,6 +21,8 @@ DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt
 KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE = "keeper_san_check_prompt"
 KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE = "keeper_san_check_prompt_cancelled"
 DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE = "deterministic_san_check_receipt"
+KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE = "keeper_san_aftermath_resolution"
+KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE = "keeper_san_aftermath_cleared"
 INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE = "investigator_push_check_request"
 KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE = "keeper_push_check_authorization"
 KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE = "keeper_push_check_rejection"
@@ -738,7 +740,7 @@ class QueuedKPPrompt(BaseModel):
     assigned_to: str | None = None
     expires_after_beat: str | None = None
     aftermath_label: str | None = Field(default=None, max_length=80)
-    duration_rounds: int | None = Field(default=None, ge=1)
+    duration_rounds: int | None = Field(default=None, ge=1, le=100)
     san_actor_id: str | None = Field(default=None, max_length=80)
     san_actor_name: str | None = Field(default=None, max_length=80)
     san_source_label: str | None = Field(default=None, max_length=120)
@@ -2293,12 +2295,13 @@ class ApplyCharacterImportResponse(BaseModel):
 
 class UpdateKeeperPromptRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int | None = Field(default=None, ge=1)
     status: KeeperPromptStatus | None = None
     add_notes: list[str] = Field(default_factory=list)
     priority: KeeperPromptPriority | None = None
     assigned_to: str | None = None
     aftermath_label: str | None = Field(default=None, max_length=80)
-    duration_rounds: int | None = Field(default=None, ge=1)
+    duration_rounds: int | None = Field(default=None, ge=1, le=100)
     language_preference: LanguagePreference | None = None
 
     @field_validator("aftermath_label")
@@ -2325,6 +2328,12 @@ class UpdateKeeperPromptRequest(BaseModel):
         if self.assigned_to is not None and not self.assigned_to.strip():
             raise ValueError("keeper prompt assignment must not be blank")
         return self
+
+
+class ClearSanAftermathRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
 
 
 class UpsertSuggestionHookRequest(BaseModel):

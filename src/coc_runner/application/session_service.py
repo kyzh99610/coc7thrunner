@@ -31,6 +31,7 @@ from coc_runner.domain.models import (
     CharacterImportFieldSource,
     CharacterImportSyncPolicy,
     CharacterImportSyncReport,
+    ClearSanAftermathRequest,
     ApplyCharacterImportRequest,
     ApplyCharacterImportResponse,
     AppliedEffectRecord,
@@ -112,6 +113,8 @@ from coc_runner.domain.models import (
     KeeperPromptStatus,
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+    KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
+    KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
     KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
     KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
     KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
@@ -193,6 +196,10 @@ from coc_runner.application.dice_execution import (
 from coc_runner.application.san_check_workflow import (
     pending_san_check_prompts,
     require_pending_san_check_prompt,
+)
+from coc_runner.application.san_aftermath_workflow import (
+    build_san_aftermath_condition,
+    require_active_san_aftermath_resolution,
 )
 from coc_runner.application.luck_spend_workflow import (
     require_luck_spend_opportunity,
@@ -6478,7 +6485,18 @@ class SessionService:
         try:
             prompt = self._get_keeper_prompt(session, prompt_id, language=effective_language)
             current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            was_completed = prompt.status == KeeperPromptStatus.COMPLETED
+            if (
+                prompt.category == "san_aftermath"
+                and request.status == KeeperPromptStatus.COMPLETED
+                and session.status == SessionStatus.COMPLETED
+            ):
+                raise ValueError("san_aftermath_session_completed")
             self._update_keeper_prompt(
                 prompt,
                 status=request.status,
@@ -6490,6 +6508,18 @@ class SessionService:
                 current_time=current_time,
                 language=effective_language,
             )
+            if (
+                prompt.category == "san_aftermath"
+                and prompt.status == KeeperPromptStatus.COMPLETED
+                and not was_completed
+            ):
+                self._apply_keeper_san_aftermath_resolution(
+                    session=session,
+                    prompt=prompt,
+                    operator_id=request.operator_id,
+                    current_time=current_time,
+                    language=effective_language,
+                )
             self._append_audit_log(
                 session,
                 action=AuditActionType.KEEPER_PROMPT_UPDATED,
@@ -6541,11 +6571,19 @@ class SessionService:
                 )
             ) from exc
         except ValueError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "keeper_prompt_status_invalid",
-                effective_language,
-                from_status="pending",
-                to_status="invalid",
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            message = (
+                self._message("san_aftermath_resolution_invalid", effective_language)
+                if marker == "san_aftermath_resolution_invalid"
+                else self._message("san_aftermath_session_completed", effective_language)
+                if marker == "san_aftermath_session_completed"
+                else marker
+                or self._message(
+                    "keeper_prompt_status_invalid",
+                    effective_language,
+                    from_status="pending",
+                    to_status="invalid",
+                )
             )
             raise ValueError(
                 build_session_action_error_detail(
@@ -6568,6 +6606,234 @@ class SessionService:
             language_preference=effective_language,
             prompt=response_prompt,
             keeper_workflow=keeper_workflow or KeeperWorkflowState(),
+        )
+
+    def clear_keeper_san_aftermath(
+        self,
+        session_id: str,
+        resolution_action_id: str,
+        request: ClearSanAftermathRequest,
+    ) -> PlayerActionResponse:
+        error_language = self._resolve_language(request.language_preference)
+        try:
+            session = self._load_session(session_id, language=error_language)
+        except LookupError as exc:
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="san_aftermath_session_not_found",
+                    message=self._message(
+                        "session_not_found",
+                        error_language,
+                        session_id=session_id,
+                    ),
+                    scope="san_aftermath_session",
+                    session_id=session_id,
+                    operator_id=request.operator_id,
+                    resolution_action_id=resolution_action_id,
+                )
+            ) from exc
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+            "resolution_action_id": resolution_action_id,
+        }
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="san_aftermath_operator_not_authorized",
+                message=self._message("operator_not_authorized", effective_language),
+                scope="san_aftermath_permission",
+                **error_context,
+            ),
+        )
+        try:
+            if session.status == SessionStatus.COMPLETED:
+                raise ValueError("san_aftermath_session_completed")
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            resolution = require_active_san_aftermath_resolution(
+                session.authoritative_actions,
+                resolution_action_id=resolution_action_id,
+            )
+            current_time = datetime.now(timezone.utc)
+            text = (
+                f"Keeper 已结束 {resolution.target_actor_name} 的理智后续状态："
+                f"{resolution.aftermath_label}。"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    f"The Keeper ended {resolution.target_actor_name}'s SAN aftermath: "
+                    f"{resolution.aftermath_label}."
+                )
+            )
+            authoritative_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=resolution.action.visibility_scope,
+                visible_to=list(resolution.action.visible_to),
+                text=text,
+                structured_action={
+                    "type": KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
+                    "resolution_action_id": resolution.action.action_id,
+                    "san_aftermath_prompt_id": resolution.action.structured_action.get(
+                        "san_aftermath_prompt_id"
+                    ),
+                    "target_actor_id": resolution.target_actor_id,
+                    "target_actor_name": resolution.target_actor_name,
+                    "aftermath_label": resolution.aftermath_label,
+                    "duration_rounds": resolution.duration_rounds,
+                    "temporary_condition": resolution.temporary_condition,
+                    "keeper_confirmed": True,
+                },
+                effects=ActionEffects(
+                    status_effects=[
+                        StatusEffect(
+                            actor_id=resolution.target_actor_id,
+                            remove_temporary_conditions=[
+                                resolution.temporary_condition
+                            ],
+                        )
+                    ]
+                ),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._apply_authoritative_action(
+                session=session,
+                authoritative_action=authoritative_action,
+                event_type=EventType.MANUAL_ACTION,
+                language=effective_language,
+                current_time=current_time,
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_san_aftermath_cleared",
+                language=effective_language,
+            )
+        except ConflictError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                "san_aftermath_already_cleared"
+                if marker == "san_aftermath_resolution_already_cleared"
+                else "san_aftermath_state_conflict"
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="san_aftermath_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = marker if marker in {
+                "san_aftermath_resolution_not_found",
+                "san_aftermath_session_completed",
+            } else "san_aftermath_invalid"
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="san_aftermath_request",
+                    **error_context,
+                )
+            ) from exc
+        return PlayerActionResponse(
+            message=self._message("san_aftermath_cleared", effective_language),
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            grounding_degraded=False,
+            authoritative_event=authoritative_event,
+            authoritative_action=authoritative_action,
+        )
+
+    def _apply_keeper_san_aftermath_resolution(
+        self,
+        *,
+        session: SessionState,
+        prompt: QueuedKPPrompt,
+        operator_id: str,
+        current_time: datetime,
+        language: LanguagePreference,
+    ) -> None:
+        if (
+            not prompt.san_actor_id
+            or not prompt.san_actor_name
+            or not prompt.aftermath_label
+            or prompt.duration_rounds is None
+        ):
+            raise ValueError("san_aftermath_resolution_invalid")
+        condition = build_san_aftermath_condition(
+            aftermath_label=prompt.aftermath_label,
+            duration_rounds=prompt.duration_rounds,
+        )
+        text = (
+            f"Keeper 将 {prompt.san_actor_name} 的理智后续裁定为“"
+            f"{prompt.aftermath_label}”，持续 {prompt.duration_rounds} 回合；"
+            "该状态只能由 Keeper 明确结束。"
+            if language == LanguagePreference.ZH_CN
+            else (
+                f"The Keeper resolved {prompt.san_actor_name}'s SAN aftermath as "
+                f"{prompt.aftermath_label} for {prompt.duration_rounds} rounds; "
+                "only the Keeper may end it."
+            )
+        )
+        authoritative_action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+            actor_id=operator_id,
+            actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+            visible_to=[prompt.san_actor_id],
+            text=text,
+            structured_action={
+                "type": KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
+                "san_aftermath_prompt_id": prompt.prompt_id,
+                "san_check_receipt_action_id": prompt.source_action_id,
+                "target_actor_id": prompt.san_actor_id,
+                "target_actor_name": prompt.san_actor_name,
+                "source_label": prompt.san_source_label,
+                "san_loss_applied": prompt.san_loss_applied,
+                "aftermath_label": prompt.aftermath_label,
+                "duration_rounds": prompt.duration_rounds,
+                "temporary_condition": condition,
+                "keeper_confirmed": True,
+                "randomized_manifestation": False,
+            },
+            effects=ActionEffects(
+                status_effects=[
+                    StatusEffect(
+                        actor_id=prompt.san_actor_id,
+                        add_temporary_conditions=[condition],
+                    )
+                ]
+            ),
+            effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None,
+            language_preference=language,
+            created_at=current_time,
+        )
+        self._apply_authoritative_action(
+            session=session,
+            authoritative_action=authoritative_action,
+            event_type=EventType.MANUAL_ACTION,
+            language=language,
+            current_time=current_time,
         )
 
     def _load_keeper_live_control_context(
@@ -12069,6 +12335,13 @@ class SessionService:
             "san_check_invalid": "理智检定参数无效",
             "san_check_loss_invalid": "理智损失表达式“{expression}”无效；当前只支持整数或 NdM，例如 0、1、1d3、1d6。",
             "san_check_no_sanity_remaining": "当前 SAN 已为 0，不能再进行新的理智检定。",
+            "san_aftermath_cleared": "已由 Keeper 结束理智后续状态",
+            "san_aftermath_already_cleared": "这条理智后续状态已经结束，没有重复修改角色状态。",
+            "san_aftermath_state_conflict": "理智后续页面已过期，请刷新后重试。",
+            "san_aftermath_resolution_not_found": "未找到对应的理智后续裁定记录。",
+            "san_aftermath_session_completed": "本局已结束，不能再修改理智后续状态。",
+            "san_aftermath_invalid": "理智后续状态请求无效。",
+            "san_aftermath_resolution_invalid": "这条理智后续缺少关联调查员或人工裁定字段，未修改角色状态。",
             "manual_action_recorded": "已记录手动权威行动",
             "draft_recorded": "已记录待审核行动草稿",
             "kp_draft_recorded": "已记录 KP 待审核草稿",
@@ -12285,6 +12558,13 @@ class SessionService:
             "san_check_invalid": "SAN check request is invalid",
             "san_check_loss_invalid": "SAN loss expression {expression} is invalid; only integers or NdM such as 0, 1, 1d3, or 1d6 are supported.",
             "san_check_no_sanity_remaining": "Current SAN is already 0 and cannot take a new SAN check.",
+            "san_aftermath_cleared": "The Keeper ended the SAN aftermath condition",
+            "san_aftermath_already_cleared": "This SAN aftermath condition already ended; character state was not changed again.",
+            "san_aftermath_state_conflict": "The SAN aftermath page is stale; reload and try again.",
+            "san_aftermath_resolution_not_found": "The SAN aftermath resolution record was not found.",
+            "san_aftermath_session_completed": "This session is completed and SAN aftermath conditions can no longer be changed.",
+            "san_aftermath_invalid": "The SAN aftermath request is invalid.",
+            "san_aftermath_resolution_invalid": "This SAN aftermath is missing its investigator or adjudication fields; character state was not changed.",
             "manual_action_recorded": "Manual authoritative action recorded",
             "draft_recorded": "Reviewable AI draft recorded",
             "kp_draft_recorded": "Reviewable KP draft recorded",
