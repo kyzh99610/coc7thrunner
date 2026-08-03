@@ -8,6 +8,12 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 
 from coc_runner.compat import StrEnum
 from coc_runner.domain.canonical_state import CanonicalWorldProjection, CanonicalWorldState
+from coc_runner.domain.chase import (
+    ChaseDifficulty,
+    ChaseOutcomeCandidate,
+    ChaseStatus,
+    compute_movement_rate,
+)
 from coc_runner.domain.dice import (
     AttackDefenseMode,
     AttackResolution,
@@ -34,6 +40,9 @@ DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE = (
 )
 DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE = (
     "deterministic_luck_spend_receipt"
+)
+DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE = (
+    "deterministic_chase_check_receipt"
 )
 
 
@@ -252,6 +261,16 @@ class Character(BaseModel):
     @property
     def starting_sanity(self) -> int:
         return self.attributes.power
+
+    @computed_field(return_type=int)
+    @property
+    def movement_rate(self) -> int:
+        return compute_movement_rate(
+            strength=self.attributes.strength,
+            dexterity=self.attributes.dexterity,
+            size=self.attributes.size,
+            age=self.age,
+        )
 
 
 class CharacterSecrets(BaseModel):
@@ -939,6 +958,116 @@ class CombatContext(BaseModel):
     next_actor_id: str | None = None
     manual_tie_break_required: bool = False
     started_at: datetime = Field(default_factory=utc_now)
+
+
+class ChasePursuerState(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    display_name: str = Field(min_length=1, max_length=80)
+    movement_rate: int = Field(ge=1, le=12)
+
+
+class ChaseActionRecord(BaseModel):
+    receipt_action_id: str = Field(min_length=1, max_length=120)
+    actor_id: str = Field(min_length=1, max_length=80)
+    display_name: str = Field(min_length=1, max_length=80)
+    round_number: int = Field(ge=1, le=100)
+    skill_name: str = Field(min_length=1, max_length=80)
+    skill_value: int = Field(ge=0, le=100)
+    roll: D100Roll
+    difficulty: ChaseDifficulty
+    effective_success: bool
+    gap_before: int = Field(ge=0, le=20)
+    gap_delta: int = Field(ge=-4, le=4)
+    gap_after: int = Field(ge=0, le=20)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class ChaseContext(BaseModel):
+    chase_id: str = Field(default_factory=lambda: f"chase-{uuid4().hex}")
+    quarry_id: str = Field(min_length=1, max_length=120)
+    quarry_name: str = Field(min_length=1, max_length=80)
+    quarry_movement_rate: int = Field(ge=1, le=12)
+    pursuers: list[ChasePursuerState] = Field(min_length=1, max_length=4)
+    starting_lead: int = Field(ge=1, le=19)
+    current_gap: int = Field(ge=0, le=20)
+    escape_threshold: int = Field(ge=2, le=20)
+    difficulty: ChaseDifficulty = ChaseDifficulty.REGULAR
+    obstacle_label: str = Field(default="穿越当前障碍", min_length=1, max_length=120)
+    round_number: int = Field(default=1, ge=1, le=100)
+    max_rounds: int = Field(default=6, ge=1, le=20)
+    acted_actor_ids: list[str] = Field(default_factory=list)
+    action_history: list[ChaseActionRecord] = Field(default_factory=list, max_length=100)
+    status: ChaseStatus = ChaseStatus.ACTIVE
+    outcome_candidate: ChaseOutcomeCandidate | None = None
+    outcome_reason: Literal["gap_threshold", "round_limit"] | None = None
+    started_at: datetime = Field(default_factory=utc_now)
+    resolved_at: datetime | None = None
+    resolved_by_operator_id: str | None = Field(default=None, max_length=80)
+
+    @model_validator(mode="after")
+    def validate_chase_context(self) -> "ChaseContext":
+        actor_ids = [entry.actor_id for entry in self.pursuers]
+        actor_id_set = set(actor_ids)
+        if len(actor_ids) != len(actor_id_set):
+            raise ValueError("chase pursuer actor_ids must be unique")
+        if self.starting_lead >= self.escape_threshold:
+            raise ValueError("chase starting lead must be below the escape threshold")
+        if len(self.acted_actor_ids) != len(set(self.acted_actor_ids)):
+            raise ValueError("chase acted_actor_ids must be unique")
+        if any(actor_id not in actor_id_set for actor_id in self.acted_actor_ids):
+            raise ValueError("chase acted_actor_ids must reference pursuers")
+        history_actor_ids = [entry.actor_id for entry in self.action_history]
+        if any(actor_id not in actor_id_set for actor_id in history_actor_ids):
+            raise ValueError("chase action history must reference pursuers")
+        receipt_ids = [entry.receipt_action_id for entry in self.action_history]
+        if len(receipt_ids) != len(set(receipt_ids)):
+            raise ValueError("chase action history receipt ids must be unique")
+        if any(entry.round_number > self.round_number for entry in self.action_history):
+            raise ValueError("chase action history cannot reference a future round")
+        if self.status == ChaseStatus.AWAITING_KEEPER_RESOLUTION:
+            if self.outcome_candidate is None or self.outcome_reason is None:
+                raise ValueError("awaiting chase resolution requires an outcome candidate")
+        if self.status in {ChaseStatus.CAUGHT, ChaseStatus.ESCAPED}:
+            expected_candidate = (
+                ChaseOutcomeCandidate.CAUGHT
+                if self.status == ChaseStatus.CAUGHT
+                else ChaseOutcomeCandidate.ESCAPED
+            )
+            if (
+                self.outcome_candidate != expected_candidate
+                or self.outcome_reason is None
+                or self.resolved_at is None
+                or not self.resolved_by_operator_id
+            ):
+                raise ValueError("resolved chase requires an outcome and resolution time")
+        if self.status == ChaseStatus.ABORTED and (
+            self.resolved_at is None or not self.resolved_by_operator_id
+        ):
+            raise ValueError("aborted chase requires a resolution time and operator")
+        if self.status == ChaseStatus.ACTIVE and any(
+            value is not None
+            for value in (
+                self.outcome_candidate,
+                self.outcome_reason,
+                self.resolved_at,
+                self.resolved_by_operator_id,
+            )
+        ):
+            raise ValueError("active chase cannot contain resolution metadata")
+        if self.outcome_reason == "gap_threshold":
+            expected_gap = (
+                0
+                if self.outcome_candidate == ChaseOutcomeCandidate.CAUGHT
+                else self.escape_threshold
+            )
+            if self.current_gap != expected_gap:
+                raise ValueError("gap-threshold chase outcome must match the current gap")
+        if self.outcome_reason == "round_limit" and (
+            self.outcome_candidate != ChaseOutcomeCandidate.ESCAPED
+            or self.round_number < self.max_rounds
+        ):
+            raise ValueError("round-limit chase outcome must be an escaped candidate")
+        return self
 
 
 class ScenarioScaffold(BaseModel):
@@ -1632,6 +1761,7 @@ class SessionState(BaseModel):
     authoritative_actions: list[AuthoritativeAction] = Field(default_factory=list)
     character_states: dict[str, SessionCharacterState] = Field(default_factory=dict)
     combat_context: CombatContext | None = None
+    chase_context: ChaseContext | None = None
     progress_state: ScenarioProgressState = Field(default_factory=ScenarioProgressState)
     canonical_state: CanonicalWorldState | None = None
     behavior_memory: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
@@ -1689,6 +1819,7 @@ class InvestigatorView(BaseModel):
     visible_private_state_by_actor: dict[str, CharacterSecrets] = Field(default_factory=dict)
     visible_character_states_by_actor: dict[str, SessionCharacterState] = Field(default_factory=dict)
     combat_context: CombatContext | None = None
+    chase_context: ChaseContext | None = None
     behavior_memory_by_actor: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
     progress_state: ScenarioProgressState | None = None
     keeper_workflow: KeeperWorkflowState | None = None
@@ -2110,6 +2241,90 @@ class AdvanceCombatTurnResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     combat_context: CombatContext
+
+
+class StartChaseRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    quarry_id: str = Field(min_length=1, max_length=120)
+    quarry_movement_rate: int = Field(ge=1, le=12)
+    pursuer_actor_ids: list[str] = Field(min_length=1, max_length=4)
+    starting_lead: int = Field(default=3, ge=1, le=19)
+    escape_threshold: int = Field(default=8, ge=2, le=20)
+    difficulty: ChaseDifficulty = ChaseDifficulty.REGULAR
+    obstacle_label: str = Field(default="穿越当前障碍", min_length=1, max_length=120)
+    max_rounds: int = Field(default=6, ge=1, le=20)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def validate_chase_start(self) -> "StartChaseRequest":
+        normalized_actor_ids = [actor_id.strip() for actor_id in self.pursuer_actor_ids]
+        if any(not actor_id for actor_id in normalized_actor_ids):
+            raise ValueError("chase pursuer actor_ids must not be blank")
+        if len(normalized_actor_ids) != len(set(normalized_actor_ids)):
+            raise ValueError("chase pursuer actor_ids must be unique")
+        if self.starting_lead >= self.escape_threshold:
+            raise ValueError("chase starting lead must be below the escape threshold")
+        self.pursuer_actor_ids = normalized_actor_ids
+        self.quarry_id = self.quarry_id.strip()
+        self.obstacle_label = self.obstacle_label.strip()
+        return self
+
+
+class StartChaseResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    chase_context: ChaseContext
+
+
+class InvestigatorChaseActionRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    skill_name: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorChaseActionResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    skill_name: str
+    skill_value: int = Field(ge=0, le=100)
+    roll: D100Roll
+    effective_success: bool
+    gap_before: int = Field(ge=0, le=20)
+    gap_delta: int = Field(ge=-4, le=4)
+    gap_after: int = Field(ge=0, le=20)
+    chase_context: ChaseContext
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class KeeperChaseDecision(StrEnum):
+    CONFIRM_CAUGHT = "confirm_caught"
+    CONFIRM_ESCAPED = "confirm_escaped"
+    CONTINUE = "continue"
+    ABORT = "abort"
+
+
+class KeeperChaseDecisionRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    decision: KeeperChaseDecision
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperChaseDecisionResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    decision: KeeperChaseDecision
+    chase_context: ChaseContext
 
 
 class KeeperWoundResolutionRequest(BaseModel):

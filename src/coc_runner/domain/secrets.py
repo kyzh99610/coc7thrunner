@@ -516,6 +516,9 @@ def filter_session_for_viewer(
         combat_context=session.combat_context.model_copy(deep=True)
         if session.combat_context is not None
         else None,
+        chase_context=session.chase_context.model_copy(deep=True)
+        if session.chase_context is not None
+        else None,
         behavior_memory_by_actor=behavior_memory_by_actor,
         progress_state=keeper_progress_state if viewer_role == ViewerRole.KEEPER else None,
         keeper_workflow=keeper_workflow,

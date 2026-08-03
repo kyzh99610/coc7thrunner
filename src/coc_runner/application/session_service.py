@@ -10,6 +10,12 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.chase import (
+    ChaseOutcomeCandidate,
+    ChaseStatus,
+    apply_chase_gap_delta,
+    resolve_chase_gap_delta,
+)
 from coc_runner.domain.dice import (
     AttackDefenseMode,
     AttackResolution,
@@ -43,8 +49,12 @@ from coc_runner.domain.models import (
     BehaviorPrecedent,
     CharacterAttributes,
     CharacterStatEffect,
+    ChaseActionRecord,
+    ChaseContext,
+    ChasePursuerState,
     CombatContext,
     CombatTurnEntry,
+    DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
@@ -63,6 +73,8 @@ from coc_runner.domain.models import (
     InventoryEffect,
     InvestigatorDamageResolutionRequest,
     InvestigatorDamageResolutionResponse,
+    InvestigatorChaseActionRequest,
+    InvestigatorChaseActionResponse,
     AdvanceCombatTurnRequest,
     AdvanceCombatTurnResponse,
     InvestigatorAttributeCheckRequest,
@@ -90,6 +102,9 @@ from coc_runner.domain.models import (
     ImportCheckpointResponse,
     KPDraftRequest,
     KeeperLiveControlRequest,
+    KeeperChaseDecision,
+    KeeperChaseDecisionRequest,
+    KeeperChaseDecisionResponse,
     KeeperPushCheckDecision,
     KeeperPushCheckDecisionRequest,
     KeeperPushCheckDecisionResponse,
@@ -167,6 +182,8 @@ from coc_runner.domain.models import (
     SuggestionHookMaterial,
     StartCombatContextRequest,
     StartCombatContextResponse,
+    StartChaseRequest,
+    StartChaseResponse,
     StatusEffect,
     UpsertSuggestionHookRequest,
     UpdateKeeperPromptRequest,
@@ -237,6 +254,7 @@ _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
         DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
+        DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
         INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
         KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
         KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
@@ -4275,6 +4293,11 @@ class SessionService:
                 raise ValueError(self._message("combat_context_session_completed", effective_language))
             if session.status != SessionStatus.ACTIVE:
                 raise ValueError(self._message("combat_context_session_not_active", effective_language))
+            if session.chase_context is not None and session.chase_context.status in {
+                ChaseStatus.ACTIVE,
+                ChaseStatus.AWAITING_KEEPER_RESOLUTION,
+            }:
+                raise ValueError(self._message("combat_chase_active", effective_language))
 
             turn_order = self._build_combat_turn_order(session)
             if not turn_order:
@@ -4475,6 +4498,549 @@ class SessionService:
                     code="combat_turn_invalid",
                     message=message,
                     scope="combat_turn_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def start_chase_context(
+        self,
+        session_id: str,
+        request: StartChaseRequest,
+    ) -> StartChaseResponse:
+        error_language = self._resolve_language(request.language_preference)
+        try:
+            session = self._load_session(session_id, language=error_language)
+        except LookupError as exc:
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="chase_session_not_found",
+                    message=self._message("session_not_found", error_language, session_id=session_id),
+                    scope="chase_session",
+                    session_id=session_id,
+                    operator_id=request.operator_id,
+                )
+            ) from exc
+
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+        }
+        try:
+            self._authorize_operator(
+                session,
+                operator_id=request.operator_id,
+                language=effective_language,
+                error_detail=build_session_action_error_detail(
+                    code="chase_operator_not_authorized",
+                    message=self._message(
+                        "keeper_prompt_operator_not_authorized",
+                        effective_language,
+                    ),
+                    scope="chase_operator",
+                    **error_context,
+                ),
+            )
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            if session.status == SessionStatus.COMPLETED:
+                raise ValueError(self._message("chase_session_completed", effective_language))
+            if session.status != SessionStatus.ACTIVE:
+                raise ValueError(self._message("chase_session_not_active", effective_language))
+            if session.combat_context is not None:
+                raise ValueError(self._message("chase_combat_active", effective_language))
+            if session.chase_context is not None and session.chase_context.status in {
+                ChaseStatus.ACTIVE,
+                ChaseStatus.AWAITING_KEEPER_RESOLUTION,
+            }:
+                raise ValueError(self._message("chase_already_active", effective_language))
+
+            quarry_participant = self._find_participant(session, request.quarry_id)
+            quarry_npc = next(
+                (npc for npc in session.scenario.npcs if npc.npc_id == request.quarry_id),
+                None,
+            )
+            if quarry_participant is None and quarry_npc is None:
+                raise ValueError(self._message("chase_quarry_not_found", effective_language))
+            if request.quarry_id in request.pursuer_actor_ids:
+                raise ValueError(self._message("chase_quarry_is_pursuer", effective_language))
+            quarry_name = (
+                quarry_participant.display_name
+                if quarry_participant is not None
+                else quarry_npc.name
+            )
+
+            pursuers: list[ChasePursuerState] = []
+            for actor_id in request.pursuer_actor_ids:
+                participant = self._find_participant(session, actor_id)
+                if participant is None:
+                    raise ValueError(
+                        self._message(
+                            "chase_pursuer_not_found",
+                            effective_language,
+                            actor_id=actor_id,
+                        )
+                    )
+                if participant.kind != ParticipantKind.HUMAN:
+                    raise ValueError(
+                        self._message(
+                            "chase_pursuer_must_be_human",
+                            effective_language,
+                            actor_id=actor_id,
+                        )
+                    )
+                pursuers.append(
+                    ChasePursuerState(
+                        actor_id=actor_id,
+                        display_name=participant.display_name,
+                        movement_rate=participant.character.movement_rate,
+                    )
+                )
+
+            current_time = datetime.now(timezone.utc)
+            session.chase_context = ChaseContext(
+                quarry_id=request.quarry_id,
+                quarry_name=quarry_name,
+                quarry_movement_rate=request.quarry_movement_rate,
+                pursuers=pursuers,
+                starting_lead=request.starting_lead,
+                current_gap=request.starting_lead,
+                escape_threshold=request.escape_threshold,
+                difficulty=request.difficulty,
+                obstacle_label=request.obstacle_label,
+                max_rounds=request.max_rounds,
+                started_at=current_time,
+            )
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=session.chase_context.chase_id,
+                current_time=current_time,
+                details={
+                    "chase_action": "start",
+                    "quarry_id": request.quarry_id,
+                    "pursuer_actor_ids": list(request.pursuer_actor_ids),
+                    "starting_lead": request.starting_lead,
+                    "escape_threshold": request.escape_threshold,
+                },
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="chase_context_started",
+                language=effective_language,
+            )
+            return StartChaseResponse(
+                message=self._message("chase_started", effective_language),
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                chase_context=session.chase_context,
+            )
+        except ConflictError as exc:
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="chase_state_conflict",
+                    message=self._message("state_conflict", effective_language),
+                    scope="chase_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "chase_invalid",
+                effective_language,
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="chase_invalid",
+                    message=message,
+                    scope="chase_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def perform_investigator_chase_action(
+        self,
+        session_id: str,
+        request: InvestigatorChaseActionRequest,
+    ) -> InvestigatorChaseActionResponse:
+        error_language = self._resolve_language(request.language_preference)
+        try:
+            session = self._load_session(session_id, language=error_language)
+        except LookupError as exc:
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="chase_action_session_not_found",
+                    message=self._message("session_not_found", error_language, session_id=session_id),
+                    scope="chase_action_session",
+                    session_id=session_id,
+                    actor_id=request.actor_id,
+                )
+            ) from exc
+
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "actor_id": request.actor_id,
+        }
+        try:
+            participant = self._get_participant(
+                session,
+                request.actor_id,
+                language=effective_language,
+            )
+            if participant.kind != ParticipantKind.HUMAN:
+                raise ValueError(self._message("chase_action_human_only", effective_language))
+            if session.status != SessionStatus.ACTIVE:
+                raise ValueError(self._message("chase_session_not_active", effective_language))
+            chase = session.chase_context
+            if chase is None:
+                raise ValueError(self._message("chase_missing", effective_language))
+            if chase.status != ChaseStatus.ACTIVE:
+                raise ValueError(self._message("chase_waiting_for_keeper", effective_language))
+            pursuer = next(
+                (entry for entry in chase.pursuers if entry.actor_id == request.actor_id),
+                None,
+            )
+            if pursuer is None:
+                raise PermissionError(self._message("chase_actor_not_pursuer", effective_language))
+            if request.actor_id in chase.acted_actor_ids:
+                raise ConflictError(self._message("chase_actor_already_acted", effective_language))
+
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            normalized_skill_name = request.skill_name.strip()
+            skill_scores = dict(participant.character.skills)
+            character_state = session.character_states.get(request.actor_id)
+            if character_state is not None:
+                for skill_name, score in character_state.skill_baseline.items():
+                    skill_scores.setdefault(skill_name, score)
+            if normalized_skill_name not in skill_scores:
+                raise ValueError(
+                    self._message(
+                        "skill_check_skill_not_found",
+                        effective_language,
+                        skill_name=normalized_skill_name,
+                    )
+                )
+            skill_value = int(skill_scores[normalized_skill_name])
+            if skill_value < 1:
+                raise ValueError(self._message("chase_skill_unusable", effective_language))
+
+            current_time = datetime.now(timezone.utc)
+            dice_result = self._execute_dice_check(
+                session_id=session.session_id,
+                actor_id=request.actor_id,
+                check_kind=DiceCheckKind.SKILL,
+                label=normalized_skill_name,
+                target_value=skill_value,
+                language=effective_language,
+            )
+            action_round = chase.round_number
+            gap_before = chase.current_gap
+            gap_resolution = resolve_chase_gap_delta(
+                outcome=dice_result.roll.outcome,
+                difficulty=chase.difficulty,
+                pursuer_movement_rate=pursuer.movement_rate,
+                quarry_movement_rate=chase.quarry_movement_rate,
+            )
+            gap_after, candidate = apply_chase_gap_delta(
+                current_gap=gap_before,
+                gap_delta=gap_resolution.gap_delta,
+                escape_threshold=chase.escape_threshold,
+            )
+            chase.current_gap = gap_after
+            chase.acted_actor_ids.append(request.actor_id)
+            if candidate is not None:
+                chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
+                chase.outcome_candidate = candidate
+                chase.outcome_reason = "gap_threshold"
+            elif len(chase.acted_actor_ids) == len(chase.pursuers):
+                if chase.round_number >= chase.max_rounds:
+                    chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
+                    chase.outcome_candidate = ChaseOutcomeCandidate.ESCAPED
+                    chase.outcome_reason = "round_limit"
+                else:
+                    chase.round_number += 1
+                    chase.acted_actor_ids = []
+
+            authoritative_event, authoritative_action = (
+                self._record_investigator_rule_check_receipt(
+                    session=session,
+                    actor_id=request.actor_id,
+                    check_kind=DiceCheckKind.SKILL,
+                    check_label=normalized_skill_name,
+                    target_value=skill_value,
+                    dice_result=dice_result,
+                    source_player_action_id=None,
+                    visibility_scope=VisibilityScope.PUBLIC,
+                    visible_to=[],
+                    language=effective_language,
+                    current_time=current_time,
+                    receipt_action_type=DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
+                    structured_action_updates={
+                        "chase_id": chase.chase_id,
+                        "chase_round": action_round,
+                        "obstacle_label": chase.obstacle_label,
+                        "difficulty": chase.difficulty.value,
+                        "pursuer_movement_rate": pursuer.movement_rate,
+                        "quarry_movement_rate": chase.quarry_movement_rate,
+                        "effective_success": gap_resolution.effective_success,
+                        "gap_before": gap_before,
+                        "gap_delta": gap_resolution.gap_delta,
+                        "gap_after": gap_after,
+                        "outcome_candidate": (
+                            chase.outcome_candidate.value
+                            if chase.outcome_candidate is not None
+                            else None
+                        ),
+                        "keeper_resolution_required": chase.outcome_candidate is not None,
+                    },
+                )
+            )
+            chase.action_history.append(
+                ChaseActionRecord(
+                    receipt_action_id=authoritative_action.action_id,
+                    actor_id=request.actor_id,
+                    display_name=participant.display_name,
+                    round_number=int(
+                        authoritative_action.structured_action["chase_round"]
+                    ),
+                    skill_name=normalized_skill_name,
+                    skill_value=skill_value,
+                    roll=dice_result.roll,
+                    difficulty=chase.difficulty,
+                    effective_success=gap_resolution.effective_success,
+                    gap_before=gap_before,
+                    gap_delta=gap_resolution.gap_delta,
+                    gap_after=gap_after,
+                    created_at=current_time,
+                )
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="investigator_chase_action",
+                language=effective_language,
+            )
+            return InvestigatorChaseActionResponse(
+                message=self._message(
+                    "chase_action_recorded", effective_language
+                ),
+                session_id=session.session_id,
+                viewer_id=request.actor_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                skill_name=normalized_skill_name,
+                skill_value=skill_value,
+                roll=dice_result.roll,
+                effective_success=gap_resolution.effective_success,
+                gap_before=gap_before,
+                gap_delta=gap_resolution.gap_delta,
+                gap_after=gap_after,
+                chase_context=chase,
+                authoritative_event=authoritative_event,
+                authoritative_action=authoritative_action,
+            )
+        except ConflictError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "state_conflict",
+                effective_language,
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="chase_action_state_conflict",
+                    message=message,
+                    scope="chase_action_state",
+                    **error_context,
+                )
+            ) from exc
+        except (PermissionError, ValueError) as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "chase_action_invalid",
+                effective_language,
+            )
+            error_type = PermissionError if isinstance(exc, PermissionError) else ValueError
+            raise error_type(
+                build_session_action_error_detail(
+                    code="chase_action_invalid",
+                    message=message,
+                    scope="chase_action_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def decide_chase_outcome(
+        self,
+        session_id: str,
+        request: KeeperChaseDecisionRequest,
+    ) -> KeeperChaseDecisionResponse:
+        error_language = self._resolve_language(request.language_preference)
+        try:
+            session = self._load_session(session_id, language=error_language)
+        except LookupError as exc:
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="chase_decision_session_not_found",
+                    message=self._message("session_not_found", error_language, session_id=session_id),
+                    scope="chase_decision_session",
+                    session_id=session_id,
+                    operator_id=request.operator_id,
+                )
+            ) from exc
+
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+        }
+        try:
+            self._authorize_operator(
+                session,
+                operator_id=request.operator_id,
+                language=effective_language,
+                error_detail=build_session_action_error_detail(
+                    code="chase_decision_operator_not_authorized",
+                    message=self._message(
+                        "keeper_prompt_operator_not_authorized",
+                        effective_language,
+                    ),
+                    scope="chase_decision_operator",
+                    **error_context,
+                ),
+            )
+            if session.status != SessionStatus.ACTIVE:
+                raise ValueError(self._message("chase_session_not_active", effective_language))
+            chase = session.chase_context
+            if chase is None:
+                raise ValueError(self._message("chase_missing", effective_language))
+            if chase.status in {
+                ChaseStatus.CAUGHT,
+                ChaseStatus.ESCAPED,
+                ChaseStatus.ABORTED,
+            }:
+                raise ConflictError(self._message("chase_already_resolved", effective_language))
+
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            current_time = datetime.now(timezone.utc)
+            if request.decision == KeeperChaseDecision.ABORT:
+                chase.status = ChaseStatus.ABORTED
+                chase.resolved_at = current_time
+                chase.resolved_by_operator_id = request.operator_id
+            elif request.decision == KeeperChaseDecision.CONTINUE:
+                if chase.status != ChaseStatus.AWAITING_KEEPER_RESOLUTION:
+                    raise ValueError(self._message("chase_no_candidate", effective_language))
+                if chase.round_number >= 20:
+                    raise ValueError(self._message("chase_max_rounds_reached", effective_language))
+                chase.status = ChaseStatus.ACTIVE
+                chase.outcome_candidate = None
+                chase.outcome_reason = None
+                chase.current_gap = max(
+                    1,
+                    min(chase.escape_threshold - 1, chase.current_gap),
+                )
+                chase.round_number += 1
+                chase.max_rounds = max(chase.max_rounds, chase.round_number)
+                chase.acted_actor_ids = []
+            else:
+                if chase.status != ChaseStatus.AWAITING_KEEPER_RESOLUTION:
+                    raise ValueError(self._message("chase_no_candidate", effective_language))
+                expected_candidate = (
+                    ChaseOutcomeCandidate.CAUGHT
+                    if request.decision == KeeperChaseDecision.CONFIRM_CAUGHT
+                    else ChaseOutcomeCandidate.ESCAPED
+                )
+                if chase.outcome_candidate != expected_candidate:
+                    raise ValueError(self._message("chase_decision_mismatch", effective_language))
+                chase.status = (
+                    ChaseStatus.CAUGHT
+                    if expected_candidate == ChaseOutcomeCandidate.CAUGHT
+                    else ChaseStatus.ESCAPED
+                )
+                chase.resolved_at = current_time
+                chase.resolved_by_operator_id = request.operator_id
+
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=chase.chase_id,
+                current_time=current_time,
+                details={
+                    "chase_action": "decision",
+                    "decision": request.decision.value,
+                    "status": chase.status.value,
+                    "outcome_candidate": (
+                        chase.outcome_candidate.value
+                        if chase.outcome_candidate is not None
+                        else None
+                    ),
+                },
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_chase_decision",
+                language=effective_language,
+            )
+            return KeeperChaseDecisionResponse(
+                message=self._message("chase_decision_recorded", effective_language),
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                decision=request.decision,
+                chase_context=chase,
+            )
+        except ConflictError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "state_conflict",
+                effective_language,
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="chase_decision_state_conflict",
+                    message=message,
+                    scope="chase_decision_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "chase_decision_invalid",
+                effective_language,
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="chase_decision_invalid",
+                    message=message,
+                    scope="chase_decision_request",
                     **error_context,
                 )
             ) from exc
@@ -7746,6 +8312,7 @@ class SessionService:
             session.status = request.target_status
             if request.target_status == SessionStatus.COMPLETED:
                 session.combat_context = None
+                session.chase_context = None
             event_text = self._message(
                 "session_status_updated",
                 effective_language,
@@ -9392,6 +9959,7 @@ class SessionService:
         push_request_action_id: str | None = None,
         push_authorization_action_id: str | None = None,
         push_failure_consequence: str | None = None,
+        structured_action_updates: dict[str, Any] | None = None,
     ) -> tuple[SessionEvent, AuthoritativeAction]:
         outcome_label = self._rule_check_outcome_label(
             dice_result.roll.outcome.value,
@@ -9429,6 +9997,14 @@ class SessionService:
             "keeper_review_required_for_consequence": True,
             "fail_forward_required": not dice_result.success,
         }
+        if structured_action_updates:
+            duplicate_fields = set(structured_action).intersection(structured_action_updates)
+            if duplicate_fields:
+                raise ValueError(
+                    "rule check receipt updates duplicate managed field(s): "
+                    + ", ".join(sorted(duplicate_fields))
+                )
+            structured_action.update(structured_action_updates)
         if source_player_action_id is not None:
             structured_action["source_player_action_id"] = source_player_action_id
         if rule_check_receipt_action_id is not None:
@@ -12287,6 +12863,31 @@ class SessionService:
             "combat_context_missing": "当前还没有建立战斗顺序。",
             "combat_context_no_participants": "当前没有可加入战斗顺序的参与者。",
             "combat_context_starting_actor_not_found": "起始行动者 {actor_id} 不在当前战斗参与者中。",
+            "combat_chase_active": "当前追逐尚未结束，不能同时建立战斗顺序。",
+            "chase_started": "已建立 Keeper 监督的追逐",
+            "chase_action_recorded": "追逐检定与距离变化已记录，叙事结果仍由 Keeper 确认",
+            "chase_decision_recorded": "Keeper 已记录追逐决定",
+            "chase_session_completed": "本局已结束，当前页面不再建立追逐。",
+            "chase_session_not_active": "只有进行中的会话才能建立或推进追逐。",
+            "chase_combat_active": "当前战斗顺序尚未结束，不能同时建立追逐。",
+            "chase_already_active": "当前已有一场追逐正在进行或等待 Keeper 决定。",
+            "chase_quarry_not_found": "追逐目标不属于当前场景 NPC 或会话参与者。",
+            "chase_quarry_is_pursuer": "追逐目标不能同时列为追逐者。",
+            "chase_pursuer_not_found": "追逐者 {actor_id} 不属于当前会话。",
+            "chase_pursuer_must_be_human": "追逐者 {actor_id} 必须由真人调查员控制，系统不会替 AI 角色行动。",
+            "chase_missing": "当前没有可推进的追逐。",
+            "chase_waiting_for_keeper": "追逐已到达边界，正在等待 Keeper 确认、继续或中止。",
+            "chase_actor_not_pursuer": "当前调查员不是这场追逐的追逐者。",
+            "chase_actor_already_acted": "当前调查员本轮已经完成追逐动作。",
+            "chase_action_human_only": "追逐动作必须由真人调查员主动提交。",
+            "chase_skill_unusable": "该技能当前数值为 0，不能用于确定性追逐检定。",
+            "chase_no_candidate": "当前没有需要 Keeper 裁定的追上或逃脱候选。",
+            "chase_decision_mismatch": "Keeper 决定与当前确定性追逐候选不一致。",
+            "chase_already_resolved": "这场追逐已经结束，不能重复决定。",
+            "chase_max_rounds_reached": "追逐已达到 20 轮安全上限，不能继续延长。",
+            "chase_invalid": "追逐启动参数无效。",
+            "chase_action_invalid": "追逐动作参数无效。",
+            "chase_decision_invalid": "追逐决定参数无效。",
             "damage_resolution_recorded": "已完成伤害结算，目标 HP 已更新",
             "damage_resolution_session_completed": "本局已结束，当前页面不再进行新的伤害结算。",
             "damage_resolution_invalid": "伤害结算参数无效",
@@ -12510,6 +13111,31 @@ class SessionService:
             "combat_context_missing": "No combat order has been initialized yet.",
             "combat_context_no_participants": "There are no participants available for the combat order.",
             "combat_context_starting_actor_not_found": "Starting actor {actor_id} is not part of the current combat order.",
+            "combat_chase_active": "An unresolved chase is active, so combat order cannot start at the same time.",
+            "chase_started": "Keeper-supervised chase initialized",
+            "chase_action_recorded": "The chase check and gap change were recorded; Keeper still confirms the narrative outcome",
+            "chase_decision_recorded": "Keeper chase decision recorded",
+            "chase_session_completed": "This session is completed and no longer accepts a new chase.",
+            "chase_session_not_active": "Only active sessions may start or advance a chase.",
+            "chase_combat_active": "Combat order is active, so a chase cannot start at the same time.",
+            "chase_already_active": "A chase is already active or awaiting a Keeper decision.",
+            "chase_quarry_not_found": "The quarry is not a scenario NPC or session participant.",
+            "chase_quarry_is_pursuer": "The quarry cannot also be listed as a pursuer.",
+            "chase_pursuer_not_found": "Pursuer {actor_id} is not part of this session.",
+            "chase_pursuer_must_be_human": "Pursuer {actor_id} must be controlled by a human investigator; the system will not act for an AI role.",
+            "chase_missing": "There is no chase available to advance.",
+            "chase_waiting_for_keeper": "The chase reached a boundary and is waiting for Keeper confirmation, continuation, or abort.",
+            "chase_actor_not_pursuer": "The current investigator is not a pursuer in this chase.",
+            "chase_actor_already_acted": "The current investigator already completed a chase action this round.",
+            "chase_action_human_only": "A chase action must be submitted by a human investigator.",
+            "chase_skill_unusable": "This skill currently has value 0 and cannot be used for a deterministic chase check.",
+            "chase_no_candidate": "There is no caught or escaped candidate awaiting Keeper adjudication.",
+            "chase_decision_mismatch": "The Keeper decision does not match the current deterministic chase candidate.",
+            "chase_already_resolved": "This chase is already resolved and cannot be decided again.",
+            "chase_max_rounds_reached": "The chase reached the 20-round safety cap and cannot be extended.",
+            "chase_invalid": "Chase start request is invalid.",
+            "chase_action_invalid": "Chase action request is invalid.",
+            "chase_decision_invalid": "Chase decision request is invalid.",
             "damage_resolution_recorded": "Damage resolution completed and target HP was updated",
             "damage_resolution_session_completed": "This session is completed and no longer accepts new damage resolutions.",
             "damage_resolution_invalid": "Damage resolution request is invalid",

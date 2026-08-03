@@ -84,6 +84,7 @@ from coc_runner.domain.models import (
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
     InvestigatorAttributeCheckRequest,
+    InvestigatorChaseActionRequest,
     InvestigatorView,
     InvestigatorDamageResolutionRequest,
     InvestigatorFirstAidRequest,
@@ -104,6 +105,8 @@ from coc_runner.domain.models import (
     KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
     KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
     KeeperPushCheckDecisionRequest,
+    KeeperChaseDecision,
+    KeeperChaseDecisionRequest,
     KeeperPushCheckAuthorizationCancelRequest,
     KeeperSanCheckPromptCancelRequest,
     KeeperSanCheckPromptRequest,
@@ -114,6 +117,7 @@ from coc_runner.domain.models import (
     ReviewDraftRequest,
     SessionStatus,
     StartCombatContextRequest,
+    StartChaseRequest,
     UpdateKeeperPromptRequest,
     UpdateSessionLifecycleRequest,
     VisibilityScope,
@@ -10932,6 +10936,18 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
             title="战斗流程已更新",
             lines=lines,
         )
+    if kind in {"chase_start", "chase_decision"}:
+        chase = payload.get("chase_context") or {}
+        return _render_feedback_panel(
+            title="追逐流程已更新",
+            lines=[
+                str(payload.get("message") or ""),
+                f"目标：{chase.get('quarry_name') or '—'}",
+                f"距离：{chase.get('current_gap')} / {chase.get('escape_threshold')}",
+                f"轮次：{chase.get('round_number') or '—'}",
+                f"状态：{chase.get('status') or '—'}",
+            ],
+        )
     if kind == "wound_resolution":
         lines = [
             str(payload.get("message") or ""),
@@ -11320,6 +11336,223 @@ def _render_keeper_combat_controls(
           <button class="button-button secondary" type="submit">推进到下一位行动者</button>
         </form>
       </article>
+    """
+
+
+def _render_keeper_chase_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+    participant_by_id: dict[str, dict[str, Any]],
+) -> str:
+    chase = snapshot.get("chase_context") or {}
+    combat = snapshot.get("combat_context") or {}
+    session_status = str(snapshot.get("status") or SessionStatus.PLANNED.value)
+    state_version = int(snapshot.get("state_version") or 0)
+    operator_id = _keeper_operator_id(snapshot)
+    active_statuses = {"active", "awaiting_keeper_resolution"}
+    chase_status = str(chase.get("status") or "")
+
+    candidate_options: list[tuple[str, str]] = []
+    for npc in (snapshot.get("scenario") or {}).get("npcs") or []:
+        if isinstance(npc, dict) and npc.get("npc_id"):
+            candidate_options.append(
+                (
+                    str(npc["npc_id"]),
+                    f"场景 NPC：{npc.get('name') or npc['npc_id']}",
+                )
+            )
+    for participant in snapshot.get("participants") or []:
+        if (
+            isinstance(participant, dict)
+            and participant.get("actor_id")
+            and participant.get("kind") == "human"
+        ):
+            candidate_options.append(
+                (
+                    str(participant["actor_id"]),
+                    f"调查员：{participant.get('display_name') or participant['actor_id']}",
+                )
+            )
+    option_html = "".join(
+        f'<option value="{escape(candidate_id)}">{escape(label)}</option>'
+        for candidate_id, label in candidate_options
+    )
+    start_disabled_reason = ""
+    if session_status != SessionStatus.ACTIVE.value:
+        start_disabled_reason = "只有进行中的会话才能开始追逐。"
+    elif combat:
+        start_disabled_reason = "当前战斗顺序尚未结束；战斗与追逐不能同时进行。"
+    elif not candidate_options:
+        start_disabled_reason = "当前没有可选的场景 NPC 或调查员目标。"
+    start_form = (
+        f"""
+        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/start">
+          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+          <label>追逐目标<select name="quarry_id">{option_html}</select></label>
+          <label>目标 MOV<input name="quarry_movement_rate" type="number" min="1" max="12" value="7" required /></label>
+          <label>初始领先格<input name="starting_lead" type="number" min="1" max="19" value="3" required /></label>
+          <label>逃脱边界<input name="escape_threshold" type="number" min="2" max="20" value="8" required /></label>
+          <label>安全轮数上限<input name="max_rounds" type="number" min="1" max="20" value="6" required /></label>
+          <label>障碍难度
+            <select name="difficulty">
+              <option value="regular">普通</option>
+              <option value="hard">困难</option>
+              <option value="extreme">极难</option>
+            </select>
+          </label>
+          <label>当前障碍<input name="obstacle_label" maxlength="120" value="穿越当前障碍" required /></label>
+          <p class="helper">所有真人调查员（目标本人除外）会成为追逐者；每人每轮必须亲自选择技能并掷骰。</p>
+          <button class="button-button secondary" type="submit">开始追逐</button>
+        </form>
+        """
+        if not start_disabled_reason
+        else f'<p class="empty">{escape(start_disabled_reason)}</p>'
+    )
+    if not chase or chase_status not in active_statuses:
+        previous_result = (
+            f'<p class="meta-line">上一场追逐：{escape(str(chase.get("quarry_name") or "—"))} / '
+            f'{escape(chase_status or "未建立")}</p>'
+            if chase
+            else ""
+        )
+        return f"""
+          <article id="keeper-chase-control" class="list-card">
+            <div class="list-head"><h3>追逐流程</h3><span class="tag">Keeper supervised</span></div>
+            <p>系统只计算 MOV、检定等级与距离；追上或逃脱必须由 Keeper 最终确认。</p>
+            {previous_result}
+            {start_form}
+          </article>
+        """
+
+    pursuers = [item for item in chase.get("pursuers") or [] if isinstance(item, dict)]
+    acted = {str(item) for item in chase.get("acted_actor_ids") or []}
+    pursuer_lines = "".join(
+        f'<li>{escape(str(item.get("display_name") or item.get("actor_id") or "调查员"))} '
+        f'（MOV {escape(str(item.get("movement_rate") or "—"))}）· '
+        f'{"本轮已行动" if str(item.get("actor_id") or "") in acted else "等待玩家行动"}</li>'
+        for item in pursuers
+    )
+    recent_actions = "".join(
+        f'<li>第 {escape(str(item.get("round_number") or "—"))} 轮 · '
+        f'{escape(str(item.get("display_name") or item.get("actor_id") or "调查员"))} · '
+        f'{escape(str(item.get("skill_name") or "技能"))} '
+        f'{escape(str((item.get("roll") or {}).get("total") or "—"))} · '
+        f'距离 {escape(str(item.get("gap_before") or 0))} → {escape(str(item.get("gap_after") or 0))}</li>'
+        for item in list(chase.get("action_history") or [])[-4:]
+        if isinstance(item, dict)
+    ) or '<li class="empty">尚无追逐动作。</li>'
+    decision_controls = ""
+    if chase_status == "awaiting_keeper_resolution":
+        candidate = str(chase.get("outcome_candidate") or "")
+        confirm_value = "confirm_caught" if candidate == "caught" else "confirm_escaped"
+        confirm_label = "确认已经追上" if candidate == "caught" else "确认目标逃脱"
+        decision_controls = f"""
+          <p class="helper">确定性候选：<strong>{escape(candidate)}</strong>。系统不会自动结束追逐。</p>
+          <div class="toolbar">
+            <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
+              <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+              <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+              <input type="hidden" name="decision" value="{confirm_value}" />
+              <button class="button-button secondary" type="submit">{confirm_label}</button>
+            </form>
+            <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
+              <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+              <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+              <input type="hidden" name="decision" value="continue" />
+              <button class="button-button ghost" type="submit">继续追逐一轮</button>
+            </form>
+          </div>
+        """
+    return f"""
+      <article id="keeper-chase-control" class="list-card">
+        <div class="list-head">
+          <h3>追逐流程</h3>
+          <span class="tag warn">第 {escape(str(chase.get('round_number') or 1))} 轮</span>
+        </div>
+        <ul class="meta-list">
+          <li>目标：{escape(str(chase.get('quarry_name') or '—'))}（MOV {escape(str(chase.get('quarry_movement_rate') or '—'))}）</li>
+          <li>当前距离：{escape(str(chase.get('current_gap') or 0))} / 逃脱边界 {escape(str(chase.get('escape_threshold') or '—'))}</li>
+          <li>障碍：{escape(str(chase.get('obstacle_label') or '—'))} / {escape(str(chase.get('difficulty') or 'regular'))}</li>
+          <li>状态：{escape(chase_status)}</li>
+        </ul>
+        <ul class="meta-list">{pursuer_lines}</ul>
+        <details><summary>最近追逐动作</summary><ul class="meta-list">{recent_actions}</ul></details>
+        {decision_controls}
+        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
+          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+          <input type="hidden" name="decision" value="abort" />
+          <button class="button-button ghost" type="submit">Keeper 中止追逐</button>
+        </form>
+      </article>
+    """
+
+
+def _render_investigator_chase_controls(
+    *,
+    session_id: str,
+    viewer_id: str,
+    view: dict[str, Any],
+    skill_options: list[tuple[str, int]],
+    session_status: str,
+) -> str:
+    chase = view.get("chase_context") or {}
+    if not chase:
+        return ""
+    chase_status = str(chase.get("status") or "")
+    pursuer = next(
+        (
+            item
+            for item in chase.get("pursuers") or []
+            if isinstance(item, dict) and item.get("actor_id") == viewer_id
+        ),
+        None,
+    )
+    acted = viewer_id in {str(item) for item in chase.get("acted_actor_ids") or []}
+    skill_option_html = "".join(
+        f'<option value="{escape(skill_name)}">{escape(skill_name)}（{escape(str(score))}）</option>'
+        for skill_name, score in skill_options
+        if score > 0
+    )
+    action_html = ""
+    if chase_status == "active" and pursuer is not None and not acted:
+        if session_status == SessionStatus.ACTIVE.value and skill_option_html:
+            action_html = f"""
+              <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/action">
+                <input type="hidden" name="expected_state_version" value="{escape(str(view.get('state_version') or 0))}" />
+                <label>由你选择本轮使用的技能<select name="skill_name">{skill_option_html}</select></label>
+                <button class="button-button secondary" type="submit">进行本轮追逐检定</button>
+              </form>
+              <p class="helper">AI 不会替你选择技能或行动；系统只记录确定性掷骰与距离变化。</p>
+            """
+        else:
+            action_html = '<p class="empty">当前没有可用于追逐的技能，或会话未处于进行中。</p>'
+    elif chase_status == "awaiting_keeper_resolution":
+        action_html = '<p class="empty">追逐已到达边界，等待 Keeper 确认、继续或中止。</p>'
+    elif chase_status in {"caught", "escaped", "aborted"}:
+        action_html = f'<p class="empty">追逐已结束：{escape(chase_status)}</p>'
+    elif pursuer is None:
+        action_html = '<p class="empty">你不是这场追逐的追逐者，可以观察公开进展。</p>'
+    elif acted:
+        action_html = '<p class="empty">你本轮已经行动，正在等待其他调查员或 Keeper。</p>'
+    else:
+        action_html = f'<p class="empty">追逐状态：{escape(chase_status or "unknown")}</p>'
+    return f"""
+      <section id="investigator-chase-control" class="surface">
+        <div class="surface-header">
+          <div><h2>追逐现场</h2><p>每名调查员独立行动；追上或逃脱由 Keeper 最终确认。</p></div>
+          <span class="tag warn">第 {escape(str(chase.get('round_number') or 1))} 轮</span>
+        </div>
+        <div class="metric-grid">
+          <article class="metric"><p class="metric-label">目标</p><strong>{escape(str(chase.get('quarry_name') or '—'))}</strong><span>MOV {escape(str(chase.get('quarry_movement_rate') or '—'))}</span></article>
+          <article class="metric"><p class="metric-label">当前距离</p><strong>{escape(str(chase.get('current_gap') or 0))}</strong><span>逃脱边界 {escape(str(chase.get('escape_threshold') or '—'))}</span></article>
+          <article class="metric"><p class="metric-label">你的 MOV</p><strong>{escape(str((pursuer or {}).get('movement_rate') or '—'))}</strong><span>{'追逐者' if pursuer else '观察者'}</span></article>
+        </div>
+        <p>当前障碍：{escape(str(chase.get('obstacle_label') or '—'))} · 难度 {escape(str(chase.get('difficulty') or 'regular'))}</p>
+        {action_html}
+      </section>
     """
 
 
@@ -11976,12 +12209,13 @@ def _render_keeper_workspace_page(
           <div class="surface-header">
             <div>
               <h2>主操作区</h2>
-              <p>把 lifecycle、combat start/advance、wound follow-up 直接收进 keeper workspace，不再只给散链接。</p>
+              <p>把 lifecycle、战斗、追逐与伤势 follow-up 直接收进 Keeper workspace，不再只给散链接。</p>
             </div>
           </div>
           <div class="surface-grid">
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
+            {_render_keeper_chase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_san_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_san_check_prompts)}
             {_render_keeper_push_check_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=push_check_workflow)}
             <article class="list-card">
@@ -12524,6 +12758,19 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"属性：{payload.get('attribute_name') or '—'} / {payload.get('attribute_value') or '—'}",
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
                 f"成功：{_bool_label(payload.get('success'))}",
+            ],
+        )
+    if kind == "chase_action":
+        chase = payload.get("chase_context") or {}
+        return _render_feedback_panel(
+            title="本轮追逐检定",
+            lines=[
+                str(payload.get("message") or ""),
+                f"技能：{payload.get('skill_name') or '—'} / {payload.get('skill_value') or '—'}",
+                f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
+                f"符合当前难度：{_bool_label(payload.get('effective_success'))}",
+                f"距离：{payload.get('gap_before')} → {payload.get('gap_after')}",
+                f"追逐状态：{chase.get('status') or '—'}",
             ],
         )
     if kind == "san_check":
@@ -13616,6 +13863,13 @@ def _render_investigator_workspace_page(
                 <li>可见线索数：{escape(str(len(visible_clues)))}</li>
               </ul>
             </section>
+            {_render_investigator_chase_controls(
+                session_id=session_id,
+                viewer_id=viewer_id,
+                view=view,
+                skill_options=skill_options,
+                session_status=session_status,
+            )}
             <section id="investigator-action-tools" class="surface">
               <div class="surface-header">
                 <div>
@@ -18088,6 +18342,108 @@ async def web_app_keeper_combat_advance(
         )
 
 
+@router.post("/sessions/{session_id}/keeper/chase/start", response_class=HTMLResponse)
+async def web_app_keeper_chase_start(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        quarry_id = _normalize_form_text(form.get("quarry_id")) or ""
+        pursuer_actor_ids = [
+            participant.actor_id
+            for participant in session.participants
+            if participant.kind.value == "human" and participant.actor_id != quarry_id
+        ]
+        response = service.start_chase_context(
+            session_id,
+            StartChaseRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                quarry_id=quarry_id,
+                quarry_movement_rate=form.get("quarry_movement_rate") or "",
+                pursuer_actor_ids=pursuer_actor_ids,
+                starting_lead=form.get("starting_lead") or "",
+                escape_threshold=form.get("escape_threshold") or "",
+                difficulty=_normalize_form_text(form.get("difficulty")) or "regular",
+                obstacle_label=_normalize_form_text(form.get("obstacle_label")) or "",
+                max_rounds=form.get("max_rounds") or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={"kind": "chase_start", "payload": response.model_dump(mode="json")},
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/chase/decision", response_class=HTMLResponse)
+async def web_app_keeper_chase_decision(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.decide_chase_outcome(
+            session_id,
+            KeeperChaseDecisionRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                decision=KeeperChaseDecision(
+                    _normalize_form_text(form.get("decision")) or ""
+                ),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "chase_decision",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
 @router.post("/sessions/{session_id}/keeper/wounds/{actor_id}/resolve", response_class=HTMLResponse)
 async def web_app_keeper_wound_resolution(
     session_id: str,
@@ -18118,6 +18474,54 @@ async def web_app_keeper_wound_resolution(
             service=service,
             session_id=session_id,
             local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/chase/action",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_chase_action(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.perform_investigator_chase_action(
+            session_id,
+            InvestigatorChaseActionRequest(
+                actor_id=viewer_id,
+                skill_name=_normalize_form_text(form.get("skill_name")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "chase_action",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
