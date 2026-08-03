@@ -44,6 +44,7 @@ from coc_runner.domain.models import (
     CharacterStatEffect,
     CombatContext,
     CombatTurnEntry,
+    DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
     ImportCharacterHookSeedRequest,
@@ -71,6 +72,10 @@ from coc_runner.domain.models import (
     InvestigatorMeleeAttackResponse,
     InvestigatorOpposedCheckRequest,
     InvestigatorOpposedCheckResponse,
+    InvestigatorPushCheckRequest,
+    InvestigatorPushCheckRequestResponse,
+    InvestigatorPushedCheckExecutionRequest,
+    InvestigatorPushedCheckExecutionResponse,
     InvestigatorRangedAttackRequest,
     InvestigatorRangedAttackResponse,
     InvestigatorSanCheckRequest,
@@ -81,6 +86,11 @@ from coc_runner.domain.models import (
     ImportCheckpointResponse,
     KPDraftRequest,
     KeeperLiveControlRequest,
+    KeeperPushCheckDecision,
+    KeeperPushCheckDecisionRequest,
+    KeeperPushCheckDecisionResponse,
+    KeeperPushCheckAuthorizationCancelRequest,
+    KeeperPushCheckAuthorizationCancelResponse,
     KeeperSanCheckPromptCancelRequest,
     KeeperSanCheckPromptCancelResponse,
     KeeperSanCheckPromptRequest,
@@ -99,6 +109,10 @@ from coc_runner.domain.models import (
     KeeperPromptStatus,
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
+    INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
     LanguagePreference,
     ManualActionRequest,
     CompletedObjectiveRecord,
@@ -177,6 +191,12 @@ from coc_runner.application.san_check_workflow import (
     pending_san_check_prompts,
     require_pending_san_check_prompt,
 )
+from coc_runner.application.push_check_workflow import (
+    require_pending_push_check_authorization,
+    require_pending_push_check_request,
+    require_pushable_rule_check_receipt,
+    rule_check_receipt_by_id,
+)
 from coc_runner.application.session_projection_service import SessionProjectionService
 from coc_runner.error_details import (
     build_character_import_error_detail,
@@ -198,6 +218,19 @@ from knowledge.terminology import extract_term_matches, normalize_chinese_text
 
 
 _SAN_LOSS_EXPRESSION_PATTERN = re.compile(r"^(?:(\d+)|(\d+)d(\d+))$")
+_SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
+    {
+        DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
+        DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
+        DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
+        INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
+        KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
+        KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
+        KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
+        KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
+        KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+    }
+)
 
 
 def _roll_san_loss_value(expression: str) -> int:
@@ -2739,6 +2772,14 @@ class SessionService:
             request.language_preference, session.language_preference
         )
         try:
+            action_type = str(request.structured_action.get("type") or "").strip()
+            if action_type in _SERVER_MANAGED_PLAYER_ACTION_TYPES:
+                raise ValueError(
+                    self._message(
+                        "player_action_server_managed_type",
+                        effective_language,
+                    )
+                )
             current_time = datetime.now(timezone.utc)
             visible_to = self._normalize_visible_to(
                 actor_id=request.actor_id,
@@ -3204,6 +3245,671 @@ class SessionService:
                     code="attribute_check_invalid",
                     message=message,
                     scope="attribute_check_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def request_investigator_pushed_check(
+        self,
+        session_id: str,
+        request: InvestigatorPushCheckRequest,
+    ) -> InvestigatorPushCheckRequestResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "actor_id": request.actor_id,
+            "rule_check_receipt_action_id": request.rule_check_receipt_action_id,
+        }
+        try:
+            participant = self._get_participant(
+                session,
+                request.actor_id,
+                language=effective_language,
+            )
+            if session.status == SessionStatus.COMPLETED:
+                raise ValueError("push_check_session_completed")
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            receipt = require_pushable_rule_check_receipt(
+                session.authoritative_actions,
+                receipt_action_id=request.rule_check_receipt_action_id,
+                actor_id=request.actor_id,
+            )
+            justification = request.justification.strip()
+            payload = receipt.structured_action
+            current_time = datetime.now(timezone.utc)
+            request_text = (
+                f"{participant.display_name} 希望以“{justification}”孤注一掷，"
+                f"重试失败的{payload['check_label']}检定；等待 Keeper 锁定失败后果。"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    f"{participant.display_name} requested a pushed retry of the failed "
+                    f"{payload['check_label']} check by \"{justification}\"; Keeper must "
+                    "lock the failure consequence first."
+                )
+            )
+            push_request = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.HUMAN_PLAYER,
+                actor_id=request.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+                visible_to=[request.actor_id],
+                text=request_text,
+                structured_action={
+                    "type": INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
+                    "request_version": 1,
+                    "target_actor_id": request.actor_id,
+                    "rule_check_receipt_action_id": receipt.action_id,
+                    "source_player_action_id": payload.get("source_player_action_id"),
+                    "check_kind": payload["check_kind"],
+                    "check_label": payload["check_label"],
+                    "target_value": payload["target_value"],
+                    "bonus_dice": payload.get("bonus_dice", 0),
+                    "penalty_dice": payload.get("penalty_dice", 0),
+                    "original_roll": payload.get("roll"),
+                    "justification": justification,
+                    "keeper_decision_required": True,
+                    "requested_at_state_version": session.state_version + 1,
+                },
+                effects=ActionEffects(),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._append_authoritative_fact(
+                session=session,
+                authoritative_action=push_request,
+                event_type=EventType.PLAYER_ACTION,
+                current_time=current_time,
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="investigator_push_check_requested",
+                language=effective_language,
+            )
+            return InvestigatorPushCheckRequestResponse(
+                message=self._message("push_check_requested", effective_language),
+                session_id=session.session_id,
+                viewer_id=request.actor_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                rule_check_receipt_action_id=receipt.action_id,
+                push_request_action_id=push_request.action_id,
+                authoritative_event=authoritative_event,
+                authoritative_action=push_request,
+            )
+        except PermissionError as exc:
+            raise PermissionError(
+                build_session_action_error_detail(
+                    code="push_check_receipt_actor_mismatch",
+                    message=self._message(
+                        "push_check_receipt_actor_mismatch",
+                        effective_language,
+                    ),
+                    scope="push_check_permission",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                "push_check_already_requested"
+                if marker == "push_check_already_requested"
+                else "push_check_state_conflict"
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="push_check_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = marker if marker in {
+                "push_check_receipt_not_found",
+                "push_check_receipt_not_eligible",
+                "push_check_session_completed",
+            } else "push_check_invalid"
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="push_check_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def decide_investigator_pushed_check(
+        self,
+        session_id: str,
+        request: KeeperPushCheckDecisionRequest,
+        *,
+        push_request_action_id: str,
+    ) -> KeeperPushCheckDecisionResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+            "push_request_action_id": push_request_action_id,
+        }
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="push_check_operator_not_authorized",
+                message=self._message(
+                    "push_check_operator_not_authorized",
+                    effective_language,
+                ),
+                scope="push_check_permission",
+                **error_context,
+            ),
+        )
+        try:
+            if session.status == SessionStatus.COMPLETED:
+                raise ValueError("push_check_session_completed")
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            push_request = require_pending_push_check_request(
+                session.authoritative_actions,
+                push_request_action_id=push_request_action_id,
+            )
+            request_payload = push_request.structured_action
+            target_actor_id = str(request_payload["target_actor_id"])
+            target = self._get_participant(
+                session,
+                target_actor_id,
+                language=effective_language,
+            )
+            receipt = rule_check_receipt_by_id(
+                session.authoritative_actions,
+                str(request_payload["rule_check_receipt_action_id"]),
+            )
+            failure_consequence = (request.failure_consequence or "").strip()
+            approved = request.decision == KeeperPushCheckDecision.APPROVE
+            decision_type = (
+                KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE
+                if approved
+                else KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE
+            )
+            current_time = datetime.now(timezone.utc)
+            if effective_language == LanguagePreference.ZH_CN:
+                decision_text = (
+                    f"Keeper 已批准 {target.display_name} 孤注一掷重试"
+                    f"{request_payload['check_label']}；若再次失败，后果为："
+                    f"{failure_consequence}。"
+                    if approved
+                    else f"Keeper 已拒绝 {target.display_name} 的孤注一掷请求。"
+                )
+            else:
+                decision_text = (
+                    f"Keeper approved {target.display_name}'s pushed "
+                    f"{request_payload['check_label']} retry. On another failure: "
+                    f"{failure_consequence}."
+                    if approved
+                    else f"Keeper rejected {target.display_name}'s pushed check request."
+                )
+            decision_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+                visible_to=[target_actor_id],
+                text=decision_text,
+                structured_action={
+                    "type": decision_type,
+                    "decision_version": 1,
+                    "decision": request.decision.value,
+                    "target_actor_id": target_actor_id,
+                    "push_request_action_id": push_request.action_id,
+                    "rule_check_receipt_action_id": receipt.action_id,
+                    "source_player_action_id": request_payload.get(
+                        "source_player_action_id"
+                    ),
+                    "check_kind": request_payload["check_kind"],
+                    "check_label": request_payload["check_label"],
+                    "target_value": request_payload["target_value"],
+                    "bonus_dice": request_payload.get("bonus_dice", 0),
+                    "penalty_dice": request_payload.get("penalty_dice", 0),
+                    "failure_consequence": failure_consequence or None,
+                    "player_parameters_locked": approved,
+                    "authorized_at_state_version": (
+                        session.state_version + 1 if approved else None
+                    ),
+                },
+                effects=ActionEffects(),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._append_authoritative_fact(
+                session=session,
+                authoritative_action=decision_action,
+                event_type=EventType.MANUAL_ACTION,
+                current_time=current_time,
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=push_request.action_id,
+                current_time=current_time,
+                details={
+                    "control_type": "push_check_decision",
+                    "decision": request.decision.value,
+                    "target_actor_id": target_actor_id,
+                },
+            )
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason=f"keeper_push_check_{request.decision.value}",
+                language=effective_language,
+            )
+            return KeeperPushCheckDecisionResponse(
+                message=self._message(
+                    "push_check_authorized" if approved else "push_check_rejected",
+                    effective_language,
+                ),
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                push_request_action_id=push_request.action_id,
+                decision=request.decision,
+                authoritative_event=authoritative_event,
+                authoritative_action=decision_action,
+            )
+        except ConflictError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                "push_check_request_already_decided"
+                if marker == "push_check_request_already_decided"
+                else "push_check_state_conflict"
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="push_check_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = marker if marker in {
+                "push_check_request_not_found",
+                "push_check_session_completed",
+            } else "push_check_invalid"
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="push_check_decision",
+                    **error_context,
+                )
+            ) from exc
+
+    def cancel_investigator_pushed_check_authorization(
+        self,
+        session_id: str,
+        request: KeeperPushCheckAuthorizationCancelRequest,
+        *,
+        push_authorization_action_id: str,
+    ) -> KeeperPushCheckAuthorizationCancelResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+            "push_authorization_action_id": push_authorization_action_id,
+        }
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="push_check_operator_not_authorized",
+                message=self._message(
+                    "push_check_operator_not_authorized",
+                    effective_language,
+                ),
+                scope="push_check_permission",
+                **error_context,
+            ),
+        )
+        try:
+            if session.status == SessionStatus.COMPLETED:
+                raise ValueError("push_check_session_completed")
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            authorization = require_pending_push_check_authorization(
+                session.authoritative_actions,
+                authorization_action_id=push_authorization_action_id,
+            )
+            authorization_payload = authorization.structured_action
+            target_actor_id = str(authorization_payload["target_actor_id"])
+            target = self._get_participant(
+                session,
+                target_actor_id,
+                language=effective_language,
+            )
+            current_time = datetime.now(timezone.utc)
+            cancellation_text = (
+                f"Keeper 已撤销 {target.display_name} 的孤注一掷授权；没有进行重掷或应用失败后果。"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    f"Keeper withdrew {target.display_name}'s pushed-check authorization; "
+                    "no reroll or failure consequence was applied."
+                )
+            )
+            cancellation_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+                visible_to=[target_actor_id],
+                text=cancellation_text,
+                structured_action={
+                    "type": KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
+                    "cancellation_version": 1,
+                    "target_actor_id": target_actor_id,
+                    "push_request_action_id": authorization_payload[
+                        "push_request_action_id"
+                    ],
+                    "rule_check_receipt_action_id": authorization_payload[
+                        "rule_check_receipt_action_id"
+                    ],
+                    "push_authorization_action_id": authorization.action_id,
+                    "failure_consequence_applied": False,
+                    "reroll_performed": False,
+                },
+                effects=ActionEffects(),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._append_authoritative_fact(
+                session=session,
+                authoritative_action=cancellation_action,
+                event_type=EventType.MANUAL_ACTION,
+                current_time=current_time,
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=authorization.action_id,
+                current_time=current_time,
+                details={
+                    "control_type": "push_check_authorization_cancelled",
+                    "target_actor_id": target_actor_id,
+                },
+            )
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_push_check_authorization_cancelled",
+                language=effective_language,
+            )
+            return KeeperPushCheckAuthorizationCancelResponse(
+                message=self._message(
+                    "push_check_authorization_cancelled",
+                    effective_language,
+                ),
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                push_authorization_action_id=authorization.action_id,
+                authoritative_event=authoritative_event,
+                authoritative_action=cancellation_action,
+            )
+        except ConflictError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                "push_check_authorization_already_consumed"
+                if marker == "push_check_authorization_already_consumed"
+                else "push_check_state_conflict"
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="push_check_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = marker if marker in {
+                "push_check_authorization_not_found",
+                "push_check_session_completed",
+            } else "push_check_invalid"
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="push_check_cancellation",
+                    **error_context,
+                )
+            ) from exc
+
+    def perform_investigator_pushed_check(
+        self,
+        session_id: str,
+        request: InvestigatorPushedCheckExecutionRequest,
+    ) -> InvestigatorPushedCheckExecutionResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "actor_id": request.actor_id,
+            "push_authorization_action_id": request.push_authorization_action_id,
+        }
+        try:
+            participant = self._get_participant(
+                session,
+                request.actor_id,
+                language=effective_language,
+            )
+            if session.status == SessionStatus.COMPLETED:
+                raise ValueError("push_check_session_completed")
+            if request.expected_state_version is None:
+                raise ValueError("push_check_expected_version_required")
+            authorization = require_pending_push_check_authorization(
+                session.authoritative_actions,
+                authorization_action_id=request.push_authorization_action_id,
+                actor_id=request.actor_id,
+            )
+            payload = authorization.structured_action
+            authorized_at_state_version = int(
+                payload["authorized_at_state_version"]
+            )
+            if (
+                request.expected_state_version > session.state_version
+                or request.expected_state_version < authorized_at_state_version
+            ):
+                raise ConflictError("push_check_state_conflict")
+            expected_version = session.state_version
+            receipt = rule_check_receipt_by_id(
+                session.authoritative_actions,
+                str(payload["rule_check_receipt_action_id"]),
+            )
+            if receipt.actor_id != request.actor_id:
+                raise PermissionError("push_check_authorization_actor_mismatch")
+            check_kind = DiceCheckKind(str(payload["check_kind"]))
+            if check_kind not in {DiceCheckKind.SKILL, DiceCheckKind.ATTRIBUTE}:
+                raise ValueError("push_check_receipt_not_eligible")
+            check_label = str(payload["check_label"])
+            target_value = int(payload["target_value"])
+            failure_consequence = str(payload["failure_consequence"])
+            current_time = datetime.now(timezone.utc)
+            dice_result = self._execute_dice_check(
+                session_id=session.session_id,
+                actor_id=request.actor_id,
+                check_kind=check_kind,
+                label=check_label,
+                target_value=target_value,
+                language=effective_language,
+                bonus_dice=int(payload.get("bonus_dice") or 0),
+                penalty_dice=int(payload.get("penalty_dice") or 0),
+                pushed=True,
+            )
+            authoritative_event, authoritative_action = (
+                self._record_investigator_rule_check_receipt(
+                    session=session,
+                    actor_id=request.actor_id,
+                    check_kind=check_kind,
+                    check_label=check_label,
+                    target_value=target_value,
+                    dice_result=dice_result,
+                    source_player_action_id=(
+                        str(payload.get("source_player_action_id") or "") or None
+                    ),
+                    visibility_scope=receipt.visibility_scope,
+                    visible_to=list(receipt.visible_to),
+                    language=effective_language,
+                    current_time=current_time,
+                    receipt_action_type=(
+                        DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE
+                    ),
+                    rule_check_receipt_action_id=receipt.action_id,
+                    push_request_action_id=str(payload["push_request_action_id"]),
+                    push_authorization_action_id=authorization.action_id,
+                    push_failure_consequence=failure_consequence,
+                )
+            )
+            if not dice_result.success:
+                session.progress_state.queued_kp_prompts.append(
+                    QueuedKPPrompt(
+                        prompt_text=(
+                            f"{participant.display_name} 的孤注一掷{check_label}检定再次失败；"
+                            f"请 Keeper 人工裁定已锁定后果：{failure_consequence}。"
+                            if effective_language == LanguagePreference.ZH_CN
+                            else (
+                                f"{participant.display_name}'s pushed {check_label} check "
+                                f"failed again. Keeper must adjudicate the locked consequence: "
+                                f"{failure_consequence}."
+                            )
+                        ),
+                        beat_id=session.progress_state.current_beat,
+                        scene_id=session.current_scene.scene_id,
+                        source_action_id=authoritative_action.action_id,
+                        category="pushed_check_consequence",
+                        priority=KeeperPromptPriority.HIGH,
+                        assigned_to=session.keeper_id,
+                        notes=[failure_consequence],
+                        trigger_reason="pushed_check_failed",
+                        created_at=current_time,
+                        updated_at=current_time,
+                    )
+                )
+                session.progress_state.last_updated_at = current_time
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="investigator_pushed_check_receipt",
+                language=effective_language,
+            )
+            return InvestigatorPushedCheckExecutionResponse(
+                message=self._message("push_check_recorded", effective_language),
+                session_id=session.session_id,
+                viewer_id=request.actor_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                check_kind=check_kind.value,
+                check_label=check_label,
+                target_value=target_value,
+                failure_consequence=failure_consequence,
+                rule_check_receipt_action_id=receipt.action_id,
+                push_request_action_id=str(payload["push_request_action_id"]),
+                push_authorization_action_id=authorization.action_id,
+                roll=dice_result.roll,
+                success=dice_result.success,
+                authoritative_event=authoritative_event,
+                authoritative_action=authoritative_action,
+            )
+        except PermissionError as exc:
+            raise PermissionError(
+                build_session_action_error_detail(
+                    code="push_check_authorization_actor_mismatch",
+                    message=self._message(
+                        "push_check_authorization_actor_mismatch",
+                        effective_language,
+                    ),
+                    scope="push_check_permission",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                "push_check_authorization_already_consumed"
+                if marker == "push_check_authorization_already_consumed"
+                else "push_check_state_conflict"
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="push_check_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = marker if marker in {
+                "push_check_authorization_not_found",
+                "push_check_expected_version_required",
+                "push_check_receipt_not_eligible",
+                "push_check_session_completed",
+            } else "push_check_invalid"
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="push_check_execution",
                     **error_context,
                 )
             ) from exc
@@ -8195,23 +8901,33 @@ class SessionService:
         visible_to: list[str],
         language: LanguagePreference,
         current_time: datetime,
+        receipt_action_type: str = DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
+        rule_check_receipt_action_id: str | None = None,
+        push_request_action_id: str | None = None,
+        push_authorization_action_id: str | None = None,
+        push_failure_consequence: str | None = None,
     ) -> tuple[SessionEvent, AuthoritativeAction]:
         outcome_label = self._rule_check_outcome_label(
             dice_result.roll.outcome.value,
             language=language,
         )
+        pushed_label = (
+            "孤注一掷" if language == LanguagePreference.ZH_CN else "Pushed "
+        ) if dice_result.pushed else ""
         if language == LanguagePreference.ZH_CN:
             receipt_text = (
-                f"{check_label}检定：{dice_result.roll.total}/{target_value}，{outcome_label}。"
+                f"{pushed_label}{check_label}检定："
+                f"{dice_result.roll.total}/{target_value}，{outcome_label}。"
                 "规则结果已记录；叙事后果仍待 Keeper 审查。"
             )
         else:
             receipt_text = (
-                f"{check_label} check: {dice_result.roll.total}/{target_value}, {outcome_label}. "
+                f"{pushed_label}{check_label} check: "
+                f"{dice_result.roll.total}/{target_value}, {outcome_label}. "
                 "The deterministic result is recorded; narrative consequences still require Keeper review."
             )
         structured_action: dict[str, Any] = {
-            "type": DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
+            "type": receipt_action_type,
             "receipt_version": 1,
             "check_kind": check_kind.value,
             "check_label": check_label,
@@ -8229,6 +8945,23 @@ class SessionService:
         }
         if source_player_action_id is not None:
             structured_action["source_player_action_id"] = source_player_action_id
+        if rule_check_receipt_action_id is not None:
+            structured_action["rule_check_receipt_action_id"] = (
+                rule_check_receipt_action_id
+            )
+        if push_request_action_id is not None:
+            structured_action["push_request_action_id"] = push_request_action_id
+        if push_authorization_action_id is not None:
+            structured_action["push_authorization_action_id"] = (
+                push_authorization_action_id
+            )
+        if push_failure_consequence is not None:
+            structured_action["push_failure_consequence"] = (
+                push_failure_consequence
+            )
+            structured_action["pushed_failure_consequence_review_required"] = (
+                dice_result.pushed and not dice_result.success
+            )
         authoritative_action = self._build_authoritative_action(
             source_type=AuthoritativeActionSource.HUMAN_PLAYER,
             actor_id=actor_id,
@@ -10978,6 +11711,7 @@ class SessionService:
             "session_created_detail": "会话已创建：{title}",
             "session_start_invalid": "会话初始化校验失败",
             "player_action_recorded": "已记录玩家行动",
+            "player_action_server_managed_type": "该结构化行动类型只能由确定性规则服务创建。",
             "skill_check_recorded": "已完成技能检定",
             "skill_check_session_completed": "本局已结束，当前页面不再进行新的技能检定。",
             "skill_check_no_skills": "当前角色没有可用于快速检定的技能。",
@@ -10985,6 +11719,25 @@ class SessionService:
             "attribute_check_recorded": "已完成属性检定",
             "attribute_check_session_completed": "本局已结束，当前页面不再进行新的属性检定。",
             "attribute_check_attribute_not_found": "属性“{attribute_name}”不在当前角色的基础属性列表中。",
+            "push_check_requested": "已提交孤注一掷请求，等待 Keeper 锁定失败后果",
+            "push_check_authorized": "Keeper 已批准孤注一掷请求并锁定失败后果",
+            "push_check_authorization_cancelled": "Keeper 已撤销孤注一掷授权，未进行重掷",
+            "push_check_rejected": "Keeper 已拒绝孤注一掷请求，未进行重掷",
+            "push_check_recorded": "已完成一次性孤注一掷重掷",
+            "push_check_operator_not_authorized": "只有本局 Keeper 可以批准或拒绝孤注一掷请求。",
+            "push_check_receipt_actor_mismatch": "这条失败检定回执不属于当前调查员。",
+            "push_check_authorization_actor_mismatch": "这条孤注一掷授权不属于当前调查员。",
+            "push_check_already_requested": "这条失败检定已经提交过孤注一掷请求。",
+            "push_check_request_already_decided": "这条孤注一掷请求已经由 Keeper 决定。",
+            "push_check_authorization_already_consumed": "这条孤注一掷授权已经执行。",
+            "push_check_receipt_not_found": "未找到原始失败检定回执。",
+            "push_check_receipt_not_eligible": "只有尚未重试的失败技能或属性检定可以孤注一掷。",
+            "push_check_request_not_found": "未找到孤注一掷请求。",
+            "push_check_authorization_not_found": "未找到 Keeper 的孤注一掷授权。",
+            "push_check_expected_version_required": "孤注一掷授权缺少页面状态版本，请刷新后重试。",
+            "push_check_state_conflict": "孤注一掷页面已过期，请刷新后重试。",
+            "push_check_session_completed": "本局已结束，当前页面不再接受孤注一掷请求或重掷。",
+            "push_check_invalid": "孤注一掷请求参数无效。",
             "opposed_check_recorded": "已完成对抗检定",
             "opposed_check_session_completed": "本局已结束，当前页面不再进行新的对抗检定。",
             "melee_attack_recorded": "已完成近战攻击判定",
@@ -11165,6 +11918,7 @@ class SessionService:
             "session_created_detail": "Session created: {title}",
             "session_start_invalid": "Session bootstrap validation failed",
             "player_action_recorded": "Player action recorded",
+            "player_action_server_managed_type": "This structured action type may only be created by the deterministic rules service.",
             "skill_check_recorded": "Skill check completed",
             "skill_check_session_completed": "This session is completed and no longer accepts new skill checks.",
             "skill_check_no_skills": "This character has no skills available for quick checks.",
@@ -11172,6 +11926,25 @@ class SessionService:
             "attribute_check_recorded": "Attribute check completed",
             "attribute_check_session_completed": "This session is completed and no longer accepts new attribute checks.",
             "attribute_check_attribute_not_found": "Attribute {attribute_name} is not available on this character.",
+            "push_check_requested": "Pushed-check request submitted; waiting for Keeper stakes",
+            "push_check_authorized": "Keeper approved the pushed check and locked its failure consequence",
+            "push_check_authorization_cancelled": "Keeper withdrew the pushed-check authorization without a reroll",
+            "push_check_rejected": "Keeper rejected the pushed check without a reroll",
+            "push_check_recorded": "One-time pushed check completed",
+            "push_check_operator_not_authorized": "Only the session Keeper may approve or reject pushed checks.",
+            "push_check_receipt_actor_mismatch": "This failed check receipt does not belong to the current investigator.",
+            "push_check_authorization_actor_mismatch": "This pushed-check authorization does not belong to the current investigator.",
+            "push_check_already_requested": "This failed check already has a pushed-check request.",
+            "push_check_request_already_decided": "Keeper already decided this pushed-check request.",
+            "push_check_authorization_already_consumed": "This pushed-check authorization was already consumed.",
+            "push_check_receipt_not_found": "The original failed check receipt was not found.",
+            "push_check_receipt_not_eligible": "Only an unpushed failed skill or attribute check may be pushed.",
+            "push_check_request_not_found": "The pushed-check request was not found.",
+            "push_check_authorization_not_found": "The Keeper pushed-check authorization was not found.",
+            "push_check_expected_version_required": "The pushed-check authorization is missing its page state version; reload and try again.",
+            "push_check_state_conflict": "The pushed-check page is stale; reload and try again.",
+            "push_check_session_completed": "This session is completed and no longer accepts pushed-check requests or rerolls.",
+            "push_check_invalid": "Pushed-check request is invalid.",
             "opposed_check_recorded": "Opposed check completed",
             "opposed_check_session_completed": "This session is completed and no longer accepts new opposed checks.",
             "melee_attack_recorded": "Melee attack check completed",

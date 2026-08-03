@@ -9,6 +9,11 @@ from urllib.parse import unquote, urlsplit
 from coc_runner.application.san_check_workflow import (
     rebasable_san_check_action_count,
 )
+from coc_runner.application.push_check_workflow import (
+    effective_rule_check_receipt,
+    has_open_push_check_workflow,
+    rebasable_push_check_action_count,
+)
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     ActionEffects,
@@ -199,11 +204,15 @@ def build_fog_harbor_demo_round_token(session: SessionState) -> str:
     rebasable_san_prompt_count = rebasable_san_check_action_count(
         session.authoritative_actions
     )
+    rebasable_push_check_count = rebasable_push_check_action_count(
+        session.authoritative_actions
+    )
     normalized_state_version = (
         session.state_version
         - rebasable_declaration_count
         - rebasable_receipt_count
         - rebasable_san_prompt_count
+        - rebasable_push_check_count
     )
     payload = {
         "session_id": session.session_id,
@@ -347,6 +356,8 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
         for clue in session.scenario.clues
     ):
         raise ValueError("demo_play_loop_no_unresolved_clue")
+    if has_open_push_check_workflow(session.authoritative_actions):
+        raise ConflictError("demo_play_loop_push_check_waiting_for_decision")
 
     batch = inspect_fog_harbor_demo_round(session)
     if not batch.source_actions:
@@ -376,7 +387,12 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
     if len(source_actor_ids) > 1:
         draft_text = f"本轮由 {len(source_actor_ids)} 名调查员协同行动。{draft_text}"
     rule_check_summaries = [
-        _rule_check_receipt_summary(receipt)
+        _rule_check_receipt_summary(
+            effective_rule_check_receipt(
+                session.authoritative_actions,
+                receipt,
+            )
+        )
         for receipt in batch.rule_check_receipts
     ]
     failed_rule_check_count = sum(

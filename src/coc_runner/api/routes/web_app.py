@@ -78,17 +78,27 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
     AuditActionType,
+    DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
     InvestigatorAttributeCheckRequest,
     InvestigatorView,
     InvestigatorDamageResolutionRequest,
     InvestigatorFirstAidRequest,
     InvestigatorMeleeAttackRequest,
+    InvestigatorPushCheckRequest,
+    InvestigatorPushedCheckExecutionRequest,
     InvestigatorRangedAttackRequest,
     InvestigatorSanCheckRequest,
     InvestigatorSkillCheckRequest,
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+    INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
+    KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
+    KeeperPushCheckDecisionRequest,
+    KeeperPushCheckAuthorizationCancelRequest,
     KeeperSanCheckPromptCancelRequest,
     KeeperSanCheckPromptRequest,
     KeeperWoundResolution,
@@ -123,6 +133,11 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "san-check-requested": "Keeper 已创建一次性理智检定请求；参数已锁定，尚未掷骰或改变 SAN。",
     "san-check-cancelled": "理智检定请求已取消；没有掷骰或状态变更。",
     "san-check-resolved": "理智检定已按 Keeper 锁定参数结算；刷新页面不会重复掷骰。",
+    "push-check-requested": "孤注一掷请求已提交；尚未重掷，等待 Keeper 锁定失败后果。",
+    "push-check-authorized": "Keeper 已批准孤注一掷并锁定失败后果；等待调查员执行一次。",
+    "push-check-cancelled": "Keeper 已撤销孤注一掷授权；没有重掷或应用失败后果。",
+    "push-check-rejected": "Keeper 已拒绝孤注一掷；没有进行重掷或状态变更。",
+    "push-check-resolved": "孤注一掷已结算一次；刷新页面不会重复掷骰。",
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
@@ -140,6 +155,13 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "san-check-wrong-target": "这条理智检定请求不属于当前调查员，未进行掷骰。",
     "san-check-already-closed": "这条理智检定请求已执行或取消，未重复掷骰。",
     "san-check-session-not-active": "只有进行中的会话可以创建或执行理智检定请求。",
+    "push-check-not-eligible": "这条检定不能孤注一掷；仅支持尚未重试的失败技能或属性检定。",
+    "push-check-not-found": "未找到对应的孤注一掷请求或授权，未进行重掷。",
+    "push-check-wrong-actor": "这条孤注一掷记录不属于当前调查员，未进行重掷。",
+    "push-check-already-requested": "这条失败检定已经提交过孤注一掷请求。",
+    "push-check-already-decided": "这条孤注一掷请求已经由 Keeper 决定。",
+    "push-check-already-consumed": "这条孤注一掷授权已经执行，未重复掷骰。",
+    "push-check-waiting": "仍有孤注一掷请求等待 Keeper 决定或调查员执行，尚未准备本轮草稿。",
     "operation-rejected": "操作未执行；请刷新页面并检查当前会话状态。",
 }
 
@@ -166,6 +188,22 @@ def _demo_loop_redirect(
 
 def _demo_loop_error_code(exc: BaseException) -> str:
     marker = str(exc)
+    if "push_check_state_conflict" in marker or "push_check_expected_version_required" in marker:
+        return "stale-state"
+    if "push_check_receipt_not_eligible" in marker:
+        return "push-check-not-eligible"
+    if "push_check_receipt_not_found" in marker or "push_check_request_not_found" in marker or "push_check_authorization_not_found" in marker:
+        return "push-check-not-found"
+    if "push_check_receipt_actor_mismatch" in marker or "push_check_authorization_actor_mismatch" in marker:
+        return "push-check-wrong-actor"
+    if "push_check_already_requested" in marker:
+        return "push-check-already-requested"
+    if "push_check_request_already_decided" in marker:
+        return "push-check-already-decided"
+    if "push_check_authorization_already_consumed" in marker:
+        return "push-check-already-consumed"
+    if "push_check_waiting_for_decision" in marker:
+        return "push-check-waiting"
     if (
         "san_check_prompt_state_conflict" in marker
         or "san_check_state_conflict" in marker
@@ -10294,7 +10332,11 @@ def _render_session_overview_page(*, session_id: str, snapshot: dict[str, Any]) 
                 </div>
               </div>
               <div class="card-list">
-                {_render_event_cards(list(reversed(snapshot.get('timeline') or [])), empty_text='当前还没有可展示的推进记录。', limit=5)}
+                {_render_public_event_cards(
+                    list(reversed(_public_recap_items(list(snapshot.get('timeline') or [])))),
+                    empty_text='当前还没有玩家可见的推进记录。',
+                    limit=5,
+                )}
               </div>
             </section>
             <section class="surface">
@@ -11075,6 +11117,73 @@ def _render_keeper_san_check_controls(
     """
 
 
+def _render_keeper_push_check_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+    participant_by_id: dict[str, dict[str, Any]],
+    workflow: dict[str, list[dict[str, Any]]],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    pending_requests = workflow.get("pending_requests") or []
+    pending_authorizations = workflow.get("pending_authorizations") or []
+    request_cards = "".join(
+        f"""
+        <article class="list-card">
+          <div class="list-head">
+            <h4>{escape(str((participant_by_id.get(str(item.get('actor_id') or '')) or {}).get('display_name') or item.get('actor_id') or '调查员'))}</h4>
+            <span class="tag warn">等待 Keeper 决定</span>
+          </div>
+          <p><strong>失败检定：</strong>{escape(str((item.get('receipt') or {}).get('check_label') or '—'))} · {escape(str((item.get('receipt') or {}).get('roll_total') or '—'))}/{escape(str((item.get('receipt') or {}).get('target_value') or '—'))}</p>
+          <p><strong>重试方式：</strong>{escape(str(item.get('justification') or '—'))}</p>
+          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/push-check-requests/{escape(str(item.get('action_id') or ''), quote=True)}/decision">
+            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <label>再次失败的后果<input type="text" name="failure_consequence" maxlength="300" placeholder="批准前必须明确，例如：惊动守卫并失去这条潜入路径" /></label>
+            <div class="inline-form-grid">
+              <button class="button-button secondary" type="submit" name="decision" value="approve">批准并锁定后果</button>
+              <button class="button-button ghost" type="submit" name="decision" value="reject">拒绝这次重试</button>
+            </div>
+          </form>
+        </article>
+        """
+        for item in pending_requests
+    )
+    authorization_cards = "".join(
+        f"""
+        <article class="list-card">
+          <div class="list-head">
+            <h4>{escape(str((participant_by_id.get(str(item.get('actor_id') or '')) or {}).get('display_name') or item.get('actor_id') or '调查员'))}</h4>
+            <span class="tag">已批准 · 等待执行</span>
+          </div>
+          <p><strong>锁定检定：</strong>{escape(str((item.get('receipt') or {}).get('check_label') or '—'))} ({escape(str((item.get('receipt') or {}).get('target_value') or '—'))})</p>
+          <p><strong>失败后果：</strong>{escape(str(item.get('failure_consequence') or '—'))}</p>
+          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/push-check-authorizations/{escape(str(item.get('authorization_action_id') or ''), quote=True)}/cancel">
+            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <button class="button-button ghost" type="submit">撤销这次授权</button>
+          </form>
+        </article>
+        """
+        for item in pending_authorizations
+    )
+    cards = request_cards + authorization_cards
+    return f"""
+      <article id="keeper-push-check-control" class="list-card">
+        <div class="list-head">
+          <div>
+            <p class="eyebrow">Keeper-supervised rules</p>
+            <h3>孤注一掷审批</h3>
+          </div>
+          <span class="tag">{escape(str(len(pending_requests) + len(pending_authorizations)))} 条进行中</span>
+        </div>
+        <p>调查员只能重试一条真实失败回执；Keeper 必须先批准并写明再次失败的后果。</p>
+        <div class="card-list">{cards or '<p class="empty">当前没有等待决定或执行的孤注一掷。</p>'}</div>
+      </article>
+    """
+
+
 def _render_keeper_combat_controls(
     *,
     session_id: str,
@@ -11495,6 +11604,13 @@ def _render_keeper_workspace_page(
             if isinstance(action, dict)
         ]
     )
+    push_check_workflow = _push_check_workflow_payloads(
+        [
+            action
+            for action in keeper_view.get("visible_authoritative_actions") or []
+            if isinstance(action, dict)
+        ]
+    )
     current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
     turn_order = combat_context.get("turn_order") or []
     next_actor = None
@@ -11600,6 +11716,11 @@ def _render_keeper_workspace_page(
               <strong>{escape(str(len(pending_san_check_prompts)))}</strong>
               <span>待调查员执行</span>
             </article>
+            <article class="metric">
+              <p class="metric-label">Pushed Checks</p>
+              <strong>{escape(str(len(push_check_workflow.get('pending_requests') or []) + len(push_check_workflow.get('pending_authorizations') or [])))}</strong>
+              <span>等待决定或执行</span>
+            </article>
           </div>
         </section>
         <section class="surface">
@@ -11613,6 +11734,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_san_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_san_check_prompts)}
+            {_render_keeper_push_check_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=push_check_workflow)}
             <article class="list-card">
               <div class="list-head">
                 <h3>Prompt / Rules / Knowledge</h3>
@@ -11937,6 +12059,131 @@ def _pending_san_check_prompt_payloads(
     return pending
 
 
+def _push_check_workflow_payloads(
+    actions: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    actions_by_id = {
+        str(action.get("action_id") or ""): action
+        for action in actions
+        if isinstance(action, dict) and action.get("action_id")
+    }
+    rule_receipts = {
+        action_id: action
+        for action_id, action in actions_by_id.items()
+        if action.get("source_type") == "human_player"
+        and action.get("actor_type") == "investigator"
+        and isinstance(action.get("structured_action"), dict)
+        and action["structured_action"].get("type")
+        == DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
+    }
+    requests = {
+        action_id: action
+        for action_id, action in actions_by_id.items()
+        if isinstance(action.get("structured_action"), dict)
+        and action["structured_action"].get("type")
+        == INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE
+    }
+    decisions_by_request_id: dict[str, dict[str, Any]] = {}
+    for action in actions_by_id.values():
+        structured = action.get("structured_action")
+        if not isinstance(structured, dict) or structured.get("type") not in {
+            KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
+            KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
+        }:
+            continue
+        request_action_id = str(structured.get("push_request_action_id") or "")
+        if request_action_id:
+            decisions_by_request_id[request_action_id] = action
+    pushed_by_authorization_id = {
+        str(action["structured_action"].get("push_authorization_action_id") or ""): action
+        for action in actions_by_id.values()
+        if isinstance(action.get("structured_action"), dict)
+        and action["structured_action"].get("type")
+        == DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE
+    }
+    cancelled_authorization_ids = {
+        str(action["structured_action"].get("push_authorization_action_id") or "")
+        for action in actions_by_id.values()
+        if isinstance(action.get("structured_action"), dict)
+        and action["structured_action"].get("type")
+        == KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE
+    }
+    requested_receipt_ids = {
+        str(action["structured_action"].get("rule_check_receipt_action_id") or "")
+        for action in requests.values()
+    }
+
+    def receipt_payload(action: dict[str, Any]) -> dict[str, Any]:
+        structured = action.get("structured_action") or {}
+        roll = structured.get("roll") if isinstance(structured.get("roll"), dict) else {}
+        return {
+            "action_id": str(action.get("action_id") or ""),
+            "actor_id": str(action.get("actor_id") or ""),
+            "check_kind": str(structured.get("check_kind") or ""),
+            "check_label": str(structured.get("check_label") or ""),
+            "target_value": int(structured.get("target_value") or 0),
+            "roll_total": int(roll.get("total") or 0),
+            "outcome": str(roll.get("outcome") or ""),
+            "success": bool(structured.get("success")),
+            "bonus_dice": int(structured.get("bonus_dice") or 0),
+            "penalty_dice": int(structured.get("penalty_dice") or 0),
+        }
+
+    eligible = [
+        receipt_payload(receipt)
+        for receipt_id, receipt in rule_receipts.items()
+        if receipt_id not in requested_receipt_ids
+        and not bool(receipt["structured_action"].get("success"))
+        and not bool(receipt["structured_action"].get("pushed"))
+        and receipt["structured_action"].get("check_kind") in {"skill", "attribute"}
+    ]
+    pending_requests: list[dict[str, Any]] = []
+    pending_authorizations: list[dict[str, Any]] = []
+    for request_action_id, request_action in requests.items():
+        request_structured = request_action.get("structured_action") or {}
+        receipt_id = str(
+            request_structured.get("rule_check_receipt_action_id") or ""
+        )
+        receipt = rule_receipts.get(receipt_id)
+        if receipt is None:
+            continue
+        item = {
+            "action_id": request_action_id,
+            "actor_id": str(request_action.get("actor_id") or ""),
+            "justification": str(request_structured.get("justification") or ""),
+            "receipt": receipt_payload(receipt),
+        }
+        decision = decisions_by_request_id.get(request_action_id)
+        if decision is None:
+            pending_requests.append(item)
+            continue
+        decision_structured = decision.get("structured_action") or {}
+        if (
+            decision_structured.get("type")
+            != KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE
+            or str(decision.get("action_id") or "") in pushed_by_authorization_id
+            or str(decision.get("action_id") or "") in cancelled_authorization_ids
+        ):
+            continue
+        pending_authorizations.append(
+            {
+                **item,
+                "authorization_action_id": str(decision.get("action_id") or ""),
+                "failure_consequence": str(
+                    decision_structured.get("failure_consequence") or ""
+                ),
+                "authorized_at_state_version": int(
+                    decision_structured.get("authorized_at_state_version") or 0
+                ),
+            }
+        )
+    return {
+        "eligible_receipts": eligible,
+        "pending_requests": pending_requests,
+        "pending_authorizations": pending_authorizations,
+    }
+
+
 def _render_investigator_operation_result(action_result: dict[str, Any] | None) -> str:
     if not action_result:
         return ""
@@ -12066,22 +12313,17 @@ def _render_investigator_skill_form(
           技能
           <select name="skill_name">{options}</select>
         </label>
-        <div class="field-grid">
-          <label>
-            奖惩骰
-            <select name="dice_modifier">
-              <option value="normal">普通检定</option>
-              <option value="bonus_1">奖励骰 x1</option>
-              <option value="bonus_2">奖励骰 x2</option>
-              <option value="penalty_1">惩罚骰 x1</option>
-              <option value="penalty_2">惩罚骰 x2</option>
-            </select>
-          </label>
-          <label class="checkbox-line">
-            <input type="checkbox" name="pushed" value="true" />
-            pushed
-          </label>
-        </div>
+        <label>
+          奖惩骰
+          <select name="dice_modifier">
+            <option value="normal">普通检定</option>
+            <option value="bonus_1">奖励骰 x1</option>
+            <option value="bonus_2">奖励骰 x2</option>
+            <option value="penalty_1">惩罚骰 x1</option>
+            <option value="penalty_2">惩罚骰 x2</option>
+          </select>
+        </label>
+        <p class="helper">初次检定不能直接标记 pushed。失败后可在“孤注一掷”区说明新的尝试方式，由 Keeper 锁定后果。</p>
         <button class="button-button secondary" type="submit">技能检定</button>
       </form>
     """
@@ -12119,24 +12361,106 @@ def _render_investigator_attribute_form(
           属性
           <select name="attribute_name">{options}</select>
         </label>
-        <div class="field-grid">
-          <label>
-            奖惩骰
-            <select name="dice_modifier">
-              <option value="normal">普通检定</option>
-              <option value="bonus_1">奖励骰 x1</option>
-              <option value="bonus_2">奖励骰 x2</option>
-              <option value="penalty_1">惩罚骰 x1</option>
-              <option value="penalty_2">惩罚骰 x2</option>
-            </select>
-          </label>
-          <label class="checkbox-line">
-            <input type="checkbox" name="pushed" value="true" />
-            pushed
-          </label>
-        </div>
+        <label>
+          奖惩骰
+          <select name="dice_modifier">
+            <option value="normal">普通检定</option>
+            <option value="bonus_1">奖励骰 x1</option>
+            <option value="bonus_2">奖励骰 x2</option>
+            <option value="penalty_1">惩罚骰 x1</option>
+            <option value="penalty_2">惩罚骰 x2</option>
+          </select>
+        </label>
+        <p class="helper">初次检定不能直接标记 pushed。失败后可在“孤注一掷”区说明新的尝试方式，由 Keeper 锁定后果。</p>
         <button class="button-button secondary" type="submit">属性检定</button>
       </form>
+    """
+
+
+def _render_investigator_push_check_controls(
+    *,
+    session_id: str,
+    viewer_id: str,
+    session_status: str,
+    state_version: int,
+    workflow: dict[str, list[dict[str, Any]]],
+) -> str:
+    eligible = [
+        item
+        for item in workflow.get("eligible_receipts") or []
+        if item.get("actor_id") == viewer_id
+    ]
+    pending_requests = [
+        item
+        for item in workflow.get("pending_requests") or []
+        if item.get("actor_id") == viewer_id
+    ]
+    pending_authorizations = [
+        item
+        for item in workflow.get("pending_authorizations") or []
+        if item.get("actor_id") == viewer_id
+    ]
+    request_cards = ""
+    if session_status != SessionStatus.COMPLETED.value:
+        request_cards = "".join(
+            f"""
+            <article class="list-card">
+              <div class="list-head">
+                <h4>{escape(str(item.get('check_label') or '检定'))}</h4>
+                <span class="tag warn">失败 {escape(str(item.get('roll_total') or '—'))}/{escape(str(item.get('target_value') or '—'))}</span>
+              </div>
+              <p>如果你能说明一种更冒险、不同于原尝试的方法，可以请求 Keeper 允许一次孤注一掷。</p>
+              <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/push-check-requests">
+                <input type="hidden" name="rule_check_receipt_action_id" value="{escape(str(item.get('action_id') or ''), quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <label>你打算如何冒险重试？<textarea name="justification" minlength="3" maxlength="300" required placeholder="例如：我不再远看，而是冒险翻过湿滑栏杆，贴近检查刻痕。"></textarea></label>
+                <button class="button-button secondary" type="submit">请求孤注一掷</button>
+              </form>
+            </article>
+            """
+            for item in eligible[-4:]
+        )
+    waiting_cards = "".join(
+        f"""
+        <article class="list-card">
+          <div class="list-head">
+            <h4>{escape(str((item.get('receipt') or {}).get('check_label') or '检定'))}</h4>
+            <span class="tag warn">等待 Keeper 决定</span>
+          </div>
+          <p><strong>你的重试方式：</strong>{escape(str(item.get('justification') or '—'))}</p>
+          <p>尚未重掷，也没有应用任何失败后果。</p>
+        </article>
+        """
+        for item in pending_requests
+    )
+    authorization_cards = "".join(
+        f"""
+        <article class="list-card">
+          <div class="list-head">
+            <h4>{escape(str((item.get('receipt') or {}).get('check_label') or '检定'))}</h4>
+            <span class="tag">Keeper 已批准</span>
+          </div>
+          <p><strong>锁定失败后果：</strong>{escape(str(item.get('failure_consequence') or '—'))}</p>
+          <p>检定值与奖惩骰沿用原失败回执；你只能执行一次，不能改写参数。</p>
+          <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/push-check-authorizations/{escape(str(item.get('authorization_action_id') or ''), quote=True)}/execute">
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <button class="button-button secondary" type="submit">执行一次孤注一掷</button>
+          </form>
+        </article>
+        """
+        for item in pending_authorizations
+        if session_status != SessionStatus.COMPLETED.value
+    )
+    cards = request_cards + waiting_cards + authorization_cards
+    return f"""
+      <article id="investigator-push-check-control" class="list-card">
+        <div class="list-head">
+          <h3>孤注一掷</h3>
+          <span class="tag">Keeper 监督</span>
+        </div>
+        <p>只有失败的技能或属性检定可请求一次；Keeper 批准并锁定再次失败的后果后才会重掷。</p>
+        <div class="card-list">{cards or '<p class="empty">当前没有可请求或待执行的孤注一掷。</p>'}</div>
+      </article>
     """
 
 
@@ -12872,6 +13196,13 @@ def _render_investigator_workspace_page(
         ),
         None,
     )
+    push_check_workflow = _push_check_workflow_payloads(
+        [
+            action
+            for action in view.get("visible_authoritative_actions") or []
+            if isinstance(action, dict)
+        ]
+    )
     completed_notice = (
         """
         <section class="feedback-panel">
@@ -12997,6 +13328,13 @@ def _render_investigator_workspace_page(
                   )}
                 </article>
               </div>
+              {_render_investigator_push_check_controls(
+                  session_id=session_id,
+                  viewer_id=viewer_id,
+                  session_status=session_status,
+                  state_version=int(view.get('state_version') or 0),
+                  workflow=push_check_workflow,
+              )}
             </section>
           </div>
           <div class="card-list">
@@ -17132,6 +17470,96 @@ async def web_app_keeper_san_check_prompt_cancel(
         )
 
 
+@router.post(
+    "/sessions/{session_id}/keeper/push-check-requests/{push_request_action_id}/decision",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_push_check_decision(
+    session_id: str,
+    push_request_action_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        decision = service.decide_investigator_pushed_check(
+            session_id,
+            KeeperPushCheckDecisionRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                decision=_normalize_form_text(form.get("decision")) or "",
+                failure_consequence=_normalize_form_text(
+                    form.get("failure_consequence")
+                ),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+            push_request_action_id=push_request_action_id,
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result=(
+                "push-check-authorized"
+                if decision.decision.value == "approve"
+                else "push-check-rejected"
+            ),
+            fragment="keeper-push-check-control",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            error=_demo_loop_error_code(exc),
+            fragment="keeper-push-check-control",
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/push-check-authorizations/{authorization_action_id}/cancel",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_push_check_authorization_cancel(
+    session_id: str,
+    authorization_action_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        service.cancel_investigator_pushed_check_authorization(
+            session_id,
+            KeeperPushCheckAuthorizationCancelRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+            push_authorization_action_id=authorization_action_id,
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result="push-check-cancelled",
+            fragment="keeper-push-check-control",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            error=_demo_loop_error_code(exc),
+            fragment="keeper-push-check-control",
+        )
+
+
 @router.post("/sessions/{session_id}/keeper/combat/start", response_class=HTMLResponse)
 async def web_app_keeper_combat_start(
     session_id: str,
@@ -17261,7 +17689,7 @@ async def web_app_investigator_skill_check(
                 skill_name=_normalize_form_text(form.get("skill_name")) or "",
                 bonus_dice=bonus_dice,
                 penalty_dice=penalty_dice,
-                pushed=_normalize_form_text(form.get("pushed")) == "true",
+                pushed=False,
                 expected_state_version=expected_state_version,
                 source_player_action_id=source_player_action_id,
             ),
@@ -17326,7 +17754,7 @@ async def web_app_investigator_attribute_check(
                 attribute_name=_normalize_form_text(form.get("attribute_name")) or "",
                 bonus_dice=bonus_dice,
                 penalty_dice=penalty_dice,
-                pushed=_normalize_form_text(form.get("pushed")) == "true",
+                pushed=False,
                 expected_state_version=expected_state_version,
                 source_player_action_id=source_player_action_id,
             ),
@@ -17357,6 +17785,95 @@ async def web_app_investigator_attribute_check(
             viewer_id=viewer_id,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/push-check-requests",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_push_check_request(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        service.request_investigator_pushed_check(
+            session_id,
+            InvestigatorPushCheckRequest(
+                actor_id=viewer_id,
+                rule_check_receipt_action_id=(
+                    _normalize_form_text(
+                        form.get("rule_check_receipt_action_id")
+                    )
+                    or ""
+                ),
+                justification=_normalize_form_text(form.get("justification")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="push-check-requested",
+            fragment="investigator-push-check-control",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            error=_demo_loop_error_code(exc),
+            fragment="investigator-push-check-control",
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/push-check-authorizations/{authorization_action_id}/execute",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_push_check_execute(
+    session_id: str,
+    viewer_id: str,
+    authorization_action_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        if session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID:
+            require_isolated_demo_database(
+                str(request.app.state.settings.db_url),
+                project_root=Path(__file__).resolve().parents[4],
+            )
+        service.perform_investigator_pushed_check(
+            session_id,
+            InvestigatorPushedCheckExecutionRequest(
+                actor_id=viewer_id,
+                push_authorization_action_id=authorization_action_id,
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="push-check-resolved",
+            fragment="investigator-push-check-control",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            error=_demo_loop_error_code(exc),
+            fragment="investigator-push-check-control",
         )
 
 

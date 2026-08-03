@@ -21,6 +21,15 @@ DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt
 KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE = "keeper_san_check_prompt"
 KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE = "keeper_san_check_prompt_cancelled"
 DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE = "deterministic_san_check_receipt"
+INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE = "investigator_push_check_request"
+KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE = "keeper_push_check_authorization"
+KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE = "keeper_push_check_rejection"
+KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE = (
+    "keeper_push_check_authorization_cancelled"
+)
+DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE = (
+    "deterministic_pushed_rule_check_receipt"
+)
 
 
 def utc_now() -> datetime:
@@ -1786,6 +1795,100 @@ class InvestigatorAttributeCheckResponse(BaseModel):
     success: bool
     authoritative_event: SessionEvent | None = None
     authoritative_action: AuthoritativeAction | None = None
+
+
+class InvestigatorPushCheckRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    rule_check_receipt_action_id: str = Field(min_length=1, max_length=120)
+    justification: str = Field(min_length=3, max_length=300)
+    expected_state_version: int | None = Field(default=None, ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorPushCheckRequestResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    rule_check_receipt_action_id: str
+    push_request_action_id: str
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class KeeperPushCheckDecision(StrEnum):
+    APPROVE = "approve"
+    REJECT = "reject"
+
+
+class KeeperPushCheckDecisionRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    decision: KeeperPushCheckDecision
+    failure_consequence: str | None = Field(default=None, max_length=300)
+    expected_state_version: int | None = Field(default=None, ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def validate_keeper_push_decision(self) -> "KeeperPushCheckDecisionRequest":
+        consequence = (self.failure_consequence or "").strip()
+        if self.decision == KeeperPushCheckDecision.APPROVE and not consequence:
+            raise ValueError("approved pushed checks require a failure consequence")
+        self.failure_consequence = consequence or None
+        return self
+
+
+class KeeperPushCheckDecisionResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    push_request_action_id: str
+    decision: KeeperPushCheckDecision
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class KeeperPushCheckAuthorizationCancelRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int | None = Field(default=None, ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperPushCheckAuthorizationCancelResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    push_authorization_action_id: str
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class InvestigatorPushedCheckExecutionRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    push_authorization_action_id: str = Field(min_length=1, max_length=120)
+    expected_state_version: int | None = Field(default=None, ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorPushedCheckExecutionResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    check_kind: Literal["skill", "attribute"]
+    check_label: str
+    target_value: int = Field(ge=1, le=100)
+    failure_consequence: str
+    rule_check_receipt_action_id: str
+    push_request_action_id: str
+    push_authorization_action_id: str
+    roll: D100Roll
+    success: bool
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
 
 
 class InvestigatorOpposedCheckRequest(BaseModel):
