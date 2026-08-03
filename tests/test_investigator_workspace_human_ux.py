@@ -125,7 +125,6 @@ def test_investigator_workspace_first_turn_is_player_scoped_and_read_only(
     for action in (
         "skill-check",
         "attribute-check",
-        "san-check",
         "melee-attack",
         "ranged-attack",
     ):
@@ -133,11 +132,19 @@ def test_investigator_workspace_first_turn_is_player_scoped_and_read_only(
             f'method="post" action="/app/sessions/{session_id}/investigator/'
             f'investigator-1/{action}"'
         ) in html
+    assert "会话尚未开始" in html
+    assert "理智检定只能由 Keeper 在进行中的会话里发起" in html
+    assert (
+        f'method="post" action="/app/sessions/{session_id}/investigator/'
+        'investigator-1/san-check"'
+    ) not in html
+    assert 'name="source_label"' not in html
+    assert 'name="success_loss"' not in html
+    assert 'name="failure_loss"' not in html
     assert "当前角色没有急救或医学技能可用于紧急急救。" in html
     for field_name in (
         "skill_name",
         "attribute_name",
-        "source_label",
         "melee_target_actor_id",
         "ranged_target_actor_id",
     ):

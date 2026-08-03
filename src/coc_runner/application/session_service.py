@@ -45,6 +45,7 @@ from coc_runner.domain.models import (
     CombatContext,
     CombatTurnEntry,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
     ImportCharacterHookSeedRequest,
     ImportSceneHookSeedRequest,
     ImportTemplateCharacterHookRequest,
@@ -80,6 +81,10 @@ from coc_runner.domain.models import (
     ImportCheckpointResponse,
     KPDraftRequest,
     KeeperLiveControlRequest,
+    KeeperSanCheckPromptCancelRequest,
+    KeeperSanCheckPromptCancelResponse,
+    KeeperSanCheckPromptRequest,
+    KeeperSanCheckPromptResponse,
     KeeperWoundResolution,
     KeeperWoundResolutionRequest,
     KeeperWoundResolutionResponse,
@@ -92,6 +97,8 @@ from coc_runner.domain.models import (
     KeeperContextPackCombatSummary,
     KeeperContextPackIdentity,
     KeeperPromptStatus,
+    KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
+    KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
     LanguagePreference,
     ManualActionRequest,
     CompletedObjectiveRecord,
@@ -166,6 +173,10 @@ from coc_runner.application.dice_execution import (
     LocalDiceExecutionBackend,
     UnsupportedDiceCheckError,
 )
+from coc_runner.application.san_check_workflow import (
+    pending_san_check_prompts,
+    require_pending_san_check_prompt,
+)
 from coc_runner.application.session_projection_service import SessionProjectionService
 from coc_runner.error_details import (
     build_character_import_error_detail,
@@ -183,6 +194,7 @@ from knowledge.schemas import (
     KnowledgeSourceState,
     RuleQueryResult,
 )
+from knowledge.terminology import extract_term_matches, normalize_chinese_text
 
 
 _SAN_LOSS_EXPRESSION_PATTERN = re.compile(r"^(?:(\d+)|(\d+)d(\d+))$")
@@ -199,8 +211,6 @@ def _roll_san_loss_value(expression: str) -> int:
     count = int(dice_count or "0")
     sides = int(dice_sides or "0")
     return sum(randint(1, sides) for _ in range(count))
-from knowledge.terminology import extract_term_matches, normalize_chinese_text
-
 
 class SessionService:
     DEFAULT_KEEPER_ID = "keeper-1"
@@ -4364,6 +4374,314 @@ class SessionService:
                 )
             ) from exc
 
+    def request_investigator_san_check(
+        self,
+        session_id: str,
+        request: KeeperSanCheckPromptRequest,
+    ) -> KeeperSanCheckPromptResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+            "target_actor_id": request.target_actor_id,
+        }
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="san_check_prompt_operator_not_authorized",
+                message=self._message(
+                    "san_check_prompt_operator_not_authorized",
+                    effective_language,
+                ),
+                scope="san_check_prompt_permission",
+                **error_context,
+            ),
+        )
+        try:
+            if session.status != SessionStatus.ACTIVE:
+                raise ValueError("san_check_prompt_session_not_active")
+            target = self._get_participant(
+                session,
+                request.target_actor_id,
+                language=effective_language,
+            )
+            if pending_san_check_prompts(
+                session.authoritative_actions,
+                target_actor_id=request.target_actor_id,
+            ):
+                raise ConflictError("san_check_prompt_already_pending")
+
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            source_label = request.source_label.strip()
+            if not source_label:
+                raise ValueError(
+                    self._message("san_check_prompt_invalid", effective_language)
+                )
+            success_loss = self._normalize_san_loss_expression(
+                request.success_loss,
+                language=effective_language,
+            )
+            failure_loss = self._normalize_san_loss_expression(
+                request.failure_loss,
+                language=effective_language,
+            )
+            current_time = datetime.now(timezone.utc)
+            prompt_text = (
+                f"Keeper 请求 {target.display_name} 针对“{source_label}”进行理智检定："
+                f"成功损失 {success_loss}，失败损失 {failure_loss}。"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    f"Keeper requested a SAN check for {target.display_name} against "
+                    f"\"{source_label}\": {success_loss} on success, "
+                    f"{failure_loss} on failure."
+                )
+            )
+            prompt_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+                visible_to=[request.target_actor_id],
+                text=prompt_text,
+                structured_action={
+                    "type": KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
+                    "prompt_version": 1,
+                    "target_actor_id": request.target_actor_id,
+                    "source_label": source_label,
+                    "success_loss": success_loss,
+                    "failure_loss": failure_loss,
+                    "keeper_authorized": True,
+                    "requested_at_state_version": session.state_version + 1,
+                    "player_parameters_locked": True,
+                },
+                effects=ActionEffects(),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            prompt_event = self._append_authoritative_fact(
+                session=session,
+                authoritative_action=prompt_action,
+                event_type=EventType.MANUAL_ACTION,
+                current_time=current_time,
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=prompt_action.action_id,
+                current_time=current_time,
+                details={
+                    "control_type": "san_check_prompt_created",
+                    "target_actor_id": request.target_actor_id,
+                },
+            )
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_san_check_prompt_created",
+                language=effective_language,
+            )
+            return KeeperSanCheckPromptResponse(
+                message=self._message("san_check_prompt_recorded", effective_language),
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                target_actor_id=request.target_actor_id,
+                san_check_prompt_action_id=prompt_action.action_id,
+                authoritative_event=prompt_event,
+                authoritative_action=prompt_action,
+            )
+        except ConflictError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                "san_check_prompt_already_pending"
+                if marker == "san_check_prompt_already_pending"
+                else "san_check_prompt_state_conflict"
+            )
+            message = self._message(code, effective_language)
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=message,
+                    scope="san_check_prompt_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                "san_check_prompt_session_not_active"
+                if marker == "san_check_prompt_session_not_active"
+                else "san_check_prompt_invalid"
+            )
+            message = self._message(code, effective_language)
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=message,
+                    scope="san_check_prompt_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def cancel_investigator_san_check(
+        self,
+        session_id: str,
+        prompt_action_id: str,
+        request: KeeperSanCheckPromptCancelRequest,
+    ) -> KeeperSanCheckPromptCancelResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+            "san_check_prompt_action_id": prompt_action_id,
+        }
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="san_check_prompt_operator_not_authorized",
+                message=self._message(
+                    "san_check_prompt_operator_not_authorized",
+                    effective_language,
+                ),
+                scope="san_check_prompt_permission",
+                **error_context,
+            ),
+        )
+        try:
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            prompt_action = require_pending_san_check_prompt(
+                session.authoritative_actions,
+                prompt_action_id=prompt_action_id,
+            )
+            payload = prompt_action.structured_action
+            target_actor_id = str(payload["target_actor_id"])
+            target = self._get_participant(
+                session,
+                target_actor_id,
+                language=effective_language,
+            )
+            current_time = datetime.now(timezone.utc)
+            cancellation_text = (
+                f"Keeper 已取消 {target.display_name} 针对“{payload['source_label']}”的理智检定请求。"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    f"Keeper cancelled {target.display_name}'s SAN check request "
+                    f"for \"{payload['source_label']}\"."
+                )
+            )
+            cancellation_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=prompt_action.visibility_scope,
+                visible_to=list(prompt_action.visible_to),
+                text=cancellation_text,
+                structured_action={
+                    "type": KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+                    "san_check_prompt_action_id": prompt_action_id,
+                    "target_actor_id": target_actor_id,
+                    "cancelled_by_keeper": True,
+                },
+                effects=ActionEffects(),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            cancellation_event = self._append_authoritative_fact(
+                session=session,
+                authoritative_action=cancellation_action,
+                event_type=EventType.MANUAL_ACTION,
+                current_time=current_time,
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=prompt_action_id,
+                current_time=current_time,
+                details={
+                    "control_type": "san_check_prompt_cancelled",
+                    "target_actor_id": target_actor_id,
+                },
+            )
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_san_check_prompt_cancelled",
+                language=effective_language,
+            )
+            return KeeperSanCheckPromptCancelResponse(
+                message=self._message("san_check_prompt_cancelled", effective_language),
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                san_check_prompt_action_id=prompt_action_id,
+                authoritative_event=cancellation_event,
+                authoritative_action=cancellation_action,
+            )
+        except ConflictError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                "san_check_prompt_already_closed"
+                if marker == "san_check_prompt_already_closed"
+                else "san_check_prompt_state_conflict"
+            )
+            message = self._message(code, effective_language)
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=message,
+                    scope="san_check_prompt_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                "san_check_prompt_not_found"
+                if marker == "san_check_prompt_not_found"
+                else "san_check_prompt_invalid"
+            )
+            message = self._message(code, effective_language)
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=message,
+                    scope="san_check_prompt_request",
+                    **error_context,
+                )
+            ) from exc
+
     def _normalize_san_loss_expression(
         self,
         expression: str,
@@ -4382,10 +4700,19 @@ class SessionService:
             )
         static_value, dice_count, dice_sides = match.groups()
         if static_value is not None:
-            return str(int(static_value))
+            normalized_static = int(static_value)
+            if normalized_static > 99:
+                raise ValueError(
+                    self._message(
+                        "san_check_loss_invalid",
+                        language,
+                        expression=expression,
+                    )
+                )
+            return str(normalized_static)
         count = int(dice_count or "0")
         sides = int(dice_sides or "0")
-        if count <= 0 or sides <= 0:
+        if count <= 0 or count > 10 or sides <= 0 or sides > 100:
             raise ValueError(
                 self._message(
                     "san_check_loss_invalid",
@@ -4470,6 +4797,7 @@ class SessionService:
             "session_id": session.session_id,
             "actor_id": request.actor_id,
             "source_label": request.source_label,
+            "san_check_prompt_action_id": request.san_check_prompt_action_id,
         }
         try:
             participant = self._get_participant(session, request.actor_id, language=error_language)
@@ -4497,16 +4825,50 @@ class SessionService:
                 raise ValueError(self._message("san_check_session_completed", effective_language))
 
             current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
-            source_label = request.source_label.strip()
-            success_loss = self._normalize_san_loss_expression(
-                request.success_loss,
-                language=effective_language,
-            )
-            failure_loss = self._normalize_san_loss_expression(
-                request.failure_loss,
-                language=effective_language,
-            )
+            prompt_action = None
+            if request.san_check_prompt_action_id is not None:
+                if session.status != SessionStatus.ACTIVE:
+                    raise ValueError("san_check_prompt_session_not_active")
+                if request.expected_state_version is None:
+                    raise ValueError("san_check_prompt_expected_version_required")
+                prompt_action = require_pending_san_check_prompt(
+                    session.authoritative_actions,
+                    prompt_action_id=request.san_check_prompt_action_id,
+                    target_actor_id=request.actor_id,
+                )
+                requested_at_state_version = int(
+                    prompt_action.structured_action["requested_at_state_version"]
+                )
+                if (
+                    request.expected_state_version > session.state_version
+                    or request.expected_state_version < requested_at_state_version
+                ):
+                    raise ConflictError("san_check_prompt_state_conflict")
+                expected_version = session.state_version
+                source_label = str(prompt_action.structured_action["source_label"])
+                success_loss = str(prompt_action.structured_action["success_loss"])
+                failure_loss = str(prompt_action.structured_action["failure_loss"])
+                keeper_authorized = True
+                visibility_scope = prompt_action.visibility_scope
+                visible_to = list(prompt_action.visible_to)
+            else:
+                expected_version = self._resolve_mutation_expected_version(
+                    session,
+                    request.expected_state_version,
+                    language=effective_language,
+                )
+                source_label = str(request.source_label).strip()
+                success_loss = self._normalize_san_loss_expression(
+                    str(request.success_loss),
+                    language=effective_language,
+                )
+                failure_loss = self._normalize_san_loss_expression(
+                    str(request.failure_loss),
+                    language=effective_language,
+                )
+                keeper_authorized = False
+                visibility_scope = VisibilityScope.INVESTIGATOR_PRIVATE
+                visible_to = [request.actor_id]
             character_state = self._ensure_character_state(
                 session,
                 actor_id=request.actor_id,
@@ -4529,17 +4891,87 @@ class SessionService:
             success = dice_result.success
             applied_loss_expression = success_loss if success else failure_loss
             resolved_sanity_loss = _roll_san_loss_value(applied_loss_expression)
-            current_sanity = max(0, previous_sanity - resolved_sanity_loss)
-            character_state.current_sanity = current_sanity
-            character_state.last_updated_at = current_time
-            if resolved_sanity_loss > 0:
+            applied_sanity_loss = min(previous_sanity, resolved_sanity_loss)
+            current_sanity = previous_sanity - applied_sanity_loss
+            outcome_label = (
+                "成功" if success else "失败"
+            ) if effective_language == LanguagePreference.ZH_CN else (
+                "success" if success else "failure"
+            )
+            if effective_language == LanguagePreference.ZH_CN:
+                receipt_text = (
+                    f"{participant.display_name} 针对“{source_label}”完成理智检定："
+                    f"{roll.total}/{previous_sanity}，{outcome_label}；SAN 损失 "
+                    f"{applied_sanity_loss}（{applied_loss_expression} 掷得 "
+                    f"{resolved_sanity_loss}）。规则结果已记录；后续叙事与疯狂状态仍待 Keeper 审查。"
+                )
+            else:
+                receipt_text = (
+                    f"{participant.display_name} completed the SAN check for "
+                    f"\"{source_label}\": {roll.total}/{previous_sanity}, {outcome_label}; "
+                    f"SAN loss {applied_sanity_loss} ({applied_loss_expression} rolled "
+                    f"{resolved_sanity_loss}). The rule result is recorded; narrative and "
+                    "insanity consequences still require Keeper review."
+                )
+            structured_action: dict[str, Any] = {
+                "type": DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
+                "receipt_version": 1,
+                "source_label": source_label,
+                "success_loss": success_loss,
+                "failure_loss": failure_loss,
+                "previous_sanity": previous_sanity,
+                "current_sanity": current_sanity,
+                "applied_loss_expression": applied_loss_expression,
+                "resolved_sanity_loss": resolved_sanity_loss,
+                "applied_sanity_loss": applied_sanity_loss,
+                "roll": roll.model_dump(mode="json"),
+                "success": success,
+                "dice_backend": dice_result.backend_name,
+                "keeper_authorized": keeper_authorized,
+                "deterministic_rule_receipt": True,
+                "deterministic_state_change_applied": True,
+                "narrative_consequence_applied": False,
+                "keeper_aftermath_required": applied_sanity_loss > 0,
+                "temporary_insanity_review_suggested": applied_sanity_loss >= 5,
+            }
+            if prompt_action is not None:
+                structured_action["san_check_prompt_action_id"] = prompt_action.action_id
+            authoritative_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.HUMAN_PLAYER,
+                actor_id=request.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=visibility_scope,
+                visible_to=visible_to,
+                text=receipt_text,
+                structured_action=structured_action,
+                effects=ActionEffects(
+                    character_stat_effects=[
+                        CharacterStatEffect(
+                            actor_id=request.actor_id,
+                            current_sanity=current_sanity,
+                        )
+                    ]
+                ),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._apply_authoritative_action(
+                session=session,
+                authoritative_action=authoritative_action,
+                event_type=EventType.PLAYER_ACTION,
+                language=effective_language,
+                current_time=current_time,
+            )
+            if applied_sanity_loss > 0:
                 self._queue_san_aftermath_prompt(
                     session=session,
                     participant=participant,
                     source_label=source_label,
                     previous_sanity=previous_sanity,
                     current_sanity=current_sanity,
-                    loss_applied=resolved_sanity_loss,
+                    loss_applied=applied_sanity_loss,
                     current_time=current_time,
                     language=effective_language,
                 )
@@ -4564,79 +4996,61 @@ class SessionService:
                 failure_loss=failure_loss,
                 applied_loss_expression=applied_loss_expression,
                 resolved_sanity_loss=resolved_sanity_loss,
+                applied_sanity_loss=applied_sanity_loss,
                 roll=roll,
                 success=success,
+                keeper_authorized=keeper_authorized,
+                san_check_prompt_action_id=(
+                    prompt_action.action_id if prompt_action is not None else None
+                ),
+                authoritative_event=authoritative_event,
+                authoritative_action=authoritative_action,
             )
-        except ConflictError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "state_conflict",
+        except PermissionError as exc:
+            message = self._message(
+                "san_check_prompt_target_mismatch",
                 effective_language,
             )
+            raise PermissionError(
+                build_session_action_error_detail(
+                    code="san_check_prompt_target_mismatch",
+                    message=message,
+                    scope="san_check_prompt_permission",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                "san_check_prompt_already_closed"
+                if marker == "san_check_prompt_already_closed"
+                else "san_check_state_conflict"
+            )
+            message = self._message(code, effective_language)
             raise ConflictError(
                 build_session_action_error_detail(
-                    code="san_check_state_conflict",
+                    code=code,
                     message=message,
                     scope="san_check_state",
                     **error_context,
                 )
             ) from exc
         except ValueError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "san_check_invalid",
-                effective_language,
-                source_label=request.source_label,
-            )
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            if marker == "san_check_prompt_not_found":
+                code = "san_check_prompt_not_found"
+            elif marker == "san_check_prompt_session_not_active":
+                code = "san_check_prompt_session_not_active"
+            elif marker == "san_check_prompt_expected_version_required":
+                code = "san_check_prompt_expected_version_required"
+            else:
+                code = "san_check_invalid"
+            message = self._message(code, effective_language)
             raise ValueError(
                 build_session_action_error_detail(
-                    code="san_check_invalid",
+                    code=code,
                     message=message,
                     scope="san_check_request",
-                    **error_context,
-                )
-            ) from exc
-
-        effective_language = self._resolve_language(
-            request.language_preference,
-            session.language_preference,
-        )
-        try:
-            if session.status == SessionStatus.COMPLETED:
-                raise ValueError(self._message("attribute_check_session_completed", effective_language))
-
-            normalized_attribute_name = request.attribute_name.strip()
-            attribute_scores = participant.character.attributes.model_dump(mode="json")
-            if normalized_attribute_name not in attribute_scores:
-                raise ValueError(
-                    self._message(
-                        "attribute_check_attribute_not_found",
-                        effective_language,
-                        attribute_name=normalized_attribute_name,
-                    )
-                )
-
-            attribute_value = int(attribute_scores[normalized_attribute_name])
-            roll = roll_d100(attribute_value)
-            return InvestigatorAttributeCheckResponse(
-                message=self._message("attribute_check_recorded", effective_language),
-                session_id=session.session_id,
-                viewer_id=request.actor_id,
-                state_version=session.state_version,
-                language_preference=effective_language,
-                attribute_name=normalized_attribute_name,
-                attribute_value=attribute_value,
-                roll=roll,
-                success=roll.total <= attribute_value,
-            )
-        except ValueError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "invalid_scene_transition",
-                effective_language,
-            )
-            raise ValueError(
-                build_session_action_error_detail(
-                    code="attribute_check_invalid",
-                    message=message,
-                    scope="attribute_check_request",
                     **error_context,
                 )
             ) from exc
@@ -10609,6 +11023,18 @@ class SessionService:
             "keeper_wound_prompt_note_stabilized": "KP 已将其稳定为昏迷状态。",
             "keeper_wound_prompt_note_death_confirmed": "KP 已确认其死亡。",
             "dice_backend_unavailable": "当前可选判定后端不可用，且没有安全的本地回退可用。",
+            "san_check_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消理智检定请求。",
+            "san_check_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 理智检定请求。",
+            "san_check_prompt_already_pending": "该调查员已有一条待执行的理智检定请求。",
+            "san_check_prompt_already_closed": "这条理智检定请求已经执行或取消。",
+            "san_check_prompt_not_found": "未找到指定的理智检定请求。",
+            "san_check_prompt_target_mismatch": "这条理智检定请求不属于当前调查员。",
+            "san_check_prompt_expected_version_required": "理智检定请求缺少页面状态版本，请刷新后重试。",
+            "san_check_prompt_state_conflict": "理智检定请求页面已过期，请刷新后重试。",
+            "san_check_state_conflict": "理智检定页面已过期，请刷新后重试。",
+            "san_check_prompt_recorded": "已为目标调查员创建一次性理智检定请求",
+            "san_check_prompt_cancelled": "已取消理智检定请求，未进行掷骰或状态变更",
+            "san_check_prompt_invalid": "Keeper 理智检定请求无效",
             "san_check_recorded": "已完成理智检定，当前 SAN 已更新",
             "san_aftermath_prompt_text": "理智后续待裁定：{actor_name}：{source_label}",
             "san_aftermath_prompt_reason": "SAN {previous_sanity} -> {current_sanity}（损失 {loss_applied}）",
@@ -10784,6 +11210,18 @@ class SessionService:
             "keeper_wound_prompt_note_stabilized": "KP stabilized the actor into unconsciousness.",
             "keeper_wound_prompt_note_death_confirmed": "KP confirmed the actor's death.",
             "dice_backend_unavailable": "The optional dice backend is unavailable and no safe local fallback is configured.",
+            "san_check_prompt_operator_not_authorized": "Only the session Keeper may create or cancel SAN check requests.",
+            "san_check_prompt_session_not_active": "Keeper SAN check requests may only be created or resolved while the session is active.",
+            "san_check_prompt_already_pending": "This investigator already has a pending SAN check request.",
+            "san_check_prompt_already_closed": "This SAN check request was already resolved or cancelled.",
+            "san_check_prompt_not_found": "The requested SAN check was not found.",
+            "san_check_prompt_target_mismatch": "This SAN check request does not belong to the current investigator.",
+            "san_check_prompt_expected_version_required": "The SAN check request is missing its page state version; reload and try again.",
+            "san_check_prompt_state_conflict": "The SAN check request page is stale; reload and try again.",
+            "san_check_state_conflict": "The SAN check page is stale; reload and try again.",
+            "san_check_prompt_recorded": "A one-time SAN check request was created for the target investigator",
+            "san_check_prompt_cancelled": "The SAN check request was cancelled without rolling dice or changing state",
+            "san_check_prompt_invalid": "Keeper SAN check request is invalid",
             "san_check_recorded": "SAN check completed and current SAN was updated",
             "san_aftermath_prompt_text": "SAN aftermath pending: {actor_name}: {source_label}",
             "san_aftermath_prompt_reason": "SAN {previous_sanity} -> {current_sanity} (loss {loss_applied})",

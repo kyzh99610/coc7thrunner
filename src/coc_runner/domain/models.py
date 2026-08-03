@@ -18,6 +18,9 @@ from coc_runner.domain.dice import (
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
+KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE = "keeper_san_check_prompt"
+KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE = "keeper_san_check_prompt_cancelled"
+DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE = "deterministic_san_check_receipt"
 
 
 def utc_now() -> datetime:
@@ -1992,10 +1995,31 @@ class KeeperWoundResolutionResponse(BaseModel):
 
 class InvestigatorSanCheckRequest(BaseModel):
     actor_id: str
-    source_label: str = Field(min_length=1, max_length=120)
-    success_loss: str = Field(min_length=1, max_length=20)
-    failure_loss: str = Field(min_length=1, max_length=20)
+    san_check_prompt_action_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+    )
+    source_label: str | None = Field(default=None, min_length=1, max_length=120)
+    success_loss: str | None = Field(default=None, min_length=1, max_length=20)
+    failure_loss: str | None = Field(default=None, min_length=1, max_length=20)
+    expected_state_version: int | None = Field(default=None, ge=1)
     language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def validate_prompt_or_legacy_parameters(self) -> "InvestigatorSanCheckRequest":
+        direct_values = (self.source_label, self.success_loss, self.failure_loss)
+        if self.san_check_prompt_action_id is not None:
+            if any(value is not None for value in direct_values):
+                raise ValueError(
+                    "prompt-backed SAN checks cannot override keeper-provided parameters"
+                )
+            return self
+        if any(value is None for value in direct_values):
+            raise ValueError(
+                "legacy SAN checks require source_label, success_loss, and failure_loss"
+            )
+        return self
 
 
 class InvestigatorSanCheckResponse(BaseModel):
@@ -2011,8 +2035,50 @@ class InvestigatorSanCheckResponse(BaseModel):
     failure_loss: str
     applied_loss_expression: str
     resolved_sanity_loss: int = Field(ge=0)
+    applied_sanity_loss: int = Field(ge=0)
     roll: D100Roll
     success: bool
+    keeper_authorized: bool = False
+    san_check_prompt_action_id: str | None = None
+    authoritative_event: SessionEvent | None = None
+    authoritative_action: AuthoritativeAction | None = None
+
+
+class KeeperSanCheckPromptRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    source_label: str = Field(min_length=1, max_length=120)
+    success_loss: str = Field(min_length=1, max_length=20)
+    failure_loss: str = Field(min_length=1, max_length=20)
+    expected_state_version: int | None = Field(default=None, ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperSanCheckPromptResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    target_actor_id: str
+    san_check_prompt_action_id: str
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class KeeperSanCheckPromptCancelRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int | None = Field(default=None, ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperSanCheckPromptCancelResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    san_check_prompt_action_id: str
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
 
 
 class KPDraftRequest(BaseModel):

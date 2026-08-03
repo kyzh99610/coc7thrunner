@@ -78,6 +78,7 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
     AuditActionType,
+    DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
     InvestigatorAttributeCheckRequest,
     InvestigatorView,
     InvestigatorDamageResolutionRequest,
@@ -86,6 +87,10 @@ from coc_runner.domain.models import (
     InvestigatorRangedAttackRequest,
     InvestigatorSanCheckRequest,
     InvestigatorSkillCheckRequest,
+    KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
+    KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+    KeeperSanCheckPromptCancelRequest,
+    KeeperSanCheckPromptRequest,
     KeeperWoundResolution,
     KeeperContextPack,
     KeeperWoundResolutionRequest,
@@ -115,6 +120,9 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "review-approved": "草稿已原样批准并写入当前 demo 会话历史。",
     "review-edited": "Keeper 修订文本已批准并写入当前 demo 会话历史。",
     "review-rejected": "草稿已退回；没有 authoritative 结果或线索效果被应用。",
+    "san-check-requested": "Keeper 已创建一次性理智检定请求；参数已锁定，尚未掷骰或改变 SAN。",
+    "san-check-cancelled": "理智检定请求已取消；没有掷骰或状态变更。",
+    "san-check-resolved": "理智检定已按 Keeper 锁定参数结算；刷新页面不会重复掷骰。",
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
@@ -127,6 +135,11 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "review-finished": "这条草稿已经处理，未重复写入 authoritative history。",
     "database-not-isolated": "当前数据库不属于隔离 demo 范围，写操作已拒绝。",
     "invalid-input": "输入未通过校验，状态没有改变。请检查长度和必填字段。",
+    "san-check-pending": "该调查员已有待执行的理智检定请求，未创建重复请求。",
+    "san-check-not-found": "未找到这条理智检定请求，未进行掷骰或状态变更。",
+    "san-check-wrong-target": "这条理智检定请求不属于当前调查员，未进行掷骰。",
+    "san-check-already-closed": "这条理智检定请求已执行或取消，未重复掷骰。",
+    "san-check-session-not-active": "只有进行中的会话可以创建或执行理智检定请求。",
     "operation-rejected": "操作未执行；请刷新页面并检查当前会话状态。",
 }
 
@@ -153,6 +166,22 @@ def _demo_loop_redirect(
 
 def _demo_loop_error_code(exc: BaseException) -> str:
     marker = str(exc)
+    if (
+        "san_check_prompt_state_conflict" in marker
+        or "san_check_state_conflict" in marker
+        or "san_check_prompt_expected_version_required" in marker
+    ):
+        return "stale-state"
+    if "san_check_prompt_already_pending" in marker:
+        return "san-check-pending"
+    if "san_check_prompt_not_found" in marker:
+        return "san-check-not-found"
+    if "san_check_prompt_target_mismatch" in marker:
+        return "san-check-wrong-target"
+    if "san_check_prompt_already_closed" in marker:
+        return "san-check-already-closed"
+    if "san_check_prompt_session_not_active" in marker:
+        return "san-check-session-not-active"
     if "demo_play_loop_stale_state" in marker or "state_version_required" in marker:
         return "stale-state"
     if (
@@ -10960,6 +10989,92 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
     )
 
 
+def _render_keeper_san_check_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+    pending_prompts: list[dict[str, Any]],
+) -> str:
+    participant_by_id = _participant_map(
+        [
+            participant
+            for participant in snapshot.get("participants") or []
+            if isinstance(participant, dict)
+        ]
+    )
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    pending_target_ids = {
+        str(prompt.get("target_actor_id") or "") for prompt in pending_prompts
+    }
+    target_options = "".join(
+        f'<option value="{escape(actor_id, quote=True)}">'
+        f'{escape(str(participant.get("display_name") or actor_id))}</option>'
+        for actor_id, participant in participant_by_id.items()
+        if actor_id and actor_id not in pending_target_ids
+    )
+    if str(snapshot.get("status") or "") != SessionStatus.ACTIVE.value:
+        request_form = (
+            '<p class="empty">只有进行中的会话可以发起理智检定请求。'
+            '先在 Lifecycle 区启动会话。</p>'
+        )
+    elif not target_options:
+        request_form = '<p class="empty">所有调查员目前都有待执行请求；请等待执行或先取消错误请求。</p>'
+    else:
+        request_form = f"""
+          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/san-check-prompts">
+            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <label>
+              目标调查员
+              <select name="target_actor_id">{target_options}</select>
+            </label>
+            <label>
+              恐怖来源
+              <input type="text" name="source_label" maxlength="120" placeholder="例如：雾中响起失踪者的声音" required />
+            </label>
+            <div class="field-grid">
+              <label>成功损失<input type="text" name="success_loss" value="0" maxlength="20" required /></label>
+              <label>失败损失<input type="text" name="failure_loss" value="1d3" maxlength="20" required /></label>
+            </div>
+            <p class="helper">参数提交后锁定。调查员只能执行，不能改写；每个目标同时最多一条待执行请求。</p>
+            <button class="button-button secondary" type="submit">向调查员发起理智检定</button>
+          </form>
+        """
+    pending_cards = "".join(
+        f"""
+        <article class="list-card">
+          <div class="list-head">
+            <h4>{escape(str((participant_by_id.get(str(prompt.get('target_actor_id') or '')) or {}).get('display_name') or prompt.get('target_actor_id') or '调查员'))}</h4>
+            <span class="tag warn">待调查员执行</span>
+          </div>
+          <p><strong>来源：</strong>{escape(str(prompt.get('source_label') or '—'))}</p>
+          <p><strong>锁定损失：</strong>成功 {escape(str(prompt.get('success_loss') or '0'))} / 失败 {escape(str(prompt.get('failure_loss') or '0'))}</p>
+          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/san-check-prompts/{escape(str(prompt.get('action_id') or ''), quote=True)}/cancel">
+            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <button class="button-button ghost" type="submit">取消这条请求</button>
+          </form>
+        </article>
+        """
+        for prompt in pending_prompts
+    )
+    return f"""
+      <article id="keeper-san-check-control" class="list-card">
+        <div class="list-head">
+          <div>
+            <p class="eyebrow">Keeper-supervised rules</p>
+            <h3>发起理智检定</h3>
+          </div>
+          <span class="tag">{escape(str(len(pending_prompts)))} 条待执行</span>
+        </div>
+        <p>Keeper 决定恐怖来源与 SAN 损失，调查员只执行一次确定性检定。</p>
+        {request_form}
+        <div class="card-list">{pending_cards}</div>
+      </article>
+    """
+
+
 def _render_keeper_combat_controls(
     *,
     session_id: str,
@@ -11373,6 +11488,13 @@ def _render_keeper_workspace_page(
         for draft in keeper_view.get("visible_draft_actions") or []
         if isinstance(draft, dict) and draft.get("review_status") == "pending"
     ]
+    pending_san_check_prompts = _pending_san_check_prompt_payloads(
+        [
+            action
+            for action in keeper_view.get("visible_authoritative_actions") or []
+            if isinstance(action, dict)
+        ]
+    )
     current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
     turn_order = combat_context.get("turn_order") or []
     next_actor = None
@@ -11473,6 +11595,11 @@ def _render_keeper_workspace_page(
               <strong>{escape(str(suggestion_count))}</strong>
               <span>人工裁定建议</span>
             </article>
+            <article class="metric">
+              <p class="metric-label">SAN Requests</p>
+              <strong>{escape(str(len(pending_san_check_prompts)))}</strong>
+              <span>待调查员执行</span>
+            </article>
           </div>
         </section>
         <section class="surface">
@@ -11485,6 +11612,7 @@ def _render_keeper_workspace_page(
           <div class="surface-grid">
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
+            {_render_keeper_san_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_san_check_prompts)}
             <article class="list-card">
               <div class="list-head">
                 <h3>Prompt / Rules / Knowledge</h3>
@@ -11758,6 +11886,57 @@ def _render_private_notes(
     return "".join(f"<p>{escape(line)}</p>" for line in lines)
 
 
+def _pending_san_check_prompt_payloads(
+    actions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    closed_prompt_ids: set[str] = set()
+    for action in actions:
+        if not isinstance(action, dict):
+            continue
+        structured = action.get("structured_action")
+        if not isinstance(structured, dict) or structured.get("type") not in {
+            DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
+            KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+        }:
+            continue
+        prompt_action_id = str(structured.get("san_check_prompt_action_id") or "").strip()
+        if prompt_action_id:
+            closed_prompt_ids.add(prompt_action_id)
+
+    pending: list[dict[str, Any]] = []
+    for action in actions:
+        if not isinstance(action, dict):
+            continue
+        structured = action.get("structured_action")
+        action_id = str(action.get("action_id") or "").strip()
+        if (
+            not action_id
+            or action_id in closed_prompt_ids
+            or action.get("source_type") != "manual_operator"
+            or action.get("actor_type") != "keeper"
+            or not isinstance(structured, dict)
+            or structured.get("type") != KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE
+        ):
+            continue
+        pending.append(
+            {
+                "action_id": action_id,
+                "target_actor_id": str(structured.get("target_actor_id") or ""),
+                "source_label": str(structured.get("source_label") or ""),
+                "success_loss": str(structured.get("success_loss") or ""),
+                "failure_loss": str(structured.get("failure_loss") or ""),
+                "requested_at_state_version": int(
+                    structured.get("requested_at_state_version") or 0
+                ),
+                "keeper_authorized": bool(structured.get("keeper_authorized")),
+                "player_parameters_locked": bool(
+                    structured.get("player_parameters_locked")
+                ),
+            }
+        )
+    return pending
+
+
 def _render_investigator_operation_result(action_result: dict[str, Any] | None) -> str:
     if not action_result:
         return ""
@@ -11802,8 +11981,9 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 str(payload.get("message") or ""),
                 f"来源：{payload.get('source_label') or '—'}",
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
-                f"SAN：{payload.get('sanity_before') or '—'} -> {payload.get('sanity_after') or '—'}",
-                f"损失：{payload.get('loss_applied') or '—'}",
+                f"SAN：{payload.get('previous_sanity') if payload.get('previous_sanity') is not None else '—'} -> {payload.get('current_sanity') if payload.get('current_sanity') is not None else '—'}",
+                f"实际损失：{payload.get('applied_sanity_loss') if payload.get('applied_sanity_loss') is not None else '—'}",
+                "叙事与疯狂状态后续仍由 Keeper 审查。",
             ],
         )
     if kind == "melee_attack":
@@ -11965,26 +12145,30 @@ def _render_investigator_san_form(
     session_id: str,
     viewer_id: str,
     session_status: str,
+    state_version: int,
+    pending_prompt: dict[str, Any] | None,
 ) -> str:
     if session_status == SessionStatus.COMPLETED.value:
         return '<p class="empty">本局已结束，当前页面不再进行新的理智检定。</p>'
+    if session_status != SessionStatus.ACTIVE.value:
+        return '<p class="empty">会话尚未开始；理智检定只能由 Keeper 在进行中的会话里发起。</p>'
+    if pending_prompt is None:
+        return (
+            '<p class="empty">当前没有 Keeper 发起的理智检定。'
+            '调查员不能自行设置来源或 SAN 损失；请等待 Keeper 请求。</p>'
+        )
+    source_label = escape(str(pending_prompt.get("source_label") or "未命名来源"))
+    success_loss = escape(str(pending_prompt.get("success_loss") or "0"))
+    failure_loss = escape(str(pending_prompt.get("failure_loss") or "0"))
+    prompt_action_id = escape(str(pending_prompt.get("action_id") or ""), quote=True)
     return f"""
       <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/san-check">
-        <label>
-          来源标签
-          <input type="text" name="source_label" placeholder="例如：哈斯塔的倒影" required />
-        </label>
-        <div class="field-grid">
-          <label>
-            成功损失
-            <input type="text" name="success_loss" placeholder="例如：0 或 1" required />
-          </label>
-          <label>
-            失败损失
-            <input type="text" name="failure_loss" placeholder="例如：1d3 或 1d6" required />
-          </label>
-        </div>
-        <button class="button-button secondary" type="submit">理智检定</button>
+        <input type="hidden" name="san_check_prompt_action_id" value="{prompt_action_id}" />
+        <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+        <p><strong>来源：</strong>{source_label}</p>
+        <p><strong>Keeper 锁定损失：</strong>成功 {success_loss} / 失败 {failure_loss}</p>
+        <p class="helper">这是一次性请求。提交后会执行一次确定性 d100 检定；刷新不会重复掷骰。叙事与疯狂状态仍由 Keeper 审查。</p>
+        <button class="button-button secondary" type="submit">执行 Keeper 发起的理智检定</button>
       </form>
     """
 
@@ -12674,6 +12858,20 @@ def _render_investigator_workspace_page(
         if isinstance(own_character_state.get("pending_damage_context"), dict)
         else None
     )
+    pending_san_check_prompt = next(
+        (
+            prompt
+            for prompt in _pending_san_check_prompt_payloads(
+                [
+                    action
+                    for action in view.get("visible_authoritative_actions") or []
+                    if isinstance(action, dict)
+                ]
+            )
+            if prompt.get("target_actor_id") == viewer_id
+        ),
+        None,
+    )
     completed_notice = (
         """
         <section class="feedback-panel">
@@ -12731,7 +12929,7 @@ def _render_investigator_workspace_page(
               <div class="surface-header">
                 <div>
                   <h2>行动与检定</h2>
-                  <p>先声明你要做什么；需要掷骰时，再选择技能、属性或理智检定。</p>
+                  <p>先声明你要做什么；技能与属性可按当前行动检定，理智检定则由 Keeper 发起并锁定参数。</p>
                 </div>
               </div>
               <article id="investigator-free-action" class="list-card">
@@ -12790,7 +12988,13 @@ def _render_investigator_workspace_page(
                 </article>
                 <article class="list-card">
                   <h3>理智检定</h3>
-                  {_render_investigator_san_form(session_id=session_id, viewer_id=viewer_id, session_status=session_status)}
+                  {_render_investigator_san_form(
+                      session_id=session_id,
+                      viewer_id=viewer_id,
+                      session_status=session_status,
+                      state_version=int(view.get('state_version') or 0),
+                      pending_prompt=pending_san_check_prompt,
+                  )}
                 </article>
               </div>
             </section>
@@ -16842,6 +17046,92 @@ async def web_app_keeper_lifecycle(
         )
 
 
+@router.post(
+    "/sessions/{session_id}/keeper/san-check-prompts",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_san_check_prompt(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        service.request_investigator_san_check(
+            session_id,
+            KeeperSanCheckPromptRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                target_actor_id=(
+                    _normalize_form_text(form.get("target_actor_id")) or ""
+                ),
+                source_label=_normalize_form_text(form.get("source_label")) or "",
+                success_loss=_normalize_form_text(form.get("success_loss")) or "",
+                failure_loss=_normalize_form_text(form.get("failure_loss")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result="san-check-requested",
+            fragment="keeper-san-check-control",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            error=_demo_loop_error_code(exc),
+            fragment="keeper-san-check-control",
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/san-check-prompts/{prompt_action_id}/cancel",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_san_check_prompt_cancel(
+    session_id: str,
+    prompt_action_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        service.cancel_investigator_san_check(
+            session_id,
+            prompt_action_id,
+            KeeperSanCheckPromptCancelRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result="san-check-cancelled",
+            fragment="keeper-san-check-control",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            error=_demo_loop_error_code(exc),
+            fragment="keeper-san-check-control",
+        )
+
+
 @router.post("/sessions/{session_id}/keeper/combat/start", response_class=HTMLResponse)
 async def web_app_keeper_combat_start(
     session_id: str,
@@ -17079,29 +17369,34 @@ async def web_app_investigator_san_check(
 ) -> HTMLResponse:
     form = await _read_form_payload(request)
     try:
-        response = service.perform_investigator_san_check(
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        if session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID:
+            require_isolated_demo_database(
+                str(request.app.state.settings.db_url),
+                project_root=Path(__file__).resolve().parents[4],
+            )
+        service.perform_investigator_san_check(
             session_id,
             InvestigatorSanCheckRequest(
                 actor_id=viewer_id,
-                source_label=_normalize_form_text(form.get("source_label")) or "",
-                success_loss=_normalize_form_text(form.get("success_loss")) or "",
-                failure_loss=_normalize_form_text(form.get("failure_loss")) or "",
+                san_check_prompt_action_id=(
+                    _normalize_form_text(form.get("san_check_prompt_action_id")) or ""
+                ),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
             ),
         )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={"kind": "san_check", "payload": response.model_dump(mode="json")},
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="san-check-resolved",
+            fragment="investigator-action-tools",
         )
-    except (ValidationError, LookupError, ConflictError, ValueError) as exc:
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            detail=extract_error_detail(exc),
-            status_code=_exception_status_code(exc),
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            error=_demo_loop_error_code(exc),
+            fragment="investigator-action-tools",
         )
 
 

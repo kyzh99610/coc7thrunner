@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from coc_runner.application.san_check_workflow import (
+    rebasable_san_check_action_count,
+)
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     ActionEffects,
@@ -193,8 +196,14 @@ def build_fog_harbor_demo_round_token(session: SessionState) -> str:
         _is_rebasable_rule_check_receipt(action)
         for action in batch.rule_check_receipts
     )
+    rebasable_san_prompt_count = rebasable_san_check_action_count(
+        session.authoritative_actions
+    )
     normalized_state_version = (
-        session.state_version - rebasable_declaration_count - rebasable_receipt_count
+        session.state_version
+        - rebasable_declaration_count
+        - rebasable_receipt_count
+        - rebasable_san_prompt_count
     )
     payload = {
         "session_id": session.session_id,

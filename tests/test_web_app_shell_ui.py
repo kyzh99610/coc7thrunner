@@ -7134,7 +7134,10 @@ def test_web_app_investigator_workspace_preserves_secret_boundary_and_action_gro
     assert "私有备注" in html
     assert f'action="/app/sessions/{session_id}/investigator/investigator-1/skill-check"' in html
     assert f'action="/app/sessions/{session_id}/investigator/investigator-1/attribute-check"' in html
-    assert f'action="/app/sessions/{session_id}/investigator/investigator-1/san-check"' in html
+    assert "理智检定只能由 Keeper 在进行中的会话里发起" in html
+    assert f'action="/app/sessions/{session_id}/investigator/investigator-1/san-check"' not in html
+    assert 'name="success_loss"' not in html
+    assert 'name="failure_loss"' not in html
     assert f'action="/app/sessions/{session_id}/investigator/investigator-1/melee-attack"' in html
     assert f'action="/app/sessions/{session_id}/investigator/investigator-1/ranged-attack"' in html
     assert "当前角色没有急救或医学技能可用于紧急急救。" in html
