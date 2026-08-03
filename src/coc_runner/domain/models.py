@@ -30,6 +30,9 @@ KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE = (
 DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE = (
     "deterministic_pushed_rule_check_receipt"
 )
+DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE = (
+    "deterministic_luck_spend_receipt"
+)
 
 
 def utc_now() -> datetime:
@@ -220,6 +223,7 @@ class Character(BaseModel):
     language_preference: LanguagePreference = LanguagePreference.ZH_CN
     attributes: CharacterAttributes
     skills: dict[str, int] = Field(default_factory=dict)
+    starting_luck: int = Field(default=50, ge=0, le=99)
     notes: str | None = None
 
     @field_validator("skills")
@@ -310,9 +314,11 @@ class CharacterStatEffect(BaseModel):
     current_hit_points: int | None = Field(default=None, ge=0)
     current_magic_points: int | None = Field(default=None, ge=0)
     current_sanity: int | None = Field(default=None, ge=0, le=99)
+    current_luck: int | None = Field(default=None, ge=0, le=99)
     hp_delta: int | None = None
     mp_delta: int | None = None
     san_delta: int | None = None
+    luck_delta: int | None = None
 
 
 class InventoryEffect(BaseModel):
@@ -882,6 +888,7 @@ class SessionCharacterState(BaseModel):
     current_hit_points: int = Field(ge=0)
     current_magic_points: int = Field(ge=0)
     current_sanity: int = Field(ge=0, le=99)
+    current_luck: int = Field(default=50, ge=0, le=99)
     core_stat_baseline: dict[str, int] = Field(default_factory=dict)
     skill_baseline: dict[str, int] = Field(default_factory=dict)
     inventory: list[str] = Field(default_factory=list)
@@ -1887,6 +1894,32 @@ class InvestigatorPushedCheckExecutionResponse(BaseModel):
     push_authorization_action_id: str
     roll: D100Roll
     success: bool
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class InvestigatorLuckSpendRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    rule_check_receipt_action_id: str = Field(min_length=1, max_length=120)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorLuckSpendResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    check_kind: Literal["skill", "attribute"]
+    check_label: str
+    target_value: int = Field(ge=1, le=100)
+    original_roll_total: int = Field(ge=1, le=100)
+    effective_roll_total: int = Field(ge=1, le=100)
+    luck_spent: int = Field(ge=1, le=99)
+    previous_luck: int = Field(ge=1, le=99)
+    current_luck: int = Field(ge=0, le=98)
+    rule_check_receipt_action_id: str
     authoritative_event: SessionEvent
     authoritative_action: AuthoritativeAction
 

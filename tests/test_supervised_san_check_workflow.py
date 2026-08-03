@@ -328,9 +328,10 @@ def test_prompt_resolution_records_one_effect_receipt_and_keeper_aftermath_only(
     assert structured["narrative_consequence_applied"] is False
     assert receipt["effects"]["character_stat_effects"] == [
         {"actor_id": target_actor, "current_sanity": previous_sanity - 5,
-         "current_hit_points": None, "current_magic_points": None,
-         "hp_delta": None, "mp_delta": None, "san_delta": None}
-    ]
+             "current_hit_points": None, "current_magic_points": None,
+             "current_luck": None, "hp_delta": None, "mp_delta": None,
+             "san_delta": None, "luck_delta": None}
+        ]
     assert len(receipt["applied_effects"]) == 1
     assert receipt["effects"]["status_effects"] == []
     target_state = after["character_states"][target_actor]

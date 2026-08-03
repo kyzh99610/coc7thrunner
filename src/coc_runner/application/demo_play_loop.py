@@ -9,6 +9,9 @@ from urllib.parse import unquote, urlsplit
 from coc_runner.application.san_check_workflow import (
     rebasable_san_check_action_count,
 )
+from coc_runner.application.luck_spend_workflow import (
+    rebasable_luck_spend_action_count,
+)
 from coc_runner.application.push_check_workflow import (
     effective_rule_check_receipt,
     has_open_push_check_workflow,
@@ -207,12 +210,16 @@ def build_fog_harbor_demo_round_token(session: SessionState) -> str:
     rebasable_push_check_count = rebasable_push_check_action_count(
         session.authoritative_actions
     )
+    rebasable_luck_spend_count = rebasable_luck_spend_action_count(
+        session.authoritative_actions
+    )
     normalized_state_version = (
         session.state_version
         - rebasable_declaration_count
         - rebasable_receipt_count
         - rebasable_san_prompt_count
         - rebasable_push_check_count
+        - rebasable_luck_spend_count
     )
     payload = {
         "session_id": session.session_id,
@@ -493,19 +500,27 @@ def _latest_human_player_action(session: SessionState) -> AuthoritativeAction | 
 def _rule_check_receipt_summary(receipt: AuthoritativeAction) -> dict[str, object]:
     payload = receipt.structured_action
     roll = payload.get("roll") if isinstance(payload.get("roll"), dict) else {}
-    return {
+    summary: dict[str, object] = {
         "receipt_action_id": receipt.action_id,
         "source_player_action_id": str(payload.get("source_player_action_id") or ""),
         "actor_id": receipt.actor_id,
         "check_kind": str(payload.get("check_kind") or ""),
         "check_label": str(payload.get("check_label") or ""),
         "target_value": int(payload.get("target_value") or 0),
-        "roll_total": int(roll.get("total") or 0),
-        "outcome": str(roll.get("outcome") or ""),
+        "roll_total": int(
+            payload.get("effective_roll_total") or roll.get("total") or 0
+        ),
+        "outcome": str(
+            payload.get("effective_outcome") or roll.get("outcome") or ""
+        ),
         "success": bool(payload.get("success")),
         "pushed": bool(payload.get("pushed")),
         "fail_forward_required": bool(payload.get("fail_forward_required")),
     }
+    luck_spent = int(payload.get("luck_spent") or 0)
+    if luck_spent:
+        summary["luck_spent"] = luck_spent
+    return summary
 
 
 def _select_next_clue_id(

@@ -82,6 +82,7 @@ def _default_playtest_setup_form_values() -> dict[str, Any]:
         "playtest_group": "",
         "scenario_template": "whispering_guesthouse",
         "investigator_names": ["", "", "", ""],
+        "investigator_luck": ["50", "50", "50", "50"],
     }
 
 
@@ -96,6 +97,10 @@ def _normalize_playtest_setup_form_values(form: dict[str, str]) -> dict[str, Any
     )
     values["investigator_names"] = [
         form.get(f"investigator_{index}_name", "")
+        for index in range(1, 5)
+    ]
+    values["investigator_luck"] = [
+        form.get(f"investigator_{index}_luck", "50")
         for index in range(1, 5)
     ]
     return values
@@ -117,7 +122,11 @@ def _build_playtest_setup_error_detail(
     )
 
 
-def _build_playtest_setup_character(name: str) -> dict[str, Any]:
+def _build_playtest_setup_character(
+    name: str,
+    *,
+    starting_luck: int = 50,
+) -> dict[str, Any]:
     return {
         "name": name,
         "occupation": "调查员",
@@ -138,6 +147,7 @@ def _build_playtest_setup_character(name: str) -> dict[str, Any]:
             "侦查": 60,
             "心理学": 50,
         },
+        "starting_luck": starting_luck,
     }
 
 
@@ -155,8 +165,30 @@ def _build_playtest_setup_request(form_values: dict[str, Any]) -> SessionStartRe
         _normalize_form_text(str(value))
         for value in form_values.get("investigator_names") or []
     ]
-    filtered_names = [name for name in investigator_names if name]
-    if not filtered_names:
+    raw_luck_values = list(form_values.get("investigator_luck") or [])
+    investigator_rows: list[tuple[str, int]] = []
+    for index, name in enumerate(investigator_names):
+        if not name:
+            continue
+        raw_luck = str(raw_luck_values[index] if index < len(raw_luck_values) else "50")
+        try:
+            starting_luck = int(raw_luck)
+        except ValueError as exc:
+            raise ValueError(
+                _build_playtest_setup_error_detail(
+                    message=f"调查员 {index + 1} 的初始幸运必须是 0 到 99 的整数。",
+                    scenario_template=scenario_template,
+                )
+            ) from exc
+        if not 0 <= starting_luck <= 99:
+            raise ValueError(
+                _build_playtest_setup_error_detail(
+                    message=f"调查员 {index + 1} 的初始幸运必须是 0 到 99 的整数。",
+                    scenario_template=scenario_template,
+                )
+            )
+        investigator_rows.append((name, starting_luck))
+    if not investigator_rows:
         raise ValueError(
             _build_playtest_setup_error_detail(
                 message="至少需要填写 1 名调查员。",
@@ -168,9 +200,12 @@ def _build_playtest_setup_request(form_values: dict[str, Any]) -> SessionStartRe
             "actor_id": f"investigator-{index}",
             "display_name": name,
             "kind": "human",
-            "character": _build_playtest_setup_character(name),
+            "character": _build_playtest_setup_character(
+                name,
+                starting_luck=starting_luck,
+            ),
         }
-        for index, name in enumerate(filtered_names, start=1)
+        for index, (name, starting_luck) in enumerate(investigator_rows, start=1)
     ]
     start_request_id = _normalize_form_text(
         str(form_values.get("start_request_id") or "")
@@ -244,6 +279,16 @@ def _render_playtest_session_create_page(
             name="investigator_{index}_name"
             value="{escape(str((values.get('investigator_names') or ["", "", "", ""])[index - 1] or ""))}"
             {"required" if index == 1 else ""}
+          />
+        </label>
+        <label>
+          调查员 {index} 初始幸运
+          <input
+            type="number"
+            name="investigator_{index}_luck"
+            min="0"
+            max="99"
+            value="{escape(str((values.get('investigator_luck') or ['50', '50', '50', '50'])[index - 1] or '50'))}"
           />
         </label>
         """

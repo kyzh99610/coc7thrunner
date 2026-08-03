@@ -79,6 +79,7 @@ from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
     AuditActionType,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
     InvestigatorAttributeCheckRequest,
@@ -86,6 +87,7 @@ from coc_runner.domain.models import (
     InvestigatorDamageResolutionRequest,
     InvestigatorFirstAidRequest,
     InvestigatorMeleeAttackRequest,
+    InvestigatorLuckSpendRequest,
     InvestigatorPushCheckRequest,
     InvestigatorPushedCheckExecutionRequest,
     InvestigatorRangedAttackRequest,
@@ -138,6 +140,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "push-check-cancelled": "Keeper 已撤销孤注一掷授权；没有重掷或应用失败后果。",
     "push-check-rejected": "Keeper 已拒绝孤注一掷；没有进行重掷或状态变更。",
     "push-check-resolved": "孤注一掷已结算一次；刷新页面不会重复掷骰。",
+    "luck-spent": "幸运已按失败差值精确扣除；检定调整为普通成功，刷新不会重复扣点。",
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
@@ -162,6 +165,12 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "push-check-already-decided": "这条孤注一掷请求已经由 Keeper 决定。",
     "push-check-already-consumed": "这条孤注一掷授权已经执行，未重复掷骰。",
     "push-check-waiting": "仍有孤注一掷请求等待 Keeper 决定或调查员执行，尚未准备本轮草稿。",
+    "luck-spend-not-eligible": "这条检定不能消耗幸运；仅支持尚未选择孤注一掷的普通失败技能或属性检定。",
+    "luck-spend-not-found": "未找到对应的失败检定回执，没有扣除幸运。",
+    "luck-spend-wrong-actor": "这条失败检定不属于当前调查员，没有扣除幸运。",
+    "luck-spend-insufficient": "当前幸运不足以把这次失败调整为普通成功。",
+    "luck-spend-already-resolved": "这条失败检定已选择过幸运或孤注一掷，没有重复扣点。",
+    "luck-spend-stale": "页面状态已变化，没有扣除幸运；请刷新后重试。",
     "operation-rejected": "操作未执行；请刷新页面并检查当前会话状态。",
 }
 
@@ -188,6 +197,18 @@ def _demo_loop_redirect(
 
 def _demo_loop_error_code(exc: BaseException) -> str:
     marker = str(exc)
+    if "luck_spend_state_conflict" in marker:
+        return "luck-spend-stale"
+    if "luck_spend_receipt_not_eligible" in marker:
+        return "luck-spend-not-eligible"
+    if "luck_spend_receipt_not_found" in marker:
+        return "luck-spend-not-found"
+    if "luck_spend_receipt_actor_mismatch" in marker:
+        return "luck-spend-wrong-actor"
+    if "luck_spend_insufficient_luck" in marker:
+        return "luck-spend-insufficient"
+    if "luck_spend_already_resolved" in marker:
+        return "luck-spend-already-resolved"
     if "push_check_state_conflict" in marker or "push_check_expected_version_required" in marker:
         return "stale-state"
     if "push_check_receipt_not_eligible" in marker:
@@ -6154,6 +6175,11 @@ def _character_snapshot(
           <strong>{escape(str(state.get('current_magic_points', '—')))}</strong>
           <span>/ {escape(str(mp_max if mp_max is not None else '—'))}</span>
         </article>
+        <article class="metric">
+          <p class="metric-label">幸运</p>
+          <strong>{escape(str(state.get('current_luck', '—')))}</strong>
+          <span>不可恢复的当前余额</span>
+        </article>
       </div>
       <div class="pill-row">{''.join(status_tags)}</div>
     """
@@ -7977,6 +8003,9 @@ def _render_setup_page(
         for template in _playtest_scenario_templates()
     )
     investigator_names = list(values.get("investigator_names") or ["", "", "", ""])
+    investigator_luck = list(
+        values.get("investigator_luck") or ["50", "50", "50", "50"]
+    )
     investigator_inputs = "".join(
         f"""
         <label>
@@ -7986,6 +8015,16 @@ def _render_setup_page(
             name="investigator_{index}_name"
             value="{escape(str(investigator_names[index - 1] or ''))}"
             {"required" if index == 1 else ""}
+          />
+        </label>
+        <label>
+          调查员 {index} 初始幸运
+          <input
+            type="number"
+            name="investigator_{index}_luck"
+            min="0"
+            max="99"
+            value="{escape(str(investigator_luck[index - 1] or '50'))}"
           />
         </label>
         """
@@ -12112,6 +12151,13 @@ def _push_check_workflow_payloads(
         str(action["structured_action"].get("rule_check_receipt_action_id") or "")
         for action in requests.values()
     }
+    luck_resolved_receipt_ids = {
+        str(action["structured_action"].get("rule_check_receipt_action_id") or "")
+        for action in actions_by_id.values()
+        if isinstance(action.get("structured_action"), dict)
+        and action["structured_action"].get("type")
+        == DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE
+    }
 
     def receipt_payload(action: dict[str, Any]) -> dict[str, Any]:
         structured = action.get("structured_action") or {}
@@ -12133,6 +12179,7 @@ def _push_check_workflow_payloads(
         receipt_payload(receipt)
         for receipt_id, receipt in rule_receipts.items()
         if receipt_id not in requested_receipt_ids
+        and receipt_id not in luck_resolved_receipt_ids
         and not bool(receipt["structured_action"].get("success"))
         and not bool(receipt["structured_action"].get("pushed"))
         and receipt["structured_action"].get("check_kind") in {"skill", "attribute"}
@@ -12182,6 +12229,67 @@ def _push_check_workflow_payloads(
         "pending_requests": pending_requests,
         "pending_authorizations": pending_authorizations,
     }
+
+
+def _luck_spend_workflow_payloads(
+    actions: list[dict[str, Any]],
+    *,
+    current_luck: int,
+) -> list[dict[str, Any]]:
+    closed_receipt_ids: set[str] = set()
+    for action in actions:
+        structured = action.get("structured_action")
+        if not isinstance(structured, dict) or structured.get("type") not in {
+            INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
+            DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
+            DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
+        }:
+            continue
+        receipt_id = str(structured.get("rule_check_receipt_action_id") or "")
+        if receipt_id:
+            closed_receipt_ids.add(receipt_id)
+
+    opportunities: list[dict[str, Any]] = []
+    for action in actions:
+        structured = action.get("structured_action")
+        if (
+            action.get("source_type") != "human_player"
+            or action.get("actor_type") != "investigator"
+            or not isinstance(structured, dict)
+            or structured.get("type")
+            != DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
+            or structured.get("check_kind") not in {"skill", "attribute"}
+            or bool(structured.get("success"))
+            or bool(structured.get("pushed"))
+        ):
+            continue
+        action_id = str(action.get("action_id") or "")
+        roll = structured.get("roll")
+        if (
+            not action_id
+            or action_id in closed_receipt_ids
+            or not isinstance(roll, dict)
+            or str(roll.get("outcome") or "") != "failure"
+        ):
+            continue
+        roll_total = int(roll.get("total") or 0)
+        target_value = int(structured.get("target_value") or 0)
+        luck_cost = roll_total - target_value
+        if not 1 <= luck_cost <= 99:
+            continue
+        opportunities.append(
+            {
+                "action_id": action_id,
+                "actor_id": str(action.get("actor_id") or ""),
+                "check_label": str(structured.get("check_label") or "检定"),
+                "roll_total": roll_total,
+                "target_value": target_value,
+                "luck_cost": luck_cost,
+                "current_luck": current_luck,
+                "affordable": current_luck >= luck_cost,
+            }
+        )
+    return opportunities
 
 
 def _render_investigator_operation_result(action_result: dict[str, Any] | None) -> str:
@@ -12374,6 +12482,59 @@ def _render_investigator_attribute_form(
         <p class="helper">初次检定不能直接标记 pushed。失败后可在“孤注一掷”区说明新的尝试方式，由 Keeper 锁定后果。</p>
         <button class="button-button secondary" type="submit">属性检定</button>
       </form>
+    """
+
+
+def _render_investigator_luck_spend_controls(
+    *,
+    session_id: str,
+    viewer_id: str,
+    session_status: str,
+    state_version: int,
+    current_luck: int,
+    opportunities: list[dict[str, Any]],
+) -> str:
+    own_opportunities = [
+        item for item in opportunities if item.get("actor_id") == viewer_id
+    ]
+    cards: list[str] = []
+    for item in own_opportunities[-4:]:
+        affordable = bool(item.get("affordable"))
+        action_html = ""
+        if session_status != SessionStatus.COMPLETED.value and affordable:
+            action_html = f"""
+              <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/luck-spends">
+                <input type="hidden" name="rule_check_receipt_action_id" value="{escape(str(item.get('action_id') or ''), quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <button class="button-button secondary" type="submit">确认消耗 {escape(str(item.get('luck_cost') or 0))} 点幸运</button>
+              </form>
+            """
+        elif not affordable:
+            action_html = (
+                '<p class="empty">当前幸运不足；不会允许输入更少点数或部分调整。</p>'
+            )
+        cards.append(
+            f"""
+            <article class="list-card">
+              <div class="list-head">
+                <h4>{escape(str(item.get('check_label') or '检定'))}</h4>
+                <span class="tag {'success' if affordable else 'warn'}">需要 {escape(str(item.get('luck_cost') or 0))} / 当前 {escape(str(current_luck))}</span>
+              </div>
+              <p>{escape(str(item.get('roll_total') or '—'))}/{escape(str(item.get('target_value') or '—'))} 将精确调整为 {escape(str(item.get('target_value') or '—'))}/{escape(str(item.get('target_value') or '—'))}，成为普通成功。</p>
+              <p class="helper">成本由服务端按失败差值锁定；确认后只扣一次，且这条检定不能再请求孤注一掷。</p>
+              {action_html}
+            </article>
+            """
+        )
+    return f"""
+      <article id="investigator-luck-spend-control" class="list-card">
+        <div class="list-head">
+          <h3>幸运消费</h3>
+          <span class="tag">当前 {escape(str(current_luck))}</span>
+        </div>
+        <p>你可以为普通失败的技能或属性检定精确支付差值，调整为普通成功。Fumble 与已进入孤注一掷流程的检定不可使用。</p>
+        <div class="card-list">{''.join(cards) or '<p class="empty">当前没有可消耗幸运调整的失败检定。</p>'}</div>
+      </article>
     """
 
 
@@ -13086,7 +13247,7 @@ def _render_investigator_first_turn_human_surface(
           <article class="metric">
             <p class="metric-label">可见状态</p>
             <strong>{escape(_status_label(session_status))}</strong>
-            <span>HP {escape(str(own_character_state.get('current_hit_points', '—')))} · SAN {escape(str(own_character_state.get('current_sanity', '—')))}</span>
+            <span>HP {escape(str(own_character_state.get('current_hit_points', '—')))} · SAN {escape(str(own_character_state.get('current_sanity', '—')))} · 幸运 {escape(str(own_character_state.get('current_luck', '—')))}</span>
           </article>
         </div>
         <div class="investigator-first-turn-grid">
@@ -13182,26 +13343,28 @@ def _render_investigator_workspace_page(
         if isinstance(own_character_state.get("pending_damage_context"), dict)
         else None
     )
+    visible_authoritative_actions = [
+        action
+        for action in view.get("visible_authoritative_actions") or []
+        if isinstance(action, dict)
+    ]
     pending_san_check_prompt = next(
         (
             prompt
             for prompt in _pending_san_check_prompt_payloads(
-                [
-                    action
-                    for action in view.get("visible_authoritative_actions") or []
-                    if isinstance(action, dict)
-                ]
+                visible_authoritative_actions
             )
             if prompt.get("target_actor_id") == viewer_id
         ),
         None,
     )
     push_check_workflow = _push_check_workflow_payloads(
-        [
-            action
-            for action in view.get("visible_authoritative_actions") or []
-            if isinstance(action, dict)
-        ]
+        visible_authoritative_actions
+    )
+    current_luck = int(own_character_state.get("current_luck") or 0)
+    luck_spend_opportunities = _luck_spend_workflow_payloads(
+        visible_authoritative_actions,
+        current_luck=current_luck,
     )
     completed_notice = (
         """
@@ -13328,6 +13491,14 @@ def _render_investigator_workspace_page(
                   )}
                 </article>
               </div>
+              {_render_investigator_luck_spend_controls(
+                  session_id=session_id,
+                  viewer_id=viewer_id,
+                  session_status=session_status,
+                  state_version=int(view.get('state_version') or 0),
+                  current_luck=current_luck,
+                  opportunities=luck_spend_opportunities,
+              )}
               {_render_investigator_push_check_controls(
                   session_id=session_id,
                   viewer_id=viewer_id,
@@ -17785,6 +17956,55 @@ async def web_app_investigator_attribute_check(
             viewer_id=viewer_id,
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/luck-spends",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_luck_spend(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        expected_state_version = _parse_optional_state_version(
+            form.get("expected_state_version")
+        )
+        if expected_state_version is None:
+            raise ValueError("luck_spend_state_conflict")
+        service.spend_investigator_luck(
+            session_id,
+            InvestigatorLuckSpendRequest(
+                actor_id=viewer_id,
+                rule_check_receipt_action_id=(
+                    _normalize_form_text(
+                        form.get("rule_check_receipt_action_id")
+                    )
+                    or ""
+                ),
+                expected_state_version=expected_state_version,
+            ),
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="luck-spent",
+            fragment="investigator-luck-spend-control",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            error=_demo_loop_error_code(exc),
+            fragment="investigator-luck-spend-control",
         )
 
 

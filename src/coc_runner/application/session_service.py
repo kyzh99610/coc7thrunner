@@ -44,6 +44,7 @@ from coc_runner.domain.models import (
     CharacterStatEffect,
     CombatContext,
     CombatTurnEntry,
+    DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
@@ -70,6 +71,8 @@ from coc_runner.domain.models import (
     HitLocationStatus,
     InvestigatorMeleeAttackRequest,
     InvestigatorMeleeAttackResponse,
+    InvestigatorLuckSpendRequest,
+    InvestigatorLuckSpendResponse,
     InvestigatorOpposedCheckRequest,
     InvestigatorOpposedCheckResponse,
     InvestigatorPushCheckRequest,
@@ -191,6 +194,9 @@ from coc_runner.application.san_check_workflow import (
     pending_san_check_prompts,
     require_pending_san_check_prompt,
 )
+from coc_runner.application.luck_spend_workflow import (
+    require_luck_spend_opportunity,
+)
 from coc_runner.application.push_check_workflow import (
     require_pending_push_check_authorization,
     require_pending_push_check_request,
@@ -222,6 +228,7 @@ _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
     {
         DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
+        DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
         INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
         KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
@@ -322,6 +329,7 @@ class SessionService:
         "participant.character.age",
         "participant.character.attributes",
         "participant.character.skills",
+        "participant.character.starting_luck",
         "participant.character.notes",
         "participant.imported_character_source_id",
         "character_state.core_stat_baseline",
@@ -334,6 +342,7 @@ class SessionService:
         "character_state.current_hit_points",
         "character_state.current_magic_points",
         "character_state.current_sanity",
+        "character_state.current_luck",
         "character_state.inventory",
         "character_state.status_effects",
         "character_state.temporary_conditions",
@@ -3245,6 +3254,217 @@ class SessionService:
                     code="attribute_check_invalid",
                     message=message,
                     scope="attribute_check_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def spend_investigator_luck(
+        self,
+        session_id: str,
+        request: InvestigatorLuckSpendRequest,
+    ) -> InvestigatorLuckSpendResponse:
+        error_language = self._resolve_language(request.language_preference)
+        try:
+            session = self._load_session(session_id, language=error_language)
+        except LookupError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "session_not_found",
+                error_language,
+                session_id=session_id,
+            )
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="luck_spend_session_not_found",
+                    message=message,
+                    scope="luck_spend_session",
+                    session_id=session_id,
+                    actor_id=request.actor_id,
+                )
+            ) from exc
+
+        error_context = {
+            "session_id": session.session_id,
+            "actor_id": request.actor_id,
+            "rule_check_receipt_action_id": request.rule_check_receipt_action_id,
+        }
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        try:
+            participant = self._get_participant(
+                session,
+                request.actor_id,
+                language=effective_language,
+            )
+            if session.status == SessionStatus.COMPLETED:
+                raise ValueError("luck_spend_session_completed")
+            current_time = datetime.now(timezone.utc)
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            character_state = self._ensure_character_state(
+                session,
+                actor_id=request.actor_id,
+                current_time=current_time,
+                language=effective_language,
+            )
+            previous_luck = int(character_state.current_luck)
+            opportunity = require_luck_spend_opportunity(
+                session.authoritative_actions,
+                receipt_action_id=request.rule_check_receipt_action_id,
+                actor_id=request.actor_id,
+                current_luck=previous_luck,
+            )
+            receipt = opportunity.receipt
+            receipt_payload = receipt.structured_action
+            current_luck = previous_luck - opportunity.luck_cost
+            if effective_language == LanguagePreference.ZH_CN:
+                receipt_text = (
+                    f"{participant.display_name} 为“{receipt_payload.get('check_label') or '检定'}”"
+                    f"消耗 {opportunity.luck_cost} 点幸运："
+                    f"{opportunity.original_roll_total}/{opportunity.target_value} 调整为 "
+                    f"{opportunity.target_value}/{opportunity.target_value}，普通成功。"
+                    f"幸运 {previous_luck} → {current_luck}；规则结果已记录，"
+                    "叙事后果仍待 Keeper 审查。"
+                )
+            else:
+                receipt_text = (
+                    f"{participant.display_name} spent {opportunity.luck_cost} Luck on "
+                    f"{receipt_payload.get('check_label') or 'the check'}: "
+                    f"{opportunity.original_roll_total}/{opportunity.target_value} became "
+                    f"{opportunity.target_value}/{opportunity.target_value}, regular success. "
+                    f"Luck {previous_luck} -> {current_luck}. The rule result is recorded; "
+                    "narrative consequences still require Keeper review."
+                )
+            structured_action = {
+                "type": DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
+                "receipt_version": 1,
+                "rule_check_receipt_action_id": receipt.action_id,
+                "source_player_action_id": receipt_payload.get(
+                    "source_player_action_id"
+                ),
+                "check_kind": str(receipt_payload.get("check_kind") or ""),
+                "check_label": str(receipt_payload.get("check_label") or ""),
+                "target_value": opportunity.target_value,
+                "roll": dict(receipt_payload.get("roll") or {}),
+                "original_roll_total": opportunity.original_roll_total,
+                "original_outcome": str(
+                    (receipt_payload.get("roll") or {}).get("outcome") or ""
+                ),
+                "effective_roll_total": opportunity.target_value,
+                "effective_outcome": "success",
+                "success": True,
+                "pushed": False,
+                "bonus_dice": int(receipt_payload.get("bonus_dice") or 0),
+                "penalty_dice": int(receipt_payload.get("penalty_dice") or 0),
+                "luck_spent": opportunity.luck_cost,
+                "previous_luck": previous_luck,
+                "current_luck": current_luck,
+                "player_parameters_locked": True,
+                "deterministic_rule_receipt": True,
+                "deterministic_state_change_applied": True,
+                "narrative_consequence_applied": False,
+                "keeper_review_required_for_consequence": True,
+                "fail_forward_required": False,
+            }
+            authoritative_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.HUMAN_PLAYER,
+                actor_id=request.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=receipt.visibility_scope,
+                visible_to=list(receipt.visible_to),
+                text=receipt_text,
+                structured_action=structured_action,
+                effects=ActionEffects(
+                    character_stat_effects=[
+                        CharacterStatEffect(
+                            actor_id=request.actor_id,
+                            current_luck=current_luck,
+                        )
+                    ]
+                ),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._apply_authoritative_action(
+                session=session,
+                authoritative_action=authoritative_action,
+                event_type=EventType.PLAYER_ACTION,
+                language=effective_language,
+                current_time=current_time,
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="investigator_luck_spent",
+                language=effective_language,
+            )
+            return InvestigatorLuckSpendResponse(
+                message=self._message("luck_spend_recorded", effective_language),
+                session_id=session.session_id,
+                viewer_id=request.actor_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                check_kind=str(receipt_payload["check_kind"]),
+                check_label=str(receipt_payload["check_label"]),
+                target_value=opportunity.target_value,
+                original_roll_total=opportunity.original_roll_total,
+                effective_roll_total=opportunity.target_value,
+                luck_spent=opportunity.luck_cost,
+                previous_luck=previous_luck,
+                current_luck=current_luck,
+                rule_check_receipt_action_id=receipt.action_id,
+                authoritative_event=authoritative_event,
+                authoritative_action=authoritative_action,
+            )
+        except PermissionError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            raise PermissionError(
+                build_session_action_error_detail(
+                    code="luck_spend_receipt_actor_mismatch",
+                    message=self._message(
+                        "luck_spend_receipt_actor_mismatch",
+                        effective_language,
+                    ),
+                    scope="luck_spend_permission",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                "luck_spend_already_resolved"
+                if marker == "luck_spend_receipt_already_resolved"
+                else "luck_spend_state_conflict"
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="luck_spend_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = marker if marker in {
+                "luck_spend_receipt_not_found",
+                "luck_spend_receipt_not_eligible",
+                "luck_spend_insufficient_luck",
+                "luck_spend_session_completed",
+            } else "luck_spend_invalid"
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="luck_spend_request",
                     **error_context,
                 )
             ) from exc
@@ -9133,6 +9353,18 @@ class SessionService:
         current_time: datetime,
     ) -> SessionEvent:
         self._ensure_handoff_matches(authoritative_action, language=language)
+        luck_mutation_requested = any(
+            effect.current_luck is not None or effect.luck_delta is not None
+            for effect in authoritative_action.effects.character_stat_effects
+        )
+        if (
+            luck_mutation_requested
+            and authoritative_action.structured_action.get("type")
+            != DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE
+            and authoritative_action.source_type
+            != AuthoritativeActionSource.MANUAL_OPERATOR
+        ):
+            raise ValueError("luck_state_mutation_requires_deterministic_receipt")
         authoritative_action.effects = self._expand_effects_with_triggers(
             session=session,
             authoritative_action=authoritative_action,
@@ -10993,6 +11225,13 @@ class SessionService:
             lower_bound=0,
             upper_bound=99,
         )
+        character_state.current_luck = self._resolve_bounded_value(
+            current_value=character_state.current_luck,
+            absolute_value=effect.current_luck,
+            delta_value=effect.luck_delta,
+            lower_bound=0,
+            upper_bound=99,
+        )
         character_state.last_updated_at = current_time
         return AppliedEffectRecord(
             effect_type="character_stats",
@@ -11097,6 +11336,7 @@ class SessionService:
                 current_hit_points=participant.character.max_hit_points,
                 current_magic_points=participant.character.max_magic_points,
                 current_sanity=participant.character.starting_sanity,
+                current_luck=participant.character.starting_luck,
                 last_updated_at=current_time,
             )
             session.character_states[actor_id] = character_state
@@ -11217,6 +11457,7 @@ class SessionService:
                         "character_state.current_hit_points",
                         "character_state.current_magic_points",
                         "character_state.current_sanity",
+                        "character_state.current_luck",
                         "character_state.inventory",
                         "character_state.private_notes",
                         "character_state.secret_state_refs",
@@ -11242,6 +11483,10 @@ class SessionService:
                     if extraction.skills
                     else dict(participant.character.skills)
                 ),
+                "starting_luck": self._resolve_imported_luck_value(
+                    extraction.derived_stats.get("luck"),
+                    participant.character.starting_luck,
+                ),
                 "notes": self._compose_imported_character_notes(extraction),
             }
         )
@@ -11253,6 +11498,7 @@ class SessionService:
                 "participant.character.age",
                 "participant.character.attributes",
                 "participant.character.skills",
+                "participant.character.starting_luck",
                 "participant.character.notes",
                 "participant.imported_character_source_id",
                 "character_state.core_stat_baseline",
@@ -11287,11 +11533,16 @@ class SessionService:
                 extraction.derived_stats.get("san"),
                 participant.character.starting_sanity,
             )
+            character_state.current_luck = self._resolve_imported_luck_value(
+                extraction.derived_stats.get("luck"),
+                participant.character.starting_luck,
+            )
             report.applied_fields.extend(
                 [
                     "character_state.current_hit_points",
                     "character_state.current_magic_points",
                     "character_state.current_sanity",
+                    "character_state.current_luck",
                 ]
             )
         else:
@@ -11300,6 +11551,7 @@ class SessionService:
                     "character_state.current_hit_points",
                     "character_state.current_magic_points",
                     "character_state.current_sanity",
+                    "character_state.current_luck",
                 ]
             )
 
@@ -11455,6 +11707,7 @@ class SessionService:
             "derived_stats.hp",
             "derived_stats.mp",
             "derived_stats.san",
+            "derived_stats.luck",
             "starting_inventory",
         )
         provenance: dict[str, CharacterImportFieldSource] = {}
@@ -11476,6 +11729,10 @@ class SessionService:
         if isinstance(value, str) and value.lstrip("-").isdigit():
             return max(0, int(value))
         return default
+
+    @staticmethod
+    def _resolve_imported_luck_value(value: Any, default: int) -> int:
+        return min(99, SessionService._resolve_imported_stat_value(value, default))
 
     @staticmethod
     def _character_import_requires_manual_review(
@@ -11543,6 +11800,7 @@ class SessionService:
                 current_hit_points=participant.character.max_hit_points,
                 current_magic_points=participant.character.max_magic_points,
                 current_sanity=participant.character.starting_sanity,
+                current_luck=participant.character.starting_luck,
                 last_updated_at=current_time,
             )
             for participant in participants
@@ -11719,6 +11977,15 @@ class SessionService:
             "attribute_check_recorded": "已完成属性检定",
             "attribute_check_session_completed": "本局已结束，当前页面不再进行新的属性检定。",
             "attribute_check_attribute_not_found": "属性“{attribute_name}”不在当前角色的基础属性列表中。",
+            "luck_spend_recorded": "已精确消耗幸运并记录确定性检定结果",
+            "luck_spend_receipt_actor_mismatch": "这条失败检定回执不属于当前调查员。",
+            "luck_spend_already_resolved": "这条失败检定已经选择过幸运或孤注一掷，不能重复结算。",
+            "luck_spend_state_conflict": "幸运消费页面已过期，请刷新后重试。",
+            "luck_spend_receipt_not_found": "未找到原始失败检定回执。",
+            "luck_spend_receipt_not_eligible": "只有尚未选择孤注一掷的普通失败技能或属性检定可以消耗幸运。",
+            "luck_spend_insufficient_luck": "当前幸运不足以把这次失败调整为普通成功。",
+            "luck_spend_session_completed": "本局已结束，当前页面不再接受幸运消费。",
+            "luck_spend_invalid": "幸运消费请求参数无效。",
             "push_check_requested": "已提交孤注一掷请求，等待 Keeper 锁定失败后果",
             "push_check_authorized": "Keeper 已批准孤注一掷请求并锁定失败后果",
             "push_check_authorization_cancelled": "Keeper 已撤销孤注一掷授权，未进行重掷",
@@ -11926,6 +12193,15 @@ class SessionService:
             "attribute_check_recorded": "Attribute check completed",
             "attribute_check_session_completed": "This session is completed and no longer accepts new attribute checks.",
             "attribute_check_attribute_not_found": "Attribute {attribute_name} is not available on this character.",
+            "luck_spend_recorded": "Luck was spent exactly and the deterministic check result was recorded",
+            "luck_spend_receipt_actor_mismatch": "This failed check receipt does not belong to the current investigator.",
+            "luck_spend_already_resolved": "This failed check already chose Luck or a pushed check and cannot be resolved again.",
+            "luck_spend_state_conflict": "The Luck-spend page is stale; reload and try again.",
+            "luck_spend_receipt_not_found": "The original failed check receipt was not found.",
+            "luck_spend_receipt_not_eligible": "Only a regular failed skill or attribute check that has not entered a pushed-check flow may spend Luck.",
+            "luck_spend_insufficient_luck": "The investigator does not have enough Luck to turn this failure into a regular success.",
+            "luck_spend_session_completed": "This session is completed and no longer accepts Luck spending.",
+            "luck_spend_invalid": "The Luck-spend request is invalid.",
             "push_check_requested": "Pushed-check request submitted; waiting for Keeper stakes",
             "push_check_authorized": "Keeper approved the pushed check and locked its failure consequence",
             "push_check_authorization_cancelled": "Keeper withdrew the pushed-check authorization without a reroll",

@@ -4,6 +4,7 @@ from collections.abc import Iterable
 
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
+    DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
@@ -22,16 +23,16 @@ def pushable_rule_check_receipts(
     actor_id: str | None = None,
 ) -> tuple[AuthoritativeAction, ...]:
     action_list = tuple(actions)
-    requested_receipt_ids = {
+    closed_receipt_ids = {
         _linked_action_id(action, "rule_check_receipt_action_id")
         for action in action_list
-        if _is_push_request(action)
+        if _is_push_request(action) or _is_luck_spend_receipt(action)
     }
     return tuple(
         action
         for action in action_list
         if _is_pushable_rule_check_receipt(action)
-        and action.action_id not in requested_receipt_ids
+        and action.action_id not in closed_receipt_ids
         and (actor_id is None or action.actor_id == actor_id)
     )
 
@@ -93,11 +94,18 @@ def require_pushable_rule_check_receipt(
     if not _is_pushable_rule_check_receipt(receipt):
         raise ValueError("push_check_receipt_not_eligible")
     if any(
-        _is_push_request(action)
+        (_is_push_request(action) or _is_luck_spend_receipt(action))
         and _linked_action_id(action, "rule_check_receipt_action_id")
         == receipt_action_id
         for action in action_list
     ):
+        if any(
+            _is_luck_spend_receipt(action)
+            and _linked_action_id(action, "rule_check_receipt_action_id")
+            == receipt_action_id
+            for action in action_list
+        ):
+            raise ValueError("push_check_receipt_not_eligible")
         raise ConflictError("push_check_already_requested")
     return receipt
 
@@ -173,16 +181,16 @@ def effective_rule_check_receipt(
     actions: Iterable[AuthoritativeAction],
     initial_receipt: AuthoritativeAction,
 ) -> AuthoritativeAction:
-    pushed_receipts = [
+    replacement_receipts = [
         action
         for action in actions
-        if _is_pushed_rule_check_receipt(action)
+        if (_is_pushed_rule_check_receipt(action) or _is_luck_spend_receipt(action))
         and _linked_action_id(action, "rule_check_receipt_action_id")
         == initial_receipt.action_id
     ]
-    if len(pushed_receipts) > 1:
-        raise ConflictError("push_check_duplicate_receipt")
-    return pushed_receipts[0] if pushed_receipts else initial_receipt
+    if len(replacement_receipts) > 1:
+        raise ConflictError("rule_check_duplicate_resolution_receipt")
+    return replacement_receipts[0] if replacement_receipts else initial_receipt
 
 
 def has_open_push_check_workflow(
@@ -280,6 +288,16 @@ def _is_pushed_rule_check_receipt(action: AuthoritativeAction) -> bool:
         and action.structured_action.get("type")
         == DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE
         and bool(_linked_action_id(action, "push_authorization_action_id"))
+    )
+
+
+def _is_luck_spend_receipt(action: AuthoritativeAction) -> bool:
+    return (
+        action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
+        and action.actor_type == ActorType.INVESTIGATOR
+        and action.structured_action.get("type")
+        == DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE
+        and bool(_linked_action_id(action, "rule_check_receipt_action_id"))
     )
 
 
