@@ -45,6 +45,36 @@ class SkillBaseValueReviewStatus(StrEnum):
     KEEPER_OVERRIDE = "keeper_override"
 
 
+class InvestigatorFinancialEra(StrEnum):
+    NINETEEN_TWENTIES = "1920s"
+    MODERN = "modern"
+
+
+class InvestigatorLivingStandard(StrEnum):
+    PENNILESS = "penniless"
+    POOR = "poor"
+    AVERAGE = "average"
+    WEALTHY = "wealthy"
+    RICH = "rich"
+    SUPER_RICH = "super_rich"
+
+
+class CreditRatingIssueKind(StrEnum):
+    MISSING = "missing"
+    DUPLICATE = "duplicate"
+    BELOW_OCCUPATION_MINIMUM = "below_occupation_minimum"
+    ABOVE_OCCUPATION_MAXIMUM = "above_occupation_maximum"
+    MINIMUM_NOT_PAID_WITH_OCCUPATION_POINTS = (
+        "minimum_not_paid_with_occupation_points"
+    )
+
+
+class CreditRatingReviewStatus(StrEnum):
+    VERIFIED = "verified"
+    REQUIRES_KEEPER_OVERRIDE = "requires_keeper_override"
+    KEEPER_OVERRIDE = "keeper_override"
+
+
 OCCUPATION_POINT_FORMULA_LABELS: dict[OccupationPointFormula, str] = {
     OccupationPointFormula.EDUCATION_X4: "教育 EDU × 4",
     OccupationPointFormula.EDUCATION_X2_PLUS_ATTRIBUTE_X2: (
@@ -58,6 +88,20 @@ OCCUPATION_BONUS_ATTRIBUTE_LABELS: dict[OccupationBonusAttribute, str] = {
     OccupationBonusAttribute.DEXTERITY: "敏捷 DEX",
     OccupationBonusAttribute.APPEARANCE: "外貌 APP",
     OccupationBonusAttribute.POWER: "意志 POW",
+}
+
+INVESTIGATOR_FINANCIAL_ERA_LABELS: dict[InvestigatorFinancialEra, str] = {
+    InvestigatorFinancialEra.NINETEEN_TWENTIES: "1920 年代",
+    InvestigatorFinancialEra.MODERN: "现代",
+}
+
+INVESTIGATOR_LIVING_STANDARD_LABELS: dict[InvestigatorLivingStandard, str] = {
+    InvestigatorLivingStandard.PENNILESS: "身无分文",
+    InvestigatorLivingStandard.POOR: "贫穷",
+    InvestigatorLivingStandard.AVERAGE: "标准",
+    InvestigatorLivingStandard.WEALTHY: "富裕",
+    InvestigatorLivingStandard.RICH: "豪富",
+    InvestigatorLivingStandard.SUPER_RICH: "超级富豪",
 }
 
 
@@ -214,6 +258,235 @@ class InvestigatorSkillAllocation(BaseModel):
     @property
     def final_score(self) -> int:
         return self.base_value + self.occupation_points + self.personal_interest_points
+
+
+class InvestigatorCreditRatingIssue(BaseModel):
+    issue_kind: CreditRatingIssueKind
+    message_zh: str
+
+
+class InvestigatorCreditRatingReview(BaseModel):
+    status: CreditRatingReviewStatus
+    occupation_minimum: int = Field(ge=0, le=99)
+    occupation_maximum: int = Field(ge=0, le=99)
+    allocation_count: int = Field(ge=0)
+    credit_rating: int | None = Field(default=None, ge=0, le=100)
+    occupation_points: int | None = Field(default=None, ge=0, le=100)
+    personal_interest_points: int | None = Field(default=None, ge=0, le=100)
+    issues: list[InvestigatorCreditRatingIssue] = Field(default_factory=list)
+    keeper_override_used: bool
+    save_allowed: bool
+
+
+class InvestigatorFinancialProfile(BaseModel):
+    era: InvestigatorFinancialEra
+    era_label: str
+    credit_rating: int = Field(ge=0, le=99)
+    living_standard: InvestigatorLivingStandard
+    living_standard_label: str
+    cash_cents: int = Field(ge=0)
+    cash_label: str
+    other_assets_cents: int = Field(ge=0)
+    other_assets_label: str
+    other_assets_open_ended: bool = False
+    spending_level_cents: int = Field(ge=0)
+    spending_level_label: str
+
+
+def _format_usd_cents(value: int, *, open_ended: bool = False) -> str:
+    dollars, cents = divmod(value, 100)
+    amount = f"${dollars:,}" if cents == 0 else f"${dollars:,}.{cents:02d}"
+    return f"{amount}+" if open_ended else amount
+
+
+def _living_standard_for_credit_rating(
+    credit_rating: int,
+) -> InvestigatorLivingStandard:
+    if credit_rating == 0:
+        return InvestigatorLivingStandard.PENNILESS
+    if credit_rating <= 9:
+        return InvestigatorLivingStandard.POOR
+    if credit_rating <= 49:
+        return InvestigatorLivingStandard.AVERAGE
+    if credit_rating <= 89:
+        return InvestigatorLivingStandard.WEALTHY
+    if credit_rating <= 98:
+        return InvestigatorLivingStandard.RICH
+    return InvestigatorLivingStandard.SUPER_RICH
+
+
+def calculate_investigator_financial_profile(
+    *,
+    credit_rating: int,
+    era: InvestigatorFinancialEra,
+) -> InvestigatorFinancialProfile:
+    if not 0 <= credit_rating <= 99:
+        raise ValueError("信用评级必须在 0 到 99 之间。")
+
+    if era == InvestigatorFinancialEra.NINETEEN_TWENTIES:
+        if credit_rating == 0:
+            cash_cents, assets_cents, spending_cents = 50, 0, 50
+        elif credit_rating <= 9:
+            cash_cents = credit_rating * 100
+            assets_cents = credit_rating * 1_000
+            spending_cents = 200
+        elif credit_rating <= 49:
+            cash_cents = credit_rating * 200
+            assets_cents = credit_rating * 5_000
+            spending_cents = 1_000
+        elif credit_rating <= 89:
+            cash_cents = credit_rating * 500
+            assets_cents = credit_rating * 50_000
+            spending_cents = 5_000
+        elif credit_rating <= 98:
+            cash_cents = credit_rating * 2_000
+            assets_cents = credit_rating * 200_000
+            spending_cents = 25_000
+        else:
+            cash_cents, assets_cents, spending_cents = (
+                5_000_000,
+                500_000_000,
+                500_000,
+            )
+    else:
+        if credit_rating == 0:
+            cash_cents, assets_cents, spending_cents = 1_000, 0, 1_000
+        elif credit_rating <= 9:
+            cash_cents = credit_rating * 2_000
+            assets_cents = credit_rating * 20_000
+            spending_cents = 4_000
+        elif credit_rating <= 49:
+            cash_cents = credit_rating * 4_000
+            assets_cents = credit_rating * 100_000
+            spending_cents = 20_000
+        elif credit_rating <= 89:
+            cash_cents = credit_rating * 10_000
+            assets_cents = credit_rating * 1_000_000
+            spending_cents = 100_000
+        elif credit_rating <= 98:
+            cash_cents = credit_rating * 40_000
+            assets_cents = credit_rating * 4_000_000
+            spending_cents = 500_000
+        else:
+            cash_cents, assets_cents, spending_cents = (
+                100_000_000,
+                10_000_000_000,
+                10_000_000,
+            )
+
+    living_standard = _living_standard_for_credit_rating(credit_rating)
+    assets_open_ended = credit_rating == 99
+    return InvestigatorFinancialProfile(
+        era=era,
+        era_label=INVESTIGATOR_FINANCIAL_ERA_LABELS[era],
+        credit_rating=credit_rating,
+        living_standard=living_standard,
+        living_standard_label=INVESTIGATOR_LIVING_STANDARD_LABELS[living_standard],
+        cash_cents=cash_cents,
+        cash_label=_format_usd_cents(cash_cents),
+        other_assets_cents=assets_cents,
+        other_assets_label=_format_usd_cents(
+            assets_cents,
+            open_ended=assets_open_ended,
+        ),
+        other_assets_open_ended=assets_open_ended,
+        spending_level_cents=spending_cents,
+        spending_level_label=_format_usd_cents(spending_cents),
+    )
+
+
+def review_investigator_credit_rating(
+    *,
+    allocations: list[InvestigatorSkillAllocation],
+    occupation_minimum: int,
+    occupation_maximum: int,
+    keeper_override_used: bool = False,
+) -> InvestigatorCreditRatingReview:
+    if not 0 <= occupation_minimum <= occupation_maximum <= 99:
+        raise ValueError("职业信用评级范围必须满足 0 ≤ 下限 ≤ 上限 ≤ 99。")
+
+    credit_allocations = [
+        item
+        for item in allocations
+        if _skill_key(item.skill_name) == _skill_key("信用评级")
+    ]
+    issues: list[InvestigatorCreditRatingIssue] = []
+    if not credit_allocations:
+        issues.append(
+            InvestigatorCreditRatingIssue(
+                issue_kind=CreditRatingIssueKind.MISSING,
+                message_zh="人物卡必须明确填写一项信用评级。",
+            )
+        )
+    elif len(credit_allocations) > 1:
+        issues.append(
+            InvestigatorCreditRatingIssue(
+                issue_kind=CreditRatingIssueKind.DUPLICATE,
+                message_zh="信用评级只能填写一次。",
+            )
+        )
+
+    allocation = credit_allocations[0] if len(credit_allocations) == 1 else None
+    if allocation is not None:
+        if allocation.final_score < occupation_minimum:
+            issues.append(
+                InvestigatorCreditRatingIssue(
+                    issue_kind=CreditRatingIssueKind.BELOW_OCCUPATION_MINIMUM,
+                    message_zh=(
+                        f"信用评级 {allocation.final_score} 低于职业下限 "
+                        f"{occupation_minimum}。"
+                    ),
+                )
+            )
+        if allocation.final_score > occupation_maximum:
+            issues.append(
+                InvestigatorCreditRatingIssue(
+                    issue_kind=CreditRatingIssueKind.ABOVE_OCCUPATION_MAXIMUM,
+                    message_zh=(
+                        f"信用评级 {allocation.final_score} 高于职业上限 "
+                        f"{occupation_maximum}。"
+                    ),
+                )
+            )
+        if (
+            allocation.personal_interest_points > 0
+            and allocation.occupation_points < occupation_minimum
+        ):
+            issues.append(
+                InvestigatorCreditRatingIssue(
+                    issue_kind=(
+                        CreditRatingIssueKind.MINIMUM_NOT_PAID_WITH_OCCUPATION_POINTS
+                    ),
+                    message_zh=(
+                        "必须先用职业技能点把信用评级提高到职业下限，"
+                        "之后才能投入兴趣点。"
+                    ),
+                )
+            )
+
+    can_override = allocation is not None
+    if not issues:
+        status = CreditRatingReviewStatus.VERIFIED
+    elif keeper_override_used and can_override:
+        status = CreditRatingReviewStatus.KEEPER_OVERRIDE
+    else:
+        status = CreditRatingReviewStatus.REQUIRES_KEEPER_OVERRIDE
+    return InvestigatorCreditRatingReview(
+        status=status,
+        occupation_minimum=occupation_minimum,
+        occupation_maximum=occupation_maximum,
+        allocation_count=len(credit_allocations),
+        credit_rating=allocation.final_score if allocation is not None else None,
+        occupation_points=(
+            allocation.occupation_points if allocation is not None else None
+        ),
+        personal_interest_points=(
+            allocation.personal_interest_points if allocation is not None else None
+        ),
+        issues=issues,
+        keeper_override_used=keeper_override_used,
+        save_allowed=not issues or (keeper_override_used and can_override),
+    )
 
 
 def _skill_specialization(skill_key: str, prefix: str) -> str | None:

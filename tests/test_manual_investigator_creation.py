@@ -10,6 +10,7 @@ from coc_runner.api.routes.web_app import (
     _default_manual_investigator_form_values,
 )
 from coc_runner.application.investigator_creation import (
+    MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
     MANUAL_INVESTIGATOR_PROFILE,
     MANUAL_INVESTIGATOR_RULE_REFERENCE,
     MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE,
@@ -22,6 +23,7 @@ from coc_runner.application.investigator_creation import (
     parse_manual_skill_lines,
 )
 from coc_runner.domain.character_creation import (
+    CreditRatingReviewStatus,
     InvestigatorSkillAllocation,
     OccupationPointFormula,
     SkillBaseValueReviewStatus,
@@ -70,6 +72,8 @@ def _draft(
         ),
         starting_luck=52,
         occupation_point_formula=OccupationPointFormula.EDUCATION_X4,
+        occupation_credit_rating_minimum=9,
+        occupation_credit_rating_maximum=30,
         skill_allocations=[
             InvestigatorSkillAllocation(
                 skill_name="侦查",
@@ -93,6 +97,12 @@ def _draft(
                 skill_name="话术",
                 base_value=5,
                 occupation_points=45,
+                personal_interest_points=0,
+            ),
+            InvestigatorSkillAllocation(
+                skill_name="信用评级",
+                base_value=0,
+                occupation_points=20,
                 personal_interest_points=0,
             ),
         ],
@@ -170,6 +180,8 @@ def test_manual_builder_is_anchored_to_repository_rulebook_and_blank_card() -> N
     assert "PDF p23-28" in MANUAL_INVESTIGATOR_RULE_REFERENCE
     assert "第3.2-3.3节" in MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
     assert "PDF p27-32" in MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
+    assert "第四章" in MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE
+    assert "PDF p36-37" in MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE
     assert MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE == BLANK_CARD_PATH.name
 
 
@@ -189,12 +201,18 @@ def test_manual_draft_derives_coc7e_stats_and_builds_reviewed_safe_source() -> N
         "damage_bonus": "0",
     }
     assert preview.skill_point_budget.status == SkillPointBudgetStatus.WITHIN_BUDGET
-    assert preview.skill_point_budget.occupation_spent == 180
+    assert preview.skill_point_budget.occupation_spent == 200
     assert preview.skill_point_budget.occupation_budget == 300
     assert preview.skill_point_budget.personal_interest_budget == 140
     assert preview.skill_point_budget.personal_interest_spent == 0
     assert preview.skill_base_value_review.status == SkillBaseValueReviewStatus.VERIFIED
-    assert preview.skill_base_value_review.verified_skill_count == 4
+    assert preview.skill_base_value_review.verified_skill_count == 5
+    assert preview.credit_rating_review.status == CreditRatingReviewStatus.VERIFIED
+    assert preview.credit_rating_review.credit_rating == 20
+    assert preview.financial_profile is not None
+    assert preview.financial_profile.cash_label == "$40"
+    assert preview.financial_profile.other_assets_label == "$1,000"
+    assert preview.financial_profile.spending_level_label == "$10"
     assert source.source_kind == KnowledgeSourceKind.CHARACTER_SHEET
     assert source.source_format == KnowledgeSourceFormat.JSON
     assert source.default_visibility == VisibilityScope.KP_ONLY
@@ -208,12 +226,18 @@ def test_manual_draft_derives_coc7e_stats_and_builds_reviewed_safe_source() -> N
     assert extraction.template_profile == MANUAL_INVESTIGATOR_PROFILE
     assert extraction.starting_inventory == ["笔记本", "手电筒", "便携相机"]
     assert extraction.source_metadata["occupation_point_formula"] == "education_x4"
-    assert extraction.source_metadata["occupation_points_spent"] == "180"
+    assert extraction.source_metadata["occupation_points_spent"] == "200"
     assert extraction.source_metadata["personal_interest_point_budget"] == "140"
     assert extraction.source_metadata["skill_point_budget_status"] == "within_budget"
     assert extraction.source_metadata["skill_base_value_review_status"] == "verified"
     assert extraction.source_metadata["skill_base_value_mismatch_count"] == "0"
     assert extraction.source_metadata["skill_base_value_unrecognized_count"] == "0"
+    assert extraction.source_metadata["credit_rating"] == "20"
+    assert extraction.source_metadata["credit_rating_review_status"] == "verified"
+    assert extraction.source_metadata["living_standard"] == "average"
+    assert extraction.source_metadata["cash_cents"] == "4000"
+    assert extraction.source_metadata["other_assets_cents"] == "100000"
+    assert extraction.source_metadata["spending_level_cents"] == "1000"
     assert '"skill_name":"侦查"' in extraction.source_metadata["skill_allocations_json"]
     assert extraction.campaign_notes == "PLAYER-PRIVATE-INK-MARK"
     assert extraction.secrets == "KEEPER-ONLY-EDITOR-TRUTH"
@@ -243,12 +267,19 @@ def test_manual_builder_blocks_overspend_until_keeper_records_override() -> None
             "personal_interest_points": 0,
         }
         for index in range(1, 5)
+    ] + [
+        {
+            "skill_name": "信用评级",
+            "base_value": 0,
+            "occupation_points": 20,
+            "personal_interest_points": 0,
+        }
     ]
     overspent = ManualInvestigatorDraft.model_validate(payload)
 
     preview = build_manual_investigator_preview(overspent)
 
-    assert preview.skill_point_budget.occupation_remaining == -20
+    assert preview.skill_point_budget.occupation_remaining == -40
     assert preview.skill_point_budget.status == SkillPointBudgetStatus.OVER_BUDGET
     with pytest.raises(ValueError, match="技能点超出规则预算"):
         build_manual_investigator_source(overspent)
@@ -284,6 +315,66 @@ def test_manual_builder_requires_meaningful_keeper_override_reason() -> None:
         ManualInvestigatorDraft.model_validate(payload)
 
 
+def test_manual_builder_requires_explicit_credit_rating_even_with_override() -> None:
+    payload = _draft().model_dump(mode="json")
+    payload["skill_allocations"] = [
+        item
+        for item in payload["skill_allocations"]
+        if item["skill_name"] != "信用评级"
+    ]
+    missing = ManualInvestigatorDraft.model_validate(payload)
+
+    preview = build_manual_investigator_preview(missing)
+
+    assert preview.credit_rating_review.credit_rating is None
+    assert preview.credit_rating_review.save_allowed is False
+    assert preview.financial_profile is None
+    with pytest.raises(ValueError, match="信用评级"):
+        build_manual_investigator_source(missing)
+
+    payload["keeper_skill_rule_override"] = True
+    payload["keeper_skill_rule_override_reason"] = (
+        "Keeper 同意职业例外，但不能替玩家凭空补写信用评级。"
+    )
+    overridden_missing = ManualInvestigatorDraft.model_validate(payload)
+    with pytest.raises(ValueError, match="信用评级"):
+        build_manual_investigator_source(overridden_missing)
+
+
+def test_manual_builder_enforces_credit_point_order_and_allows_reviewed_exception() -> None:
+    payload = _draft().model_dump(mode="json")
+    credit_allocation = next(
+        item
+        for item in payload["skill_allocations"]
+        if item["skill_name"] == "信用评级"
+    )
+    credit_allocation["occupation_points"] = 8
+    credit_allocation["personal_interest_points"] = 12
+    unordered = ManualInvestigatorDraft.model_validate(payload)
+
+    preview = build_manual_investigator_preview(unordered)
+
+    assert preview.credit_rating_review.credit_rating == 20
+    assert preview.credit_rating_review.status == (
+        CreditRatingReviewStatus.REQUIRES_KEEPER_OVERRIDE
+    )
+    assert preview.credit_rating_review.save_allowed is False
+    with pytest.raises(ValueError, match="职业点投入顺序"):
+        build_manual_investigator_source(unordered)
+
+    payload["keeper_skill_rule_override"] = True
+    payload["keeper_skill_rule_override_reason"] = (
+        "本团自定义职业允许该例外，Keeper 已逐项核对并确认。"
+    )
+    overridden = ManualInvestigatorDraft.model_validate(payload)
+    source, overridden_preview = build_manual_investigator_source(overridden)
+
+    assert overridden_preview.credit_rating_review.status == (
+        CreditRatingReviewStatus.KEEPER_OVERRIDE
+    )
+    assert source.source_metadata["credit_rating_review_status"] == "keeper_override"
+    assert "自定义职业允许" not in source.model_dump_json()
+
 def test_manual_builder_blocks_base_value_budget_bypass_until_keeper_override() -> None:
     payload = _draft().model_dump(mode="json")
     payload["skill_allocations"][0] = {
@@ -297,7 +388,7 @@ def test_manual_builder_blocks_base_value_budget_bypass_until_keeper_override() 
     preview = build_manual_investigator_preview(tampered)
 
     assert preview.character.skills["侦查"] == 70
-    assert preview.skill_point_budget.occupation_spent == 135
+    assert preview.skill_point_budget.occupation_spent == 155
     assert preview.skill_base_value_review.status == (
         SkillBaseValueReviewStatus.REQUIRES_KEEPER_OVERRIDE
     )
@@ -441,6 +532,9 @@ def test_manual_investigator_page_exposes_rules_template_and_four_editable_start
         "职业技能点公式",
         "技能名=基础值+职业点+兴趣点",
         "兴趣点（INT × 2）",
+        "职业信用评级下限",
+        "职业信用评级上限",
+        "信用评级=0+20+0",
         "Keeper 明确覆盖技能规则",
     ):
         assert label in html
@@ -469,6 +563,12 @@ def test_preview_is_escaped_and_does_not_write_knowledge_source(
     assert "预算内" in response.text
     assert "技能基础值审查" in response.text
     assert "基础值已核验" in response.text
+    assert "信用评级审查" in response.text
+    assert "信用评级已核验" in response.text
+    assert "财务与生活水平" in response.text
+    assert "当前现金" in response.text
+    assert "$40" in response.text
+    assert "$1,000" in response.text
     assert "基础 +" in response.text
     assert "<script>alert('name')</script>" not in response.text
     assert "<img src=x onerror=alert('background')>" not in response.text
@@ -513,7 +613,8 @@ def test_web_save_blocks_overspend_and_accepts_explicit_keeper_override(
     values["occupation_point_formula"] = "education_x4"
     values["occupation_bonus_attribute"] = ""
     values["skills_text"] = "\n".join(
-        f"测试技能 {index}=0+80+0" for index in range(1, 5)
+        [f"测试技能 {index}=0+80+0" for index in range(1, 5)]
+        + ["信用评级=0+20+0"]
     )
 
     blocked = client.post(
@@ -615,6 +716,10 @@ def test_saved_manual_card_has_safe_detail_and_is_preselected_for_setup(
     assert "COC七版规则空白卡.xlsx" in detail.text
     assert "技能点审查：within_budget" in detail.text
     assert "技能基础值审查：verified" in detail.text
+    assert "信用评级审查：verified" in detail.text
+    assert "信用评级：20（职业范围 9–30）" in detail.text
+    assert "生活水平：标准" in detail.text
+    assert "当前现金：$40" in detail.text
     assert "Keeper 技能规则覆盖：未使用" in detail.text
     assert "PLAYER-PRIVATE-WEB-NOTE" not in detail.text
     assert "KEEPER-ONLY-WEB-SECRET" not in detail.text
@@ -771,6 +876,9 @@ def test_form_parser_keeps_selected_profile_values_and_private_fields() -> None:
     assert draft.occupation == "档案研究员"
     assert draft.attributes.intelligence == 80
     assert draft.skills["历史"] == 70
+    assert draft.skills["信用评级"] == 30
+    assert draft.occupation_credit_rating_minimum == 20
+    assert draft.occupation_credit_rating_maximum == 70
     assert draft.occupation_point_formula == OccupationPointFormula.EDUCATION_X4
     assert draft.skill_allocations[0].base_value == 20
     assert build_manual_investigator_preview(draft).skill_point_budget.within_budget is True

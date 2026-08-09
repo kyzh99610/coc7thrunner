@@ -73,6 +73,7 @@ from coc_runner.application.demo_play_loop import (
     resolve_fog_harbor_rule_check_expected_version,
 )
 from coc_runner.application.investigator_creation import (
+    MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
     MANUAL_INVESTIGATOR_RULE_REFERENCE,
     MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE,
     MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE,
@@ -93,8 +94,11 @@ from coc_runner.application.local_llm_service import (
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.combat import CombatEndReason, CombatStatus
 from coc_runner.domain.character_creation import (
+    INVESTIGATOR_FINANCIAL_ERA_LABELS,
     OCCUPATION_BONUS_ATTRIBUTE_LABELS,
     OCCUPATION_POINT_FORMULA_LABELS,
+    CreditRatingReviewStatus,
+    InvestigatorFinancialEra,
     InvestigatorSkillAllocation,
     OccupationBonusAttribute,
     OccupationPointFormula,
@@ -8360,6 +8364,8 @@ _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "starting_luck",
     "occupation_point_formula",
     "occupation_bonus_attribute",
+    "occupation_credit_rating_minimum",
+    "occupation_credit_rating_maximum",
     "skills_text",
     "inventory_text",
     "personal_description",
@@ -8409,6 +8415,14 @@ def _manual_investigator_preset_skill_allocations(
         formula=formula,
         bonus_attribute=bonus_attribute,
     )
+    credit_range = profile["credit_rating_range"]
+    reserved_credit_points = int(credit_range["minimum"])
+    credit_rating = int(profile["skills"].get("信用评级", -1))
+    if credit_rating < reserved_credit_points:
+        raise ValueError("预设信用评级必须达到职业范围下限。")
+    occupation_remaining -= reserved_credit_points
+    if occupation_remaining < 0:
+        raise ValueError("预设职业技能点预算不足以达到信用评级下限。")
     allocations: list[InvestigatorSkillAllocation] = []
     for skill_name, final_score in profile["skills"].items():
         expectation = resolve_expected_skill_base_value(
@@ -8419,9 +8433,18 @@ def _manual_investigator_preset_skill_allocations(
             raise ValueError(f"预设技能“{skill_name}”缺少可验证的基础值规则。")
         base_value = expectation.expected_base_value
         improvement = max(0, int(final_score) - base_value)
-        occupation_points = min(improvement, occupation_remaining)
+        required_credit_points = (
+            reserved_credit_points if skill_name == "信用评级" else 0
+        )
+        additional_improvement = improvement - required_credit_points
+        if additional_improvement < 0:
+            raise ValueError("预设信用评级分配低于已保留的职业点。")
+        occupation_points = required_credit_points + min(
+            additional_improvement,
+            occupation_remaining,
+        )
         personal_interest_points = improvement - occupation_points
-        occupation_remaining -= occupation_points
+        occupation_remaining -= occupation_points - required_credit_points
         allocations.append(
             InvestigatorSkillAllocation(
                 skill_name=skill_name,
@@ -8463,6 +8486,7 @@ def _default_manual_investigator_form_values(
         preset_id=preset_id,
         profile=profile,
     )
+    credit_rating_range = profile["credit_rating_range"]
     values = {
         "creation_request_id": uuid4().hex,
         "preset_id": preset_id,
@@ -8480,6 +8504,12 @@ def _default_manual_investigator_form_values(
             occupation_bonus_attribute.value
             if occupation_bonus_attribute is not None
             else ""
+        ),
+        "occupation_credit_rating_minimum": str(
+            credit_rating_range["minimum"]
+        ),
+        "occupation_credit_rating_maximum": str(
+            credit_rating_range["maximum"]
         ),
         "skills_text": format_manual_skill_allocation_lines(skill_allocations),
         "inventory_text": "\n".join(
@@ -8601,6 +8631,20 @@ def _build_manual_investigator_draft_from_form(
             if raw_bonus_attribute
             else None
         ),
+        occupation_credit_rating_minimum=_parse_manual_investigator_integer(
+            values,
+            field_name="occupation_credit_rating_minimum",
+            label="职业信用评级下限",
+            minimum=0,
+            maximum=99,
+        ),
+        occupation_credit_rating_maximum=_parse_manual_investigator_integer(
+            values,
+            field_name="occupation_credit_rating_maximum",
+            label="职业信用评级上限",
+            minimum=0,
+            maximum=99,
+        ),
         skill_allocations=skill_allocations,
         keeper_skill_rule_override=(
             str(values.get("keeper_skill_rule_override_confirmed") or "")
@@ -8697,6 +8741,49 @@ def _render_manual_investigator_preview(
     )
     if not base_value_issue_items:
         base_value_issue_items = "<li>所有技能基础值均与空白人物卡规则一致。</li>"
+    credit_review = preview.credit_rating_review
+    credit_status_label = {
+        CreditRatingReviewStatus.VERIFIED: "信用评级已核验",
+        CreditRatingReviewStatus.REQUIRES_KEEPER_OVERRIDE: (
+            "信用评级待修正，不能保存"
+        ),
+        CreditRatingReviewStatus.KEEPER_OVERRIDE: "Keeper 已覆盖信用评级规则",
+    }[credit_review.status]
+    credit_status_class = (
+        "tag"
+        if credit_review.status == CreditRatingReviewStatus.VERIFIED
+        else "tag warn"
+    )
+    credit_issue_items = "".join(
+        f"<li>{escape(issue.message_zh)}</li>" for issue in credit_review.issues
+    )
+    if not credit_issue_items:
+        credit_issue_items = "<li>最终信用评级与职业范围及点数投入顺序一致。</li>"
+    financial = preview.financial_profile
+    financial_profile_html = (
+        f"""
+        <article class="list-card">
+          <div class="list-head">
+            <h3>财务与生活水平</h3>
+            <span class="tag">{escape(financial.era_label)}</span>
+          </div>
+          <ul class="meta-list">
+            <li>生活水平：{escape(financial.living_standard_label)}</li>
+            <li>当前现金：{escape(financial.cash_label)}</li>
+            <li>其他资产：{escape(financial.other_assets_label)}</li>
+            <li>消费水平：{escape(financial.spending_level_label)}</li>
+          </ul>
+          <p class="helper">消费水平以内且符合生活水平的日常开销通常无需逐笔扣款；更高支出仍由 Keeper 裁定。</p>
+        </article>
+        """
+        if financial is not None
+        else """
+        <article class="list-card">
+          <h3>财务与生活水平</h3>
+          <p>缺少唯一、有效的信用评级，暂时无法生成人物卡财务数据。</p>
+        </article>
+        """
+    )
     occupation_formula_detail = budget.occupation_formula_label
     if budget.occupation_bonus_attribute_label:
         occupation_formula_detail += f"（{budget.occupation_bonus_attribute_label}）"
@@ -8746,6 +8833,21 @@ def _render_manual_investigator_preview(
             {base_value_issue_items}
           </ul>
         </article>
+        <div class="content-grid">
+          <article class="list-card">
+            <div class="list-head">
+              <h3>信用评级审查</h3>
+              <span class="{credit_status_class}">{escape(credit_status_label)}</span>
+            </div>
+            <ul class="meta-list">
+              <li>职业范围：{credit_review.occupation_minimum}–{credit_review.occupation_maximum}</li>
+              <li>最终信用评级：{escape(str(credit_review.credit_rating if credit_review.credit_rating is not None else '未填写'))}</li>
+              <li>信用评级职业点：{escape(str(credit_review.occupation_points if credit_review.occupation_points is not None else '—'))}；兴趣点：{escape(str(credit_review.personal_interest_points if credit_review.personal_interest_points is not None else '—'))}</li>
+              {credit_issue_items}
+            </ul>
+          </article>
+          {financial_profile_html}
+        </div>
         <div class="content-grid">
           <article class="list-card">
             <h3>技能（{escape(str(preview.skill_count))}）</h3>
@@ -8815,13 +8917,21 @@ def _render_manual_investigator_creation_page(
         )
         for attribute, label in OCCUPATION_BONUS_ATTRIBUTE_LABELS.items()
     )
+    financial_era_options = "".join(
+        (
+            f'<option value="{escape(era.value, quote=True)}" '
+            f'{"selected" if values.get("era") == era.value else ""}>'
+            f'{escape(label)}</option>'
+        )
+        for era, label in INVESTIGATOR_FINANCIAL_ERA_LABELS.items()
+    )
     body = (
         _page_head(
             eyebrow="Investigator Creation / 人物创建",
             title="创建原创调查员",
             summary=(
                 "按核心规则书第三章和仓库空白人物卡的字段顺序填写；"
-                "系统确定性计算派生值与技能点预算，最终职业资格由 Keeper 复核。"
+                "系统确定性计算派生值、技能点预算与财务数据，最终职业资格由 Keeper 复核。"
             ),
             actions=[
                 ("返回新局设置", "/app/setup", "ghost"),
@@ -8866,7 +8976,7 @@ def _render_manual_investigator_creation_page(
                   <input type="number" name="age" min="15" max="99" value="{escape(str(values.get('age') or ''), quote=True)}" required />
                 </label>
                 <label>时代
-                  <input type="text" name="era" maxlength="40" value="{escape(str(values.get('era') or '1920s'), quote=True)}" required />
+                  <select name="era">{financial_era_options}</select>
                 </label>
                 <label>性别 / 称谓（可选）
                   <input type="text" name="sex" maxlength="40" value="{escape(str(values.get('sex') or ''), quote=True)}" />
@@ -8897,15 +9007,21 @@ def _render_manual_investigator_creation_page(
                 <label>职业指定属性
                   <select name="occupation_bonus_attribute">{occupation_attribute_options}</select>
                 </label>
+                <label>职业信用评级下限
+                  <input type="number" name="occupation_credit_rating_minimum" min="0" max="99" value="{escape(str(values.get('occupation_credit_rating_minimum') or ''), quote=True)}" required />
+                </label>
+                <label>职业信用评级上限
+                  <input type="number" name="occupation_credit_rating_maximum" min="0" max="99" value="{escape(str(values.get('occupation_credit_rating_maximum') or ''), quote=True)}" required />
+                </label>
               </div>
-              <p class="helper">职业条目若写 EDU × 4，请选择“不使用”；若写 EDU × 2 + 属性 × 2，请按职业允许范围选择 EDU / STR / DEX / APP / POW。职业技能资格与信用评级范围仍由 Keeper 对照职业条目复核。</p>
+              <p class="helper">职业条目若写 EDU × 4，请选择“不使用”；若写 EDU × 2 + 属性 × 2，请按职业允许范围选择 EDU / STR / DEX / APP / POW。系统会核验信用评级是否在职业范围内，并要求先用职业点达到下限；职业条目对应关系仍由 Keeper 复核。</p>
               <label>技能分配（每行一项：技能名=基础值+职业点+兴趣点）
                 <textarea name="skills_text" rows="12" maxlength="4000" required>{escape(str(values.get('skills_text') or ''))}</textarea>
               </label>
-              <p class="helper">例如“侦查=25+45+0”得到最终 70。至少 3 项、最多 60 项；系统按空白人物卡的“初始 / 职业 / 兴趣”列核验标准基础值，并计算职业预算与兴趣点（INT × 2）预算。</p>
+              <p class="helper">例如“侦查=25+45+0”得到最终 70；“信用评级=0+20+0”得到 20。至少 3 项、最多 60 项；系统按空白人物卡的“初始 / 职业 / 兴趣”列核验标准基础值，并计算职业预算与兴趣点（INT × 2）预算。</p>
               <label class="checkbox-row">
                 <input type="checkbox" name="keeper_skill_rule_override_confirmed" value="confirmed" {skill_rule_override_checked} />
-                Keeper 明确覆盖技能规则（仅用于经讨论的超额预算、非标准技能或特殊基础值）。
+                Keeper 明确覆盖技能规则（仅用于经讨论的超额预算、信用评级例外、非标准技能或特殊基础值）。
               </label>
               <label>Keeper 覆盖理由
                 <textarea name="keeper_skill_rule_override_reason" rows="3" maxlength="600">{escape(str(values.get('keeper_skill_rule_override_reason') or ''))}</textarea>
@@ -8953,13 +9069,14 @@ def _render_manual_investigator_creation_page(
                 <div>
                   <p class="eyebrow">规则与模板锚点</p>
                   <h2>为什么仍需 Keeper 复核</h2>
-                  <p>本页面确定性计算职业与兴趣技能点，但不复制规则书正文；具体职业技能清单和信用评级范围仍需 Keeper 对照职业条目复核。</p>
+                  <p>本页面确定性计算技能点、信用评级范围及财务数据，但不复制规则书正文；具体职业技能清单与自定义职业映射仍需 Keeper 对照职业条目复核。</p>
                 </div>
               </summary>
               <div class="collapsible-body">
                 <ul class="meta-list">
                   <li>规则参考：{escape(MANUAL_INVESTIGATOR_RULE_REFERENCE)}</li>
                   <li>技能点参考：{escape(MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE)}</li>
+                  <li>财务参考：{escape(MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE)}</li>
                   <li>字段模板：{escape(MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE)}</li>
                   <li>空白卡对应列：初始 + 职业 + 兴趣 = 最终技能值；卡面剩余点数用于交叉核对。</li>
                   <li>顺序：属性 → 职业与技能 → 背景 → Keeper 复核。</li>
@@ -8969,7 +9086,7 @@ def _render_manual_investigator_creation_page(
             </details>
             <label class="checkbox-row">
               <input type="checkbox" name="keeper_review_confirmed" value="confirmed" {checked} />
-              我已作为 Keeper 复核职业公式、技能预算、最终属性、背景、装备和私密字段；确认保存为本地人物卡。
+              我已作为 Keeper 复核职业公式、信用评级范围、技能预算、财务数据、最终属性、背景、装备和私密字段；确认保存为本地人物卡。
             </label>
             <div class="toolbar">
               <button class="button-button secondary" type="submit" name="intent" value="preview">预览人物卡（不保存）</button>
@@ -15667,12 +15784,17 @@ def _render_knowledge_detail_page(
                   <li>Keeper-only 秘密：{'已填写' if source_metadata.get('keeper_secret_present') == 'true' else '未填写'}</li>
                   <li>技能点审查：{escape(str(source_metadata.get('skill_point_budget_status') or '旧版人物卡未记录'))}</li>
                   <li>技能基础值审查：{escape(str(source_metadata.get('skill_base_value_review_status') or '旧版人物卡未记录'))}</li>
+                  <li>信用评级审查：{escape(str(source_metadata.get('credit_rating_review_status') or '旧版人物卡未记录'))}</li>
+                  <li>信用评级：{escape(str(source_metadata.get('credit_rating') or '—'))}（职业范围 {escape(str(source_metadata.get('credit_rating_occupation_minimum') or '—'))}–{escape(str(source_metadata.get('credit_rating_occupation_maximum') or '—'))}）</li>
+                  <li>生活水平：{escape(str(source_metadata.get('living_standard_label') or '旧版人物卡未记录'))}</li>
+                  <li>当前现金：{escape(str(source_metadata.get('cash_label') or '—'))}；其他资产：{escape(str(source_metadata.get('other_assets_label') or '—'))}；消费水平：{escape(str(source_metadata.get('spending_level_label') or '—'))}</li>
                   <li>职业点：{escape(str(source_metadata.get('occupation_points_spent') or '—'))} / {escape(str(source_metadata.get('occupation_point_budget') or '—'))}</li>
                   <li>兴趣点：{escape(str(source_metadata.get('personal_interest_points_spent') or '—'))} / {escape(str(source_metadata.get('personal_interest_point_budget') or '—'))}</li>
                   <li>基础值异常：数值不一致 {escape(str(source_metadata.get('skill_base_value_mismatch_count') or '0'))}；未识别 {escape(str(source_metadata.get('skill_base_value_unrecognized_count') or '0'))}</li>
                   <li>Keeper 技能规则覆盖：{'已使用' if source_metadata.get('skill_rule_override_used') == 'true' else '未使用'}</li>
                   <li>规则参考：{escape(str(source_metadata.get('rules_reference') or MANUAL_INVESTIGATOR_RULE_REFERENCE))}</li>
                   <li>技能点参考：{escape(str(source_metadata.get('skill_point_rules_reference') or MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE))}</li>
+                  <li>财务参考：{escape(str(source_metadata.get('financial_rules_reference') or MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE))}</li>
                   <li>字段模板：{escape(str(source_metadata.get('template_reference') or MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE))}</li>
                 </ul>
             """

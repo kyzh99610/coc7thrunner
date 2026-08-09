@@ -49,6 +49,11 @@ def _playtest_investigator_profiles() -> list[dict[str, Any]]:
             "occupation": "现场调查员",
             "age": 30,
             "summary": "擅长搜索现场、听取动静与应对突发危险。",
+            "credit_rating_range": {
+                "minimum": 9,
+                "maximum": 30,
+                "reference_occupation": "记者 / 私家侦探参考",
+            },
             "attributes": {
                 "strength": 50,
                 "constitution": 55,
@@ -68,6 +73,7 @@ def _playtest_investigator_profiles() -> list[dict[str, Any]]:
                 "闪避": 50,
                 "格斗（斗殴）": 45,
                 "急救": 40,
+                "信用评级": 20,
             },
         },
         {
@@ -76,6 +82,11 @@ def _playtest_investigator_profiles() -> list[dict[str, Any]]:
             "occupation": "档案研究员",
             "age": 36,
             "summary": "擅长文献、历史与证言交叉核对。",
+            "credit_rating_range": {
+                "minimum": 20,
+                "maximum": 70,
+                "reference_occupation": "教授参考",
+            },
             "attributes": {
                 "strength": 40,
                 "constitution": 50,
@@ -94,6 +105,7 @@ def _playtest_investigator_profiles() -> list[dict[str, Any]]:
                 "母语": 80,
                 "说服": 45,
                 "神秘学": 40,
+                "信用评级": 30,
             },
         },
         {
@@ -102,6 +114,11 @@ def _playtest_investigator_profiles() -> list[dict[str, Any]]:
             "occupation": "急救医师",
             "age": 34,
             "summary": "擅长稳定伤势、医学判断与照护同伴。",
+            "credit_rating_range": {
+                "minimum": 30,
+                "maximum": 80,
+                "reference_occupation": "医生参考",
+            },
             "attributes": {
                 "strength": 45,
                 "constitution": 60,
@@ -121,6 +138,7 @@ def _playtest_investigator_profiles() -> list[dict[str, Any]]:
                 "聆听": 50,
                 "说服": 45,
                 "科学（生物学）": 40,
+                "信用评级": 40,
             },
         },
         {
@@ -129,6 +147,11 @@ def _playtest_investigator_profiles() -> list[dict[str, Any]]:
             "occupation": "机械技师",
             "age": 31,
             "summary": "擅长机械、电气、驾驶与危险环境行动。",
+            "credit_rating_range": {
+                "minimum": 30,
+                "maximum": 60,
+                "reference_occupation": "工程师参考",
+            },
             "attributes": {
                 "strength": 65,
                 "constitution": 65,
@@ -148,6 +171,7 @@ def _playtest_investigator_profiles() -> list[dict[str, Any]]:
                 "聆听": 50,
                 "格斗（斗殴）": 45,
                 "攀爬": 45,
+                "信用评级": 30,
             },
         },
     ]
@@ -335,6 +359,10 @@ def _build_playtest_setup_character(
             f"本地快速人物卡预设：{profile['label']}。"
             f"规则参考：{PLAYTEST_CHARACTER_RULE_REFERENCE}；"
             f"完整卡模板：{PLAYTEST_CHARACTER_TEMPLATE_REFERENCE}。"
+            f"信用评级 {profile['skills']['信用评级']}，"
+            f"职业范围 {profile['credit_rating_range']['minimum']}–"
+            f"{profile['credit_rating_range']['maximum']}（"
+            f"{profile['credit_rating_range']['reference_occupation']}）。"
         ),
     }
 

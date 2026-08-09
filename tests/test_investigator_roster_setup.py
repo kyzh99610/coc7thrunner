@@ -104,6 +104,13 @@ def test_quick_investigator_profiles_are_distinct_rules_anchored_characters() ->
     ]
     assert len({profile["occupation"] for profile in profiles}) == 4
     assert len({tuple(sorted(profile["skills"])) for profile in profiles}) == 4
+    assert all("信用评级" in profile["skills"] for profile in profiles)
+    assert all(
+        profile["credit_rating_range"]["minimum"]
+        <= profile["skills"]["信用评级"]
+        <= profile["credit_rating_range"]["maximum"]
+        for profile in profiles
+    )
     assert "第三章" in PLAYTEST_CHARACTER_RULE_REFERENCE
     assert PLAYTEST_CHARACTER_TEMPLATE_REFERENCE == "COC七版规则空白卡.xlsx"
 
@@ -122,6 +129,7 @@ def test_quick_investigator_profiles_are_distinct_rules_anchored_characters() ->
     ]
     assert all("核心规则书" in str(card["notes"]) for card in cards)
     assert all("COC七版规则空白卡.xlsx" in str(card["notes"]) for card in cards)
+    assert all("信用评级" in str(card["notes"]) for card in cards)
 
 
 def test_app_setup_exposes_four_profile_and_import_slots(client: TestClient) -> None:

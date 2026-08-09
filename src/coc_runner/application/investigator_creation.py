@@ -8,12 +8,17 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from coc_runner.domain.character_creation import (
+    InvestigatorCreditRatingReview,
+    InvestigatorFinancialEra,
+    InvestigatorFinancialProfile,
     InvestigatorSkillAllocation,
     InvestigatorSkillBaseValueReview,
     InvestigatorSkillPointBudget,
     OccupationBonusAttribute,
     OccupationPointFormula,
+    calculate_investigator_financial_profile,
     calculate_investigator_skill_point_budget,
+    review_investigator_credit_rating,
     review_investigator_skill_base_values,
 )
 from coc_runner.domain.dice import compute_damage_bonus_expression
@@ -40,6 +45,9 @@ MANUAL_INVESTIGATOR_RULE_REFERENCE = (
 MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1 第3.2-3.3节（PDF p27-32 / 印刷页19-24）"
 )
+MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE = (
+    "COC7th核心规则书v1.2.1 第四章（PDF p36-37 / 印刷页28-29）"
+)
 MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE = "COC七版规则空白卡.xlsx"
 MANUAL_INVESTIGATOR_PROFILE = "manual_web_builder_v1"
 MANUAL_INVESTIGATOR_SOURCE_PREFIX = "manual-character-"
@@ -60,7 +68,7 @@ class ManualInvestigatorDraft(BaseModel):
     investigator_name: str = Field(min_length=1, max_length=80)
     player_name: str | None = Field(default=None, max_length=80)
     occupation: str = Field(min_length=1, max_length=80)
-    era: str = Field(default="1920s", min_length=1, max_length=40)
+    era: InvestigatorFinancialEra = InvestigatorFinancialEra.NINETEEN_TWENTIES
     age: int = Field(ge=15, le=99)
     sex: str | None = Field(default=None, max_length=40)
     residence: str | None = Field(default=None, max_length=120)
@@ -69,6 +77,8 @@ class ManualInvestigatorDraft(BaseModel):
     starting_luck: int = Field(ge=0, le=99)
     occupation_point_formula: OccupationPointFormula
     occupation_bonus_attribute: OccupationBonusAttribute | None = None
+    occupation_credit_rating_minimum: int = Field(ge=0, le=99)
+    occupation_credit_rating_maximum: int = Field(ge=0, le=99)
     skill_allocations: list[InvestigatorSkillAllocation] = Field(
         min_length=3,
         max_length=60,
@@ -133,6 +143,11 @@ class ManualInvestigatorDraft(BaseModel):
 
     @model_validator(mode="after")
     def validate_skill_allocation_review(self) -> "ManualInvestigatorDraft":
+        if (
+            self.occupation_credit_rating_minimum
+            > self.occupation_credit_rating_maximum
+        ):
+            raise ValueError("职业信用评级下限不能高于上限。")
         skill_names = [item.skill_name for item in self.skill_allocations]
         if len(skill_names) != len(set(skill_names)):
             duplicates = sorted(
@@ -159,6 +174,12 @@ class ManualInvestigatorDraft(BaseModel):
         review_investigator_skill_base_values(
             attributes=self.attributes,
             allocations=self.skill_allocations,
+            keeper_override_used=self.keeper_skill_rule_override,
+        )
+        review_investigator_credit_rating(
+            allocations=self.skill_allocations,
+            occupation_minimum=self.occupation_credit_rating_minimum,
+            occupation_maximum=self.occupation_credit_rating_maximum,
             keeper_override_used=self.keeper_skill_rule_override,
         )
         return self
@@ -188,6 +209,8 @@ class ManualInvestigatorPreview(BaseModel):
     skill_allocations: list[InvestigatorSkillAllocation]
     skill_point_budget: InvestigatorSkillPointBudget
     skill_base_value_review: InvestigatorSkillBaseValueReview
+    credit_rating_review: InvestigatorCreditRatingReview
+    financial_profile: InvestigatorFinancialProfile | None = None
     skill_count: int = Field(ge=3)
     inventory_count: int = Field(ge=0)
     public_background: str | None = None
@@ -195,6 +218,7 @@ class ManualInvestigatorPreview(BaseModel):
     keeper_secret_present: bool = False
     rules_reference: str = MANUAL_INVESTIGATOR_RULE_REFERENCE
     skill_point_rules_reference: str = MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
+    financial_rules_reference: str = MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE
     template_reference: str = MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE
 
 
@@ -428,6 +452,21 @@ def build_manual_investigator_preview(
         allocations=draft.skill_allocations,
         keeper_override_used=draft.keeper_skill_rule_override,
     )
+    credit_rating_review = review_investigator_credit_rating(
+        allocations=draft.skill_allocations,
+        occupation_minimum=draft.occupation_credit_rating_minimum,
+        occupation_maximum=draft.occupation_credit_rating_maximum,
+        keeper_override_used=draft.keeper_skill_rule_override,
+    )
+    financial_profile = (
+        calculate_investigator_financial_profile(
+            credit_rating=credit_rating_review.credit_rating,
+            era=draft.era,
+        )
+        if credit_rating_review.credit_rating is not None
+        and credit_rating_review.credit_rating <= 99
+        else None
+    )
     character = Character(
         id=f"character-manual-{draft.creation_request_id}",
         name=draft.investigator_name,
@@ -457,6 +496,8 @@ def build_manual_investigator_preview(
         skill_allocations=list(draft.skill_allocations),
         skill_point_budget=skill_point_budget,
         skill_base_value_review=skill_base_value_review,
+        credit_rating_review=credit_rating_review,
+        financial_profile=financial_profile,
         skill_count=len(draft.skills),
         inventory_count=len(draft.starting_inventory),
         public_background=public_background,
@@ -505,7 +546,30 @@ def build_manual_investigator_source(
                 affected_skills=[issue.skill_name for issue in base_review.issues],
             )
         )
+    if not preview.credit_rating_review.save_allowed:
+        credit_review = preview.credit_rating_review
+        raise ValueError(
+            _creation_error(
+                "manual_character_credit_rating_unverified",
+                (
+                    "信用评级不符合职业范围或职业点投入顺序；请修正分配，"
+                    "或由 Keeper 勾选技能规则覆盖并填写理由。"
+                ),
+                occupation_minimum=credit_review.occupation_minimum,
+                occupation_maximum=credit_review.occupation_maximum,
+                credit_rating=credit_review.credit_rating,
+                issues=[issue.issue_kind.value for issue in credit_review.issues],
+            )
+        )
+    if preview.financial_profile is None:
+        raise ValueError(
+            _creation_error(
+                "manual_character_financial_profile_unavailable",
+                "无法从信用评级生成财务资料，人物卡不能保存。",
+            )
+        )
     fingerprint = _draft_fingerprint(draft)
+    financial_profile = preview.financial_profile
     public_background = preview.public_background
     provenance_base = {
         "source_workbook": "manual_web_builder",
@@ -577,7 +641,32 @@ def build_manual_investigator_source(
             "skill_point_rules_reference": (
                 MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
             ),
+            "financial_rules_reference": (
+                MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE
+            ),
             "template_reference": MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE,
+            "financial_era": financial_profile.era.value,
+            "credit_rating": str(financial_profile.credit_rating),
+            "credit_rating_occupation_minimum": str(
+                preview.credit_rating_review.occupation_minimum
+            ),
+            "credit_rating_occupation_maximum": str(
+                preview.credit_rating_review.occupation_maximum
+            ),
+            "credit_rating_review_status": (
+                preview.credit_rating_review.status.value
+            ),
+            "living_standard": financial_profile.living_standard.value,
+            "living_standard_label": financial_profile.living_standard_label,
+            "cash_cents": str(financial_profile.cash_cents),
+            "cash_label": financial_profile.cash_label,
+            "other_assets_cents": str(financial_profile.other_assets_cents),
+            "other_assets_label": financial_profile.other_assets_label,
+            "other_assets_open_ended": str(
+                financial_profile.other_assets_open_ended
+            ).lower(),
+            "spending_level_cents": str(financial_profile.spending_level_cents),
+            "spending_level_label": financial_profile.spending_level_label,
             "occupation_point_formula": draft.occupation_point_formula.value,
             "occupation_bonus_attribute": (
                 draft.occupation_bonus_attribute.value
@@ -657,7 +746,7 @@ def build_manual_investigator_source(
         ambiguous_fields=[],
         manual_review_required=False,
         warnings=(
-            ["Keeper 已明确覆盖技能点或基础值规则；原始理由仅以 SHA-256 指纹留档。"]
+            ["Keeper 已明确覆盖技能点、基础值或信用评级规则；原始理由仅以 SHA-256 指纹留档。"]
             if draft.keeper_skill_rule_override
             else []
         ),
@@ -681,7 +770,26 @@ def build_manual_investigator_source(
             "skill_point_rules_reference": (
                 MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
             ),
+            "financial_rules_reference": (
+                MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE
+            ),
             "template_reference": MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE,
+            "financial_era": financial_profile.era.value,
+            "credit_rating": str(financial_profile.credit_rating),
+            "credit_rating_occupation_minimum": str(
+                preview.credit_rating_review.occupation_minimum
+            ),
+            "credit_rating_occupation_maximum": str(
+                preview.credit_rating_review.occupation_maximum
+            ),
+            "credit_rating_review_status": (
+                preview.credit_rating_review.status.value
+            ),
+            "living_standard": financial_profile.living_standard.value,
+            "living_standard_label": financial_profile.living_standard_label,
+            "cash_label": financial_profile.cash_label,
+            "other_assets_label": financial_profile.other_assets_label,
+            "spending_level_label": financial_profile.spending_level_label,
             "occupation_point_formula": draft.occupation_point_formula.value,
             "occupation_point_budget": str(preview.skill_point_budget.occupation_budget),
             "occupation_points_spent": str(preview.skill_point_budget.occupation_spent),
