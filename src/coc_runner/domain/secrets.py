@@ -470,6 +470,16 @@ def filter_session_for_viewer(
                 break
         own_character_state = session.character_states.get(viewer_id)
 
+    active_development_phase = None
+    if session.active_development_phase is not None:
+        active_development_phase = session.active_development_phase.model_copy(deep=True)
+        if viewer_role == ViewerRole.INVESTIGATOR:
+            active_development_phase.luck_recovery_completed_actor_ids = [
+                actor_id
+                for actor_id in active_development_phase.luck_recovery_completed_actor_ids
+                if actor_id == viewer_id
+            ]
+
     return InvestigatorView(
         session_id=session.session_id,
         session_status=session.status,
@@ -519,6 +529,7 @@ def filter_session_for_viewer(
         chase_context=session.chase_context.model_copy(deep=True)
         if session.chase_context is not None
         else None,
+        active_development_phase=active_development_phase,
         behavior_memory_by_actor=behavior_memory_by_actor,
         progress_state=keeper_progress_state if viewer_role == ViewerRole.KEEPER else None,
         keeper_workflow=keeper_workflow,

@@ -14,6 +14,7 @@ from coc_runner.compat import StrEnum
 from coc_runner.domain.dice import (
     D100Roll,
     OpposedCheckResolution,
+    RollOutcome,
     evaluate_opposed_rolls,
     roll_d100,
 )
@@ -34,14 +35,14 @@ class DiceExecutionRequest(BaseModel):
     actor_id: str
     check_kind: DiceCheckKind
     label: str = Field(min_length=1, max_length=120)
-    target_value: int = Field(ge=1, le=100)
+    target_value: int = Field(ge=1)
     language_preference: LanguagePreference = LanguagePreference.ZH_CN
     seed: int | None = None
     bonus_dice: int = Field(default=0, ge=0)
     penalty_dice: int = Field(default=0, ge=0)
     pushed: bool = False
     opposed_label: str | None = Field(default=None, min_length=1, max_length=120)
-    opposed_target_value: int | None = Field(default=None, ge=1, le=100)
+    opposed_target_value: int | None = Field(default=None, ge=1)
     opposed_bonus_dice: int = Field(default=0, ge=0)
     opposed_penalty_dice: int = Field(default=0, ge=0)
 
@@ -153,7 +154,7 @@ class LocalDiceExecutionBackend:
         return DiceExecutionResult(
             backend_name=self.backend_name,
             roll=roll,
-            success=roll.total <= request.target_value,
+            success=roll.outcome not in {RollOutcome.FAILURE, RollOutcome.FUMBLE},
             pushed=request.pushed,
         )
 

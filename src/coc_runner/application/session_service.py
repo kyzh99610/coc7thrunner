@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone
 from html import escape as html_escape
 from random import randint
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -31,6 +31,17 @@ from coc_runner.domain.dice import (
     roll_d100,
     roll_damage_expression,
 )
+from coc_runner.domain.development import (
+    COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE,
+    COC7_DEVELOPMENT_RULE_REFERENCE,
+    COC7_LUCK_RECOVERY_RULE_REFERENCE,
+    cthulhu_mythos_skill_value,
+    resolve_luck_recovery,
+    resolve_skill_development,
+    resolve_skill_mastery_sanity,
+    skill_development_mark_eligibility,
+    skill_mastery_sanity_award_required,
+)
 from coc_runner.domain.models import (
     ActiveSceneObjective,
     ActionEffects,
@@ -56,10 +67,14 @@ from coc_runner.domain.models import (
     CombatContext,
     CombatTurnEntry,
     DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_SKILL_DEVELOPMENT_RECEIPT_ACTION_TYPE,
+    DevelopmentPhaseResponse,
+    DevelopmentPhaseStatus,
     ImportCharacterHookSeedRequest,
     ImportSceneHookSeedRequest,
     ImportTemplateCharacterHookRequest,
@@ -89,6 +104,8 @@ from coc_runner.domain.models import (
     InvestigatorMeleeAttackResponse,
     InvestigatorLuckSpendRequest,
     InvestigatorLuckSpendResponse,
+    InvestigatorLuckRecoveryRequest,
+    InvestigatorLuckRecoveryResponse,
     InvestigatorOpposedCheckRequest,
     InvestigatorOpposedCheckResponse,
     InvestigatorPushCheckRequest,
@@ -101,6 +118,9 @@ from coc_runner.domain.models import (
     InvestigatorSanCheckResponse,
     InvestigatorSkillCheckRequest,
     InvestigatorSkillCheckResponse,
+    InvestigatorSkillDevelopmentRequest,
+    InvestigatorSkillDevelopmentResponse,
+    InvestigatorDevelopmentPhase,
     InvestigatorView,
     ImportCheckpointResponse,
     KPDraftRequest,
@@ -123,6 +143,7 @@ from coc_runner.domain.models import (
     KeeperWoundResolutionRequest,
     KeeperWoundResolutionResponse,
     KeeperLiveControlResponse,
+    CloseDevelopmentPhaseRequest,
     ListCheckpointsResponse,
     KeeperPromptPriority,
     KeeperWorkflowState,
@@ -183,6 +204,7 @@ from coc_runner.domain.models import (
     SessionStartResponse,
     SessionState,
     PendingDamageContext,
+    OpenDevelopmentPhaseRequest,
     SeedSuggestionHookRequest,
     SuggestionHookMaterial,
     StartCombatContextRequest,
@@ -201,6 +223,9 @@ from coc_runner.domain.models import (
     ViewerRole,
     VisibilityScope,
     WoundRecoveryRecord,
+    SkillDevelopmentMark,
+    SkillDevelopmentRecord,
+    LuckRecoveryRecord,
 )
 from coc_runner.domain.recovery import (
     RecoveryRestQuality,
@@ -236,6 +261,7 @@ from coc_runner.application.luck_spend_workflow import (
     require_luck_spend_opportunity,
 )
 from coc_runner.application.push_check_workflow import (
+    has_open_push_check_workflow,
     require_pending_push_check_authorization,
     require_pending_push_check_request,
     require_pushable_rule_check_receipt,
@@ -400,6 +426,7 @@ class SessionService:
         session_projection_service: SessionProjectionService | None = None,
         default_language: LanguagePreference = LanguagePreference.ZH_CN,
         behavior_memory_limit: int = 5,
+        development_die_roller: Callable[[int], int] | None = None,
     ) -> None:
         self.repository = repository
         self.knowledge_repository = knowledge_repository
@@ -408,6 +435,9 @@ class SessionService:
         self.session_projection_service = session_projection_service or SessionProjectionService()
         self.default_language = default_language
         self.behavior_memory_limit = behavior_memory_limit
+        self.development_die_roller = development_die_roller or (
+            lambda sides: randint(1, sides)
+        )
 
     def _resolve_dice_execution_backend(self) -> DiceExecutionBackend:
         if self.dice_execution_backend is not None:
@@ -456,6 +486,33 @@ class SessionService:
     @classmethod
     def _attribute_check_label(cls, attribute_name: str) -> str:
         return cls._ATTRIBUTE_CHECK_LABELS.get(attribute_name, attribute_name)
+
+    @staticmethod
+    def _current_skill_scores(
+        participant: SessionParticipant,
+        character_state: SessionCharacterState | None,
+    ) -> dict[str, int]:
+        scores = {name: int(value) for name, value in participant.character.skills.items()}
+        if character_state is not None:
+            scores.update(
+                {name: int(value) for name, value in character_state.skill_baseline.items()}
+            )
+        return scores
+
+    def _roll_development_die(self, sides: int) -> int:
+        value = int(self.development_die_roller(sides))
+        if not 1 <= value <= sides:
+            raise ValueError(f"development die result must be between 1 and {sides}")
+        return value
+
+    def _require_no_active_development_phase(
+        self,
+        session: SessionState,
+        language: LanguagePreference,
+    ) -> None:
+        phase = session.active_development_phase
+        if phase is not None and phase.status == DevelopmentPhaseStatus.OPEN:
+            raise ValueError(self._message("development_phase_active", language))
 
     def _build_initial_scene_state(
         self,
@@ -3057,6 +3114,7 @@ class SessionService:
         try:
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("skill_check_session_completed", effective_language))
+            self._require_no_active_development_phase(session, effective_language)
 
             current_time = datetime.now(timezone.utc)
             expected_version = self._resolve_mutation_expected_version(
@@ -3071,11 +3129,8 @@ class SessionService:
             )
 
             normalized_skill_name = request.skill_name.strip()
-            skill_scores = dict(participant.character.skills)
             character_state = session.character_states.get(request.actor_id)
-            if character_state is not None:
-                for skill_name, score in character_state.skill_baseline.items():
-                    skill_scores.setdefault(skill_name, score)
+            skill_scores = self._current_skill_scores(participant, character_state)
             if not skill_scores:
                 raise ValueError(self._message("skill_check_no_skills", effective_language))
             if normalized_skill_name not in skill_scores:
@@ -3133,6 +3188,19 @@ class SessionService:
                 pushed=request.pushed,
                 roll=dice_result.roll,
                 success=dice_result.success,
+                development_mark_eligible=bool(
+                    authoritative_action.structured_action.get(
+                        "development_mark_eligible"
+                    )
+                ),
+                development_mark_added=bool(
+                    authoritative_action.structured_action.get("development_mark_added")
+                ),
+                development_mark_reason=str(
+                    authoritative_action.structured_action.get("development_mark_reason")
+                    or ""
+                )
+                or None,
                 authoritative_event=authoritative_event,
                 authoritative_action=authoritative_action,
             )
@@ -3216,6 +3284,7 @@ class SessionService:
         try:
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("attribute_check_session_completed", effective_language))
+            self._require_no_active_development_phase(session, effective_language)
 
             current_time = datetime.now(timezone.utc)
             expected_version = self._resolve_mutation_expected_version(
@@ -3357,6 +3426,7 @@ class SessionService:
             )
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError("luck_spend_session_completed")
+            self._require_no_active_development_phase(session, effective_language)
             current_time = datetime.now(timezone.utc)
             expected_version = self._resolve_mutation_expected_version(
                 session,
@@ -3551,6 +3621,7 @@ class SessionService:
             )
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError("push_check_session_completed")
+            self._require_no_active_development_phase(session, effective_language)
             expected_version = self._resolve_mutation_expected_version(
                 session,
                 request.expected_state_version,
@@ -3706,6 +3777,7 @@ class SessionService:
         try:
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError("push_check_session_completed")
+            self._require_no_active_development_phase(session, effective_language)
             expected_version = self._resolve_mutation_expected_version(
                 session,
                 request.expected_state_version,
@@ -4031,6 +4103,7 @@ class SessionService:
             )
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError("push_check_session_completed")
+            self._require_no_active_development_phase(session, effective_language)
             if request.expected_state_version is None:
                 raise ValueError("push_check_expected_version_required")
             authorization = require_pending_push_check_authorization(
@@ -4747,6 +4820,7 @@ class SessionService:
                 raise ValueError(self._message("chase_session_completed", effective_language))
             if session.status != SessionStatus.ACTIVE:
                 raise ValueError(self._message("chase_session_not_active", effective_language))
+            self._require_no_active_development_phase(session, effective_language)
             if (
                 session.combat_context is not None
                 and session.combat_context.status == CombatStatus.ACTIVE
@@ -4903,6 +4977,7 @@ class SessionService:
                 raise ValueError(self._message("chase_action_human_only", effective_language))
             if session.status != SessionStatus.ACTIVE:
                 raise ValueError(self._message("chase_session_not_active", effective_language))
+            self._require_no_active_development_phase(session, effective_language)
             chase = session.chase_context
             if chase is None:
                 raise ValueError(self._message("chase_missing", effective_language))
@@ -4923,11 +4998,8 @@ class SessionService:
                 language=effective_language,
             )
             normalized_skill_name = request.skill_name.strip()
-            skill_scores = dict(participant.character.skills)
             character_state = session.character_states.get(request.actor_id)
-            if character_state is not None:
-                for skill_name, score in character_state.skill_baseline.items():
-                    skill_scores.setdefault(skill_name, score)
+            skill_scores = self._current_skill_scores(participant, character_state)
             if normalized_skill_name not in skill_scores:
                 raise ValueError(
                     self._message(
@@ -5009,6 +5081,7 @@ class SessionService:
                         ),
                         "keeper_resolution_required": chase.outcome_candidate is not None,
                     },
+                    development_check_succeeded=gap_resolution.effective_success,
                 )
             )
             chase.action_history.append(
@@ -5285,6 +5358,7 @@ class SessionService:
             )
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("melee_attack_session_completed", effective_language))
+            self._require_no_active_development_phase(session, effective_language)
 
             current_time = datetime.now(timezone.utc)
             expected_version = session.state_version
@@ -5421,6 +5495,7 @@ class SessionService:
             )
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("ranged_attack_session_completed", effective_language))
+            self._require_no_active_development_phase(session, effective_language)
 
             current_time = datetime.now(timezone.utc)
             expected_version = session.state_version
@@ -5546,6 +5621,7 @@ class SessionService:
             )
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("damage_resolution_session_completed", effective_language))
+            self._require_no_active_development_phase(session, effective_language)
 
             current_time = datetime.now(timezone.utc)
             expected_version = session.state_version
@@ -5733,6 +5809,7 @@ class SessionService:
             )
             if session.status == SessionStatus.COMPLETED:
                 raise ValueError(self._message("first_aid_session_completed", effective_language))
+            self._require_no_active_development_phase(session, effective_language)
 
             skill_name = request.skill_name.strip()
             if skill_name not in {"急救", "医学"}:
@@ -5743,7 +5820,10 @@ class SessionService:
                         skill_name=skill_name,
                     )
                 )
-            skill_value = int(healer.character.skills.get(skill_name, 0))
+            healer_state = session.character_states.get(request.actor_id)
+            skill_value = int(
+                self._current_skill_scores(healer, healer_state).get(skill_name, 0)
+            )
             if skill_value <= 0:
                 raise ValueError(
                     self._message(
@@ -5776,6 +5856,16 @@ class SessionService:
                 label=skill_name,
                 target_value=skill_value,
                 language=effective_language,
+            )
+            self._record_skill_development_mark(
+                session=session,
+                actor_id=request.actor_id,
+                skill_name=skill_name,
+                skill_value=skill_value,
+                check_succeeded=dice_result.success,
+                bonus_dice=0,
+                source_check_id=f"first-aid-check-{uuid4().hex}",
+                current_time=current_time,
             )
             if dice_result.success:
                 self._apply_humane_wound_state(
@@ -6187,7 +6277,10 @@ class SessionService:
                     request.medical_caregiver_actor_id,
                     language=effective_language,
                 )
-                medicine_value = int(caregiver.character.skills.get("医学", 0))
+                caregiver_state = session.character_states.get(caregiver.actor_id)
+                medicine_value = int(
+                    self._current_skill_scores(caregiver, caregiver_state).get("医学", 0)
+                )
                 if medicine_value <= 0:
                     raise ValueError(
                         self._message(
@@ -6196,14 +6289,25 @@ class SessionService:
                             caregiver_name=caregiver.display_name,
                         )
                     )
-                medical_skill_roll = self._execute_dice_check(
+                medical_skill_result = self._execute_dice_check(
                     session_id=session.session_id,
                     actor_id=caregiver.actor_id,
                     check_kind=DiceCheckKind.SKILL,
                     label="医学",
                     target_value=medicine_value,
                     language=effective_language,
-                ).roll
+                )
+                medical_skill_roll = medical_skill_result.roll
+                self._record_skill_development_mark(
+                    session=session,
+                    actor_id=caregiver.actor_id,
+                    skill_name="医学",
+                    skill_value=medicine_value,
+                    check_succeeded=medical_skill_result.success,
+                    bonus_dice=0,
+                    source_check_id=f"wound-recovery-medical-check-{uuid4().hex}",
+                    current_time=current_time,
+                )
 
             constitution_roll = None
             bonus_dice = 0
@@ -6406,6 +6510,595 @@ class SessionService:
                     **error_context,
                 )
             ) from exc
+
+    def open_investigator_development_phase(
+        self,
+        session_id: str,
+        request: OpenDevelopmentPhaseRequest,
+    ) -> DevelopmentPhaseResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="development_phase_operator_not_authorized",
+                message=self._message("operator_not_authorized", effective_language),
+                scope="development_phase_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        try:
+            if session.status not in {SessionStatus.PAUSED, SessionStatus.COMPLETED}:
+                raise ValueError("development_phase_requires_interval")
+            if not request.interval_confirmed:
+                raise ValueError("development_phase_interval_unconfirmed")
+            if (
+                session.active_development_phase is not None
+                and session.active_development_phase.status == DevelopmentPhaseStatus.OPEN
+            ):
+                raise ConflictError("development_phase_already_open")
+            if session.combat_context is not None and session.combat_context.status == CombatStatus.ACTIVE:
+                raise ValueError("development_phase_combat_active")
+            if session.chase_context is not None and session.chase_context.status in {
+                ChaseStatus.ACTIVE,
+                ChaseStatus.AWAITING_KEEPER_RESOLUTION,
+            }:
+                raise ValueError("development_phase_chase_active")
+            if any(
+                state.pending_damage_context is not None
+                for state in session.character_states.values()
+            ):
+                raise ValueError("development_phase_pending_damage")
+            if any(
+                draft.review_status == ReviewStatus.PENDING
+                for draft in session.draft_actions
+            ):
+                raise ValueError("development_phase_pending_review")
+            if pending_san_check_prompts(session.authoritative_actions):
+                raise ValueError("development_phase_pending_san_check")
+            if has_open_push_check_workflow(session.authoritative_actions):
+                raise ValueError("development_phase_pending_push_check")
+
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            current_time = datetime.now(timezone.utc)
+            eligible_actor_ids = [
+                participant.actor_id
+                for participant in session.participants
+                if participant.kind == ParticipantKind.HUMAN
+            ]
+            phase = InvestigatorDevelopmentPhase(
+                sequence_number=len(session.development_phase_history) + 1,
+                interval_label=request.interval_label,
+                eligible_actor_ids=eligible_actor_ids,
+                luck_recovery_enabled=request.luck_recovery_enabled,
+                opened_by_operator_id=request.operator_id,
+                opened_at=current_time,
+                rules_reference=COC7_DEVELOPMENT_RULE_REFERENCE,
+                character_sheet_reference=COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE,
+            )
+            session.active_development_phase = phase
+            luck_recovery_status = (
+                "已启用" if phase.luck_recovery_enabled else "未启用"
+            ) if effective_language == LanguagePreference.ZH_CN else (
+                "enabled" if phase.luck_recovery_enabled else "disabled"
+            )
+            event_text = self._message(
+                "development_phase_opened",
+                effective_language,
+                interval_label=phase.interval_label,
+                actor_count=len(eligible_actor_ids),
+                luck_recovery_status=luck_recovery_status,
+            )
+            self._append_keeper_live_control_record(
+                session=session,
+                operator_id=request.operator_id,
+                current_time=current_time,
+                language=effective_language,
+                target_id=phase.phase_id,
+                control_type="investigator_development_phase_opened",
+                event_text=event_text,
+                details={
+                    "phase_id": phase.phase_id,
+                    "sequence_number": phase.sequence_number,
+                    "interval_label": phase.interval_label,
+                    "eligible_actor_ids": eligible_actor_ids,
+                },
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="investigator_development_phase_opened",
+                language=effective_language,
+            )
+            return DevelopmentPhaseResponse(
+                message=event_text,
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                phase=phase,
+            )
+        except ConflictError as exc:
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="development_phase_state_conflict",
+                    message=self._message(
+                        str(exc) if str(exc) == "development_phase_already_open" else "state_conflict",
+                        effective_language,
+                    ),
+                    scope="development_phase_state",
+                    session_id=session.session_id,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = str(exc)
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=marker if marker.startswith("development_phase_") else "development_phase_invalid",
+                    message=self._message(
+                        marker if marker.startswith("development_phase_") else "development_phase_invalid",
+                        effective_language,
+                    ),
+                    scope="development_phase_request",
+                    session_id=session.session_id,
+                )
+            ) from exc
+
+    def close_investigator_development_phase(
+        self,
+        session_id: str,
+        request: CloseDevelopmentPhaseRequest,
+    ) -> DevelopmentPhaseResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="development_phase_operator_not_authorized",
+                message=self._message("operator_not_authorized", effective_language),
+                scope="development_phase_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        phase = session.active_development_phase
+        if phase is None or phase.status != DevelopmentPhaseStatus.OPEN:
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="development_phase_not_open",
+                    message=self._message("development_phase_not_open", effective_language),
+                    scope="development_phase_state",
+                    session_id=session.session_id,
+                )
+            )
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        unresolved_marks = [
+            mark
+            for actor_id in phase.eligible_actor_ids
+            if (character_state := session.character_states.get(actor_id)) is not None
+            for mark in character_state.skill_development_marks
+        ]
+        unresolved_luck_actor_ids = (
+            [
+                actor_id
+                for actor_id in phase.eligible_actor_ids
+                if actor_id not in phase.luck_recovery_completed_actor_ids
+            ]
+            if phase.luck_recovery_enabled
+            else []
+        )
+        if (unresolved_marks or unresolved_luck_actor_ids) and not request.skip_remaining_confirmed:
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="development_phase_unresolved",
+                    message=self._message(
+                        "development_phase_unresolved",
+                        effective_language,
+                        mark_count=len(unresolved_marks),
+                        luck_count=len(unresolved_luck_actor_ids),
+                    ),
+                    scope="development_phase_state",
+                    session_id=session.session_id,
+                )
+            )
+        current_time = datetime.now(timezone.utc)
+        if request.skip_remaining_confirmed:
+            for actor_id in phase.eligible_actor_ids:
+                character_state = session.character_states.get(actor_id)
+                if character_state is not None:
+                    character_state.skill_development_marks = []
+                    character_state.last_updated_at = current_time
+        phase.status = DevelopmentPhaseStatus.CLOSED
+        phase.closed_by_operator_id = request.operator_id
+        phase.closed_at = current_time
+        phase.skipped_remaining = request.skip_remaining_confirmed
+        phase.unresolved_mark_count_at_close = len(unresolved_marks)
+        phase.unresolved_luck_actor_ids_at_close = unresolved_luck_actor_ids
+        closed_phase = phase.model_copy(deep=True)
+        session.development_phase_history = [
+            *session.development_phase_history[-49:],
+            closed_phase,
+        ]
+        session.active_development_phase = None
+        event_text = self._message(
+            "development_phase_closed",
+            effective_language,
+            skipped=str(request.skip_remaining_confirmed).lower(),
+        )
+        self._append_keeper_live_control_record(
+            session=session,
+            operator_id=request.operator_id,
+            current_time=current_time,
+            language=effective_language,
+            target_id=closed_phase.phase_id,
+            control_type="investigator_development_phase_closed",
+            event_text=event_text,
+            details={
+                "phase_id": closed_phase.phase_id,
+                "skipped_remaining": request.skip_remaining_confirmed,
+                "unresolved_mark_count": len(unresolved_marks),
+                "unresolved_luck_actor_ids": unresolved_luck_actor_ids,
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_development_phase_closed",
+            language=effective_language,
+        )
+        return DevelopmentPhaseResponse(
+            message=event_text,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            phase=closed_phase,
+        )
+
+    def perform_investigator_skill_development(
+        self,
+        session_id: str,
+        request: InvestigatorSkillDevelopmentRequest,
+    ) -> InvestigatorSkillDevelopmentResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        participant = self._get_participant(
+            session,
+            request.actor_id,
+            language=effective_language,
+        )
+        if participant.kind != ParticipantKind.HUMAN:
+            raise PermissionError(
+                self._message("development_human_investigator_required", effective_language)
+            )
+        phase = session.active_development_phase
+        if (
+            phase is None
+            or phase.status != DevelopmentPhaseStatus.OPEN
+            or request.actor_id not in phase.eligible_actor_ids
+        ):
+            raise ValueError(self._message("development_phase_not_open", effective_language))
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        current_time = datetime.now(timezone.utc)
+        character_state = self._ensure_character_state(
+            session,
+            actor_id=request.actor_id,
+            current_time=current_time,
+            language=effective_language,
+        )
+        normalized_skill_name = request.skill_name.strip()
+        matching_marks = [
+            mark
+            for mark in character_state.skill_development_marks
+            if mark.skill_name.casefold() == normalized_skill_name.casefold()
+        ]
+        if len(matching_marks) != 1:
+            raise ValueError(self._message("development_mark_not_found", effective_language))
+        mark = matching_marks[0]
+        skill_scores = self._current_skill_scores(participant, character_state)
+        if mark.skill_name not in skill_scores:
+            raise ValueError(self._message("development_skill_not_found", effective_language))
+        skill_before = int(skill_scores[mark.skill_name])
+        improvement_roll = self._execute_dice_check(
+            session_id=session.session_id,
+            actor_id=request.actor_id,
+            check_kind=DiceCheckKind.SKILL,
+            label=f"{mark.skill_name}成长",
+            target_value=max(1, skill_before),
+            language=effective_language,
+        ).roll
+        improvement_succeeded = (
+            improvement_roll.total > skill_before or improvement_roll.total >= 96
+        )
+        increase_roll = self._roll_development_die(10) if improvement_succeeded else None
+        resolution = resolve_skill_development(
+            current_skill=skill_before,
+            improvement_roll=improvement_roll.total,
+            increase_roll=increase_roll,
+        )
+        mastery_sanity_die_results: tuple[int, ...] = ()
+        if skill_mastery_sanity_award_required(
+            skill_before=resolution.skill_before,
+            skill_after=resolution.skill_after,
+        ):
+            mastery_sanity_die_results = (
+                self._roll_development_die(6),
+                self._roll_development_die(6),
+            )
+        all_skills = self._current_skill_scores(participant, character_state)
+        sanity_resolution = resolve_skill_mastery_sanity(
+            skill_before=resolution.skill_before,
+            skill_after=resolution.skill_after,
+            current_sanity=character_state.current_sanity,
+            cthulhu_mythos=cthulhu_mythos_skill_value(all_skills),
+            sanity_die_results=mastery_sanity_die_results,
+        )
+        character_state.skill_baseline[mark.skill_name] = resolution.skill_after
+        character_state.current_sanity = sanity_resolution.sanity_after
+        character_state.skill_development_marks = [
+            candidate
+            for candidate in character_state.skill_development_marks
+            if candidate.mark_id != mark.mark_id
+        ]
+        record = SkillDevelopmentRecord(
+            phase_id=phase.phase_id,
+            mark_id=mark.mark_id,
+            skill_name=mark.skill_name,
+            skill_before=resolution.skill_before,
+            improvement_roll=improvement_roll,
+            improvement_succeeded=resolution.improvement_succeeded,
+            increase_roll=increase_roll,
+            skill_after=resolution.skill_after,
+            mastery_sanity_die_results=list(mastery_sanity_die_results),
+            sanity_before=sanity_resolution.sanity_before,
+            sanity_recovered=sanity_resolution.sanity_recovered,
+            sanity_after=sanity_resolution.sanity_after,
+            recorded_by_actor_id=request.actor_id,
+            rules_reference=COC7_DEVELOPMENT_RULE_REFERENCE,
+            character_sheet_reference=COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE,
+            created_at=current_time,
+        )
+        character_state.skill_development_history = [
+            *character_state.skill_development_history[-99:],
+            record,
+        ]
+        character_state.last_updated_at = current_time
+        receipt_text = self._message(
+            "skill_development_recorded",
+            effective_language,
+            actor_name=participant.display_name,
+            skill_name=mark.skill_name,
+            roll=improvement_roll.total,
+            skill_before=resolution.skill_before,
+            skill_after=resolution.skill_after,
+            sanity_recovered=sanity_resolution.sanity_recovered,
+        )
+        authoritative_action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.HUMAN_PLAYER,
+            actor_id=request.actor_id,
+            actor_type=ActorType.INVESTIGATOR,
+            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+            visible_to=[request.actor_id],
+            text=receipt_text,
+            structured_action={
+                "type": DETERMINISTIC_SKILL_DEVELOPMENT_RECEIPT_ACTION_TYPE,
+                "receipt_version": 1,
+                "phase_id": phase.phase_id,
+                "mark_id": mark.mark_id,
+                "skill_name": mark.skill_name,
+                "skill_before": resolution.skill_before,
+                "improvement_roll": improvement_roll.model_dump(mode="json"),
+                "improvement_succeeded": resolution.improvement_succeeded,
+                "increase_roll": increase_roll,
+                "skill_after": resolution.skill_after,
+                "mastery_sanity_die_results": list(mastery_sanity_die_results),
+                "sanity_recovered": sanity_resolution.sanity_recovered,
+                "deterministic_state_change_applied": True,
+                "keeper_opened_phase": True,
+            },
+            effects=ActionEffects(),
+            effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None,
+            language_preference=effective_language,
+            created_at=current_time,
+        )
+        authoritative_event = self._append_authoritative_fact(
+            session=session,
+            authoritative_action=authoritative_action,
+            event_type=EventType.PLAYER_ACTION,
+            current_time=current_time,
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_skill_development",
+            language=effective_language,
+        )
+        return InvestigatorSkillDevelopmentResponse(
+            message=receipt_text,
+            session_id=session.session_id,
+            viewer_id=request.actor_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            record=record,
+            authoritative_event=authoritative_event,
+            authoritative_action=authoritative_action,
+        )
+
+    def perform_investigator_luck_recovery(
+        self,
+        session_id: str,
+        request: InvestigatorLuckRecoveryRequest,
+    ) -> InvestigatorLuckRecoveryResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        participant = self._get_participant(
+            session,
+            request.actor_id,
+            language=effective_language,
+        )
+        if participant.kind != ParticipantKind.HUMAN:
+            raise PermissionError(
+                self._message("development_human_investigator_required", effective_language)
+            )
+        phase = session.active_development_phase
+        if (
+            phase is None
+            or phase.status != DevelopmentPhaseStatus.OPEN
+            or request.actor_id not in phase.eligible_actor_ids
+        ):
+            raise ValueError(self._message("development_phase_not_open", effective_language))
+        if not phase.luck_recovery_enabled:
+            raise ValueError(
+                self._message("luck_recovery_not_enabled", effective_language)
+            )
+        if request.actor_id in phase.luck_recovery_completed_actor_ids:
+            raise ConflictError(
+                self._message("luck_recovery_already_completed", effective_language)
+            )
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        current_time = datetime.now(timezone.utc)
+        character_state = self._ensure_character_state(
+            session,
+            actor_id=request.actor_id,
+            current_time=current_time,
+            language=effective_language,
+        )
+        luck_before = int(character_state.current_luck)
+        recovery_roll = self._execute_dice_check(
+            session_id=session.session_id,
+            actor_id=request.actor_id,
+            check_kind=DiceCheckKind.SKILL,
+            label="幸运恢复",
+            target_value=max(1, luck_before),
+            language=effective_language,
+        ).roll
+        recovery_succeeded = recovery_roll.total > luck_before
+        increase_roll = self._roll_development_die(10) if recovery_succeeded else None
+        resolution = resolve_luck_recovery(
+            current_luck=luck_before,
+            recovery_roll=recovery_roll.total,
+            increase_roll=increase_roll,
+        )
+        character_state.current_luck = resolution.luck_after
+        phase.luck_recovery_completed_actor_ids.append(request.actor_id)
+        record = LuckRecoveryRecord(
+            phase_id=phase.phase_id,
+            luck_before=resolution.luck_before,
+            recovery_roll=recovery_roll,
+            recovery_succeeded=resolution.recovery_succeeded,
+            increase_roll=increase_roll,
+            luck_recovered=resolution.luck_recovered,
+            luck_after=resolution.luck_after,
+            recorded_by_actor_id=request.actor_id,
+            rules_reference=COC7_LUCK_RECOVERY_RULE_REFERENCE,
+            character_sheet_reference=COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE,
+            created_at=current_time,
+        )
+        character_state.luck_recovery_history = [
+            *character_state.luck_recovery_history[-49:],
+            record,
+        ]
+        character_state.last_updated_at = current_time
+        receipt_text = self._message(
+            "luck_recovery_recorded",
+            effective_language,
+            actor_name=participant.display_name,
+            roll=recovery_roll.total,
+            luck_before=resolution.luck_before,
+            luck_after=resolution.luck_after,
+        )
+        authoritative_action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.HUMAN_PLAYER,
+            actor_id=request.actor_id,
+            actor_type=ActorType.INVESTIGATOR,
+            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+            visible_to=[request.actor_id],
+            text=receipt_text,
+            structured_action={
+                "type": DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE,
+                "receipt_version": 1,
+                "phase_id": phase.phase_id,
+                "luck_before": resolution.luck_before,
+                "recovery_roll": recovery_roll.model_dump(mode="json"),
+                "recovery_succeeded": resolution.recovery_succeeded,
+                "increase_roll": increase_roll,
+                "luck_recovered": resolution.luck_recovered,
+                "luck_after": resolution.luck_after,
+                "deterministic_state_change_applied": True,
+                "keeper_opened_phase": True,
+            },
+            effects=ActionEffects(),
+            effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None,
+            language_preference=effective_language,
+            created_at=current_time,
+        )
+        authoritative_event = self._append_authoritative_fact(
+            session=session,
+            authoritative_action=authoritative_action,
+            event_type=EventType.PLAYER_ACTION,
+            current_time=current_time,
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_luck_recovery",
+            language=effective_language,
+        )
+        return InvestigatorLuckRecoveryResponse(
+            message=receipt_text,
+            session_id=session.session_id,
+            viewer_id=request.actor_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            record=record,
+            authoritative_event=authoritative_event,
+            authoritative_action=authoritative_action,
+        )
 
     def request_investigator_san_check(
         self,
@@ -8822,6 +9515,13 @@ class SessionService:
         )
         try:
             current_status = session.status
+            if (
+                session.active_development_phase is not None
+                and session.active_development_phase.status == DevelopmentPhaseStatus.OPEN
+            ):
+                raise ValueError(
+                    self._message("development_phase_active", effective_language)
+                )
             allowed_transitions = {
                 SessionStatus.PLANNED: {SessionStatus.ACTIVE},
                 SessionStatus.ACTIVE: {SessionStatus.PAUSED, SessionStatus.COMPLETED},
@@ -10494,6 +11194,7 @@ class SessionService:
         push_authorization_action_id: str | None = None,
         push_failure_consequence: str | None = None,
         structured_action_updates: dict[str, Any] | None = None,
+        development_check_succeeded: bool | None = None,
     ) -> tuple[SessionEvent, AuthoritativeAction]:
         outcome_label = self._rule_check_outcome_label(
             dice_result.roll.outcome.value,
@@ -10572,6 +11273,30 @@ class SessionService:
             language_preference=language,
             created_at=current_time,
         )
+        if check_kind == DiceCheckKind.SKILL:
+            development_mark_eligible, development_mark_added, development_mark_reason = (
+                self._record_skill_development_mark(
+                    session=session,
+                    actor_id=actor_id,
+                    skill_name=check_label,
+                    skill_value=target_value,
+                    check_succeeded=(
+                        dice_result.success
+                        if development_check_succeeded is None
+                        else development_check_succeeded
+                    ),
+                    bonus_dice=dice_result.roll.bonus_dice,
+                    source_check_id=authoritative_action.action_id,
+                    current_time=current_time,
+                )
+            )
+            authoritative_action.structured_action.update(
+                {
+                    "development_mark_eligible": development_mark_eligible,
+                    "development_mark_added": development_mark_added,
+                    "development_mark_reason": development_mark_reason,
+                }
+            )
         authoritative_event = self._append_authoritative_fact(
             session=session,
             authoritative_action=authoritative_action,
@@ -10579,6 +11304,52 @@ class SessionService:
             current_time=current_time,
         )
         return authoritative_event, authoritative_action
+
+    def _record_skill_development_mark(
+        self,
+        *,
+        session: SessionState,
+        actor_id: str,
+        skill_name: str,
+        skill_value: int,
+        check_succeeded: bool,
+        bonus_dice: int,
+        source_check_id: str,
+        current_time: datetime,
+    ) -> tuple[bool, bool, str]:
+        participant = self._find_participant(session, actor_id)
+        if participant is None or participant.kind != ParticipantKind.HUMAN:
+            return False, False, "human_investigator_required"
+        eligible, reason = skill_development_mark_eligibility(
+            skill_name=skill_name,
+            check_succeeded=check_succeeded,
+            bonus_dice=bonus_dice,
+        )
+        if not eligible:
+            return False, False, reason
+        character_state = self._ensure_character_state(
+            session,
+            actor_id=actor_id,
+            current_time=current_time,
+            language=session.language_preference,
+        )
+        if any(
+            mark.skill_name.casefold() == skill_name.casefold()
+            for mark in character_state.skill_development_marks
+        ):
+            return True, False, "already_marked"
+        character_state.skill_development_marks.append(
+            SkillDevelopmentMark(
+                skill_name=skill_name,
+                marked_skill_value=skill_value,
+                source_check_id=source_check_id,
+                rules_reference=COC7_DEVELOPMENT_RULE_REFERENCE,
+                character_sheet_reference=COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE,
+                created_at=current_time,
+            )
+        )
+        character_state.last_updated_at = current_time
+        return True, True, "mark_added"
 
     @staticmethod
     def _rule_check_outcome_label(
@@ -13369,6 +14140,28 @@ class SessionService:
             "skill_check_session_completed": "本局已结束，当前页面不再进行新的技能检定。",
             "skill_check_no_skills": "当前角色没有可用于快速检定的技能。",
             "skill_check_skill_not_found": "技能“{skill_name}”不在当前角色的可用技能列表中。",
+            "development_phase_active": "当前正在进行幕间成长；请先完成或由 Keeper 关闭成长阶段。",
+            "development_phase_opened": "Keeper 已为“{interval_label}”开启幕间成长，共 {actor_count} 位调查员可处理成长勾；可选幸运恢复={luck_recovery_status}。",
+            "development_phase_closed": "Keeper 已关闭幕间成长；跳过剩余项目={skipped}。",
+            "development_phase_requires_interval": "只有已暂停或已完成的会话才能开启幕间成长。",
+            "development_phase_interval_unconfirmed": "Keeper 必须确认本次确为一段游戏、章节或剧本结束后的成长时点。",
+            "development_phase_already_open": "当前已有一个幕间成长阶段正在进行。",
+            "development_phase_combat_active": "战斗尚未结束，不能开启幕间成长。",
+            "development_phase_chase_active": "追逐尚未结束或等待裁定，不能开启幕间成长。",
+            "development_phase_pending_damage": "仍有待结算伤害，不能开启幕间成长。",
+            "development_phase_pending_review": "仍有 AI 草稿等待 Keeper 审查，不能开启幕间成长。",
+            "development_phase_pending_san_check": "仍有待执行的理智检定，不能开启幕间成长。",
+            "development_phase_pending_push_check": "仍有未完成的孤注一掷流程，不能开启幕间成长。",
+            "development_phase_not_open": "当前没有对该调查员开放的幕间成长阶段。",
+            "development_phase_unresolved": "仍有 {mark_count} 个成长勾和 {luck_count} 位调查员尚未处理幸运恢复；如需放弃，必须由 Keeper 明确确认跳过。",
+            "development_phase_invalid": "幕间成长请求无效，状态没有改变。",
+            "development_human_investigator_required": "只有当前人类调查员本人可以执行自己的幕间成长检定。",
+            "development_mark_not_found": "未找到该调查员对应技能的唯一成长勾。",
+            "development_skill_not_found": "成长勾对应的技能已不在当前人物卡技能列表中。",
+            "skill_development_recorded": "{actor_name} 的{skill_name}成长检定为 {roll}/{skill_before}，技能 {skill_before} → {skill_after}，理智奖励 +{sanity_recovered}。",
+            "luck_recovery_recorded": "{actor_name} 的幸运恢复检定为 {roll}/{luck_before}，幸运 {luck_before} → {luck_after}。",
+            "luck_recovery_already_completed": "该调查员在本次幕间成长中已经处理过幸运恢复。",
+            "luck_recovery_not_enabled": "Keeper 未确认本次为游戏聚会结束，当前幕间阶段未启用可选幸运恢复。",
             "attribute_check_recorded": "已完成属性检定",
             "attribute_check_session_completed": "本局已结束，当前页面不再进行新的属性检定。",
             "attribute_check_attribute_not_found": "属性“{attribute_name}”不在当前角色的基础属性列表中。",
@@ -13637,6 +14430,28 @@ class SessionService:
             "skill_check_session_completed": "This session is completed and no longer accepts new skill checks.",
             "skill_check_no_skills": "This character has no skills available for quick checks.",
             "skill_check_skill_not_found": "Skill {skill_name} is not available on this character.",
+            "development_phase_active": "Inter-session development is active; finish it or have the Keeper close it before resuming play.",
+            "development_phase_opened": "Keeper opened inter-session development for {interval_label}; {actor_count} investigators may process marks; optional Luck recovery={luck_recovery_status}.",
+            "development_phase_closed": "Keeper closed inter-session development; skipped remaining items={skipped}.",
+            "development_phase_requires_interval": "Inter-session development may only open while a session is paused or completed.",
+            "development_phase_interval_unconfirmed": "Keeper must confirm that this is an end-of-session, chapter, or scenario development interval.",
+            "development_phase_already_open": "An inter-session development phase is already open.",
+            "development_phase_combat_active": "Combat must end before inter-session development can open.",
+            "development_phase_chase_active": "The chase must be resolved before inter-session development can open.",
+            "development_phase_pending_damage": "Pending damage must be resolved before inter-session development can open.",
+            "development_phase_pending_review": "Pending AI drafts require Keeper review before inter-session development can open.",
+            "development_phase_pending_san_check": "Pending SAN checks must be resolved before inter-session development can open.",
+            "development_phase_pending_push_check": "Open pushed-check workflows must be resolved before inter-session development can open.",
+            "development_phase_not_open": "No inter-session development phase is open for this investigator.",
+            "development_phase_unresolved": "There are {mark_count} development marks and {luck_count} Luck recoveries unresolved; Keeper must explicitly confirm skipping them.",
+            "development_phase_invalid": "The development request is invalid and state was not changed.",
+            "development_human_investigator_required": "Only the current human investigator may execute their own development checks.",
+            "development_mark_not_found": "A unique development mark for that skill was not found.",
+            "development_skill_not_found": "The marked skill is no longer present on the current character sheet.",
+            "skill_development_recorded": "{actor_name}'s {skill_name} development roll was {roll}/{skill_before}; skill {skill_before} -> {skill_after}, SAN award +{sanity_recovered}.",
+            "luck_recovery_recorded": "{actor_name}'s Luck recovery roll was {roll}/{luck_before}; Luck {luck_before} -> {luck_after}.",
+            "luck_recovery_already_completed": "This investigator already processed Luck recovery in the current development phase.",
+            "luck_recovery_not_enabled": "The Keeper did not confirm an end-of-play-session interval, so optional Luck recovery is not enabled for this development phase.",
             "attribute_check_recorded": "Attribute check completed",
             "attribute_check_session_completed": "This session is completed and no longer accepts new attribute checks.",
             "attribute_check_attribute_not_found": "Attribute {attribute_name} is not available on this character.",

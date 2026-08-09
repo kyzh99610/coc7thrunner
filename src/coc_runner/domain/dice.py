@@ -63,7 +63,7 @@ class D100Roll(BaseModel):
     tens_dice: list[int] = Field(default_factory=list)
     selected_tens: int = Field(ge=0, le=9)
     total: int = Field(ge=1, le=100)
-    target: int = Field(ge=1, le=100)
+    target: int = Field(ge=1)
     bonus_dice: int = Field(default=0, ge=0)
     penalty_dice: int = Field(default=0, ge=0)
     outcome: RollOutcome
@@ -72,8 +72,8 @@ class D100Roll(BaseModel):
 def evaluate_d100_roll(total: int, target: int) -> RollOutcome:
     if not 1 <= total <= 100:
         raise ValueError("d100 total must be between 1 and 100")
-    if not 1 <= target <= 100:
-        raise ValueError("target must be between 1 and 100")
+    if target < 1:
+        raise ValueError("target must be positive")
 
     if total == 1:
         return RollOutcome.CRITICAL_SUCCESS
@@ -302,8 +302,8 @@ def roll_d100(
         raise ValueError("bonus dice and penalty dice cannot both be non-zero")
     if bonus_dice < 0 or penalty_dice < 0:
         raise ValueError("bonus dice and penalty dice must be non-negative")
-    if not 1 <= target <= 100:
-        raise ValueError("target must be between 1 and 100")
+    if target < 1:
+        raise ValueError("target must be positive")
 
     rng = random.Random(seed)
     unit_die = rng.randint(0, 9)

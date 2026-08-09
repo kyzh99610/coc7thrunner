@@ -546,10 +546,23 @@ def test_skill_check_receipt_persists_for_refresh_and_keeper_review(
         "current_scene",
         "scenario",
         "progress_state",
-        "character_states",
         "canonical_state",
     ):
         assert snapshot[state_key] == before_receipt[state_key]
+    before_character_state = dict(before_receipt["character_states"][actor_id])
+    after_character_state = dict(snapshot["character_states"][actor_id])
+    development_marks = after_character_state.pop("skill_development_marks")
+    assert len(development_marks) == 1
+    assert development_marks[0]["skill_name"] == "图书馆使用"
+    assert development_marks[0]["marked_skill_value"] == 70
+    assert development_marks[0]["source_check_id"] == receipt["action_id"]
+    before_character_state.pop("skill_development_marks")
+    before_character_state.pop("last_updated_at")
+    after_character_state.pop("last_updated_at")
+    assert after_character_state == before_character_state
+    for other_actor_id, character_state in snapshot["character_states"].items():
+        if other_actor_id != actor_id:
+            assert character_state == before_receipt["character_states"][other_actor_id]
     batch = inspect_fog_harbor_demo_round(_session(client, session_id))
     assert batch.source_action_ids == (declaration["action_id"],)
     assert tuple(item.action_id for item in batch.rule_check_receipts) == (

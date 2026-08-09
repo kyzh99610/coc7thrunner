@@ -46,6 +46,12 @@ DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE = (
 DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE = (
     "deterministic_chase_check_receipt"
 )
+DETERMINISTIC_SKILL_DEVELOPMENT_RECEIPT_ACTION_TYPE = (
+    "deterministic_skill_development_receipt"
+)
+DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE = (
+    "deterministic_luck_recovery_receipt"
+)
 
 
 def utc_now() -> datetime:
@@ -124,6 +130,11 @@ class SessionStatus(StrEnum):
     ACTIVE = "active"
     PAUSED = "paused"
     COMPLETED = "completed"
+
+
+class DevelopmentPhaseStatus(StrEnum):
+    OPEN = "open"
+    CLOSED = "closed"
 
 
 class HitLocationStatus(StrEnum):
@@ -931,6 +942,70 @@ class WoundRecoveryRecord(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class SkillDevelopmentMark(BaseModel):
+    mark_id: str = Field(default_factory=lambda: f"skill-mark-{uuid4().hex}")
+    skill_name: str = Field(min_length=1, max_length=80)
+    marked_skill_value: int = Field(ge=0)
+    source_check_id: str = Field(min_length=1, max_length=120)
+    rules_reference: str = Field(min_length=1, max_length=160)
+    character_sheet_reference: str = Field(min_length=1, max_length=160)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class SkillDevelopmentRecord(BaseModel):
+    development_id: str = Field(default_factory=lambda: f"skill-development-{uuid4().hex}")
+    phase_id: str = Field(min_length=1, max_length=120)
+    mark_id: str = Field(min_length=1, max_length=120)
+    skill_name: str = Field(min_length=1, max_length=80)
+    skill_before: int = Field(ge=0)
+    improvement_roll: D100Roll
+    improvement_succeeded: bool
+    increase_roll: int | None = Field(default=None, ge=1, le=10)
+    skill_after: int = Field(ge=0)
+    mastery_sanity_die_results: list[int] = Field(default_factory=list, max_length=2)
+    sanity_before: int = Field(ge=0, le=99)
+    sanity_recovered: int = Field(ge=0, le=12)
+    sanity_after: int = Field(ge=0, le=99)
+    recorded_by_actor_id: str = Field(min_length=1, max_length=80)
+    rules_reference: str = Field(min_length=1, max_length=160)
+    character_sheet_reference: str = Field(min_length=1, max_length=160)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class LuckRecoveryRecord(BaseModel):
+    recovery_id: str = Field(default_factory=lambda: f"luck-recovery-{uuid4().hex}")
+    phase_id: str = Field(min_length=1, max_length=120)
+    luck_before: int = Field(ge=0, le=99)
+    recovery_roll: D100Roll
+    recovery_succeeded: bool
+    increase_roll: int | None = Field(default=None, ge=1, le=10)
+    luck_recovered: int = Field(ge=0, le=10)
+    luck_after: int = Field(ge=0, le=99)
+    recorded_by_actor_id: str = Field(min_length=1, max_length=80)
+    rules_reference: str = Field(min_length=1, max_length=160)
+    character_sheet_reference: str = Field(min_length=1, max_length=160)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class InvestigatorDevelopmentPhase(BaseModel):
+    phase_id: str = Field(default_factory=lambda: f"development-phase-{uuid4().hex}")
+    sequence_number: int = Field(ge=1)
+    status: DevelopmentPhaseStatus = DevelopmentPhaseStatus.OPEN
+    interval_label: str = Field(min_length=1, max_length=120)
+    eligible_actor_ids: list[str] = Field(default_factory=list, max_length=4)
+    luck_recovery_enabled: bool = False
+    luck_recovery_completed_actor_ids: list[str] = Field(default_factory=list, max_length=4)
+    opened_by_operator_id: str = Field(min_length=1, max_length=80)
+    opened_at: datetime = Field(default_factory=utc_now)
+    closed_by_operator_id: str | None = Field(default=None, min_length=1, max_length=80)
+    closed_at: datetime | None = None
+    skipped_remaining: bool = False
+    unresolved_mark_count_at_close: int = Field(default=0, ge=0)
+    unresolved_luck_actor_ids_at_close: list[str] = Field(default_factory=list, max_length=4)
+    rules_reference: str = Field(min_length=1, max_length=160)
+    character_sheet_reference: str = Field(min_length=1, max_length=160)
+
+
 class SessionCharacterState(BaseModel):
     actor_id: str
     current_hit_points: int = Field(ge=0)
@@ -959,6 +1034,9 @@ class SessionCharacterState(BaseModel):
     last_import_sync_report: CharacterImportSyncReport | None = None
     pending_damage_context: "PendingDamageContext | None" = None
     wound_recovery_history: list[WoundRecoveryRecord] = Field(default_factory=list, max_length=50)
+    skill_development_marks: list[SkillDevelopmentMark] = Field(default_factory=list, max_length=100)
+    skill_development_history: list[SkillDevelopmentRecord] = Field(default_factory=list, max_length=100)
+    luck_recovery_history: list[LuckRecoveryRecord] = Field(default_factory=list, max_length=50)
     last_updated_at: datetime = Field(default_factory=utc_now)
 
 
@@ -1021,7 +1099,7 @@ class ChaseActionRecord(BaseModel):
     display_name: str = Field(min_length=1, max_length=80)
     round_number: int = Field(ge=1, le=100)
     skill_name: str = Field(min_length=1, max_length=80)
-    skill_value: int = Field(ge=0, le=100)
+    skill_value: int = Field(ge=0)
     roll: D100Roll
     difficulty: ChaseDifficulty
     effective_success: bool
@@ -1811,6 +1889,11 @@ class SessionState(BaseModel):
     character_states: dict[str, SessionCharacterState] = Field(default_factory=dict)
     combat_context: CombatContext | None = None
     chase_context: ChaseContext | None = None
+    active_development_phase: InvestigatorDevelopmentPhase | None = None
+    development_phase_history: list[InvestigatorDevelopmentPhase] = Field(
+        default_factory=list,
+        max_length=50,
+    )
     progress_state: ScenarioProgressState = Field(default_factory=ScenarioProgressState)
     canonical_state: CanonicalWorldState | None = None
     behavior_memory: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
@@ -1869,6 +1952,7 @@ class InvestigatorView(BaseModel):
     visible_character_states_by_actor: dict[str, SessionCharacterState] = Field(default_factory=dict)
     combat_context: CombatContext | None = None
     chase_context: ChaseContext | None = None
+    active_development_phase: InvestigatorDevelopmentPhase | None = None
     behavior_memory_by_actor: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
     progress_state: ScenarioProgressState | None = None
     keeper_workflow: KeeperWorkflowState | None = None
@@ -1952,10 +2036,13 @@ class InvestigatorSkillCheckResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     skill_name: str
-    skill_value: int = Field(ge=0, le=100)
+    skill_value: int = Field(ge=0)
     pushed: bool = False
     roll: D100Roll
     success: bool
+    development_mark_eligible: bool = False
+    development_mark_added: bool = False
+    development_mark_reason: str | None = None
     authoritative_event: SessionEvent | None = None
     authoritative_action: AuthoritativeAction | None = None
 
@@ -2069,7 +2156,7 @@ class InvestigatorPushedCheckExecutionResponse(BaseModel):
     language_preference: LanguagePreference
     check_kind: Literal["skill", "attribute"]
     check_label: str
-    target_value: int = Field(ge=1, le=100)
+    target_value: int = Field(ge=1)
     failure_consequence: str
     rule_check_receipt_action_id: str
     push_request_action_id: str
@@ -2095,7 +2182,7 @@ class InvestigatorLuckSpendResponse(BaseModel):
     language_preference: LanguagePreference
     check_kind: Literal["skill", "attribute"]
     check_label: str
-    target_value: int = Field(ge=1, le=100)
+    target_value: int = Field(ge=1)
     original_roll_total: int = Field(ge=1, le=100)
     effective_roll_total: int = Field(ge=1, le=100)
     luck_spent: int = Field(ge=1, le=99)
@@ -2109,9 +2196,9 @@ class InvestigatorLuckSpendResponse(BaseModel):
 class InvestigatorOpposedCheckRequest(BaseModel):
     actor_id: str
     actor_label: str = Field(min_length=1, max_length=80)
-    actor_target_value: int = Field(ge=1, le=100)
+    actor_target_value: int = Field(ge=1)
     opponent_label: str = Field(min_length=1, max_length=80)
-    opponent_target_value: int = Field(ge=1, le=100)
+    opponent_target_value: int = Field(ge=1)
     language_preference: LanguagePreference | None = None
 
 
@@ -2122,9 +2209,9 @@ class InvestigatorOpposedCheckResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     actor_label: str
-    actor_target_value: int = Field(ge=1, le=100)
+    actor_target_value: int = Field(ge=1)
     opponent_label: str
-    opponent_target_value: int = Field(ge=1, le=100)
+    opponent_target_value: int = Field(ge=1)
     roll: D100Roll
     opponent_roll: D100Roll
     resolution: OpposedCheckResolution
@@ -2135,10 +2222,10 @@ class InvestigatorMeleeAttackRequest(BaseModel):
     actor_id: str
     target_actor_id: str = Field(min_length=1, max_length=80)
     attack_label: str = Field(min_length=1, max_length=80)
-    attack_target_value: int = Field(ge=1, le=100)
+    attack_target_value: int = Field(ge=1)
     defense_mode: AttackDefenseMode
     defense_label: str = Field(min_length=1, max_length=80)
-    defense_target_value: int = Field(ge=1, le=100)
+    defense_target_value: int = Field(ge=1)
     language_preference: LanguagePreference | None = None
 
 
@@ -2151,10 +2238,10 @@ class InvestigatorMeleeAttackResponse(BaseModel):
     target_actor_id: str
     target_actor_name: str
     attack_label: str
-    attack_target_value: int = Field(ge=1, le=100)
+    attack_target_value: int = Field(ge=1)
     defense_mode: AttackDefenseMode
     defense_label: str
-    defense_target_value: int = Field(ge=1, le=100)
+    defense_target_value: int = Field(ge=1)
     roll: D100Roll
     defender_roll: D100Roll
     opposed_resolution: OpposedCheckResolution
@@ -2166,7 +2253,7 @@ class InvestigatorRangedAttackRequest(BaseModel):
     actor_id: str
     target_actor_id: str = Field(min_length=1, max_length=80)
     attack_label: str = Field(min_length=1, max_length=80)
-    attack_target_value: int = Field(ge=1, le=100)
+    attack_target_value: int = Field(ge=1)
     bonus_dice: int = Field(default=0, ge=0, le=2)
     penalty_dice: int = Field(default=0, ge=0, le=2)
     modifier_label: str = Field(default="normal", min_length=1, max_length=40)
@@ -2182,7 +2269,7 @@ class InvestigatorRangedAttackResponse(BaseModel):
     target_actor_id: str
     target_actor_name: str
     attack_label: str
-    attack_target_value: int = Field(ge=1, le=100)
+    attack_target_value: int = Field(ge=1)
     modifier_label: str
     roll: D100Roll
     attack_resolution: AttackResolution
@@ -2253,7 +2340,7 @@ class InvestigatorFirstAidResponse(BaseModel):
     target_actor_id: str
     target_actor_name: str
     skill_name: str
-    skill_value: int = Field(ge=0, le=100)
+    skill_value: int = Field(ge=0)
     roll: D100Roll
     success: bool
     before_state_label: str
@@ -2357,7 +2444,7 @@ class InvestigatorChaseActionResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     skill_name: str
-    skill_value: int = Field(ge=0, le=100)
+    skill_value: int = Field(ge=0)
     roll: D100Roll
     effective_success: bool
     gap_before: int = Field(ge=0, le=20)
@@ -2437,6 +2524,73 @@ class KeeperWoundRecoveryResponse(BaseModel):
     actor_name: str
     recovery: WoundRecoveryRecord
     authoritative_event: SessionEvent
+
+
+class OpenDevelopmentPhaseRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    interval_label: str = Field(min_length=1, max_length=120)
+    interval_confirmed: bool
+    luck_recovery_enabled: bool = False
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("interval_label")
+    @classmethod
+    def normalize_interval_label(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("interval_label must not be blank")
+        return normalized
+
+
+class CloseDevelopmentPhaseRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    skip_remaining_confirmed: bool = False
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class DevelopmentPhaseResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    phase: InvestigatorDevelopmentPhase
+
+
+class InvestigatorSkillDevelopmentRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    skill_name: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorSkillDevelopmentResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    record: SkillDevelopmentRecord
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class InvestigatorLuckRecoveryRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorLuckRecoveryResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    record: LuckRecoveryRecord
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
 
 
 class InvestigatorSanCheckRequest(BaseModel):

@@ -80,6 +80,7 @@ from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
     AuditActionType,
     ClearSanAftermathRequest,
+    CloseDevelopmentPhaseRequest,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
@@ -92,11 +93,13 @@ from coc_runner.domain.models import (
     InvestigatorFirstAidRequest,
     InvestigatorMeleeAttackRequest,
     InvestigatorLuckSpendRequest,
+    InvestigatorLuckRecoveryRequest,
     InvestigatorPushCheckRequest,
     InvestigatorPushedCheckExecutionRequest,
     InvestigatorRangedAttackRequest,
     InvestigatorSanCheckRequest,
     InvestigatorSkillCheckRequest,
+    InvestigatorSkillDevelopmentRequest,
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
     KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
@@ -116,6 +119,7 @@ from coc_runner.domain.models import (
     KeeperContextPack,
     KeeperWoundRecoveryRequest,
     KeeperWoundResolutionRequest,
+    OpenDevelopmentPhaseRequest,
     PlayerActionRequest,
     ReviewDraftRequest,
     SessionStatus,
@@ -1303,7 +1307,7 @@ def _investigator_skill_options(
         for skill_name, score in baseline_skills.items():
             normalized = str(skill_name).strip()
             if normalized:
-                merged_skills.setdefault(normalized, int(score))
+                merged_skills[normalized] = int(score)
     return sorted(merged_skills.items(), key=lambda item: (-item[1], item[0]))
 
 
@@ -11082,6 +11086,18 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
             f"state_version：{payload.get('state_version')}",
         ]
         return _render_feedback_panel(title="会话生命周期已更新", lines=lines)
+    if kind == "development_phase":
+        phase = payload.get("phase") or {}
+        return _render_feedback_panel(
+            title="幕间成长阶段已更新",
+            lines=[
+                str(payload.get("message") or ""),
+                f"成长时点：{phase.get('interval_label') or '—'}",
+                f"阶段状态：{phase.get('status') or '—'}",
+                f"可选幸运恢复：{_bool_label(phase.get('luck_recovery_enabled'))}",
+                f"state_version：{payload.get('state_version')}",
+            ],
+        )
     if kind in {"combat_start", "combat_advance", "combat_end"}:
         combat_context = payload.get("combat_context") or {}
         if kind == "combat_end":
@@ -11287,6 +11303,75 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
         </article>
         """
     )
+
+
+def _render_keeper_development_controls(*, session_id: str, snapshot: dict[str, Any]) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    phase = snapshot.get("active_development_phase")
+    character_states = snapshot.get("character_states") or {}
+    participants = _participant_map(
+        [item for item in snapshot.get("participants") or [] if isinstance(item, dict)]
+    )
+    total_marks = sum(
+        len((state or {}).get("skill_development_marks") or [])
+        for state in character_states.values()
+        if isinstance(state, dict)
+    )
+    if not isinstance(phase, dict) or phase.get("status") != "open":
+        status_value = str(snapshot.get("status") or "")
+        if status_value not in {SessionStatus.PAUSED.value, SessionStatus.COMPLETED.value}:
+            action_html = '<p class="empty">先暂停或完成当前会话，再由 Keeper 开启幕间成长。</p>'
+        else:
+            action_html = f"""
+              <form method="post" action="/app/sessions/{escape(session_id)}/keeper/development/open" class="form-stack">
+                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <label>成长时点<input name="interval_label" maxlength="120" required value="本次游戏结束" /></label>
+                <label class="checkbox-row"><input type="checkbox" name="interval_confirmed" value="true" required /> 已确认本次是一段游戏、章节或剧本结束后的成长时点</label>
+                <label class="checkbox-row"><input type="checkbox" name="luck_recovery_enabled" value="true" /> 本次游戏聚会也已结束，启用可选幸运恢复（每位调查员一次）</label>
+                <button class="button-button secondary" type="submit">开启幕间成长</button>
+              </form>
+            """
+        return f"""
+          <article id="keeper-development-phase" class="list-card">
+            <div class="list-head"><h3>幕间成长</h3><span class="tag">未开启</span></div>
+            <p>按核心规则书逐项处理人物卡“成长”勾与可选幸运恢复；不会调用 AI。</p>
+            <p class="meta-line">当前待处理成长勾：{escape(str(total_marks))}</p>
+            {action_html}
+            <p class="helper">规则锚点：核心规则书 5.11（PDF p79 / 印刷页71）与幸运恢复（PDF p83 / 印刷页75）；空白人物卡“成长 / 技能增长 / 幸运”栏。</p>
+          </article>
+        """
+
+    eligible_actor_ids = [str(value) for value in phase.get("eligible_actor_ids") or []]
+    luck_recovery_enabled = bool(phase.get("luck_recovery_enabled"))
+    luck_done = {str(value) for value in phase.get("luck_recovery_completed_actor_ids") or []}
+    actor_rows = []
+    for actor_id in eligible_actor_ids:
+        state = character_states.get(actor_id) or {}
+        actor_marks = state.get("skill_development_marks") or []
+        display_name = str((participants.get(actor_id) or {}).get("display_name") or actor_id)
+        actor_rows.append(
+            "<li>"
+            f"{escape(display_name)}：成长勾 {escape(str(len(actor_marks)))}；"
+            f"幸运恢复 {('已完成' if actor_id in luck_done else '待处理') if luck_recovery_enabled else '本阶段未启用'}"
+            "</li>"
+        )
+    return f"""
+      <article id="keeper-development-phase" class="list-card">
+        <div class="list-head"><h3>幕间成长</h3><span class="tag success">进行中</span></div>
+        <p><strong>{escape(str(phase.get('interval_label') or '未命名成长时点'))}</strong></p>
+        <ul class="meta-list">{''.join(actor_rows) or '<li>没有符合条件的人类调查员。</li>'}</ul>
+        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/development/close" class="form-stack">
+          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+          <label class="checkbox-row"><input type="checkbox" name="skip_remaining_confirmed" value="true" /> 明确放弃并清除尚未处理的成长勾 / 幸运恢复</label>
+          <button class="button-button secondary" type="submit">关闭幕间成长</button>
+        </form>
+        <p class="helper">未全部处理时，必须勾选明确放弃；否则关闭请求会被拒绝。恢复正常游戏前必须先关闭本阶段。</p>
+        <p class="helper">规则锚点：核心规则书 5.11（PDF p79 / 印刷页71）与幸运恢复（PDF p83 / 印刷页75）；空白人物卡“成长 / 技能增长 / 幸运”栏。</p>
+      </article>
+    """
 
 
 def _render_keeper_san_check_controls(
@@ -12441,6 +12526,7 @@ def _render_keeper_workspace_page(
           </div>
           <div class="surface-grid">
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_development_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_chase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_san_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_san_check_prompts)}
@@ -13065,7 +13151,159 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"状态：{payload.get('before_state_label') or '—'} -> {payload.get('after_state_label') or '—'}",
             ],
         )
+    if kind == "skill_development":
+        record = payload.get("record") or {}
+        improvement_roll = record.get("improvement_roll") or {}
+        return _render_feedback_panel(
+            title="技能成长已处理",
+            lines=[
+                str(payload.get("message") or ""),
+                f"技能：{record.get('skill_name') or '—'}",
+                f"成长检定：{improvement_roll.get('total') or '—'} / {record.get('skill_before') if record.get('skill_before') is not None else '—'}",
+                f"技能值：{record.get('skill_before') if record.get('skill_before') is not None else '—'} -> {record.get('skill_after') if record.get('skill_after') is not None else '—'}",
+                f"90+ 理智奖励：+{record.get('sanity_recovered') or 0}",
+            ],
+        )
+    if kind == "luck_recovery":
+        record = payload.get("record") or {}
+        recovery_roll = record.get("recovery_roll") or {}
+        return _render_feedback_panel(
+            title="幸运恢复已处理",
+            lines=[
+                str(payload.get("message") or ""),
+                f"恢复检定：{recovery_roll.get('total') or '—'} / {record.get('luck_before') if record.get('luck_before') is not None else '—'}",
+                f"幸运：{record.get('luck_before') if record.get('luck_before') is not None else '—'} -> {record.get('luck_after') if record.get('luck_after') is not None else '—'}",
+                f"恢复值：+{record.get('luck_recovered') or 0}",
+            ],
+        )
     return ""
+
+
+def _render_investigator_development_controls(
+    *,
+    session_id: str,
+    viewer_id: str,
+    view: dict[str, Any],
+    own_character_state: dict[str, Any],
+) -> str:
+    phase = view.get("active_development_phase")
+    state_version = int(view.get("state_version") or 0)
+    marks = [
+        mark
+        for mark in own_character_state.get("skill_development_marks") or []
+        if isinstance(mark, dict)
+    ]
+    recent_development = [
+        record
+        for record in reversed(own_character_state.get("skill_development_history") or [])
+        if isinstance(record, dict)
+    ][:3]
+    recent_luck = [
+        record
+        for record in reversed(own_character_state.get("luck_recovery_history") or [])
+        if isinstance(record, dict)
+    ][:3]
+    mark_summary = "".join(
+        "<li>"
+        f"{escape(str(mark.get('skill_name') or '未命名技能'))}："
+        f"勾选时技能值 {escape(str(mark.get('marked_skill_value') if mark.get('marked_skill_value') is not None else '—'))}"
+        "</li>"
+        for mark in marks
+    )
+    history_items = [
+        "<li>"
+        f"{escape(str(record.get('skill_name') or '技能'))} "
+        f"{escape(str(record.get('skill_before') if record.get('skill_before') is not None else '—'))} → "
+        f"{escape(str(record.get('skill_after') if record.get('skill_after') is not None else '—'))}；"
+        f"理智 +{escape(str(record.get('sanity_recovered') or 0))}"
+        "</li>"
+        for record in recent_development
+    ]
+    history_items.extend(
+        "<li>"
+        f"幸运 {escape(str(record.get('luck_before') if record.get('luck_before') is not None else '—'))} → "
+        f"{escape(str(record.get('luck_after') if record.get('luck_after') is not None else '—'))}"
+        "</li>"
+        for record in recent_luck
+    )
+    history_html = (
+        f"<ul class=\"meta-list\">{''.join(history_items)}</ul>"
+        if history_items
+        else '<p class="empty">还没有幕间成长记录。</p>'
+    )
+    if not isinstance(phase, dict) or phase.get("status") != "open":
+        return f"""
+          <section id="investigator-development-phase" class="surface">
+            <div class="surface-header">
+              <div>
+                <p class="eyebrow">核心规则书 + 空白人物卡</p>
+                <h2>幕间成长</h2>
+                <p>成功使用技能后保留人物卡“成长”勾；由 Keeper 在一段游戏、章节或剧本结束后统一开启。</p>
+              </div>
+              <span class="tag">等待 Keeper 开启</span>
+            </div>
+            <article class="list-card">
+              <h3>你的待处理成长勾（{escape(str(len(marks))) }）</h3>
+              <ul class="meta-list">{mark_summary or '<li>当前没有成长勾。</li>'}</ul>
+              <p class="helper">普通成功可勾选；奖励骰检定、信用评级与克苏鲁神话不产生成长勾。</p>
+            </article>
+            <article class="list-card"><h3>最近记录</h3>{history_html}</article>
+          </section>
+        """
+
+    eligible_actor_ids = {str(value) for value in phase.get("eligible_actor_ids") or []}
+    if viewer_id not in eligible_actor_ids:
+        return """
+          <section id="investigator-development-phase" class="surface">
+            <div class="surface-header"><div><h2>幕间成长</h2><p>当前成长阶段不包含此调查员。</p></div><span class="tag warn">不可执行</span></div>
+          </section>
+        """
+    mark_forms = "".join(
+        f"""
+        <form method="post" action="/app/sessions/{escape(session_id, quote=True)}/investigator/{escape(viewer_id, quote=True)}/development/skill" class="list-card form-stack">
+          <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+          <input type="hidden" name="skill_name" value="{escape(str(mark.get('skill_name') or ''), quote=True)}" />
+          <div class="list-head"><h3>{escape(str(mark.get('skill_name') or '未命名技能'))}</h3><span class="tag warn">待检定</span></div>
+          <p>勾选时技能值：{escape(str(mark.get('marked_skill_value') if mark.get('marked_skill_value') is not None else '—'))}</p>
+          <button class="button-button secondary" type="submit">进行技能成长检定</button>
+        </form>
+        """
+        for mark in marks
+    )
+    luck_recovery_enabled = bool(phase.get("luck_recovery_enabled"))
+    luck_done = viewer_id in {
+        str(value) for value in phase.get("luck_recovery_completed_actor_ids") or []
+    }
+    luck_control = (
+        '<article class="list-card"><div class="list-head"><h3>幸运恢复（可选规则）</h3><span class="tag">本阶段未启用</span></div><p>只有 Keeper 确认本次游戏聚会结束时才可执行。</p></article>'
+        if not luck_recovery_enabled
+        else
+        '<article class="list-card"><div class="list-head"><h3>幸运恢复</h3><span class="tag success">本次已处理</span></div></article>'
+        if luck_done
+        else f"""
+          <form method="post" action="/app/sessions/{escape(session_id, quote=True)}/investigator/{escape(viewer_id, quote=True)}/development/luck" class="list-card form-stack">
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+            <div class="list-head"><h3>幸运恢复（可选规则）</h3><span class="tag warn">待检定</span></div>
+            <p>当前幸运：{escape(str(own_character_state.get('current_luck') if own_character_state.get('current_luck') is not None else '—'))}；D100 大于当前幸运时恢复 1D10，上限 99。</p>
+            <button class="button-button secondary" type="submit">进行幸运恢复检定</button>
+          </form>
+        """
+    )
+    return f"""
+      <section id="investigator-development-phase" class="surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Keeper-supervised inter-session development</p>
+            <h2>幕间成长：{escape(str(phase.get('interval_label') or '未命名成长时点'))}</h2>
+            <p>一次处理一个自己的成长勾；每次提交都使用 state_version 防止重复或并发消费。</p>
+          </div>
+          <span class="tag success">进行中</span>
+        </div>
+        <div class="surface-grid">{mark_forms or '<article class="list-card"><p class="empty">你的成长勾已全部处理。</p></article>'}{luck_control}</div>
+        <article class="list-card"><h3>最近记录</h3>{history_html}</article>
+        <p class="helper">规则锚点：核心规则书 5.11（PDF p79 / 印刷页71）、幸运恢复（PDF p83 / 印刷页75）；空白人物卡“成长 / 技能增长 / 幸运”栏。</p>
+      </section>
+    """
 
 
 def _render_investigator_skill_form(
@@ -13365,7 +13603,7 @@ def _render_investigator_melee_form(
           </label>
           <label>
             攻击值
-            <input type="number" name="attack_target_value" min="1" max="100" required />
+            <input type="number" name="attack_target_value" min="1" required />
           </label>
         </div>
         <div class="field-grid">
@@ -13382,7 +13620,7 @@ def _render_investigator_melee_form(
           </label>
           <label>
             防御值
-            <input type="number" name="defense_target_value" min="1" max="100" required />
+            <input type="number" name="defense_target_value" min="1" required />
           </label>
         </div>
         <button class="button-button secondary" type="submit">近战攻击</button>
@@ -13418,7 +13656,7 @@ def _render_investigator_ranged_form(
           </label>
           <label>
             攻击值
-            <input type="number" name="ranged_attack_target_value" min="1" max="100" required />
+            <input type="number" name="ranged_attack_target_value" min="1" required />
           </label>
         </div>
         <label>
@@ -14115,6 +14353,12 @@ def _render_investigator_workspace_page(
                 <li>可见线索数：{escape(str(len(visible_clues)))}</li>
               </ul>
             </section>
+            {_render_investigator_development_controls(
+                session_id=session_id,
+                viewer_id=viewer_id,
+                view=view,
+                own_character_state=own_character_state,
+            )}
             {_render_investigator_chase_controls(
                 session_id=session_id,
                 viewer_id=viewer_id,
@@ -18260,6 +18504,110 @@ async def web_app_keeper_lifecycle(
 
 
 @router.post(
+    "/sessions/{session_id}/keeper/development/open",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_open_development_phase(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.open_investigator_development_phase(
+            session_id,
+            OpenDevelopmentPhaseRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                interval_label=_normalize_form_text(form.get("interval_label")) or "",
+                interval_confirmed=(
+                    _normalize_form_text(form.get("interval_confirmed")) == "true"
+                ),
+                luck_recovery_enabled=(
+                    _normalize_form_text(form.get("luck_recovery_enabled")) == "true"
+                ),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "development_phase",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/development/close",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_close_development_phase(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.close_investigator_development_phase(
+            session_id,
+            CloseDevelopmentPhaseRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                skip_remaining_confirmed=(
+                    _normalize_form_text(form.get("skip_remaining_confirmed")) == "true"
+                ),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "development_phase",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
     "/sessions/{session_id}/keeper/san-check-prompts",
     response_class=HTMLResponse,
 )
@@ -18854,6 +19202,101 @@ async def web_app_investigator_chase_action(
             notice=response.message,
             action_result={
                 "kind": "chase_action",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/development/skill",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_skill_development(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.perform_investigator_skill_development(
+            session_id,
+            InvestigatorSkillDevelopmentRequest(
+                actor_id=viewer_id,
+                skill_name=_normalize_form_text(form.get("skill_name")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "skill_development",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/development/luck",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_luck_recovery(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.perform_investigator_luck_recovery(
+            session_id,
+            InvestigatorLuckRecoveryRequest(
+                actor_id=viewer_id,
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "luck_recovery",
                 "payload": response.model_dump(mode="json"),
             },
         )

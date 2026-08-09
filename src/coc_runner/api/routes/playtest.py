@@ -2971,7 +2971,7 @@ def _investigator_skill_options(
         for skill_name, score in baseline_skills.items():
             normalized_skill_name = str(skill_name).strip()
             if normalized_skill_name:
-                merged_skills.setdefault(normalized_skill_name, int(score))
+                merged_skills[normalized_skill_name] = int(score)
     return sorted(merged_skills.items(), key=lambda item: (-item[1], item[0]))
 
 
