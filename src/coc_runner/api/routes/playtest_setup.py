@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 
-from coc_runner.api.dependencies import get_session_service
+from coc_runner.api.dependencies import get_knowledge_service, get_session_service
 from coc_runner.api.routes.playtest_shared import (
     _normalize_form_text,
     _read_form_payload,
@@ -17,6 +17,7 @@ from coc_runner.api.routes.playtest_shared import (
     _render_session_index_link,
     _render_shell,
 )
+from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.scenario_examples import (
     blackout_clinic_payload,
@@ -26,9 +27,185 @@ from coc_runner.domain.scenario_examples import (
 )
 from coc_runner.domain.models import SessionStartRequest
 from coc_runner.error_details import build_structured_error_detail
+from knowledge.schemas import KnowledgeSourceKind
 
 
 router = APIRouter()
+
+
+PLAYTEST_CHARACTER_RULE_REFERENCE = (
+    "COC7th核心规则书v1.2.1 第三章（PDF p23-28 / 印刷页15-20）"
+)
+PLAYTEST_CHARACTER_TEMPLATE_REFERENCE = "COC七版规则空白卡.xlsx"
+
+
+def _playtest_investigator_profiles() -> list[dict[str, Any]]:
+    """Return original quick-start profiles; these are presets, not a point calculator."""
+
+    return [
+        {
+            "profile_id": "field_investigator",
+            "label": "现场调查员",
+            "occupation": "现场调查员",
+            "age": 30,
+            "summary": "擅长搜索现场、听取动静与应对突发危险。",
+            "attributes": {
+                "strength": 50,
+                "constitution": 55,
+                "size": 60,
+                "dexterity": 65,
+                "appearance": 45,
+                "intelligence": 70,
+                "power": 60,
+                "education": 75,
+            },
+            "skills": {
+                "图书馆使用": 70,
+                "侦查": 70,
+                "聆听": 60,
+                "心理学": 50,
+                "话术": 50,
+                "闪避": 50,
+                "格斗（斗殴）": 45,
+                "急救": 40,
+            },
+        },
+        {
+            "profile_id": "archive_researcher",
+            "label": "档案研究员",
+            "occupation": "档案研究员",
+            "age": 36,
+            "summary": "擅长文献、历史与证言交叉核对。",
+            "attributes": {
+                "strength": 40,
+                "constitution": 50,
+                "size": 55,
+                "dexterity": 50,
+                "appearance": 45,
+                "intelligence": 80,
+                "power": 60,
+                "education": 80,
+            },
+            "skills": {
+                "图书馆使用": 70,
+                "历史": 70,
+                "心理学": 60,
+                "侦查": 55,
+                "母语": 80,
+                "说服": 45,
+                "神秘学": 40,
+            },
+        },
+        {
+            "profile_id": "field_medic",
+            "label": "急救医师",
+            "occupation": "急救医师",
+            "age": 34,
+            "summary": "擅长稳定伤势、医学判断与照护同伴。",
+            "attributes": {
+                "strength": 45,
+                "constitution": 60,
+                "size": 55,
+                "dexterity": 65,
+                "appearance": 55,
+                "intelligence": 70,
+                "power": 65,
+                "education": 80,
+            },
+            "skills": {
+                "图书馆使用": 70,
+                "急救": 80,
+                "医学": 75,
+                "心理学": 55,
+                "侦查": 50,
+                "聆听": 50,
+                "说服": 45,
+                "科学（生物学）": 40,
+            },
+        },
+        {
+            "profile_id": "mechanic_driver",
+            "label": "机械技师",
+            "occupation": "机械技师",
+            "age": 31,
+            "summary": "擅长机械、电气、驾驶与危险环境行动。",
+            "attributes": {
+                "strength": 65,
+                "constitution": 65,
+                "size": 60,
+                "dexterity": 65,
+                "appearance": 40,
+                "intelligence": 65,
+                "power": 50,
+                "education": 60,
+            },
+            "skills": {
+                "图书馆使用": 70,
+                "机械维修": 75,
+                "电气维修": 60,
+                "驾驶（汽车）": 65,
+                "侦查": 55,
+                "聆听": 50,
+                "格斗（斗殴）": 45,
+                "攀爬": 45,
+            },
+        },
+    ]
+
+
+def _get_playtest_investigator_profile(profile_id: str) -> dict[str, Any] | None:
+    return next(
+        (
+            profile
+            for profile in _playtest_investigator_profiles()
+            if profile["profile_id"] == profile_id
+        ),
+        None,
+    )
+
+
+def _default_playtest_investigator_profile_ids() -> list[str]:
+    return [
+        "field_investigator",
+        "archive_researcher",
+        "field_medic",
+        "mechanic_driver",
+    ]
+
+
+def _list_playtest_imported_character_options(
+    knowledge_service: KnowledgeService,
+) -> list[dict[str, Any]]:
+    """Expose only public-safe card metadata needed by the setup selector."""
+
+    options: list[dict[str, Any]] = []
+    for source in knowledge_service.list_sources():
+        if source.source_kind != KnowledgeSourceKind.CHARACTER_SHEET:
+            continue
+        if source.source_metadata.get("card_category") == "owned_npc":
+            continue
+        extraction = source.character_sheet_extraction
+        if extraction is None:
+            continue
+        review = source.character_sheet_review
+        options.append(
+            {
+                "source_id": source.source_id,
+                "investigator_name": extraction.investigator_name,
+                "occupation": extraction.occupation or "未标注职业",
+                "skill_count": len(extraction.skills),
+                "manual_review_required": bool(
+                    review is not None and review.manual_review_required
+                ),
+            }
+        )
+    return sorted(
+        options,
+        key=lambda item: (
+            str(item["investigator_name"]),
+            str(item["source_id"]),
+        ),
+    )
 
 
 def _playtest_scenario_templates() -> list[dict[str, Any]]:
@@ -83,6 +260,8 @@ def _default_playtest_setup_form_values() -> dict[str, Any]:
         "scenario_template": "whispering_guesthouse",
         "investigator_names": ["", "", "", ""],
         "investigator_luck": ["50", "50", "50", "50"],
+        "investigator_profiles": _default_playtest_investigator_profile_ids(),
+        "investigator_source_ids": ["", "", "", ""],
     }
 
 
@@ -101,6 +280,15 @@ def _normalize_playtest_setup_form_values(form: dict[str, str]) -> dict[str, Any
     ]
     values["investigator_luck"] = [
         form.get(f"investigator_{index}_luck", "50")
+        for index in range(1, 5)
+    ]
+    default_profiles = _default_playtest_investigator_profile_ids()
+    values["investigator_profiles"] = [
+        form.get(f"investigator_{index}_profile", default_profiles[index - 1])
+        for index in range(1, 5)
+    ]
+    values["investigator_source_ids"] = [
+        form.get(f"investigator_{index}_source_id", "")
         for index in range(1, 5)
     ]
     return values
@@ -126,28 +314,28 @@ def _build_playtest_setup_character(
     name: str,
     *,
     starting_luck: int = 50,
+    profile_id: str = "field_investigator",
 ) -> dict[str, Any]:
+    profile = _get_playtest_investigator_profile(profile_id)
+    if profile is None:
+        raise ValueError(
+            _build_playtest_setup_error_detail(
+                message=f"未知的快速人物卡预设 {profile_id}。",
+            )
+        )
     return {
         "name": name,
-        "occupation": "调查员",
-        "age": 28,
+        "occupation": profile["occupation"],
+        "age": profile["age"],
         "language_preference": "zh-CN",
-        "attributes": {
-            "strength": 50,
-            "constitution": 55,
-            "size": 60,
-            "dexterity": 65,
-            "appearance": 45,
-            "intelligence": 70,
-            "power": 60,
-            "education": 75,
-        },
-        "skills": {
-            "图书馆使用": 70,
-            "侦查": 60,
-            "心理学": 50,
-        },
+        "attributes": dict(profile["attributes"]),
+        "skills": dict(profile["skills"]),
         "starting_luck": starting_luck,
+        "notes": (
+            f"本地快速人物卡预设：{profile['label']}。"
+            f"规则参考：{PLAYTEST_CHARACTER_RULE_REFERENCE}；"
+            f"完整卡模板：{PLAYTEST_CHARACTER_TEMPLATE_REFERENCE}。"
+        ),
     }
 
 
@@ -166,10 +354,43 @@ def _build_playtest_setup_request(form_values: dict[str, Any]) -> SessionStartRe
         for value in form_values.get("investigator_names") or []
     ]
     raw_luck_values = list(form_values.get("investigator_luck") or [])
-    investigator_rows: list[tuple[str, int]] = []
-    for index, name in enumerate(investigator_names):
-        if not name:
+    raw_profile_values = list(
+        form_values.get("investigator_profiles")
+        or _default_playtest_investigator_profile_ids()
+    )
+    raw_source_values = list(form_values.get("investigator_source_ids") or [])
+    investigator_rows: list[tuple[str, int, str, str]] = []
+    selected_source_ids: set[str] = set()
+    for index in range(4):
+        name = investigator_names[index] if index < len(investigator_names) else ""
+        source_id = _normalize_form_text(
+            str(raw_source_values[index] if index < len(raw_source_values) else "")
+        ) or ""
+        if not name and not source_id:
             continue
+        profile_id = _normalize_form_text(
+            str(
+                raw_profile_values[index]
+                if index < len(raw_profile_values)
+                else _default_playtest_investigator_profile_ids()[index]
+            )
+        ) or _default_playtest_investigator_profile_ids()[index]
+        if _get_playtest_investigator_profile(profile_id) is None:
+            raise ValueError(
+                _build_playtest_setup_error_detail(
+                    message=f"调查员 {index + 1} 使用了未知的快速人物卡预设 {profile_id}。",
+                    scenario_template=scenario_template,
+                )
+            )
+        if source_id:
+            if source_id in selected_source_ids:
+                raise ValueError(
+                    _build_playtest_setup_error_detail(
+                        message=f"人物卡来源 {source_id} 不能分配给多名调查员。",
+                        scenario_template=scenario_template,
+                    )
+                )
+            selected_source_ids.add(source_id)
         raw_luck = str(raw_luck_values[index] if index < len(raw_luck_values) else "50")
         try:
             starting_luck = int(raw_luck)
@@ -187,7 +408,14 @@ def _build_playtest_setup_request(form_values: dict[str, Any]) -> SessionStartRe
                     scenario_template=scenario_template,
                 )
             )
-        investigator_rows.append((name, starting_luck))
+        investigator_rows.append(
+            (
+                name or f"待导入调查员 {index + 1}",
+                starting_luck,
+                profile_id,
+                source_id,
+            )
+        )
     if not investigator_rows:
         raise ValueError(
             _build_playtest_setup_error_detail(
@@ -195,18 +423,24 @@ def _build_playtest_setup_request(form_values: dict[str, Any]) -> SessionStartRe
                 scenario_template=scenario_template,
             )
         )
-    participants = [
-        {
+    participants: list[dict[str, Any]] = []
+    for index, (name, starting_luck, profile_id, source_id) in enumerate(
+        investigator_rows,
+        start=1,
+    ):
+        participant: dict[str, Any] = {
             "actor_id": f"investigator-{index}",
             "display_name": name,
             "kind": "human",
             "character": _build_playtest_setup_character(
                 name,
                 starting_luck=starting_luck,
+                profile_id=profile_id,
             ),
         }
-        for index, (name, starting_luck) in enumerate(investigator_rows, start=1)
-    ]
+        if source_id:
+            participant["imported_character_source_id"] = source_id
+        participants.append(participant)
     start_request_id = _normalize_form_text(
         str(form_values.get("start_request_id") or "")
     )
@@ -238,10 +472,12 @@ def _build_playtest_setup_request(form_values: dict[str, Any]) -> SessionStartRe
 def _render_playtest_session_create_page(
     *,
     form_values: dict[str, Any] | None = None,
+    imported_character_options: list[dict[str, Any]] | None = None,
     detail: dict[str, Any] | str | None = None,
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     values = form_values or _default_playtest_setup_form_values()
+    imported_character_options = imported_character_options or []
     selected_template = str(values.get("scenario_template") or "whispering_guesthouse")
     selected_template_meta = _get_playtest_scenario_template(
         selected_template
@@ -270,27 +506,69 @@ def _render_playtest_session_create_page(
         """
         for template in _playtest_scenario_templates()
     )
+    investigator_names = list(values.get("investigator_names") or ["", "", "", ""])
+    investigator_luck = list(values.get("investigator_luck") or ["50", "50", "50", "50"])
+    investigator_profiles = list(
+        values.get("investigator_profiles")
+        or _default_playtest_investigator_profile_ids()
+    )
+    investigator_source_ids = list(
+        values.get("investigator_source_ids") or ["", "", "", ""]
+    )
     investigator_inputs = "".join(
         f"""
-        <label>
-          调查员 {index}
-          <input
-            type="text"
-            name="investigator_{index}_name"
-            value="{escape(str((values.get('investigator_names') or ["", "", "", ""])[index - 1] or ""))}"
-            {"required" if index == 1 else ""}
-          />
-        </label>
-        <label>
-          调查员 {index} 初始幸运
-          <input
-            type="number"
-            name="investigator_{index}_luck"
-            min="0"
-            max="99"
-            value="{escape(str((values.get('investigator_luck') or ['50', '50', '50', '50'])[index - 1] or '50'))}"
-          />
-        </label>
+        <article class="summary-card">
+          <h3>调查员 {index}</h3>
+          <label>
+            姓名（使用导入卡时可留空）
+            <input
+              type="text"
+              name="investigator_{index}_name"
+              value="{escape(str(investigator_names[index - 1] or ''))}"
+            />
+          </label>
+          <label>
+            快速人物定位
+            <select name="investigator_{index}_profile">
+              {
+                  ''.join(
+                      f'<option value="{escape(str(profile["profile_id"]), quote=True)}" '
+                      f'{"selected" if profile["profile_id"] == investigator_profiles[index - 1] else ""}>'
+                      f'{escape(str(profile["label"]))} · {escape(str(profile["summary"]))}</option>'
+                      for profile in _playtest_investigator_profiles()
+                  )
+              }
+            </select>
+          </label>
+          <label>
+            已提取人物卡（可选，优先于快速人物定位）
+            <select name="investigator_{index}_source_id">
+              <option value="">不使用导入卡</option>
+              {
+                  ''.join(
+                      f'<option value="{escape(str(option["source_id"]), quote=True)}" '
+                      f'{"selected" if option["source_id"] == investigator_source_ids[index - 1] else ""}>'
+                      f'{escape(str(option["investigator_name"]))} · '
+                      f'{escape(str(option["occupation"]))} · '
+                      f'{escape(str(option["skill_count"]))} 项技能'
+                      f'{" · 待人工复核" if option["manual_review_required"] else ""}'
+                      f'</option>'
+                      for option in imported_character_options
+                  )
+              }
+            </select>
+          </label>
+          <label>
+            初始幸运（快速人物卡）
+            <input
+              type="number"
+              name="investigator_{index}_luck"
+              min="0"
+              max="99"
+              value="{escape(str(investigator_luck[index - 1] or '50'))}"
+            />
+          </label>
+        </article>
         """
         for index in range(1, 5)
     )
@@ -333,9 +611,21 @@ def _render_playtest_session_create_page(
               · {escape(str(selected_template_meta["recommended_party"]))}
             </p>
           </article>
+          <fieldset>
+            <legend>调查员编成（1-4 人）</legend>
+            <p class="help">
+              快速人物定位依据 {escape(PLAYTEST_CHARACTER_RULE_REFERENCE)} 的属性、职业与技能步骤制作；
+              它们是原创开局预设，不是完整点数计算器。完整人物请填写 {escape(PLAYTEST_CHARACTER_TEMPLATE_REFERENCE)}，
+              在准备资料页扫描并提取后从下拉框选择。
+            </p>
+            <p class="help">
+              当前有 {escape(str(len(imported_character_options)))} 张已提取调查员卡可选；
+              导入卡会覆盖姓名、职业、属性、技能与 Luck，并保留人工复核标记。
+            </p>
           <div class="summary-grid">
             {investigator_inputs}
           </div>
+          </fieldset>
           <p class="help">至少填写 1 名调查员。创建成功后会直接进入 launcher。</p>
           <button type="submit">创建新局</button>
         </form>
@@ -352,20 +642,30 @@ def _render_playtest_session_create_page(
 @router.get("/sessions/create", response_class=HTMLResponse)
 async def view_playtest_session_create_page(
     playtest_group: str | None = None,
+    knowledge_service: KnowledgeService = Depends(get_knowledge_service),
 ) -> HTMLResponse:
     form_values = _default_playtest_setup_form_values()
     normalized_group = _normalize_form_text(playtest_group)
     if normalized_group:
         form_values["playtest_group"] = normalized_group
-    return _render_playtest_session_create_page(form_values=form_values)
+    return _render_playtest_session_create_page(
+        form_values=form_values,
+        imported_character_options=_list_playtest_imported_character_options(
+            knowledge_service
+        ),
+    )
 
 
 @router.post("/sessions/create", response_class=HTMLResponse)
 async def create_playtest_session(
     request: Request,
     service: SessionService = Depends(get_session_service),
+    knowledge_service: KnowledgeService = Depends(get_knowledge_service),
 ) -> HTMLResponse:
     form = _normalize_playtest_setup_form_values(await _read_form_payload(request))
+    imported_character_options = _list_playtest_imported_character_options(
+        knowledge_service
+    )
     try:
         start_request = _build_playtest_setup_request(form)
         response = service.start_session(start_request)
@@ -374,9 +674,10 @@ async def create_playtest_session(
             url=f"/playtest/sessions/{session_id}/home",
             status_code=status.HTTP_303_SEE_OTHER,
         )
-    except (ValidationError, ValueError) as exc:
+    except (ValidationError, LookupError, ValueError) as exc:
         return _render_playtest_exception(
             _render_playtest_session_create_page,
             exc=exc,
             form_values=form,
+            imported_character_options=imported_character_options,
         )

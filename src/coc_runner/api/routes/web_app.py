@@ -30,10 +30,15 @@ from coc_runner.api.keeper_operator_snapshot_panel import (
     render_keeper_operator_turn_snapshot_panel,
 )
 from coc_runner.api.routes.playtest_setup import (
+    PLAYTEST_CHARACTER_RULE_REFERENCE,
+    PLAYTEST_CHARACTER_TEMPLATE_REFERENCE,
     _build_playtest_setup_request,
+    _default_playtest_investigator_profile_ids,
     _default_playtest_setup_form_values,
     _get_playtest_scenario_template,
+    _list_playtest_imported_character_options,
     _normalize_playtest_setup_form_values,
+    _playtest_investigator_profiles,
     _playtest_scenario_templates,
 )
 from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_form_payload
@@ -130,6 +135,7 @@ from coc_runner.domain.models import (
     VisibilityScope,
     ViewerRole,
 )
+from knowledge.schemas import CharacterSheetImportRequest
 from coc_runner.domain.scenario_examples import (
     midnight_archive_payload,
     whispering_guesthouse_payload,
@@ -8024,6 +8030,7 @@ def _render_experimental_ai_demo_react_shell_page(
 def _render_setup_page(
     *,
     form_values: dict[str, Any] | None = None,
+    imported_character_options: list[dict[str, Any]] | None = None,
     demo_boot: bool = False,
     live_beta: bool = False,
     last_run_recall: ExperimentalAutopilotLastRunRecall | None = None,
@@ -8031,6 +8038,7 @@ def _render_setup_page(
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     values = dict(form_values or _default_playtest_setup_form_values())
+    imported_character_options = imported_character_options or []
     start_request_id = _normalize_form_text(
         str(values.get("start_request_id") or "")
     ) or uuid4().hex
@@ -8074,27 +8082,70 @@ def _render_setup_page(
     investigator_luck = list(
         values.get("investigator_luck") or ["50", "50", "50", "50"]
     )
+    investigator_profiles = list(
+        values.get("investigator_profiles")
+        or _default_playtest_investigator_profile_ids()
+    )
+    investigator_source_ids = list(
+        values.get("investigator_source_ids") or ["", "", "", ""]
+    )
     investigator_inputs = "".join(
         f"""
-        <label>
-          调查员 {index}
-          <input
-            type="text"
-            name="investigator_{index}_name"
-            value="{escape(str(investigator_names[index - 1] or ''))}"
-            {"required" if index == 1 else ""}
-          />
-        </label>
-        <label>
-          调查员 {index} 初始幸运
-          <input
-            type="number"
-            name="investigator_{index}_luck"
-            min="0"
-            max="99"
-            value="{escape(str(investigator_luck[index - 1] or '50'))}"
-          />
-        </label>
+        <article class="list-card investigator-setup-card">
+          <div class="list-head">
+            <h3>调查员 {index}</h3>
+            <span class="tag">席位 {index}</span>
+          </div>
+          <label>
+            姓名（使用导入卡时可留空）
+            <input
+              type="text"
+              name="investigator_{index}_name"
+              value="{escape(str(investigator_names[index - 1] or ''))}"
+            />
+          </label>
+          <label>
+            快速人物定位
+            <select name="investigator_{index}_profile">
+              {
+                  ''.join(
+                      f'<option value="{escape(str(profile["profile_id"]), quote=True)}" '
+                      f'{"selected" if profile["profile_id"] == investigator_profiles[index - 1] else ""}>'
+                      f'{escape(str(profile["label"]))} · {escape(str(profile["summary"]))}</option>'
+                      for profile in _playtest_investigator_profiles()
+                  )
+              }
+            </select>
+          </label>
+          <label>
+            已提取人物卡（可选，优先于快速人物定位）
+            <select name="investigator_{index}_source_id">
+              <option value="">不使用导入卡</option>
+              {
+                  ''.join(
+                      f'<option value="{escape(str(option["source_id"]), quote=True)}" '
+                      f'{"selected" if option["source_id"] == investigator_source_ids[index - 1] else ""}>'
+                      f'{escape(str(option["investigator_name"]))} · '
+                      f'{escape(str(option["occupation"]))} · '
+                      f'{escape(str(option["skill_count"]))} 项技能'
+                      f'{" · 待人工复核" if option["manual_review_required"] else ""}'
+                      f'</option>'
+                      for option in imported_character_options
+                  )
+              }
+            </select>
+          </label>
+          <label>
+            初始幸运（快速人物卡）
+            <input
+              type="number"
+              name="investigator_{index}_luck"
+              min="0"
+              max="99"
+              value="{escape(str(investigator_luck[index - 1] or '50'))}"
+            />
+          </label>
+        </article>
         """
         for index in range(1, 5)
     )
@@ -8226,9 +8277,21 @@ def _render_setup_page(
                 · {escape(str(selected_template_meta['recommended_party']))}
               </p>
             </article>
-            <div class="field-grid">
-              {investigator_inputs}
-            </div>
+            <fieldset>
+              <legend>调查员编成（1-4 人）</legend>
+              <p class="helper">
+                快速人物定位按 {escape(PLAYTEST_CHARACTER_RULE_REFERENCE)} 的属性、职业与技能步骤制作；
+                它们是原创开局预设，不是完整点数计算器。完整人物请填写 {escape(PLAYTEST_CHARACTER_TEMPLATE_REFERENCE)}，
+                在案件资料页扫描并提取后从下拉框选择。
+              </p>
+              <p class="helper">
+                当前有 {escape(str(len(imported_character_options)))} 张已提取调查员卡可选；
+                导入卡会覆盖姓名、职业、属性、技能与 Luck，并保留人工复核标记。
+              </p>
+              <div class="card-grid investigator-setup-grid">
+                {investigator_inputs}
+              </div>
+            </fieldset>
             <p class="helper">{escape(helper_text)}</p>
             <button class="button-button" type="submit">{escape(submit_label)}</button>
           </form>
@@ -14889,6 +14952,58 @@ def _render_knowledge_detail_page(
         for chunk in preview_chunks
     )
     extraction = source.get("character_sheet_extraction") or {}
+    is_xlsx_character_sheet = (
+        source.get("source_kind") == "character_sheet"
+        and source.get("source_format") == "xlsx"
+    )
+    character_setup_html = ""
+    if is_xlsx_character_sheet and extraction:
+        setup_query = urlencode(
+            {
+                "investigator_1_source_id": source_id,
+            }
+        )
+        review = source.get("character_sheet_review") or {}
+        review_label = (
+            "待 Keeper 人工复核"
+            if review.get("manual_review_required")
+            else "提取结果可供建局选择"
+        )
+        character_setup_html = f"""
+            <section class="surface">
+              <div class="surface-header">
+                <div>
+                  <h2>人物卡已就绪</h2>
+                  <p>只把姓名、职业与技能摘要带入 setup 选择器；私人备注不会显示在公开 setup 页。</p>
+                </div>
+              </div>
+              <article class="list-card">
+                <div class="list-head">
+                  <h3>{escape(str(extraction.get('investigator_name') or '未命名调查员'))}</h3>
+                  <span class="tag warn">{escape(review_label)}</span>
+                </div>
+                <p>职业：{escape(str(extraction.get('occupation') or '未标注职业'))}</p>
+                <p class="meta-line">已识别 {escape(str(len(extraction.get('skills') or {})))} 项技能</p>
+                <a class="button-link" href="/app/setup?{escape(setup_query, quote=True)}">用这张人物卡创建新局</a>
+              </article>
+            </section>
+        """
+    elif is_xlsx_character_sheet:
+        character_setup_html = f"""
+            <section class="surface">
+              <div class="surface-header">
+                <div>
+                  <h2>提取人物卡</h2>
+                  <p>读取已登记的本地 XLSX，生成结构化人物卡摘要并进入人工复核；不会创建或修改 session。</p>
+                </div>
+              </div>
+              <form method="post" action="/app/knowledge/{quote(source_id)}/import-character-sheet" class="form-stack">
+                <input type="hidden" name="session_id" value="{escape(session_id or '', quote=True)}" />
+                <button class="button-button" type="submit">提取并复核人物卡</button>
+              </form>
+              <p class="helper">模板锚点：{escape(PLAYTEST_CHARACTER_TEMPLATE_REFERENCE)}；提取后仍需 Keeper 检查职业、技能与私人字段。</p>
+            </section>
+        """
     working_note_target_id = f"knowledge-work-note-{source_id}"
     working_note_status_id = f"knowledge-work-note-status-{source_id}"
     working_note_flow_status_id = f"knowledge-work-note-flow-status-{source_id}"
@@ -14914,7 +15029,7 @@ def _render_knowledge_detail_page(
         _page_head(
             eyebrow="Knowledge Detail",
             title=str(source.get("source_title_zh") or source_id),
-            summary="knowledge detail 先进入新的浏览壳；补文本、导入人物卡等修改动作暂时仍由 legacy knowledge 页面承接。",
+            summary="knowledge detail 已支持人物卡提取与建局衔接；补文本等其他修改动作仍由 legacy knowledge 页面承接。",
             actions=[
                 (("返回 Knowledge"), (f"/app/knowledge?{urlencode({'session_id': session_id})}" if session_id else "/app/knowledge"), "ghost"),
                 ("Legacy Detail", f"/playtest/knowledge/{source_id}", ""),
@@ -14972,11 +15087,12 @@ def _render_knowledge_detail_page(
             </section>
           </div>
           <div class="card-list">
+            {character_setup_html}
             <section class="surface">
               <div class="surface-header">
                 <div>
                   <h2>下一步</h2>
-                  <p>修改动作先保留在旧页面，避免为了前端起盘去重写知识后端。</p>
+                  <p>人物卡提取已接入当前页面；补文本等其他修改动作继续复用旧页面，避免重写知识后端。</p>
                 </div>
               </div>
               {_render_local_llm_assistant_panel(
@@ -16430,6 +16546,7 @@ def web_app_bounded_sequence_review() -> HTMLResponse:
 @router.get("/setup", response_class=HTMLResponse)
 def web_app_setup(
     playtest_group: str | None = None,
+    investigator_1_source_id: str | None = None,
     demo_boot: str | None = None,
     live_beta: str | None = None,
     scenario_template: str | None = None,
@@ -16437,6 +16554,7 @@ def web_app_setup(
     last_run_reason: str | None = None,
     last_run_provider: str | None = None,
     last_run_model: str | None = None,
+    knowledge_service: KnowledgeService = Depends(get_knowledge_service),
 ) -> HTMLResponse:
     demo_boot_enabled = _is_demo_boot_enabled(demo_boot)
     live_beta_enabled = demo_boot_enabled and _is_live_playthrough_beta_enabled(live_beta)
@@ -16464,8 +16582,14 @@ def web_app_setup(
         form_values["scenario_template"] = selected_template
     if normalized_group:
         form_values["playtest_group"] = normalized_group
+    selected_character_source = _normalize_form_text(investigator_1_source_id)
+    if selected_character_source:
+        form_values["investigator_source_ids"][0] = selected_character_source
     return _render_setup_page(
         form_values=form_values,
+        imported_character_options=_list_playtest_imported_character_options(
+            knowledge_service
+        ),
         demo_boot=demo_boot_enabled,
         live_beta=live_beta_enabled,
         last_run_recall=last_run_recall,
@@ -16477,6 +16601,7 @@ async def web_app_create_session(
     request: Request,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+    knowledge_service: KnowledgeService = Depends(get_knowledge_service),
 ) -> HTMLResponse:
     raw_form = await _read_form_payload(request)
     session_loop_store = _read_experimental_autonomous_session_loop_store(request)
@@ -16491,6 +16616,9 @@ async def web_app_create_session(
     autorun_one_shot = _is_demo_boot_enabled(raw_form.get("autorun_one_shot"))
     last_run_recall = _read_experimental_autopilot_last_run_recall(raw_form)
     form = _normalize_playtest_setup_form_values(raw_form)
+    imported_character_options = _list_playtest_imported_character_options(
+        knowledge_service
+    )
     try:
         start_request = _build_playtest_setup_request(form)
         response = service.start_session(start_request)
@@ -16535,9 +16663,10 @@ async def web_app_create_session(
             url=f"/app/sessions/{response.session_id}",
             status_code=status.HTTP_303_SEE_OTHER,
         )
-    except (ValidationError, ConflictError, ValueError) as exc:
+    except (ValidationError, ConflictError, LookupError, ValueError) as exc:
         return _render_setup_page(
             form_values=form,
+            imported_character_options=imported_character_options,
             demo_boot=demo_boot_enabled,
             live_beta=live_beta_enabled,
             last_run_recall=last_run_recall,
@@ -19800,6 +19929,49 @@ def web_app_knowledge_detail(
         local_llm_service=local_llm_service,
         session_id=session_id,
     )
+
+
+@router.post(
+    "/knowledge/{source_id}/import-character-sheet",
+    response_class=HTMLResponse,
+)
+async def web_app_import_character_sheet(
+    source_id: str,
+    request: Request,
+    knowledge_service: KnowledgeService = Depends(get_knowledge_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    session_id = _normalize_form_text(form.get("session_id"))
+    try:
+        result = knowledge_service.import_character_sheet(
+            CharacterSheetImportRequest(source_id=source_id)
+        )
+        extraction = result.extraction
+        review_suffix = (
+            "；已标记为待 Keeper 人工复核"
+            if result.review.manual_review_required
+            else ""
+        )
+        return _render_app_knowledge_detail_from_service(
+            knowledge_service=knowledge_service,
+            source_id=source_id,
+            local_llm_service=local_llm_service,
+            session_id=session_id,
+            notice=(
+                f"已提取 {extraction.investigator_name} 的人物卡，"
+                f"识别 {len(extraction.skills)} 项技能{review_suffix}。"
+            ),
+        )
+    except (ValidationError, LookupError, ValueError) as exc:
+        return _render_app_knowledge_detail_from_service(
+            knowledge_service=knowledge_service,
+            source_id=source_id,
+            local_llm_service=local_llm_service,
+            session_id=session_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
 
 
 @router.post("/knowledge/{source_id}/assistant", response_class=HTMLResponse)
