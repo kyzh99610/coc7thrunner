@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+from coc_runner.application.investigator_creation import (
+    ManualInvestigatorCreationResult,
+    ManualInvestigatorDraft,
+    ManualInvestigatorPreview,
+    build_manual_investigator_source,
+)
 from coc_runner.application.scenario_card_registration import (
     build_scenario_card_source_registration,
     is_supported_scenario_template_card,
@@ -30,7 +36,9 @@ from knowledge.schemas import (
     TextIngestResponse,
 )
 
+from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import LanguagePreference
+from coc_runner.error_details import build_structured_error_detail
 from coc_runner.infrastructure.knowledge_repositories import KnowledgeRepository
 
 
@@ -213,6 +221,66 @@ class KnowledgeService:
             source=updated_source,
             extraction=extraction,
             review=review,
+        )
+
+    def create_manual_investigator(
+        self,
+        draft: ManualInvestigatorDraft,
+    ) -> ManualInvestigatorCreationResult:
+        candidate, preview = build_manual_investigator_source(draft)
+        existing = self.repository.get_source(candidate.source_id)
+        if existing is not None:
+            return self._resolve_existing_manual_investigator(
+                candidate=candidate,
+                existing=existing,
+                preview=preview,
+            )
+        try:
+            self.repository.create_source(candidate)
+        except ValueError:
+            existing = self.repository.get_source(candidate.source_id)
+            if existing is None:
+                raise
+            return self._resolve_existing_manual_investigator(
+                candidate=candidate,
+                existing=existing,
+                preview=preview,
+            )
+        return ManualInvestigatorCreationResult(
+            source=candidate,
+            preview=preview,
+            created=True,
+        )
+
+    @staticmethod
+    def _resolve_existing_manual_investigator(
+        *,
+        candidate: KnowledgeSourceState,
+        existing: KnowledgeSourceState,
+        preview: ManualInvestigatorPreview,
+    ) -> ManualInvestigatorCreationResult:
+        candidate_fingerprint = candidate.source_metadata.get("creation_fingerprint")
+        existing_fingerprint = existing.source_metadata.get("creation_fingerprint")
+        if (
+            existing.source_metadata.get("creation_origin") == "manual_web_builder"
+            and candidate_fingerprint
+            and existing_fingerprint == candidate_fingerprint
+        ):
+            return ManualInvestigatorCreationResult(
+                source=existing,
+                preview=preview,
+                created=False,
+            )
+        raise ConflictError(
+            build_structured_error_detail(
+                code="manual_character_creation_request_conflict",
+                message=(
+                    "这次人物创建请求已经保存过不同内容；未覆盖现有人物卡。"
+                    "请返回创建页重新开始。"
+                ),
+                scope="manual_investigator_creation",
+                source_id=candidate.source_id,
+            )
         )
 
     def get_source(self, source_id: str) -> KnowledgeSourceState:

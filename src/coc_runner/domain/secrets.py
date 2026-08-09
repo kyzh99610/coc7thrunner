@@ -386,7 +386,12 @@ def filter_session_for_viewer(
             actor_id=participant.actor_id,
             display_name=participant.display_name,
             kind=participant.kind,
-            character=participant.character,
+            character=(
+                participant.character
+                if viewer_role == ViewerRole.KEEPER
+                or participant.actor_id == viewer_id
+                else participant.character.model_copy(update={"notes": None})
+            ),
         )
         for participant in session.participants
     ]

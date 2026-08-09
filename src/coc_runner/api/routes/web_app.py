@@ -35,6 +35,7 @@ from coc_runner.api.routes.playtest_setup import (
     _build_playtest_setup_request,
     _default_playtest_investigator_profile_ids,
     _default_playtest_setup_form_values,
+    _get_playtest_investigator_profile,
     _get_playtest_scenario_template,
     _list_playtest_imported_character_options,
     _normalize_playtest_setup_form_values,
@@ -70,6 +71,15 @@ from coc_runner.application.demo_play_loop import (
     require_isolated_demo_database,
     resolve_fog_harbor_player_action_expected_version,
     resolve_fog_harbor_rule_check_expected_version,
+)
+from coc_runner.application.investigator_creation import (
+    MANUAL_INVESTIGATOR_RULE_REFERENCE,
+    MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE,
+    ManualInvestigatorDraft,
+    ManualInvestigatorPreview,
+    build_manual_investigator_preview,
+    parse_manual_inventory_lines,
+    parse_manual_skill_lines,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.local_llm_service import (
@@ -140,7 +150,7 @@ from coc_runner.domain.scenario_examples import (
     midnight_archive_payload,
     whispering_guesthouse_payload,
 )
-from coc_runner.error_details import extract_error_detail
+from coc_runner.error_details import build_structured_error_detail, extract_error_detail
 
 
 router = APIRouter(prefix="/app", tags=["web-app"])
@@ -8050,6 +8060,7 @@ def _render_setup_page(
     group_name = _normalize_form_text(str(values.get("playtest_group") or ""))
     actions: list[tuple[str, str, str]] = [
         ("返回 Sessions", "/app/sessions", "ghost"),
+        ("创建原创调查员", "/app/investigators/new", ""),
         ("准备资料", "/app/knowledge", "secondary"),
         ("旧版 Create", "/playtest/sessions/create", "ghost"),
     ]
@@ -8281,13 +8292,17 @@ def _render_setup_page(
               <legend>调查员编成（1-4 人）</legend>
               <p class="helper">
                 快速人物定位按 {escape(PLAYTEST_CHARACTER_RULE_REFERENCE)} 的属性、职业与技能步骤制作；
-                它们是原创开局预设，不是完整点数计算器。完整人物请填写 {escape(PLAYTEST_CHARACTER_TEMPLATE_REFERENCE)}，
-                在案件资料页扫描并提取后从下拉框选择。
+                它们是原创开局预设，不是完整点数计算器。可直接使用 Web 人物创建器逐项填写并复核，
+                也可填写 {escape(PLAYTEST_CHARACTER_TEMPLATE_REFERENCE)} 后在案件资料页扫描提取。
               </p>
               <p class="helper">
                 当前有 {escape(str(len(imported_character_options)))} 张已提取调查员卡可选；
                 导入卡会覆盖姓名、职业、属性、技能与 Luck，并保留人工复核标记。
               </p>
+              <div class="toolbar">
+                <a class="button-link secondary" href="/app/investigators/new">创建并复核原创人物卡</a>
+                <a class="button-link ghost" href="/app/knowledge">查看已有人物卡资料</a>
+              </div>
               <div class="card-grid investigator-setup-grid">
                 {investigator_inputs}
               </div>
@@ -8300,6 +8315,458 @@ def _render_setup_page(
     )
     return render_web_app_shell(
         title="App Setup",
+        sidebar_html=_render_sidebar(active_section="sessions"),
+        body_html=body,
+        status_code=status_code,
+    )
+
+
+_MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS: tuple[tuple[str, str], ...] = (
+    ("strength", "力量 STR"),
+    ("constitution", "体质 CON"),
+    ("size", "体型 SIZ"),
+    ("dexterity", "敏捷 DEX"),
+    ("appearance", "外貌 APP"),
+    ("intelligence", "智力 INT"),
+    ("power", "意志 POW"),
+    ("education", "教育 EDU"),
+)
+_MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
+    "creation_request_id",
+    "preset_id",
+    "investigator_name",
+    "player_name",
+    "occupation",
+    "era",
+    "age",
+    "sex",
+    "residence",
+    "hometown",
+    "starting_luck",
+    "skills_text",
+    "inventory_text",
+    "personal_description",
+    "ideology_and_beliefs",
+    "significant_people",
+    "meaningful_locations",
+    "treasured_possessions",
+    "traits",
+    "player_private_notes",
+    "keeper_secret",
+    "keeper_review_confirmed",
+)
+_MANUAL_INVESTIGATOR_PRESET_INVENTORY: dict[str, list[str]] = {
+    "field_investigator": ["笔记本", "手电筒", "便携相机"],
+    "archive_researcher": ["档案手套", "放大镜", "笔记本"],
+    "field_medic": ["急救包", "听诊器", "绷带"],
+    "mechanic_driver": ["便携工具包", "手电筒", "折叠绳"],
+}
+
+
+def _manual_investigator_error(
+    *,
+    code: str,
+    message: str,
+    field_name: str | None = None,
+) -> dict[str, Any]:
+    return build_structured_error_detail(
+        code=code,
+        message=message,
+        scope="manual_investigator_creation",
+        field_name=field_name,
+    )
+
+
+def _default_manual_investigator_form_values(
+    *,
+    preset_id: str = "field_investigator",
+) -> dict[str, str]:
+    profile = _get_playtest_investigator_profile(preset_id)
+    if profile is None:
+        preset_id = "field_investigator"
+        profile = _get_playtest_investigator_profile(preset_id)
+    assert profile is not None
+    values = {
+        "creation_request_id": uuid4().hex,
+        "preset_id": preset_id,
+        "investigator_name": "",
+        "player_name": "",
+        "occupation": str(profile["occupation"]),
+        "era": "1920s",
+        "age": str(profile["age"]),
+        "sex": "",
+        "residence": "",
+        "hometown": "",
+        "starting_luck": "50",
+        "skills_text": "\n".join(
+            f"{skill_name}={score}"
+            for skill_name, score in profile["skills"].items()
+        ),
+        "inventory_text": "\n".join(
+            _MANUAL_INVESTIGATOR_PRESET_INVENTORY.get(preset_id, [])
+        ),
+        "personal_description": "",
+        "ideology_and_beliefs": "",
+        "significant_people": "",
+        "meaningful_locations": "",
+        "treasured_possessions": "",
+        "traits": "",
+        "player_private_notes": "",
+        "keeper_secret": "",
+        "keeper_review_confirmed": "",
+    }
+    for attribute_name, _ in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS:
+        values[f"attribute_{attribute_name}"] = str(
+            profile["attributes"][attribute_name]
+        )
+    return values
+
+
+def _normalize_manual_investigator_form_values(
+    form: Mapping[str, str],
+) -> dict[str, str]:
+    values = {
+        field_name: str(form.get(field_name) or "")
+        for field_name in _MANUAL_INVESTIGATOR_TEXT_FIELDS
+    }
+    for attribute_name, _ in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS:
+        values[f"attribute_{attribute_name}"] = str(
+            form.get(f"attribute_{attribute_name}") or ""
+        )
+    return values
+
+
+def _parse_manual_investigator_integer(
+    values: Mapping[str, str],
+    *,
+    field_name: str,
+    label: str,
+    minimum: int,
+    maximum: int,
+) -> int:
+    raw_value = str(values.get(field_name) or "").strip()
+    if not raw_value.isdigit():
+        raise ValueError(
+            _manual_investigator_error(
+                code="manual_character_integer_required",
+                message=f"{label} 必须填写整数。",
+                field_name=field_name,
+            )
+        )
+    parsed = int(raw_value)
+    if not minimum <= parsed <= maximum:
+        raise ValueError(
+            _manual_investigator_error(
+                code="manual_character_integer_out_of_range",
+                message=f"{label} 必须在 {minimum} 到 {maximum} 之间。",
+                field_name=field_name,
+            )
+        )
+    return parsed
+
+
+def _build_manual_investigator_draft_from_form(
+    values: Mapping[str, str],
+) -> ManualInvestigatorDraft:
+    attributes = {
+        attribute_name: _parse_manual_investigator_integer(
+            values,
+            field_name=f"attribute_{attribute_name}",
+            label=attribute_label,
+            minimum=1,
+            maximum=99,
+        )
+        for attribute_name, attribute_label in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS
+    }
+    return ManualInvestigatorDraft(
+        creation_request_id=str(values.get("creation_request_id") or ""),
+        investigator_name=str(values.get("investigator_name") or ""),
+        player_name=str(values.get("player_name") or ""),
+        occupation=str(values.get("occupation") or ""),
+        era=str(values.get("era") or "1920s"),
+        age=_parse_manual_investigator_integer(
+            values,
+            field_name="age",
+            label="年龄",
+            minimum=15,
+            maximum=99,
+        ),
+        sex=str(values.get("sex") or ""),
+        residence=str(values.get("residence") or ""),
+        hometown=str(values.get("hometown") or ""),
+        attributes=attributes,
+        starting_luck=_parse_manual_investigator_integer(
+            values,
+            field_name="starting_luck",
+            label="幸运",
+            minimum=0,
+            maximum=99,
+        ),
+        skills=parse_manual_skill_lines(str(values.get("skills_text") or "")),
+        starting_inventory=parse_manual_inventory_lines(
+            str(values.get("inventory_text") or "")
+        ),
+        personal_description=str(values.get("personal_description") or ""),
+        ideology_and_beliefs=str(values.get("ideology_and_beliefs") or ""),
+        significant_people=str(values.get("significant_people") or ""),
+        meaningful_locations=str(values.get("meaningful_locations") or ""),
+        treasured_possessions=str(values.get("treasured_possessions") or ""),
+        traits=str(values.get("traits") or ""),
+        player_private_notes=str(values.get("player_private_notes") or ""),
+        keeper_secret=str(values.get("keeper_secret") or ""),
+        keeper_review_confirmed=(
+            str(values.get("keeper_review_confirmed") or "") == "confirmed"
+        ),
+    )
+
+
+def _render_manual_investigator_preview(
+    preview: ManualInvestigatorPreview,
+) -> str:
+    derived_labels = (
+        ("hp", "HP"),
+        ("mp", "MP"),
+        ("san", "SAN"),
+        ("luck", "幸运"),
+        ("movement_rate", "移动力"),
+        ("damage_bonus", "伤害加值"),
+    )
+    derived_cards = "".join(
+        f"""
+        <article class="metric">
+          <p class="metric-label">{escape(label)}</p>
+          <strong>{escape(str(preview.derived_stats[key]))}</strong>
+          <span>确定性派生</span>
+        </article>
+        """
+        for key, label in derived_labels
+    )
+    attribute_items = "".join(
+        f"<li>{escape(label)}：{escape(str(getattr(preview.character.attributes, key)))}</li>"
+        for key, label in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS
+    )
+    skill_items = "".join(
+        f"<li>{escape(name)}：{escape(str(score))}</li>"
+        for name, score in preview.character.skills.items()
+    )
+    background_html = (
+        escape(preview.public_background).replace("\n", "<br />")
+        if preview.public_background
+        else "尚未填写公开背景；保存前可以继续补充。"
+    )
+    return f"""
+      <section class="surface" id="manual-investigator-preview">
+        <div class="surface-header">
+          <div>
+            <h2>人物卡预览</h2>
+            <p>这一步尚未写入数据库。请先核对派生状态、技能、装备和可见性，再由 Keeper 确认保存。</p>
+          </div>
+          <span class="tag warn">待 Keeper 确认</span>
+        </div>
+        <article class="list-card">
+          <div class="list-head">
+            <h3>{escape(preview.character.name)}</h3>
+            <span class="tag">{escape(preview.character.occupation)}</span>
+          </div>
+          <p>年龄 {escape(str(preview.character.age))} · {escape(str(preview.character.language_preference.value))}</p>
+          <ul class="meta-list">{attribute_items}</ul>
+        </article>
+        <div class="metric-grid">{derived_cards}</div>
+        <div class="content-grid">
+          <article class="list-card">
+            <h3>技能（{escape(str(preview.skill_count))}）</h3>
+            <ul class="meta-list">{skill_items}</ul>
+          </article>
+          <article class="list-card">
+            <h3>背景与私密字段</h3>
+            <p>{background_html}</p>
+            <ul class="meta-list">
+              <li>开局装备：{escape(str(preview.inventory_count))} 项</li>
+              <li>调查员私有备注：{'已填写' if preview.player_private_notes_present else '未填写'}</li>
+              <li>Keeper-only 秘密：{'已填写' if preview.keeper_secret_present else '未填写'}</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+    """
+
+
+def _render_manual_investigator_creation_page(
+    *,
+    form_values: Mapping[str, str] | None = None,
+    preview: ManualInvestigatorPreview | None = None,
+    detail: dict[str, Any] | str | None = None,
+    status_code: int = status.HTTP_200_OK,
+) -> HTMLResponse:
+    values = dict(form_values or _default_manual_investigator_form_values())
+    preset_links = "".join(
+        f'<a class="button-link {"secondary" if profile["profile_id"] == values.get("preset_id") else "ghost"}" '
+        f'href="/app/investigators/new?preset={escape(str(profile["profile_id"]), quote=True)}">'
+        f'{escape(str(profile["label"]))}</a>'
+        for profile in _playtest_investigator_profiles()
+    )
+    attribute_inputs = "".join(
+        f"""
+        <label>
+          {escape(attribute_label)}
+          <input type="number" name="attribute_{escape(attribute_name)}" min="1" max="99"
+            value="{escape(str(values.get(f'attribute_{attribute_name}') or ''), quote=True)}" required />
+        </label>
+        """
+        for attribute_name, attribute_label in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS
+    )
+    checked = (
+        "checked"
+        if values.get("keeper_review_confirmed") == "confirmed"
+        else ""
+    )
+    body = (
+        _page_head(
+            eyebrow="Investigator Creation / 人物创建",
+            title="创建原创调查员",
+            summary=(
+                "按核心规则书第三章和仓库空白人物卡的字段顺序填写；"
+                "系统只计算确定性派生值，最终职业与技能分配由 Keeper 复核。"
+            ),
+            actions=[
+                ("返回新局设置", "/app/setup", "ghost"),
+                ("查看人物卡资料", "/app/knowledge", "secondary"),
+            ],
+        )
+        + _detail_block(detail)
+        + ("" if preview is None else _render_manual_investigator_preview(preview))
+        + f"""
+        <section class="surface">
+          <div class="surface-header">
+            <div>
+              <h2>选择一个可编辑起点</h2>
+              <p>四个起点只预填原创属性、技能与装备；切换会开始一张新人物卡，不会覆盖已保存资料。</p>
+            </div>
+          </div>
+          <div class="toolbar">{preset_links}</div>
+        </section>
+        <section class="surface">
+          <div class="surface-header">
+            <div>
+              <h2>人物卡字段</h2>
+              <p>先预览，再确认保存。保存后会成为可在 1–4 人 setup 中选择的人物卡来源。</p>
+            </div>
+          </div>
+          <form method="post" action="/app/investigators/new" class="form-stack">
+            <input type="hidden" name="creation_request_id" value="{escape(str(values.get('creation_request_id') or ''), quote=True)}" />
+            <input type="hidden" name="preset_id" value="{escape(str(values.get('preset_id') or ''), quote=True)}" />
+            <fieldset>
+              <legend>身份与时代</legend>
+              <div class="field-grid">
+                <label>调查员姓名
+                  <input type="text" name="investigator_name" maxlength="80" value="{escape(str(values.get('investigator_name') or ''), quote=True)}" required />
+                </label>
+                <label>玩家姓名（可选）
+                  <input type="text" name="player_name" maxlength="80" value="{escape(str(values.get('player_name') or ''), quote=True)}" />
+                </label>
+                <label>职业
+                  <input type="text" name="occupation" maxlength="80" value="{escape(str(values.get('occupation') or ''), quote=True)}" required />
+                </label>
+                <label>年龄
+                  <input type="number" name="age" min="15" max="99" value="{escape(str(values.get('age') or ''), quote=True)}" required />
+                </label>
+                <label>时代
+                  <input type="text" name="era" maxlength="40" value="{escape(str(values.get('era') or '1920s'), quote=True)}" required />
+                </label>
+                <label>性别 / 称谓（可选）
+                  <input type="text" name="sex" maxlength="40" value="{escape(str(values.get('sex') or ''), quote=True)}" />
+                </label>
+                <label>居住地（可选）
+                  <input type="text" name="residence" maxlength="120" value="{escape(str(values.get('residence') or ''), quote=True)}" />
+                </label>
+                <label>故乡（可选）
+                  <input type="text" name="hometown" maxlength="120" value="{escape(str(values.get('hometown') or ''), quote=True)}" />
+                </label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>核心属性与幸运</legend>
+              <p class="helper">属性范围为 1–99；年龄、STR、DEX 与 SIZ 会参与移动力计算。HP、MP、SAN 与伤害加值由确定性规则计算。</p>
+              <div class="field-grid">{attribute_inputs}
+                <label>幸运 Luck
+                  <input type="number" name="starting_luck" min="0" max="99" value="{escape(str(values.get('starting_luck') or ''), quote=True)}" required />
+                </label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>技能与装备</legend>
+              <label>技能（每行一项：技能名=数值）
+                <textarea name="skills_text" rows="12" maxlength="4000" required>{escape(str(values.get('skills_text') or ''))}</textarea>
+              </label>
+              <p class="helper">至少 3 项、最多 60 项；数值范围 0–100。这里记录最终复核值，不替 Keeper 自动分配职业或兴趣点。</p>
+              <label>开局装备（每行一项）
+                <textarea name="inventory_text" rows="6" maxlength="2400">{escape(str(values.get('inventory_text') or ''))}</textarea>
+              </label>
+            </fieldset>
+            <fieldset>
+              <legend>背景</legend>
+              <div class="field-grid">
+                <label>个人描述
+                  <textarea name="personal_description" rows="4" maxlength="600">{escape(str(values.get('personal_description') or ''))}</textarea>
+                </label>
+                <label>思想与信念
+                  <textarea name="ideology_and_beliefs" rows="4" maxlength="600">{escape(str(values.get('ideology_and_beliefs') or ''))}</textarea>
+                </label>
+                <label>重要之人
+                  <textarea name="significant_people" rows="4" maxlength="600">{escape(str(values.get('significant_people') or ''))}</textarea>
+                </label>
+                <label>意义非凡之地
+                  <textarea name="meaningful_locations" rows="4" maxlength="600">{escape(str(values.get('meaningful_locations') or ''))}</textarea>
+                </label>
+                <label>宝贵之物
+                  <textarea name="treasured_possessions" rows="4" maxlength="600">{escape(str(values.get('treasured_possessions') or ''))}</textarea>
+                </label>
+                <label>特质
+                  <textarea name="traits" rows="4" maxlength="600">{escape(str(values.get('traits') or ''))}</textarea>
+                </label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>私密字段</legend>
+              <p class="helper">这些内容不会进入其他调查员的 participant summary。保存后的公开资料页只显示是否填写，不显示原文。</p>
+              <label>当前调查员私有备注
+                <textarea name="player_private_notes" rows="4" maxlength="1200">{escape(str(values.get('player_private_notes') or ''))}</textarea>
+              </label>
+              <label>Keeper-only 秘密
+                <textarea name="keeper_secret" rows="4" maxlength="1200">{escape(str(values.get('keeper_secret') or ''))}</textarea>
+              </label>
+            </fieldset>
+            <details class="surface collapsible-surface">
+              <summary class="collapsible-summary">
+                <div>
+                  <p class="eyebrow">规则与模板锚点</p>
+                  <h2>为什么仍需 Keeper 复核</h2>
+                  <p>本页面验证字段范围并计算派生值，但不复制规则书正文，也不替代完整职业点数审查。</p>
+                </div>
+              </summary>
+              <div class="collapsible-body">
+                <ul class="meta-list">
+                  <li>规则参考：{escape(MANUAL_INVESTIGATOR_RULE_REFERENCE)}</li>
+                  <li>字段模板：{escape(MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE)}</li>
+                  <li>顺序：属性 → 职业与技能 → 背景 → Keeper 复核。</li>
+                  <li>保存后只会写入当前项目配置的本地 DB；不会调用 provider。</li>
+                </ul>
+              </div>
+            </details>
+            <label class="checkbox-row">
+              <input type="checkbox" name="keeper_review_confirmed" value="confirmed" {checked} />
+              我已作为 Keeper 复核最终属性、技能、背景、装备和私密字段；确认保存为本地人物卡。
+            </label>
+            <div class="toolbar">
+              <button class="button-button secondary" type="submit" name="intent" value="preview">预览人物卡（不保存）</button>
+              <button class="button-button" type="submit" name="intent" value="save">确认并保存人物卡</button>
+            </div>
+          </form>
+        </section>
+        """
+    )
+    return render_web_app_shell(
+        title="创建原创调查员",
         sidebar_html=_render_sidebar(active_section="sessions"),
         body_html=body,
         status_code=status_code,
@@ -14851,6 +15318,7 @@ def _render_knowledge_index_page(
             title="案件资料与线索库",
             summary="先查看当前会话中允许公开的线索与未解事项；资料源和 provenance 按需展开。",
             actions=[
+                ("创建原创调查员", "/app/investigators/new", ""),
                 ("登记或扫描资料", "/playtest/knowledge", ""),
                 ((f"返回当前 Session" if session_id else "返回 Sessions"), (f"/app/sessions/{session_id}" if session_id else "/app/sessions"), "ghost"),
                 ("旧版 Knowledge", "/playtest/knowledge", "ghost"),
@@ -14866,7 +15334,7 @@ def _render_knowledge_index_page(
             <div>
               <p class="eyebrow">高级 / Debug / Provenance</p>
               <h2>准备资料 / 模板卡 / 扫描</h2>
-              <p>原始 source ids、格式、chunk 计数与 legacy ingest 入口默认折叠。</p>
+              <p>原始 source ids、格式、chunk 计数、人物卡创建与 legacy ingest 入口默认折叠。</p>
             </div>
           </summary>
           <div class="collapsible-body">
@@ -14952,23 +15420,41 @@ def _render_knowledge_detail_page(
         for chunk in preview_chunks
     )
     extraction = source.get("character_sheet_extraction") or {}
+    is_character_sheet = source.get("source_kind") == "character_sheet"
     is_xlsx_character_sheet = (
-        source.get("source_kind") == "character_sheet"
-        and source.get("source_format") == "xlsx"
+        is_character_sheet and source.get("source_format") == "xlsx"
+    )
+    source_metadata = source.get("source_metadata") or {}
+    is_manual_character_sheet = (
+        is_character_sheet
+        and source_metadata.get("creation_origin") == "manual_web_builder"
     )
     character_setup_html = ""
-    if is_xlsx_character_sheet and extraction:
+    if is_character_sheet and extraction:
         setup_query = urlencode(
             {
                 "investigator_1_source_id": source_id,
             }
         )
         review = source.get("character_sheet_review") or {}
-        review_label = (
-            "待 Keeper 人工复核"
-            if review.get("manual_review_required")
-            else "提取结果可供建局选择"
-        )
+        if is_manual_character_sheet:
+            review_label = "Keeper 已确认"
+        else:
+            review_label = (
+                "待 Keeper 人工复核"
+                if review.get("manual_review_required")
+                else "提取结果可供建局选择"
+            )
+        safe_private_presence_html = ""
+        if is_manual_character_sheet:
+            safe_private_presence_html = f"""
+                <ul class="meta-list">
+                  <li>调查员私有备注：{'已填写' if source_metadata.get('player_private_notes_present') == 'true' else '未填写'}</li>
+                  <li>Keeper-only 秘密：{'已填写' if source_metadata.get('keeper_secret_present') == 'true' else '未填写'}</li>
+                  <li>规则参考：{escape(str(source_metadata.get('rules_reference') or MANUAL_INVESTIGATOR_RULE_REFERENCE))}</li>
+                  <li>字段模板：{escape(str(source_metadata.get('template_reference') or MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE))}</li>
+                </ul>
+            """
         character_setup_html = f"""
             <section class="surface">
               <div class="surface-header">
@@ -14984,6 +15470,7 @@ def _render_knowledge_detail_page(
                 </div>
                 <p>职业：{escape(str(extraction.get('occupation') or '未标注职业'))}</p>
                 <p class="meta-line">已识别 {escape(str(len(extraction.get('skills') or {})))} 项技能</p>
+                {safe_private_presence_html}
                 <a class="button-link" href="/app/setup?{escape(setup_query, quote=True)}">用这张人物卡创建新局</a>
               </article>
             </section>
@@ -16541,6 +17028,54 @@ def web_app_scenario_scaffold() -> HTMLResponse:
 @router.get("/bounded-sequence-review", response_class=HTMLResponse)
 def web_app_bounded_sequence_review() -> HTMLResponse:
     return _render_bounded_sequence_keeper_review_page()
+
+
+@router.get("/investigators/new", response_class=HTMLResponse)
+def web_app_new_investigator(
+    preset: str | None = None,
+) -> HTMLResponse:
+    return _render_manual_investigator_creation_page(
+        form_values=_default_manual_investigator_form_values(
+            preset_id=_normalize_form_text(preset) or "field_investigator"
+        )
+    )
+
+
+@router.post("/investigators/new", response_class=HTMLResponse)
+async def web_app_create_manual_investigator(
+    request: Request,
+    knowledge_service: KnowledgeService = Depends(get_knowledge_service),
+) -> HTMLResponse:
+    raw_form = await _read_form_payload(request)
+    values = _normalize_manual_investigator_form_values(raw_form)
+    intent = _normalize_form_text(raw_form.get("intent")) or "preview"
+    try:
+        draft = _build_manual_investigator_draft_from_form(values)
+        preview = build_manual_investigator_preview(draft)
+        if intent == "preview":
+            return _render_manual_investigator_creation_page(
+                form_values=values,
+                preview=preview,
+            )
+        if intent != "save":
+            raise ValueError(
+                _manual_investigator_error(
+                    code="manual_character_intent_invalid",
+                    message="未知的人物创建操作；没有保存人物卡。",
+                    field_name="intent",
+                )
+            )
+        result = knowledge_service.create_manual_investigator(draft)
+        return RedirectResponse(
+            url=f"/app/knowledge/{quote(result.source.source_id)}",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    except (ValidationError, ConflictError, ValueError) as exc:
+        return _render_manual_investigator_creation_page(
+            form_values=values,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
 
 
 @router.get("/setup", response_class=HTMLResponse)
