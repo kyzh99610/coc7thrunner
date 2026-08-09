@@ -12,12 +12,20 @@ from coc_runner.api.routes.web_app import (
 from coc_runner.application.investigator_creation import (
     MANUAL_INVESTIGATOR_PROFILE,
     MANUAL_INVESTIGATOR_RULE_REFERENCE,
+    MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE,
     MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE,
     ManualInvestigatorDraft,
     build_manual_investigator_preview,
     build_manual_investigator_source,
     parse_manual_inventory_lines,
+    parse_manual_skill_allocation_lines,
     parse_manual_skill_lines,
+)
+from coc_runner.domain.character_creation import (
+    InvestigatorSkillAllocation,
+    OccupationPointFormula,
+    SkillBaseValueReviewStatus,
+    SkillPointBudgetStatus,
 )
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
@@ -61,12 +69,33 @@ def _draft(
             education=75,
         ),
         starting_luck=52,
-        skills={
-            "侦查": 70,
-            "图书馆使用": 65,
-            "心理学": 55,
-            "话术": 50,
-        },
+        occupation_point_formula=OccupationPointFormula.EDUCATION_X4,
+        skill_allocations=[
+            InvestigatorSkillAllocation(
+                skill_name="侦查",
+                base_value=25,
+                occupation_points=45,
+                personal_interest_points=0,
+            ),
+            InvestigatorSkillAllocation(
+                skill_name="图书馆使用",
+                base_value=20,
+                occupation_points=45,
+                personal_interest_points=0,
+            ),
+            InvestigatorSkillAllocation(
+                skill_name="心理学",
+                base_value=10,
+                occupation_points=45,
+                personal_interest_points=0,
+            ),
+            InvestigatorSkillAllocation(
+                skill_name="话术",
+                base_value=5,
+                occupation_points=45,
+                personal_interest_points=0,
+            ),
+        ],
         starting_inventory=["笔记本", "手电筒", "便携相机"],
         personal_description="总穿一件旧风衣。",
         ideology_and_beliefs="事实应当经得起交叉核对。",
@@ -139,6 +168,8 @@ def test_manual_builder_is_anchored_to_repository_rulebook_and_blank_card() -> N
     assert BLANK_CARD_PATH.stat().st_size > 0
     assert "第三章" in MANUAL_INVESTIGATOR_RULE_REFERENCE
     assert "PDF p23-28" in MANUAL_INVESTIGATOR_RULE_REFERENCE
+    assert "第3.2-3.3节" in MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
+    assert "PDF p27-32" in MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
     assert MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE == BLANK_CARD_PATH.name
 
 
@@ -157,6 +188,13 @@ def test_manual_draft_derives_coc7e_stats_and_builds_reviewed_safe_source() -> N
         "movement_rate": 7,
         "damage_bonus": "0",
     }
+    assert preview.skill_point_budget.status == SkillPointBudgetStatus.WITHIN_BUDGET
+    assert preview.skill_point_budget.occupation_spent == 180
+    assert preview.skill_point_budget.occupation_budget == 300
+    assert preview.skill_point_budget.personal_interest_budget == 140
+    assert preview.skill_point_budget.personal_interest_spent == 0
+    assert preview.skill_base_value_review.status == SkillBaseValueReviewStatus.VERIFIED
+    assert preview.skill_base_value_review.verified_skill_count == 4
     assert source.source_kind == KnowledgeSourceKind.CHARACTER_SHEET
     assert source.source_format == KnowledgeSourceFormat.JSON
     assert source.default_visibility == VisibilityScope.KP_ONLY
@@ -169,6 +207,14 @@ def test_manual_draft_derives_coc7e_stats_and_builds_reviewed_safe_source() -> N
     assert extraction is not None
     assert extraction.template_profile == MANUAL_INVESTIGATOR_PROFILE
     assert extraction.starting_inventory == ["笔记本", "手电筒", "便携相机"]
+    assert extraction.source_metadata["occupation_point_formula"] == "education_x4"
+    assert extraction.source_metadata["occupation_points_spent"] == "180"
+    assert extraction.source_metadata["personal_interest_point_budget"] == "140"
+    assert extraction.source_metadata["skill_point_budget_status"] == "within_budget"
+    assert extraction.source_metadata["skill_base_value_review_status"] == "verified"
+    assert extraction.source_metadata["skill_base_value_mismatch_count"] == "0"
+    assert extraction.source_metadata["skill_base_value_unrecognized_count"] == "0"
+    assert '"skill_name":"侦查"' in extraction.source_metadata["skill_allocations_json"]
     assert extraction.campaign_notes == "PLAYER-PRIVATE-INK-MARK"
     assert extraction.secrets == "KEEPER-ONLY-EDITOR-TRUTH"
     assert extraction.field_provenance["core_stats.strength"].source_anchor == (
@@ -185,6 +231,96 @@ def test_manual_builder_requires_keeper_confirmation_before_source_creation() ->
         build_manual_investigator_source(
             _draft(keeper_review_confirmed=False)
         )
+
+
+def test_manual_builder_blocks_overspend_until_keeper_records_override() -> None:
+    payload = _draft().model_dump(mode="json")
+    payload["skill_allocations"] = [
+        {
+            "skill_name": f"测试技能 {index}",
+            "base_value": 0,
+            "occupation_points": 80,
+            "personal_interest_points": 0,
+        }
+        for index in range(1, 5)
+    ]
+    overspent = ManualInvestigatorDraft.model_validate(payload)
+
+    preview = build_manual_investigator_preview(overspent)
+
+    assert preview.skill_point_budget.occupation_remaining == -20
+    assert preview.skill_point_budget.status == SkillPointBudgetStatus.OVER_BUDGET
+    with pytest.raises(ValueError, match="技能点超出规则预算"):
+        build_manual_investigator_source(overspent)
+
+    payload["keeper_skill_rule_override"] = True
+    payload["keeper_skill_rule_override_reason"] = "自定义低基准职业，经 Keeper 与玩家共同确认。"
+    overridden = ManualInvestigatorDraft.model_validate(payload)
+    source, overridden_preview = build_manual_investigator_source(overridden)
+
+    assert overridden_preview.skill_point_budget.status == (
+        SkillPointBudgetStatus.KEEPER_OVERRIDE
+    )
+    assert source.source_metadata["skill_rule_override_used"] == "true"
+    assert source.source_metadata["skill_rule_override_reason_present"] == "true"
+    extraction = source.character_sheet_extraction
+    assert extraction is not None
+    assert extraction.source_metadata["skill_rule_override_reason_sha256"]
+    serialized = source.model_dump_json()
+    assert "自定义低基准职业" not in serialized
+
+
+def test_manual_builder_requires_meaningful_keeper_override_reason() -> None:
+    payload = _draft().model_dump(mode="json")
+    payload["keeper_skill_rule_override"] = True
+    payload["keeper_skill_rule_override_reason"] = "太高"
+
+    with pytest.raises(ValueError, match="至少 8 个字"):
+        ManualInvestigatorDraft.model_validate(payload)
+
+    payload["keeper_skill_rule_override"] = False
+    payload["keeper_skill_rule_override_reason"] = "这条理由不应在未勾选覆盖时被接受。"
+    with pytest.raises(ValueError, match="必须先勾选"):
+        ManualInvestigatorDraft.model_validate(payload)
+
+
+def test_manual_builder_blocks_base_value_budget_bypass_until_keeper_override() -> None:
+    payload = _draft().model_dump(mode="json")
+    payload["skill_allocations"][0] = {
+        "skill_name": "侦查",
+        "base_value": 70,
+        "occupation_points": 0,
+        "personal_interest_points": 0,
+    }
+    tampered = ManualInvestigatorDraft.model_validate(payload)
+
+    preview = build_manual_investigator_preview(tampered)
+
+    assert preview.character.skills["侦查"] == 70
+    assert preview.skill_point_budget.occupation_spent == 135
+    assert preview.skill_base_value_review.status == (
+        SkillBaseValueReviewStatus.REQUIRES_KEEPER_OVERRIDE
+    )
+    assert preview.skill_base_value_review.mismatch_count == 1
+    assert preview.skill_base_value_review.issues[0].expected_base_value == 25
+    with pytest.raises(ValueError, match="技能基础值与空白人物卡不一致"):
+        build_manual_investigator_source(tampered)
+
+    payload["keeper_skill_rule_override"] = True
+    payload["keeper_skill_rule_override_reason"] = (
+        "Keeper 已核对本团自定义基础值并承担规则例外审查。"
+    )
+    overridden = ManualInvestigatorDraft.model_validate(payload)
+    source, overridden_preview = build_manual_investigator_source(overridden)
+
+    assert overridden_preview.skill_base_value_review.status == (
+        SkillBaseValueReviewStatus.KEEPER_OVERRIDE
+    )
+    assert source.source_metadata["skill_base_value_review_status"] == (
+        "keeper_override"
+    )
+    serialized = source.model_dump_json()
+    assert "承担规则例外审查" not in serialized
 
 
 @pytest.mark.parametrize(
@@ -213,6 +349,35 @@ def test_manual_skill_parser_accepts_supported_separators(
 def test_manual_skill_parser_fails_closed(raw_value: str) -> None:
     with pytest.raises(ValueError):
         parse_manual_skill_lines(raw_value)
+
+
+def test_manual_skill_allocation_parser_matches_blank_card_columns() -> None:
+    allocations = parse_manual_skill_allocation_lines(
+        "侦查=25+45+0\n心理学：10+30+10\n图书馆使用:20+40+5"
+    )
+
+    assert [item.skill_name for item in allocations] == [
+        "侦查",
+        "心理学",
+        "图书馆使用",
+    ]
+    assert [item.final_score for item in allocations] == [70, 50, 65]
+    assert sum(item.occupation_points for item in allocations) == 115
+    assert sum(item.personal_interest_points for item in allocations) == 15
+
+
+@pytest.mark.parametrize(
+    "raw_value",
+    [
+        "侦查=70\n心理学=50\n图书馆使用=65",
+        "侦查=25+45\n心理学=10+40+0\n图书馆使用=20+45+0",
+        "侦查=25+80+0\n心理学=10+40+0\n图书馆使用=20+45+0",
+        "克苏鲁神话=0+1+0\n心理学=10+40+0\n图书馆使用=20+45+0",
+    ],
+)
+def test_manual_skill_allocation_parser_fails_closed(raw_value: str) -> None:
+    with pytest.raises(ValueError):
+        parse_manual_skill_allocation_lines(raw_value)
 
 
 def test_manual_inventory_parser_deduplicates_and_enforces_limit() -> None:
@@ -273,6 +438,10 @@ def test_manual_investigator_page_exposes_rules_template_and_four_editable_start
         "智力 INT",
         "意志 POW",
         "教育 EDU",
+        "职业技能点公式",
+        "技能名=基础值+职业点+兴趣点",
+        "兴趣点（INT × 2）",
+        "Keeper 明确覆盖技能规则",
     ):
         assert label in html
 
@@ -296,6 +465,11 @@ def test_preview_is_escaped_and_does_not_write_knowledge_source(
     assert "人物卡预览" in response.text
     assert "HP" in response.text
     assert "伤害加值" in response.text
+    assert "技能点预算审查" in response.text
+    assert "预算内" in response.text
+    assert "技能基础值审查" in response.text
+    assert "基础值已核验" in response.text
+    assert "基础 +" in response.text
     assert "<script>alert('name')</script>" not in response.text
     assert "<img src=x onerror=alert('background')>" not in response.text
     assert "&lt;script&gt;" in response.text
@@ -318,13 +492,107 @@ def test_save_requires_keeper_confirmation_and_invalid_skills_never_write(
     assert len(client.app.state.knowledge_service.list_sources()) == before
 
     invalid = _form(creation_request_id="f" * 32, confirmed=True)
-    invalid["skills_text"] = "侦查=70\n心理学=50"
+    invalid["skills_text"] = "侦查=25+45+0\n心理学=10+40+0"
     response = client.post(
         "/app/investigators/new",
         data={**invalid, "intent": "save"},
     )
     assert response.status_code == 400
     assert "至少填写 3 项" in response.text
+    assert len(client.app.state.knowledge_service.list_sources()) == before
+
+
+def test_web_save_blocks_overspend_and_accepts_explicit_keeper_override(
+    client: TestClient,
+) -> None:
+    values = _form(
+        creation_request_id="8" * 32,
+        investigator_name="预算边界调查员",
+        confirmed=True,
+    )
+    values["occupation_point_formula"] = "education_x4"
+    values["occupation_bonus_attribute"] = ""
+    values["skills_text"] = "\n".join(
+        f"测试技能 {index}=0+80+0" for index in range(1, 5)
+    )
+
+    blocked = client.post(
+        "/app/investigators/new",
+        data={**values, "intent": "save"},
+    )
+
+    assert blocked.status_code == 400
+    assert "技能点超出规则预算" in blocked.text
+    assert all(
+        "预算边界调查员" not in source.source_title_zh
+        for source in client.app.state.knowledge_service.list_sources()
+    )
+
+    values["keeper_skill_rule_override_confirmed"] = "confirmed"
+    values["keeper_skill_rule_override_reason"] = (
+        "本团采用低基础自定义职业，Keeper 已与玩家共同确认。"
+    )
+    saved = client.post(
+        "/app/investigators/new",
+        data={**values, "intent": "save"},
+        follow_redirects=False,
+    )
+
+    assert saved.status_code == 303
+    detail = client.get(saved.headers["location"])
+    assert "技能点审查：keeper_override" in detail.text
+    assert "Keeper 技能规则覆盖：已使用" in detail.text
+    assert "本团采用低基础" not in detail.text
+
+
+def test_web_save_blocks_forged_or_unknown_base_values_without_override(
+    client: TestClient,
+) -> None:
+    before = len(client.app.state.knowledge_service.list_sources())
+    forged = _form(
+        creation_request_id="9" * 32,
+        investigator_name="基础值绕过测试",
+        confirmed=True,
+    )
+    forged["skills_text"] = forged["skills_text"].replace(
+        "侦查=25+45+0",
+        "侦查=70+0+0",
+    )
+
+    forged_preview = client.post(
+        "/app/investigators/new",
+        data={**forged, "intent": "preview"},
+    )
+    blocked = client.post(
+        "/app/investigators/new",
+        data={**forged, "intent": "save"},
+    )
+
+    assert forged_preview.status_code == 200
+    assert "提交基础值 70，空白人物卡规则值为 25" in forged_preview.text
+    assert blocked.status_code == 400
+    assert "技能基础值与空白人物卡不一致" in blocked.text
+    assert len(client.app.state.knowledge_service.list_sources()) == before
+
+    unknown = dict(forged)
+    unknown["creation_request_id"] = "0" * 32
+    unknown["skills_text"] = unknown["skills_text"].replace(
+        "侦查=70+0+0",
+        "自定义调查术=1+45+0",
+    )
+    unknown_preview = client.post(
+        "/app/investigators/new",
+        data={**unknown, "intent": "preview"},
+    )
+    blocked_unknown = client.post(
+        "/app/investigators/new",
+        data={**unknown, "intent": "save"},
+    )
+
+    assert unknown_preview.status_code == 200
+    assert "非标准或未识别的专业化技能" in unknown_preview.text
+    assert blocked_unknown.status_code == 400
+    assert "技能基础值与空白人物卡不一致" in blocked_unknown.text
     assert len(client.app.state.knowledge_service.list_sources()) == before
 
 
@@ -345,6 +613,9 @@ def test_saved_manual_card_has_safe_detail_and_is_preselected_for_setup(
     assert "Keeper-only 秘密：已填写" in detail.text
     assert "COC7th核心规则书v1.2.1" in detail.text
     assert "COC七版规则空白卡.xlsx" in detail.text
+    assert "技能点审查：within_budget" in detail.text
+    assert "技能基础值审查：verified" in detail.text
+    assert "Keeper 技能规则覆盖：未使用" in detail.text
     assert "PLAYER-PRIVATE-WEB-NOTE" not in detail.text
     assert "KEEPER-ONLY-WEB-SECRET" not in detail.text
     assert setup.status_code == 200
@@ -500,6 +771,9 @@ def test_form_parser_keeps_selected_profile_values_and_private_fields() -> None:
     assert draft.occupation == "档案研究员"
     assert draft.attributes.intelligence == 80
     assert draft.skills["历史"] == 70
+    assert draft.occupation_point_formula == OccupationPointFormula.EDUCATION_X4
+    assert draft.skill_allocations[0].base_value == 20
+    assert build_manual_investigator_preview(draft).skill_point_budget.within_budget is True
     assert draft.player_private_notes == "PLAYER-PRIVATE-WEB-NOTE"
     assert draft.keeper_secret == "KEEPER-ONLY-WEB-SECRET"
     assert draft.keeper_review_confirmed is True

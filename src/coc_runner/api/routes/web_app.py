@@ -74,12 +74,14 @@ from coc_runner.application.demo_play_loop import (
 )
 from coc_runner.application.investigator_creation import (
     MANUAL_INVESTIGATOR_RULE_REFERENCE,
+    MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE,
     MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE,
     ManualInvestigatorDraft,
     ManualInvestigatorPreview,
     build_manual_investigator_preview,
+    format_manual_skill_allocation_lines,
     parse_manual_inventory_lines,
-    parse_manual_skill_lines,
+    parse_manual_skill_allocation_lines,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.local_llm_service import (
@@ -90,11 +92,24 @@ from coc_runner.application.local_llm_service import (
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.combat import CombatEndReason, CombatStatus
+from coc_runner.domain.character_creation import (
+    OCCUPATION_BONUS_ATTRIBUTE_LABELS,
+    OCCUPATION_POINT_FORMULA_LABELS,
+    InvestigatorSkillAllocation,
+    OccupationBonusAttribute,
+    OccupationPointFormula,
+    SkillBaseValueIssueKind,
+    SkillBaseValueReviewStatus,
+    SkillPointBudgetStatus,
+    calculate_occupation_skill_point_budget,
+    resolve_expected_skill_base_value,
+)
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
     AuditActionType,
     ClearSanAftermathRequest,
+    CharacterAttributes,
     CloseDevelopmentPhaseRequest,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
@@ -8343,6 +8358,8 @@ _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "residence",
     "hometown",
     "starting_luck",
+    "occupation_point_formula",
+    "occupation_bonus_attribute",
     "skills_text",
     "inventory_text",
     "personal_description",
@@ -8353,6 +8370,8 @@ _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "traits",
     "player_private_notes",
     "keeper_secret",
+    "keeper_skill_rule_override_confirmed",
+    "keeper_skill_rule_override_reason",
     "keeper_review_confirmed",
 )
 _MANUAL_INVESTIGATOR_PRESET_INVENTORY: dict[str, list[str]] = {
@@ -8361,6 +8380,57 @@ _MANUAL_INVESTIGATOR_PRESET_INVENTORY: dict[str, list[str]] = {
     "field_medic": ["急救包", "听诊器", "绷带"],
     "mechanic_driver": ["便携工具包", "手电筒", "折叠绳"],
 }
+_MANUAL_INVESTIGATOR_PRESET_POINT_FORMULAS: dict[
+    str,
+    tuple[OccupationPointFormula, OccupationBonusAttribute | None],
+] = {
+    "field_investigator": (
+        OccupationPointFormula.EDUCATION_X2_PLUS_ATTRIBUTE_X2,
+        OccupationBonusAttribute.DEXTERITY,
+    ),
+    "archive_researcher": (OccupationPointFormula.EDUCATION_X4, None),
+    "field_medic": (OccupationPointFormula.EDUCATION_X4, None),
+    "mechanic_driver": (
+        OccupationPointFormula.EDUCATION_X2_PLUS_ATTRIBUTE_X2,
+        OccupationBonusAttribute.DEXTERITY,
+    ),
+}
+
+
+def _manual_investigator_preset_skill_allocations(
+    *,
+    preset_id: str,
+    profile: Mapping[str, Any],
+) -> list[InvestigatorSkillAllocation]:
+    formula, bonus_attribute = _MANUAL_INVESTIGATOR_PRESET_POINT_FORMULAS[preset_id]
+    attributes = CharacterAttributes(**profile["attributes"])
+    occupation_remaining = calculate_occupation_skill_point_budget(
+        attributes,
+        formula=formula,
+        bonus_attribute=bonus_attribute,
+    )
+    allocations: list[InvestigatorSkillAllocation] = []
+    for skill_name, final_score in profile["skills"].items():
+        expectation = resolve_expected_skill_base_value(
+            skill_name,
+            attributes=attributes,
+        )
+        if expectation is None:
+            raise ValueError(f"预设技能“{skill_name}”缺少可验证的基础值规则。")
+        base_value = expectation.expected_base_value
+        improvement = max(0, int(final_score) - base_value)
+        occupation_points = min(improvement, occupation_remaining)
+        personal_interest_points = improvement - occupation_points
+        occupation_remaining -= occupation_points
+        allocations.append(
+            InvestigatorSkillAllocation(
+                skill_name=skill_name,
+                base_value=base_value,
+                occupation_points=occupation_points,
+                personal_interest_points=personal_interest_points,
+            )
+        )
+    return allocations
 
 
 def _manual_investigator_error(
@@ -8386,6 +8456,13 @@ def _default_manual_investigator_form_values(
         preset_id = "field_investigator"
         profile = _get_playtest_investigator_profile(preset_id)
     assert profile is not None
+    occupation_formula, occupation_bonus_attribute = (
+        _MANUAL_INVESTIGATOR_PRESET_POINT_FORMULAS[preset_id]
+    )
+    skill_allocations = _manual_investigator_preset_skill_allocations(
+        preset_id=preset_id,
+        profile=profile,
+    )
     values = {
         "creation_request_id": uuid4().hex,
         "preset_id": preset_id,
@@ -8398,10 +8475,13 @@ def _default_manual_investigator_form_values(
         "residence": "",
         "hometown": "",
         "starting_luck": "50",
-        "skills_text": "\n".join(
-            f"{skill_name}={score}"
-            for skill_name, score in profile["skills"].items()
+        "occupation_point_formula": occupation_formula.value,
+        "occupation_bonus_attribute": (
+            occupation_bonus_attribute.value
+            if occupation_bonus_attribute is not None
+            else ""
         ),
+        "skills_text": format_manual_skill_allocation_lines(skill_allocations),
         "inventory_text": "\n".join(
             _MANUAL_INVESTIGATOR_PRESET_INVENTORY.get(preset_id, [])
         ),
@@ -8413,6 +8493,8 @@ def _default_manual_investigator_form_values(
         "traits": "",
         "player_private_notes": "",
         "keeper_secret": "",
+        "keeper_skill_rule_override_confirmed": "",
+        "keeper_skill_rule_override_reason": "",
         "keeper_review_confirmed": "",
     }
     for attribute_name, _ in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS:
@@ -8478,6 +8560,12 @@ def _build_manual_investigator_draft_from_form(
         )
         for attribute_name, attribute_label in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS
     }
+    skill_allocations = parse_manual_skill_allocation_lines(
+        str(values.get("skills_text") or "")
+    )
+    raw_bonus_attribute = str(
+        values.get("occupation_bonus_attribute") or ""
+    ).strip()
     return ManualInvestigatorDraft(
         creation_request_id=str(values.get("creation_request_id") or ""),
         investigator_name=str(values.get("investigator_name") or ""),
@@ -8502,7 +8590,25 @@ def _build_manual_investigator_draft_from_form(
             minimum=0,
             maximum=99,
         ),
-        skills=parse_manual_skill_lines(str(values.get("skills_text") or "")),
+        occupation_point_formula=OccupationPointFormula(
+            str(
+                values.get("occupation_point_formula")
+                or OccupationPointFormula.EDUCATION_X4.value
+            )
+        ),
+        occupation_bonus_attribute=(
+            OccupationBonusAttribute(raw_bonus_attribute)
+            if raw_bonus_attribute
+            else None
+        ),
+        skill_allocations=skill_allocations,
+        keeper_skill_rule_override=(
+            str(values.get("keeper_skill_rule_override_confirmed") or "")
+            == "confirmed"
+        ),
+        keeper_skill_rule_override_reason=str(
+            values.get("keeper_skill_rule_override_reason") or ""
+        ),
         starting_inventory=parse_manual_inventory_lines(
             str(values.get("inventory_text") or "")
         ),
@@ -8546,9 +8652,54 @@ def _render_manual_investigator_preview(
         for key, label in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS
     )
     skill_items = "".join(
-        f"<li>{escape(name)}：{escape(str(score))}</li>"
-        for name, score in preview.character.skills.items()
+        (
+            f"<li>{escape(item.skill_name)}：{item.base_value} 基础 + "
+            f"{item.occupation_points} 职业 + "
+            f"{item.personal_interest_points} 兴趣 = "
+            f"<strong>{item.final_score}</strong></li>"
+        )
+        for item in preview.skill_allocations
     )
+    budget = preview.skill_point_budget
+    budget_status_label = {
+        SkillPointBudgetStatus.WITHIN_BUDGET: "预算内",
+        SkillPointBudgetStatus.OVER_BUDGET: "超出预算，不能保存",
+        SkillPointBudgetStatus.KEEPER_OVERRIDE: "Keeper 已覆盖预算",
+    }[budget.status]
+    budget_status_class = (
+        "tag" if budget.status == SkillPointBudgetStatus.WITHIN_BUDGET else "tag warn"
+    )
+    base_review = preview.skill_base_value_review
+    base_review_status_label = {
+        SkillBaseValueReviewStatus.VERIFIED: "基础值已核验",
+        SkillBaseValueReviewStatus.REQUIRES_KEEPER_OVERRIDE: (
+            "基础值待修正，不能保存"
+        ),
+        SkillBaseValueReviewStatus.KEEPER_OVERRIDE: "Keeper 已覆盖基础值规则",
+    }[base_review.status]
+    base_review_status_class = (
+        "tag"
+        if base_review.status == SkillBaseValueReviewStatus.VERIFIED
+        else "tag warn"
+    )
+    base_value_issue_items = "".join(
+        (
+            f"<li>{escape(issue.skill_name)}：提交基础值 "
+            f"{issue.submitted_base_value}，空白人物卡规则值为 "
+            f"{issue.expected_base_value}</li>"
+            if issue.issue_kind == SkillBaseValueIssueKind.MISMATCH
+            else (
+                f"<li>{escape(issue.skill_name)}：非标准或未识别的专业化技能，"
+                "需要 Keeper 明确复核。</li>"
+            )
+        )
+        for issue in base_review.issues
+    )
+    if not base_value_issue_items:
+        base_value_issue_items = "<li>所有技能基础值均与空白人物卡规则一致。</li>"
+    occupation_formula_detail = budget.occupation_formula_label
+    if budget.occupation_bonus_attribute_label:
+        occupation_formula_detail += f"（{budget.occupation_bonus_attribute_label}）"
     background_html = (
         escape(preview.public_background).replace("\n", "<br />")
         if preview.public_background
@@ -8572,6 +8723,29 @@ def _render_manual_investigator_preview(
           <ul class="meta-list">{attribute_items}</ul>
         </article>
         <div class="metric-grid">{derived_cards}</div>
+        <article class="list-card">
+          <div class="list-head">
+            <h3>技能点预算审查</h3>
+            <span class="{budget_status_class}">{escape(budget_status_label)}</span>
+          </div>
+          <p>{escape(occupation_formula_detail)}</p>
+          <ul class="meta-list">
+            <li>职业点：{budget.occupation_spent} / {budget.occupation_budget}；剩余 {budget.occupation_remaining}</li>
+            <li>兴趣点（INT × 2）：{budget.personal_interest_spent} / {budget.personal_interest_budget}；剩余 {budget.personal_interest_remaining}</li>
+            <li>Keeper 技能规则覆盖：{'已启用' if budget.keeper_override_used else '未启用'}</li>
+          </ul>
+        </article>
+        <article class="list-card">
+          <div class="list-head">
+            <h3>技能基础值审查</h3>
+            <span class="{base_review_status_class}">{escape(base_review_status_label)}</span>
+          </div>
+          <ul class="meta-list">
+            <li>已核验：{base_review.verified_skill_count} / {base_review.checked_skill_count}</li>
+            <li>数值不一致：{base_review.mismatch_count}；未识别：{base_review.unrecognized_count}</li>
+            {base_value_issue_items}
+          </ul>
+        </article>
         <div class="content-grid">
           <article class="list-card">
             <h3>技能（{escape(str(preview.skill_count))}）</h3>
@@ -8620,13 +8794,34 @@ def _render_manual_investigator_creation_page(
         if values.get("keeper_review_confirmed") == "confirmed"
         else ""
     )
+    skill_rule_override_checked = (
+        "checked"
+        if values.get("keeper_skill_rule_override_confirmed") == "confirmed"
+        else ""
+    )
+    occupation_formula_options = "".join(
+        (
+            f'<option value="{escape(formula.value, quote=True)}" '
+            f'{"selected" if values.get("occupation_point_formula") == formula.value else ""}>'
+            f'{escape(label)}</option>'
+        )
+        for formula, label in OCCUPATION_POINT_FORMULA_LABELS.items()
+    )
+    occupation_attribute_options = '<option value="">不使用 / EDU × 4</option>' + "".join(
+        (
+            f'<option value="{escape(attribute.value, quote=True)}" '
+            f'{"selected" if values.get("occupation_bonus_attribute") == attribute.value else ""}>'
+            f'{escape(label)}</option>'
+        )
+        for attribute, label in OCCUPATION_BONUS_ATTRIBUTE_LABELS.items()
+    )
     body = (
         _page_head(
             eyebrow="Investigator Creation / 人物创建",
             title="创建原创调查员",
             summary=(
                 "按核心规则书第三章和仓库空白人物卡的字段顺序填写；"
-                "系统只计算确定性派生值，最终职业与技能分配由 Keeper 复核。"
+                "系统确定性计算派生值与技能点预算，最终职业资格由 Keeper 复核。"
             ),
             actions=[
                 ("返回新局设置", "/app/setup", "ghost"),
@@ -8695,10 +8890,27 @@ def _render_manual_investigator_creation_page(
             </fieldset>
             <fieldset>
               <legend>技能与装备</legend>
-              <label>技能（每行一项：技能名=数值）
+              <div class="field-grid">
+                <label>职业技能点公式
+                  <select name="occupation_point_formula">{occupation_formula_options}</select>
+                </label>
+                <label>职业指定属性
+                  <select name="occupation_bonus_attribute">{occupation_attribute_options}</select>
+                </label>
+              </div>
+              <p class="helper">职业条目若写 EDU × 4，请选择“不使用”；若写 EDU × 2 + 属性 × 2，请按职业允许范围选择 EDU / STR / DEX / APP / POW。职业技能资格与信用评级范围仍由 Keeper 对照职业条目复核。</p>
+              <label>技能分配（每行一项：技能名=基础值+职业点+兴趣点）
                 <textarea name="skills_text" rows="12" maxlength="4000" required>{escape(str(values.get('skills_text') or ''))}</textarea>
               </label>
-              <p class="helper">至少 3 项、最多 60 项；数值范围 0–100。这里记录最终复核值，不替 Keeper 自动分配职业或兴趣点。</p>
+              <p class="helper">例如“侦查=25+45+0”得到最终 70。至少 3 项、最多 60 项；系统按空白人物卡的“初始 / 职业 / 兴趣”列核验标准基础值，并计算职业预算与兴趣点（INT × 2）预算。</p>
+              <label class="checkbox-row">
+                <input type="checkbox" name="keeper_skill_rule_override_confirmed" value="confirmed" {skill_rule_override_checked} />
+                Keeper 明确覆盖技能规则（仅用于经讨论的超额预算、非标准技能或特殊基础值）。
+              </label>
+              <label>Keeper 覆盖理由
+                <textarea name="keeper_skill_rule_override_reason" rows="3" maxlength="600">{escape(str(values.get('keeper_skill_rule_override_reason') or ''))}</textarea>
+              </label>
+              <p class="helper">超额分配、伪造标准基础值和未识别专业化技能默认禁止保存。启用覆盖时必须填写至少 8 个字；保存时只公开“已覆盖”状态，理由仅以 SHA-256 指纹留档。</p>
               <label>开局装备（每行一项）
                 <textarea name="inventory_text" rows="6" maxlength="2400">{escape(str(values.get('inventory_text') or ''))}</textarea>
               </label>
@@ -8741,13 +8953,15 @@ def _render_manual_investigator_creation_page(
                 <div>
                   <p class="eyebrow">规则与模板锚点</p>
                   <h2>为什么仍需 Keeper 复核</h2>
-                  <p>本页面验证字段范围并计算派生值，但不复制规则书正文，也不替代完整职业点数审查。</p>
+                  <p>本页面确定性计算职业与兴趣技能点，但不复制规则书正文；具体职业技能清单和信用评级范围仍需 Keeper 对照职业条目复核。</p>
                 </div>
               </summary>
               <div class="collapsible-body">
                 <ul class="meta-list">
                   <li>规则参考：{escape(MANUAL_INVESTIGATOR_RULE_REFERENCE)}</li>
+                  <li>技能点参考：{escape(MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE)}</li>
                   <li>字段模板：{escape(MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE)}</li>
+                  <li>空白卡对应列：初始 + 职业 + 兴趣 = 最终技能值；卡面剩余点数用于交叉核对。</li>
                   <li>顺序：属性 → 职业与技能 → 背景 → Keeper 复核。</li>
                   <li>保存后只会写入当前项目配置的本地 DB；不会调用 provider。</li>
                 </ul>
@@ -8755,7 +8969,7 @@ def _render_manual_investigator_creation_page(
             </details>
             <label class="checkbox-row">
               <input type="checkbox" name="keeper_review_confirmed" value="confirmed" {checked} />
-              我已作为 Keeper 复核最终属性、技能、背景、装备和私密字段；确认保存为本地人物卡。
+              我已作为 Keeper 复核职业公式、技能预算、最终属性、背景、装备和私密字段；确认保存为本地人物卡。
             </label>
             <div class="toolbar">
               <button class="button-button secondary" type="submit" name="intent" value="preview">预览人物卡（不保存）</button>
@@ -15451,7 +15665,14 @@ def _render_knowledge_detail_page(
                 <ul class="meta-list">
                   <li>调查员私有备注：{'已填写' if source_metadata.get('player_private_notes_present') == 'true' else '未填写'}</li>
                   <li>Keeper-only 秘密：{'已填写' if source_metadata.get('keeper_secret_present') == 'true' else '未填写'}</li>
+                  <li>技能点审查：{escape(str(source_metadata.get('skill_point_budget_status') or '旧版人物卡未记录'))}</li>
+                  <li>技能基础值审查：{escape(str(source_metadata.get('skill_base_value_review_status') or '旧版人物卡未记录'))}</li>
+                  <li>职业点：{escape(str(source_metadata.get('occupation_points_spent') or '—'))} / {escape(str(source_metadata.get('occupation_point_budget') or '—'))}</li>
+                  <li>兴趣点：{escape(str(source_metadata.get('personal_interest_points_spent') or '—'))} / {escape(str(source_metadata.get('personal_interest_point_budget') or '—'))}</li>
+                  <li>基础值异常：数值不一致 {escape(str(source_metadata.get('skill_base_value_mismatch_count') or '0'))}；未识别 {escape(str(source_metadata.get('skill_base_value_unrecognized_count') or '0'))}</li>
+                  <li>Keeper 技能规则覆盖：{'已使用' if source_metadata.get('skill_rule_override_used') == 'true' else '未使用'}</li>
                   <li>规则参考：{escape(str(source_metadata.get('rules_reference') or MANUAL_INVESTIGATOR_RULE_REFERENCE))}</li>
+                  <li>技能点参考：{escape(str(source_metadata.get('skill_point_rules_reference') or MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE))}</li>
                   <li>字段模板：{escape(str(source_metadata.get('template_reference') or MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE))}</li>
                 </ul>
             """

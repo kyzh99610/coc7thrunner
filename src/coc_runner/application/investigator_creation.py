@@ -5,8 +5,17 @@ import json
 import re
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
+from coc_runner.domain.character_creation import (
+    InvestigatorSkillAllocation,
+    InvestigatorSkillBaseValueReview,
+    InvestigatorSkillPointBudget,
+    OccupationBonusAttribute,
+    OccupationPointFormula,
+    calculate_investigator_skill_point_budget,
+    review_investigator_skill_base_values,
+)
 from coc_runner.domain.dice import compute_damage_bonus_expression
 from coc_runner.domain.models import (
     Character,
@@ -27,6 +36,9 @@ from knowledge.schemas import (
 
 MANUAL_INVESTIGATOR_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1 第三章（PDF p23-28 / 印刷页15-20）"
+)
+MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE = (
+    "COC7th核心规则书v1.2.1 第3.2-3.3节（PDF p27-32 / 印刷页19-24）"
 )
 MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE = "COC七版规则空白卡.xlsx"
 MANUAL_INVESTIGATOR_PROFILE = "manual_web_builder_v1"
@@ -55,7 +67,17 @@ class ManualInvestigatorDraft(BaseModel):
     hometown: str | None = Field(default=None, max_length=120)
     attributes: CharacterAttributes
     starting_luck: int = Field(ge=0, le=99)
-    skills: dict[str, int] = Field(min_length=3, max_length=60)
+    occupation_point_formula: OccupationPointFormula
+    occupation_bonus_attribute: OccupationBonusAttribute | None = None
+    skill_allocations: list[InvestigatorSkillAllocation] = Field(
+        min_length=3,
+        max_length=60,
+    )
+    keeper_skill_rule_override: bool = False
+    keeper_skill_rule_override_reason: str | None = Field(
+        default=None,
+        max_length=600,
+    )
     starting_inventory: list[str] = Field(default_factory=list, max_length=30)
     personal_description: str | None = Field(default=None, max_length=600)
     ideology_and_beliefs: str | None = Field(default=None, max_length=600)
@@ -99,6 +121,7 @@ class ManualInvestigatorDraft(BaseModel):
         "traits",
         "player_private_notes",
         "keeper_secret",
+        "keeper_skill_rule_override_reason",
         mode="before",
     )
     @classmethod
@@ -108,21 +131,44 @@ class ManualInvestigatorDraft(BaseModel):
         normalized = value.strip()
         return normalized or None
 
-    @field_validator("skills")
-    @classmethod
-    def validate_skills(cls, value: dict[str, int]) -> dict[str, int]:
-        normalized: dict[str, int] = {}
-        for raw_name, raw_score in value.items():
-            name = raw_name.strip()
-            score = int(raw_score)
-            if not name:
-                raise ValueError("技能名称不能为空")
-            if name in normalized:
-                raise ValueError(f"技能名称重复：{name}")
-            if not 0 <= score <= 100:
-                raise ValueError(f"技能 {name} 的数值必须在 0 到 100 之间")
-            normalized[name] = score
-        return normalized
+    @model_validator(mode="after")
+    def validate_skill_allocation_review(self) -> "ManualInvestigatorDraft":
+        skill_names = [item.skill_name for item in self.skill_allocations]
+        if len(skill_names) != len(set(skill_names)):
+            duplicates = sorted(
+                name for name in set(skill_names) if skill_names.count(name) > 1
+            )
+            raise ValueError(f"技能名称重复：{'、'.join(duplicates)}")
+        if self.keeper_skill_rule_override and (
+            self.keeper_skill_rule_override_reason is None
+            or len(self.keeper_skill_rule_override_reason) < 8
+        ):
+            raise ValueError("Keeper 覆盖技能规则时必须填写至少 8 个字的理由。")
+        if (
+            not self.keeper_skill_rule_override
+            and self.keeper_skill_rule_override_reason is not None
+        ):
+            raise ValueError("填写 Keeper 覆盖理由前必须先勾选技能规则覆盖。")
+        calculate_investigator_skill_point_budget(
+            attributes=self.attributes,
+            formula=self.occupation_point_formula,
+            bonus_attribute=self.occupation_bonus_attribute,
+            allocations=self.skill_allocations,
+            keeper_override_used=self.keeper_skill_rule_override,
+        )
+        review_investigator_skill_base_values(
+            attributes=self.attributes,
+            allocations=self.skill_allocations,
+            keeper_override_used=self.keeper_skill_rule_override,
+        )
+        return self
+
+    @property
+    def skills(self) -> dict[str, int]:
+        return {
+            item.skill_name: item.final_score
+            for item in self.skill_allocations
+        }
 
     @field_validator("starting_inventory")
     @classmethod
@@ -139,12 +185,16 @@ class ManualInvestigatorPreview(BaseModel):
     source_id: str
     character: Character
     derived_stats: dict[str, int | str]
+    skill_allocations: list[InvestigatorSkillAllocation]
+    skill_point_budget: InvestigatorSkillPointBudget
+    skill_base_value_review: InvestigatorSkillBaseValueReview
     skill_count: int = Field(ge=3)
     inventory_count: int = Field(ge=0)
     public_background: str | None = None
     player_private_notes_present: bool = False
     keeper_secret_present: bool = False
     rules_reference: str = MANUAL_INVESTIGATOR_RULE_REFERENCE
+    skill_point_rules_reference: str = MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
     template_reference: str = MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE
 
 
@@ -217,6 +267,103 @@ def parse_manual_skill_lines(raw_value: str) -> dict[str, int]:
     return skills
 
 
+def parse_manual_skill_allocation_lines(
+    raw_value: str,
+) -> list[InvestigatorSkillAllocation]:
+    allocations: list[InvestigatorSkillAllocation] = []
+    seen_names: set[str] = set()
+    for line_number, raw_line in enumerate(raw_value.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        separator = next((item for item in ("=", "：", ":") if item in line), None)
+        if separator is None:
+            raise ValueError(
+                _creation_error(
+                    "manual_character_skill_allocation_line_invalid",
+                    (
+                        f"技能第 {line_number} 行缺少“=”，例如："
+                        "侦查=25+45+0。"
+                    ),
+                    line_number=line_number,
+                )
+            )
+        raw_name, raw_components = line.split(separator, maxsplit=1)
+        name = raw_name.strip()
+        components = [item.strip() for item in raw_components.split("+")]
+        if not name or len(components) != 3 or not all(
+            item.isdigit() for item in components
+        ):
+            raise ValueError(
+                _creation_error(
+                    "manual_character_skill_allocation_line_invalid",
+                    (
+                        f"技能第 {line_number} 行必须是“技能名=基础值+职业点+兴趣点”，"
+                        "例如：侦查=25+45+0。"
+                    ),
+                    line_number=line_number,
+                )
+            )
+        if name in seen_names:
+            raise ValueError(
+                _creation_error(
+                    "manual_character_skill_duplicate",
+                    f"技能“{name}”填写了多次，请只保留一行。",
+                    skill_name=name,
+                )
+            )
+        base_value, occupation_points, personal_interest_points = (
+            int(item) for item in components
+        )
+        try:
+            allocation = InvestigatorSkillAllocation(
+                skill_name=name,
+                base_value=base_value,
+                occupation_points=occupation_points,
+                personal_interest_points=personal_interest_points,
+            )
+        except ValueError as exc:
+            raise ValueError(
+                _creation_error(
+                    "manual_character_skill_allocation_invalid",
+                    str(exc),
+                    line_number=line_number,
+                    skill_name=name,
+                )
+            ) from exc
+        allocations.append(allocation)
+        seen_names.add(name)
+    if len(allocations) < 3:
+        raise ValueError(
+            _creation_error(
+                "manual_character_skills_too_few",
+                "至少填写 3 项可用于调查的技能。",
+                skill_count=len(allocations),
+            )
+        )
+    if len(allocations) > 60:
+        raise ValueError(
+            _creation_error(
+                "manual_character_skills_too_many",
+                "人物卡最多保存 60 项技能。",
+                skill_count=len(allocations),
+            )
+        )
+    return allocations
+
+
+def format_manual_skill_allocation_lines(
+    allocations: list[InvestigatorSkillAllocation],
+) -> str:
+    return "\n".join(
+        (
+            f"{item.skill_name}={item.base_value}+"
+            f"{item.occupation_points}+{item.personal_interest_points}"
+        )
+        for item in allocations
+    )
+
+
 def parse_manual_inventory_lines(raw_value: str) -> list[str]:
     inventory: list[str] = []
     for raw_line in raw_value.splitlines():
@@ -269,6 +416,18 @@ def build_manual_investigator_preview(
     draft: ManualInvestigatorDraft,
 ) -> ManualInvestigatorPreview:
     public_background = compose_manual_public_background(draft)
+    skill_point_budget = calculate_investigator_skill_point_budget(
+        attributes=draft.attributes,
+        formula=draft.occupation_point_formula,
+        bonus_attribute=draft.occupation_bonus_attribute,
+        allocations=draft.skill_allocations,
+        keeper_override_used=draft.keeper_skill_rule_override,
+    )
+    skill_base_value_review = review_investigator_skill_base_values(
+        attributes=draft.attributes,
+        allocations=draft.skill_allocations,
+        keeper_override_used=draft.keeper_skill_rule_override,
+    )
     character = Character(
         id=f"character-manual-{draft.creation_request_id}",
         name=draft.investigator_name,
@@ -295,6 +454,9 @@ def build_manual_investigator_preview(
         source_id=manual_investigator_source_id(draft.creation_request_id),
         character=character,
         derived_stats=derived_stats,
+        skill_allocations=list(draft.skill_allocations),
+        skill_point_budget=skill_point_budget,
+        skill_base_value_review=skill_base_value_review,
         skill_count=len(draft.skills),
         inventory_count=len(draft.starting_inventory),
         public_background=public_background,
@@ -314,6 +476,35 @@ def build_manual_investigator_source(
             )
         )
     preview = build_manual_investigator_preview(draft)
+    if not preview.skill_point_budget.save_allowed:
+        budget = preview.skill_point_budget
+        raise ValueError(
+            _creation_error(
+                "manual_character_skill_budget_exceeded",
+                (
+                    "技能点超出规则预算；请调整职业/兴趣分配，或由 Keeper "
+                    "勾选覆盖并填写理由。"
+                ),
+                occupation_budget=budget.occupation_budget,
+                occupation_spent=budget.occupation_spent,
+                personal_interest_budget=budget.personal_interest_budget,
+                personal_interest_spent=budget.personal_interest_spent,
+            )
+        )
+    if not preview.skill_base_value_review.save_allowed:
+        base_review = preview.skill_base_value_review
+        raise ValueError(
+            _creation_error(
+                "manual_character_skill_base_value_unverified",
+                (
+                    "技能基础值与空白人物卡不一致或无法识别；请修正基础值，"
+                    "或由 Keeper 勾选技能规则覆盖并填写理由。"
+                ),
+                mismatch_count=base_review.mismatch_count,
+                unrecognized_count=base_review.unrecognized_count,
+                affected_skills=[issue.skill_name for issue in base_review.issues],
+            )
+        )
     fingerprint = _draft_fingerprint(draft)
     public_background = preview.public_background
     provenance_base = {
@@ -350,6 +541,11 @@ def build_manual_investigator_source(
             source_anchor="starting_luck",
         ),
     }
+    for allocation in draft.skill_allocations:
+        provenance[f"skills.{allocation.skill_name}"] = ImportFieldProvenance(
+            **provenance_base,
+            source_anchor=f"skill_allocations.{allocation.skill_name}",
+        )
     for stat_name in CharacterSheetExtraction.REQUIRED_CORE_STATS:
         provenance[f"core_stats.{stat_name}"] = ImportFieldProvenance(
             **provenance_base,
@@ -378,7 +574,58 @@ def build_manual_investigator_source(
             "creation_status": "keeper_confirmed",
             "creation_fingerprint": fingerprint,
             "rules_reference": MANUAL_INVESTIGATOR_RULE_REFERENCE,
+            "skill_point_rules_reference": (
+                MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
+            ),
             "template_reference": MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE,
+            "occupation_point_formula": draft.occupation_point_formula.value,
+            "occupation_bonus_attribute": (
+                draft.occupation_bonus_attribute.value
+                if draft.occupation_bonus_attribute is not None
+                else ""
+            ),
+            "occupation_point_budget": str(preview.skill_point_budget.occupation_budget),
+            "occupation_points_spent": str(preview.skill_point_budget.occupation_spent),
+            "personal_interest_point_budget": str(
+                preview.skill_point_budget.personal_interest_budget
+            ),
+            "personal_interest_points_spent": str(
+                preview.skill_point_budget.personal_interest_spent
+            ),
+            "skill_point_budget_status": preview.skill_point_budget.status.value,
+            "skill_base_value_review_status": (
+                preview.skill_base_value_review.status.value
+            ),
+            "skill_base_value_mismatch_count": str(
+                preview.skill_base_value_review.mismatch_count
+            ),
+            "skill_base_value_unrecognized_count": str(
+                preview.skill_base_value_review.unrecognized_count
+            ),
+            "skill_rule_override_used": str(
+                draft.keeper_skill_rule_override
+            ).lower(),
+            "skill_rule_override_reason_sha256": (
+                hashlib.sha256(
+                    draft.keeper_skill_rule_override_reason.encode("utf-8")
+                ).hexdigest()
+                if draft.keeper_skill_rule_override_reason
+                else ""
+            ),
+            "skill_allocations_json": json.dumps(
+                [
+                    {
+                        "skill_name": item.skill_name,
+                        "base_value": item.base_value,
+                        "occupation_points": item.occupation_points,
+                        "personal_interest_points": item.personal_interest_points,
+                        "final_score": item.final_score,
+                    }
+                    for item in draft.skill_allocations
+                ],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
         },
         field_provenance=provenance,
         extraction_confidence=1.0,
@@ -409,7 +656,11 @@ def build_manual_investigator_source(
         reliably_extracted_fields=reliable_fields,
         ambiguous_fields=[],
         manual_review_required=False,
-        warnings=[],
+        warnings=(
+            ["Keeper 已明确覆盖技能点或基础值规则；原始理由仅以 SHA-256 指纹留档。"]
+            if draft.keeper_skill_rule_override
+            else []
+        ),
     )
     source = KnowledgeSourceState(
         source_id=preview.source_id,
@@ -427,7 +678,35 @@ def build_manual_investigator_source(
             ).lower(),
             "keeper_secret_present": str(bool(draft.keeper_secret)).lower(),
             "rules_reference": MANUAL_INVESTIGATOR_RULE_REFERENCE,
+            "skill_point_rules_reference": (
+                MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE
+            ),
             "template_reference": MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE,
+            "occupation_point_formula": draft.occupation_point_formula.value,
+            "occupation_point_budget": str(preview.skill_point_budget.occupation_budget),
+            "occupation_points_spent": str(preview.skill_point_budget.occupation_spent),
+            "personal_interest_point_budget": str(
+                preview.skill_point_budget.personal_interest_budget
+            ),
+            "personal_interest_points_spent": str(
+                preview.skill_point_budget.personal_interest_spent
+            ),
+            "skill_point_budget_status": preview.skill_point_budget.status.value,
+            "skill_base_value_review_status": (
+                preview.skill_base_value_review.status.value
+            ),
+            "skill_base_value_mismatch_count": str(
+                preview.skill_base_value_review.mismatch_count
+            ),
+            "skill_base_value_unrecognized_count": str(
+                preview.skill_base_value_review.unrecognized_count
+            ),
+            "skill_rule_override_used": str(
+                draft.keeper_skill_rule_override
+            ).lower(),
+            "skill_rule_override_reason_present": str(
+                bool(draft.keeper_skill_rule_override_reason)
+            ).lower(),
         },
         default_visibility=VisibilityScope.KP_ONLY,
         is_authoritative=True,
