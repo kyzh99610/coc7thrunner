@@ -22,6 +22,7 @@ from coc_runner.domain.dice import (
     HitLocation,
     OpposedCheckResolution,
 )
+from coc_runner.domain.recovery import RecoveryRestQuality, WoundRecoveryTrack
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
@@ -905,6 +906,31 @@ class CharacterImportSyncReport(BaseModel):
     session_authoritative_field_scope: list[str] = Field(default_factory=list)
 
 
+class WoundRecoveryRecord(BaseModel):
+    recovery_id: str = Field(default_factory=lambda: f"wound-recovery-{uuid4().hex}")
+    track: WoundRecoveryTrack
+    elapsed_days: int = Field(ge=1, le=30)
+    rest_quality: RecoveryRestQuality = RecoveryRestQuality.STANDARD
+    medical_caregiver_actor_id: str | None = Field(default=None, min_length=1, max_length=80)
+    medical_caregiver_name: str | None = Field(default=None, min_length=1, max_length=80)
+    medical_skill_roll: D100Roll | None = None
+    constitution_roll: D100Roll | None = None
+    recovery_dice_expression: str | None = Field(default=None, max_length=20)
+    recovery_die_results: list[int] = Field(default_factory=list)
+    bonus_dice: int = Field(default=0, ge=0, le=2)
+    penalty_dice: int = Field(default=0, ge=0, le=2)
+    hp_before: int = Field(ge=0)
+    hp_recovered: int = Field(ge=0)
+    hp_after: int = Field(ge=0)
+    max_hit_points: int = Field(ge=1)
+    heavy_wound_before: bool = False
+    heavy_wound_after: bool = False
+    recorded_by_operator_id: str = Field(min_length=1, max_length=80)
+    rules_reference: str = Field(min_length=1, max_length=160)
+    character_sheet_reference: str = Field(min_length=1, max_length=160)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class SessionCharacterState(BaseModel):
     actor_id: str
     current_hit_points: int = Field(ge=0)
@@ -932,6 +958,7 @@ class SessionCharacterState(BaseModel):
     last_import_sync_policy: CharacterImportSyncPolicy | None = None
     last_import_sync_report: CharacterImportSyncReport | None = None
     pending_damage_context: "PendingDamageContext | None" = None
+    wound_recovery_history: list[WoundRecoveryRecord] = Field(default_factory=list, max_length=50)
     last_updated_at: datetime = Field(default_factory=utc_now)
 
 
@@ -2381,6 +2408,35 @@ class KeeperWoundResolutionResponse(BaseModel):
     is_dying: bool = False
     is_stable: bool = False
     rescue_window_open: bool = False
+
+
+class KeeperWoundRecoveryRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    elapsed_days: int = Field(ge=1, le=30)
+    rest_quality: RecoveryRestQuality = RecoveryRestQuality.STANDARD
+    medical_caregiver_actor_id: str | None = Field(default=None, min_length=1, max_length=80)
+    elapsed_interval_confirmed: bool
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("medical_caregiver_actor_id")
+    @classmethod
+    def normalize_medical_caregiver_actor_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+
+class KeeperWoundRecoveryResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    actor_id: str
+    actor_name: str
+    recovery: WoundRecoveryRecord
+    authoritative_event: SessionEvent
 
 
 class InvestigatorSanCheckRequest(BaseModel):

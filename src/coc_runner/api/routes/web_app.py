@@ -114,6 +114,7 @@ from coc_runner.domain.models import (
     KeeperSanCheckPromptRequest,
     KeeperWoundResolution,
     KeeperContextPack,
+    KeeperWoundRecoveryRequest,
     KeeperWoundResolutionRequest,
     PlayerActionRequest,
     ReviewDraftRequest,
@@ -6209,6 +6210,17 @@ def _character_snapshot(
         status_tags.append(f'<span class="tag warn">{escape(str(condition))}</span>')
     if not status_tags:
         status_tags.append('<span class="tag success">状态平稳</span>')
+    latest_recovery = (state.get("wound_recovery_history") or [])[-1:]
+    latest_recovery_html = ""
+    if latest_recovery:
+        recovery = latest_recovery[0]
+        latest_recovery_html = (
+            '<p class="helper">最近伤势恢复：'
+            f'{escape(str(recovery.get("elapsed_days") or "—"))} 天 · '
+            f'+{escape(str(recovery.get("hp_recovered") or 0))} HP · '
+            f'{escape(str(recovery.get("hp_before") or 0))} → '
+            f'{escape(str(recovery.get("hp_after") or 0))}；由 Keeper 确认。</p>'
+        )
     return f"""
       <div class="metric-grid">
         <article class="metric">
@@ -6233,6 +6245,7 @@ def _character_snapshot(
         </article>
       </div>
       <div class="pill-row">{''.join(status_tags)}</div>
+      {latest_recovery_html}
     """
 
 
@@ -10726,11 +10739,23 @@ def _render_wound_cards(
     participant_by_id: dict[str, dict[str, Any]],
     session_id: str,
     operator_id: str,
+    state_version: int,
+    recovery_blocked_reason: str | None,
 ) -> str:
     rows: list[str] = []
     for actor_id, state in character_states.items():
+        participant = participant_by_id.get(actor_id) or {}
+        character = participant.get("character") or {}
+        attributes = character.get("attributes") or {}
+        max_hit_points = character.get("max_hit_points")
+        if max_hit_points is None:
+            constitution = int(attributes.get("constitution") or 0)
+            size = int(attributes.get("size") or 0)
+            max_hit_points = max(1, (constitution + size) // 10)
+        current_hit_points = int(state.get("current_hit_points") or 0)
         if not any(
             [
+                current_hit_points < int(max_hit_points),
                 state.get("heavy_wound_active"),
                 state.get("is_unconscious"),
                 state.get("is_dying"),
@@ -10739,7 +10764,7 @@ def _render_wound_cards(
             ]
         ):
             continue
-        name = str((participant_by_id.get(actor_id) or {}).get("display_name") or actor_id)
+        name = str(participant.get("display_name") or actor_id)
         flags = []
         if state.get("heavy_wound_active"):
             flags.append("重伤")
@@ -10753,8 +10778,10 @@ def _render_wound_cards(
             flags.append("短时可救")
         if state.get("death_confirmed"):
             flags.append("已死亡")
-        action_toolbar = (
-            f"""
+        if state.get("death_confirmed"):
+            action_toolbar = '<p class="meta-line">当前已确认死亡，不再提供进一步伤势裁定按钮。</p>'
+        elif state.get("is_dying") or state.get("rescue_window_open"):
+            action_toolbar = f"""
               <div class="inline-form-grid">
                 <form method="post" action="/app/sessions/{escape(session_id)}/keeper/wounds/{escape(actor_id)}/resolve">
                   <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
@@ -10773,9 +10800,80 @@ def _render_wound_cards(
                 </form>
               </div>
             """
-            if not state.get("death_confirmed")
-            else '<p class="meta-line">当前已确认死亡，不再提供进一步伤势裁定按钮。</p>'
+        elif state.get("is_unconscious") and not state.get("is_stable"):
+            action_toolbar = f"""
+              <form method="post" action="/app/sessions/{escape(session_id)}/keeper/wounds/{escape(actor_id)}/resolve">
+                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                <input type="hidden" name="resolution" value="{escape(KeeperWoundResolution.STABILIZE_UNCONSCIOUS.value)}" />
+                <button class="button-button secondary" type="submit">判定为稳定昏迷</button>
+              </form>
+            """
+        else:
+            action_toolbar = '<p class="meta-line">当前无需危急伤势裁定；可由 Keeper 确认休养时间并记录恢复。</p>'
+        caregiver_options = [
+            (candidate_id, candidate)
+            for candidate_id, candidate in participant_by_id.items()
+            if int((((candidate.get("character") or {}).get("skills") or {}).get("医学") or 0)) > 0
+        ]
+        caregiver_option_html = '<option value="">无额外医学照护</option>' + "".join(
+            f'<option value="{escape(candidate_id)}">{escape(str(candidate.get("display_name") or candidate_id))}（医学 {escape(str(((candidate.get("character") or {}).get("skills") or {}).get("医学")))})</option>'
+            for candidate_id, candidate in caregiver_options
         )
+        recovery_blocked = (
+            state.get("death_confirmed")
+            or state.get("is_dying")
+            or state.get("rescue_window_open")
+            or (state.get("is_unconscious") and not state.get("is_stable"))
+        )
+        if recovery_blocked_reason is not None:
+            recovery_form = f'<p class="meta-line">恢复暂不可用：{escape(recovery_blocked_reason)}</p>'
+        elif recovery_blocked:
+            recovery_form = '<p class="meta-line">请先完成急救与危急伤势裁定，再记录长期恢复。</p>'
+        elif current_hit_points >= int(max_hit_points):
+            recovery_form = '<p class="meta-line">当前 HP 已满，无需记录恢复。</p>'
+        elif state.get("heavy_wound_active"):
+            recovery_form = f"""
+              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/wounds/{escape(actor_id)}/recover">
+                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <input type="hidden" name="elapsed_days" value="7" />
+                <label>休养环境
+                  <select name="rest_quality">
+                    <option value="standard">一般休养</option>
+                    <option value="good">良好休养（奖励骰）</option>
+                    <option value="poor">恶劣休养（惩罚骰）</option>
+                  </select>
+                </label>
+                <label>医学照护
+                  <select name="medical_caregiver_actor_id">{caregiver_option_html}</select>
+                </label>
+                <label class="checkbox-row"><input type="checkbox" name="elapsed_interval_confirmed" value="true" required /> Keeper 确认游戏内已完整经过 7 天</label>
+                <button class="button-button secondary" type="submit">进行每周重伤恢复检定</button>
+              </form>
+            """
+        else:
+            recovery_form = f"""
+              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/wounds/{escape(actor_id)}/recover">
+                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <input type="hidden" name="rest_quality" value="standard" />
+                <label>已经过的休养天数
+                  <input type="number" name="elapsed_days" value="1" min="1" max="30" required />
+                </label>
+                <label class="checkbox-row"><input type="checkbox" name="elapsed_interval_confirmed" value="true" required /> Keeper 确认上述游戏内时间已经经过</label>
+                <button class="button-button secondary" type="submit">记录普通伤势恢复</button>
+              </form>
+            """
+        latest_recovery = (state.get("wound_recovery_history") or [])[-1:]
+        latest_recovery_html = ""
+        if latest_recovery:
+            recovery = latest_recovery[0]
+            latest_recovery_html = (
+                '<p class="meta-line">最近恢复：'
+                f'{escape(str(recovery.get("elapsed_days") or "—"))} 天 · '
+                f'+{escape(str(recovery.get("hp_recovered") or 0))} HP · '
+                f'{escape(str(recovery.get("hp_before") or 0))} → {escape(str(recovery.get("hp_after") or 0))}</p>'
+            )
         rows.append(
             f"""
             <article class="list-card">
@@ -10783,8 +10881,14 @@ def _render_wound_cards(
                 <h3>{escape(name)}</h3>
                 <span class="tag danger">{escape(str(state.get('current_hit_points', '—')))} HP</span>
               </div>
-              <p>{escape(' / '.join(flags) or '需要人工关注')}</p>
+              <p>{escape(' / '.join(flags) or '一般伤势')}</p>
+              <p class="meta-line">HP {escape(str(current_hit_points))} / {escape(str(max_hit_points))}</p>
+              {latest_recovery_html}
               {action_toolbar}
+              <div class="divider"></div>
+              <h4>Keeper 监督的伤势恢复</h4>
+              <p class="meta-line">规则锚点：COC7 核心规则书 v1.2.1 · p96；人物卡伤势与恢复栏。</p>
+              {recovery_form}
               <div class="toolbar">
                 <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}/keeper#wound-follow-up">旧版伤势 follow-up</a>
               </div>
@@ -10792,6 +10896,23 @@ def _render_wound_cards(
             """
         )
     return "".join(rows) if rows else '<p class="empty">当前没有需要 KP 处理的伤势 follow-up。</p>'
+
+
+def _keeper_wound_recovery_blocker(snapshot: dict[str, Any]) -> str | None:
+    if str(snapshot.get("status") or "") not in {"active", "paused"}:
+        return "只有进行中或已暂停的会话可记录恢复"
+    combat_context = snapshot.get("combat_context") or {}
+    if combat_context.get("status") == "active":
+        return "当前战斗尚未结束"
+    chase_context = snapshot.get("chase_context") or {}
+    if chase_context.get("status") in {"active", "awaiting_keeper_resolution"}:
+        return "当前追逐尚未结束"
+    if any(
+        isinstance(state, dict) and state.get("pending_damage_context") is not None
+        for state in (snapshot.get("character_states") or {}).values()
+    ):
+        return "仍有待结算伤害"
+    return None
 
 
 def _render_runtime_assistance(runtime_assistance: dict[str, Any], *, session_id: str) -> str:
@@ -12453,7 +12574,14 @@ def _render_keeper_workspace_page(
                 <article class="list-card">
                   <h3>Wound Follow-up</h3>
                   <div class="card-list">
-                    {_render_wound_cards(character_states=character_states, participant_by_id=participant_by_id, session_id=session_id, operator_id=_keeper_operator_id(snapshot))}
+                    {_render_wound_cards(
+                        character_states=character_states,
+                        participant_by_id=participant_by_id,
+                        session_id=session_id,
+                        operator_id=_keeper_operator_id(snapshot),
+                        state_version=int(snapshot.get("state_version") or 0),
+                        recovery_blocked_reason=_keeper_wound_recovery_blocker(snapshot),
+                    )}
                   </div>
                 </article>
               </div>
@@ -18637,6 +18765,49 @@ async def web_app_keeper_wound_resolution(
             local_llm_service=local_llm_service,
             notice=response.message,
             action_result={"kind": "wound_resolution", "payload": response.model_dump(mode="json")},
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/wounds/{actor_id}/recover", response_class=HTMLResponse)
+async def web_app_keeper_wound_recovery(
+    session_id: str,
+    actor_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.record_keeper_wound_recovery(
+            session_id,
+            actor_id,
+            KeeperWoundRecoveryRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                elapsed_days=int(form.get("elapsed_days") or 0),
+                rest_quality=_normalize_form_text(form.get("rest_quality")) or "standard",
+                medical_caregiver_actor_id=(
+                    _normalize_form_text(form.get("medical_caregiver_actor_id")) or None
+                ),
+                elapsed_interval_confirmed=(
+                    _normalize_form_text(form.get("elapsed_interval_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={"kind": "wound_recovery", "payload": response.model_dump(mode="json")},
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(

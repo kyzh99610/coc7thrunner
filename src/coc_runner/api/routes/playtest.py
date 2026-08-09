@@ -51,6 +51,7 @@ from coc_runner.domain.models import (
     InvestigatorSanCheckRequest,
     InvestigatorSkillCheckRequest,
     KeeperLiveControlRequest,
+    KeeperWoundRecoveryRequest,
     KeeperWoundResolutionRequest,
     PlayerActionRequest,
     ReviewDraftRequest,
@@ -2254,17 +2255,40 @@ def _render_keeper_wound_follow_up_panel(
     operator_id: str,
 ) -> str:
     participants = {
-        str(participant.get("actor_id") or ""): str(
-            participant.get("display_name") or participant.get("actor_id") or "调查员"
-        )
+        str(participant.get("actor_id") or ""): participant
         for participant in session_snapshot.get("participants") or []
         if isinstance(participant, dict)
     }
+    recovery_blocked_reason: str | None = None
+    if str(session_snapshot.get("status") or "") not in {"active", "paused"}:
+        recovery_blocked_reason = "只有进行中或已暂停的会话可记录恢复"
+    combat_context = session_snapshot.get("combat_context") or {}
+    chase_context = session_snapshot.get("chase_context") or {}
+    if combat_context.get("status") == "active":
+        recovery_blocked_reason = "当前战斗尚未结束"
+    elif chase_context.get("status") in {"active", "awaiting_keeper_resolution"}:
+        recovery_blocked_reason = "当前追逐尚未结束"
+    elif any(
+        isinstance(candidate, dict) and candidate.get("pending_damage_context") is not None
+        for candidate in (session_snapshot.get("character_states") or {}).values()
+    ):
+        recovery_blocked_reason = "仍有待结算伤害"
     character_states = keeper_view.get("visible_character_states_by_actor") or {}
     items: list[str] = []
     for actor_id, state in character_states.items():
         if not isinstance(state, dict):
             continue
+        participant = participants.get(str(actor_id)) or {}
+        character = participant.get("character") or {}
+        attributes = character.get("attributes") or {}
+        max_hit_points = character.get("max_hit_points")
+        if max_hit_points is None:
+            max_hit_points = max(
+                1,
+                (int(attributes.get("constitution") or 0) + int(attributes.get("size") or 0))
+                // 10,
+            )
+        current_hit_points = int(state.get("current_hit_points") or 0)
         if not any(
             bool(state.get(key))
             for key in (
@@ -2274,9 +2298,9 @@ def _render_keeper_wound_follow_up_panel(
                 "is_stable",
                 "death_confirmed",
             )
-        ):
+        ) and current_hit_points >= int(max_hit_points):
             continue
-        actor_name = participants.get(str(actor_id), str(actor_id))
+        actor_name = str(participant.get("display_name") or actor_id)
         state_label = _render_wound_state_label_from_payload(state)
         hp_value = state.get("current_hit_points", "—")
         actions = ""
@@ -2300,16 +2324,74 @@ def _render_keeper_wound_follow_up_panel(
               </form>
             </div>
             """
+        caregiver_options = '<option value="">无额外医学照护</option>' + "".join(
+            f'<option value="{escape(candidate_id)}">{escape(str(candidate.get("display_name") or candidate_id))}（医学 {escape(str(((candidate.get("character") or {}).get("skills") or {}).get("医学")))})</option>'
+            for candidate_id, candidate in participants.items()
+            if int((((candidate.get("character") or {}).get("skills") or {}).get("医学") or 0)) > 0
+        )
+        emergency_state = (
+            state.get("death_confirmed")
+            or state.get("is_dying")
+            or state.get("rescue_window_open")
+            or (state.get("is_unconscious") and not state.get("is_stable"))
+        )
+        if recovery_blocked_reason is not None:
+            recovery_actions = f'<p class="meta-line">恢复暂不可用：{escape(recovery_blocked_reason)}</p>'
+        elif emergency_state:
+            recovery_actions = '<p class="meta-line">请先完成急救与危急伤势裁定。</p>'
+        elif state.get("heavy_wound_active"):
+            recovery_actions = f"""
+              <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/wounds/{escape(str(actor_id))}/recover#wound-follow-up" data-submit-label="检定中...">
+                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(session_snapshot.get('state_version') or 0))}" />
+                <input type="hidden" name="elapsed_days" value="7" />
+                <label>休养环境
+                  <select name="rest_quality">
+                    <option value="standard">一般休养</option>
+                    <option value="good">良好休养（奖励骰）</option>
+                    <option value="poor">恶劣休养（惩罚骰）</option>
+                  </select>
+                </label>
+                <label>医学照护<select name="medical_caregiver_actor_id">{caregiver_options}</select></label>
+                <label><input type="checkbox" name="elapsed_interval_confirmed" value="true" required> Keeper 确认游戏内已完整经过 7 天</label>
+                <button type="submit">进行每周重伤恢复检定</button>
+              </form>
+            """
+        else:
+            recovery_actions = f"""
+              <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/wounds/{escape(str(actor_id))}/recover#wound-follow-up" data-submit-label="记录中...">
+                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(session_snapshot.get('state_version') or 0))}" />
+                <input type="hidden" name="rest_quality" value="standard" />
+                <label>休养天数<input type="number" name="elapsed_days" value="1" min="1" max="30" required></label>
+                <label><input type="checkbox" name="elapsed_interval_confirmed" value="true" required> Keeper 确认上述游戏内时间已经经过</label>
+                <button type="submit">记录普通伤势恢复</button>
+              </form>
+            """
+        latest_recovery = (state.get("wound_recovery_history") or [])[-1:]
+        latest_recovery_html = ""
+        if latest_recovery:
+            recovery = latest_recovery[0]
+            latest_recovery_html = (
+                '<p class="meta-line">最近恢复：'
+                f'{escape(str(recovery.get("elapsed_days") or "—"))} 天 · '
+                f'+{escape(str(recovery.get("hp_recovered") or 0))} HP · '
+                f'{escape(str(recovery.get("hp_before") or 0))} → {escape(str(recovery.get("hp_after") or 0))}</p>'
+            )
         items.append(
             f"""
             <article class="activity-item">
               <div class="activity-header">
                 <h3>{escape(actor_name)}</h3>
               </div>
-              <p class="meta-line">HP：{escape(str(hp_value))}</p>
+              <p class="meta-line">HP：{escape(str(hp_value))} / {escape(str(max_hit_points))}</p>
               <p class="meta-line">伤势状态：{escape(state_label)}</p>
               <p class="meta-line">短时抢救窗口：{escape(_render_rescue_window_label_from_payload(state))}</p>
+              {latest_recovery_html}
               {actions}
+              <h4>Keeper 监督的伤势恢复</h4>
+              <p class="meta-line">规则锚点：COC7 核心规则书 v1.2.1 · p96；人物卡伤势与恢复栏。</p>
+              {recovery_actions}
             </article>
             """
         )
@@ -3819,6 +3901,17 @@ def _render_investigator_character_panel(
     skill_summary = " · ".join(
         f"{skill} {score}" for skill, score in top_skills
     )
+    latest_recovery = (own_character_state.get("wound_recovery_history") or [])[-1:]
+    latest_recovery_html = ""
+    if latest_recovery:
+        recovery = latest_recovery[0]
+        latest_recovery_html = (
+            '<p class="meta-line">最近伤势恢复：'
+            f'{escape(str(recovery.get("elapsed_days") or "—"))} 天 · '
+            f'+{escape(str(recovery.get("hp_recovered") or 0))} HP · '
+            f'{escape(str(recovery.get("hp_before") or 0))} → '
+            f'{escape(str(recovery.get("hp_after") or 0))}；由 Keeper 确认。</p>'
+        )
     return f"""
       <p class="meta-line">角色：{escape(str(viewer_name))}</p>
       <p class="meta-line">当前场景：{escape(str(scene_title))}</p>
@@ -3832,6 +3925,7 @@ def _render_investigator_character_panel(
         <li>MP：{escape(str(own_character_state.get('current_magic_points', '—')))}</li>
         <li>SAN：{escape(str(own_character_state.get('current_sanity', '—')))}</li>
       </ul>
+      {latest_recovery_html}
       {
           f'<p class="meta-line">关键属性：{escape(attribute_summary)}</p>'
           if attribute_summary
@@ -4611,6 +4705,45 @@ async def resolve_keeper_wound_status_via_dashboard(
             KeeperWoundResolutionRequest(
                 operator_id=form.get("operator_id", ""),
                 resolution=_normalize_form_text(form.get("resolution")) or "",
+            ),
+        )
+        return _render_keeper_dashboard_from_service(
+            service=service,
+            session_id=session_id,
+            notice=response.message,
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_playtest_exception(
+            _render_keeper_dashboard_from_service,
+            exc=exc,
+            service=service,
+            session_id=session_id,
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/wounds/{actor_id}/recover", response_class=HTMLResponse)
+async def record_keeper_wound_recovery_via_dashboard(
+    session_id: str,
+    actor_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.record_keeper_wound_recovery(
+            session_id,
+            actor_id,
+            KeeperWoundRecoveryRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                elapsed_days=int(form.get("elapsed_days") or 0),
+                rest_quality=_normalize_form_text(form.get("rest_quality")) or "standard",
+                medical_caregiver_actor_id=(
+                    _normalize_form_text(form.get("medical_caregiver_actor_id")) or None
+                ),
+                elapsed_interval_confirmed=(
+                    _normalize_form_text(form.get("elapsed_interval_confirmed")) == "true"
+                ),
             ),
         )
         return _render_keeper_dashboard_from_service(

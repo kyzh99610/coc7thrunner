@@ -118,6 +118,8 @@ from coc_runner.domain.models import (
     KeeperSanCheckPromptRequest,
     KeeperSanCheckPromptResponse,
     KeeperWoundResolution,
+    KeeperWoundRecoveryRequest,
+    KeeperWoundRecoveryResponse,
     KeeperWoundResolutionRequest,
     KeeperWoundResolutionResponse,
     KeeperLiveControlResponse,
@@ -198,6 +200,15 @@ from coc_runner.domain.models import (
     VisibilityEffectTarget,
     ViewerRole,
     VisibilityScope,
+    WoundRecoveryRecord,
+)
+from coc_runner.domain.recovery import (
+    RecoveryRestQuality,
+    WOUND_RECOVERY_RULE_REFERENCE,
+    WOUND_RECOVERY_SHEET_REFERENCE,
+    recovery_dice_expression_for_outcome,
+    resolve_recovery_check_modifier,
+    resolve_wound_recovery,
 )
 from coc_runner.application.template_card_import import (
     build_character_hook_seed_request_from_template_card,
@@ -6055,6 +6066,343 @@ class SessionService:
                     code="keeper_wound_resolution_invalid",
                     message=message,
                     scope="keeper_wound_resolution_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def record_keeper_wound_recovery(
+        self,
+        session_id: str,
+        actor_id: str,
+        request: KeeperWoundRecoveryRequest,
+    ) -> KeeperWoundRecoveryResponse:
+        error_language = self._resolve_language(request.language_preference)
+        try:
+            session = self._load_session(session_id, language=error_language)
+        except LookupError as exc:
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="keeper_wound_recovery_session_not_found",
+                    message=self._message("session_not_found", error_language, session_id=session_id),
+                    scope="keeper_wound_recovery_session",
+                    session_id=session_id,
+                    actor_id=actor_id,
+                )
+            ) from exc
+
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "actor_id": actor_id,
+            "operator_id": request.operator_id,
+        }
+        try:
+            self._authorize_operator(
+                session,
+                operator_id=request.operator_id,
+                language=effective_language,
+                error_detail=build_session_action_error_detail(
+                    code="keeper_wound_recovery_operator_not_authorized",
+                    message=self._message("operator_not_authorized", effective_language),
+                    scope="keeper_wound_recovery_operator",
+                    **error_context,
+                ),
+            )
+            if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+                raise ValueError(
+                    self._message("keeper_wound_recovery_session_unavailable", effective_language)
+                )
+            if session.combat_context is not None and session.combat_context.status == CombatStatus.ACTIVE:
+                raise ValueError(
+                    self._message("keeper_wound_recovery_combat_active", effective_language)
+                )
+            if session.chase_context is not None and session.chase_context.status in {
+                ChaseStatus.ACTIVE,
+                ChaseStatus.AWAITING_KEEPER_RESOLUTION,
+            }:
+                raise ValueError(
+                    self._message("keeper_wound_recovery_chase_active", effective_language)
+                )
+            if any(
+                state.pending_damage_context is not None
+                for state in session.character_states.values()
+            ):
+                raise ValueError(
+                    self._message("keeper_wound_recovery_pending_damage", effective_language)
+                )
+            if not request.elapsed_interval_confirmed:
+                raise ValueError(
+                    self._message("keeper_wound_recovery_interval_unconfirmed", effective_language)
+                )
+
+            target = self._get_participant(session, actor_id, language=effective_language)
+            current_time = datetime.now(timezone.utc)
+            target_state = self._ensure_character_state(
+                session,
+                actor_id=actor_id,
+                current_time=current_time,
+                language=effective_language,
+            )
+            if target_state.death_confirmed:
+                raise ValueError(
+                    self._message("keeper_wound_recovery_target_deceased", effective_language)
+                )
+            if target_state.is_dying or target_state.rescue_window_open:
+                raise ValueError(
+                    self._message("keeper_wound_recovery_target_dying", effective_language)
+                )
+            if target_state.is_unconscious and not target_state.is_stable:
+                raise ValueError(
+                    self._message("keeper_wound_recovery_target_unstable", effective_language)
+                )
+            if target_state.current_hit_points >= target.character.max_hit_points:
+                raise ValueError(
+                    self._message("keeper_wound_recovery_target_full_hp", effective_language)
+                )
+            if not target_state.heavy_wound_active and (
+                request.rest_quality != RecoveryRestQuality.STANDARD
+                or request.medical_caregiver_actor_id is not None
+            ):
+                raise ValueError(
+                    self._message("keeper_wound_recovery_regular_options", effective_language)
+                )
+            if target_state.heavy_wound_active and request.elapsed_days != 7:
+                raise ValueError(
+                    self._message("keeper_wound_recovery_major_requires_week", effective_language)
+                )
+
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            caregiver = None
+            medical_skill_roll = None
+            if request.medical_caregiver_actor_id is not None:
+                caregiver = self._get_participant(
+                    session,
+                    request.medical_caregiver_actor_id,
+                    language=effective_language,
+                )
+                medicine_value = int(caregiver.character.skills.get("医学", 0))
+                if medicine_value <= 0:
+                    raise ValueError(
+                        self._message(
+                            "keeper_wound_recovery_caregiver_unqualified",
+                            effective_language,
+                            caregiver_name=caregiver.display_name,
+                        )
+                    )
+                medical_skill_roll = self._execute_dice_check(
+                    session_id=session.session_id,
+                    actor_id=caregiver.actor_id,
+                    check_kind=DiceCheckKind.SKILL,
+                    label="医学",
+                    target_value=medicine_value,
+                    language=effective_language,
+                ).roll
+
+            constitution_roll = None
+            bonus_dice = 0
+            penalty_dice = 0
+            recovery_die_results: tuple[int, ...] = ()
+            constitution_outcome = None
+            if target_state.heavy_wound_active:
+                bonus_dice, penalty_dice = resolve_recovery_check_modifier(
+                    rest_quality=request.rest_quality,
+                    medical_outcome=(
+                        medical_skill_roll.outcome if medical_skill_roll is not None else None
+                    ),
+                )
+                constitution_roll = self._execute_dice_check(
+                    session_id=session.session_id,
+                    actor_id=actor_id,
+                    check_kind=DiceCheckKind.ATTRIBUTE,
+                    label=self._attribute_check_label("constitution"),
+                    target_value=target.character.attributes.constitution,
+                    language=effective_language,
+                    bonus_dice=bonus_dice,
+                    penalty_dice=penalty_dice,
+                ).roll
+                constitution_outcome = constitution_roll.outcome
+                recovery_expression = recovery_dice_expression_for_outcome(constitution_outcome)
+                recovery_die_count = {None: 0, "1d3": 1, "2d3": 2}[recovery_expression]
+                recovery_die_results = tuple(
+                    roll_damage_expression("1d3") for _ in range(recovery_die_count)
+                )
+
+            resolution = resolve_wound_recovery(
+                current_hit_points=target_state.current_hit_points,
+                max_hit_points=target.character.max_hit_points,
+                heavy_wound_active=target_state.heavy_wound_active,
+                elapsed_days=request.elapsed_days,
+                constitution_outcome=constitution_outcome,
+                recovery_die_results=recovery_die_results,
+            )
+            target_state.current_hit_points = resolution.hp_after
+            recovered_from_stable_unconsciousness = (
+                resolution.hp_recovered > 0 and target_state.is_stable
+            )
+            self._apply_humane_wound_state(
+                target_state,
+                heavy_wound=resolution.heavy_wound_after,
+                unconscious=(
+                    False if recovered_from_stable_unconsciousness else target_state.is_unconscious
+                ),
+                dying=False,
+                stable=(False if recovered_from_stable_unconsciousness else target_state.is_stable),
+                rescue_window_open=False,
+                death_confirmed=False,
+                current_time=current_time,
+            )
+            recovery_record = WoundRecoveryRecord(
+                track=resolution.track,
+                elapsed_days=request.elapsed_days,
+                rest_quality=request.rest_quality,
+                medical_caregiver_actor_id=(caregiver.actor_id if caregiver is not None else None),
+                medical_caregiver_name=(caregiver.display_name if caregiver is not None else None),
+                medical_skill_roll=medical_skill_roll,
+                constitution_roll=constitution_roll,
+                recovery_dice_expression=resolution.recovery_dice_expression,
+                recovery_die_results=list(recovery_die_results),
+                bonus_dice=bonus_dice,
+                penalty_dice=penalty_dice,
+                hp_before=resolution.hp_before,
+                hp_recovered=resolution.hp_recovered,
+                hp_after=resolution.hp_after,
+                max_hit_points=resolution.max_hit_points,
+                heavy_wound_before=resolution.heavy_wound_before,
+                heavy_wound_after=resolution.heavy_wound_after,
+                recorded_by_operator_id=request.operator_id,
+                rules_reference=WOUND_RECOVERY_RULE_REFERENCE,
+                character_sheet_reference=WOUND_RECOVERY_SHEET_REFERENCE,
+                created_at=current_time,
+            )
+            target_state.wound_recovery_history = [
+                *target_state.wound_recovery_history[-49:],
+                recovery_record,
+            ]
+            event_text = self._message(
+                "keeper_wound_recovery_recorded",
+                effective_language,
+                actor_name=target.display_name,
+                elapsed_days=request.elapsed_days,
+                hp_recovered=resolution.hp_recovered,
+                hp_before=resolution.hp_before,
+                hp_after=resolution.hp_after,
+                wound_status=(
+                    self._message("keeper_wound_recovery_still_major", effective_language)
+                    if resolution.heavy_wound_after
+                    else self._message("keeper_wound_recovery_not_major", effective_language)
+                ),
+            )
+            visible_to = [actor_id]
+            if caregiver is not None and caregiver.actor_id != actor_id:
+                visible_to.append(caregiver.actor_id)
+            authoritative_event = SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=(
+                    VisibilityScope.SHARED_SUBSET
+                    if len(visible_to) > 1
+                    else VisibilityScope.INVESTIGATOR_PRIVATE
+                ),
+                visible_to=visible_to,
+                text=event_text,
+                structured_payload={
+                    "control_type": "keeper_wound_recovery",
+                    "target_actor_id": actor_id,
+                    "track": resolution.track.value,
+                    "elapsed_days": request.elapsed_days,
+                    "hp_before": resolution.hp_before,
+                    "hp_recovered": resolution.hp_recovered,
+                    "hp_after": resolution.hp_after,
+                    "heavy_wound_after": resolution.heavy_wound_after,
+                    "rules_reference": WOUND_RECOVERY_RULE_REFERENCE,
+                },
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            session.timeline.append(authoritative_event)
+            self._update_combat_follow_up_prompts_for_actor(
+                session=session,
+                actor_id=actor_id,
+                actor_name=target.display_name,
+                current_time=current_time,
+                note=event_text,
+                mark_completed=(
+                    not resolution.heavy_wound_after and not target_state.is_unconscious
+                ),
+                prompt_text=(
+                    f"{target.display_name}仍在重伤恢复期，等待下一周恢复检定"
+                    if resolution.heavy_wound_after
+                    else f"{target.display_name}伤势恢复已由 KP 确认"
+                ),
+                language=effective_language,
+            )
+            session.audit_log.append(
+                AuditLogEntry(
+                    action=AuditActionType.KEEPER_LIVE_CONTROL,
+                    actor_id=request.operator_id,
+                    subject_id=actor_id,
+                    session_version=expected_version + 1,
+                    details={
+                        "control_type": "keeper_wound_recovery",
+                        "recovery_id": recovery_record.recovery_id,
+                        "track": resolution.track.value,
+                        "elapsed_days": request.elapsed_days,
+                        "hp_recovered": resolution.hp_recovered,
+                        "heavy_wound_after": resolution.heavy_wound_after,
+                    },
+                    created_at=current_time,
+                )
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_wound_recovery",
+                language=effective_language,
+            )
+            return KeeperWoundRecoveryResponse(
+                message=event_text,
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                actor_id=actor_id,
+                actor_name=target.display_name,
+                recovery=recovery_record,
+                authoritative_event=authoritative_event,
+            )
+        except ConflictError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "state_conflict",
+                effective_language,
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="keeper_wound_recovery_state_conflict",
+                    message=message,
+                    scope="keeper_wound_recovery_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "keeper_wound_recovery_invalid",
+                effective_language,
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="keeper_wound_recovery_invalid",
+                    message=message,
+                    scope="keeper_wound_recovery_request",
                     **error_context,
                 )
             ) from exc
@@ -13118,6 +13466,22 @@ class SessionService:
             "keeper_wound_prompt_note_rescue_window_kept": "KP 已继续保留其短时抢救窗口。",
             "keeper_wound_prompt_note_stabilized": "KP 已将其稳定为昏迷状态。",
             "keeper_wound_prompt_note_death_confirmed": "KP 已确认其死亡。",
+            "keeper_wound_recovery_recorded": "Keeper 确认{actor_name}经过 {elapsed_days} 天休养，恢复 {hp_recovered} HP（{hp_before} → {hp_after}）；{wound_status}。",
+            "keeper_wound_recovery_still_major": "重伤仍在",
+            "keeper_wound_recovery_not_major": "当前不再是重伤",
+            "keeper_wound_recovery_invalid": "伤势恢复记录参数无效",
+            "keeper_wound_recovery_session_unavailable": "只有进行中或已暂停的会话才能记录伤势恢复。",
+            "keeper_wound_recovery_combat_active": "当前战斗尚未结束，不能记录长期伤势恢复。",
+            "keeper_wound_recovery_chase_active": "当前追逐尚未结束，不能记录长期伤势恢复。",
+            "keeper_wound_recovery_pending_damage": "仍有待结算伤害，必须先完成伤害结算。",
+            "keeper_wound_recovery_interval_unconfirmed": "必须由 Keeper 明确确认游戏内休养时间已经经过。",
+            "keeper_wound_recovery_target_deceased": "目标已被确认为死亡，不能记录伤势恢复。",
+            "keeper_wound_recovery_target_dying": "目标仍处于濒死或抢救窗口，必须先完成急救与伤势裁定。",
+            "keeper_wound_recovery_target_unstable": "目标仍处于未稳定昏迷状态，必须先由 Keeper 完成伤势裁定。",
+            "keeper_wound_recovery_target_full_hp": "目标当前 HP 已满，不需要记录伤势恢复。",
+            "keeper_wound_recovery_regular_options": "一般伤势按每天 1 HP 恢复，不使用休养环境或医学奖励骰。",
+            "keeper_wound_recovery_major_requires_week": "重伤恢复必须由 Keeper 按完整 7 天为一个周期记录。",
+            "keeper_wound_recovery_caregiver_unqualified": "{caregiver_name}没有可用于本次照护的医学技能。",
             "dice_backend_unavailable": "当前可选判定后端不可用，且没有安全的本地回退可用。",
             "san_check_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消理智检定请求。",
             "san_check_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 理智检定请求。",
@@ -13370,6 +13734,22 @@ class SessionService:
             "keeper_wound_prompt_note_rescue_window_kept": "KP kept the actor's short rescue window open.",
             "keeper_wound_prompt_note_stabilized": "KP stabilized the actor into unconsciousness.",
             "keeper_wound_prompt_note_death_confirmed": "KP confirmed the actor's death.",
+            "keeper_wound_recovery_recorded": "The Keeper confirmed {elapsed_days} days of recovery for {actor_name}, restoring {hp_recovered} HP ({hp_before} -> {hp_after}); {wound_status}.",
+            "keeper_wound_recovery_still_major": "the major wound remains",
+            "keeper_wound_recovery_not_major": "the character is no longer major-wounded",
+            "keeper_wound_recovery_invalid": "Wound recovery record is invalid",
+            "keeper_wound_recovery_session_unavailable": "Wound recovery can only be recorded for active or paused sessions.",
+            "keeper_wound_recovery_combat_active": "Long-term wound recovery cannot be recorded while combat is active.",
+            "keeper_wound_recovery_chase_active": "Long-term wound recovery cannot be recorded while a chase is active.",
+            "keeper_wound_recovery_pending_damage": "Pending damage must be resolved before wound recovery.",
+            "keeper_wound_recovery_interval_unconfirmed": "The Keeper must explicitly confirm that the in-game recovery interval elapsed.",
+            "keeper_wound_recovery_target_deceased": "The target was confirmed dead and cannot recover wounds.",
+            "keeper_wound_recovery_target_dying": "The target is still dying or inside a rescue window; resolve emergency care first.",
+            "keeper_wound_recovery_target_unstable": "The target is unconscious and unstable; Keeper wound adjudication is required first.",
+            "keeper_wound_recovery_target_full_hp": "The target is already at full HP.",
+            "keeper_wound_recovery_regular_options": "Regular damage recovers at 1 HP per day and does not use rest or Medicine modifiers.",
+            "keeper_wound_recovery_major_requires_week": "Major wound recovery must be recorded one complete seven-day interval at a time.",
+            "keeper_wound_recovery_caregiver_unqualified": "{caregiver_name} has no Medicine skill available for this care.",
             "dice_backend_unavailable": "The optional dice backend is unavailable and no safe local fallback is configured.",
             "san_check_prompt_operator_not_authorized": "Only the session Keeper may create or cancel SAN check requests.",
             "san_check_prompt_session_not_active": "Keeper SAN check requests may only be created or resolved while the session is active.",
