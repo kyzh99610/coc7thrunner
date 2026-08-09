@@ -74,6 +74,7 @@ from coc_runner.application.local_llm_service import (
     LocalLLMService,
 )
 from coc_runner.application.session_service import SessionService
+from coc_runner.domain.combat import CombatEndReason, CombatStatus
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
@@ -83,6 +84,7 @@ from coc_runner.domain.models import (
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
+    EndCombatContextRequest,
     InvestigatorAttributeCheckRequest,
     InvestigatorChaseActionRequest,
     InvestigatorView,
@@ -2011,7 +2013,11 @@ def _build_keeper_assistant_context(
             for objective in list(workflow.get("unresolved_objectives") or [])[:5]
         ],
         "combat": {
-            "current_actor_id": (snapshot.get("combat_context") or {}).get("current_actor_id"),
+            "status": _combat_context_status(snapshot.get("combat_context") or {}),
+            "end_reason": (snapshot.get("combat_context") or {}).get("end_reason"),
+            "current_actor_id": _active_combat_actor_id(
+                snapshot.get("combat_context") or {}
+            ),
             "round_number": (snapshot.get("combat_context") or {}).get("round_number"),
             "turn_order_count": len((snapshot.get("combat_context") or {}).get("turn_order") or []),
         },
@@ -2092,7 +2098,11 @@ def _build_keeper_narrative_context(
             limit=4,
         ),
         "combat": {
-            "current_actor_id": (snapshot.get("combat_context") or {}).get("current_actor_id"),
+            "status": _combat_context_status(snapshot.get("combat_context") or {}),
+            "end_reason": (snapshot.get("combat_context") or {}).get("end_reason"),
+            "current_actor_id": _active_combat_actor_id(
+                snapshot.get("combat_context") or {}
+            ),
             "round_number": (snapshot.get("combat_context") or {}).get("round_number"),
             "turn_order_count": len((snapshot.get("combat_context") or {}).get("turn_order") or []),
         },
@@ -2767,7 +2777,9 @@ def _build_experimental_ai_investigator_demo_context(
             "status_flags": status_flags,
         },
         "combat": {
-            "current_actor_id": combat_context.get("current_actor_id"),
+            "status": _combat_context_status(combat_context),
+            "end_reason": combat_context.get("end_reason"),
+            "current_actor_id": _active_combat_actor_id(combat_context),
             "round_number": combat_context.get("round_number"),
             "turn_order_count": len(combat_context.get("turn_order") or []),
         },
@@ -4507,6 +4519,19 @@ def _render_experimental_investigator_input_block(
     clues = list(investigator_view.get("visible_clues") or [])
     events = list(investigator_view.get("recent_events") or [])
     combat = investigator_view.get("combat") or {}
+    combat_status = str(combat.get("status") or "")
+    if combat_status == CombatStatus.RESOLVED.value:
+        combat_summary = (
+            f"战斗已结束：{_combat_end_reason_label(combat.get('end_reason'))} / "
+            f"结束轮次 {combat.get('round_number') or '—'}"
+        )
+    elif combat_status == CombatStatus.ACTIVE.value:
+        combat_summary = (
+            f"当前行动者 {combat.get('current_actor_id') or '无'} / "
+            f"回合 {combat.get('round_number') or '—'}"
+        )
+    else:
+        combat_summary = "未建立战斗顺序"
     flags = " / ".join(str(item) for item in own_state.get("status_flags") or []) or "无额外状态"
     clue_html = "".join(
         f"<li>{escape(str(item.get('title') or '线索'))}：{escape(str(item.get('summary') or ''))}</li>"
@@ -4530,7 +4555,7 @@ def _render_experimental_investigator_input_block(
           <li>当前场景：{escape(str(session.get('current_scene') or '未知场景'))}</li>
           <li>角色状态：HP {escape(str(own_state.get('current_hit_points') or '—'))} / SAN {escape(str(own_state.get('current_sanity') or '—'))}</li>
           <li>当前 flags：{escape(flags)}</li>
-          <li>战斗摘要：当前行动者 {escape(str(combat.get('current_actor_id') or '无'))} / 回合 {escape(str(combat.get('round_number') or '—'))}</li>
+          <li>战斗摘要：{escape(combat_summary)}</li>
         </ul>
         <p class="meta-line">可见线索</p>
         {f'<ul class="meta-list">{clue_html}</ul>' if clue_html else '<p class="empty">当前没有可见线索摘要。</p>'}
@@ -6226,7 +6251,7 @@ def _render_session_card(session: dict[str, Any]) -> str:
     active_prompt_count = len(progress_state.get("queued_kp_prompts") or [])
     active_objective_count = len(progress_state.get("active_scene_objectives") or [])
     combat_context = session.get("combat_context") or {}
-    current_actor = combat_context.get("current_actor_id")
+    combat_label = _combat_context_display_label(combat_context)
     return f"""
       <article class="list-card">
         <div class="list-head">
@@ -6241,7 +6266,7 @@ def _render_session_card(session: dict[str, Any]) -> str:
           <li>当前 beat：<span class="mono">{escape(str(beat_id or '无'))}</span> / {escape(str(beat_title or '未命名节点'))}</li>
           <li>调查员：{escape(str(len(investigators)))}</li>
           <li>待处理提示 / 目标：{escape(str(active_prompt_count))} / {escape(str(active_objective_count))}</li>
-          <li>战斗上下文：{escape(str(current_actor or '未建立'))}</li>
+          <li>战斗上下文：{escape(combat_label)}</li>
         </ul>
         <div class="toolbar">
           <a class="button-link ghost" href="/app/sessions/{escape(session_id)}">总览</a>
@@ -9968,10 +9993,19 @@ def _render_session_overview_human_surface(
     current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
     current_scene_payload = snapshot.get("current_scene") or {}
     combat_context = snapshot.get("combat_context") or {}
-    current_actor_id = str(combat_context.get("current_actor_id") or "")
+    combat_status = str(combat_context.get("status") or CombatStatus.ACTIVE.value)
+    current_actor_id = (
+        str(combat_context.get("current_actor_id") or "")
+        if combat_status == CombatStatus.ACTIVE.value
+        else ""
+    )
     current_actor_name = str(
         (participant_by_id.get(current_actor_id) or {}).get("display_name")
-        or "尚未指定"
+        or (
+            f"战斗已结束：{_combat_end_reason_label(combat_context.get('end_reason'))}"
+            if combat_status == CombatStatus.RESOLVED.value
+            else "尚未指定"
+        )
     )
     clues = [
         item
@@ -10232,7 +10266,10 @@ def _render_session_overview_page(*, session_id: str, snapshot: dict[str, Any]) 
     current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
     progress_state = snapshot.get("progress_state") or {}
     combat_context = snapshot.get("combat_context") or {}
-    current_actor = combat_context.get("current_actor_id")
+    combat_label = _combat_context_display_label(
+        combat_context,
+        participant_by_id=participant_by_id,
+    )
     clues = snapshot.get("scenario", {}).get("clues") or []
     shared_clues = [
         clue
@@ -10307,7 +10344,7 @@ def _render_session_overview_page(*, session_id: str, snapshot: dict[str, Any]) 
             </article>
             <article class="metric">
               <p class="metric-label">战斗</p>
-              <strong>{escape(str(current_actor or '未建立'))}</strong>
+              <strong>{escape(combat_label)}</strong>
               <span>{escape(str(combat_context.get('round_number') or '—'))} 回合</span>
             </article>
             <article class="metric">
@@ -10386,7 +10423,7 @@ def _render_session_overview_page(*, session_id: str, snapshot: dict[str, Any]) 
                 <li>当前场景：{escape(current_scene)}</li>
                 <li>当前 beat：<span class="mono">{escape(str(beat_id or '无'))}</span></li>
                 <li>beat 标题：{escape(str(beat_title or '未命名节点'))}</li>
-                <li>当前行动者：{escape(str(current_actor or '无'))}</li>
+                <li>战斗状态：{escape(combat_label)}</li>
               </ul>
             </section>
             <section class="surface">
@@ -10924,14 +10961,22 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
             f"state_version：{payload.get('state_version')}",
         ]
         return _render_feedback_panel(title="会话生命周期已更新", lines=lines)
-    if kind in {"combat_start", "combat_advance"}:
+    if kind in {"combat_start", "combat_advance", "combat_end"}:
         combat_context = payload.get("combat_context") or {}
-        lines = [
-            str(payload.get("message") or ""),
-            f"当前行动者：{combat_context.get('current_actor_id') or '未建立'}",
-            f"回合：{combat_context.get('round_number') or '—'}",
-            f"顺序人数：{len(combat_context.get('turn_order') or [])}",
-        ]
+        if kind == "combat_end":
+            lines = [
+                str(payload.get("message") or ""),
+                f"结束原因：{_combat_end_reason_label(combat_context.get('end_reason'))}",
+                f"结束轮次：{combat_context.get('round_number') or '—'}",
+                "伤势与理智状态继续保留；现在可以返回调查或开始追逐。",
+            ]
+        else:
+            lines = [
+                str(payload.get("message") or ""),
+                f"当前行动者：{combat_context.get('current_actor_id') or '未建立'}",
+                f"回合：{combat_context.get('round_number') or '—'}",
+                f"顺序人数：{len(combat_context.get('turn_order') or [])}",
+            ]
         return _render_feedback_panel(
             title="战斗流程已更新",
             lines=lines,
@@ -11276,6 +11321,43 @@ def _render_keeper_push_check_controls(
     """
 
 
+def _combat_end_reason_label(value: Any) -> str:
+    return {
+        CombatEndReason.THREAT_NEUTRALIZED.value: "威胁已解除",
+        CombatEndReason.OPPONENTS_WITHDREW.value: "对手已撤退",
+        CombatEndReason.INVESTIGATORS_WITHDREW.value: "调查员已撤离",
+        CombatEndReason.DEESCALATED.value: "局势已缓和",
+    }.get(str(value or ""), "Keeper 已结束战斗")
+
+
+def _combat_context_status(combat_context: Mapping[str, Any]) -> str | None:
+    if not combat_context:
+        return None
+    return str(combat_context.get("status") or CombatStatus.ACTIVE.value)
+
+
+def _active_combat_actor_id(combat_context: Mapping[str, Any]) -> str | None:
+    if _combat_context_status(combat_context) != CombatStatus.ACTIVE.value:
+        return None
+    actor_id = str(combat_context.get("current_actor_id") or "").strip()
+    return actor_id or None
+
+
+def _combat_context_display_label(
+    combat_context: Mapping[str, Any],
+    *,
+    participant_by_id: Mapping[str, Mapping[str, Any]] | None = None,
+) -> str:
+    status = _combat_context_status(combat_context)
+    if status is None:
+        return "未建立"
+    if status == CombatStatus.RESOLVED.value:
+        return f"战斗已结束：{_combat_end_reason_label(combat_context.get('end_reason'))}"
+    actor_id = _active_combat_actor_id(combat_context)
+    participant = (participant_by_id or {}).get(actor_id or "") or {}
+    return str(participant.get("display_name") or actor_id or "行动者未指定")
+
+
 def _render_keeper_combat_controls(
     *,
     session_id: str,
@@ -11290,6 +11372,7 @@ def _render_keeper_combat_controls(
     ]
     operator_id = _keeper_operator_id(snapshot)
     current_status = str(snapshot.get("status") or SessionStatus.PLANNED.value)
+    state_version = int(snapshot.get("state_version") or 0)
     if current_status != SessionStatus.ACTIVE.value:
         return """
           <article class="list-card">
@@ -11297,16 +11380,24 @@ def _render_keeper_combat_controls(
             <p>只有进行中的会话才能开始或推进战斗顺序。先在上方 lifecycle 区把会话切到 active。</p>
           </article>
         """
-    if not combat_context:
+    combat_status = str(combat_context.get("status") or CombatStatus.ACTIVE.value)
+    if not combat_context or combat_status == CombatStatus.RESOLVED.value:
         options = "".join(
             f'<option value="{escape(str(participant.get("actor_id") or ""))}">{escape(str(participant.get("display_name") or participant.get("actor_id") or "参与者"))}</option>'
             for participant in participants
             if participant.get("actor_id")
         )
+        previous_result = ""
+        if combat_context:
+            previous_result = f"""
+              <p class="meta-line">上一场战斗已结束：{escape(_combat_end_reason_label(combat_context.get('end_reason')))}</p>
+              <p class="helper">结束于第 {escape(str(combat_context.get('round_number') or '—'))} 轮；伤势状态仍保留，当前可以继续调查、开始追逐或建立新战斗。</p>
+            """
         return f"""
           <article class="list-card">
             <h3>Combat Control</h3>
-            <p>战斗未建立时，直接在 keeper workspace 内决定默认起始行动者。</p>
+            {previous_result}
+            <p>{'需要再次进入战斗时，可建立新的行动顺序。' if combat_context else '战斗未建立时，直接在 keeper workspace 内决定默认起始行动者。'}</p>
             <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/start">
               <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
               <label>
@@ -11334,6 +11425,20 @@ def _render_keeper_combat_controls(
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/advance">
           <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
           <button class="button-button secondary" type="submit">推进到下一位行动者</button>
+        </form>
+        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/end">
+          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+          <label>公开收尾原因
+            <select name="end_reason" required>
+              <option value="threat_neutralized">威胁已解除</option>
+              <option value="opponents_withdrew">对手已撤退</option>
+              <option value="investigators_withdrew">调查员已撤离</option>
+              <option value="deescalated">局势已缓和</option>
+            </select>
+          </label>
+          <p class="helper">若仍有待结算伤害，系统会拒绝收尾；伤势与急救状态不会被清除。</p>
+          <button class="button-button" type="submit">结束战斗并返回调查</button>
         </form>
       </article>
     """
@@ -11381,7 +11486,7 @@ def _render_keeper_chase_controls(
     start_disabled_reason = ""
     if session_status != SessionStatus.ACTIVE.value:
         start_disabled_reason = "只有进行中的会话才能开始追逐。"
-    elif combat:
+    elif _combat_context_status(combat) == CombatStatus.ACTIVE.value:
         start_disabled_reason = "当前战斗顺序尚未结束；战斗与追逐不能同时进行。"
     elif not candidate_options:
         start_disabled_reason = "当前没有可选的场景 NPC 或调查员目标。"
@@ -11634,7 +11739,7 @@ def _render_keeper_first_turn_human_surface(
         keeper_id=snapshot.get("keeper_id"),
     )
     combat_context = snapshot.get("combat_context") or {}
-    current_actor_id = str(combat_context.get("current_actor_id") or "")
+    current_actor_id = str(_active_combat_actor_id(combat_context) or "")
     current_actor = participant_by_id.get(current_actor_id) or {}
     focused_investigator = current_actor if current_actor_id else {}
     if not focused_investigator and investigators:
@@ -12094,7 +12199,8 @@ def _render_keeper_workspace_page(
         ]
     )
     current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
-    turn_order = combat_context.get("turn_order") or []
+    combat_active = _combat_context_status(combat_context) == CombatStatus.ACTIVE.value
+    turn_order = (combat_context.get("turn_order") or []) if combat_active else []
     next_actor = None
     if turn_order and combat_context.get("current_turn_index") is not None:
         current_index = int(combat_context.get("current_turn_index") or 0)
@@ -12334,7 +12440,8 @@ def _render_keeper_workspace_page(
                 <article class="list-card">
                   <h3>Combat Context</h3>
                   <ul class="meta-list">
-                    <li>当前行动者：{escape(str(combat_context.get('current_actor_id') or '未建立'))}</li>
+                    <li>状态：{escape(_combat_context_display_label(combat_context, participant_by_id=participant_by_id))}</li>
+                    <li>当前行动者：{escape(str(_active_combat_actor_id(combat_context) or '无'))}</li>
                     <li>下一位：{escape(str(next_actor or '无'))}</li>
                     <li>回合：{escape(str(combat_context.get('round_number') or '—'))}</li>
                     <li>参与顺序数：{escape(str(len(turn_order)))}</li>
@@ -13623,6 +13730,7 @@ def _render_investigator_first_turn_human_surface(
     own_character_state = view.get("own_character_state") or {}
     current_scene = view.get("current_scene") or {}
     combat_context = view.get("combat_context") or {}
+    combat_status = str(combat_context.get("status") or CombatStatus.ACTIVE.value)
     visible_clues = [
         clue
         for clue in (view.get("scenario") or {}).get("clues") or []
@@ -13652,10 +13760,18 @@ def _render_investigator_first_turn_human_surface(
         if visible_clues
         else '<p class="empty">你还没有新的公开线索。</p>'
     )
-    current_actor_id = str(combat_context.get("current_actor_id") or "")
+    current_actor_id = (
+        str(combat_context.get("current_actor_id") or "")
+        if combat_status == CombatStatus.ACTIVE.value
+        else ""
+    )
     current_actor_name = str(
         (participant_by_id.get(current_actor_id) or {}).get("display_name")
-        or "未建立战斗顺序"
+        or (
+            f"战斗已结束：{_combat_end_reason_label(combat_context.get('end_reason'))}"
+            if combat_status == CombatStatus.RESOLVED.value
+            else "未建立战斗顺序"
+        )
     )
     session_status = str(
         view.get("session_status")
@@ -13760,6 +13876,14 @@ def _render_investigator_workspace_page(
     ]
     current_scene = view.get("current_scene") or {}
     combat_context = view.get("combat_context") or {}
+    combat_status = str(combat_context.get("status") or CombatStatus.ACTIVE.value)
+    combat_status_label = (
+        f"战斗已结束：{_combat_end_reason_label(combat_context.get('end_reason'))}"
+        if combat_context and combat_status == CombatStatus.RESOLVED.value
+        else "战斗进行中"
+        if combat_context
+        else "未建立战斗顺序"
+    )
     legacy_href = f"/playtest/sessions/{session_id}/investigator/{viewer_id}"
     sidebar_snapshot = {
         "session_id": session_id,
@@ -13999,7 +14123,8 @@ def _render_investigator_workspace_page(
               </summary>
               <div class="collapsible-body">
                 <ul class="meta-list">
-                  <li>当前行动者：{escape(str((participant_by_id.get(str(combat_context.get('current_actor_id') or '')) or {}).get('display_name') or '未建立战斗顺序'))}</li>
+                  <li>战斗状态：{escape(combat_status_label)}</li>
+                  <li>当前行动者：{escape(str((participant_by_id.get(str(combat_context.get('current_actor_id') or '')) or {}).get('display_name') or ('—' if combat_status == CombatStatus.RESOLVED.value else '未建立战斗顺序')))}</li>
                   <li>当前回合：{escape(str(combat_context.get('round_number') or '—'))}</li>
                   <li>顺序人数：{escape(str(len(combat_context.get('turn_order') or [])))}</li>
                   <li>会话状态：{escape(_status_label(session_status))}</li>
@@ -18331,6 +18456,50 @@ async def web_app_keeper_combat_advance(
             local_llm_service=local_llm_service,
             notice=response.message,
             action_result={"kind": "combat_advance", "payload": response.model_dump(mode="json")},
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/combat/end", response_class=HTMLResponse)
+async def web_app_keeper_combat_end(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.end_combat_context(
+            session_id,
+            EndCombatContextRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                end_reason=CombatEndReason(
+                    _normalize_form_text(form.get("end_reason")) or ""
+                ),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={"kind": "combat_end", "payload": response.model_dump(mode="json")},
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(

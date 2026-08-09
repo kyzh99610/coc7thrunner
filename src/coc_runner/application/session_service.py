@@ -16,6 +16,7 @@ from coc_runner.domain.chase import (
     apply_chase_gap_delta,
     resolve_chase_gap_delta,
 )
+from coc_runner.domain.combat import CombatEndReason, CombatStatus
 from coc_runner.domain.dice import (
     AttackDefenseMode,
     AttackResolution,
@@ -68,6 +69,8 @@ from coc_runner.domain.models import (
     CreateCheckpointResponse,
     DeleteCheckpointResponse,
     DraftAction,
+    EndCombatContextRequest,
+    EndCombatContextResponse,
     EffectContractOrigin,
     EventType,
     InventoryEffect,
@@ -2128,14 +2131,20 @@ class SessionService:
                 highlights.append(title)
         return highlights[:3]
 
-    @staticmethod
+    @classmethod
     def _build_keeper_context_pack_combat_summary(
+        cls,
         *,
         session: SessionState,
         participant_by_id: dict[str, str],
     ) -> KeeperContextPackCombatSummary:
         combat_context = session.combat_context
-        current_actor_id = combat_context.current_actor_id if combat_context is not None else None
+        combat_active = bool(
+            combat_context is not None and combat_context.status == CombatStatus.ACTIVE
+        )
+        current_actor_id = (
+            combat_context.current_actor_id if combat_active and combat_context is not None else None
+        )
         turn_order_count = len(combat_context.turn_order) if combat_context is not None else 0
         wound_follow_up_count = sum(
             1
@@ -2156,7 +2165,8 @@ class SessionService:
             if state.pending_damage_context is not None
         )
         in_combat = bool(
-            combat_context is not None
+            combat_active
+            and combat_context is not None
             and (current_actor_id or turn_order_count or combat_context.round_number)
         )
         if in_combat:
@@ -2164,6 +2174,18 @@ class SessionService:
                 f"战斗进行中：round {combat_context.round_number or '—'}，当前行动者 "
                 f"{participant_by_id.get(current_actor_id or '', current_actor_id or '未建立')}。"
             )
+        elif combat_context is not None and combat_context.status == CombatStatus.RESOLVED:
+            end_reason = (
+                cls._combat_end_reason_label(
+                    combat_context.end_reason,
+                    session.language_preference,
+                )
+                if combat_context.end_reason is not None
+                else "Keeper 已结束战斗"
+            )
+            summary_line = f"上一场战斗已结束：{end_reason}。"
+            if wound_follow_up_count:
+                summary_line += f"仍有 {wound_follow_up_count} 条伤势 / 抢救 follow-up。"
         elif wound_follow_up_count:
             summary_line = f"当前没有战斗顺序，但仍有 {wound_follow_up_count} 条伤势 / 抢救 follow-up。"
         else:
@@ -4293,6 +4315,11 @@ class SessionService:
                 raise ValueError(self._message("combat_context_session_completed", effective_language))
             if session.status != SessionStatus.ACTIVE:
                 raise ValueError(self._message("combat_context_session_not_active", effective_language))
+            if (
+                session.combat_context is not None
+                and session.combat_context.status == CombatStatus.ACTIVE
+            ):
+                raise ConflictError(self._message("combat_context_already_active", effective_language))
             if session.chase_context is not None and session.chase_context.status in {
                 ChaseStatus.ACTIVE,
                 ChaseStatus.AWAITING_KEEPER_RESOLUTION,
@@ -4431,6 +4458,10 @@ class SessionService:
             )
             if session.combat_context is None or not session.combat_context.turn_order:
                 raise ValueError(self._message("combat_context_missing", effective_language))
+            if session.status != SessionStatus.ACTIVE:
+                raise ValueError(self._message("combat_context_session_not_active", effective_language))
+            if session.combat_context.status != CombatStatus.ACTIVE:
+                raise ConflictError(self._message("combat_context_already_resolved", effective_language))
 
             current_time = datetime.now(timezone.utc)
             expected_version = session.state_version
@@ -4502,6 +4533,158 @@ class SessionService:
                 )
             ) from exc
 
+    def end_combat_context(
+        self,
+        session_id: str,
+        request: EndCombatContextRequest,
+    ) -> EndCombatContextResponse:
+        error_language = self._resolve_language(request.language_preference)
+        try:
+            session = self._load_session(session_id, language=error_language)
+        except LookupError as exc:
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="combat_end_session_not_found",
+                    message=self._message("session_not_found", error_language, session_id=session_id),
+                    scope="combat_end_session",
+                    session_id=session_id,
+                    operator_id=request.operator_id,
+                )
+            ) from exc
+
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+        }
+        try:
+            self._authorize_operator(
+                session,
+                operator_id=request.operator_id,
+                language=effective_language,
+                error_detail=build_session_action_error_detail(
+                    code="combat_end_operator_not_authorized",
+                    message=self._message(
+                        "keeper_prompt_operator_not_authorized",
+                        effective_language,
+                    ),
+                    scope="combat_end_operator",
+                    **error_context,
+                ),
+            )
+            if session.status != SessionStatus.ACTIVE:
+                raise ValueError(self._message("combat_context_session_not_active", effective_language))
+            combat = session.combat_context
+            if combat is None or not combat.turn_order:
+                raise ValueError(self._message("combat_context_missing", effective_language))
+            if combat.status != CombatStatus.ACTIVE:
+                raise ConflictError(self._message("combat_context_already_resolved", effective_language))
+            pending_damage_actor_ids = sorted(
+                actor_id
+                for actor_id, state in session.character_states.items()
+                if state.pending_damage_context is not None
+            )
+            if pending_damage_actor_ids:
+                raise ValueError(
+                    self._message(
+                        "combat_context_pending_damage",
+                        effective_language,
+                        actor_ids=", ".join(pending_damage_actor_ids),
+                    )
+                )
+
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            current_time = datetime.now(timezone.utc)
+            combat.status = CombatStatus.RESOLVED
+            combat.end_reason = request.end_reason
+            combat.resolved_at = current_time
+            combat.resolved_by_operator_id = request.operator_id
+            event_text = self._message(
+                "combat_context_ended",
+                effective_language,
+                reason=self._combat_end_reason_label(request.end_reason, effective_language),
+            )
+            public_details = {
+                "control_type": "combat_end",
+                "end_reason": request.end_reason.value,
+                "round_number": combat.round_number,
+            }
+            session.timeline.append(
+                SessionEvent(
+                    event_type=EventType.MANUAL_ACTION,
+                    actor_id=request.operator_id,
+                    actor_type=ActorType.KEEPER,
+                    visibility_scope=VisibilityScope.PUBLIC,
+                    visible_to=[],
+                    text=event_text,
+                    structured_payload=public_details,
+                    is_authoritative=True,
+                    language_preference=effective_language,
+                    created_at=current_time,
+                )
+            )
+            session.audit_log.append(
+                AuditLogEntry(
+                    action=AuditActionType.KEEPER_LIVE_CONTROL,
+                    actor_id=request.operator_id,
+                    subject_id="combat_context",
+                    session_version=expected_version + 1,
+                    details={
+                        "combat_action": "end",
+                        **public_details,
+                    },
+                    created_at=current_time,
+                )
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="combat_context_ended",
+                language=effective_language,
+            )
+            return EndCombatContextResponse(
+                message=event_text,
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                combat_context=combat,
+            )
+        except ConflictError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "state_conflict",
+                effective_language,
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="combat_end_state_conflict",
+                    message=message,
+                    scope="combat_end_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "combat_context_invalid",
+                effective_language,
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="combat_end_invalid",
+                    message=message,
+                    scope="combat_end_request",
+                    **error_context,
+                )
+            ) from exc
+
     def start_chase_context(
         self,
         session_id: str,
@@ -4553,7 +4736,10 @@ class SessionService:
                 raise ValueError(self._message("chase_session_completed", effective_language))
             if session.status != SessionStatus.ACTIVE:
                 raise ValueError(self._message("chase_session_not_active", effective_language))
-            if session.combat_context is not None:
+            if (
+                session.combat_context is not None
+                and session.combat_context.status == CombatStatus.ACTIVE
+            ):
                 raise ValueError(self._message("chase_combat_active", effective_language))
             if session.chase_context is not None and session.chase_context.status in {
                 ChaseStatus.ACTIVE,
@@ -11758,6 +11944,25 @@ class SessionService:
             SessionStatus.COMPLETED: "completed",
         }[status]
 
+    @staticmethod
+    def _combat_end_reason_label(
+        reason: CombatEndReason,
+        language: LanguagePreference,
+    ) -> str:
+        if language == LanguagePreference.ZH_CN:
+            return {
+                CombatEndReason.THREAT_NEUTRALIZED: "威胁已解除",
+                CombatEndReason.OPPONENTS_WITHDREW: "对手已撤退",
+                CombatEndReason.INVESTIGATORS_WITHDREW: "调查员已撤离",
+                CombatEndReason.DEESCALATED: "局势已缓和",
+            }[reason]
+        return {
+            CombatEndReason.THREAT_NEUTRALIZED: "the threat was neutralized",
+            CombatEndReason.OPPONENTS_WITHDREW: "the opponents withdrew",
+            CombatEndReason.INVESTIGATORS_WITHDREW: "the investigators withdrew",
+            CombatEndReason.DEESCALATED: "the situation de-escalated",
+        }[reason]
+
     def _apply_scene_transition_effect(
         self,
         *,
@@ -12857,10 +13062,14 @@ class SessionService:
             "ranged_attack_invalid": "远程攻击参数无效",
             "combat_context_started": "已建立战斗顺序",
             "combat_turn_advanced": "已推进到下一位行动者",
+            "combat_context_ended": "战斗已结束：{reason}",
             "combat_context_session_completed": "本局已结束，当前页面不再建立新的战斗顺序。",
             "combat_context_session_not_active": "只有进行中的会话才能建立战斗顺序。",
             "combat_context_invalid": "战斗流程参数无效",
             "combat_context_missing": "当前还没有建立战斗顺序。",
+            "combat_context_already_active": "当前战斗仍在进行，不能重复开始。",
+            "combat_context_already_resolved": "这场战斗已经结束，不能重复推进或收尾。",
+            "combat_context_pending_damage": "仍有待结算伤害（{actor_ids}），请先完成确定性伤害结算。",
             "combat_context_no_participants": "当前没有可加入战斗顺序的参与者。",
             "combat_context_starting_actor_not_found": "起始行动者 {actor_id} 不在当前战斗参与者中。",
             "combat_chase_active": "当前追逐尚未结束，不能同时建立战斗顺序。",
@@ -13105,10 +13314,14 @@ class SessionService:
             "ranged_attack_invalid": "Ranged attack request is invalid",
             "combat_context_started": "Combat order was initialized",
             "combat_turn_advanced": "Advanced to the next acting combatant",
+            "combat_context_ended": "Combat ended: {reason}",
             "combat_context_session_completed": "This session is completed and does not allow starting a new combat order.",
             "combat_context_session_not_active": "Only active sessions may initialize a combat order.",
             "combat_context_invalid": "Combat flow request is invalid",
             "combat_context_missing": "No combat order has been initialized yet.",
+            "combat_context_already_active": "Combat is already active and cannot be started again.",
+            "combat_context_already_resolved": "This combat has already ended and cannot be advanced or ended again.",
+            "combat_context_pending_damage": "Pending deterministic damage remains for {actor_ids}; resolve it before ending combat.",
             "combat_context_no_participants": "There are no participants available for the combat order.",
             "combat_context_starting_actor_not_found": "Starting actor {actor_id} is not part of the current combat order.",
             "combat_chase_active": "An unresolved chase is active, so combat order cannot start at the same time.",

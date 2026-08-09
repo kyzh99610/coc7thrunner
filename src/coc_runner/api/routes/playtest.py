@@ -31,10 +31,12 @@ from coc_runner.api.routes.playtest_shared import (
 )
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
+from coc_runner.domain.combat import CombatEndReason, CombatStatus
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     AuditActionType,
     CreateCheckpointRequest,
+    EndCombatContextRequest,
     EventType,
     ImportCharacterHookSeedRequest,
     ImportSceneHookSeedRequest,
@@ -2140,6 +2142,15 @@ def _render_hook_materials_panel(
     """
 
 
+def _render_combat_end_reason_label(value: Any) -> str:
+    return {
+        CombatEndReason.THREAT_NEUTRALIZED.value: "威胁已解除",
+        CombatEndReason.OPPONENTS_WITHDREW.value: "对手已撤退",
+        CombatEndReason.INVESTIGATORS_WITHDREW.value: "调查员已撤离",
+        CombatEndReason.DEESCALATED.value: "局势已缓和",
+    }.get(str(value or ""), "KP 已结束战斗")
+
+
 def _render_keeper_combat_panel(
     *,
     session_snapshot: dict[str, Any],
@@ -2152,12 +2163,38 @@ def _render_keeper_combat_panel(
         if isinstance(participant, dict)
     ]
     combat_context = session_snapshot.get("combat_context")
+    combat_status = (
+        str(combat_context.get("status") or CombatStatus.ACTIVE.value)
+        if isinstance(combat_context, dict)
+        else ""
+    )
+    state_version = int(session_snapshot.get("state_version") or 0)
     actor_options = "".join(
         f'<option value="{escape(str(participant.get("actor_id") or ""), quote=True)}">{escape(str(participant.get("display_name") or participant.get("actor_id") or "行动者"))}</option>'
         for participant in participants
     )
+    start_form = f"""
+        <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/combat/start#combat-flow" data-submit-label="建立中...">
+          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+          <label>
+            starting_actor_id
+            <select name="starting_actor_id">
+              <option value="">自动默认首位</option>
+              {actor_options}
+            </select>
+          </label>
+          <button type="submit">开始战斗顺序</button>
+        </form>
+    """
     if not isinstance(combat_context, dict) or not combat_context.get("turn_order"):
         context_block = '<p class="empty-state">当前未建立战斗顺序。</p>'
+        controls = start_form
+    elif combat_status == CombatStatus.RESOLVED.value:
+        context_block = f"""
+        <p class="meta-line">战斗已结束：{escape(_render_combat_end_reason_label(combat_context.get('end_reason')))}</p>
+        <p class="help">结束于第 {escape(str(combat_context.get('round_number') or '—'))} 轮；伤势状态仍保留，可继续调查、开始追逐或建立新战斗。</p>
+        """
+        controls = start_form
     else:
         current_actor_name = _render_combat_actor_name(
             str(combat_context.get("current_actor_id") or ""),
@@ -2179,26 +2216,32 @@ def _render_keeper_combat_panel(
         {_render_combat_order_list(combat_context, participants)}
         {tie_notice}
         """
+        controls = f"""
+        <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/combat/advance#combat-flow" data-submit-label="推进中...">
+          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+          <button type="submit">推进到下一位</button>
+        </form>
+        <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/combat/end#combat-flow" data-submit-label="收尾中...">
+          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+          <label>公开收尾原因
+            <select name="end_reason" required>
+              <option value="threat_neutralized">威胁已解除</option>
+              <option value="opponents_withdrew">对手已撤退</option>
+              <option value="investigators_withdrew">调查员已撤离</option>
+              <option value="deescalated">局势已缓和</option>
+            </select>
+          </label>
+          <p class="help">若仍有待结算伤害，系统会拒绝收尾；伤势与急救状态不会被清除。</p>
+          <button type="submit">结束战斗并返回调查</button>
+        </form>
+        """
     return f"""
       <section class="panel" id="combat-flow">
         <h2>战斗流程</h2>
         <p class="help">当前只提供 very small 的行动顺序骨架；爆炸物、距离、遮蔽、特殊怪物与复杂部位效果仍由 KP 裁定。</p>
         {context_block}
-        <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/combat/start#combat-flow" data-submit-label="建立中...">
-          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-          <label>
-            starting_actor_id
-            <select name="starting_actor_id">
-              <option value="">自动默认首位</option>
-              {actor_options}
-            </select>
-          </label>
-          <button type="submit">开始战斗顺序</button>
-        </form>
-        <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/combat/advance#combat-flow" data-submit-label="推进中...">
-          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-          <button type="submit">推进到下一位</button>
-        </form>
+        {controls}
       </section>
     """
 
@@ -3843,6 +3886,14 @@ def _render_investigator_combat_summary_panel(
         <p class="empty-state">当前未进入战斗顺序。</p>
       </section>
         """
+    if str(combat_context.get("status") or CombatStatus.ACTIVE.value) == CombatStatus.RESOLVED.value:
+        return f"""
+      <section class="panel">
+        <h2>战斗摘要</h2>
+        <p class="meta-line">战斗已结束：{escape(_render_combat_end_reason_label(combat_context.get('end_reason')))}</p>
+        <p class="help">结束于第 {escape(str(combat_context.get('round_number') or '—'))} 轮；当前已返回调查流程。</p>
+      </section>
+        """
     current_actor_name = _render_combat_actor_name(
         str(combat_context.get("current_actor_id") or ""),
         participants,
@@ -4497,6 +4548,38 @@ async def advance_combat_turn_via_keeper_dashboard(
             session_id,
             AdvanceCombatTurnRequest(
                 operator_id=form.get("operator_id", ""),
+            ),
+        )
+        return _render_keeper_dashboard_from_service(
+            service=service,
+            session_id=session_id,
+            notice=response.message,
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_playtest_exception(
+            _render_keeper_dashboard_from_service,
+            exc=exc,
+            service=service,
+            session_id=session_id,
+        )
+
+
+@router.post("/sessions/{session_id}/keeper/combat/end", response_class=HTMLResponse)
+async def end_combat_context_via_keeper_dashboard(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.end_combat_context(
+            session_id,
+            EndCombatContextRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                end_reason=CombatEndReason(
+                    _normalize_form_text(form.get("end_reason")) or ""
+                ),
+                expected_state_version=int(form.get("expected_state_version") or 0),
             ),
         )
         return _render_keeper_dashboard_from_service(

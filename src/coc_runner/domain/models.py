@@ -14,6 +14,7 @@ from coc_runner.domain.chase import (
     ChaseStatus,
     compute_movement_rate,
 )
+from coc_runner.domain.combat import CombatEndReason, CombatStatus
 from coc_runner.domain.dice import (
     AttackDefenseMode,
     AttackResolution,
@@ -957,7 +958,28 @@ class CombatContext(BaseModel):
     current_actor_id: str | None = None
     next_actor_id: str | None = None
     manual_tie_break_required: bool = False
+    status: CombatStatus = CombatStatus.ACTIVE
+    end_reason: CombatEndReason | None = None
     started_at: datetime = Field(default_factory=utc_now)
+    resolved_at: datetime | None = None
+    resolved_by_operator_id: str | None = Field(default=None, max_length=80)
+
+    @model_validator(mode="after")
+    def validate_combat_context(self) -> "CombatContext":
+        resolution_values = (
+            self.end_reason,
+            self.resolved_at,
+            self.resolved_by_operator_id,
+        )
+        if self.status == CombatStatus.ACTIVE and any(
+            value is not None for value in resolution_values
+        ):
+            raise ValueError("active combat cannot contain resolution metadata")
+        if self.status == CombatStatus.RESOLVED and any(
+            value is None for value in resolution_values
+        ):
+            raise ValueError("resolved combat requires complete resolution metadata")
+        return self
 
 
 class ChasePursuerState(BaseModel):
@@ -2236,6 +2258,21 @@ class AdvanceCombatTurnRequest(BaseModel):
 
 
 class AdvanceCombatTurnResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    combat_context: CombatContext
+
+
+class EndCombatContextRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    end_reason: CombatEndReason
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class EndCombatContextResponse(BaseModel):
     message: str
     session_id: str
     state_version: int
