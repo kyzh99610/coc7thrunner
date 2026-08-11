@@ -42,6 +42,9 @@ KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE = "keeper_push_check_rejection"
 KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE = (
     "keeper_push_check_authorization_cancelled"
 )
+INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE = "investigator_clue_share_request"
+KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE = "keeper_clue_share_approval"
+KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE = "keeper_clue_share_rejection"
 DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE = (
     "deterministic_pushed_rule_check_receipt"
 )
@@ -2138,6 +2141,75 @@ class InvestigatorPushCheckRequestResponse(BaseModel):
     language_preference: LanguagePreference
     rule_check_receipt_action_id: str
     push_request_action_id: str
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class InvestigatorClueShareRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    clue_id: str = Field(min_length=1, max_length=120)
+    target_actor_ids: list[str] = Field(min_length=1, max_length=3)
+    share_note: str | None = Field(default=None, max_length=300)
+    expected_state_version: int | None = Field(default=None, ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def normalize_clue_share_request(self) -> "InvestigatorClueShareRequest":
+        normalized_targets: list[str] = []
+        for raw_actor_id in self.target_actor_ids:
+            actor_id = raw_actor_id.strip()
+            if not actor_id:
+                continue
+            if actor_id == self.actor_id:
+                raise ValueError("clue share targets cannot include the requesting actor")
+            if actor_id not in normalized_targets:
+                normalized_targets.append(actor_id)
+        if not normalized_targets:
+            raise ValueError("clue share requests require at least one target actor")
+        self.target_actor_ids = normalized_targets
+        self.share_note = (self.share_note or "").strip() or None
+        return self
+
+
+class InvestigatorClueShareRequestResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    clue_id: str
+    target_actor_ids: list[str]
+    clue_share_request_action_id: str
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class KeeperClueShareDecision(StrEnum):
+    APPROVE = "approve"
+    REJECT = "reject"
+
+
+class KeeperClueShareDecisionRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    decision: KeeperClueShareDecision
+    keeper_note: str | None = Field(default=None, max_length=300)
+    expected_state_version: int | None = Field(default=None, ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("keeper_note")
+    @classmethod
+    def normalize_keeper_note(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
+
+class KeeperClueShareDecisionResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    clue_share_request_action_id: str
+    decision: KeeperClueShareDecision
+    clue: ScenarioClue
     authoritative_event: SessionEvent
     authoritative_action: AuthoritativeAction
 

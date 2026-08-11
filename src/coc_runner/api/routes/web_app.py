@@ -128,6 +128,7 @@ from coc_runner.domain.models import (
     EndCombatContextRequest,
     InvestigatorAttributeCheckRequest,
     InvestigatorChaseActionRequest,
+    InvestigatorClueShareRequest,
     InvestigatorView,
     InvestigatorDamageResolutionRequest,
     InvestigatorFirstAidRequest,
@@ -147,10 +148,14 @@ from coc_runner.domain.models import (
     KeeperPromptStatus,
     KeeperPurchaseRequest,
     INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
+    INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE,
+    KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE,
+    KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE,
     KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
     KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
     KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
     KeeperPushCheckDecisionRequest,
+    KeeperClueShareDecisionRequest,
     KeeperChaseDecision,
     KeeperChaseDecisionRequest,
     KeeperPushCheckAuthorizationCancelRequest,
@@ -197,6 +202,9 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "push-check-cancelled": "Keeper 已撤销孤注一掷授权；没有重掷或应用失败后果。",
     "push-check-rejected": "Keeper 已拒绝孤注一掷；没有进行重掷或状态变更。",
     "push-check-resolved": "孤注一掷已结算一次；刷新页面不会重复掷骰。",
+    "clue-share-requested": "线索分享请求已提交；目标调查员尚不可见，等待 Keeper 决定。",
+    "clue-share-approved": "Keeper 已批准定向线索分享；仅获准目标现在可以看到该线索。",
+    "clue-share-rejected": "Keeper 已拒绝线索分享；原可见范围没有改变。",
     "luck-spent": "幸运已按失败差值精确扣除；检定调整为普通成功，刷新不会重复扣点。",
     "san-aftermath-resolved": "理智后续已由 Keeper 人工裁定，并写入该调查员的私密临时状态。",
     "san-aftermath-cleared": "理智后续状态已由 Keeper 明确结束。",
@@ -224,6 +232,14 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "push-check-already-decided": "这条孤注一掷请求已经由 Keeper 决定。",
     "push-check-already-consumed": "这条孤注一掷授权已经执行，未重复掷骰。",
     "push-check-waiting": "仍有孤注一掷请求等待 Keeper 决定或调查员执行，尚未准备本轮草稿。",
+    "clue-share-not-visible": "你当前看不到这条线索，不能请求分享。",
+    "clue-share-human-required": "只有人类调查员本人可以发起定向线索分享请求。",
+    "clue-share-duplicate": "同一线索和目标已有等待 Keeper 决定的分享请求。",
+    "clue-share-not-found": "未找到对应的线索分享请求，状态没有改变。",
+    "clue-share-already-decided": "这条线索分享请求已经由 Keeper 决定。",
+    "clue-share-target-visible": "至少一名目标已经能看到该线索；请刷新后重新选择。",
+    "clue-share-not-active": "只有进行中的会话可以请求或裁定线索分享。",
+    "clue-share-invalid": "线索分享请求不完整或无效，状态没有改变。",
     "luck-spend-not-eligible": "这条检定不能消耗幸运；仅支持尚未选择孤注一掷的普通失败技能或属性检定。",
     "luck-spend-not-found": "未找到对应的失败检定回执，没有扣除幸运。",
     "luck-spend-wrong-actor": "这条失败检定不属于当前调查员，没有扣除幸运。",
@@ -260,6 +276,24 @@ def _demo_loop_redirect(
 
 def _demo_loop_error_code(exc: BaseException) -> str:
     marker = str(exc)
+    if "clue_share_state_conflict" in marker:
+        return "stale-state"
+    if "clue_share_clue_not_visible" in marker:
+        return "clue-share-not-visible"
+    if "clue_share_human_investigator_required" in marker:
+        return "clue-share-human-required"
+    if "clue_share_duplicate_pending" in marker:
+        return "clue-share-duplicate"
+    if "clue_share_request_not_found" in marker:
+        return "clue-share-not-found"
+    if "clue_share_request_already_decided" in marker:
+        return "clue-share-already-decided"
+    if "clue_share_target_already_visible" in marker:
+        return "clue-share-target-visible"
+    if "clue_share_session_not_active" in marker or "clue_share_session_completed" in marker:
+        return "clue-share-not-active"
+    if "clue_share_" in marker:
+        return "clue-share-invalid"
     if "san_aftermath_state_conflict" in marker or "keeper_prompt_state_conflict" in marker:
         return "san-aftermath-stale"
     if "san_aftermath_resolution_not_found" in marker or "keeper_prompt_not_found" in marker:
@@ -12495,6 +12529,76 @@ def _render_keeper_push_check_controls(
     """
 
 
+def _render_keeper_clue_share_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+    participant_by_id: dict[str, dict[str, Any]],
+    workflow: dict[str, list[dict[str, Any]]],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_active = str(snapshot.get("status") or "") == SessionStatus.ACTIVE.value
+    pending_requests = workflow.get("pending_requests") or []
+    cards: list[str] = []
+    for item in pending_requests:
+        source_actor_id = str(item.get("actor_id") or "")
+        source_name = str(
+            (participant_by_id.get(source_actor_id) or {}).get("display_name")
+            or source_actor_id
+            or "调查员"
+        )
+        target_names = [
+            str(
+                (participant_by_id.get(str(actor_id)) or {}).get("display_name")
+                or actor_id
+            )
+            for actor_id in item.get("target_actor_ids") or []
+        ]
+        decision_form = (
+            f"""
+            <form method="post" action="/app/sessions/{escape(session_id)}/keeper/clue-share-requests/{escape(str(item.get('action_id') or ''), quote=True)}/decision" class="form-stack">
+              <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+              <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+              <label>Keeper 备注（可选）<input name="keeper_note" maxlength="300" placeholder="例如：确认这是桌上已经交换的信息" /></label>
+              <div class="inline-form-grid">
+                <button class="button-button secondary" type="submit" name="decision" value="approve">批准定向分享</button>
+                <button class="button-button ghost" type="submit" name="decision" value="reject">拒绝分享</button>
+              </div>
+            </form>
+            """
+            if session_active
+            else '<p class="empty">会话当前不是进行中；请求保留，但不能裁定。</p>'
+        )
+        cards.append(
+            f"""
+            <article class="list-card">
+              <div class="list-head">
+                <h4>{escape(source_name)} · {escape(str(item.get('clue_title') or '未命名线索'))}</h4>
+                <span class="tag warn">等待人工决定</span>
+              </div>
+              <p><strong>请求分享给：</strong>{escape('、'.join(target_names) or '未指定')}</p>
+              <p><strong>调查员说明：</strong>{escape(str(item.get('share_note') or '未补充说明'))}</p>
+              <p class="helper">批准前目标调查员看不到这条请求和线索；批准只增加指定目标的可见权限，不转移线索所有权。</p>
+              {decision_form}
+            </article>
+            """
+        )
+    return f"""
+      <article id="keeper-clue-share-control" class="list-card">
+        <div class="list-head">
+          <div>
+            <p class="eyebrow">Keeper-supervised collaboration</p>
+            <h3>线索定向分享审批</h3>
+          </div>
+          <span class="tag">{escape(str(len(pending_requests)))} 条待决定</span>
+        </div>
+        <p>调查员可以提出分享自己已知线索的请求；只有 Keeper 批准后，指定目标才获得可见权限。</p>
+        <div class="card-list">{''.join(cards) or '<p class="empty">当前没有等待决定的线索分享请求。</p>'}</div>
+      </article>
+    """
+
+
 def _combat_end_reason_label(value: Any) -> str:
     return {
         CombatEndReason.THREAT_NEUTRALIZED.value: "威胁已解除",
@@ -13358,19 +13462,19 @@ def _render_keeper_workspace_page(
         for draft in keeper_view.get("visible_draft_actions") or []
         if isinstance(draft, dict) and draft.get("review_status") == "pending"
     ]
+    keeper_authoritative_actions = [
+        action
+        for action in keeper_view.get("visible_authoritative_actions") or []
+        if isinstance(action, dict)
+    ]
     pending_san_check_prompts = _pending_san_check_prompt_payloads(
-        [
-            action
-            for action in keeper_view.get("visible_authoritative_actions") or []
-            if isinstance(action, dict)
-        ]
+        keeper_authoritative_actions
     )
     push_check_workflow = _push_check_workflow_payloads(
-        [
-            action
-            for action in keeper_view.get("visible_authoritative_actions") or []
-            if isinstance(action, dict)
-        ]
+        keeper_authoritative_actions
+    )
+    clue_share_workflow = _clue_share_workflow_payloads(
+        keeper_authoritative_actions
     )
     current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
     combat_active = _combat_context_status(combat_context) == CombatStatus.ACTIVE.value
@@ -13483,6 +13587,11 @@ def _render_keeper_workspace_page(
               <strong>{escape(str(len(push_check_workflow.get('pending_requests') or []) + len(push_check_workflow.get('pending_authorizations') or [])))}</strong>
               <span>等待决定或执行</span>
             </article>
+            <article class="metric">
+              <p class="metric-label">Clue Shares</p>
+              <strong>{escape(str(len(clue_share_workflow.get('pending_requests') or [])))}</strong>
+              <span>等待 Keeper 批准</span>
+            </article>
           </div>
         </section>
         <section class="surface">
@@ -13500,6 +13609,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_chase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_san_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_san_check_prompts)}
             {_render_keeper_push_check_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=push_check_workflow)}
+            {_render_keeper_clue_share_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=clue_share_workflow)}
             <article class="list-card">
               <div class="list-head">
                 <h3>Prompt / Rules / Knowledge</h3>
@@ -13949,6 +14059,92 @@ def _push_check_workflow_payloads(
         "eligible_receipts": eligible,
         "pending_requests": pending_requests,
         "pending_authorizations": pending_authorizations,
+    }
+
+
+def _clue_share_workflow_payloads(
+    actions: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    requests: dict[str, dict[str, Any]] = {}
+    decisions: dict[str, dict[str, Any]] = {}
+    for action in actions:
+        if not isinstance(action, dict):
+            continue
+        structured = action.get("structured_action")
+        if not isinstance(structured, dict):
+            continue
+        action_type = structured.get("type")
+        action_id = str(action.get("action_id") or "").strip()
+        if not action_id:
+            continue
+        if action_type == INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE:
+            requests[action_id] = action
+        elif action_type in {
+            KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE,
+            KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE,
+        }:
+            request_action_id = str(
+                structured.get("clue_share_request_action_id") or ""
+            ).strip()
+            if request_action_id:
+                decisions[request_action_id] = action
+
+    def payload(action: dict[str, Any]) -> dict[str, Any]:
+        structured = action.get("structured_action") or {}
+        return {
+            "action_id": str(action.get("action_id") or ""),
+            "actor_id": str(
+                structured.get("source_actor_id") or action.get("actor_id") or ""
+            ),
+            "clue_id": str(structured.get("clue_id") or ""),
+            "clue_title": str(structured.get("clue_title") or "未命名线索"),
+            "target_actor_ids": [
+                str(actor_id)
+                for actor_id in structured.get("target_actor_ids") or []
+                if str(actor_id).strip()
+            ],
+            "share_note": str(structured.get("share_note") or ""),
+        }
+
+    pending_requests: list[dict[str, Any]] = []
+    decided_requests: list[dict[str, Any]] = []
+    for request_action_id, request_action in requests.items():
+        item = payload(request_action)
+        decision_action = decisions.get(request_action_id)
+        if decision_action is None:
+            pending_requests.append(item)
+            continue
+        decision_structured = decision_action.get("structured_action") or {}
+        decided_requests.append(
+            {
+                **item,
+                "decision_action_id": str(decision_action.get("action_id") or ""),
+                "decision": str(decision_structured.get("decision") or ""),
+                "keeper_note": str(decision_structured.get("keeper_note") or ""),
+                "visibility_changed": bool(
+                    decision_structured.get("visibility_changed")
+                ),
+            }
+        )
+    for request_action_id, decision_action in decisions.items():
+        if request_action_id in requests:
+            continue
+        decision_structured = decision_action.get("structured_action") or {}
+        decided_requests.append(
+            {
+                **payload(decision_action),
+                "action_id": request_action_id,
+                "decision_action_id": str(decision_action.get("action_id") or ""),
+                "decision": str(decision_structured.get("decision") or ""),
+                "keeper_note": str(decision_structured.get("keeper_note") or ""),
+                "visibility_changed": bool(
+                    decision_structured.get("visibility_changed")
+                ),
+            }
+        )
+    return {
+        "pending_requests": pending_requests,
+        "decided_requests": decided_requests,
     }
 
 
@@ -14508,6 +14704,122 @@ def _render_investigator_push_check_controls(
         <p>只有失败的技能或属性检定可请求一次；Keeper 批准并锁定再次失败的后果后才会重掷。</p>
         <div class="card-list">{cards or '<p class="empty">当前没有可请求或待执行的孤注一掷。</p>'}</div>
       </article>
+    """
+
+
+def _render_investigator_clue_share_controls(
+    *,
+    session_id: str,
+    viewer_id: str,
+    session_status: str,
+    state_version: int,
+    participants: list[dict[str, Any]],
+    visible_clues: list[dict[str, Any]],
+    workflow: dict[str, list[dict[str, Any]]],
+) -> str:
+    participant_by_id = _participant_map(participants)
+    viewer = participant_by_id.get(viewer_id) or {}
+    human_requester = str(viewer.get("kind") or "") == "human"
+    active = session_status == SessionStatus.ACTIVE.value
+    forms: list[str] = []
+    if human_requester and active:
+        for clue in visible_clues:
+            if (
+                str(clue.get("visibility_scope") or "")
+                == VisibilityScope.PUBLIC.value
+                or str(clue.get("status") or "")
+                == "shared_with_party"
+            ):
+                continue
+            already_visible = {
+                str(actor_id) for actor_id in clue.get("visible_to") or []
+            }
+            target_participants = [
+                participant
+                for participant in participants
+                if str(participant.get("actor_id") or "") != viewer_id
+                and str(participant.get("actor_id") or "") not in already_visible
+            ]
+            if not target_participants:
+                continue
+            target_controls = "".join(
+                f"""
+                <label class="checkbox-row">
+                  <input type="checkbox" name="share_target__{escape(str(participant.get('actor_id') or ''), quote=True)}" value="true" />
+                  <span>{escape(str(participant.get('display_name') or participant.get('actor_id') or '调查员'))}</span>
+                </label>
+                """
+                for participant in target_participants
+            )
+            forms.append(
+                f"""
+                <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/clue-share-requests" class="list-card form-stack">
+                  <input type="hidden" name="clue_id" value="{escape(str(clue.get('clue_id') or ''), quote=True)}" />
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                  <div class="list-head">
+                    <h4>{escape(str(clue.get('title') or '未命名线索'))}</h4>
+                    <span class="tag">当前仅限部分角色</span>
+                  </div>
+                  <p>{escape(_excerpt(clue.get('text'), limit=180))}</p>
+                  <fieldset>
+                    <legend>希望分享给谁？</legend>
+                    {target_controls}
+                  </fieldset>
+                  <label>给 Keeper 的说明（可选）<textarea name="share_note" maxlength="300" placeholder="例如：我把账页摊在桌上，指出签名和潮痕。"></textarea></label>
+                  <button class="button-button secondary" type="submit">请求 Keeper 批准分享</button>
+                </form>
+                """
+            )
+
+    pending_cards = "".join(
+        f"""
+        <article class="list-card">
+          <div class="list-head">
+            <h4>{escape(str(item.get('clue_title') or '未命名线索'))}</h4>
+            <span class="tag warn">等待 Keeper 决定</span>
+          </div>
+          <p>目标：{escape('、'.join(str((participant_by_id.get(str(actor_id)) or {}).get('display_name') or actor_id) for actor_id in item.get('target_actor_ids') or []) or '未指定')}</p>
+          <p class="helper">批准前目标看不到这条请求或线索；没有发生可见性变更。</p>
+        </article>
+        """
+        for item in workflow.get("pending_requests") or []
+        if str(item.get("actor_id") or "") == viewer_id
+    )
+    decision_cards = "".join(
+        f"""
+        <article class="list-card">
+          <div class="list-head">
+            <h4>{escape(str(item.get('clue_title') or '未命名线索'))}</h4>
+            <span class="tag {'success' if item.get('decision') == 'approve' else 'warn'}">{'已批准' if item.get('decision') == 'approve' else '已拒绝'}</span>
+          </div>
+          <p>{'指定目标现在可以查看这条线索。' if item.get('decision') == 'approve' else '原可见范围没有改变。'}</p>
+          {f"<p><strong>Keeper 备注：</strong>{escape(str(item.get('keeper_note')))}</p>" if item.get('keeper_note') else ''}
+        </article>
+        """
+        for item in (workflow.get("decided_requests") or [])[-6:]
+        if str(item.get("actor_id") or "") == viewer_id
+        or viewer_id in {str(actor_id) for actor_id in item.get("target_actor_ids") or []}
+    )
+    if not human_requester:
+        availability = '<p class="empty">AI 调查员不能代替人类提交这项专用请求；Keeper 可继续使用既有人工线索控制。</p>'
+    elif not active:
+        availability = '<p class="empty">只有进行中的会话可以创建新分享请求。</p>'
+    elif not forms:
+        availability = '<p class="empty">当前没有可定向分享给新目标的私密线索。</p>'
+    else:
+        availability = "".join(forms)
+    return f"""
+      <section id="investigator-clue-share-control" class="surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Human-approved collaboration</p>
+            <h2>与队友分享线索</h2>
+            <p>选择你已经知道的线索和目标调查员。提交只是请求；Keeper 批准前不会泄露任何内容。</p>
+          </div>
+          <span class="tag">人工批准</span>
+        </div>
+        <div class="card-list">{availability}{pending_cards}{decision_cards}</div>
+      </section>
     """
 
 
@@ -15311,6 +15623,9 @@ def _render_investigator_workspace_page(
     push_check_workflow = _push_check_workflow_payloads(
         visible_authoritative_actions
     )
+    clue_share_workflow = _clue_share_workflow_payloads(
+        visible_authoritative_actions
+    )
     current_luck = int(own_character_state.get("current_luck") or 0)
     luck_spend_opportunities = _luck_spend_workflow_payloads(
         visible_authoritative_actions,
@@ -15374,6 +15689,15 @@ def _render_investigator_workspace_page(
                 viewer_id=viewer_id,
                 view=view,
                 own_character_state=own_character_state,
+            )}
+            {_render_investigator_clue_share_controls(
+                session_id=session_id,
+                viewer_id=viewer_id,
+                session_status=session_status,
+                state_version=int(view.get('state_version') or 0),
+                participants=participants,
+                visible_clues=visible_clues,
+                workflow=clue_share_workflow,
             )}
             {_render_investigator_chase_controls(
                 session_id=session_id,
@@ -20061,6 +20385,53 @@ async def web_app_keeper_push_check_decision(
 
 
 @router.post(
+    "/sessions/{session_id}/keeper/clue-share-requests/{clue_share_request_action_id}/decision",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_clue_share_decision(
+    session_id: str,
+    clue_share_request_action_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        decision = service.decide_investigator_clue_share(
+            session_id,
+            KeeperClueShareDecisionRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                decision=_normalize_form_text(form.get("decision")) or "",
+                keeper_note=_normalize_form_text(form.get("keeper_note")),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+            clue_share_request_action_id=clue_share_request_action_id,
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result=(
+                "clue-share-approved"
+                if decision.decision.value == "approve"
+                else "clue-share-rejected"
+            ),
+            fragment="keeper-clue-share-control",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            error=_demo_loop_error_code(exc),
+            fragment="keeper-clue-share-control",
+        )
+
+
+@router.post(
     "/sessions/{session_id}/keeper/push-check-authorizations/{authorization_action_id}/cancel",
     response_class=HTMLResponse,
 )
@@ -20754,6 +21125,55 @@ async def web_app_investigator_push_check_request(
             f"/app/sessions/{session_id}/investigator/{viewer_id}",
             error=_demo_loop_error_code(exc),
             fragment="investigator-push-check-control",
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/clue-share-requests",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_clue_share_request(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    target_actor_ids = [
+        key.removeprefix("share_target__")
+        for key, value in form.items()
+        if key.startswith("share_target__")
+        and _normalize_form_text(value) in {"true", "on", "1"}
+    ]
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        service.request_investigator_clue_share(
+            session_id,
+            InvestigatorClueShareRequest(
+                actor_id=viewer_id,
+                clue_id=_normalize_form_text(form.get("clue_id")) or "",
+                target_actor_ids=target_actor_ids,
+                share_note=_normalize_form_text(form.get("share_note")),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            result="clue-share-requested",
+            fragment="investigator-clue-share-control",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/investigator/{viewer_id}",
+            error=_demo_loop_error_code(exc),
+            fragment="investigator-clue-share-control",
         )
 
 

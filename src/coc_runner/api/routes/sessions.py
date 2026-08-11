@@ -34,10 +34,14 @@ from coc_runner.domain.models import (
     CreateCheckpointResponse,
     DeleteCheckpointResponse,
     ImportCheckpointResponse,
+    InvestigatorClueShareRequest,
+    InvestigatorClueShareRequestResponse,
     InvestigatorView,
     KPDraftRequest,
     KeeperPurchaseRequest,
     KeeperPurchaseResponse,
+    KeeperClueShareDecisionRequest,
+    KeeperClueShareDecisionResponse,
     LanguagePreference,
     ListCheckpointsResponse,
     ManualActionRequest,
@@ -513,6 +517,79 @@ def record_keeper_purchase(
 ) -> KeeperPurchaseResponse:
     try:
         return service.record_keeper_purchase(session_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/investigator/clue-share-requests",
+    response_model=InvestigatorClueShareRequestResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def request_investigator_clue_share(
+    session_id: str,
+    request: InvestigatorClueShareRequest,
+    service: SessionService = Depends(get_session_service),
+) -> InvestigatorClueShareRequestResponse:
+    try:
+        return service.request_investigator_clue_share(session_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/clue-share-requests/{clue_share_request_action_id}/decision",
+    response_model=KeeperClueShareDecisionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def decide_investigator_clue_share(
+    session_id: str,
+    clue_share_request_action_id: str,
+    request: KeeperClueShareDecisionRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperClueShareDecisionResponse:
+    try:
+        return service.decide_investigator_clue_share(
+            session_id,
+            request,
+            clue_share_request_action_id=clue_share_request_action_id,
+        )
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

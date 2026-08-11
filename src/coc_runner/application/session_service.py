@@ -119,6 +119,8 @@ from coc_runner.domain.models import (
     InvestigatorOpposedCheckResponse,
     InvestigatorPushCheckRequest,
     InvestigatorPushCheckRequestResponse,
+    InvestigatorClueShareRequest,
+    InvestigatorClueShareRequestResponse,
     InvestigatorPushedCheckExecutionRequest,
     InvestigatorPushedCheckExecutionResponse,
     InvestigatorRangedAttackRequest,
@@ -143,6 +145,9 @@ from coc_runner.domain.models import (
     KeeperPushCheckDecision,
     KeeperPushCheckDecisionRequest,
     KeeperPushCheckDecisionResponse,
+    KeeperClueShareDecision,
+    KeeperClueShareDecisionRequest,
+    KeeperClueShareDecisionResponse,
     KeeperPushCheckAuthorizationCancelRequest,
     KeeperPushCheckAuthorizationCancelResponse,
     KeeperSanCheckPromptCancelRequest,
@@ -172,6 +177,9 @@ from coc_runner.domain.models import (
     KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
     KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
     INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
+    INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE,
+    KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE,
+    KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE,
     LanguagePreference,
     ManualActionRequest,
     CompletedObjectiveRecord,
@@ -280,6 +288,10 @@ from coc_runner.application.push_check_workflow import (
     require_pushable_rule_check_receipt,
     rule_check_receipt_by_id,
 )
+from coc_runner.application.clue_share_workflow import (
+    matching_pending_clue_share_request,
+    require_pending_clue_share_request,
+)
 from coc_runner.application.session_projection_service import SessionProjectionService
 from coc_runner.error_details import (
     build_character_import_error_detail,
@@ -309,6 +321,9 @@ _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
         DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
         INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
+        INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE,
+        KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE,
+        KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE,
         KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
         KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
         KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
@@ -4089,6 +4104,450 @@ class SessionService:
                     code=code,
                     message=self._message(code, effective_language),
                     scope="push_check_cancellation",
+                    **error_context,
+                )
+            ) from exc
+
+    def request_investigator_clue_share(
+        self,
+        session_id: str,
+        request: InvestigatorClueShareRequest,
+    ) -> InvestigatorClueShareRequestResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "actor_id": request.actor_id,
+            "clue_id": request.clue_id,
+            "target_actor_ids": request.target_actor_ids,
+        }
+        try:
+            participant = self._get_participant(
+                session,
+                request.actor_id,
+                language=effective_language,
+            )
+            if participant.kind != ParticipantKind.HUMAN:
+                raise PermissionError("clue_share_human_investigator_required")
+            if session.status == SessionStatus.COMPLETED:
+                raise ValueError("clue_share_session_completed")
+            if session.status != SessionStatus.ACTIVE:
+                raise ValueError("clue_share_session_not_active")
+            self._require_no_active_development_phase(session, effective_language)
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            clue = self._find_clue(
+                session,
+                clue_id=request.clue_id,
+                clue_title=None,
+            )
+            if (
+                clue is None
+                or clue.status == ClueProgressState.UNDISCOVERED
+                or not self._clue_visible_to_actor(
+                    clue,
+                    actor_id=request.actor_id,
+                )
+            ):
+                raise PermissionError("clue_share_clue_not_visible")
+            target_actor_ids = self._normalize_actor_ids_for_session(
+                session,
+                request.target_actor_ids,
+                language=effective_language,
+            )
+            if request.actor_id in target_actor_ids:
+                raise ValueError("clue_share_self_target")
+            already_visible = [
+                actor_id
+                for actor_id in target_actor_ids
+                if self._clue_visible_to_actor(clue, actor_id=actor_id)
+            ]
+            if already_visible:
+                raise ValueError("clue_share_target_already_visible")
+            if matching_pending_clue_share_request(
+                session.authoritative_actions,
+                actor_id=request.actor_id,
+                clue_id=clue.clue_id,
+                target_actor_ids=target_actor_ids,
+            ) is not None:
+                raise ConflictError("clue_share_duplicate_pending")
+
+            target_names = [
+                self._get_participant(
+                    session,
+                    actor_id,
+                    language=effective_language,
+                ).display_name
+                for actor_id in target_actor_ids
+            ]
+            current_time = datetime.now(timezone.utc)
+            if effective_language == LanguagePreference.ZH_CN:
+                request_text = (
+                    f"{participant.display_name} 请求把线索“{clue.title}”定向分享给"
+                    f"{'、'.join(target_names)}；等待 Keeper 确认后才会改变可见范围。"
+                )
+            else:
+                request_text = (
+                    f"{participant.display_name} requested to share clue "
+                    f'"{clue.title}" with {", ".join(target_names)}; visibility '
+                    "will not change until Keeper approval."
+                )
+            request_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.HUMAN_PLAYER,
+                actor_id=request.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+                visible_to=[request.actor_id],
+                text=request_text,
+                structured_action={
+                    "type": INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE,
+                    "request_version": 1,
+                    "source_actor_id": request.actor_id,
+                    "clue_id": clue.clue_id,
+                    "clue_title": clue.title,
+                    "target_actor_ids": target_actor_ids,
+                    "share_note": request.share_note,
+                    "keeper_decision_required": True,
+                    "visibility_changed": False,
+                    "requested_at_state_version": session.state_version + 1,
+                },
+                effects=ActionEffects(),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._append_authoritative_fact(
+                session=session,
+                authoritative_action=request_action,
+                event_type=EventType.PLAYER_ACTION,
+                current_time=current_time,
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="investigator_clue_share_requested",
+                language=effective_language,
+            )
+            return InvestigatorClueShareRequestResponse(
+                message=self._message("clue_share_requested", effective_language),
+                session_id=session.session_id,
+                viewer_id=request.actor_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                clue_id=clue.clue_id,
+                target_actor_ids=target_actor_ids,
+                clue_share_request_action_id=request_action.action_id,
+                authoritative_event=authoritative_event,
+                authoritative_action=request_action,
+            )
+        except PermissionError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = marker if marker in {
+                "clue_share_human_investigator_required",
+                "clue_share_clue_not_visible",
+            } else "clue_share_permission_denied"
+            raise PermissionError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="clue_share_permission",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                "clue_share_duplicate_pending"
+                if marker == "clue_share_duplicate_pending"
+                else "clue_share_state_conflict"
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="clue_share_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = marker if marker in {
+                "clue_share_session_completed",
+                "clue_share_session_not_active",
+                "clue_share_self_target",
+                "clue_share_target_already_visible",
+            } else "clue_share_invalid"
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="clue_share_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def decide_investigator_clue_share(
+        self,
+        session_id: str,
+        request: KeeperClueShareDecisionRequest,
+        *,
+        clue_share_request_action_id: str,
+    ) -> KeeperClueShareDecisionResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+            "clue_share_request_action_id": clue_share_request_action_id,
+        }
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="clue_share_operator_not_authorized",
+                message=self._message(
+                    "clue_share_operator_not_authorized",
+                    effective_language,
+                ),
+                scope="clue_share_permission",
+                **error_context,
+            ),
+        )
+        try:
+            if session.status == SessionStatus.COMPLETED:
+                raise ValueError("clue_share_session_completed")
+            if session.status != SessionStatus.ACTIVE:
+                raise ValueError("clue_share_session_not_active")
+            self._require_no_active_development_phase(session, effective_language)
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            request_action = require_pending_clue_share_request(
+                session.authoritative_actions,
+                clue_share_request_action_id=clue_share_request_action_id,
+            )
+            request_payload = request_action.structured_action
+            source_actor_id = str(request_payload.get("source_actor_id") or "")
+            source = self._get_participant(
+                session,
+                source_actor_id,
+                language=effective_language,
+            )
+            clue_id = str(request_payload.get("clue_id") or "")
+            clue = self._find_clue(session, clue_id=clue_id, clue_title=None)
+            if (
+                clue is None
+                or clue.status == ClueProgressState.UNDISCOVERED
+                or not self._clue_visible_to_actor(clue, actor_id=source_actor_id)
+            ):
+                raise PermissionError("clue_share_clue_not_visible")
+            target_actor_ids = self._normalize_actor_ids_for_session(
+                session,
+                request_payload.get("target_actor_ids"),
+                language=effective_language,
+            )
+            if source_actor_id in target_actor_ids or not target_actor_ids:
+                raise ValueError("clue_share_invalid")
+            target_names = [
+                self._get_participant(
+                    session,
+                    actor_id,
+                    language=effective_language,
+                ).display_name
+                for actor_id in target_actor_ids
+            ]
+            approved = request.decision == KeeperClueShareDecision.APPROVE
+            if approved and any(
+                self._clue_visible_to_actor(clue, actor_id=actor_id)
+                for actor_id in target_actor_ids
+            ):
+                raise ConflictError("clue_share_target_already_visible")
+
+            action_type = (
+                KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE
+                if approved
+                else KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE
+            )
+            visible_to = (
+                [source_actor_id, *target_actor_ids]
+                if approved
+                else [source_actor_id]
+            )
+            visibility_scope = (
+                VisibilityScope.SHARED_SUBSET
+                if approved
+                else VisibilityScope.INVESTIGATOR_PRIVATE
+            )
+            effects = ActionEffects(
+                clue_state_effects=[
+                    ClueStateEffect(
+                        clue_id=clue.clue_id,
+                        visibility_scope=VisibilityScope.SHARED_SUBSET,
+                        add_visible_to=target_actor_ids,
+                    )
+                ]
+                if approved
+                else []
+            )
+            current_time = datetime.now(timezone.utc)
+            if effective_language == LanguagePreference.ZH_CN:
+                decision_text = (
+                    f"Keeper 已批准 {source.display_name} 把线索“{clue.title}”"
+                    f"定向分享给{'、'.join(target_names)}。"
+                    if approved
+                    else (
+                        f"Keeper 已拒绝 {source.display_name} 分享线索"
+                        f"“{clue.title}”的请求；可见范围未改变。"
+                    )
+                )
+            else:
+                decision_text = (
+                    f"Keeper approved {source.display_name}'s targeted sharing of "
+                    f'clue "{clue.title}" with {", ".join(target_names)}.'
+                    if approved
+                    else (
+                        f"Keeper rejected {source.display_name}'s request to share "
+                        f'clue "{clue.title}"; visibility did not change.'
+                    )
+                )
+            decision_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=visibility_scope,
+                visible_to=visible_to,
+                text=decision_text,
+                structured_action={
+                    "type": action_type,
+                    "decision_version": 1,
+                    "decision": request.decision.value,
+                    "clue_share_request_action_id": request_action.action_id,
+                    "source_actor_id": source_actor_id,
+                    "clue_id": clue.clue_id,
+                    "clue_title": clue.title,
+                    "target_actor_ids": target_actor_ids,
+                    "keeper_note": request.keeper_note,
+                    "visibility_changed": approved,
+                    "approved_at_state_version": (
+                        session.state_version + 1 if approved else None
+                    ),
+                },
+                effects=effects,
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = (
+                self._apply_authoritative_action(
+                    session=session,
+                    authoritative_action=decision_action,
+                    event_type=EventType.MANUAL_ACTION,
+                    language=effective_language,
+                    current_time=current_time,
+                )
+                if approved
+                else self._append_authoritative_fact(
+                    session=session,
+                    authoritative_action=decision_action,
+                    event_type=EventType.MANUAL_ACTION,
+                    current_time=current_time,
+                )
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=request_action.action_id,
+                current_time=current_time,
+                details={
+                    "control_type": "investigator_clue_share_decision",
+                    "decision": request.decision.value,
+                    "source_actor_id": source_actor_id,
+                    "clue_id": clue.clue_id,
+                    "target_actor_ids": target_actor_ids,
+                },
+            )
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason=f"keeper_clue_share_{request.decision.value}",
+                language=effective_language,
+            )
+            return KeeperClueShareDecisionResponse(
+                message=self._message(
+                    "clue_share_approved" if approved else "clue_share_rejected",
+                    effective_language,
+                ),
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                clue_share_request_action_id=request_action.action_id,
+                decision=request.decision,
+                clue=clue,
+                authoritative_event=authoritative_event,
+                authoritative_action=decision_action,
+            )
+        except PermissionError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                marker
+                if marker == "clue_share_clue_not_visible"
+                else "clue_share_permission_denied"
+            )
+            raise PermissionError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="clue_share_permission",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = marker if marker in {
+                "clue_share_request_already_decided",
+                "clue_share_target_already_visible",
+            } else "clue_share_state_conflict"
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="clue_share_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = marker if marker in {
+                "clue_share_request_not_found",
+                "clue_share_session_completed",
+                "clue_share_session_not_active",
+            } else "clue_share_invalid"
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="clue_share_decision",
                     **error_context,
                 )
             ) from exc
@@ -14514,6 +14973,22 @@ class SessionService:
             "push_check_state_conflict": "孤注一掷页面已过期，请刷新后重试。",
             "push_check_session_completed": "本局已结束，当前页面不再接受孤注一掷请求或重掷。",
             "push_check_invalid": "孤注一掷请求参数无效。",
+            "clue_share_requested": "线索分享请求已提交；可见范围尚未改变，等待 Keeper 决定。",
+            "clue_share_approved": "Keeper 已批准定向分享，线索可见范围已更新。",
+            "clue_share_rejected": "Keeper 已拒绝线索分享请求，可见范围没有改变。",
+            "clue_share_operator_not_authorized": "只有本局 Keeper 可以批准或拒绝线索分享请求。",
+            "clue_share_human_investigator_required": "只有当前人类调查员本人可以请求分享自己已知的线索。",
+            "clue_share_clue_not_visible": "该线索当前不属于这名调查员的可见信息，不能请求分享。",
+            "clue_share_permission_denied": "当前角色无权执行这次线索分享操作。",
+            "clue_share_duplicate_pending": "同一线索和目标已有等待 Keeper 决定的分享请求。",
+            "clue_share_request_not_found": "未找到对应的线索分享请求。",
+            "clue_share_request_already_decided": "这条线索分享请求已经由 Keeper 决定。",
+            "clue_share_target_already_visible": "至少一名分享目标已经能看到该线索，请刷新后重新选择。",
+            "clue_share_self_target": "不能把自己列为线索分享目标。",
+            "clue_share_state_conflict": "线索分享页面已过期，请刷新后重试。",
+            "clue_share_session_completed": "本局已结束，当前页面不再接受线索分享请求。",
+            "clue_share_session_not_active": "只有进行中的会话可以请求或裁定线索分享。",
+            "clue_share_invalid": "线索分享请求参数无效，状态没有改变。",
             "opposed_check_recorded": "已完成对抗检定",
             "opposed_check_session_completed": "本局已结束，当前页面不再进行新的对抗检定。",
             "melee_attack_recorded": "已完成近战攻击判定",
@@ -14804,6 +15279,22 @@ class SessionService:
             "push_check_state_conflict": "The pushed-check page is stale; reload and try again.",
             "push_check_session_completed": "This session is completed and no longer accepts pushed-check requests or rerolls.",
             "push_check_invalid": "Pushed-check request is invalid.",
+            "clue_share_requested": "Clue-share request submitted; visibility is unchanged pending Keeper decision.",
+            "clue_share_approved": "The Keeper approved targeted sharing and updated clue visibility.",
+            "clue_share_rejected": "The Keeper rejected the clue-share request; visibility is unchanged.",
+            "clue_share_operator_not_authorized": "Only the session Keeper may approve or reject clue-share requests.",
+            "clue_share_human_investigator_required": "Only the current human investigator may request sharing of a clue they know.",
+            "clue_share_clue_not_visible": "This clue is not currently visible to that investigator and cannot be shared.",
+            "clue_share_permission_denied": "The current actor is not allowed to perform this clue-share operation.",
+            "clue_share_duplicate_pending": "A clue-share request for the same clue and targets is already pending Keeper decision.",
+            "clue_share_request_not_found": "The clue-share request was not found.",
+            "clue_share_request_already_decided": "The Keeper already decided this clue-share request.",
+            "clue_share_target_already_visible": "At least one target can already see this clue; reload and select again.",
+            "clue_share_self_target": "The requesting investigator cannot be a clue-share target.",
+            "clue_share_state_conflict": "The clue-share page is stale; reload and try again.",
+            "clue_share_session_completed": "This session is completed and no longer accepts clue-share requests.",
+            "clue_share_session_not_active": "Clue-share requests and decisions require an active session.",
+            "clue_share_invalid": "The clue-share request is invalid; state was not changed.",
             "opposed_check_recorded": "Opposed check completed",
             "opposed_check_session_completed": "This session is completed and no longer accepts new opposed checks.",
             "melee_attack_recorded": "Melee attack check completed",
