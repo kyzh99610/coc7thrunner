@@ -50,6 +50,11 @@ from coc_runner.domain.investigator_finances import (
     format_usd_cents,
     resolve_keeper_supervised_purchase,
 )
+from coc_runner.domain.magic_point_recovery import (
+    MAGIC_POINT_RECOVERY_RULE_REFERENCE,
+    MAGIC_POINT_RECOVERY_SHEET_REFERENCE,
+    resolve_magic_point_recovery,
+)
 from coc_runner.domain.models import (
     ActiveSceneObjective,
     ActionEffects,
@@ -137,6 +142,8 @@ from coc_runner.domain.models import (
     ImportCheckpointResponse,
     KPDraftRequest,
     KeeperLiveControlRequest,
+    KeeperMagicPointRecoveryRequest,
+    KeeperMagicPointRecoveryResponse,
     KeeperPurchaseRequest,
     KeeperPurchaseResponse,
     KeeperChaseDecision,
@@ -181,6 +188,7 @@ from coc_runner.domain.models import (
     KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE,
     KEEPER_CLUE_SHARE_REJECTION_ACTION_TYPE,
     LanguagePreference,
+    MagicPointRecoveryRecord,
     ManualActionRequest,
     CompletedObjectiveRecord,
     ObjectiveOrigin,
@@ -6980,6 +6988,224 @@ class SessionService:
                     code="keeper_wound_recovery_invalid",
                     message=message,
                     scope="keeper_wound_recovery_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def record_keeper_magic_point_recovery(
+        self,
+        session_id: str,
+        actor_id: str,
+        request: KeeperMagicPointRecoveryRequest,
+    ) -> KeeperMagicPointRecoveryResponse:
+        error_language = self._resolve_language(request.language_preference)
+        try:
+            session = self._load_session(session_id, language=error_language)
+        except LookupError as exc:
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="keeper_mp_recovery_session_not_found",
+                    message=self._message("session_not_found", error_language, session_id=session_id),
+                    scope="keeper_mp_recovery_session",
+                    session_id=session_id,
+                    actor_id=actor_id,
+                )
+            ) from exc
+
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "actor_id": actor_id,
+            "operator_id": request.operator_id,
+        }
+        try:
+            self._authorize_operator(
+                session,
+                operator_id=request.operator_id,
+                language=effective_language,
+                error_detail=build_session_action_error_detail(
+                    code="keeper_mp_recovery_operator_not_authorized",
+                    message=self._message("operator_not_authorized", effective_language),
+                    scope="keeper_mp_recovery_operator",
+                    **error_context,
+                ),
+            )
+            if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+                raise ValueError(
+                    self._message("keeper_mp_recovery_session_unavailable", effective_language)
+                )
+            if session.combat_context is not None and session.combat_context.status == CombatStatus.ACTIVE:
+                raise ValueError(
+                    self._message("keeper_mp_recovery_combat_active", effective_language)
+                )
+            if session.chase_context is not None and session.chase_context.status in {
+                ChaseStatus.ACTIVE,
+                ChaseStatus.AWAITING_KEEPER_RESOLUTION,
+            }:
+                raise ValueError(
+                    self._message("keeper_mp_recovery_chase_active", effective_language)
+                )
+            if any(
+                state.pending_damage_context is not None
+                for state in session.character_states.values()
+            ):
+                raise ValueError(
+                    self._message("keeper_mp_recovery_pending_damage", effective_language)
+                )
+            if not request.elapsed_interval_confirmed:
+                raise ValueError(
+                    self._message("keeper_mp_recovery_interval_unconfirmed", effective_language)
+                )
+
+            target = self._get_participant(session, actor_id, language=effective_language)
+            current_time = datetime.now(timezone.utc)
+            target_state = self._ensure_character_state(
+                session,
+                actor_id=actor_id,
+                current_time=current_time,
+                language=effective_language,
+            )
+            if target_state.death_confirmed:
+                raise ValueError(
+                    self._message("keeper_mp_recovery_target_deceased", effective_language)
+                )
+            if target_state.is_dying or target_state.rescue_window_open:
+                raise ValueError(
+                    self._message("keeper_mp_recovery_target_dying", effective_language)
+                )
+            if target_state.is_unconscious and not target_state.is_stable:
+                raise ValueError(
+                    self._message("keeper_mp_recovery_target_unstable", effective_language)
+                )
+
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            resolution = resolve_magic_point_recovery(
+                power=target.character.attributes.power,
+                current_magic_points=target_state.current_magic_points,
+                elapsed_hours=request.elapsed_hours,
+            )
+            if resolution.mp_recovered == 0:
+                raise ValueError(
+                    self._message("keeper_mp_recovery_target_at_cap", effective_language)
+                )
+
+            target_state.current_magic_points = resolution.mp_after
+            target_state.last_updated_at = current_time
+            recovery_record = MagicPointRecoveryRecord(
+                elapsed_hours=resolution.elapsed_hours,
+                power=resolution.power,
+                recovery_rate_per_hour=resolution.recovery_rate_per_hour,
+                mp_before=resolution.mp_before,
+                mp_recovered=resolution.mp_recovered,
+                mp_after=resolution.mp_after,
+                natural_max_magic_points=resolution.natural_max_magic_points,
+                surplus_preserved=resolution.surplus_preserved,
+                recorded_by_operator_id=request.operator_id,
+                rules_reference=MAGIC_POINT_RECOVERY_RULE_REFERENCE,
+                character_sheet_reference=MAGIC_POINT_RECOVERY_SHEET_REFERENCE,
+                created_at=current_time,
+            )
+            target_state.magic_point_recovery_history = [
+                *target_state.magic_point_recovery_history[-49:],
+                recovery_record,
+            ]
+            event_text = self._message(
+                "keeper_mp_recovery_recorded",
+                effective_language,
+                actor_name=target.display_name,
+                elapsed_hours=resolution.elapsed_hours,
+                mp_recovered=resolution.mp_recovered,
+                mp_before=resolution.mp_before,
+                mp_after=resolution.mp_after,
+                recovery_rate=resolution.recovery_rate_per_hour,
+            )
+            authoritative_event = SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+                visible_to=[actor_id],
+                text=event_text,
+                structured_payload={
+                    "control_type": "keeper_magic_point_recovery",
+                    "target_actor_id": actor_id,
+                    "elapsed_hours": resolution.elapsed_hours,
+                    "recovery_rate_per_hour": resolution.recovery_rate_per_hour,
+                    "mp_before": resolution.mp_before,
+                    "mp_recovered": resolution.mp_recovered,
+                    "mp_after": resolution.mp_after,
+                    "natural_max_magic_points": resolution.natural_max_magic_points,
+                    "rules_reference": MAGIC_POINT_RECOVERY_RULE_REFERENCE,
+                },
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            session.timeline.append(authoritative_event)
+            session.audit_log.append(
+                AuditLogEntry(
+                    action=AuditActionType.KEEPER_LIVE_CONTROL,
+                    actor_id=request.operator_id,
+                    subject_id=actor_id,
+                    session_version=expected_version + 1,
+                    details={
+                        "control_type": "keeper_magic_point_recovery",
+                        "recovery_id": recovery_record.recovery_id,
+                        "elapsed_hours": resolution.elapsed_hours,
+                        "mp_recovered": resolution.mp_recovered,
+                        "mp_after": resolution.mp_after,
+                    },
+                    created_at=current_time,
+                )
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_magic_point_recovery",
+                language=effective_language,
+            )
+            return KeeperMagicPointRecoveryResponse(
+                message=event_text,
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                actor_id=actor_id,
+                actor_name=target.display_name,
+                recovery=recovery_record,
+                authoritative_event=authoritative_event,
+            )
+        except ConflictError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "state_conflict",
+                effective_language,
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="keeper_mp_recovery_state_conflict",
+                    message=message,
+                    scope="keeper_mp_recovery_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "keeper_mp_recovery_invalid",
+                effective_language,
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="keeper_mp_recovery_invalid",
+                    message=message,
+                    scope="keeper_mp_recovery_request",
                     **error_context,
                 )
             ) from exc
@@ -15071,6 +15297,17 @@ class SessionService:
             "keeper_wound_recovery_regular_options": "一般伤势按每天 1 HP 恢复，不使用休养环境或医学奖励骰。",
             "keeper_wound_recovery_major_requires_week": "重伤恢复必须由 Keeper 按完整 7 天为一个周期记录。",
             "keeper_wound_recovery_caregiver_unqualified": "{caregiver_name}没有可用于本次照护的医学技能。",
+            "keeper_mp_recovery_recorded": "Keeper 确认{actor_name}经过 {elapsed_hours} 个游戏内小时，按每小时 {recovery_rate} MP 自然恢复 {mp_recovered} MP（{mp_before} → {mp_after}）。",
+            "keeper_mp_recovery_invalid": "魔法值恢复记录参数无效",
+            "keeper_mp_recovery_session_unavailable": "只有进行中或已暂停的会话才能记录魔法值自然恢复。",
+            "keeper_mp_recovery_combat_active": "当前战斗尚未结束，不能确认小时级自然恢复。",
+            "keeper_mp_recovery_chase_active": "当前追逐尚未结束，不能确认小时级自然恢复。",
+            "keeper_mp_recovery_pending_damage": "仍有待结算伤害，必须先完成伤害结算。",
+            "keeper_mp_recovery_interval_unconfirmed": "必须由 Keeper 明确确认游戏内时间已经经过。",
+            "keeper_mp_recovery_target_deceased": "目标已被确认为死亡，不能自然恢复魔法值。",
+            "keeper_mp_recovery_target_dying": "目标仍处于濒死或抢救窗口，必须先完成急救与伤势裁定。",
+            "keeper_mp_recovery_target_unstable": "目标仍处于未稳定昏迷状态，必须先由 Keeper 完成伤势裁定。",
+            "keeper_mp_recovery_target_at_cap": "目标当前 MP 已达到或超过 POW/5 的自然恢复上限。",
             "dice_backend_unavailable": "当前可选判定后端不可用，且没有安全的本地回退可用。",
             "san_check_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消理智检定请求。",
             "san_check_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 理智检定请求。",
@@ -15377,6 +15614,17 @@ class SessionService:
             "keeper_wound_recovery_regular_options": "Regular damage recovers at 1 HP per day and does not use rest or Medicine modifiers.",
             "keeper_wound_recovery_major_requires_week": "Major wound recovery must be recorded one complete seven-day interval at a time.",
             "keeper_wound_recovery_caregiver_unqualified": "{caregiver_name} has no Medicine skill available for this care.",
+            "keeper_mp_recovery_recorded": "The Keeper confirmed {elapsed_hours} in-game hours for {actor_name}, naturally restoring {mp_recovered} MP at {recovery_rate} MP/hour ({mp_before} -> {mp_after}).",
+            "keeper_mp_recovery_invalid": "Magic point recovery record is invalid",
+            "keeper_mp_recovery_session_unavailable": "Magic point recovery can only be recorded for active or paused sessions.",
+            "keeper_mp_recovery_combat_active": "Hourly natural recovery cannot be confirmed while combat is active.",
+            "keeper_mp_recovery_chase_active": "Hourly natural recovery cannot be confirmed while a chase is active.",
+            "keeper_mp_recovery_pending_damage": "Pending damage must be resolved before magic point recovery.",
+            "keeper_mp_recovery_interval_unconfirmed": "The Keeper must explicitly confirm that the in-game interval elapsed.",
+            "keeper_mp_recovery_target_deceased": "The target was confirmed dead and cannot naturally recover magic points.",
+            "keeper_mp_recovery_target_dying": "The target is still dying or inside a rescue window; resolve emergency care first.",
+            "keeper_mp_recovery_target_unstable": "The target is unconscious and unstable; Keeper wound adjudication is required first.",
+            "keeper_mp_recovery_target_at_cap": "The target is already at or above the POW/5 natural recovery cap.",
             "dice_backend_unavailable": "The optional dice backend is unavailable and no safe local fallback is configured.",
             "san_check_prompt_operator_not_authorized": "Only the session Keeper may create or cancel SAN check requests.",
             "san_check_prompt_session_not_active": "Keeper SAN check requests may only be created or resolved while the session is active.",

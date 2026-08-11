@@ -38,6 +38,8 @@ from coc_runner.domain.models import (
     InvestigatorClueShareRequestResponse,
     InvestigatorView,
     KPDraftRequest,
+    KeeperMagicPointRecoveryRequest,
+    KeeperMagicPointRecoveryResponse,
     KeeperPurchaseRequest,
     KeeperPurchaseResponse,
     KeeperClueShareDecisionRequest,
@@ -517,6 +519,41 @@ def record_keeper_purchase(
 ) -> KeeperPurchaseResponse:
     try:
         return service.record_keeper_purchase(session_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/investigators/{actor_id}/magic-point-recovery",
+    response_model=KeeperMagicPointRecoveryResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def record_keeper_magic_point_recovery(
+    session_id: str,
+    actor_id: str,
+    request: KeeperMagicPointRecoveryRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperMagicPointRecoveryResponse:
+    try:
+        return service.record_keeper_magic_point_recovery(session_id, actor_id, request)
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

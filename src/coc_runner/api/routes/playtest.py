@@ -51,6 +51,7 @@ from coc_runner.domain.models import (
     InvestigatorSanCheckRequest,
     InvestigatorSkillCheckRequest,
     KeeperLiveControlRequest,
+    KeeperMagicPointRecoveryRequest,
     KeeperWoundRecoveryRequest,
     KeeperWoundResolutionRequest,
     PlayerActionRequest,
@@ -2409,6 +2410,108 @@ def _render_keeper_wound_follow_up_panel(
     """
 
 
+def _render_keeper_magic_point_recovery_panel(
+    *,
+    session_snapshot: dict[str, Any],
+    keeper_view: dict[str, Any],
+    session_id: str,
+    operator_id: str,
+) -> str:
+    participants = {
+        str(participant.get("actor_id") or ""): participant
+        for participant in session_snapshot.get("participants") or []
+        if isinstance(participant, dict)
+    }
+    blocked_reason: str | None = None
+    if str(session_snapshot.get("status") or "") not in {"active", "paused"}:
+        blocked_reason = "只有进行中或已暂停的会话可记录恢复"
+    combat_context = session_snapshot.get("combat_context") or {}
+    chase_context = session_snapshot.get("chase_context") or {}
+    if combat_context.get("status") == "active":
+        blocked_reason = "当前战斗尚未结束"
+    elif chase_context.get("status") in {"active", "awaiting_keeper_resolution"}:
+        blocked_reason = "当前追逐尚未结束"
+    elif any(
+        isinstance(candidate, dict) and candidate.get("pending_damage_context") is not None
+        for candidate in (session_snapshot.get("character_states") or {}).values()
+    ):
+        blocked_reason = "仍有待结算伤害"
+
+    character_states = keeper_view.get("visible_character_states_by_actor") or {}
+    items: list[str] = []
+    for actor_id, state in character_states.items():
+        if not isinstance(state, dict):
+            continue
+        participant = participants.get(str(actor_id)) or {}
+        character = participant.get("character") or {}
+        attributes = character.get("attributes") or {}
+        power = int(attributes.get("power") or 0)
+        natural_max = max(1, power // 5) if power > 0 else 0
+        recovery_rate = power // 100 + 1 if power > 0 else 0
+        current_mp = int(state.get("current_magic_points") or 0)
+        actor_name = str(participant.get("display_name") or actor_id)
+        latest = (state.get("magic_point_recovery_history") or [])[-1:]
+        latest_html = ""
+        if latest:
+            recovery = latest[0]
+            latest_html = (
+                '<p class="meta-line">最近自然恢复：'
+                f'{escape(str(recovery.get("elapsed_hours") or "—"))} 小时 · '
+                f'+{escape(str(recovery.get("mp_recovered") or 0))} MP · '
+                f'{escape(str(recovery.get("mp_before") or 0))} → '
+                f'{escape(str(recovery.get("mp_after") or 0))}</p>'
+            )
+        emergency_state = (
+            state.get("death_confirmed")
+            or state.get("is_dying")
+            or state.get("rescue_window_open")
+            or (state.get("is_unconscious") and not state.get("is_stable"))
+        )
+        if blocked_reason is not None:
+            actions = f'<p class="meta-line">恢复暂不可用：{escape(blocked_reason)}</p>'
+        elif emergency_state:
+            actions = '<p class="meta-line">请先完成急救与危急伤势裁定。</p>'
+        elif current_mp >= natural_max:
+            actions = (
+                '<p class="meta-line">当前 MP 已达到或超过 POW/5 的自然恢复上限；'
+                "不会截断额外 MP。</p>"
+            )
+        else:
+            actions = f"""
+              <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/magic-points/{escape(str(actor_id))}/recover#magic-point-recovery" data-submit-label="记录中...">
+                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(session_snapshot.get('state_version') or 0))}" />
+                <label>已经过的游戏内小时<input type="number" name="elapsed_hours" value="1" min="1" max="168" required></label>
+                <label><input type="checkbox" name="elapsed_interval_confirmed" value="true" required> Keeper 确认上述游戏内时间已经经过</label>
+                <button type="submit">记录 MP 自然恢复</button>
+              </form>
+            """
+        items.append(
+            f"""
+            <article class="activity-item">
+              <div class="activity-header"><h3>{escape(actor_name)}</h3></div>
+              <p class="meta-line">MP：{escape(str(current_mp))} / {escape(str(natural_max))}</p>
+              <p class="meta-line">POW {escape(str(power))} · 每小时自然恢复 {escape(str(recovery_rate))} MP</p>
+              {latest_html}
+              {actions}
+            </article>
+            """
+        )
+    content = (
+        '<div class="recent-list">' + "".join(items) + "</div>"
+        if items
+        else '<p class="empty-state">当前没有调查员角色状态。</p>'
+    )
+    return f"""
+      <section class="panel" id="magic-point-recovery">
+        <h2>魔法值自然恢复</h2>
+        <p class="help">Keeper 只确认已经经过的游戏内小时；系统按 POW 确定性恢复 MP，不会自动推进场景时钟，也不会改动 HP、SAN、Luck 或角色状态。</p>
+        <p class="meta-line">规则锚点：COC7 核心规则书 v1.2.1 · p146；空白人物卡 T10–T12。</p>
+        {content}
+      </section>
+    """
+
+
 def _render_keeper_dashboard_page(
     *,
     session_id: str,
@@ -2533,6 +2636,12 @@ def _render_keeper_dashboard_page(
           operator_id=keeper_id,
       )}
       {_render_keeper_wound_follow_up_panel(
+          session_snapshot=snapshot,
+          keeper_view=current_view,
+          session_id=session_id,
+          operator_id=keeper_id,
+      )}
+      {_render_keeper_magic_point_recovery_panel(
           session_snapshot=snapshot,
           keeper_view=current_view,
           session_id=session_id,
@@ -3912,6 +4021,21 @@ def _render_investigator_character_panel(
             f'{escape(str(recovery.get("hp_before") or 0))} → '
             f'{escape(str(recovery.get("hp_after") or 0))}；由 Keeper 确认。</p>'
         )
+    latest_mp_recovery = (own_character_state.get("magic_point_recovery_history") or [])[-1:]
+    latest_mp_recovery_html = ""
+    if latest_mp_recovery:
+        recovery = latest_mp_recovery[0]
+        latest_mp_recovery_html = (
+            '<p class="meta-line">最近魔法值恢复：'
+            f'{escape(str(recovery.get("elapsed_hours") or "—"))} 小时 · '
+            f'+{escape(str(recovery.get("mp_recovered") or 0))} MP · '
+            f'{escape(str(recovery.get("mp_before") or 0))} → '
+            f'{escape(str(recovery.get("mp_after") or 0))}；由 Keeper 确认。</p>'
+        )
+    max_magic_points = viewer_character.get("max_magic_points")
+    if max_magic_points is None:
+        power = int(attributes.get("power") or 0)
+        max_magic_points = max(1, power // 5) if power > 0 else 0
     return f"""
       <p class="meta-line">角色：{escape(str(viewer_name))}</p>
       <p class="meta-line">当前场景：{escape(str(scene_title))}</p>
@@ -3922,10 +4046,11 @@ def _render_investigator_character_panel(
       }
       <ul>
         <li>HP：{escape(str(own_character_state.get('current_hit_points', '—')))}</li>
-        <li>MP：{escape(str(own_character_state.get('current_magic_points', '—')))}</li>
+        <li>MP：{escape(str(own_character_state.get('current_magic_points', '—')))} / {escape(str(max_magic_points))}</li>
         <li>SAN：{escape(str(own_character_state.get('current_sanity', '—')))}</li>
       </ul>
       {latest_recovery_html}
+      {latest_mp_recovery_html}
       {
           f'<p class="meta-line">关键属性：{escape(attribute_summary)}</p>'
           if attribute_summary
@@ -4741,6 +4866,44 @@ async def record_keeper_wound_recovery_via_dashboard(
                 medical_caregiver_actor_id=(
                     _normalize_form_text(form.get("medical_caregiver_actor_id")) or None
                 ),
+                elapsed_interval_confirmed=(
+                    _normalize_form_text(form.get("elapsed_interval_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_keeper_dashboard_from_service(
+            service=service,
+            session_id=session_id,
+            notice=response.message,
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_playtest_exception(
+            _render_keeper_dashboard_from_service,
+            exc=exc,
+            service=service,
+            session_id=session_id,
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/magic-points/{actor_id}/recover",
+    response_class=HTMLResponse,
+)
+async def record_keeper_magic_point_recovery_via_dashboard(
+    session_id: str,
+    actor_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.record_keeper_magic_point_recovery(
+            session_id,
+            actor_id,
+            KeeperMagicPointRecoveryRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                elapsed_hours=int(form.get("elapsed_hours") or 0),
                 elapsed_interval_confirmed=(
                     _normalize_form_text(form.get("elapsed_interval_confirmed")) == "true"
                 ),

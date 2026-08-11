@@ -974,6 +974,22 @@ class WoundRecoveryRecord(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class MagicPointRecoveryRecord(BaseModel):
+    recovery_id: str = Field(default_factory=lambda: f"mp-recovery-{uuid4().hex}")
+    elapsed_hours: int = Field(ge=1, le=168)
+    power: int = Field(ge=1)
+    recovery_rate_per_hour: int = Field(ge=1)
+    mp_before: int = Field(ge=0)
+    mp_recovered: int = Field(ge=0)
+    mp_after: int = Field(ge=0)
+    natural_max_magic_points: int = Field(ge=0)
+    surplus_preserved: bool = False
+    recorded_by_operator_id: str = Field(min_length=1, max_length=80)
+    rules_reference: str = Field(min_length=1, max_length=160)
+    character_sheet_reference: str = Field(min_length=1, max_length=160)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class SkillDevelopmentMark(BaseModel):
     mark_id: str = Field(default_factory=lambda: f"skill-mark-{uuid4().hex}")
     skill_name: str = Field(min_length=1, max_length=80)
@@ -1086,6 +1102,10 @@ class SessionCharacterState(BaseModel):
     last_import_sync_report: CharacterImportSyncReport | None = None
     pending_damage_context: "PendingDamageContext | None" = None
     wound_recovery_history: list[WoundRecoveryRecord] = Field(default_factory=list, max_length=50)
+    magic_point_recovery_history: list[MagicPointRecoveryRecord] = Field(
+        default_factory=list,
+        max_length=50,
+    )
     skill_development_marks: list[SkillDevelopmentMark] = Field(default_factory=list, max_length=100)
     skill_development_history: list[SkillDevelopmentRecord] = Field(default_factory=list, max_length=100)
     luck_recovery_history: list[LuckRecoveryRecord] = Field(default_factory=list, max_length=50)
@@ -2644,6 +2664,25 @@ class KeeperWoundRecoveryResponse(BaseModel):
     actor_id: str
     actor_name: str
     recovery: WoundRecoveryRecord
+    authoritative_event: SessionEvent
+
+
+class KeeperMagicPointRecoveryRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    elapsed_hours: int = Field(ge=1, le=168)
+    elapsed_interval_confirmed: bool
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperMagicPointRecoveryResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    actor_id: str
+    actor_name: str
+    recovery: MagicPointRecoveryRecord
     authoritative_event: SessionEvent
 
 

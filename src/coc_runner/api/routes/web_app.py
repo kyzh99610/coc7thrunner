@@ -146,6 +146,7 @@ from coc_runner.domain.models import (
     KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
     KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
     KeeperPromptStatus,
+    KeeperMagicPointRecoveryRequest,
     KeeperPurchaseRequest,
     INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
     INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE,
@@ -6315,6 +6316,17 @@ def _character_snapshot(
             f'{escape(str(recovery.get("hp_before") or 0))} → '
             f'{escape(str(recovery.get("hp_after") or 0))}；由 Keeper 确认。</p>'
         )
+    latest_mp_recovery = (state.get("magic_point_recovery_history") or [])[-1:]
+    latest_mp_recovery_html = ""
+    if latest_mp_recovery:
+        recovery = latest_mp_recovery[0]
+        latest_mp_recovery_html = (
+            '<p class="helper">最近魔法值恢复：'
+            f'{escape(str(recovery.get("elapsed_hours") or "—"))} 小时 · '
+            f'+{escape(str(recovery.get("mp_recovered") or 0))} MP · '
+            f'{escape(str(recovery.get("mp_before") or 0))} → '
+            f'{escape(str(recovery.get("mp_after") or 0))}；由 Keeper 确认。</p>'
+        )
     return f"""
       <div class="metric-grid">
         <article class="metric">
@@ -6340,6 +6352,7 @@ def _character_snapshot(
       </div>
       <div class="pill-row">{''.join(status_tags)}</div>
       {latest_recovery_html}
+      {latest_mp_recovery_html}
     """
 
 
@@ -11835,6 +11848,82 @@ def _keeper_wound_recovery_blocker(snapshot: dict[str, Any]) -> str | None:
     return None
 
 
+def _render_magic_point_recovery_cards(
+    *,
+    character_states: dict[str, dict[str, Any]],
+    participant_by_id: dict[str, dict[str, Any]],
+    session_id: str,
+    operator_id: str,
+    state_version: int,
+    recovery_blocked_reason: str | None,
+) -> str:
+    rows: list[str] = []
+    for actor_id, state in character_states.items():
+        participant = participant_by_id.get(actor_id) or {}
+        character = participant.get("character") or {}
+        attributes = character.get("attributes") or {}
+        power = int(attributes.get("power") or 0)
+        natural_max = max(1, power // 5) if power > 0 else 0
+        recovery_rate = power // 100 + 1 if power > 0 else 0
+        current_mp = int(state.get("current_magic_points") or 0)
+        actor_name = str(participant.get("display_name") or actor_id)
+        latest = (state.get("magic_point_recovery_history") or [])[-1:]
+        latest_html = ""
+        if latest:
+            recovery = latest[0]
+            latest_html = (
+                '<p class="meta-line">最近自然恢复：'
+                f'{escape(str(recovery.get("elapsed_hours") or "—"))} 小时 · '
+                f'+{escape(str(recovery.get("mp_recovered") or 0))} MP · '
+                f'{escape(str(recovery.get("mp_before") or 0))} → '
+                f'{escape(str(recovery.get("mp_after") or 0))}</p>'
+            )
+        emergency_state = (
+            state.get("death_confirmed")
+            or state.get("is_dying")
+            or state.get("rescue_window_open")
+            or (state.get("is_unconscious") and not state.get("is_stable"))
+        )
+        if recovery_blocked_reason is not None:
+            recovery_form = (
+                '<p class="meta-line">恢复暂不可用：'
+                f"{escape(recovery_blocked_reason)}</p>"
+            )
+        elif emergency_state:
+            recovery_form = '<p class="meta-line">请先完成急救与危急伤势裁定。</p>'
+        elif current_mp >= natural_max:
+            recovery_form = (
+                '<p class="meta-line">当前 MP 已达到或超过 POW/5 的自然恢复上限；'
+                "不会截断额外 MP。</p>"
+            )
+        else:
+            recovery_form = f"""
+              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/magic-points/{escape(actor_id)}/recover">
+                <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <label>已经过的游戏内小时
+                  <input type="number" name="elapsed_hours" value="1" min="1" max="168" required />
+                </label>
+                <label class="checkbox-row"><input type="checkbox" name="elapsed_interval_confirmed" value="true" required /> Keeper 确认上述游戏内时间已经经过</label>
+                <button class="button-button secondary" type="submit">记录 MP 自然恢复</button>
+              </form>
+            """
+        rows.append(
+            f"""
+            <article class="list-card">
+              <div class="list-head">
+                <h3>{escape(actor_name)}</h3>
+                <span class="tag">{escape(str(current_mp))} / {escape(str(natural_max))} MP</span>
+              </div>
+              <p class="meta-line">POW {escape(str(power))} · 每小时自然恢复 {escape(str(recovery_rate))} MP</p>
+              {latest_html}
+              {recovery_form}
+            </article>
+            """
+        )
+    return "".join(rows) if rows else '<p class="empty">当前没有调查员角色状态。</p>'
+
+
 def _render_runtime_assistance(runtime_assistance: dict[str, Any], *, session_id: str) -> str:
     rule_hints = runtime_assistance.get("rule_hints") or []
     knowledge_hints = runtime_assistance.get("knowledge_hints") or []
@@ -13740,6 +13829,21 @@ def _render_keeper_workspace_page(
                   <h3>Wound Follow-up</h3>
                   <div class="card-list">
                     {_render_wound_cards(
+                        character_states=character_states,
+                        participant_by_id=participant_by_id,
+                        session_id=session_id,
+                        operator_id=_keeper_operator_id(snapshot),
+                        state_version=int(snapshot.get("state_version") or 0),
+                        recovery_blocked_reason=_keeper_wound_recovery_blocker(snapshot),
+                    )}
+                  </div>
+                </article>
+                <article class="list-card" id="magic-point-recovery">
+                  <h3>魔法值自然恢复</h3>
+                  <p class="helper">Keeper 只确认已经经过的游戏内小时；系统按 POW 确定性恢复 MP。这里不会自动推进场景时钟，也不会改动 HP、SAN、Luck 或角色状态。</p>
+                  <p class="meta-line">规则锚点：COC7 核心规则书 v1.2.1 · p146；空白人物卡 T10–T12。</p>
+                  <div class="card-list">
+                    {_render_magic_point_recovery_cards(
                         character_states=character_states,
                         participant_by_id=participant_by_id,
                         session_id=session_id,
@@ -20748,6 +20852,51 @@ async def web_app_keeper_wound_recovery(
             local_llm_service=local_llm_service,
             notice=response.message,
             action_result={"kind": "wound_recovery", "payload": response.model_dump(mode="json")},
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/magic-points/{actor_id}/recover",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_magic_point_recovery(
+    session_id: str,
+    actor_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.record_keeper_magic_point_recovery(
+            session_id,
+            actor_id,
+            KeeperMagicPointRecoveryRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                elapsed_hours=int(form.get("elapsed_hours") or 0),
+                elapsed_interval_confirmed=(
+                    _normalize_form_text(form.get("elapsed_interval_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "magic_point_recovery",
+                "payload": response.model_dump(mode="json"),
+            },
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
