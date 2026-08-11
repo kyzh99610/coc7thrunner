@@ -2800,6 +2800,7 @@ class KeeperNarrationRequest(BaseModel):
     narration_text: str = Field(min_length=1, max_length=2000)
     visibility_scope: VisibilityScope = VisibilityScope.PUBLIC
     recipient_actor_id: str | None = Field(default=None, min_length=1, max_length=80)
+    source_player_action_ids: list[str] = Field(default_factory=list, max_length=4)
     narration_confirmed: bool
     language_preference: LanguagePreference | None = None
 
@@ -2811,6 +2812,16 @@ class KeeperNarrationRequest(BaseModel):
         normalized = value.strip()
         if not normalized:
             raise ValueError("keeper narration text must not be blank")
+        return normalized
+
+    @field_validator("source_player_action_ids")
+    @classmethod
+    def normalize_keeper_narration_source_ids(cls, value: list[str]) -> list[str]:
+        normalized = [str(item).strip() for item in value]
+        if any(not item or len(item) > 120 for item in normalized):
+            raise ValueError("keeper narration source action IDs must be 1-120 characters")
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("keeper narration source action IDs must be unique")
         return normalized
 
     @model_validator(mode="after")
@@ -2825,8 +2836,12 @@ class KeeperNarrationRequest(BaseModel):
         if self.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE:
             if self.recipient_actor_id is None:
                 raise ValueError("private keeper narration requires one recipient")
+            if len(self.source_player_action_ids) > 1:
+                raise ValueError("private keeper narration may resolve at most one player action")
         elif self.recipient_actor_id is not None:
             raise ValueError("public or Keeper-only narration must not name a recipient")
+        if self.visibility_scope == VisibilityScope.KP_ONLY and self.source_player_action_ids:
+            raise ValueError("Keeper-only narration must not resolve player actions")
         return self
 
 

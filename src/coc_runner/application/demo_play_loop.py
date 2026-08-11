@@ -17,6 +17,7 @@ from coc_runner.application.push_check_workflow import (
     has_open_push_check_workflow,
     rebasable_push_check_action_count,
 )
+from coc_runner.application.player_turn_resolution import resolved_player_action_ids
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     ActionEffects,
@@ -132,11 +133,7 @@ def inspect_fog_harbor_demo_round(session: SessionState) -> DemoRoundActionBatch
         if reviewed.review_status in {ReviewStatus.APPROVED, ReviewStatus.EDITED}
         and reviewed.final_structured_action.get("type") == DEMO_DRAFT_ACTION_TYPE
     ]
-    resolved_source_ids = {
-        source_id
-        for reviewed in reviewed_outcomes
-        for source_id in _demo_source_action_ids(reviewed.final_structured_action)
-    }
+    resolved_source_ids = resolved_player_action_ids(session)
     source_actions = tuple(
         action
         for action in session.authoritative_actions

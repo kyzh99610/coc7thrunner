@@ -1,0 +1,274 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from typing import Mapping
+
+from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.models import (
+    AuthoritativeAction,
+    AuthoritativeActionSource,
+    DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
+    ParticipantKind,
+    ReviewStatus,
+    SessionStatus,
+    SessionState,
+)
+
+
+PLAYER_DECLARATION_ACTION_TYPE = "free_text_action"
+KEEPER_NARRATION_ACTION_TYPE = "keeper_narration"
+
+
+@dataclass(frozen=True, slots=True)
+class PlayerTurnBatch:
+    source_actions: tuple[AuthoritativeAction, ...]
+    rule_check_receipts: tuple[AuthoritativeAction, ...]
+    submitted_actor_ids: tuple[str, ...]
+    waiting_actor_ids: tuple[str, ...]
+    pending_draft_source_ids: tuple[str, ...]
+
+    @property
+    def source_action_ids(self) -> tuple[str, ...]:
+        return tuple(action.action_id for action in self.source_actions)
+
+    @property
+    def rule_check_source_ids(self) -> tuple[str, ...]:
+        return tuple(
+            dict.fromkeys(
+                str(receipt.structured_action.get("source_player_action_id") or "")
+                for receipt in self.rule_check_receipts
+                if receipt.structured_action.get("source_player_action_id")
+            )
+        )
+
+
+def extract_source_player_action_ids(
+    structured_action: Mapping[str, object],
+) -> tuple[str, ...]:
+    raw_ids = structured_action.get("source_player_action_ids")
+    if isinstance(raw_ids, list):
+        normalized = tuple(
+            dict.fromkeys(
+                value
+                for item in raw_ids
+                if (value := str(item).strip())
+            )
+        )
+        if normalized:
+            return normalized
+    legacy_id = str(structured_action.get("source_player_action_id") or "").strip()
+    return (legacy_id,) if legacy_id else ()
+
+
+def resolved_player_action_ids(session: SessionState) -> frozenset[str]:
+    resolved = {
+        source_id
+        for reviewed in session.reviewed_actions
+        if reviewed.review_status in {ReviewStatus.APPROVED, ReviewStatus.EDITED}
+        for source_id in extract_source_player_action_ids(reviewed.final_structured_action)
+    }
+    resolved.update(
+        source_id
+        for action in session.authoritative_actions
+        if action.source_type == AuthoritativeActionSource.MANUAL_OPERATOR
+        and action.structured_action.get("type") == KEEPER_NARRATION_ACTION_TYPE
+        and action.structured_action.get("resolves_player_actions") is True
+        for source_id in extract_source_player_action_ids(action.structured_action)
+    )
+    return frozenset(resolved)
+
+
+def inspect_player_turn(session: SessionState) -> PlayerTurnBatch:
+    human_actor_ids = tuple(
+        participant.actor_id
+        for participant in session.participants
+        if participant.kind == ParticipantKind.HUMAN
+    )
+    human_actor_id_set = set(human_actor_ids)
+    resolved_source_ids = resolved_player_action_ids(session)
+    source_actions = tuple(
+        action
+        for action in session.authoritative_actions
+        if action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
+        and action.actor_id in human_actor_id_set
+        and action.structured_action.get("type") == PLAYER_DECLARATION_ACTION_TYPE
+        and action.action_id not in resolved_source_ids
+    )
+    source_action_by_id = {action.action_id: action for action in source_actions}
+    rule_check_receipts = tuple(
+        action
+        for action in session.authoritative_actions
+        if action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
+        and action.structured_action.get("type")
+        == DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
+        and (
+            source_action := source_action_by_id.get(
+                str(action.structured_action.get("source_player_action_id") or "")
+            )
+        )
+        is not None
+        and source_action.actor_id == action.actor_id
+    )
+    submitted_actor_ids = tuple(
+        dict.fromkeys(action.actor_id for action in source_actions)
+    )
+    submitted_actor_id_set = set(submitted_actor_ids)
+    waiting_actor_ids = tuple(
+        actor_id for actor_id in human_actor_ids if actor_id not in submitted_actor_id_set
+    )
+    source_action_id_set = set(source_action_by_id)
+    pending_draft_source_ids = tuple(
+        dict.fromkeys(
+            source_id
+            for draft in session.draft_actions
+            if draft.review_status == ReviewStatus.PENDING
+            for source_id in extract_source_player_action_ids(draft.structured_action)
+            if source_id in source_action_id_set
+        )
+    )
+    return PlayerTurnBatch(
+        source_actions=source_actions,
+        rule_check_receipts=rule_check_receipts,
+        submitted_actor_ids=submitted_actor_ids,
+        waiting_actor_ids=waiting_actor_ids,
+        pending_draft_source_ids=pending_draft_source_ids,
+    )
+
+
+def build_player_turn_token(session: SessionState) -> str:
+    batch = inspect_player_turn(session)
+    normalized_state_version = session.state_version - sum(
+        _is_rebasable_turn_record(action)
+        for action in (*batch.source_actions, *batch.rule_check_receipts)
+    )
+    payload = {
+        "session_id": session.session_id,
+        "normalized_state_version": normalized_state_version,
+        "session_status": session.status.value,
+        "current_scene_id": session.current_scene.scene_id,
+    }
+    serialized = json.dumps(
+        payload,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:24]
+
+
+def resolve_player_action_expected_version(
+    session: SessionState,
+    *,
+    actor_id: str,
+    expected_state_version: str | int | None,
+    expected_turn_token: str | None,
+) -> int:
+    expected_version = _parse_expected_version(expected_state_version)
+    if expected_version == session.state_version:
+        _require_player_declaration_open(session, actor_id=actor_id)
+        return expected_version
+    if expected_version > session.state_version:
+        raise ConflictError("player_turn_stale_state")
+    normalized_token = str(expected_turn_token or "").strip()
+    if not normalized_token or normalized_token != build_player_turn_token(session):
+        raise ConflictError("player_turn_stale_state")
+    _require_player_declaration_open(session, actor_id=actor_id)
+    return session.state_version
+
+
+def resolve_player_rule_check_expected_version(
+    session: SessionState,
+    *,
+    actor_id: str,
+    expected_state_version: str | int | None,
+    expected_turn_token: str | None,
+) -> tuple[int, str]:
+    expected_version = _parse_expected_version(expected_state_version)
+    source_action = _require_player_rule_check_open(session, actor_id=actor_id)
+    if expected_version == session.state_version:
+        return expected_version, source_action.action_id
+    if expected_version > session.state_version:
+        raise ConflictError("player_turn_stale_state")
+    normalized_token = str(expected_turn_token or "").strip()
+    if not normalized_token or normalized_token != build_player_turn_token(session):
+        raise ConflictError("player_turn_stale_state")
+    source_action = _require_player_rule_check_open(session, actor_id=actor_id)
+    return session.state_version, source_action.action_id
+
+
+def _parse_expected_version(expected_state_version: str | int | None) -> int:
+    try:
+        if expected_state_version is None:
+            raise TypeError
+        return int(expected_state_version)
+    except (TypeError, ValueError) as exc:
+        raise ConflictError("player_turn_state_version_required") from exc
+
+
+def _require_player_declaration_open(
+    session: SessionState,
+    *,
+    actor_id: str,
+) -> None:
+    if session.status != SessionStatus.ACTIVE:
+        raise ValueError("player_turn_requires_active_session")
+    human_actor_ids = {
+        participant.actor_id
+        for participant in session.participants
+        if participant.kind == ParticipantKind.HUMAN
+    }
+    if actor_id not in human_actor_ids:
+        raise ValueError("player_turn_actor_not_human_investigator")
+    batch = inspect_player_turn(session)
+    own_actions = [
+        action for action in batch.source_actions if action.actor_id == actor_id
+    ]
+    if own_actions:
+        raise ConflictError("player_turn_actor_already_submitted")
+
+
+def _require_player_rule_check_open(
+    session: SessionState,
+    *,
+    actor_id: str,
+) -> AuthoritativeAction:
+    if session.status != SessionStatus.ACTIVE:
+        raise ValueError("player_turn_requires_active_session")
+    batch = inspect_player_turn(session)
+    own_actions = [
+        action for action in batch.source_actions if action.actor_id == actor_id
+    ]
+    if not own_actions:
+        raise ConflictError("player_turn_rule_check_requires_action")
+    if len(own_actions) != 1:
+        raise ConflictError("player_turn_rule_check_ambiguous_action")
+    source_action = own_actions[0]
+    if source_action.action_id in set(batch.pending_draft_source_ids):
+        raise ConflictError("player_turn_rule_check_waiting_for_keeper")
+    if source_action.action_id in set(batch.rule_check_source_ids):
+        raise ConflictError("player_turn_rule_check_already_recorded")
+    return source_action
+
+
+def _is_rebasable_turn_record(action: AuthoritativeAction) -> bool:
+    if action.structured_action.get("development_mark_added") is True:
+        return False
+    effects = action.effects
+    has_declared_effects = any(
+        (
+            effects.scene_transitions,
+            effects.clue_state_effects,
+            effects.character_stat_effects,
+            effects.inventory_effects,
+            effects.financial_effects,
+            effects.visibility_effects,
+            effects.status_effects,
+        )
+    )
+    return not (
+        has_declared_effects
+        or action.applied_effects
+        or action.applied_beat_transitions
+    )

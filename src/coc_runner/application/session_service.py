@@ -314,6 +314,10 @@ from coc_runner.application.push_check_workflow import (
     require_pushable_rule_check_receipt,
     rule_check_receipt_by_id,
 )
+from coc_runner.application.player_turn_resolution import (
+    KEEPER_NARRATION_ACTION_TYPE,
+    inspect_player_turn,
+)
 from coc_runner.application.clue_share_workflow import (
     matching_pending_clue_share_request,
     require_pending_clue_share_request,
@@ -7837,6 +7841,39 @@ class SessionService:
         if not request.narration_confirmed:
             raise ValueError(self._message("keeper_narration_unconfirmed", effective_language))
 
+        self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        source_player_action_ids = tuple(request.source_player_action_ids)
+        structured_action: dict[str, Any] = {"type": KEEPER_NARRATION_ACTION_TYPE}
+        if source_player_action_ids:
+            turn_batch = inspect_player_turn(session)
+            pending_action_by_id = {
+                action.action_id: action for action in turn_batch.source_actions
+            }
+            unavailable_source_ids = [
+                source_id
+                for source_id in source_player_action_ids
+                if source_id not in pending_action_by_id
+            ]
+            if unavailable_source_ids:
+                raise ValueError("所选调查员声明不存在、已被裁定，或不属于当前待处理回合。")
+            draft_source_ids = set(turn_batch.pending_draft_source_ids)
+            if any(source_id in draft_source_ids for source_id in source_player_action_ids):
+                raise ConflictError("所选声明已有待审 AI 草稿；请先批准、编辑或退回该草稿。")
+            if request.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE:
+                source_action = pending_action_by_id[source_player_action_ids[0]]
+                if request.recipient_actor_id != source_action.actor_id:
+                    raise ValueError("私密裁定的接收者必须是所选声明的调查员本人。")
+            structured_action.update(
+                {
+                    "resolves_player_actions": True,
+                    "source_player_action_ids": list(source_player_action_ids),
+                }
+            )
+
         if request.visibility_scope == VisibilityScope.PUBLIC:
             visible_to: list[str] = []
         elif request.visibility_scope == VisibilityScope.KP_ONLY:
@@ -7866,13 +7903,23 @@ class SessionService:
                 actor_id=session.keeper_id,
                 actor_type=ActorType.KEEPER,
                 action_text=request.narration_text,
-                structured_action={"type": "keeper_narration"},
+                structured_action=structured_action,
                 visibility_scope=request.visibility_scope,
                 visible_to=visible_to,
                 language_preference=effective_language,
             ),
         )
-        response.message = self._message("keeper_narration_recorded", effective_language)
+        if source_player_action_ids:
+            response.message = (
+                f"Keeper 已记录正式结果并裁定 {len(source_player_action_ids)} 条调查员声明。"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    "Keeper recorded the authoritative outcome and resolved "
+                    f"{len(source_player_action_ids)} investigator declaration(s)."
+                )
+            )
+        else:
+            response.message = self._message("keeper_narration_recorded", effective_language)
         return response
 
     def _validate_keeper_scene_transition_mutation(
