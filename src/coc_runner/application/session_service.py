@@ -42,6 +42,14 @@ from coc_runner.domain.development import (
     skill_development_mark_eligibility,
     skill_mastery_sanity_award_required,
 )
+from coc_runner.domain.investigator_finances import (
+    COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
+    InvestigatorFinancialEra,
+    InvestigatorFinancialProfile,
+    calculate_investigator_financial_profile,
+    format_usd_cents,
+    resolve_keeper_supervised_purchase,
+)
 from coc_runner.domain.models import (
     ActiveSceneObjective,
     ActionEffects,
@@ -88,6 +96,7 @@ from coc_runner.domain.models import (
     EndCombatContextResponse,
     EffectContractOrigin,
     EventType,
+    FinancialEffect,
     InventoryEffect,
     InvestigatorDamageResolutionRequest,
     InvestigatorDamageResolutionResponse,
@@ -121,10 +130,13 @@ from coc_runner.domain.models import (
     InvestigatorSkillDevelopmentRequest,
     InvestigatorSkillDevelopmentResponse,
     InvestigatorDevelopmentPhase,
+    InvestigatorPurchaseRecord,
     InvestigatorView,
     ImportCheckpointResponse,
     KPDraftRequest,
     KeeperLiveControlRequest,
+    KeeperPurchaseRequest,
+    KeeperPurchaseResponse,
     KeeperChaseDecision,
     KeeperChaseDecisionRequest,
     KeeperChaseDecisionResponse,
@@ -193,6 +205,7 @@ from coc_runner.domain.models import (
     SceneTransitionEffect,
     SessionEvent,
     SessionCharacterState,
+    SessionInvestigatorFinancialState,
     SessionCheckpoint,
     SessionCheckpointExportPayload,
     SessionCheckpointSummary,
@@ -408,6 +421,7 @@ class SessionService:
         "character_state.current_magic_points",
         "character_state.current_sanity",
         "character_state.current_luck",
+        "character_state.financial_state",
         "character_state.inventory",
         "character_state.status_effects",
         "character_state.temporary_conditions",
@@ -9095,6 +9109,156 @@ class SessionService:
             target_type="objective",
         )
 
+    def record_keeper_purchase(
+        self,
+        session_id: str,
+        request: KeeperPurchaseRequest,
+    ) -> KeeperPurchaseResponse:
+        session, effective_language, error_context = self._load_keeper_live_control_context(
+            session_id,
+            request,
+        )
+        error_context["actor_id"] = request.actor_id
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        participant = self._get_participant(
+            session,
+            request.actor_id,
+            language=effective_language,
+        )
+        character_state = session.character_states.get(request.actor_id)
+        financial_state = (
+            character_state.financial_state if character_state is not None else None
+        )
+        if financial_state is None:
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="investigator_financial_state_not_available",
+                    message="该调查员没有可用的信用评级财务状态，不能记录购买。",
+                    scope="keeper_purchase_finance",
+                    **error_context,
+                )
+            )
+
+        decision = resolve_keeper_supervised_purchase(
+            item_name=request.item_name,
+            price_cents=request.price_cents,
+            current_cash_cents=financial_state.current_cash_cents,
+            spending_level_cents=financial_state.spending_level_cents,
+            consistent_with_living_standard=(
+                request.consistent_with_living_standard
+            ),
+        )
+        if not decision.purchase_completed:
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="investigator_purchase_asset_conversion_required",
+                    message=decision.message_zh,
+                    scope="keeper_purchase_finance",
+                    price_cents=request.price_cents,
+                    current_cash_cents=financial_state.current_cash_cents,
+                    **error_context,
+                )
+            )
+
+        current_time = datetime.now(timezone.utc)
+        purchase = InvestigatorPurchaseRecord(
+            item_name=decision.item_name,
+            price_cents=decision.price_cents,
+            resolution=decision.resolution,
+            cash_before_cents=decision.cash_before_cents,
+            cash_after_cents=decision.cash_after_cents,
+            cash_deducted_cents=-decision.cash_delta_cents,
+            added_to_inventory=request.add_to_inventory,
+            adjudicated_by_operator_id=request.operator_id,
+            rules_reference=COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
+            created_at=current_time,
+        )
+        inventory_effects = (
+            [InventoryEffect(actor_id=request.actor_id, add_items=[decision.item_name])]
+            if request.add_to_inventory
+            else []
+        )
+        authoritative_action = AuthoritativeAction(
+            source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+            actor_id=request.operator_id,
+            actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+            visible_to=[request.actor_id],
+            text=(
+                f"Keeper 为 {participant.display_name} 裁定购买："
+                f"{decision.item_name}（{format_usd_cents(decision.price_cents)}）。"
+            ),
+            structured_action={
+                "type": "keeper_supervised_investigator_purchase",
+                "target_actor_id": request.actor_id,
+                "item_name": decision.item_name,
+                "price_cents": decision.price_cents,
+                "resolution": decision.resolution.value,
+                "added_to_inventory": request.add_to_inventory,
+                "rules_reference": COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
+            },
+            effects=ActionEffects(
+                financial_effects=[
+                    FinancialEffect(
+                        actor_id=request.actor_id,
+                        cash_delta_cents=decision.cash_delta_cents,
+                        purchase_record=purchase,
+                    )
+                ],
+                inventory_effects=inventory_effects,
+            ),
+            effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            review_summary="Keeper 手工裁定购买；未调用 AI，未自动变卖资产。",
+            language_preference=effective_language,
+            created_at=current_time,
+        )
+        self._apply_authoritative_action(
+            session=session,
+            authoritative_action=authoritative_action,
+            event_type=EventType.MANUAL_ACTION,
+            language=effective_language,
+            current_time=current_time,
+        )
+        self._append_audit_log(
+            session,
+            action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id,
+            subject_id=request.actor_id,
+            current_time=current_time,
+            details={
+                "control_type": "record_investigator_purchase",
+                "purchase_id": purchase.purchase_id,
+                "resolution": purchase.resolution.value,
+                "cash_deducted_cents": purchase.cash_deducted_cents,
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_purchase_recorded",
+            language=effective_language,
+        )
+        updated_financial_state = session.character_states[
+            request.actor_id
+        ].financial_state
+        if updated_financial_state is None:
+            raise RuntimeError("purchase completed without financial state")
+        return KeeperPurchaseResponse(
+            message=decision.message_zh,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            actor_id=request.actor_id,
+            purchase=purchase,
+            financial_state=updated_financial_state,
+        )
+
     def reveal_keeper_clue(
         self,
         session_id: str,
@@ -10985,6 +11149,7 @@ class SessionService:
                 effects.clue_state_effects,
                 effects.character_stat_effects,
                 effects.inventory_effects,
+                effects.financial_effects,
                 effects.visibility_effects,
                 effects.status_effects,
             )
@@ -11486,6 +11651,7 @@ class SessionService:
         merged.clue_state_effects.extend(extra_effects.clue_state_effects)
         merged.character_stat_effects.extend(extra_effects.character_stat_effects)
         merged.inventory_effects.extend(extra_effects.inventory_effects)
+        merged.financial_effects.extend(extra_effects.financial_effects)
         merged.visibility_effects.extend(extra_effects.visibility_effects)
         merged.status_effects.extend(extra_effects.status_effects)
         return merged
@@ -11512,6 +11678,12 @@ class SessionService:
             != AuthoritativeActionSource.MANUAL_OPERATOR
         ):
             raise ValueError("luck_state_mutation_requires_deterministic_receipt")
+        if (
+            authoritative_action.effects.financial_effects
+            and authoritative_action.source_type
+            != AuthoritativeActionSource.MANUAL_OPERATOR
+        ):
+            raise ValueError("financial_state_mutation_requires_keeper_operator")
         authoritative_action.effects = self._expand_effects_with_triggers(
             session=session,
             authoritative_action=authoritative_action,
@@ -11549,6 +11721,15 @@ class SessionService:
         for effect in authoritative_action.effects.character_stat_effects:
             applied_effects.append(
                 self._apply_character_stat_effect(
+                    session=session,
+                    effect=effect,
+                    language=language,
+                    current_time=current_time,
+                )
+            )
+        for effect in authoritative_action.effects.financial_effects:
+            applied_effects.append(
+                self._apply_financial_effect(
                     session=session,
                     effect=effect,
                     language=language,
@@ -11625,6 +11806,7 @@ class SessionService:
                 effects.clue_state_effects,
                 effects.character_stat_effects,
                 effects.inventory_effects,
+                effects.financial_effects,
                 effects.visibility_effects,
                 effects.status_effects,
             )
@@ -13440,6 +13622,48 @@ class SessionService:
             ),
         )
 
+    def _apply_financial_effect(
+        self,
+        *,
+        session: SessionState,
+        effect: FinancialEffect,
+        language: LanguagePreference,
+        current_time: datetime,
+    ) -> AppliedEffectRecord:
+        participant = self._get_participant(session, effect.actor_id, language=language)
+        character_state = self._ensure_character_state(
+            session,
+            actor_id=effect.actor_id,
+            current_time=current_time,
+            language=language,
+        )
+        financial_state = character_state.financial_state
+        if financial_state is None:
+            raise ValueError("investigator_financial_state_not_available")
+
+        purchase = effect.purchase_record
+        expected_cash_after = financial_state.current_cash_cents + effect.cash_delta_cents
+        if (
+            purchase.cash_before_cents != financial_state.current_cash_cents
+            or purchase.cash_after_cents != expected_cash_after
+            or purchase.cash_deducted_cents != -effect.cash_delta_cents
+            or expected_cash_after < 0
+        ):
+            raise ValueError("investigator_purchase_financial_effect_mismatch")
+
+        financial_state.current_cash_cents = expected_cash_after
+        financial_state.purchase_history.append(purchase)
+        financial_state.last_updated_at = current_time
+        character_state.last_updated_at = current_time
+        return AppliedEffectRecord(
+            effect_type="investigator_finance",
+            target_ref=effect.actor_id,
+            summary=(
+                f"{participant.display_name} 的购买已由 Keeper 裁定："
+                f"{purchase.item_name}（{format_usd_cents(purchase.price_cents)}）。"
+            ),
+        )
+
     def _apply_status_effect(
         self,
         *,
@@ -13503,6 +13727,10 @@ class SessionService:
                 current_magic_points=participant.character.max_magic_points,
                 current_sanity=participant.character.starting_sanity,
                 current_luck=participant.character.starting_luck,
+                financial_state=self._build_initial_financial_state(
+                    participant,
+                    current_time=current_time,
+                ),
                 last_updated_at=current_time,
             )
             session.character_states[actor_id] = character_state
@@ -13624,6 +13852,7 @@ class SessionService:
                         "character_state.current_magic_points",
                         "character_state.current_sanity",
                         "character_state.current_luck",
+                        "character_state.financial_state",
                         "character_state.inventory",
                         "character_state.private_notes",
                         "character_state.secret_state_refs",
@@ -13721,6 +13950,22 @@ class SessionService:
                 ]
             )
 
+        imported_financial_profile = self._financial_profile_from_import_metadata(
+            extraction
+        )
+        if imported_financial_profile is not None:
+            if sync_policy in {
+                CharacterImportSyncPolicy.INITIALIZE_IF_MISSING,
+                CharacterImportSyncPolicy.FORCE_REPLACE,
+            }:
+                character_state.financial_state = self._financial_state_from_profile(
+                    imported_financial_profile,
+                    current_time=current_time,
+                )
+                report.applied_fields.append("character_state.financial_state")
+            else:
+                report.skipped_fields.append("character_state.financial_state")
+
         imported_private_notes = self._build_import_private_notes(extraction)
         imported_secret_refs = self._build_import_secret_state_refs(
             source_id=source.source_id,
@@ -13787,6 +14032,43 @@ class SessionService:
         character_state.last_import_sync_report = report
         character_state.last_updated_at = current_time
         return character_state, report
+
+    @staticmethod
+    def _financial_profile_from_import_metadata(
+        extraction: CharacterSheetExtraction,
+    ) -> InvestigatorFinancialProfile | None:
+        metadata = extraction.source_metadata
+        if metadata.get("creation_status") != "keeper_confirmed":
+            return None
+        if metadata.get("credit_rating_review_status") not in {
+            "verified",
+            "keeper_override",
+        }:
+            return None
+        try:
+            era = InvestigatorFinancialEra(metadata["financial_era"])
+            credit_rating = int(metadata["credit_rating"])
+            profile = calculate_investigator_financial_profile(
+                credit_rating=credit_rating,
+                era=era,
+            )
+            expected_values = {
+                "living_standard": profile.living_standard.value,
+                "cash_cents": str(profile.cash_cents),
+                "other_assets_cents": str(profile.other_assets_cents),
+                "other_assets_open_ended": str(
+                    profile.other_assets_open_ended
+                ).lower(),
+                "spending_level_cents": str(profile.spending_level_cents),
+            }
+            if any(
+                metadata.get(key) != expected
+                for key, expected in expected_values.items()
+            ):
+                raise ValueError
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("invalid_imported_investigator_financial_metadata") from exc
+        return profile
 
     @staticmethod
     def _resolve_character_import_sync_policy(
@@ -13955,7 +14237,42 @@ class SessionService:
         return session.behavior_memory.get(actor_id, [])[-self.behavior_memory_limit :]
 
     @staticmethod
+    def _financial_state_from_profile(
+        profile: InvestigatorFinancialProfile,
+        *,
+        current_time: datetime,
+    ) -> SessionInvestigatorFinancialState:
+        return SessionInvestigatorFinancialState(
+            era=profile.era,
+            credit_rating=profile.credit_rating,
+            living_standard=profile.living_standard,
+            living_standard_label=profile.living_standard_label,
+            current_cash_cents=profile.cash_cents,
+            other_assets_cents=profile.other_assets_cents,
+            other_assets_open_ended=profile.other_assets_open_ended,
+            spending_level_cents=profile.spending_level_cents,
+            last_updated_at=current_time,
+        )
+
+    @classmethod
+    def _build_initial_financial_state(
+        cls,
+        participant: SessionParticipant,
+        *,
+        current_time: datetime,
+    ) -> SessionInvestigatorFinancialState | None:
+        credit_rating = participant.character.skills.get("信用评级")
+        if not isinstance(credit_rating, int) or not 0 <= credit_rating <= 99:
+            return None
+        profile = calculate_investigator_financial_profile(
+            credit_rating=credit_rating,
+            era=InvestigatorFinancialEra.NINETEEN_TWENTIES,
+        )
+        return cls._financial_state_from_profile(profile, current_time=current_time)
+
+    @classmethod
     def _build_initial_character_states(
+        cls,
         participants: list[SessionParticipant],
         *,
         current_time: datetime,
@@ -13967,6 +14284,10 @@ class SessionService:
                 current_magic_points=participant.character.max_magic_points,
                 current_sanity=participant.character.starting_sanity,
                 current_luck=participant.character.starting_luck,
+                financial_state=cls._build_initial_financial_state(
+                    participant,
+                    current_time=current_time,
+                ),
                 last_updated_at=current_time,
             )
             for participant in participants

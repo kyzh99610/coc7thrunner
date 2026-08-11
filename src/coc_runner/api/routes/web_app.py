@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from copy import deepcopy
 from dataclasses import dataclass
 from html import escape
@@ -109,6 +110,11 @@ from coc_runner.domain.character_creation import (
     resolve_expected_skill_base_value,
 )
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.investigator_finances import (
+    COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
+    COC7_INVESTIGATOR_SHEET_REFERENCE,
+    format_usd_cents,
+)
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
     AuditActionType,
@@ -139,6 +145,7 @@ from coc_runner.domain.models import (
     KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
     KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
     KeeperPromptStatus,
+    KeeperPurchaseRequest,
     INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
     KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
     KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
@@ -407,6 +414,20 @@ def _parse_optional_state_version(value: str | int | None) -> int | None:
     if value is None or str(value).strip() == "":
         return None
     return int(value)
+
+
+def _parse_usd_to_cents(value: str | None) -> int:
+    normalized = str(value or "").strip().replace(",", "")
+    if normalized.startswith("$"):
+        normalized = normalized[1:].strip()
+    if not re.fullmatch(r"\d+(?:\.\d{1,2})?", normalized):
+        raise ValueError("价格必须是非负美元金额，最多保留两位小数，例如 12.50。")
+    dollars, separator, cents = normalized.partition(".")
+    cents = (cents + "00")[:2] if separator else "00"
+    amount = int(dollars) * 100 + int(cents)
+    if amount > 10_000_000_000:
+        raise ValueError("单次购买价格超出开发版允许范围。")
+    return amount
 
 EXPERIMENTAL_REACT_SHELL_ROOT = (
     Path(__file__).resolve().parents[4] / "desktop" / "react_renderer"
@@ -11959,6 +11980,20 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 f"state_version：{payload.get('state_version')}",
             ],
         )
+    if kind == "investigator_purchase":
+        purchase = payload.get("purchase") or {}
+        finance = payload.get("financial_state") or {}
+        return _render_feedback_panel(
+            title="调查员购买已由 Keeper 记录",
+            lines=[
+                str(payload.get("message") or ""),
+                f"项目：{purchase.get('item_name') or '—'}",
+                f"价格：{format_usd_cents(int(purchase.get('price_cents') or 0))}",
+                f"现金扣除：{format_usd_cents(int(purchase.get('cash_deducted_cents') or 0))}",
+                f"剩余现金：{format_usd_cents(int(finance.get('current_cash_cents') or 0))}",
+                "该记录仅对 Keeper 与目标调查员可见；未调用 AI。",
+            ],
+        )
     if kind in {"combat_start", "combat_advance", "combat_end"}:
         combat_context = payload.get("combat_context") or {}
         if kind == "combat_end":
@@ -12164,6 +12199,78 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
         </article>
         """
     )
+
+
+def _render_keeper_purchase_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+    participant_by_id: dict[str, dict[str, Any]],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    character_states = snapshot.get("character_states") or {}
+    financial_entries: list[tuple[str, str, dict[str, Any]]] = []
+    for actor_id, participant in participant_by_id.items():
+        state = character_states.get(actor_id) or {}
+        financial_state = state.get("financial_state")
+        if not isinstance(financial_state, dict):
+            continue
+        financial_entries.append(
+            (
+                actor_id,
+                str(participant.get("display_name") or actor_id),
+                financial_state,
+            )
+        )
+
+    summary_items = "".join(
+        "<li>"
+        f"<strong>{escape(display_name)}</strong> · "
+        f"信用评级 {escape(str(finance.get('credit_rating') or 0))} · "
+        f"{escape(str(finance.get('living_standard_label') or '未标注'))} · "
+        f"现金 {escape(format_usd_cents(int(finance.get('current_cash_cents') or 0)))} · "
+        f"消费水平 {escape(format_usd_cents(int(finance.get('spending_level_cents') or 0)))}"
+        "</li>"
+        for _, display_name, finance in financial_entries
+    )
+    target_options = "".join(
+        f'<option value="{escape(actor_id, quote=True)}">{escape(display_name)}</option>'
+        for actor_id, display_name, _ in financial_entries
+    )
+    if not target_options:
+        form_html = (
+            '<p class="empty">当前调查员没有可用的信用评级财务状态；'
+            "请先由 Keeper 完成人物卡信用评级复核。</p>"
+        )
+    elif str(snapshot.get("status") or "") == SessionStatus.COMPLETED.value:
+        form_html = '<p class="empty">本局已结束；财务记录保持只读。</p>'
+    else:
+        form_html = f"""
+          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/purchases" class="form-stack">
+            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <label>目标调查员<select name="actor_id" required>{target_options}</select></label>
+            <label>购买项目<input name="item_name" maxlength="120" required placeholder="例如：便携相机" /></label>
+            <label>价格（美元）<input name="price_usd" inputmode="decimal" required value="0.00" placeholder="例如 12.50" /></label>
+            <label class="checkbox-row"><input type="checkbox" name="consistent_with_living_standard" value="true" /> Keeper 确认：符合当前生活水平且不超过消费水平，本次不扣现金</label>
+            <label class="checkbox-row"><input type="checkbox" name="add_to_inventory" value="true" checked /> 同时加入该调查员物品栏</label>
+            <button class="button-button secondary" type="submit">由 Keeper 确认购买</button>
+          </form>
+        """
+    return f"""
+      <article id="keeper-investigator-purchase" class="list-card">
+        <div class="list-head">
+          <h3>调查员财务与购买</h3>
+          <span class="tag">Keeper 裁定</span>
+        </div>
+        <ul class="meta-list">{summary_items or '<li>暂无可用财务状态。</li>'}</ul>
+        {form_html}
+        <p class="helper">低于消费水平并不自动免费，仍需 Keeper 明确确认符合生活水平；反复小额支出可由 Keeper 汇总裁定。</p>
+        <p class="helper">现金不足时不会自动变卖资产，必须另行裁定所需时间。不会调用 AI。</p>
+        <p class="helper">规则锚点：{escape(COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE)}；{escape(COC7_INVESTIGATOR_SHEET_REFERENCE)}。</p>
+      </article>
+    """
 
 
 def _render_keeper_development_controls(*, session_id: str, snapshot: dict[str, Any]) -> str:
@@ -13387,6 +13494,7 @@ def _render_keeper_workspace_page(
           </div>
           <div class="surface-grid">
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_development_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_chase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
@@ -14940,6 +15048,52 @@ def _render_investigator_turn_status(
     """
 
 
+def _render_investigator_financial_summary(
+    own_character_state: dict[str, Any],
+) -> str:
+    finance = own_character_state.get("financial_state")
+    if not isinstance(finance, dict):
+        return """
+          <article id="investigator-financial-summary" class="investigator-first-turn-card">
+            <p class="eyebrow">个人财务</p>
+            <h3>尚未建立信用评级财务状态</h3>
+            <p>请由 Keeper 完成人物卡信用评级复核；其他调查员不会看到你的财务记录。</p>
+          </article>
+        """
+    purchases = [
+        item
+        for item in finance.get("purchase_history") or []
+        if isinstance(item, dict)
+    ]
+    purchase_items = "".join(
+        "<li>"
+        f"{escape(str(item.get('item_name') or '未命名项目'))} · "
+        f"{escape(format_usd_cents(int(item.get('price_cents') or 0)))} · "
+        f"{'未扣现金（生活水平）' if item.get('resolution') == 'within_living_standard' else '已扣现金'}"
+        "</li>"
+        for item in reversed(purchases[-5:])
+    )
+    assets_label = format_usd_cents(
+        int(finance.get("other_assets_cents") or 0),
+        open_ended=bool(finance.get("other_assets_open_ended")),
+    )
+    return f"""
+      <article id="investigator-financial-summary" class="investigator-first-turn-card">
+        <p class="eyebrow">仅你与 Keeper 可见</p>
+        <h3>信用评级与个人财务</h3>
+        <div class="metric-grid">
+          <article class="metric"><p class="metric-label">信用评级</p><strong>{escape(str(finance.get('credit_rating') or 0))}</strong><span>{escape(str(finance.get('living_standard_label') or '未标注'))}</span></article>
+          <article class="metric"><p class="metric-label">现金</p><strong>{escape(format_usd_cents(int(finance.get('current_cash_cents') or 0)))}</strong><span>当前可直接支配</span></article>
+          <article class="metric"><p class="metric-label">其他资产</p><strong>{escape(assets_label)}</strong><span>变卖时间由 Keeper 裁定</span></article>
+          <article class="metric"><p class="metric-label">消费水平</p><strong>{escape(format_usd_cents(int(finance.get('spending_level_cents') or 0)))}</strong><span>仍需 Keeper 判断生活水平</span></article>
+        </div>
+        <h4>最近购买</h4>
+        <ul class="meta-list">{purchase_items or '<li>尚无购买记录。</li>'}</ul>
+        <p class="helper">购买必须由 Keeper 确认；玩家行动或 AI 草稿不能直接修改现金与资产。</p>
+      </article>
+    """
+
+
 def _render_investigator_first_turn_human_surface(
     *,
     session_id: str,
@@ -15051,6 +15205,7 @@ def _render_investigator_first_turn_human_surface(
             <p class="helper">不会自动调用 provider，也不会替 Keeper 决定结果。</p>
           </article>
           {_render_investigator_turn_status(view, viewer_id=viewer_id)}
+          {_render_investigator_financial_summary(own_character_state)}
           <article id="investigator-known-information" class="investigator-first-turn-card">
             <p class="eyebrow">可见线索</p>
             <h3>你已知的信息</h3>
@@ -19501,6 +19656,65 @@ async def web_app_keeper_lifecycle(
                 error=_demo_loop_error_code(exc),
                 fragment="keeper-live-controls",
             )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/purchases",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_purchase(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.record_keeper_purchase(
+            session_id,
+            KeeperPurchaseRequest(
+                operator_id=form.get("operator_id", ""),
+                actor_id=form.get("actor_id", ""),
+                item_name=form.get("item_name", ""),
+                price_cents=_parse_usd_to_cents(form.get("price_usd")),
+                consistent_with_living_standard=(
+                    _normalize_form_text(
+                        form.get("consistent_with_living_standard")
+                    )
+                    == "true"
+                ),
+                add_to_inventory=(
+                    _normalize_form_text(form.get("add_to_inventory")) == "true"
+                ),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "investigator_purchase",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
             service=service,
             session_id=session_id,

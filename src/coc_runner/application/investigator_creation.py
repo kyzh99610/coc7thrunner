@@ -21,6 +21,9 @@ from coc_runner.domain.character_creation import (
     review_investigator_credit_rating,
     review_investigator_skill_base_values,
 )
+from coc_runner.domain.investigator_finances import (
+    COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
+)
 from coc_runner.domain.dice import compute_damage_bonus_expression
 from coc_runner.domain.models import (
     Character,
@@ -46,7 +49,7 @@ MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1 第3.2-3.3节（PDF p27-32 / 印刷页19-24）"
 )
 MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE = (
-    "COC7th核心规则书v1.2.1 第四章（PDF p36-37 / 印刷页28-29）"
+    COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE
 )
 MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE = "COC七版规则空白卡.xlsx"
 MANUAL_INVESTIGATOR_PROFILE = "manual_web_builder_v1"

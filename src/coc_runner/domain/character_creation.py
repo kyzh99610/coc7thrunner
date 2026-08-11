@@ -6,6 +6,15 @@ from enum import StrEnum
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from coc_runner.domain.models import CharacterAttributes
+from coc_runner.domain.investigator_finances import (
+    INVESTIGATOR_FINANCIAL_ERA_LABELS,
+    INVESTIGATOR_LIVING_STANDARD_LABELS,
+    InvestigatorFinancialEra,
+    InvestigatorFinancialProfile,
+    InvestigatorLivingStandard,
+    calculate_investigator_financial_profile,
+    format_usd_cents as _format_usd_cents,
+)
 
 
 class OccupationPointFormula(StrEnum):
@@ -45,20 +54,6 @@ class SkillBaseValueReviewStatus(StrEnum):
     KEEPER_OVERRIDE = "keeper_override"
 
 
-class InvestigatorFinancialEra(StrEnum):
-    NINETEEN_TWENTIES = "1920s"
-    MODERN = "modern"
-
-
-class InvestigatorLivingStandard(StrEnum):
-    PENNILESS = "penniless"
-    POOR = "poor"
-    AVERAGE = "average"
-    WEALTHY = "wealthy"
-    RICH = "rich"
-    SUPER_RICH = "super_rich"
-
-
 class CreditRatingIssueKind(StrEnum):
     MISSING = "missing"
     DUPLICATE = "duplicate"
@@ -89,21 +84,6 @@ OCCUPATION_BONUS_ATTRIBUTE_LABELS: dict[OccupationBonusAttribute, str] = {
     OccupationBonusAttribute.APPEARANCE: "外貌 APP",
     OccupationBonusAttribute.POWER: "意志 POW",
 }
-
-INVESTIGATOR_FINANCIAL_ERA_LABELS: dict[InvestigatorFinancialEra, str] = {
-    InvestigatorFinancialEra.NINETEEN_TWENTIES: "1920 年代",
-    InvestigatorFinancialEra.MODERN: "现代",
-}
-
-INVESTIGATOR_LIVING_STANDARD_LABELS: dict[InvestigatorLivingStandard, str] = {
-    InvestigatorLivingStandard.PENNILESS: "身无分文",
-    InvestigatorLivingStandard.POOR: "贫穷",
-    InvestigatorLivingStandard.AVERAGE: "标准",
-    InvestigatorLivingStandard.WEALTHY: "富裕",
-    InvestigatorLivingStandard.RICH: "豪富",
-    InvestigatorLivingStandard.SUPER_RICH: "超级富豪",
-}
-
 
 _WHITESPACE_PATTERN = re.compile(r"\s+")
 
@@ -276,123 +256,6 @@ class InvestigatorCreditRatingReview(BaseModel):
     issues: list[InvestigatorCreditRatingIssue] = Field(default_factory=list)
     keeper_override_used: bool
     save_allowed: bool
-
-
-class InvestigatorFinancialProfile(BaseModel):
-    era: InvestigatorFinancialEra
-    era_label: str
-    credit_rating: int = Field(ge=0, le=99)
-    living_standard: InvestigatorLivingStandard
-    living_standard_label: str
-    cash_cents: int = Field(ge=0)
-    cash_label: str
-    other_assets_cents: int = Field(ge=0)
-    other_assets_label: str
-    other_assets_open_ended: bool = False
-    spending_level_cents: int = Field(ge=0)
-    spending_level_label: str
-
-
-def _format_usd_cents(value: int, *, open_ended: bool = False) -> str:
-    dollars, cents = divmod(value, 100)
-    amount = f"${dollars:,}" if cents == 0 else f"${dollars:,}.{cents:02d}"
-    return f"{amount}+" if open_ended else amount
-
-
-def _living_standard_for_credit_rating(
-    credit_rating: int,
-) -> InvestigatorLivingStandard:
-    if credit_rating == 0:
-        return InvestigatorLivingStandard.PENNILESS
-    if credit_rating <= 9:
-        return InvestigatorLivingStandard.POOR
-    if credit_rating <= 49:
-        return InvestigatorLivingStandard.AVERAGE
-    if credit_rating <= 89:
-        return InvestigatorLivingStandard.WEALTHY
-    if credit_rating <= 98:
-        return InvestigatorLivingStandard.RICH
-    return InvestigatorLivingStandard.SUPER_RICH
-
-
-def calculate_investigator_financial_profile(
-    *,
-    credit_rating: int,
-    era: InvestigatorFinancialEra,
-) -> InvestigatorFinancialProfile:
-    if not 0 <= credit_rating <= 99:
-        raise ValueError("信用评级必须在 0 到 99 之间。")
-
-    if era == InvestigatorFinancialEra.NINETEEN_TWENTIES:
-        if credit_rating == 0:
-            cash_cents, assets_cents, spending_cents = 50, 0, 50
-        elif credit_rating <= 9:
-            cash_cents = credit_rating * 100
-            assets_cents = credit_rating * 1_000
-            spending_cents = 200
-        elif credit_rating <= 49:
-            cash_cents = credit_rating * 200
-            assets_cents = credit_rating * 5_000
-            spending_cents = 1_000
-        elif credit_rating <= 89:
-            cash_cents = credit_rating * 500
-            assets_cents = credit_rating * 50_000
-            spending_cents = 5_000
-        elif credit_rating <= 98:
-            cash_cents = credit_rating * 2_000
-            assets_cents = credit_rating * 200_000
-            spending_cents = 25_000
-        else:
-            cash_cents, assets_cents, spending_cents = (
-                5_000_000,
-                500_000_000,
-                500_000,
-            )
-    else:
-        if credit_rating == 0:
-            cash_cents, assets_cents, spending_cents = 1_000, 0, 1_000
-        elif credit_rating <= 9:
-            cash_cents = credit_rating * 2_000
-            assets_cents = credit_rating * 20_000
-            spending_cents = 4_000
-        elif credit_rating <= 49:
-            cash_cents = credit_rating * 4_000
-            assets_cents = credit_rating * 100_000
-            spending_cents = 20_000
-        elif credit_rating <= 89:
-            cash_cents = credit_rating * 10_000
-            assets_cents = credit_rating * 1_000_000
-            spending_cents = 100_000
-        elif credit_rating <= 98:
-            cash_cents = credit_rating * 40_000
-            assets_cents = credit_rating * 4_000_000
-            spending_cents = 500_000
-        else:
-            cash_cents, assets_cents, spending_cents = (
-                100_000_000,
-                10_000_000_000,
-                10_000_000,
-            )
-
-    living_standard = _living_standard_for_credit_rating(credit_rating)
-    assets_open_ended = credit_rating == 99
-    return InvestigatorFinancialProfile(
-        era=era,
-        era_label=INVESTIGATOR_FINANCIAL_ERA_LABELS[era],
-        credit_rating=credit_rating,
-        living_standard=living_standard,
-        living_standard_label=INVESTIGATOR_LIVING_STANDARD_LABELS[living_standard],
-        cash_cents=cash_cents,
-        cash_label=_format_usd_cents(cash_cents),
-        other_assets_cents=assets_cents,
-        other_assets_label=_format_usd_cents(
-            assets_cents,
-            open_ended=assets_open_ended,
-        ),
-        other_assets_open_ended=assets_open_ended,
-        spending_level_cents=spending_cents,
-        spending_level_label=_format_usd_cents(spending_cents),
-    )
 
 
 def review_investigator_credit_rating(

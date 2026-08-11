@@ -23,6 +23,11 @@ from coc_runner.domain.dice import (
     OpposedCheckResolution,
 )
 from coc_runner.domain.recovery import RecoveryRestQuality, WoundRecoveryTrack
+from coc_runner.domain.investigator_finances import (
+    InvestigatorFinancialEra,
+    InvestigatorLivingStandard,
+    InvestigatorPurchaseResolutionKind,
+)
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
@@ -361,6 +366,26 @@ class InventoryEffect(BaseModel):
     remove_items: list[str] = Field(default_factory=list)
 
 
+class InvestigatorPurchaseRecord(BaseModel):
+    purchase_id: str = Field(default_factory=lambda: f"purchase-{uuid4().hex}")
+    item_name: str = Field(min_length=1, max_length=120)
+    price_cents: int = Field(ge=0)
+    resolution: InvestigatorPurchaseResolutionKind
+    cash_before_cents: int = Field(ge=0)
+    cash_after_cents: int = Field(ge=0)
+    cash_deducted_cents: int = Field(ge=0)
+    added_to_inventory: bool
+    adjudicated_by_operator_id: str = Field(min_length=1, max_length=80)
+    rules_reference: str = Field(min_length=1, max_length=160)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class FinancialEffect(BaseModel):
+    actor_id: str
+    cash_delta_cents: int = Field(le=0)
+    purchase_record: InvestigatorPurchaseRecord
+
+
 class VisibilityEffect(BaseModel):
     target_kind: VisibilityEffectTarget = VisibilityEffectTarget.CLUE
     target_id: str | None = None
@@ -388,6 +413,10 @@ class ActionEffects(BaseModel):
     clue_state_effects: list[ClueStateEffect] = Field(default_factory=list)
     character_stat_effects: list[CharacterStatEffect] = Field(default_factory=list)
     inventory_effects: list[InventoryEffect] = Field(default_factory=list)
+    financial_effects: list[FinancialEffect] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+    )
     visibility_effects: list[VisibilityEffect] = Field(default_factory=list)
     status_effects: list[StatusEffect] = Field(default_factory=list)
 
@@ -1006,12 +1035,32 @@ class InvestigatorDevelopmentPhase(BaseModel):
     character_sheet_reference: str = Field(min_length=1, max_length=160)
 
 
+class SessionInvestigatorFinancialState(BaseModel):
+    era: InvestigatorFinancialEra
+    credit_rating: int = Field(ge=0, le=99)
+    living_standard: InvestigatorLivingStandard
+    living_standard_label: str = Field(min_length=1, max_length=40)
+    current_cash_cents: int = Field(ge=0)
+    other_assets_cents: int = Field(ge=0)
+    other_assets_open_ended: bool = False
+    spending_level_cents: int = Field(ge=0)
+    purchase_history: list[InvestigatorPurchaseRecord] = Field(
+        default_factory=list,
+        max_length=100,
+    )
+    last_updated_at: datetime = Field(default_factory=utc_now)
+
+
 class SessionCharacterState(BaseModel):
     actor_id: str
     current_hit_points: int = Field(ge=0)
     current_magic_points: int = Field(ge=0)
     current_sanity: int = Field(ge=0, le=99)
     current_luck: int = Field(default=50, ge=0, le=99)
+    financial_state: SessionInvestigatorFinancialState | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
     core_stat_baseline: dict[str, int] = Field(default_factory=dict)
     skill_baseline: dict[str, int] = Field(default_factory=dict)
     inventory: list[str] = Field(default_factory=list)
@@ -2877,6 +2926,33 @@ class UpdateKeeperPromptResponse(BaseModel):
 class KeeperLiveControlRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     language_preference: LanguagePreference | None = None
+
+
+class KeeperPurchaseRequest(KeeperLiveControlRequest):
+    actor_id: str = Field(min_length=1, max_length=80)
+    item_name: str = Field(min_length=1, max_length=120)
+    price_cents: int = Field(ge=0)
+    consistent_with_living_standard: bool = False
+    add_to_inventory: bool = True
+    expected_state_version: int | None = Field(default=None, ge=1)
+
+    @field_validator("item_name")
+    @classmethod
+    def normalize_item_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("购买项目不能为空。")
+        return normalized
+
+
+class KeeperPurchaseResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    actor_id: str
+    purchase: InvestigatorPurchaseRecord
+    financial_state: SessionInvestigatorFinancialState
 
 
 class UpdateSessionLifecycleRequest(BaseModel):

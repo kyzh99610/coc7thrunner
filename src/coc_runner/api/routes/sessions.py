@@ -36,6 +36,8 @@ from coc_runner.domain.models import (
     ImportCheckpointResponse,
     InvestigatorView,
     KPDraftRequest,
+    KeeperPurchaseRequest,
+    KeeperPurchaseResponse,
     LanguagePreference,
     ListCheckpointsResponse,
     ManualActionRequest,
@@ -477,6 +479,40 @@ def submit_kp_draft(
 ) -> PlayerActionResponse:
     try:
         return service.submit_kp_draft(session_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/purchases",
+    response_model=KeeperPurchaseResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def record_keeper_purchase(
+    session_id: str,
+    request: KeeperPurchaseRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperPurchaseResponse:
+    try:
+        return service.record_keeper_purchase(session_id, request)
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
