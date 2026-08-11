@@ -2794,6 +2794,42 @@ class KeeperSceneTransitionResponse(BaseModel):
     authoritative_event: SessionEvent
 
 
+class KeeperNarrationRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    narration_text: str = Field(min_length=1, max_length=2000)
+    visibility_scope: VisibilityScope = VisibilityScope.PUBLIC
+    recipient_actor_id: str | None = Field(default=None, min_length=1, max_length=80)
+    narration_confirmed: bool
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("narration_text", "recipient_actor_id")
+    @classmethod
+    def normalize_keeper_narration_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("keeper narration text must not be blank")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_keeper_narration_audience(self) -> "KeeperNarrationRequest":
+        allowed_scopes = {
+            VisibilityScope.PUBLIC,
+            VisibilityScope.INVESTIGATOR_PRIVATE,
+            VisibilityScope.KP_ONLY,
+        }
+        if self.visibility_scope not in allowed_scopes:
+            raise ValueError("keeper narration audience must be public, investigator_private, or kp_only")
+        if self.visibility_scope == VisibilityScope.INVESTIGATOR_PRIVATE:
+            if self.recipient_actor_id is None:
+                raise ValueError("private keeper narration requires one recipient")
+        elif self.recipient_actor_id is not None:
+            raise ValueError("public or Keeper-only narration must not name a recipient")
+        return self
+
+
 class OpenDevelopmentPhaseRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     interval_label: str = Field(min_length=1, max_length=120)
@@ -2992,6 +3028,7 @@ class ReviewDraftResponse(BaseModel):
 
 class ManualActionRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int | None = Field(default=None, ge=1)
     actor_id: str | None = None
     actor_type: ActorType = ActorType.KEEPER
     action_text: str = Field(min_length=1)

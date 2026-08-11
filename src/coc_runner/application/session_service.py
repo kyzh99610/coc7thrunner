@@ -156,6 +156,7 @@ from coc_runner.domain.models import (
     KeeperLiveControlRequest,
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
+    KeeperNarrationRequest,
     KeeperSceneTransitionRequest,
     KeeperSceneTransitionResponse,
     KeeperWorldTimeAdvanceRequest,
@@ -7808,6 +7809,72 @@ class SessionService:
             authoritative_event=authoritative_event,
         )
 
+    def record_keeper_narration(
+        self,
+        session_id: str,
+        request: KeeperNarrationRequest,
+    ) -> PlayerActionResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="keeper_narration_operator_not_authorized",
+                message=self._message("operator_not_authorized", effective_language),
+                scope="keeper_narration_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError(self._message("keeper_narration_session_unavailable", effective_language))
+        if not request.narration_confirmed:
+            raise ValueError(self._message("keeper_narration_unconfirmed", effective_language))
+
+        if request.visibility_scope == VisibilityScope.PUBLIC:
+            visible_to: list[str] = []
+        elif request.visibility_scope == VisibilityScope.KP_ONLY:
+            visible_to = [session.keeper_id]
+        else:
+            recipient_actor_id = request.recipient_actor_id or ""
+            investigator_ids = {
+                participant.actor_id
+                for participant in session.participants
+                if participant.actor_id != session.keeper_id
+            }
+            if recipient_actor_id not in investigator_ids:
+                raise ValueError(
+                    self._message(
+                        "keeper_narration_recipient_invalid",
+                        effective_language,
+                        actor_id=recipient_actor_id,
+                    )
+                )
+            visible_to = [recipient_actor_id]
+
+        response = self.submit_manual_action(
+            session_id,
+            ManualActionRequest(
+                operator_id=request.operator_id,
+                expected_state_version=request.expected_state_version,
+                actor_id=session.keeper_id,
+                actor_type=ActorType.KEEPER,
+                action_text=request.narration_text,
+                structured_action={"type": "keeper_narration"},
+                visibility_scope=request.visibility_scope,
+                visible_to=visible_to,
+                language_preference=effective_language,
+            ),
+        )
+        response.message = self._message("keeper_narration_recorded", effective_language)
+        return response
+
     def _validate_keeper_scene_transition_mutation(
         self,
         session: SessionState,
@@ -9301,7 +9368,11 @@ class SessionService:
                 visibility_scope=request.visibility_scope,
                 visible_to=request.visible_to,
             )
-            expected_version = session.state_version
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
             rules_grounding = self._ground_rules_for_action(
                 actor_id=actor_id,
                 actor_type=request.actor_type,
@@ -15993,6 +16064,10 @@ class SessionService:
             "keeper_scene_transition_same_scene": "目标场景已经是当前场景。",
             "keeper_scene_transition_gate_locked": "场景“{title}”尚未开放；如需绕过模组门槛，必须由 Keeper 明确确认 override。",
             "keeper_scene_transition_private_framing_required": "目标场景包含非公开信息；必须填写公开标题和公开描述后才能切换。",
+            "keeper_narration_recorded": "Keeper 已将确认后的叙事写入本局正式历史。",
+            "keeper_narration_session_unavailable": "只有进行中或已暂停的会话才能记录 Keeper 正式叙事。",
+            "keeper_narration_unconfirmed": "必须由 Keeper 明确确认这段文字立即进入正式历史。",
+            "keeper_narration_recipient_invalid": "私密叙事目标 {actor_id} 不是本局调查员。",
             "dice_backend_unavailable": "当前可选判定后端不可用，且没有安全的本地回退可用。",
             "san_check_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消理智检定请求。",
             "san_check_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 理智检定请求。",
@@ -16332,6 +16407,10 @@ class SessionService:
             "keeper_scene_transition_same_scene": "The target scene is already current.",
             "keeper_scene_transition_gate_locked": "Scene {title} is locked; the Keeper must explicitly confirm an override to bypass the scenario gate.",
             "keeper_scene_transition_private_framing_required": "The target scene contains non-public information; provide a public title and summary before changing scenes.",
+            "keeper_narration_recorded": "The confirmed Keeper narration was added to authoritative session history.",
+            "keeper_narration_session_unavailable": "Keeper narration can only be recorded while the session is active or paused.",
+            "keeper_narration_unconfirmed": "The Keeper must explicitly confirm that this narration enters authoritative history now.",
+            "keeper_narration_recipient_invalid": "Private narration recipient {actor_id} is not an investigator in this session.",
             "dice_backend_unavailable": "The optional dice backend is unavailable and no safe local fallback is configured.",
             "san_check_prompt_operator_not_authorized": "Only the session Keeper may create or cancel SAN check requests.",
             "san_check_prompt_session_not_active": "Keeper SAN check requests may only be created or resolved while the session is active.",

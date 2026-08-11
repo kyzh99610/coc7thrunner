@@ -351,8 +351,6 @@ class ScenarioRuntimeService:
         canonical_state.completed_beat_ids = list(session.progress_state.completed_beats)
         canonical_state.current_location_ref = session.current_scene.scene_id
         canonical_state.world_time_state.current_phase = session.current_scene.phase
-        if canonical_state.world_time_state.last_advanced_at is None:
-            canonical_state.world_time_state.last_advanced_at = current_time
 
         revealed_scene_refs = set(session.progress_state.revealed_scene_refs)
         for scene in session.scenario.scenes:

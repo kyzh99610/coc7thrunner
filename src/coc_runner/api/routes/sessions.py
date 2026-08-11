@@ -40,6 +40,7 @@ from coc_runner.domain.models import (
     KPDraftRequest,
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
+    KeeperNarrationRequest,
     KeeperSceneTransitionRequest,
     KeeperSceneTransitionResponse,
     KeeperWorldTimeAdvanceRequest,
@@ -661,6 +662,40 @@ def transition_keeper_scene(
 ) -> KeeperSceneTransitionResponse:
     try:
         return service.transition_keeper_scene(session_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/narration",
+    response_model=PlayerActionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def record_keeper_narration(
+    session_id: str,
+    request: KeeperNarrationRequest,
+    service: SessionService = Depends(get_session_service),
+) -> PlayerActionResponse:
+    try:
+        return service.record_keeper_narration(session_id, request)
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

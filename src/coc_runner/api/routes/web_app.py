@@ -148,6 +148,7 @@ from coc_runner.domain.models import (
     KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
     KeeperPromptStatus,
     KeeperMagicPointRecoveryRequest,
+    KeeperNarrationRequest,
     KeeperSceneTransitionRequest,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
@@ -214,6 +215,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "san-aftermath-resolved": "理智后续已由 Keeper 人工裁定，并写入该调查员的私密临时状态。",
     "san-aftermath-cleared": "理智后续状态已由 Keeper 明确结束。",
     "scene-transitioned": "当前场景已由 Keeper 明确切换；没有自动推进游戏内时间或调用 AI。",
+    "keeper-narration-recorded": "Keeper 已确认并记录这段正式叙事；没有调用 AI 或自动修改其他游戏状态。",
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
@@ -11988,6 +11990,67 @@ def _render_keeper_scene_transition_controls(
     """
 
 
+def _render_keeper_narration_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_status = str(snapshot.get("status") or "")
+    participants = [
+        participant
+        for participant in snapshot.get("participants") or []
+        if isinstance(participant, dict)
+        and str(participant.get("actor_id") or "") != operator_id
+    ]
+    recipient_options = [
+        '<option value="">选择私语目标（公开或 Keeper-only 时留空）</option>'
+    ]
+    for participant in participants:
+        actor_id = str(participant.get("actor_id") or "")
+        if not actor_id:
+            continue
+        display_name = str(participant.get("display_name") or actor_id)
+        kind = str(participant.get("kind") or "human")
+        recipient_options.append(
+            f'<option value="{escape(actor_id)}">{escape(display_name)} · {escape(kind)}</option>'
+        )
+
+    if session_status not in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}:
+        controls = '<p class="meta-line">只有进行中或已暂停的会话才能记录正式叙事。</p>'
+    else:
+        controls = f"""
+          <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/narration">
+            <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <label>叙事可见范围
+              <select name="visibility_scope" required>
+                <option value="public">全桌公开</option>
+                <option value="investigator_private">单名调查员私语</option>
+                <option value="kp_only">仅 Keeper 可见</option>
+              </select>
+            </label>
+            <label>私语目标
+              <select name="recipient_actor_id">{''.join(recipient_options)}</select>
+            </label>
+            <label>Keeper 正式叙事
+              <textarea name="narration_text" maxlength="2000" rows="5" placeholder="描述调查员此刻真正看到、听到或经历的结果；不要在公开叙事中填写 Keeper-only 真相。" required></textarea>
+            </label>
+            <label class="checkbox-row"><input type="checkbox" name="narration_confirmed" value="true" required /> 我确认这段文字现在就作为正式叙事写入本局历史</label>
+            <button class="button-button secondary" type="submit">记录 Keeper 叙事</button>
+          </form>
+        """
+    return f"""
+      <article id="keeper-manual-narration" class="list-card">
+        <div class="list-head"><h3>Keeper 正式叙事</h3><span class="tag">无 AI 也可继续</span></div>
+        <p class="helper">这是人类 Keeper 直接确认的 authoritative narration，不经过 AI 草稿审查。可公开给全桌、私语一名调查员，或仅作为 Keeper 记录。</p>
+        <p class="meta-line">这里只记录文字，不会自动推进场景或时钟，也不会修改线索、HP、MP、SAN、Luck、状态或 review。需要数值变化时请使用对应规则控件。</p>
+        {controls}
+      </article>
+    """
+
+
 def _render_magic_point_recovery_cards(
     *,
     character_states: dict[str, dict[str, Any]],
@@ -12338,6 +12401,18 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
         if note:
             lines.append(f"备注：{note}")
         return _render_feedback_panel(title="Keeper Prompt 已更新", lines=lines)
+    if kind == "keeper_narration":
+        action = payload.get("authoritative_action") or {}
+        audience = str(action.get("visibility_scope") or "public")
+        return _render_feedback_panel(
+            title="Keeper 正式叙事已记录",
+            lines=[
+                str(payload.get("message") or ""),
+                f"可见范围：{audience}",
+                f"state_version：{payload.get('state_version') or '—'}",
+                "没有调用 AI，也没有自动修改场景、时钟、线索或角色数值。",
+            ],
+        )
     if kind == "draft_review":
         return ""
     return ""
@@ -13870,6 +13945,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_narration_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_development_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
@@ -21227,6 +21303,55 @@ async def web_app_keeper_scene_transition(
             notice=DEMO_LOOP_NOTICE_COPY["scene-transitioned"],
             action_result={
                 "kind": "keeper_scene_transition",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/narration",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_narration(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.record_keeper_narration(
+            session_id,
+            KeeperNarrationRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                narration_text=_normalize_form_text(form.get("narration_text")) or "",
+                visibility_scope=(
+                    _normalize_form_text(form.get("visibility_scope")) or "public"
+                ),
+                recipient_actor_id=(
+                    _normalize_form_text(form.get("recipient_actor_id")) or None
+                ),
+                narration_confirmed=(
+                    _normalize_form_text(form.get("narration_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=DEMO_LOOP_NOTICE_COPY["keeper-narration-recorded"],
+            action_result={
+                "kind": "keeper_narration",
                 "payload": response.model_dump(mode="json"),
             },
         )

@@ -616,6 +616,7 @@ class EffectResolutionService:
             )
 
         threat_clock = build_threat_clock_state(session.progress_state)
+        scene_transition_delta = 1 if previous_active_scene_id != current_scene_id else 0
         return CanonicalStateEffectSet(
             active_scene_id=current_scene_id,
             active_beat_id=session.progress_state.current_beat,
@@ -633,8 +634,8 @@ class EffectResolutionService:
             npc_updates=npc_updates,
             world_time_advance=WorldTimeAdvance(
                 current_phase=session.current_scene.phase,
-                scene_transition_delta=1 if previous_active_scene_id != current_scene_id else 0,
-                last_advanced_at=current_time,
+                scene_transition_delta=scene_transition_delta,
+                last_advanced_at=current_time if scene_transition_delta else None,
             ),
             threat_clock_advance=ThreatClockAdvance(
                 pressure_level=threat_clock.pressure_level,
