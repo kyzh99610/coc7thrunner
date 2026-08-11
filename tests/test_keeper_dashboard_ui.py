@@ -2097,10 +2097,15 @@ def test_keeper_dashboard_reveal_clue_and_scene_controls_apply_and_surface_resul
     client: TestClient,
 ) -> None:
     session_id = _start_keeper_dashboard_session(client)
+    before_clue = _get_snapshot(client, session_id)
 
     clue_response = client.post(
         f"/playtest/sessions/{session_id}/keeper/reveal/clues/clue.old_floorplan",
-        data={"operator_id": KEEPER_ID},
+        data={
+            "operator_id": KEEPER_ID,
+            "expected_state_version": str(before_clue["state_version"]),
+            "reveal_confirmed": "true",
+        },
     )
 
     assert clue_response.status_code == 200

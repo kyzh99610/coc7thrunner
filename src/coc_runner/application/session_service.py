@@ -153,6 +153,7 @@ from coc_runner.domain.models import (
     InvestigatorView,
     ImportCheckpointResponse,
     KPDraftRequest,
+    KeeperClueRevealRequest,
     KeeperLiveControlRequest,
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
@@ -10693,20 +10694,36 @@ class SessionService:
         self,
         session_id: str,
         clue_id: str,
-        request: KeeperLiveControlRequest,
+        request: KeeperClueRevealRequest,
     ) -> KeeperLiveControlResponse:
         session, effective_language, error_context = self._load_keeper_live_control_context(
             session_id,
             request,
         )
         error_context["clue_id"] = clue_id
+        error_context["expected_state_version"] = request.expected_state_version
         try:
+            if not request.reveal_confirmed:
+                raise ValueError(
+                    self._message(
+                        "keeper_clue_reveal_unconfirmed",
+                        effective_language,
+                    )
+                )
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
             clue = self._find_clue(session, clue_id=clue_id, clue_title=None)
             if clue is None:
                 raise LookupError(
                     self._message("clue_not_found", effective_language, clue_ref=clue_id)
                 )
-            if clue.status == ClueProgressState.SHARED_WITH_PARTY and clue.visibility_scope == VisibilityScope.PUBLIC:
+            if (
+                clue.status == ClueProgressState.SHARED_WITH_PARTY
+                and clue.visibility_scope == VisibilityScope.PUBLIC
+            ):
                 raise ValueError(
                     self._message(
                         "clue_already_revealed",
@@ -10715,40 +10732,71 @@ class SessionService:
                     )
                 )
             current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
-            self._apply_clue_state_effect(
-                session=session,
-                effect=ClueStateEffect(
-                    clue_id=clue_id,
-                    status=ClueProgressState.SHARED_WITH_PARTY,
-                    share_with_party=True,
-                    discovered_via=f"keeper_live_control:{clue_id}",
-                ),
-                language=effective_language,
-                current_time=current_time,
-            )
             event_text = self._message(
                 "keeper_live_control_clue_revealed",
                 effective_language,
                 title=clue.title,
             )
-            self._append_keeper_live_control_record(
-                session=session,
-                operator_id=request.operator_id,
-                current_time=current_time,
-                language=effective_language,
-                target_id=clue.clue_id,
-                control_type="reveal_clue",
-                event_text=event_text,
-                details={
+            authoritative_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.KP_ONLY,
+                visible_to=[],
+                text=event_text,
+                structured_action={
+                    "type": "keeper_supervised_clue_reveal",
+                    "control_type": "reveal_clue",
                     "clue_id": clue.clue_id,
                     "clue_title": clue.title,
                     "result": "revealed",
                 },
+                effects=ActionEffects(
+                    clue_state_effects=[
+                        ClueStateEffect(
+                            clue_id=clue_id,
+                            status=ClueProgressState.SHARED_WITH_PARTY,
+                            share_with_party=True,
+                            discovered_via=f"keeper_live_control:{clue_id}",
+                        )
+                    ]
+                ),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                review_summary=(
+                    "Keeper explicitly confirmed this public clue reveal; "
+                    "deterministic scenario progression was applied without AI."
+                ),
+                language_preference=effective_language,
+                created_at=current_time,
             )
-            self.canonical_state_service.synchronize_session_state(
+            public_event = self._apply_authoritative_action(
                 session=session,
+                authoritative_action=authoritative_action,
+                event_type=EventType.MANUAL_ACTION,
+                language=effective_language,
                 current_time=current_time,
+            )
+            public_event.visibility_scope = VisibilityScope.PUBLIC
+            public_event.visible_to = []
+            public_event.structured_payload = {
+                "control_type": "reveal_clue",
+                "clue_id": clue.clue_id,
+                "clue_title": clue.title,
+                "result": "revealed",
+            }
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=clue.clue_id,
+                current_time=current_time,
+                details={
+                    "control_type": "reveal_clue",
+                    "clue_id": clue.clue_id,
+                    "clue_title": clue.title,
+                    "result": "revealed",
+                },
             )
             session.state_version += 1
             session.updated_at = current_time
@@ -16204,6 +16252,7 @@ class SessionService:
             "scene_not_found": "未找到场景 {scene_id}",
             "scene_already_revealed": "场景“{title}”已公开",
             "clue_already_revealed": "线索“{title}”已公开",
+            "keeper_clue_reveal_unconfirmed": "请先明确确认将这条线索公开给全桌。",
             "keeper_live_control_completed": "当前会话已完成，不能继续执行实时控场操作。",
             "state_conflict": "会话状态版本冲突，请重新加载后再试",
             "database_temporarily_busy": "本地数据库正忙，请重新加载后再试",
@@ -16547,6 +16596,7 @@ class SessionService:
             "scene_not_found": "Scene {scene_id} was not found",
             "scene_already_revealed": "Scene {title} is already revealed",
             "clue_already_revealed": "Clue {title} is already revealed",
+            "keeper_clue_reveal_unconfirmed": "Explicitly confirm before revealing this clue to the table.",
             "keeper_live_control_completed": "This session is completed and no longer accepts keeper live control actions.",
             "state_conflict": "Session state version conflict, reload and try again",
             "database_temporarily_busy": "The local database is busy; reload and try again",

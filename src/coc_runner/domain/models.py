@@ -3199,6 +3199,11 @@ class KeeperLiveControlRequest(BaseModel):
     language_preference: LanguagePreference | None = None
 
 
+class KeeperClueRevealRequest(KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1)
+    reveal_confirmed: bool
+
+
 class KeeperPurchaseRequest(KeeperLiveControlRequest):
     actor_id: str = Field(min_length=1, max_length=80)
     item_name: str = Field(min_length=1, max_length=120)

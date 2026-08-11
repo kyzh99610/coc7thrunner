@@ -154,6 +154,7 @@ from coc_runner.domain.models import (
     KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
     KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
     KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
+    KeeperClueRevealRequest,
     KeeperPromptStatus,
     KeeperMagicPointRecoveryRequest,
     KeeperNarrationRequest,
@@ -12222,6 +12223,130 @@ def _render_keeper_narration_controls(
     """
 
 
+def _render_keeper_clue_reveal_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_status = str(snapshot.get("status") or "")
+    scenario = snapshot.get("scenario") or {}
+    current_scene = snapshot.get("current_scene") or {}
+    current_scene_id = str(current_scene.get("scene_id") or "")
+    scene_titles_by_clue_id: dict[str, list[str]] = {}
+    current_scene_clue_ids: set[str] = set()
+    for scene in scenario.get("scenes") or []:
+        if not isinstance(scene, dict):
+            continue
+        scene_id = str(scene.get("scene_id") or "")
+        scene_title = str(scene.get("title") or scene_id or "未命名场景")
+        for raw_clue_id in scene.get("linked_clue_ids") or []:
+            clue_id = str(raw_clue_id or "")
+            if not clue_id:
+                continue
+            scene_titles_by_clue_id.setdefault(clue_id, []).append(scene_title)
+            if scene_id == current_scene_id:
+                current_scene_clue_ids.add(clue_id)
+
+    revealable_clues = [
+        clue
+        for clue in scenario.get("clues") or []
+        if isinstance(clue, dict)
+        and not (
+            str(clue.get("status") or "") == "shared_with_party"
+            and str(clue.get("visibility_scope") or "") == "public"
+        )
+    ]
+    revealable_clues.sort(
+        key=lambda clue: (
+            str(clue.get("clue_id") or "") not in current_scene_clue_ids,
+            not bool(clue.get("core_clue_flag")),
+            str(clue.get("title") or clue.get("clue_id") or ""),
+        )
+    )
+    status_labels = {
+        "undiscovered": "尚未发现",
+        "partially_understood": "部分理解",
+        "discovered": "已发现但未全桌公开",
+        "private_to_actor": "仅个别调查员可见",
+    }
+    cards: list[str] = []
+    for clue in revealable_clues:
+        clue_id = str(clue.get("clue_id") or "")
+        if not clue_id:
+            continue
+        title = str(clue.get("title") or clue_id)
+        clue_text = str(clue.get("text") or "尚未填写线索正文。")
+        status_value = str(clue.get("status") or "undiscovered")
+        scene_titles = scene_titles_by_clue_id.get(clue_id) or []
+        scene_copy = "、".join(dict.fromkeys(scene_titles)) or "未绑定具体场景"
+        badges = [
+            '<span class="tag success">当前场景</span>'
+            if clue_id in current_scene_clue_ids
+            else '<span class="tag">其他场景</span>',
+            f'<span class="tag">{escape(status_labels.get(status_value, status_value))}</span>',
+        ]
+        if clue.get("core_clue_flag"):
+            badges.append('<span class="tag warn">核心线索 · fail-forward</span>')
+        fail_forward_text = str(clue.get("fail_forward_text") or "").strip()
+        alternate_paths = [
+            str(path).strip()
+            for path in clue.get("alternate_paths") or []
+            if str(path).strip()
+        ]
+        guidance = ""
+        if fail_forward_text or alternate_paths:
+            alternate_html = "".join(
+                f"<li>{escape(path)}</li>" for path in alternate_paths[:4]
+            )
+            guidance = f"""
+              <details>
+                <summary>查看 fail-forward 与替代发现路径</summary>
+                {f'<p>{escape(fail_forward_text)}</p>' if fail_forward_text else ''}
+                {f'<ul class="meta-list">{alternate_html}</ul>' if alternate_html else ''}
+              </details>
+            """
+        if session_status == SessionStatus.COMPLETED.value:
+            controls = '<p class="meta-line">本局已完成，不能再公开新线索。</p>'
+        else:
+            controls = f"""
+              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/reveal/clues/{escape(clue_id, quote=True)}">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                <label class="checkbox-row">
+                  <input type="checkbox" name="reveal_confirmed" value="true" required />
+                  我确认立即把这条线索的标题和正文公开给全桌
+                </label>
+                <button class="button-button secondary" type="submit">确认公开线索</button>
+              </form>
+            """
+        cards.append(
+            f"""
+            <article class="list-card keeper-clue-reveal-card" data-clue-id="{escape(clue_id, quote=True)}">
+              <div class="list-head"><h4>{escape(title)}</h4><span>{''.join(badges)}</span></div>
+              <p>{escape(clue_text)}</p>
+              <p class="helper">关联场景：{escape(scene_copy)}</p>
+              {guidance}
+              {controls}
+            </article>
+            """
+        )
+    cards_html = (
+        "".join(cards)
+        if cards
+        else '<p class="empty">当前没有待公开线索；已公开内容会出现在调查员的“你已知的信息”中。</p>'
+    )
+    return f"""
+      <article id="keeper-clue-reveal-control" class="list-card">
+        <div class="list-head"><h3>线索裁定与公开</h3><span class="tag">Keeper 明确确认</span></div>
+        <p>检查当前场景相关线索，并在调查员确实获得信息后明确公开。核心线索提供 fail-forward 提示，不会因一次失败永久消失。</p>
+        <p class="meta-line">公开会更新 authoritative clue state，并可能按模组规则完成 beat、解锁场景或加入 Keeper prompt；不会自动裁定玩家声明，也不会推进时钟、调用 AI 或修改未声明的角色数值。</p>
+        <div class="card-list">{cards_html}</div>
+      </article>
+    """
+
+
 def _render_magic_point_recovery_cards(
     *,
     character_states: dict[str, dict[str, Any]],
@@ -12582,6 +12707,17 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 f"可见范围：{audience}",
                 f"state_version：{payload.get('state_version') or '—'}",
                 "没有调用 AI，也没有自动修改场景、时钟、线索或角色数值。",
+            ],
+        )
+    if kind == "keeper_clue_reveal":
+        return _render_feedback_panel(
+            title="线索已由 Keeper 公开",
+            lines=[
+                str(payload.get("message") or ""),
+                f"线索：{payload.get('target_id') or '—'}",
+                f"state_version：{payload.get('state_version') or '—'}",
+                "线索现在会出现在调查员已知信息中；相关 beat、场景门槛与 Keeper prompt 已按模组确定性规则重新计算。",
+                "没有调用 AI，也没有自动裁定玩家声明或推进游戏内时钟。",
             ],
         )
     if kind == "draft_review":
@@ -14144,6 +14280,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_narration_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_development_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
@@ -21767,6 +21904,50 @@ async def web_app_keeper_narration(
             notice=DEMO_LOOP_NOTICE_COPY["keeper-narration-recorded"],
             action_result={
                 "kind": "keeper_narration",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/reveal/clues/{clue_id}",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_reveal_clue(
+    session_id: str,
+    clue_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.reveal_keeper_clue(
+            session_id,
+            clue_id,
+            KeeperClueRevealRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                reveal_confirmed=(
+                    _normalize_form_text(form.get("reveal_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "keeper_clue_reveal",
                 "payload": response.model_dump(mode="json"),
             },
         )

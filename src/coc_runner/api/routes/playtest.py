@@ -51,6 +51,7 @@ from coc_runner.domain.models import (
     InvestigatorRangedAttackRequest,
     InvestigatorSanCheckRequest,
     InvestigatorSkillCheckRequest,
+    KeeperClueRevealRequest,
     KeeperLiveControlRequest,
     KeeperMagicPointRecoveryRequest,
     KeeperSceneTransitionRequest,
@@ -1226,6 +1227,7 @@ def _render_keeper_live_control_panel(
     session_id: str,
     operator_id: str,
 ) -> str:
+    state_version = int(keeper_view.get("state_version") or 0)
     workflow = keeper_view.get("keeper_workflow") or {}
     summary = workflow.get("summary") or {}
     unresolved_objectives = workflow.get("unresolved_objectives") or []
@@ -1322,6 +1324,8 @@ def _render_keeper_live_control_panel(
               <p class="meta-line">clue_id: <span class="mono">{escape(str(clue.get('clue_id', '')))}</span></p>
               <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/reveal/clues/{escape(str(clue.get('clue_id', '')))}#live-control" data-submit-label="提交中...">
                 <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <label><input type="checkbox" name="reveal_confirmed" value="true" required /> 确认公开给全桌</label>
                 <button type="submit">公开线索</button>
               </form>
             </article>
@@ -5989,7 +5993,11 @@ async def reveal_clue_via_keeper_dashboard(
         response = service.reveal_keeper_clue(
             session_id,
             clue_id,
-            KeeperLiveControlRequest(operator_id=form.get("operator_id", "")),
+            KeeperClueRevealRequest(
+                operator_id=form.get("operator_id", ""),
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                reveal_confirmed=form.get("reveal_confirmed") == "true",
+            ),
         )
         return _render_keeper_dashboard_from_service(
             service=service,
