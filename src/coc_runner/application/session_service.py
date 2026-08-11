@@ -9,6 +9,11 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
+from coc_runner.domain.canonical_state import (
+    CanonicalSceneGateSource,
+    CanonicalSceneGateStatus,
+    CanonicalSceneStatus,
+)
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.chase import (
     ChaseOutcomeCandidate,
@@ -151,6 +156,8 @@ from coc_runner.domain.models import (
     KeeperLiveControlRequest,
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
+    KeeperSceneTransitionRequest,
+    KeeperSceneTransitionResponse,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
     KeeperWorldTimeResponse,
@@ -7608,6 +7615,227 @@ class SessionService:
                 created_at=current_time,
             )
         )
+
+    def transition_keeper_scene(
+        self,
+        session_id: str,
+        request: KeeperSceneTransitionRequest,
+    ) -> KeeperSceneTransitionResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="keeper_scene_transition_operator_not_authorized",
+                message=self._message("operator_not_authorized", effective_language),
+                scope="keeper_scene_transition_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        self._validate_keeper_scene_transition_mutation(
+            session,
+            language=effective_language,
+        )
+        if not request.transition_confirmed:
+            raise ValueError(
+                self._message("keeper_scene_transition_unconfirmed", effective_language)
+            )
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        target_scene = self._find_scenario_scene(
+            session.scenario.scenes,
+            scene_id=request.target_scene_id,
+            scene_title=None,
+        )
+        if target_scene is None:
+            raise LookupError(
+                self._message(
+                    "scene_not_found",
+                    effective_language,
+                    scene_id=request.target_scene_id,
+                )
+            )
+        if target_scene.scene_id == session.current_scene.scene_id:
+            raise ValueError(
+                self._message("keeper_scene_transition_same_scene", effective_language)
+            )
+
+        current_time = datetime.now(timezone.utc)
+        self._ensure_session_canonical_state(session, current_time=current_time)
+        gate = session.canonical_state.scene_gate_runtime.get(target_scene.scene_id)
+        gate_status_before = (
+            gate.status
+            if gate is not None
+            else (
+                CanonicalSceneGateStatus.AVAILABLE
+                if target_scene.revealed
+                or target_scene.scene_id in session.progress_state.revealed_scene_refs
+                else CanonicalSceneGateStatus.LOCKED
+            )
+        )
+        keeper_override_used = gate_status_before != CanonicalSceneGateStatus.AVAILABLE
+        if keeper_override_used and not request.keeper_override_confirmed:
+            raise ValueError(
+                self._message(
+                    "keeper_scene_transition_gate_locked",
+                    effective_language,
+                    title=target_scene.title,
+                )
+            )
+
+        public_title = request.public_title
+        public_summary = request.public_summary
+        if target_scene.visibility_scope == VisibilityScope.PUBLIC:
+            public_title = public_title or target_scene.title
+            public_summary = public_summary or target_scene.summary
+        elif not public_title or not public_summary:
+            raise ValueError(
+                self._message(
+                    "keeper_scene_transition_private_framing_required",
+                    effective_language,
+                )
+            )
+
+        previous_scene = session.current_scene.model_copy(deep=True)
+        source_action_id = f"keeper-scene-transition-{uuid4().hex}"
+        applied_effect = self._apply_scene_transition_effect(
+            session=session,
+            effect=SceneTransitionEffect(
+                scene_id=target_scene.scene_id,
+                title=public_title,
+                summary=public_summary,
+                phase=target_scene.phase,
+            ),
+            source_action_id=source_action_id,
+            current_time=current_time,
+            language=effective_language,
+        )
+        previous_runtime = session.canonical_state.scene_runtime.get(previous_scene.scene_id)
+        if previous_runtime is not None:
+            previous_runtime.status = CanonicalSceneStatus.SUSPENDED
+            previous_runtime.last_exited_at = current_time
+            previous_runtime.current_location_ref = None
+        target_runtime = session.canonical_state.scene_runtime.get(target_scene.scene_id)
+        if target_runtime is not None:
+            target_runtime.status = CanonicalSceneStatus.ACTIVE
+            target_runtime.entry_count += 1
+            target_runtime.last_entered_at = current_time
+            target_runtime.current_location_ref = target_scene.scene_id
+        session.canonical_state.world_time_state.scene_transition_count += 1
+        if gate is not None:
+            gate.status = CanonicalSceneGateStatus.COMPLETED
+            gate.last_changed_at = current_time
+            if keeper_override_used:
+                gate.source_kind = CanonicalSceneGateSource.MANUAL_KEEPER_ACTION
+                gate.source_refs = list(dict.fromkeys([*gate.source_refs, source_action_id]))
+
+        event_text = self._message(
+            "keeper_scene_transition_recorded",
+            effective_language,
+            previous_title=previous_scene.title,
+            current_title=session.current_scene.title,
+            reason=request.reason,
+        )
+        authoritative_event = SessionEvent(
+            event_type=EventType.MANUAL_ACTION,
+            actor_id=request.operator_id,
+            actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.PUBLIC,
+            visible_to=[],
+            text=event_text,
+            structured_payload={
+                "control_type": "keeper_scene_transition",
+                "previous_scene_title": previous_scene.title,
+                "current_scene_title": session.current_scene.title,
+                "reason": request.reason,
+                "keeper_override_used": keeper_override_used,
+            },
+            is_authoritative=True,
+            language_preference=effective_language,
+            created_at=current_time,
+        )
+        session.timeline.append(authoritative_event)
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=target_scene.scene_id,
+                session_version=expected_version + 1,
+                details={
+                    "control_type": "keeper_scene_transition",
+                    "source_scene_id": previous_scene.scene_id,
+                    "target_scene_id": target_scene.scene_id,
+                    "gate_status_before": gate_status_before.value,
+                    "keeper_override_used": keeper_override_used,
+                    "reason": request.reason,
+                    "source_action_id": source_action_id,
+                },
+                created_at=current_time,
+            )
+        )
+        self.canonical_state_service.synchronize_session_state(
+            session=session,
+            current_time=current_time,
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_scene_transition",
+            language=effective_language,
+        )
+        return KeeperSceneTransitionResponse(
+            message=event_text,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            previous_scene=previous_scene,
+            current_scene=session.current_scene.model_copy(deep=True),
+            gate_status_before=gate_status_before,
+            keeper_override_used=keeper_override_used,
+            applied_effect=applied_effect,
+            authoritative_event=authoritative_event,
+        )
+
+    def _validate_keeper_scene_transition_mutation(
+        self,
+        session: SessionState,
+        *,
+        language: LanguagePreference,
+    ) -> None:
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError(
+                self._message("keeper_scene_transition_session_unavailable", language)
+            )
+        if session.combat_context is not None and session.combat_context.status == CombatStatus.ACTIVE:
+            raise ValueError(
+                self._message("keeper_scene_transition_combat_active", language)
+            )
+        if session.chase_context is not None and session.chase_context.status in {
+            ChaseStatus.ACTIVE,
+            ChaseStatus.AWAITING_KEEPER_RESOLUTION,
+        }:
+            raise ValueError(
+                self._message("keeper_scene_transition_chase_active", language)
+            )
+        if any(
+            state.pending_damage_context is not None
+            for state in session.character_states.values()
+        ):
+            raise ValueError(
+                self._message("keeper_scene_transition_pending_damage", language)
+            )
 
     def open_investigator_development_phase(
         self,
@@ -15756,6 +15984,15 @@ class SessionService:
             "keeper_world_time_interval_unconfirmed": "必须由 Keeper 明确确认该段游戏内时间已经经过。",
             "keeper_world_time_already_configured": "游戏内时钟已经设置；如需纠正，请回滚到设置前的版本。",
             "keeper_world_time_not_configured": "请先设置游戏内时钟，再推进时间。",
+            "keeper_scene_transition_recorded": "Keeper 将当前场景从“{previous_title}”切换到“{current_title}”（{reason}）。",
+            "keeper_scene_transition_session_unavailable": "只有进行中或已暂停的会话才能切换当前场景。",
+            "keeper_scene_transition_combat_active": "当前战斗尚未结束，必须先结束战斗再切换场景。",
+            "keeper_scene_transition_chase_active": "当前追逐尚未结束，必须先结束追逐再切换场景。",
+            "keeper_scene_transition_pending_damage": "仍有待结算伤害，必须先完成伤害结算。",
+            "keeper_scene_transition_unconfirmed": "必须由 Keeper 明确确认场景切换。",
+            "keeper_scene_transition_same_scene": "目标场景已经是当前场景。",
+            "keeper_scene_transition_gate_locked": "场景“{title}”尚未开放；如需绕过模组门槛，必须由 Keeper 明确确认 override。",
+            "keeper_scene_transition_private_framing_required": "目标场景包含非公开信息；必须填写公开标题和公开描述后才能切换。",
             "dice_backend_unavailable": "当前可选判定后端不可用，且没有安全的本地回退可用。",
             "san_check_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消理智检定请求。",
             "san_check_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 理智检定请求。",
@@ -16086,6 +16323,15 @@ class SessionService:
             "keeper_world_time_interval_unconfirmed": "The Keeper must explicitly confirm that the in-game interval elapsed.",
             "keeper_world_time_already_configured": "The in-game clock is already configured; roll back to a version before initialization to correct it.",
             "keeper_world_time_not_configured": "Set the in-game clock before advancing it.",
+            "keeper_scene_transition_recorded": "The Keeper changed the current scene from {previous_title} to {current_title} ({reason}).",
+            "keeper_scene_transition_session_unavailable": "The current scene can only change while the session is active or paused.",
+            "keeper_scene_transition_combat_active": "End the active combat before changing scenes.",
+            "keeper_scene_transition_chase_active": "End the active chase before changing scenes.",
+            "keeper_scene_transition_pending_damage": "Resolve pending damage before changing scenes.",
+            "keeper_scene_transition_unconfirmed": "The Keeper must explicitly confirm the scene transition.",
+            "keeper_scene_transition_same_scene": "The target scene is already current.",
+            "keeper_scene_transition_gate_locked": "Scene {title} is locked; the Keeper must explicitly confirm an override to bypass the scenario gate.",
+            "keeper_scene_transition_private_framing_required": "The target scene contains non-public information; provide a public title and summary before changing scenes.",
             "dice_backend_unavailable": "The optional dice backend is unavailable and no safe local fallback is configured.",
             "san_check_prompt_operator_not_authorized": "Only the session Keeper may create or cancel SAN check requests.",
             "san_check_prompt_session_not_active": "Keeper SAN check requests may only be created or resolved while the session is active.",

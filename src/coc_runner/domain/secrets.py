@@ -11,6 +11,7 @@ from coc_runner.domain.models import (
     KeeperWorkflowState,
     QueuedKPPrompt,
     RuleGroundingSummary,
+    SceneState,
     SessionCharacterState,
     SessionEvent,
     SessionParticipantSummary,
@@ -18,6 +19,9 @@ from coc_runner.domain.models import (
     ViewerRole,
     VisibilityScope,
 )
+
+
+PUBLIC_CURRENT_SCENE_REF = "scene.current-public-view"
 
 
 def _is_visible_to_viewer(
@@ -50,6 +54,48 @@ def is_visible_to_viewer(
         visible_to=visible_to,
         viewer_id=viewer_id,
         viewer_role=viewer_role,
+    )
+
+
+def project_current_scene_for_viewer(
+    session: SessionState,
+    *,
+    viewer_id: str | None,
+    viewer_role: ViewerRole,
+) -> SceneState:
+    if viewer_role == ViewerRole.KEEPER:
+        return session.current_scene.model_copy(deep=True)
+
+    registered_scene = next(
+        (
+            scene
+            for scene in session.scenario.scenes
+            if scene.scene_id == session.current_scene.scene_id
+        ),
+        None,
+    )
+    if registered_scene is None or (
+        registered_scene.revealed
+        and _is_visible_to_viewer(
+            visibility_scope=registered_scene.visibility_scope,
+            visible_to=registered_scene.visible_to,
+            viewer_id=viewer_id,
+            viewer_role=viewer_role,
+        )
+    ):
+        return session.current_scene.model_copy(deep=True)
+
+    title = session.current_scene.title
+    summary = session.current_scene.summary
+    if title == registered_scene.title:
+        title = "当前地点"
+    if summary == registered_scene.summary:
+        summary = "Keeper 尚未公开此地点的详细描述。"
+    return SceneState(
+        scene_id=PUBLIC_CURRENT_SCENE_REF,
+        title=title,
+        summary=summary,
+        phase="investigation",
     )
 
 
@@ -518,7 +564,11 @@ def filter_session_for_viewer(
                 "npcs": session.scenario.npcs if viewer_role == ViewerRole.KEEPER else [],
             }
         ),
-        current_scene=session.current_scene,
+        current_scene=project_current_scene_for_viewer(
+            session,
+            viewer_id=viewer_id,
+            viewer_role=viewer_role,
+        ),
         participants=participant_summaries,
         visible_events=visible_events,
         visible_draft_actions=visible_draft_actions,

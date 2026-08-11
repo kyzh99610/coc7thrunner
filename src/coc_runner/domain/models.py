@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 
 from coc_runner.compat import StrEnum
 from coc_runner.domain.canonical_state import (
+    CanonicalSceneGateStatus,
     CanonicalWorldProjection,
     CanonicalWorldState,
     WorldTimeState,
@@ -2751,6 +2752,45 @@ class KeeperWorldTimeResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     world_time_state: WorldTimeState
+    authoritative_event: SessionEvent
+
+
+class KeeperSceneTransitionRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    target_scene_id: str = Field(min_length=1, max_length=160)
+    reason: str = Field(
+        min_length=1,
+        max_length=200,
+        description="Public-safe table-facing explanation; do not include Keeper-only truth.",
+    )
+    public_title: str | None = Field(default=None, min_length=1, max_length=120)
+    public_summary: str | None = Field(default=None, min_length=1, max_length=600)
+    transition_confirmed: bool
+    keeper_override_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("target_scene_id", "reason", "public_title", "public_summary")
+    @classmethod
+    def normalize_scene_transition_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("scene transition text must not be blank")
+        return normalized
+
+
+class KeeperSceneTransitionResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    previous_scene: SceneState
+    current_scene: SceneState
+    gate_status_before: CanonicalSceneGateStatus
+    keeper_override_used: bool = False
+    applied_effect: AppliedEffectRecord
     authoritative_event: SessionEvent
 
 

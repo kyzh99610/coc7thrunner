@@ -53,6 +53,7 @@ from coc_runner.domain.models import (
     InvestigatorSkillCheckRequest,
     KeeperLiveControlRequest,
     KeeperMagicPointRecoveryRequest,
+    KeeperSceneTransitionRequest,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
     KeeperWoundRecoveryRequest,
@@ -2489,6 +2490,81 @@ def _render_keeper_world_time_panel(
     """
 
 
+def _render_keeper_scene_transition_panel(
+    *,
+    session_snapshot: dict[str, Any],
+    session_id: str,
+    operator_id: str,
+) -> str:
+    current_scene = session_snapshot.get("current_scene") or {}
+    current_scene_id = str(current_scene.get("scene_id") or "")
+    canonical = session_snapshot.get("canonical_state") or {}
+    gate_runtime = canonical.get("scene_gate_runtime") or {}
+    blocked_reason: str | None = None
+    if str(session_snapshot.get("status") or "") not in {"active", "paused"}:
+        blocked_reason = "只有进行中或已暂停的会话可切换场景"
+    combat_context = session_snapshot.get("combat_context") or {}
+    chase_context = session_snapshot.get("chase_context") or {}
+    if combat_context.get("status") == "active":
+        blocked_reason = "当前战斗尚未结束"
+    elif chase_context.get("status") in {"active", "awaiting_keeper_resolution"}:
+        blocked_reason = "当前追逐尚未结束"
+    elif any(
+        isinstance(candidate, dict) and candidate.get("pending_damage_context") is not None
+        for candidate in (session_snapshot.get("character_states") or {}).values()
+    ):
+        blocked_reason = "仍有待结算伤害"
+
+    options: list[str] = []
+    scenario = session_snapshot.get("scenario") or {}
+    for scene in scenario.get("scenes") or []:
+        if not isinstance(scene, dict):
+            continue
+        scene_id = str(scene.get("scene_id") or "")
+        if not scene_id or scene_id == current_scene_id:
+            continue
+        gate = gate_runtime.get(scene_id) or {}
+        gate_status = str(
+            gate.get("status")
+            or ("available" if scene.get("revealed") else "locked")
+        )
+        status_label = "可进入" if gate_status == "available" else "已锁定 · 需要 Keeper override"
+        visibility_scope = str(scene.get("visibility_scope") or "public")
+        privacy_label = "" if visibility_scope == "public" else " · 私密场景需公开 framing"
+        options.append(
+            f'<option value="{escape(scene_id)}">'
+            f"{escape(str(scene.get('title') or scene_id))} · {escape(status_label + privacy_label)}"
+            "</option>"
+        )
+
+    if blocked_reason is not None:
+        controls = f'<p class="meta-line">场景暂不可切换：{escape(blocked_reason)}</p>'
+    elif not options:
+        controls = '<p class="empty-state">当前模组没有其他可切换的已登记场景。</p>'
+    else:
+        controls = f"""
+          <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/scene-transition#scene-transition" data-submit-label="切换中...">
+            <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(session_snapshot.get('state_version') or 0))}" />
+            <label>目标场景<select name="target_scene_id" required>{''.join(options)}</select></label>
+            <label>公开标题（私密场景必填）<input type="text" name="public_title" maxlength="120" placeholder="全桌可见的地点名称"></label>
+            <label>公开描述（私密场景必填）<textarea name="public_summary" maxlength="600" rows="3" placeholder="只写调查员可感知的内容"></textarea></label>
+            <label>公开切换说明（会展示给全桌）<input type="text" name="reason" value="调查员前往新的调查地点" maxlength="200" required></label>
+            <label><input type="checkbox" name="transition_confirmed" value="true" required> Keeper 确认立即切换当前场景</label>
+            <label><input type="checkbox" name="keeper_override_confirmed" value="true"> 我明确确认 override 尚未开放的模组场景门槛</label>
+            <button type="submit">切换当前场景</button>
+          </form>
+        """
+    return f"""
+      <section class="panel" id="scene-transition">
+        <h2>场景切换</h2>
+        <p class="meta-line">当前：{escape(str(current_scene.get('title') or '未知场景'))}</p>
+        <p class="help">只接受 Keeper 明确确认。公开说明与 framing 会展示给所有调查员，严禁填写 Keeper-only 真相。切换不会自动推进时钟、公开线索、调用 AI、修改角色数值或绕过人工审查。</p>
+        {controls}
+      </section>
+    """
+
+
 def _render_keeper_magic_point_recovery_panel(
     *,
     session_snapshot: dict[str, Any],
@@ -2750,6 +2826,11 @@ def _render_keeper_dashboard_page(
           operator_id=keeper_id,
       )}
       {_render_keeper_world_time_panel(
+          session_snapshot=snapshot,
+          session_id=session_id,
+          operator_id=keeper_id,
+      )}
+      {_render_keeper_scene_transition_panel(
           session_snapshot=snapshot,
           session_id=session_id,
           operator_id=keeper_id,
@@ -5104,6 +5185,48 @@ async def advance_keeper_world_time_via_dashboard(
                 reason=_normalize_form_text(form.get("reason")) or "",
                 elapsed_interval_confirmed=(
                     _normalize_form_text(form.get("elapsed_interval_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_keeper_dashboard_from_service(
+            service=service,
+            session_id=session_id,
+            notice=response.message,
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_playtest_exception(
+            _render_keeper_dashboard_from_service,
+            exc=exc,
+            service=service,
+            session_id=session_id,
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/scene-transition",
+    response_class=HTMLResponse,
+)
+async def transition_keeper_scene_via_dashboard(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.transition_keeper_scene(
+            session_id,
+            KeeperSceneTransitionRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                target_scene_id=_normalize_form_text(form.get("target_scene_id")) or "",
+                reason=_normalize_form_text(form.get("reason")) or "",
+                public_title=_normalize_form_text(form.get("public_title")) or None,
+                public_summary=_normalize_form_text(form.get("public_summary")) or None,
+                transition_confirmed=(
+                    _normalize_form_text(form.get("transition_confirmed")) == "true"
+                ),
+                keeper_override_confirmed=(
+                    _normalize_form_text(form.get("keeper_override_confirmed")) == "true"
                 ),
             ),
         )

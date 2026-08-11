@@ -59,7 +59,11 @@ from coc_runner.domain.models import (
     ViewerRole,
     VisibilityScope,
 )
-from coc_runner.domain.secrets import filter_session_for_viewer, is_visible_to_viewer
+from coc_runner.domain.secrets import (
+    filter_session_for_viewer,
+    is_visible_to_viewer,
+    project_current_scene_for_viewer,
+)
 
 
 class SessionProjectionService:
@@ -2102,6 +2106,38 @@ class SessionProjectionService:
         beat_by_id = {beat.beat_id: beat for beat in session.scenario.beats}
         clue_by_id = {clue.clue_id: clue for clue in session.scenario.clues}
         npc_by_id = {npc.npc_id: npc for npc in session.scenario.npcs}
+        projected_current_scene = project_current_scene_for_viewer(
+            session,
+            viewer_id=viewer_id,
+            viewer_role=viewer_role,
+        )
+        visible_scene_ids = {
+            scene.scene_id
+            for scene in session.scenario.scenes
+            if viewer_role == ViewerRole.KEEPER
+            or (
+                scene.revealed
+                and is_visible_to_viewer(
+                    visibility_scope=scene.visibility_scope,
+                    visible_to=scene.visible_to,
+                    viewer_id=viewer_id,
+                    viewer_role=viewer_role,
+                )
+            )
+        }
+        hidden_scene_ids = set(scene_by_id) - visible_scene_ids
+
+        def project_scene_ref(scene_ref: str | None) -> str | None:
+            if scene_ref is None or viewer_role == ViewerRole.KEEPER:
+                return scene_ref
+            if scene_ref in visible_scene_ids:
+                return scene_ref
+            if scene_ref == canonical_state.active_scene_id:
+                return projected_current_scene.scene_id
+            return None
+
+        def reference_is_public_safe(reference: str) -> bool:
+            return not any(scene_id in reference for scene_id in hidden_scene_ids)
 
         scene_projections: list[CanonicalSceneProjection] = []
         for scene_id, runtime in canonical_state.scene_runtime.items():
@@ -2124,8 +2160,42 @@ class SessionProjectionService:
                     status=runtime.status,
                     entry_count=runtime.entry_count,
                     is_active=scene_id == canonical_state.active_scene_id,
-                    available_transitions=list(runtime.available_transitions),
+                    available_transitions=(
+                        list(runtime.available_transitions)
+                        if viewer_role == ViewerRole.KEEPER
+                        else [
+                            scene_id
+                            for scene_id in runtime.available_transitions
+                            if scene_id in visible_scene_ids
+                        ]
+                    ),
                     flags=list(runtime.flags),
+                )
+            )
+        if (
+            viewer_role != ViewerRole.KEEPER
+            and canonical_state.active_scene_id in hidden_scene_ids
+            and (
+                active_runtime := canonical_state.scene_runtime.get(
+                    canonical_state.active_scene_id
+                )
+            )
+            is not None
+        ):
+            scene_projections.append(
+                CanonicalSceneProjection(
+                    scene_id=projected_current_scene.scene_id,
+                    title=projected_current_scene.title,
+                    phase=projected_current_scene.phase,
+                    status=active_runtime.status,
+                    entry_count=active_runtime.entry_count,
+                    is_active=True,
+                    available_transitions=[
+                        scene_id
+                        for scene_id in active_runtime.available_transitions
+                        if scene_id in visible_scene_ids
+                    ],
+                    flags=[],
                 )
             )
 
@@ -2248,14 +2318,31 @@ class SessionProjectionService:
                     continue
             gate_projections.append(
                 CanonicalSceneGateProjection(
-                    gate_id=runtime.gate_id,
+                    gate_id=(
+                        runtime.gate_id
+                        if viewer_role == ViewerRole.KEEPER
+                        or reference_is_public_safe(runtime.gate_id)
+                        else f"gate.public-current-to.{target_scene_id}"
+                    ),
                     target_scene_id=target_scene_id,
                     target_scene_title=target_scene.title,
-                    source_scene_id=runtime.source_scene_id,
+                    source_scene_id=project_scene_ref(runtime.source_scene_id),
                     status=runtime.status,
                     source_kind=runtime.source_kind,
-                    source_refs=list(runtime.source_refs),
-                    available_from_scene_ids=list(runtime.available_from_scene_ids),
+                    source_refs=(
+                        list(runtime.source_refs)
+                        if viewer_role == ViewerRole.KEEPER
+                        else [
+                            reference
+                            for reference in runtime.source_refs
+                            if reference_is_public_safe(reference)
+                        ]
+                    ),
+                    available_from_scene_ids=[
+                        projected
+                        for scene_id in runtime.available_from_scene_ids
+                        if (projected := project_scene_ref(scene_id)) is not None
+                    ],
                 )
             )
 
@@ -2398,7 +2485,7 @@ class SessionProjectionService:
                     role=npc.role,
                     known_to_investigators=runtime.known_to_investigators,
                     present_in_scene=runtime.present_in_scene,
-                    active_scene_id=runtime.active_scene_id,
+                    active_scene_id=project_scene_ref(runtime.active_scene_id),
                     stance=runtime.stance,
                     state_tags=list(runtime.state_tags),
                 )
@@ -2899,9 +2986,19 @@ class SessionProjectionService:
                         keeper_consequence_source_index=keeper_consequence_source_index,
                     )
                 )
-        active_scene_title = (
-            active_scene.title if active_scene is not None else session.current_scene.title
+        active_scene_is_visible = (
+            viewer_role == ViewerRole.KEEPER
+            or active_scene is None
+            or active_scene.scene_id in visible_scene_ids
         )
+        active_scene_title = (
+            active_scene.title
+            if active_scene is not None and active_scene_is_visible
+            else projected_current_scene.title
+        )
+        projected_world_time_state = canonical_state.world_time_state.model_copy(deep=True)
+        if not active_scene_is_visible:
+            projected_world_time_state.current_phase = projected_current_scene.phase
         keeper_operator_turn_snapshot = (
             self._build_keeper_operator_turn_snapshot(
                 session=session,
@@ -2925,7 +3022,7 @@ class SessionProjectionService:
             else None
         )
         return CanonicalWorldProjection(
-            active_scene_id=canonical_state.active_scene_id,
+            active_scene_id=project_scene_ref(canonical_state.active_scene_id),
             active_scene_title=active_scene_title,
             active_beat_id=(
                 canonical_state.active_beat_id
@@ -2937,8 +3034,8 @@ class SessionProjectionService:
                 if viewer_role == ViewerRole.KEEPER
                 else [beat_id for beat_id in canonical_state.completed_beat_ids if beat_id in visible_beat_id_list]
             ),
-            current_location_ref=canonical_state.current_location_ref,
-            world_time_state=canonical_state.world_time_state.model_copy(deep=True),
+            current_location_ref=project_scene_ref(canonical_state.current_location_ref),
+            world_time_state=projected_world_time_state,
             threat_clock_state=canonical_state.threat_clock_state.model_copy(deep=True),
             available_scene_gate_refs=(
                 list(canonical_state.available_scene_gate_refs)

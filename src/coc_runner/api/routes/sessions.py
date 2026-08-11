@@ -40,6 +40,8 @@ from coc_runner.domain.models import (
     KPDraftRequest,
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
+    KeeperSceneTransitionRequest,
+    KeeperSceneTransitionResponse,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
     KeeperWorldTimeResponse,
@@ -625,6 +627,40 @@ def advance_keeper_world_time(
 ) -> KeeperWorldTimeResponse:
     try:
         return service.advance_keeper_world_time(session_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/scene-transition",
+    response_model=KeeperSceneTransitionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def transition_keeper_scene(
+    session_id: str,
+    request: KeeperSceneTransitionRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperSceneTransitionResponse:
+    try:
+        return service.transition_keeper_scene(session_id, request)
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
