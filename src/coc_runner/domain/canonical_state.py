@@ -205,6 +205,17 @@ class WorldTimeState(BaseModel):
     current_phase: str | None = None
     scene_transition_count: int = Field(default=0, ge=0)
     last_advanced_at: datetime | None = None
+    clock_configured: bool = False
+    game_day: int = Field(default=1, ge=1)
+    minute_of_day: int = Field(default=0, ge=0, lt=1440)
+    elapsed_minutes_total: int = Field(default=0, ge=0)
+    last_advance_minutes: int = Field(default=0, ge=0)
+    clock_last_changed_at: datetime | None = None
+    last_advance_reason: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Public-safe table-facing explanation supplied by the Keeper.",
+    )
 
 
 class ThreatClockState(BaseModel):

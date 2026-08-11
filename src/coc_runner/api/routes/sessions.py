@@ -40,6 +40,9 @@ from coc_runner.domain.models import (
     KPDraftRequest,
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
+    KeeperWorldTimeAdvanceRequest,
+    KeeperWorldTimeInitializeRequest,
+    KeeperWorldTimeResponse,
     KeeperPurchaseRequest,
     KeeperPurchaseResponse,
     KeeperClueShareDecisionRequest,
@@ -554,6 +557,74 @@ def record_keeper_magic_point_recovery(
 ) -> KeeperMagicPointRecoveryResponse:
     try:
         return service.record_keeper_magic_point_recovery(session_id, actor_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/world-time/initialize",
+    response_model=KeeperWorldTimeResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def initialize_keeper_world_time(
+    session_id: str,
+    request: KeeperWorldTimeInitializeRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperWorldTimeResponse:
+    try:
+        return service.initialize_keeper_world_time(session_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/world-time/advance",
+    response_model=KeeperWorldTimeResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def advance_keeper_world_time(
+    session_id: str,
+    request: KeeperWorldTimeAdvanceRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperWorldTimeResponse:
+    try:
+        return service.advance_keeper_world_time(session_id, request)
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

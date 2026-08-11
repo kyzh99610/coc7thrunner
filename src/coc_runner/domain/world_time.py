@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+MINUTES_PER_HOUR = 60
+MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR
+MAX_KEEPER_TIME_ADVANCE_MINUTES = 7 * MINUTES_PER_DAY
+
+
+@dataclass(frozen=True, slots=True)
+class WorldTimeAdvanceResolution:
+    game_day_before: int
+    minute_of_day_before: int
+    game_day_after: int
+    minute_of_day_after: int
+    elapsed_minutes: int
+    elapsed_minutes_total_before: int
+    elapsed_minutes_total_after: int
+
+
+def validate_world_time_position(*, game_day: int, hour: int, minute: int) -> int:
+    if game_day < 1:
+        raise ValueError("game_day must be at least 1")
+    if hour < 0 or hour > 23:
+        raise ValueError("hour must be between 0 and 23")
+    if minute < 0 or minute > 59:
+        raise ValueError("minute must be between 0 and 59")
+    return hour * MINUTES_PER_HOUR + minute
+
+
+def resolve_world_time_advance(
+    *,
+    game_day: int,
+    minute_of_day: int,
+    elapsed_minutes_total: int,
+    elapsed_minutes: int,
+) -> WorldTimeAdvanceResolution:
+    if game_day < 1:
+        raise ValueError("game_day must be at least 1")
+    if minute_of_day < 0 or minute_of_day >= MINUTES_PER_DAY:
+        raise ValueError("minute_of_day must be between 0 and 1439")
+    if elapsed_minutes_total < 0:
+        raise ValueError("elapsed_minutes_total must not be negative")
+    if elapsed_minutes < 1 or elapsed_minutes > MAX_KEEPER_TIME_ADVANCE_MINUTES:
+        raise ValueError(
+            "elapsed_minutes must be between 1 and "
+            f"{MAX_KEEPER_TIME_ADVANCE_MINUTES}"
+        )
+
+    absolute_minutes = minute_of_day + elapsed_minutes
+    day_delta, minute_after = divmod(absolute_minutes, MINUTES_PER_DAY)
+    return WorldTimeAdvanceResolution(
+        game_day_before=game_day,
+        minute_of_day_before=minute_of_day,
+        game_day_after=game_day + day_delta,
+        minute_of_day_after=minute_after,
+        elapsed_minutes=elapsed_minutes,
+        elapsed_minutes_total_before=elapsed_minutes_total,
+        elapsed_minutes_total_after=elapsed_minutes_total + elapsed_minutes,
+    )
+
+
+def format_world_time(*, game_day: int, minute_of_day: int, zh_cn: bool = True) -> str:
+    if game_day < 1:
+        raise ValueError("game_day must be at least 1")
+    if minute_of_day < 0 or minute_of_day >= MINUTES_PER_DAY:
+        raise ValueError("minute_of_day must be between 0 and 1439")
+    hour, minute = divmod(minute_of_day, MINUTES_PER_HOUR)
+    if zh_cn:
+        return f"第 {game_day} 日 {hour:02d}:{minute:02d}"
+    return f"Day {game_day} {hour:02d}:{minute:02d}"
+
+
+def format_elapsed_minutes(elapsed_minutes: int, *, zh_cn: bool = True) -> str:
+    if elapsed_minutes < 0:
+        raise ValueError("elapsed_minutes must not be negative")
+    hours, minutes = divmod(elapsed_minutes, MINUTES_PER_HOUR)
+    if zh_cn:
+        if hours and minutes:
+            return f"{hours} 小时 {minutes} 分钟"
+        if hours:
+            return f"{hours} 小时"
+        return f"{minutes} 分钟"
+    if hours and minutes:
+        return f"{hours}h {minutes}m"
+    if hours:
+        return f"{hours}h"
+    return f"{minutes}m"

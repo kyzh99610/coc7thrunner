@@ -55,6 +55,13 @@ from coc_runner.domain.magic_point_recovery import (
     MAGIC_POINT_RECOVERY_SHEET_REFERENCE,
     resolve_magic_point_recovery,
 )
+from coc_runner.domain.world_time import (
+    MINUTES_PER_HOUR,
+    format_elapsed_minutes,
+    format_world_time,
+    resolve_world_time_advance,
+    validate_world_time_position,
+)
 from coc_runner.domain.models import (
     ActiveSceneObjective,
     ActionEffects,
@@ -144,6 +151,9 @@ from coc_runner.domain.models import (
     KeeperLiveControlRequest,
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
+    KeeperWorldTimeAdvanceRequest,
+    KeeperWorldTimeInitializeRequest,
+    KeeperWorldTimeResponse,
     KeeperPurchaseRequest,
     KeeperPurchaseResponse,
     KeeperChaseDecision,
@@ -1043,6 +1053,20 @@ class SessionService:
             keeper_view=keeper_view
         )
         canonical_projection = keeper_view.canonical_projection
+        world_time = (
+            canonical_projection.world_time_state
+            if canonical_projection is not None
+            else None
+        )
+        in_game_time = (
+            format_world_time(
+                game_day=world_time.game_day,
+                minute_of_day=world_time.minute_of_day,
+                zh_cn=session.language_preference == LanguagePreference.ZH_CN,
+            )
+            if world_time is not None and world_time.clock_configured
+            else None
+        )
         participant_by_id = {
             participant.actor_id: participant.display_name
             for participant in session.participants
@@ -1130,6 +1154,7 @@ class SessionService:
                 ),
                 current_beat=current_beat,
                 current_beat_title=current_beat_title,
+                in_game_time=in_game_time,
             ),
             summary_lines=summary_lines,
             recent_event_lines=recent_event_lines,
@@ -1241,6 +1266,7 @@ class SessionService:
             status=identity.status,
             current_scene=identity.current_scene,
             current_beat_title=identity.current_beat_title,
+            in_game_time=identity.in_game_time,
             situation_summary=situation_summary or "当前局势暂无额外压缩摘要。",
             immediate_pressures=immediate_pressures,
             next_focus=next_focus,
@@ -7086,6 +7112,48 @@ class SessionService:
                 request.expected_state_version,
                 language=effective_language,
             )
+            self._ensure_session_canonical_state(session, current_time=current_time)
+            world_time = session.canonical_state.world_time_state
+            world_time_accounted_from_elapsed_minute: int | None = None
+            world_time_accounted_through_elapsed_minute: int | None = None
+            if world_time.clock_configured:
+                if not request.use_world_clock:
+                    raise ValueError(
+                        self._message(
+                            "keeper_mp_recovery_world_clock_required",
+                            effective_language,
+                        )
+                    )
+                world_time_accounted_from_elapsed_minute = (
+                    target_state.magic_point_recovery_accounted_through_elapsed_minutes
+                    if target_state.magic_point_recovery_accounted_through_elapsed_minutes
+                    is not None
+                    else 0
+                )
+                requested_minutes = request.elapsed_hours * MINUTES_PER_HOUR
+                available_minutes = (
+                    world_time.elapsed_minutes_total
+                    - world_time_accounted_from_elapsed_minute
+                )
+                if requested_minutes > available_minutes:
+                    raise ValueError(
+                        self._message(
+                            "keeper_mp_recovery_world_clock_insufficient",
+                            effective_language,
+                            requested_hours=request.elapsed_hours,
+                            available_hours=max(0, available_minutes // MINUTES_PER_HOUR),
+                        )
+                    )
+                world_time_accounted_through_elapsed_minute = (
+                    world_time_accounted_from_elapsed_minute + requested_minutes
+                )
+            elif request.use_world_clock:
+                raise ValueError(
+                    self._message(
+                        "keeper_mp_recovery_world_clock_unconfigured",
+                        effective_language,
+                    )
+                )
             resolution = resolve_magic_point_recovery(
                 power=target.character.attributes.power,
                 current_magic_points=target_state.current_magic_points,
@@ -7097,6 +7165,10 @@ class SessionService:
                 )
 
             target_state.current_magic_points = resolution.mp_after
+            if world_time_accounted_through_elapsed_minute is not None:
+                target_state.magic_point_recovery_accounted_through_elapsed_minutes = (
+                    world_time_accounted_through_elapsed_minute
+                )
             target_state.last_updated_at = current_time
             recovery_record = MagicPointRecoveryRecord(
                 elapsed_hours=resolution.elapsed_hours,
@@ -7107,6 +7179,13 @@ class SessionService:
                 mp_after=resolution.mp_after,
                 natural_max_magic_points=resolution.natural_max_magic_points,
                 surplus_preserved=resolution.surplus_preserved,
+                world_clock_bound=world_time.clock_configured,
+                world_time_accounted_from_elapsed_minute=(
+                    world_time_accounted_from_elapsed_minute
+                ),
+                world_time_accounted_through_elapsed_minute=(
+                    world_time_accounted_through_elapsed_minute
+                ),
                 recorded_by_operator_id=request.operator_id,
                 rules_reference=MAGIC_POINT_RECOVERY_RULE_REFERENCE,
                 character_sheet_reference=MAGIC_POINT_RECOVERY_SHEET_REFERENCE,
@@ -7142,6 +7221,13 @@ class SessionService:
                     "mp_recovered": resolution.mp_recovered,
                     "mp_after": resolution.mp_after,
                     "natural_max_magic_points": resolution.natural_max_magic_points,
+                    "world_clock_bound": world_time.clock_configured,
+                    "world_time_accounted_from_elapsed_minute": (
+                        world_time_accounted_from_elapsed_minute
+                    ),
+                    "world_time_accounted_through_elapsed_minute": (
+                        world_time_accounted_through_elapsed_minute
+                    ),
                     "rules_reference": MAGIC_POINT_RECOVERY_RULE_REFERENCE,
                 },
                 is_authoritative=True,
@@ -7161,6 +7247,10 @@ class SessionService:
                         "elapsed_hours": resolution.elapsed_hours,
                         "mp_recovered": resolution.mp_recovered,
                         "mp_after": resolution.mp_after,
+                        "world_clock_bound": world_time.clock_configured,
+                        "world_time_accounted_through_elapsed_minute": (
+                            world_time_accounted_through_elapsed_minute
+                        ),
                     },
                     created_at=current_time,
                 )
@@ -7209,6 +7299,315 @@ class SessionService:
                     **error_context,
                 )
             ) from exc
+
+    def initialize_keeper_world_time(
+        self,
+        session_id: str,
+        request: KeeperWorldTimeInitializeRequest,
+    ) -> KeeperWorldTimeResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="keeper_world_time_operator_not_authorized",
+                message=self._message("operator_not_authorized", effective_language),
+                scope="keeper_world_time_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        self._validate_keeper_world_time_mutation(
+            session,
+            language=effective_language,
+        )
+        if not request.time_position_confirmed:
+            raise ValueError(
+                self._message("keeper_world_time_position_unconfirmed", effective_language)
+            )
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        current_time = datetime.now(timezone.utc)
+        self._ensure_session_canonical_state(session, current_time=current_time)
+        world_time = session.canonical_state.world_time_state
+        if world_time.clock_configured:
+            raise ValueError(
+                self._message("keeper_world_time_already_configured", effective_language)
+            )
+        minute_of_day = validate_world_time_position(
+            game_day=request.game_day,
+            hour=request.hour,
+            minute=request.minute,
+        )
+        world_time.clock_configured = True
+        world_time.game_day = request.game_day
+        world_time.minute_of_day = minute_of_day
+        world_time.elapsed_minutes_total = 0
+        world_time.last_advance_minutes = 0
+        world_time.last_advance_reason = request.reason
+        world_time.clock_last_changed_at = current_time
+        for character_state in session.character_states.values():
+            character_state.magic_point_recovery_accounted_through_elapsed_minutes = 0
+
+        clock_label = format_world_time(
+            game_day=world_time.game_day,
+            minute_of_day=world_time.minute_of_day,
+            zh_cn=effective_language == LanguagePreference.ZH_CN,
+        )
+        event_text = self._message(
+            "keeper_world_time_initialized",
+            effective_language,
+            clock_label=clock_label,
+            reason=request.reason,
+        )
+        authoritative_event = self._append_keeper_world_time_event(
+            session=session,
+            operator_id=request.operator_id,
+            event_text=event_text,
+            control_type="keeper_world_time_initialized",
+            reason=request.reason,
+            current_time=current_time,
+            language=effective_language,
+            structured_payload={
+                "game_day": world_time.game_day,
+                "minute_of_day": world_time.minute_of_day,
+                "elapsed_minutes_total": world_time.elapsed_minutes_total,
+            },
+        )
+        self._append_keeper_world_time_audit(
+            session=session,
+            operator_id=request.operator_id,
+            expected_version=expected_version,
+            control_type="keeper_world_time_initialized",
+            current_time=current_time,
+            details={
+                "game_day": world_time.game_day,
+                "minute_of_day": world_time.minute_of_day,
+                "reason": request.reason,
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_world_time_initialized",
+            language=effective_language,
+        )
+        return KeeperWorldTimeResponse(
+            message=event_text,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            world_time_state=world_time.model_copy(deep=True),
+            authoritative_event=authoritative_event,
+        )
+
+    def advance_keeper_world_time(
+        self,
+        session_id: str,
+        request: KeeperWorldTimeAdvanceRequest,
+    ) -> KeeperWorldTimeResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="keeper_world_time_operator_not_authorized",
+                message=self._message("operator_not_authorized", effective_language),
+                scope="keeper_world_time_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        self._validate_keeper_world_time_mutation(
+            session,
+            language=effective_language,
+        )
+        if not request.elapsed_interval_confirmed:
+            raise ValueError(
+                self._message("keeper_world_time_interval_unconfirmed", effective_language)
+            )
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        current_time = datetime.now(timezone.utc)
+        self._ensure_session_canonical_state(session, current_time=current_time)
+        world_time = session.canonical_state.world_time_state
+        if not world_time.clock_configured:
+            raise ValueError(
+                self._message("keeper_world_time_not_configured", effective_language)
+            )
+        resolution = resolve_world_time_advance(
+            game_day=world_time.game_day,
+            minute_of_day=world_time.minute_of_day,
+            elapsed_minutes_total=world_time.elapsed_minutes_total,
+            elapsed_minutes=request.elapsed_minutes,
+        )
+        before_label = format_world_time(
+            game_day=resolution.game_day_before,
+            minute_of_day=resolution.minute_of_day_before,
+            zh_cn=effective_language == LanguagePreference.ZH_CN,
+        )
+        world_time.game_day = resolution.game_day_after
+        world_time.minute_of_day = resolution.minute_of_day_after
+        world_time.elapsed_minutes_total = resolution.elapsed_minutes_total_after
+        world_time.last_advance_minutes = resolution.elapsed_minutes
+        world_time.last_advance_reason = request.reason
+        world_time.clock_last_changed_at = current_time
+        after_label = format_world_time(
+            game_day=resolution.game_day_after,
+            minute_of_day=resolution.minute_of_day_after,
+            zh_cn=effective_language == LanguagePreference.ZH_CN,
+        )
+        elapsed_label = format_elapsed_minutes(
+            resolution.elapsed_minutes,
+            zh_cn=effective_language == LanguagePreference.ZH_CN,
+        )
+        event_text = self._message(
+            "keeper_world_time_advanced",
+            effective_language,
+            elapsed_label=elapsed_label,
+            before_label=before_label,
+            after_label=after_label,
+            reason=request.reason,
+        )
+        authoritative_event = self._append_keeper_world_time_event(
+            session=session,
+            operator_id=request.operator_id,
+            event_text=event_text,
+            control_type="keeper_world_time_advanced",
+            reason=request.reason,
+            current_time=current_time,
+            language=effective_language,
+            structured_payload={
+                "game_day_before": resolution.game_day_before,
+                "minute_of_day_before": resolution.minute_of_day_before,
+                "game_day_after": resolution.game_day_after,
+                "minute_of_day_after": resolution.minute_of_day_after,
+                "elapsed_minutes": resolution.elapsed_minutes,
+                "elapsed_minutes_total": resolution.elapsed_minutes_total_after,
+            },
+        )
+        self._append_keeper_world_time_audit(
+            session=session,
+            operator_id=request.operator_id,
+            expected_version=expected_version,
+            control_type="keeper_world_time_advanced",
+            current_time=current_time,
+            details={
+                "elapsed_minutes": resolution.elapsed_minutes,
+                "game_day_after": resolution.game_day_after,
+                "minute_of_day_after": resolution.minute_of_day_after,
+                "elapsed_minutes_total": resolution.elapsed_minutes_total_after,
+                "reason": request.reason,
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_world_time_advanced",
+            language=effective_language,
+        )
+        return KeeperWorldTimeResponse(
+            message=event_text,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            world_time_state=world_time.model_copy(deep=True),
+            authoritative_event=authoritative_event,
+        )
+
+    def _validate_keeper_world_time_mutation(
+        self,
+        session: SessionState,
+        *,
+        language: LanguagePreference,
+    ) -> None:
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError(self._message("keeper_world_time_session_unavailable", language))
+        if session.combat_context is not None and session.combat_context.status == CombatStatus.ACTIVE:
+            raise ValueError(self._message("keeper_world_time_combat_active", language))
+        if session.chase_context is not None and session.chase_context.status in {
+            ChaseStatus.ACTIVE,
+            ChaseStatus.AWAITING_KEEPER_RESOLUTION,
+        }:
+            raise ValueError(self._message("keeper_world_time_chase_active", language))
+        if any(
+            state.pending_damage_context is not None
+            for state in session.character_states.values()
+        ):
+            raise ValueError(self._message("keeper_world_time_pending_damage", language))
+
+    @staticmethod
+    def _append_keeper_world_time_event(
+        *,
+        session: SessionState,
+        operator_id: str,
+        event_text: str,
+        control_type: str,
+        reason: str,
+        current_time: datetime,
+        language: LanguagePreference,
+        structured_payload: dict[str, Any],
+    ) -> SessionEvent:
+        event = SessionEvent(
+            event_type=EventType.MANUAL_ACTION,
+            actor_id=operator_id,
+            actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.PUBLIC,
+            text=event_text,
+            structured_payload={
+                "control_type": control_type,
+                "reason": reason,
+                **structured_payload,
+            },
+            is_authoritative=True,
+            language_preference=language,
+            created_at=current_time,
+        )
+        session.timeline.append(event)
+        return event
+
+    @staticmethod
+    def _append_keeper_world_time_audit(
+        *,
+        session: SessionState,
+        operator_id: str,
+        expected_version: int,
+        control_type: str,
+        current_time: datetime,
+        details: dict[str, Any],
+    ) -> None:
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=operator_id,
+                subject_id=session.session_id,
+                session_version=expected_version + 1,
+                details={"control_type": control_type, **details},
+                created_at=current_time,
+            )
+        )
 
     def open_investigator_development_phase(
         self,
@@ -14244,6 +14643,7 @@ class SessionService:
             lower_bound=0,
             upper_bound=participant.character.max_hit_points,
         )
+        magic_points_before = character_state.current_magic_points
         character_state.current_magic_points = self._resolve_bounded_value(
             current_value=character_state.current_magic_points,
             absolute_value=effect.current_magic_points,
@@ -14251,6 +14651,11 @@ class SessionService:
             lower_bound=0,
             upper_bound=participant.character.max_magic_points,
         )
+        if character_state.current_magic_points != magic_points_before:
+            self._anchor_magic_point_recovery_to_current_world_time(
+                session=session,
+                character_state=character_state,
+            )
         character_state.current_sanity = self._resolve_bounded_value(
             current_value=character_state.current_sanity,
             absolute_value=effect.current_sanity,
@@ -14406,12 +14811,23 @@ class SessionService:
         participant = self._get_participant(session, actor_id, language=language)
         character_state = session.character_states.get(actor_id)
         if character_state is None:
+            recovery_anchor = None
+            if (
+                session.canonical_state is not None
+                and session.canonical_state.world_time_state.clock_configured
+            ):
+                recovery_anchor = (
+                    session.canonical_state.world_time_state.elapsed_minutes_total
+                )
             character_state = SessionCharacterState(
                 actor_id=actor_id,
                 current_hit_points=participant.character.max_hit_points,
                 current_magic_points=participant.character.max_magic_points,
                 current_sanity=participant.character.starting_sanity,
                 current_luck=participant.character.starting_luck,
+                magic_point_recovery_accounted_through_elapsed_minutes=(
+                    recovery_anchor
+                ),
                 financial_state=self._build_initial_financial_state(
                     participant,
                     current_time=current_time,
@@ -14514,6 +14930,7 @@ class SessionService:
             current_time=current_time,
             language=language,
         )
+        magic_points_before_sync = character_state.current_magic_points
         had_import_source = character_state.import_source_id is not None
         report = CharacterImportSyncReport(
             policy=sync_policy,
@@ -14634,6 +15051,11 @@ class SessionService:
                     "character_state.current_luck",
                 ]
             )
+        if character_state.current_magic_points != magic_points_before_sync:
+            self._anchor_magic_point_recovery_to_current_world_time(
+                session=session,
+                character_state=character_state,
+            )
 
         imported_financial_profile = self._financial_profile_from_import_metadata(
             extraction
@@ -14717,6 +15139,19 @@ class SessionService:
         character_state.last_import_sync_report = report
         character_state.last_updated_at = current_time
         return character_state, report
+
+    @staticmethod
+    def _anchor_magic_point_recovery_to_current_world_time(
+        *,
+        session: SessionState,
+        character_state: SessionCharacterState,
+    ) -> None:
+        canonical_state = session.canonical_state
+        if canonical_state is None or not canonical_state.world_time_state.clock_configured:
+            return
+        character_state.magic_point_recovery_accounted_through_elapsed_minutes = (
+            canonical_state.world_time_state.elapsed_minutes_total
+        )
 
     @staticmethod
     def _financial_profile_from_import_metadata(
@@ -15308,6 +15743,19 @@ class SessionService:
             "keeper_mp_recovery_target_dying": "目标仍处于濒死或抢救窗口，必须先完成急救与伤势裁定。",
             "keeper_mp_recovery_target_unstable": "目标仍处于未稳定昏迷状态，必须先由 Keeper 完成伤势裁定。",
             "keeper_mp_recovery_target_at_cap": "目标当前 MP 已达到或超过 POW/5 的自然恢复上限。",
+            "keeper_mp_recovery_world_clock_required": "游戏内时钟已启用，魔法值恢复必须使用尚未结算的时钟区间。",
+            "keeper_mp_recovery_world_clock_unconfigured": "游戏内时钟尚未设置，不能使用时钟结算恢复。",
+            "keeper_mp_recovery_world_clock_insufficient": "请求结算 {requested_hours} 小时，但时钟中只有 {available_hours} 个尚未结算的完整小时。",
+            "keeper_world_time_initialized": "Keeper 将游戏内时钟设为{clock_label}（{reason}）。",
+            "keeper_world_time_advanced": "Keeper 确认经过 {elapsed_label}：{before_label} → {after_label}（{reason}）。",
+            "keeper_world_time_session_unavailable": "只有进行中或已暂停的会话才能设置或推进游戏内时钟。",
+            "keeper_world_time_combat_active": "当前战斗尚未结束，不能推进场景级游戏时间。",
+            "keeper_world_time_chase_active": "当前追逐尚未结束，不能推进场景级游戏时间。",
+            "keeper_world_time_pending_damage": "仍有待结算伤害，必须先完成伤害结算。",
+            "keeper_world_time_position_unconfirmed": "必须由 Keeper 明确确认初始游戏日和时间。",
+            "keeper_world_time_interval_unconfirmed": "必须由 Keeper 明确确认该段游戏内时间已经经过。",
+            "keeper_world_time_already_configured": "游戏内时钟已经设置；如需纠正，请回滚到设置前的版本。",
+            "keeper_world_time_not_configured": "请先设置游戏内时钟，再推进时间。",
             "dice_backend_unavailable": "当前可选判定后端不可用，且没有安全的本地回退可用。",
             "san_check_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消理智检定请求。",
             "san_check_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 理智检定请求。",
@@ -15625,6 +16073,19 @@ class SessionService:
             "keeper_mp_recovery_target_dying": "The target is still dying or inside a rescue window; resolve emergency care first.",
             "keeper_mp_recovery_target_unstable": "The target is unconscious and unstable; Keeper wound adjudication is required first.",
             "keeper_mp_recovery_target_at_cap": "The target is already at or above the POW/5 natural recovery cap.",
+            "keeper_mp_recovery_world_clock_required": "The in-game clock is enabled, so MP recovery must use an unaccounted clock interval.",
+            "keeper_mp_recovery_world_clock_unconfigured": "The in-game clock is not configured and cannot account for recovery.",
+            "keeper_mp_recovery_world_clock_insufficient": "The request needs {requested_hours} hours, but only {available_hours} complete unaccounted hours are available.",
+            "keeper_world_time_initialized": "The Keeper set the in-game clock to {clock_label} ({reason}).",
+            "keeper_world_time_advanced": "The Keeper confirmed {elapsed_label}: {before_label} -> {after_label} ({reason}).",
+            "keeper_world_time_session_unavailable": "The in-game clock can only be set or advanced for active or paused sessions.",
+            "keeper_world_time_combat_active": "Scene-scale in-game time cannot advance while combat is active.",
+            "keeper_world_time_chase_active": "Scene-scale in-game time cannot advance while a chase is active.",
+            "keeper_world_time_pending_damage": "Pending damage must be resolved before in-game time advances.",
+            "keeper_world_time_position_unconfirmed": "The Keeper must explicitly confirm the initial game day and time.",
+            "keeper_world_time_interval_unconfirmed": "The Keeper must explicitly confirm that the in-game interval elapsed.",
+            "keeper_world_time_already_configured": "The in-game clock is already configured; roll back to a version before initialization to correct it.",
+            "keeper_world_time_not_configured": "Set the in-game clock before advancing it.",
             "dice_backend_unavailable": "The optional dice backend is unavailable and no safe local fallback is configured.",
             "san_check_prompt_operator_not_authorized": "Only the session Keeper may create or cancel SAN check requests.",
             "san_check_prompt_session_not_active": "Keeper SAN check requests may only be created or resolved while the session is active.",

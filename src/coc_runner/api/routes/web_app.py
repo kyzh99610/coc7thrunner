@@ -115,6 +115,7 @@ from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_SHEET_REFERENCE,
     format_usd_cents,
 )
+from coc_runner.domain.world_time import format_elapsed_minutes, format_world_time
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
     AuditActionType,
@@ -147,6 +148,8 @@ from coc_runner.domain.models import (
     KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
     KeeperPromptStatus,
     KeeperMagicPointRecoveryRequest,
+    KeeperWorldTimeAdvanceRequest,
+    KeeperWorldTimeInitializeRequest,
     KeeperPurchaseRequest,
     INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
     INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE,
@@ -4343,6 +4346,7 @@ def _render_keeper_context_pack_block(
           <li>状态：{escape(_status_label(identity.get('status')))}</li>
           <li>当前场景：{escape(str(identity.get('current_scene') or '未知场景'))}</li>
           <li>当前 beat：<span class="mono">{escape(str(identity.get('current_beat') or '无'))}</span></li>
+          <li>游戏内时间：{escape(str(identity.get('in_game_time') or '尚未设置'))}</li>
           <li>战斗摘要：{escape(str(combat.get('summary_line') or '当前没有战斗顺序或紧急伤势 follow-up。'))}</li>
         </ul>
         <div class="divider"></div>
@@ -4384,6 +4388,7 @@ def _render_keeper_compressed_context_block(
     narrative_work_summary = _normalize_form_text(compressed_context.get("narrative_work_summary"))
     current_scene = _normalize_form_text(compressed_context.get("current_scene")) or "未知场景"
     current_beat_title = _normalize_form_text(compressed_context.get("current_beat_title")) or "未命名节点"
+    in_game_time = _normalize_form_text(compressed_context.get("in_game_time")) or "尚未设置"
     pressure_html = "".join(f"<li>{escape(str(line))}</li>" for line in immediate_pressures[:3])
     focus_html = "".join(f"<li>{escape(str(line))}</li>" for line in next_focus[:3])
     prompt_html = "".join(f"<li>{escape(str(line))}</li>" for line in prompt_focus[:2])
@@ -4401,6 +4406,7 @@ def _render_keeper_compressed_context_block(
         <ul class="meta-list">
           <li>当前场景：{escape(current_scene)}</li>
           <li>当前 beat：{escape(current_beat_title)}</li>
+          <li>游戏内时间：{escape(in_game_time)}</li>
           <li>当前局势一句话：{escape(situation_summary)}</li>
         </ul>
         <div class="divider"></div>
@@ -11848,6 +11854,75 @@ def _keeper_wound_recovery_blocker(snapshot: dict[str, Any]) -> str | None:
     return None
 
 
+def _world_time_state(payload: dict[str, Any]) -> dict[str, Any]:
+    canonical = payload.get("canonical_state") or payload.get("canonical_projection") or {}
+    world_time = canonical.get("world_time_state") or {}
+    return world_time if isinstance(world_time, dict) else {}
+
+
+def _world_time_label(world_time: dict[str, Any]) -> str:
+    if not world_time.get("clock_configured"):
+        return "尚未设置"
+    return format_world_time(
+        game_day=int(world_time.get("game_day") or 1),
+        minute_of_day=int(world_time.get("minute_of_day") or 0),
+    )
+
+
+def _render_keeper_world_time_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    world_time = _world_time_state(snapshot)
+    blocked_reason = _keeper_wound_recovery_blocker(snapshot)
+    configured = bool(world_time.get("clock_configured"))
+    current_label = _world_time_label(world_time)
+    total_elapsed = int(world_time.get("elapsed_minutes_total") or 0)
+    last_reason = str(world_time.get("last_advance_reason") or "尚无推进说明")
+    if blocked_reason is not None:
+        form_html = f'<p class="meta-line">时钟暂不可操作：{escape(blocked_reason)}</p>'
+    elif not configured:
+        form_html = f"""
+          <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/initialize">
+            <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <div class="field-grid compact">
+              <label>游戏日<input type="number" name="game_day" value="1" min="1" max="9999" required /></label>
+              <label>小时<input type="number" name="hour" value="8" min="0" max="23" required /></label>
+              <label>分钟<input type="number" name="minute" value="0" min="0" max="59" required /></label>
+            </div>
+            <label>公开场景说明（会展示给全桌）<input type="text" name="reason" value="开场时间" maxlength="200" required /></label>
+            <label class="checkbox-row"><input type="checkbox" name="time_position_confirmed" value="true" required /> Keeper 确认这是当前游戏内日期与时间</label>
+            <button class="button-button secondary" type="submit">设置游戏内时钟</button>
+          </form>
+        """
+    else:
+        form_html = f"""
+          <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/advance">
+            <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <div class="field-grid compact">
+              <label>经过小时<input type="number" name="elapsed_hours" value="1" min="0" max="168" required /></label>
+              <label>额外分钟<input type="number" name="elapsed_minutes_remainder" value="0" min="0" max="59" required /></label>
+            </div>
+            <label>公开场景说明（会展示给全桌）<input type="text" name="reason" value="调查与移动" maxlength="200" required /></label>
+            <label class="checkbox-row"><input type="checkbox" name="elapsed_interval_confirmed" value="true" required /> Keeper 确认上述游戏内时间已经经过</label>
+            <button class="button-button secondary" type="submit">推进游戏内时间</button>
+          </form>
+        """
+    return f"""
+      <article id="keeper-world-time" class="list-card">
+        <div class="list-head"><h3>游戏内时钟</h3><span class="tag">{escape(current_label)}</span></div>
+        <p class="meta-line">累计经过：{escape(format_elapsed_minutes(total_elapsed))} · 最近公开说明：{escape(last_reason)}</p>
+        <p class="helper">时钟只在 Keeper 明确确认后推进；公开说明会展示给全桌，请勿填写 Keeper-only 真相。时钟不会自动切换场景，也不会自动修改 HP、MP、SAN、Luck 或状态。</p>
+        {form_html}
+      </article>
+    """
+
+
 def _render_magic_point_recovery_cards(
     *,
     character_states: dict[str, dict[str, Any]],
@@ -11856,6 +11931,7 @@ def _render_magic_point_recovery_cards(
     operator_id: str,
     state_version: int,
     recovery_blocked_reason: str | None,
+    world_time: dict[str, Any],
 ) -> str:
     rows: list[str] = []
     for actor_id, state in character_states.items():
@@ -11871,13 +11947,24 @@ def _render_magic_point_recovery_cards(
         latest_html = ""
         if latest:
             recovery = latest[0]
+            clock_copy = " · 已绑定游戏时钟" if recovery.get("world_clock_bound") else ""
             latest_html = (
                 '<p class="meta-line">最近自然恢复：'
                 f'{escape(str(recovery.get("elapsed_hours") or "—"))} 小时 · '
                 f'+{escape(str(recovery.get("mp_recovered") or 0))} MP · '
                 f'{escape(str(recovery.get("mp_before") or 0))} → '
-                f'{escape(str(recovery.get("mp_after") or 0))}</p>'
+                f'{escape(str(recovery.get("mp_after") or 0))}{clock_copy}</p>'
             )
+        clock_configured = bool(world_time.get("clock_configured"))
+        accounted_through = state.get(
+            "magic_point_recovery_accounted_through_elapsed_minutes"
+        )
+        accounted_through = int(accounted_through) if accounted_through is not None else 0
+        available_minutes = max(
+            0,
+            int(world_time.get("elapsed_minutes_total") or 0) - accounted_through,
+        )
+        available_hours = min(168, available_minutes // 60)
         emergency_state = (
             state.get("death_confirmed")
             or state.get("is_dying")
@@ -11896,14 +11983,31 @@ def _render_magic_point_recovery_cards(
                 '<p class="meta-line">当前 MP 已达到或超过 POW/5 的自然恢复上限；'
                 "不会截断额外 MP。</p>"
             )
+        elif clock_configured and available_hours < 1:
+            recovery_form = (
+                '<p class="meta-line">时钟中尚无未结算的完整小时；先由 Keeper 推进游戏时间。</p>'
+            )
         else:
+            clock_field = (
+                '<input type="hidden" name="use_world_clock" value="true" />'
+                if clock_configured
+                else '<input type="hidden" name="use_world_clock" value="false" />'
+            )
+            max_hours = available_hours if clock_configured else 168
+            interval_copy = (
+                f"时钟中有 {available_hours} 个尚未结算的完整小时"
+                if clock_configured
+                else "兼容旧会话：由 Keeper 手工确认经过时间"
+            )
             recovery_form = f"""
               <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/magic-points/{escape(actor_id)}/recover">
                 <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
                 <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                {clock_field}
                 <label>已经过的游戏内小时
-                  <input type="number" name="elapsed_hours" value="1" min="1" max="168" required />
+                  <input type="number" name="elapsed_hours" value="1" min="1" max="{escape(str(max_hours))}" required />
                 </label>
+                <p class="meta-line">{escape(interval_copy)}</p>
                 <label class="checkbox-row"><input type="checkbox" name="elapsed_interval_confirmed" value="true" required /> Keeper 确认上述游戏内时间已经经过</label>
                 <button class="button-button secondary" type="submit">记录 MP 自然恢复</button>
               </form>
@@ -13566,6 +13670,8 @@ def _render_keeper_workspace_page(
         keeper_authoritative_actions
     )
     current_scene, beat_id, beat_title = _scene_and_beat(snapshot)
+    world_time = _world_time_state(snapshot)
+    in_game_time = _world_time_label(world_time)
     combat_active = _combat_context_status(combat_context) == CombatStatus.ACTIVE.value
     turn_order = (combat_context.get("turn_order") or []) if combat_active else []
     next_actor = None
@@ -13647,6 +13753,11 @@ def _render_keeper_workspace_page(
               <span>{escape(str(beat_id or '无'))} / {escape(str(beat_title or '未命名节点'))}</span>
             </article>
             <article class="metric">
+              <p class="metric-label">游戏内时间</p>
+              <strong>{escape(in_game_time)}</strong>
+              <span>由 Keeper 明确推进</span>
+            </article>
+            <article class="metric">
               <p class="metric-label">Active Prompts</p>
               <strong>{escape(str(summary.get('active_prompt_count') or len(workflow.get('active_prompts') or [])))}</strong>
               <span>待 keeper 处理</span>
@@ -13692,6 +13803,7 @@ def _render_keeper_workspace_page(
           </div>
           <div class="surface-grid">
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_development_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
@@ -13828,14 +13940,14 @@ def _render_keeper_workspace_page(
                 <article class="list-card">
                   <h3>Wound Follow-up</h3>
                   <div class="card-list">
-                    {_render_wound_cards(
-                        character_states=character_states,
-                        participant_by_id=participant_by_id,
-                        session_id=session_id,
-                        operator_id=_keeper_operator_id(snapshot),
-                        state_version=int(snapshot.get("state_version") or 0),
-                        recovery_blocked_reason=_keeper_wound_recovery_blocker(snapshot),
-                    )}
+                        {_render_wound_cards(
+                            character_states=character_states,
+                            participant_by_id=participant_by_id,
+                            session_id=session_id,
+                            operator_id=_keeper_operator_id(snapshot),
+                            state_version=int(snapshot.get("state_version") or 0),
+                            recovery_blocked_reason=_keeper_wound_recovery_blocker(snapshot),
+                        )}
                   </div>
                 </article>
                 <article class="list-card" id="magic-point-recovery">
@@ -13847,10 +13959,11 @@ def _render_keeper_workspace_page(
                         character_states=character_states,
                         participant_by_id=participant_by_id,
                         session_id=session_id,
-                        operator_id=_keeper_operator_id(snapshot),
-                        state_version=int(snapshot.get("state_version") or 0),
-                        recovery_blocked_reason=_keeper_wound_recovery_blocker(snapshot),
-                    )}
+                            operator_id=_keeper_operator_id(snapshot),
+                            state_version=int(snapshot.get("state_version") or 0),
+                            recovery_blocked_reason=_keeper_wound_recovery_blocker(snapshot),
+                            world_time=world_time,
+                        )}
                   </div>
                 </article>
               </div>
@@ -15526,6 +15639,8 @@ def _render_investigator_first_turn_human_surface(
     character = participant.get("character") or {}
     own_character_state = view.get("own_character_state") or {}
     current_scene = view.get("current_scene") or {}
+    world_time = _world_time_state(view)
+    in_game_time = _world_time_label(world_time)
     combat_context = view.get("combat_context") or {}
     combat_status = str(combat_context.get("status") or CombatStatus.ACTIVE.value)
     visible_clues = [
@@ -15605,6 +15720,11 @@ def _render_investigator_first_turn_human_surface(
             <p class="metric-label">可见状态</p>
             <strong>{escape(_status_label(session_status))}</strong>
             <span>HP {escape(str(own_character_state.get('current_hit_points', '—')))} · SAN {escape(str(own_character_state.get('current_sanity', '—')))} · 幸运 {escape(str(own_character_state.get('current_luck', '—')))}</span>
+          </article>
+          <article class="metric">
+            <p class="metric-label">游戏内时间</p>
+            <strong>{escape(in_game_time)}</strong>
+            <span>由 Keeper 明确推进</span>
           </article>
         </div>
         <div class="investigator-first-turn-grid">
@@ -20886,6 +21006,9 @@ async def web_app_keeper_magic_point_recovery(
                 elapsed_interval_confirmed=(
                     _normalize_form_text(form.get("elapsed_interval_confirmed")) == "true"
                 ),
+                use_world_clock=(
+                    _normalize_form_text(form.get("use_world_clock")) == "true"
+                ),
             ),
         )
         return _render_app_keeper_from_service(
@@ -20895,6 +21018,100 @@ async def web_app_keeper_magic_point_recovery(
             notice=response.message,
             action_result={
                 "kind": "magic_point_recovery",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/world-time/initialize",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_world_time_initialize(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.initialize_keeper_world_time(
+            session_id,
+            KeeperWorldTimeInitializeRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                game_day=int(form.get("game_day") or 0),
+                hour=int(form.get("hour") or 0),
+                minute=int(form.get("minute") or 0),
+                reason=_normalize_form_text(form.get("reason")) or "",
+                time_position_confirmed=(
+                    _normalize_form_text(form.get("time_position_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "world_time_initialized",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/world-time/advance",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_world_time_advance(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        elapsed_minutes = (
+            int(form.get("elapsed_hours") or 0) * 60
+            + int(form.get("elapsed_minutes_remainder") or 0)
+        )
+        response = service.advance_keeper_world_time(
+            session_id,
+            KeeperWorldTimeAdvanceRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                elapsed_minutes=elapsed_minutes,
+                reason=_normalize_form_text(form.get("reason")) or "",
+                elapsed_interval_confirmed=(
+                    _normalize_form_text(form.get("elapsed_interval_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "world_time_advanced",
                 "payload": response.model_dump(mode="json"),
             },
         )

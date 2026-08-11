@@ -7,7 +7,11 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from coc_runner.compat import StrEnum
-from coc_runner.domain.canonical_state import CanonicalWorldProjection, CanonicalWorldState
+from coc_runner.domain.canonical_state import (
+    CanonicalWorldProjection,
+    CanonicalWorldState,
+    WorldTimeState,
+)
 from coc_runner.domain.chase import (
     ChaseDifficulty,
     ChaseOutcomeCandidate,
@@ -28,6 +32,7 @@ from coc_runner.domain.investigator_finances import (
     InvestigatorLivingStandard,
     InvestigatorPurchaseResolutionKind,
 )
+from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
@@ -855,6 +860,7 @@ class KeeperContextPackIdentity(BaseModel):
     current_scene: str | None = None
     current_beat: str | None = None
     current_beat_title: str | None = None
+    in_game_time: str | None = None
 
 
 class KeeperContextPackCombatSummary(BaseModel):
@@ -890,6 +896,7 @@ class KeeperCompressedContext(BaseModel):
     status: SessionStatus = SessionStatus.PLANNED
     current_scene: str | None = None
     current_beat_title: str | None = None
+    in_game_time: str | None = None
     situation_summary: str = Field(min_length=1, max_length=220)
     immediate_pressures: list[str] = Field(default_factory=list)
     next_focus: list[str] = Field(default_factory=list)
@@ -984,6 +991,9 @@ class MagicPointRecoveryRecord(BaseModel):
     mp_after: int = Field(ge=0)
     natural_max_magic_points: int = Field(ge=0)
     surplus_preserved: bool = False
+    world_clock_bound: bool = False
+    world_time_accounted_from_elapsed_minute: int | None = Field(default=None, ge=0)
+    world_time_accounted_through_elapsed_minute: int | None = Field(default=None, ge=0)
     recorded_by_operator_id: str = Field(min_length=1, max_length=80)
     rules_reference: str = Field(min_length=1, max_length=160)
     character_sheet_reference: str = Field(min_length=1, max_length=160)
@@ -1105,6 +1115,10 @@ class SessionCharacterState(BaseModel):
     magic_point_recovery_history: list[MagicPointRecoveryRecord] = Field(
         default_factory=list,
         max_length=50,
+    )
+    magic_point_recovery_accounted_through_elapsed_minutes: int | None = Field(
+        default=None,
+        ge=0,
     )
     skill_development_marks: list[SkillDevelopmentMark] = Field(default_factory=list, max_length=100)
     skill_development_history: list[SkillDevelopmentRecord] = Field(default_factory=list, max_length=100)
@@ -2672,6 +2686,7 @@ class KeeperMagicPointRecoveryRequest(BaseModel):
     expected_state_version: int = Field(ge=1)
     elapsed_hours: int = Field(ge=1, le=168)
     elapsed_interval_confirmed: bool
+    use_world_clock: bool = False
     language_preference: LanguagePreference | None = None
 
 
@@ -2683,6 +2698,59 @@ class KeeperMagicPointRecoveryResponse(BaseModel):
     actor_id: str
     actor_name: str
     recovery: MagicPointRecoveryRecord
+    authoritative_event: SessionEvent
+
+
+class KeeperWorldTimeInitializeRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    game_day: int = Field(ge=1, le=9999)
+    hour: int = Field(ge=0, le=23)
+    minute: int = Field(ge=0, le=59)
+    reason: str = Field(
+        min_length=1,
+        max_length=200,
+        description="Public-safe table-facing explanation; do not include Keeper-only truth.",
+    )
+    time_position_confirmed: bool
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("world time reason must not be blank")
+        return normalized
+
+
+class KeeperWorldTimeAdvanceRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    elapsed_minutes: int = Field(ge=1, le=MAX_KEEPER_TIME_ADVANCE_MINUTES)
+    reason: str = Field(
+        min_length=1,
+        max_length=200,
+        description="Public-safe table-facing explanation; do not include Keeper-only truth.",
+    )
+    elapsed_interval_confirmed: bool
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("world time reason must not be blank")
+        return normalized
+
+
+class KeeperWorldTimeResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    world_time_state: WorldTimeState
     authoritative_event: SessionEvent
 
 
