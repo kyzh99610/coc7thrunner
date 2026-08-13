@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from coc_runner.application.combined_skill_check_workflow import (
+    rebasable_combined_skill_check_action_count,
+)
 from coc_runner.application.san_check_workflow import (
     rebasable_san_check_action_count,
 )
@@ -204,6 +207,11 @@ def build_fog_harbor_demo_round_token(session: SessionState) -> str:
     rebasable_san_prompt_count = rebasable_san_check_action_count(
         session.authoritative_actions
     )
+    rebasable_combined_skill_prompt_count = (
+        rebasable_combined_skill_check_action_count(
+            session.authoritative_actions
+        )
+    )
     rebasable_push_check_count = rebasable_push_check_action_count(
         session.authoritative_actions
     )
@@ -215,6 +223,7 @@ def build_fog_harbor_demo_round_token(session: SessionState) -> str:
         - rebasable_declaration_count
         - rebasable_receipt_count
         - rebasable_san_prompt_count
+        - rebasable_combined_skill_prompt_count
         - rebasable_push_check_count
         - rebasable_luck_spend_count
     )

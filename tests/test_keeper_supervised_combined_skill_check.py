@@ -27,6 +27,7 @@ from coc_runner.domain.models import (
     InvestigatorCombinedSkillCheckRequest,
     InvestigatorLuckSpendRequest,
     InvestigatorPushCheckRequest,
+    KeeperCombinedSkillCheckPromptRequest,
     PlayerActionRequest,
     RollbackRequest,
     ViewerRole,
@@ -429,12 +430,30 @@ def test_keeper_can_use_combined_receipt_for_fail_forward_clue_resolution(
 ) -> None:
     session_id = _start_session(client)
     source_action_id = _declare_public_action(client, session_id)
-    client.app.state.session_service.dice_execution_backend = RecordingDiceBackend(90)
-    check = _perform(
-        client,
+    service = client.app.state.session_service
+    before_prompt = service.repository.get(session_id)
+    assert before_prompt is not None
+    prompt = service.request_investigator_combined_skill_check(
         session_id,
-        mode=CombinedSkillCheckResolutionMode.ALL_SUCCEED,
-        source_player_action_id=source_action_id,
+        KeeperCombinedSkillCheckPromptRequest(
+            operator_id=KEEPER_ID,
+            target_actor_id="investigator-1",
+            source_player_action_id=source_action_id,
+            skill_names=["侦查", "心理学"],
+            resolution_mode=CombinedSkillCheckResolutionMode.ALL_SUCCEED,
+            expected_state_version=before_prompt.state_version,
+        ),
+    )
+    service.dice_execution_backend = RecordingDiceBackend(90)
+    check = service.perform_investigator_combined_skill_check(
+        session_id,
+        InvestigatorCombinedSkillCheckRequest(
+            actor_id="investigator-1",
+            combined_skill_prompt_action_id=(
+                prompt.combined_skill_prompt_action_id
+            ),
+            expected_state_version=prompt.state_version,
+        ),
     )
 
     response = client.post(
@@ -474,40 +493,62 @@ def test_investigator_workspace_renders_and_submits_keeper_confirmed_combined_ch
 ) -> None:
     session_id = _start_session(client)
     client.app.state.session_service.dice_execution_backend = RecordingDiceBackend(45)
-    before = _snapshot(client, session_id)
     page = client.get(f"/app/sessions/{session_id}/investigator/investigator-1")
 
     assert page.status_code == 200
     assert "组合技能检定" in page.text
-    assert "第一项技能" in page.text
-    assert "第四项技能（可选）" in page.text
-    assert "Keeper 已指定这些技能与聚合方式" in page.text
-    assert COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE in page.text
-    assert COC7_COMBINED_SKILL_CHECK_SHEET_REFERENCE in page.text
-    assert COMBINED_SKILL_CHECK_HOUSE_RULE_REFERENCE in page.text
+    assert "当前没有 Keeper 发起的组合技能检定" in page.text
+    assert 'name="skill_name_1"' not in page.text
+    assert 'name="resolution_mode"' not in page.text
 
-    missing_confirmation = client.post(
-        f"/app/sessions/{session_id}/investigator/investigator-1/combined-skill-check",
+    source_action_id = _declare_public_action(client, session_id)
+    before_prompt = _snapshot(client, session_id)
+    keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
+    assert "发起组合技能检定" in keeper_page.text
+    assert "第一项技能" in keeper_page.text
+    assert "第四项技能（可选）" in keeper_page.text
+    prompted = client.post(
+        f"/app/sessions/{session_id}/keeper/combined-skill-check-prompts",
         data={
-            "expected_state_version": before["state_version"],
+            "operator_id": KEEPER_ID,
+            "target_actor_id": "investigator-1",
+            "source_player_action_id": source_action_id,
+            "expected_state_version": before_prompt["state_version"],
             "skill_name_1": "侦查",
             "skill_name_2": "心理学",
             "resolution_mode": "any_success",
             "dice_modifier": "normal",
         },
+        follow_redirects=False,
     )
-    assert missing_confirmation.status_code == 400
-    assert "必须先由 Keeper 指定" in missing_confirmation.text
+    assert prompted.status_code == 303
+    assert "demo_result=combined-skill-check-requested" in prompted.headers[
+        "location"
+    ]
+    prompt = next(
+        action
+        for action in reversed(_snapshot(client, session_id)["authoritative_actions"])
+        if action["structured_action"].get("type")
+        == "keeper_combined_skill_check_prompt"
+    )
 
+    player_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert "Keeper 锁定技能" in player_page.text
+    assert "侦查 60" in player_page.text
+    assert "心理学 50" in player_page.text
+    assert 'name="skill_name_1"' not in player_page.text
+    assert 'name="resolution_mode"' not in player_page.text
+    assert COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE in player_page.text
+    assert COC7_COMBINED_SKILL_CHECK_SHEET_REFERENCE in player_page.text
+    assert COMBINED_SKILL_CHECK_HOUSE_RULE_REFERENCE in player_page.text
+    current = _snapshot(client, session_id)
     response = client.post(
         f"/app/sessions/{session_id}/investigator/investigator-1/combined-skill-check",
         data={
-            "expected_state_version": before["state_version"],
-            "skill_name_1": "侦查",
-            "skill_name_2": "心理学",
-            "resolution_mode": "any_success",
-            "dice_modifier": "normal",
-            "keeper_instruction_confirmed": "true",
+            "expected_state_version": current["state_version"],
+            "combined_skill_prompt_action_id": prompt["action_id"],
         },
     )
     assert response.status_code == 200, response.text
@@ -545,16 +586,33 @@ def test_combined_skill_labels_are_html_escaped_in_form_and_result(
     page = client.get(f"/app/sessions/{session_id}/investigator/investigator-1")
     assert unsafe_skill_name not in page.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page.text
-    snapshot = _snapshot(client, session_id)
+    source_action_id = _declare_public_action(client, session_id)
+    service = client.app.state.session_service
+    before_prompt = service.repository.get(session_id)
+    assert before_prompt is not None
+    prompt = service.request_investigator_combined_skill_check(
+        session_id,
+        KeeperCombinedSkillCheckPromptRequest(
+            operator_id=KEEPER_ID,
+            target_actor_id="investigator-1",
+            source_player_action_id=source_action_id,
+            skill_names=[unsafe_skill_name, "心理学"],
+            resolution_mode=CombinedSkillCheckResolutionMode.ALL_SUCCEED,
+            expected_state_version=before_prompt.state_version,
+        ),
+    )
+    locked_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert unsafe_skill_name not in locked_page.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in locked_page.text
     response = client.post(
         f"/app/sessions/{session_id}/investigator/investigator-1/combined-skill-check",
         data={
-            "expected_state_version": snapshot["state_version"],
-            "skill_name_1": unsafe_skill_name,
-            "skill_name_2": "心理学",
-            "resolution_mode": "all_succeed",
-            "dice_modifier": "normal",
-            "keeper_instruction_confirmed": "true",
+            "expected_state_version": prompt.state_version,
+            "combined_skill_prompt_action_id": (
+                prompt.combined_skill_prompt_action_id
+            ),
         },
     )
 
@@ -649,22 +707,50 @@ def test_fog_harbor_draft_keeps_combined_semantics_and_safely_rebases_peer_page(
         )
         assert declared.status_code == 303
 
-    before_check = client.app.state.session_service.repository.get(session_id)
+    service = client.app.state.session_service
+    before_check = service.repository.get(session_id)
     assert before_check is not None
-    stale_version = before_check.state_version
+    source_action_ids = {
+        action.actor_id: action.action_id
+        for action in inspect_player_turn(before_check).source_actions
+    }
     stale_round_token = build_fog_harbor_demo_round_token(before_check)
+    first_prompt = service.request_investigator_combined_skill_check(
+        session_id,
+        KeeperCombinedSkillCheckPromptRequest(
+            operator_id=keeper_id,
+            target_actor_id=actor_ids[0],
+            source_player_action_id=source_action_ids[actor_ids[0]],
+            skill_names=["侦查", "心理学"],
+            resolution_mode=CombinedSkillCheckResolutionMode.ALL_SUCCEED,
+            expected_state_version=before_check.state_version,
+        ),
+    )
+    second_prompt = service.request_investigator_combined_skill_check(
+        session_id,
+        KeeperCombinedSkillCheckPromptRequest(
+            operator_id=keeper_id,
+            target_actor_id=actor_ids[1],
+            source_player_action_id=source_action_ids[actor_ids[1]],
+            skill_names=["侦查", "心理学"],
+            resolution_mode=CombinedSkillCheckResolutionMode.ANY_SUCCESS,
+            expected_state_version=first_prompt.state_version,
+        ),
+    )
+    after_prompts = service.repository.get(session_id)
+    assert after_prompts is not None
+    stale_version = after_prompts.state_version
+    assert build_fog_harbor_demo_round_token(after_prompts) == stale_round_token
     backend = RecordingDiceBackend(40, 90)
-    client.app.state.session_service.dice_execution_backend = backend
+    service.dice_execution_backend = backend
     first_check = client.post(
         f"/app/sessions/{session_id}/investigator/{actor_ids[0]}/combined-skill-check",
         data={
             "expected_state_version": stale_version,
             "expected_demo_round_token": stale_round_token,
-            "skill_name_1": "侦查",
-            "skill_name_2": "心理学",
-            "resolution_mode": "all_succeed",
-            "dice_modifier": "normal",
-            "keeper_instruction_confirmed": "true",
+            "combined_skill_prompt_action_id": (
+                first_prompt.combined_skill_prompt_action_id
+            ),
         },
         follow_redirects=False,
     )
@@ -679,11 +765,9 @@ def test_fog_harbor_draft_keeps_combined_semantics_and_safely_rebases_peer_page(
         data={
             "expected_state_version": stale_version,
             "expected_demo_round_token": stale_round_token,
-            "skill_name_1": "侦查",
-            "skill_name_2": "心理学",
-            "resolution_mode": "any_success",
-            "dice_modifier": "normal",
-            "keeper_instruction_confirmed": "true",
+            "combined_skill_prompt_action_id": (
+                second_prompt.combined_skill_prompt_action_id
+            ),
         },
         follow_redirects=False,
     )
@@ -699,11 +783,9 @@ def test_fog_harbor_draft_keeps_combined_semantics_and_safely_rebases_peer_page(
         data={
             "expected_state_version": current.state_version,
             "expected_demo_round_token": stale_round_token,
-            "skill_name_1": "侦查",
-            "skill_name_2": "心理学",
-            "resolution_mode": "any_success",
-            "dice_modifier": "normal",
-            "keeper_instruction_confirmed": "true",
+            "combined_skill_prompt_action_id": (
+                second_prompt.combined_skill_prompt_action_id
+            ),
         },
         follow_redirects=False,
     )

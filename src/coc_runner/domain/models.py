@@ -46,6 +46,12 @@ from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES
 
 
 DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE = "deterministic_rule_check_receipt"
+KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE = (
+    "keeper_combined_skill_check_prompt"
+)
+KEEPER_COMBINED_SKILL_CHECK_PROMPT_CANCEL_ACTION_TYPE = (
+    "keeper_combined_skill_check_prompt_cancelled"
+)
 KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE = "keeper_san_check_prompt"
 KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE = "keeper_san_check_prompt_cancelled"
 DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE = "deterministic_san_check_receipt"
@@ -2180,8 +2186,13 @@ class CombinedSkillDevelopmentMarkResult(BaseModel):
 
 class InvestigatorCombinedSkillCheckRequest(BaseModel):
     actor_id: str
-    skill_names: list[str] = Field(min_length=2, max_length=4)
-    resolution_mode: CombinedSkillCheckResolutionMode
+    combined_skill_prompt_action_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+    )
+    skill_names: list[str] = Field(default_factory=list, max_length=4)
+    resolution_mode: CombinedSkillCheckResolutionMode | None = None
     keeper_instruction_confirmed: bool = False
     bonus_dice: int = Field(default=0, ge=0, le=2)
     penalty_dice: int = Field(default=0, ge=0, le=2)
@@ -2200,9 +2211,26 @@ class InvestigatorCombinedSkillCheckRequest(BaseModel):
         return normalized
 
     @model_validator(mode="after")
-    def validate_combined_skill_modifier(self) -> "InvestigatorCombinedSkillCheckRequest":
+    def validate_combined_skill_request(self) -> "InvestigatorCombinedSkillCheckRequest":
         if self.bonus_dice and self.penalty_dice:
             raise ValueError("bonus_dice and penalty_dice cannot both be non-zero")
+        if self.combined_skill_prompt_action_id is not None:
+            if (
+                self.skill_names
+                or self.resolution_mode is not None
+                or self.keeper_instruction_confirmed
+                or self.bonus_dice
+                or self.penalty_dice
+                or self.source_player_action_id is not None
+            ):
+                raise ValueError(
+                    "prompt-backed combined skill checks cannot override keeper-provided parameters"
+                )
+            return self
+        if not 2 <= len(self.skill_names) <= 4:
+            raise ValueError("combined skill checks require 2-4 skills")
+        if self.resolution_mode is None:
+            raise ValueError("combined skill checks require a resolution mode")
         return self
 
 
@@ -2220,12 +2248,71 @@ class InvestigatorCombinedSkillCheckResponse(BaseModel):
     success: bool
     roll_count: int = Field(default=1, ge=1, le=1)
     keeper_instruction_confirmed: bool = True
+    keeper_instruction_source: str = Field(min_length=1, max_length=80)
+    player_parameters_locked: bool = False
+    combined_skill_prompt_action_id: str | None = None
     development_mark_results: list[CombinedSkillDevelopmentMarkResult] = Field(
         default_factory=list,
         max_length=4,
     )
     authoritative_event: SessionEvent | None = None
     authoritative_action: AuthoritativeAction | None = None
+
+
+class KeeperCombinedSkillCheckPromptRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    source_player_action_id: str = Field(min_length=1, max_length=120)
+    skill_names: list[str] = Field(min_length=2, max_length=4)
+    resolution_mode: CombinedSkillCheckResolutionMode
+    bonus_dice: int = Field(default=0, ge=0, le=2)
+    penalty_dice: int = Field(default=0, ge=0, le=2)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("skill_names")
+    @classmethod
+    def normalize_combined_skill_names(cls, value: list[str]) -> list[str]:
+        normalized = [str(skill_name).strip() for skill_name in value]
+        if any(not skill_name or len(skill_name) > 80 for skill_name in normalized):
+            raise ValueError("combined skill names must be 1-80 characters")
+        if len({skill_name.casefold() for skill_name in normalized}) != len(normalized):
+            raise ValueError("combined skill names must be unique")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_combined_skill_modifier(self) -> "KeeperCombinedSkillCheckPromptRequest":
+        if self.bonus_dice and self.penalty_dice:
+            raise ValueError("bonus_dice and penalty_dice cannot both be non-zero")
+        return self
+
+
+class KeeperCombinedSkillCheckPromptResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    target_actor_id: str
+    source_player_action_id: str
+    combined_skill_prompt_action_id: str
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class KeeperCombinedSkillCheckPromptCancelRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperCombinedSkillCheckPromptCancelResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    combined_skill_prompt_action_id: str
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
 
 
 class InvestigatorAttributeCheckRequest(BaseModel):

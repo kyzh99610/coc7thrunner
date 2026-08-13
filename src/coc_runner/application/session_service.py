@@ -161,6 +161,10 @@ from coc_runner.domain.models import (
     KPDraftRequest,
     KeeperClueDiscoveryResolutionRequest,
     KeeperClueDiscoveryResolutionResponse,
+    KeeperCombinedSkillCheckPromptCancelRequest,
+    KeeperCombinedSkillCheckPromptCancelResponse,
+    KeeperCombinedSkillCheckPromptRequest,
+    KeeperCombinedSkillCheckPromptResponse,
     KeeperClueRevealRequest,
     KeeperGroupSkillCheckResolutionRequest,
     KeeperGroupSkillCheckResolutionResponse,
@@ -209,6 +213,8 @@ from coc_runner.domain.models import (
     KeeperContextPackCombatSummary,
     KeeperContextPackIdentity,
     KeeperPromptStatus,
+    KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE,
+    KEEPER_COMBINED_SKILL_CHECK_PROMPT_CANCEL_ACTION_TYPE,
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
     KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
@@ -340,6 +346,10 @@ from coc_runner.application.player_turn_resolution import (
     KEEPER_SCENE_TRANSITION_ACTION_TYPE,
     inspect_player_turn,
 )
+from coc_runner.application.combined_skill_check_workflow import (
+    pending_combined_skill_check_prompts,
+    require_pending_combined_skill_check_prompt,
+)
 from coc_runner.domain.group_skill_check import (
     COC7_GROUP_SKILL_CHECK_RULE_REFERENCE,
     COC7_GROUP_SKILL_CHECK_SHEET_REFERENCE,
@@ -409,6 +419,8 @@ _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
         KEEPER_PUSH_CHECK_AUTHORIZATION_ACTION_TYPE,
         KEEPER_PUSH_CHECK_AUTHORIZATION_CANCEL_ACTION_TYPE,
         KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
+        KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE,
+        KEEPER_COMBINED_SKILL_CHECK_PROMPT_CANCEL_ACTION_TYPE,
         KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
         KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
     }
@@ -3358,6 +3370,391 @@ class SessionService:
                 )
             ) from exc
 
+    def request_investigator_combined_skill_check(
+        self,
+        session_id: str,
+        request: KeeperCombinedSkillCheckPromptRequest,
+    ) -> KeeperCombinedSkillCheckPromptResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+            "target_actor_id": request.target_actor_id,
+            "source_player_action_id": request.source_player_action_id,
+        }
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="combined_skill_prompt_operator_not_authorized",
+                message=self._message(
+                    "combined_skill_prompt_operator_not_authorized",
+                    effective_language,
+                ),
+                scope="combined_skill_prompt_permission",
+                **error_context,
+            ),
+        )
+        try:
+            if session.status != SessionStatus.ACTIVE:
+                raise ValueError("combined_skill_prompt_session_not_active")
+            self._require_no_active_development_phase(session, effective_language)
+            participant = self._get_participant(
+                session,
+                request.target_actor_id,
+                language=effective_language,
+            )
+            turn_batch = inspect_player_turn(session)
+            source_action = next(
+                (
+                    action
+                    for action in turn_batch.source_actions
+                    if action.action_id == request.source_player_action_id
+                ),
+                None,
+            )
+            if source_action is None:
+                raise ValueError("combined_skill_prompt_source_not_pending")
+            if (
+                source_action.source_type != AuthoritativeActionSource.HUMAN_PLAYER
+                or source_action.actor_id != request.target_actor_id
+                or source_action.structured_action.get("type") != "free_text_action"
+            ):
+                raise ValueError("combined_skill_prompt_source_mismatch")
+            if request.source_player_action_id in set(
+                turn_batch.pending_draft_source_ids
+            ):
+                raise ConflictError("combined_skill_prompt_draft_pending")
+            if any(
+                receipt.structured_action.get("source_player_action_id")
+                == request.source_player_action_id
+                for receipt in turn_batch.rule_check_receipts
+            ):
+                raise ConflictError("combined_skill_prompt_receipt_exists")
+            if pending_combined_skill_check_prompts(
+                session.authoritative_actions,
+                target_actor_id=request.target_actor_id,
+            ):
+                raise ConflictError("combined_skill_prompt_already_pending")
+
+            character_state = session.character_states.get(request.target_actor_id)
+            skill_scores = self._current_skill_scores(participant, character_state)
+            selected_skills: list[tuple[str, int]] = []
+            for skill_name in request.skill_names:
+                if skill_name not in skill_scores:
+                    raise ValueError("combined_skill_prompt_skill_not_found")
+                skill_value = int(skill_scores[skill_name])
+                if skill_value <= 0:
+                    raise ValueError("combined_skill_prompt_skill_positive_required")
+                selected_skills.append((skill_name, skill_value))
+            aggregate_target = combined_skill_check_target(
+                mode=request.resolution_mode,
+                skills=selected_skills,
+            )
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            current_time = datetime.now(timezone.utc)
+            mode_label = (
+                "任一技能成功即可"
+                if request.resolution_mode
+                == CombinedSkillCheckResolutionMode.ANY_SUCCESS
+                else "全部技能都须成功"
+            )
+            skill_summary = "、".join(
+                f"{skill_name} {skill_value}"
+                for skill_name, skill_value in selected_skills
+            )
+            modifier_label = self._combined_skill_modifier_label(
+                bonus_dice=request.bonus_dice,
+                penalty_dice=request.penalty_dice,
+                language=effective_language,
+            )
+            if effective_language == LanguagePreference.ZH_CN:
+                prompt_text = (
+                    f"Keeper 请求 {participant.display_name} 对当前行动进行组合技能检定："
+                    f"{skill_summary}；{mode_label}；{modifier_label}。"
+                    "参数已锁定，调查员只执行一次 d100。"
+                )
+            else:
+                english_mode = (
+                    "any selected skill may succeed"
+                    if request.resolution_mode
+                    == CombinedSkillCheckResolutionMode.ANY_SUCCESS
+                    else "every selected skill must succeed"
+                )
+                prompt_text = (
+                    f"The Keeper requested a combined skill check from "
+                    f"{participant.display_name} for the current action: "
+                    f"{skill_summary}; {english_mode}; {modifier_label}. "
+                    "Parameters are locked and the investigator rolls one d100."
+                )
+            prompt_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+                visible_to=[request.target_actor_id],
+                text=prompt_text,
+                structured_action={
+                    "type": KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE,
+                    "prompt_version": 1,
+                    "target_actor_id": request.target_actor_id,
+                    "source_player_action_id": request.source_player_action_id,
+                    "skill_results": [
+                        {"skill_name": skill_name, "skill_value": skill_value}
+                        for skill_name, skill_value in selected_skills
+                    ],
+                    "resolution_mode": request.resolution_mode.value,
+                    "aggregate_target": aggregate_target,
+                    "bonus_dice": request.bonus_dice,
+                    "penalty_dice": request.penalty_dice,
+                    "keeper_authorized": True,
+                    "requested_at_state_version": session.state_version + 1,
+                    "player_parameters_locked": True,
+                    "single_roll_required": True,
+                    "rule_references": [
+                        COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE,
+                        COC7_COMBINED_SKILL_CHECK_SHEET_REFERENCE,
+                        COMBINED_SKILL_CHECK_HOUSE_RULE_REFERENCE,
+                    ],
+                },
+                effects=ActionEffects(),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            prompt_event = self._append_authoritative_fact(
+                session=session,
+                authoritative_action=prompt_action,
+                event_type=EventType.MANUAL_ACTION,
+                current_time=current_time,
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=prompt_action.action_id,
+                current_time=current_time,
+                details={
+                    "control_type": "combined_skill_prompt_created",
+                    "target_actor_id": request.target_actor_id,
+                    "source_player_action_id": request.source_player_action_id,
+                    "resolution_mode": request.resolution_mode.value,
+                },
+            )
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_combined_skill_prompt_created",
+                language=effective_language,
+            )
+            return KeeperCombinedSkillCheckPromptResponse(
+                message=self._message(
+                    "combined_skill_prompt_recorded",
+                    effective_language,
+                ),
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                target_actor_id=request.target_actor_id,
+                source_player_action_id=request.source_player_action_id,
+                combined_skill_prompt_action_id=prompt_action.action_id,
+                authoritative_event=prompt_event,
+                authoritative_action=prompt_action,
+            )
+        except ConflictError as exc:
+            marker = str(exc)
+            code = (
+                marker
+                if marker.startswith("combined_skill_prompt_")
+                else "combined_skill_prompt_state_conflict"
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="combined_skill_prompt_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = str(exc)
+            code = (
+                marker
+                if marker.startswith("combined_skill_prompt_")
+                else "combined_skill_prompt_invalid"
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="combined_skill_prompt_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def cancel_investigator_combined_skill_check(
+        self,
+        session_id: str,
+        prompt_action_id: str,
+        request: KeeperCombinedSkillCheckPromptCancelRequest,
+    ) -> KeeperCombinedSkillCheckPromptCancelResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+            "combined_skill_prompt_action_id": prompt_action_id,
+        }
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="combined_skill_prompt_operator_not_authorized",
+                message=self._message(
+                    "combined_skill_prompt_operator_not_authorized",
+                    effective_language,
+                ),
+                scope="combined_skill_prompt_permission",
+                **error_context,
+            ),
+        )
+        try:
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            prompt_action = require_pending_combined_skill_check_prompt(
+                session.authoritative_actions,
+                prompt_action_id=prompt_action_id,
+            )
+            payload = prompt_action.structured_action
+            target_actor_id = str(payload["target_actor_id"])
+            participant = self._get_participant(
+                session,
+                target_actor_id,
+                language=effective_language,
+            )
+            current_time = datetime.now(timezone.utc)
+            cancellation_text = (
+                f"Keeper 已取消 {participant.display_name} 的组合技能检定请求。"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    f"The Keeper cancelled {participant.display_name}'s "
+                    "combined skill check request."
+                )
+            )
+            cancellation_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=prompt_action.visibility_scope,
+                visible_to=list(prompt_action.visible_to),
+                text=cancellation_text,
+                structured_action={
+                    "type": KEEPER_COMBINED_SKILL_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+                    "combined_skill_prompt_action_id": prompt_action_id,
+                    "target_actor_id": target_actor_id,
+                    "source_player_action_id": str(
+                        payload["source_player_action_id"]
+                    ),
+                    "cancelled_by_keeper": True,
+                },
+                effects=ActionEffects(),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            cancellation_event = self._append_authoritative_fact(
+                session=session,
+                authoritative_action=cancellation_action,
+                event_type=EventType.MANUAL_ACTION,
+                current_time=current_time,
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=prompt_action_id,
+                current_time=current_time,
+                details={
+                    "control_type": "combined_skill_prompt_cancelled",
+                    "target_actor_id": target_actor_id,
+                    "source_player_action_id": str(
+                        payload["source_player_action_id"]
+                    ),
+                },
+            )
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_combined_skill_prompt_cancelled",
+                language=effective_language,
+            )
+            return KeeperCombinedSkillCheckPromptCancelResponse(
+                message=self._message(
+                    "combined_skill_prompt_cancelled",
+                    effective_language,
+                ),
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                combined_skill_prompt_action_id=prompt_action_id,
+                authoritative_event=cancellation_event,
+                authoritative_action=cancellation_action,
+            )
+        except ConflictError as exc:
+            marker = str(exc)
+            code = (
+                marker
+                if marker.startswith("combined_skill_prompt_")
+                else "combined_skill_prompt_state_conflict"
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="combined_skill_prompt_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = str(exc)
+            code = (
+                marker
+                if marker.startswith("combined_skill_prompt_")
+                else "combined_skill_prompt_invalid"
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="combined_skill_prompt_request",
+                    **error_context,
+                )
+            ) from exc
+
     def perform_investigator_combined_skill_check(
         self,
         session_id: str,
@@ -3386,7 +3783,14 @@ class SessionService:
             "session_id": session.session_id,
             "actor_id": request.actor_id,
             "skill_names": list(request.skill_names),
-            "resolution_mode": request.resolution_mode.value,
+            "resolution_mode": (
+                request.resolution_mode.value
+                if request.resolution_mode is not None
+                else None
+            ),
+            "combined_skill_prompt_action_id": (
+                request.combined_skill_prompt_action_id
+            ),
         }
         try:
             participant = self._get_participant(
@@ -3422,55 +3826,130 @@ class SessionService:
                     )
                 )
             self._require_no_active_development_phase(session, effective_language)
-            if not request.keeper_instruction_confirmed:
-                raise ValueError(
-                    self._message(
-                        "combined_skill_check_keeper_instruction_required",
-                        effective_language,
-                    )
-                )
-
             current_time = datetime.now(timezone.utc)
-            expected_version = self._resolve_mutation_expected_version(
-                session,
-                request.expected_state_version,
-                language=effective_language,
-            )
+            prompt_action = None
+            if request.combined_skill_prompt_action_id is not None:
+                if session.status != SessionStatus.ACTIVE:
+                    raise ValueError("combined_skill_prompt_session_not_active")
+                if request.expected_state_version is None:
+                    raise ValueError(
+                        "combined_skill_prompt_expected_version_required"
+                    )
+                prompt_action = require_pending_combined_skill_check_prompt(
+                    session.authoritative_actions,
+                    prompt_action_id=request.combined_skill_prompt_action_id,
+                    target_actor_id=request.actor_id,
+                )
+                prompt_payload = prompt_action.structured_action
+                requested_at_state_version = int(
+                    prompt_payload["requested_at_state_version"]
+                )
+                if (
+                    request.expected_state_version > session.state_version
+                    or request.expected_state_version < requested_at_state_version
+                ):
+                    raise ConflictError("combined_skill_prompt_state_conflict")
+                source_player_action_id = str(
+                    prompt_payload["source_player_action_id"]
+                )
+                if not any(
+                    action.action_id == source_player_action_id
+                    for action in inspect_player_turn(session).source_actions
+                ):
+                    raise ConflictError("combined_skill_prompt_source_not_pending")
+                raw_skill_results = prompt_payload.get("skill_results")
+                if not isinstance(raw_skill_results, list):
+                    raise ValueError("combined_skill_prompt_invalid")
+                selected_skills = []
+                for item in raw_skill_results:
+                    if not isinstance(item, dict):
+                        raise ValueError("combined_skill_prompt_invalid")
+                    skill_name = str(item.get("skill_name") or "").strip()
+                    skill_value = int(item.get("skill_value") or 0)
+                    if not skill_name or skill_value <= 0:
+                        raise ValueError("combined_skill_prompt_invalid")
+                    selected_skills.append((skill_name, skill_value))
+                if not 2 <= len(selected_skills) <= 4 or len(
+                    {name.casefold() for name, _value in selected_skills}
+                ) != len(selected_skills):
+                    raise ValueError("combined_skill_prompt_invalid")
+                resolution_mode = CombinedSkillCheckResolutionMode(
+                    str(prompt_payload["resolution_mode"])
+                )
+                bonus_dice = int(prompt_payload.get("bonus_dice") or 0)
+                penalty_dice = int(prompt_payload.get("penalty_dice") or 0)
+                if (
+                    bonus_dice < 0
+                    or bonus_dice > 2
+                    or penalty_dice < 0
+                    or penalty_dice > 2
+                    or (bonus_dice and penalty_dice)
+                ):
+                    raise ValueError("combined_skill_prompt_invalid")
+                expected_version = session.state_version
+                keeper_instruction_source = "persisted_keeper_prompt"
+                player_parameters_locked = True
+            else:
+                if not request.keeper_instruction_confirmed:
+                    raise ValueError(
+                        self._message(
+                            "combined_skill_check_keeper_instruction_required",
+                            effective_language,
+                        )
+                    )
+                if request.resolution_mode is None:
+                    raise ValueError("combined_skill_prompt_invalid")
+                expected_version = self._resolve_mutation_expected_version(
+                    session,
+                    request.expected_state_version,
+                    language=effective_language,
+                )
+                source_player_action_id = request.source_player_action_id
+                resolution_mode = request.resolution_mode
+                bonus_dice = request.bonus_dice
+                penalty_dice = request.penalty_dice
+                character_state = session.character_states.get(request.actor_id)
+                skill_scores = self._current_skill_scores(
+                    participant,
+                    character_state,
+                )
+                if not skill_scores:
+                    raise ValueError(
+                        self._message(
+                            "combined_skill_check_no_skills",
+                            effective_language,
+                        )
+                    )
+                selected_skills = []
+                for skill_name in request.skill_names:
+                    if skill_name not in skill_scores:
+                        raise ValueError(
+                            self._message(
+                                "combined_skill_check_skill_not_found",
+                                effective_language,
+                                skill_name=skill_name,
+                            )
+                        )
+                    skill_value = int(skill_scores[skill_name])
+                    if skill_value <= 0:
+                        raise ValueError(
+                            self._message(
+                                "combined_skill_check_skill_positive_required",
+                                effective_language,
+                                skill_name=skill_name,
+                            )
+                        )
+                    selected_skills.append((skill_name, skill_value))
+                keeper_instruction_source = "investigator_attestation"
+                player_parameters_locked = False
+
             visibility_scope, visible_to = self._resolve_rule_check_receipt_visibility(
                 session=session,
                 actor_id=request.actor_id,
-                source_player_action_id=request.source_player_action_id,
+                source_player_action_id=source_player_action_id,
             )
-            character_state = session.character_states.get(request.actor_id)
-            skill_scores = self._current_skill_scores(participant, character_state)
-            if not skill_scores:
-                raise ValueError(
-                    self._message("combined_skill_check_no_skills", effective_language)
-                )
-
-            selected_skills: list[tuple[str, int]] = []
-            for skill_name in request.skill_names:
-                if skill_name not in skill_scores:
-                    raise ValueError(
-                        self._message(
-                            "combined_skill_check_skill_not_found",
-                            effective_language,
-                            skill_name=skill_name,
-                        )
-                    )
-                skill_value = int(skill_scores[skill_name])
-                if skill_value <= 0:
-                    raise ValueError(
-                        self._message(
-                            "combined_skill_check_skill_positive_required",
-                            effective_language,
-                            skill_name=skill_name,
-                        )
-                    )
-                selected_skills.append((skill_name, skill_value))
-
             aggregate_target = combined_skill_check_target(
-                mode=request.resolution_mode,
+                mode=resolution_mode,
                 skills=selected_skills,
             )
             check_label = " + ".join(skill_name for skill_name, _value in selected_skills)
@@ -3481,12 +3960,12 @@ class SessionService:
                 label=check_label,
                 target_value=aggregate_target,
                 language=effective_language,
-                bonus_dice=request.bonus_dice,
-                penalty_dice=request.penalty_dice,
+                bonus_dice=bonus_dice,
+                penalty_dice=penalty_dice,
                 pushed=False,
             )
             combined_result = evaluate_combined_skill_check(
-                mode=request.resolution_mode,
+                mode=resolution_mode,
                 skills=selected_skills,
                 roll_total=dice_result.roll.total,
             )
@@ -3517,7 +3996,7 @@ class SessionService:
             ]
             mode_label = (
                 "任一技能成功即可"
-                if request.resolution_mode
+                if resolution_mode
                 == CombinedSkillCheckResolutionMode.ANY_SUCCESS
                 else "全部技能都须成功"
             )
@@ -3536,7 +4015,7 @@ class SessionService:
             else:
                 english_mode = (
                     "any selected skill may succeed"
-                    if request.resolution_mode
+                    if resolution_mode
                     == CombinedSkillCheckResolutionMode.ANY_SUCCESS
                     else "every selected skill must succeed"
                 )
@@ -3560,7 +4039,7 @@ class SessionService:
                     check_label=check_label,
                     target_value=aggregate_target,
                     dice_result=normalized_dice_result,
-                    source_player_action_id=request.source_player_action_id,
+                    source_player_action_id=source_player_action_id,
                     visibility_scope=visibility_scope,
                     visible_to=visible_to,
                     language=effective_language,
@@ -3568,7 +4047,7 @@ class SessionService:
                     receipt_text_override=receipt_text,
                     structured_action_updates={
                         "combined_skill_check": True,
-                        "resolution_mode": request.resolution_mode.value,
+                        "resolution_mode": resolution_mode.value,
                         "skill_results": [
                             result.model_dump(mode="json") for result in skill_results
                         ],
@@ -3577,7 +4056,20 @@ class SessionService:
                         "single_roll_reused": True,
                         "roll_count": 1,
                         "keeper_instruction_confirmed": True,
-                        "keeper_mode_reported_by_investigator": True,
+                        "keeper_instruction_source": keeper_instruction_source,
+                        "keeper_mode_reported_by_investigator": (
+                            prompt_action is None
+                        ),
+                        "player_parameters_locked": player_parameters_locked,
+                        **(
+                            {
+                                "combined_skill_prompt_action_id": (
+                                    prompt_action.action_id
+                                )
+                            }
+                            if prompt_action is not None
+                            else {}
+                        ),
                         "luck_spend_supported": False,
                         "pushed_check_supported": False,
                         "automatic_consequence_applied": False,
@@ -3618,38 +4110,69 @@ class SessionService:
                 state_version=session.state_version,
                 language_preference=effective_language,
                 check_label=check_label,
-                resolution_mode=request.resolution_mode,
+                resolution_mode=resolution_mode,
                 aggregate_target=aggregate_target,
                 skill_results=skill_results,
                 roll=normalized_roll,
                 success=combined_result.aggregate_success,
                 roll_count=1,
                 keeper_instruction_confirmed=True,
+                keeper_instruction_source=keeper_instruction_source,
+                player_parameters_locked=player_parameters_locked,
+                combined_skill_prompt_action_id=(
+                    prompt_action.action_id if prompt_action is not None else None
+                ),
                 development_mark_results=development_mark_results,
                 authoritative_event=authoritative_event,
                 authoritative_action=authoritative_action,
             )
+        except PermissionError as exc:
+            raise PermissionError(
+                build_session_action_error_detail(
+                    code="combined_skill_prompt_target_mismatch",
+                    message=self._message(
+                        "combined_skill_prompt_target_mismatch",
+                        effective_language,
+                    ),
+                    scope="combined_skill_prompt_permission",
+                    **error_context,
+                )
+            ) from exc
         except ConflictError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "state_conflict",
-                effective_language,
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                marker
+                if marker.startswith("combined_skill_prompt_")
+                else "combined_skill_check_state_conflict"
             )
+            message = self._message(code, effective_language)
             raise ConflictError(
                 build_session_action_error_detail(
-                    code="combined_skill_check_state_conflict",
+                    code=code,
                     message=message,
                     scope="combined_skill_check_state",
                     **error_context,
                 )
             ) from exc
-        except ValueError as exc:
-            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
-                "invalid_scene_transition",
-                effective_language,
+        except (KeyError, TypeError, ValueError) as exc:
+            marker = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+            code = (
+                marker
+                if marker.startswith("combined_skill_prompt_")
+                else "combined_skill_check_invalid"
+            )
+            message = (
+                self._message(code, effective_language)
+                if code.startswith("combined_skill_prompt_")
+                else (
+                    marker
+                    if marker and not marker.startswith("combined_skill_")
+                    else self._message(code, effective_language)
+                )
             )
             raise ValueError(
                 build_session_action_error_detail(
-                    code="combined_skill_check_invalid",
+                    code=code,
                     message=message,
                     scope="combined_skill_check_request",
                     **error_context,
@@ -8725,6 +9248,8 @@ class SessionService:
                 raise ValueError("development_phase_pending_review")
             if pending_san_check_prompts(session.authoritative_actions):
                 raise ValueError("development_phase_pending_san_check")
+            if pending_combined_skill_check_prompts(session.authoritative_actions):
+                raise ValueError("development_phase_pending_combined_skill_check")
             if has_open_push_check_workflow(session.authoritative_actions):
                 raise ValueError("development_phase_pending_push_check")
 
@@ -14883,6 +15408,31 @@ class SessionService:
         zh_label, en_label = labels.get(outcome, (outcome, outcome))
         return zh_label if language == LanguagePreference.ZH_CN else en_label
 
+    @staticmethod
+    def _combined_skill_modifier_label(
+        *,
+        bonus_dice: int,
+        penalty_dice: int,
+        language: LanguagePreference,
+    ) -> str:
+        if bonus_dice:
+            return (
+                f"{bonus_dice} 个奖励骰"
+                if language == LanguagePreference.ZH_CN
+                else f"{bonus_dice} bonus {'die' if bonus_dice == 1 else 'dice'}"
+            )
+        if penalty_dice:
+            return (
+                f"{penalty_dice} 个惩罚骰"
+                if language == LanguagePreference.ZH_CN
+                else f"{penalty_dice} penalty {'die' if penalty_dice == 1 else 'dice'}"
+            )
+        return (
+            "无奖惩骰"
+            if language == LanguagePreference.ZH_CN
+            else "no bonus or penalty dice"
+        )
+
     @classmethod
     def _resolve_action_effect_contract(
         cls,
@@ -17915,6 +18465,8 @@ class SessionService:
             "combined_skill_check_skill_not_found": "组合检定技能“{skill_name}”不在当前角色的可用技能列表中。",
             "combined_skill_check_skill_positive_required": "组合检定技能“{skill_name}”的当前值必须大于 0。",
             "combined_skill_check_keeper_instruction_required": "组合技能检定必须先由 Keeper 指定所用技能，以及任一成功或全部成功的聚合方式。",
+            "combined_skill_check_state_conflict": "组合技能检定页面已过期，请刷新后重试。",
+            "combined_skill_check_invalid": "组合技能检定请求无效，未进行掷骰或状态变更。",
             "development_phase_active": "当前正在进行幕间成长；请先完成或由 Keeper 关闭成长阶段。",
             "development_phase_opened": "Keeper 已为“{interval_label}”开启幕间成长，共 {actor_count} 位调查员可处理成长勾；可选幸运恢复={luck_recovery_status}。",
             "development_phase_closed": "Keeper 已关闭幕间成长；跳过剩余项目={skipped}。",
@@ -17926,6 +18478,7 @@ class SessionService:
             "development_phase_pending_damage": "仍有待结算伤害，不能开启幕间成长。",
             "development_phase_pending_review": "仍有 AI 草稿等待 Keeper 审查，不能开启幕间成长。",
             "development_phase_pending_san_check": "仍有待执行的理智检定，不能开启幕间成长。",
+            "development_phase_pending_combined_skill_check": "仍有待执行的组合技能检定，不能开启幕间成长。",
             "development_phase_pending_push_check": "仍有未完成的孤注一掷流程，不能开启幕间成长。",
             "development_phase_not_open": "当前没有对该调查员开放的幕间成长阶段。",
             "development_phase_unresolved": "仍有 {mark_count} 个成长勾和 {luck_count} 位调查员尚未处理幸运恢复；如需放弃，必须由 Keeper 明确确认跳过。",
@@ -18121,6 +18674,23 @@ class SessionService:
             "keeper_narration_unconfirmed": "必须由 Keeper 明确确认这段文字立即进入正式历史。",
             "keeper_narration_recipient_invalid": "私密叙事目标 {actor_id} 不是本局调查员。",
             "dice_backend_unavailable": "当前可选判定后端不可用，且没有安全的本地回退可用。",
+            "combined_skill_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消组合技能检定请求。",
+            "combined_skill_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 组合技能检定请求。",
+            "combined_skill_prompt_source_not_pending": "这条玩家行动已不再等待规则检定，未进行掷骰或状态变更。",
+            "combined_skill_prompt_source_mismatch": "组合技能检定必须绑定目标调查员当前未解决的公开行动。",
+            "combined_skill_prompt_draft_pending": "这条行动已有 AI 草稿等待审查，不能同时发起组合技能检定。",
+            "combined_skill_prompt_receipt_exists": "这条行动已经有确定性规则检定回执。",
+            "combined_skill_prompt_already_pending": "该调查员已有一条待执行的组合技能检定请求。",
+            "combined_skill_prompt_skill_not_found": "Keeper 选择的技能不在目标调查员当前人物卡中。",
+            "combined_skill_prompt_skill_positive_required": "Keeper 选择的组合检定技能当前值必须大于 0。",
+            "combined_skill_prompt_already_closed": "这条组合技能检定请求已经执行或取消。",
+            "combined_skill_prompt_not_found": "未找到指定的组合技能检定请求。",
+            "combined_skill_prompt_target_mismatch": "这条组合技能检定请求不属于当前调查员。",
+            "combined_skill_prompt_expected_version_required": "组合技能检定请求缺少页面状态版本，请刷新后重试。",
+            "combined_skill_prompt_state_conflict": "组合技能检定请求页面已过期或源行动已关闭，请刷新后重试。",
+            "combined_skill_prompt_recorded": "已为目标调查员创建一次性组合技能检定请求",
+            "combined_skill_prompt_cancelled": "已取消组合技能检定请求，未进行掷骰或状态变更",
+            "combined_skill_prompt_invalid": "Keeper 组合技能检定请求无效，未进行掷骰或状态变更",
             "san_check_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消理智检定请求。",
             "san_check_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 理智检定请求。",
             "san_check_prompt_already_pending": "该调查员已有一条待执行的理智检定请求。",
@@ -18325,6 +18895,8 @@ class SessionService:
             "combined_skill_check_skill_not_found": "Combined-check skill {skill_name} is not available on this character.",
             "combined_skill_check_skill_positive_required": "Combined-check skill {skill_name} must currently be greater than zero.",
             "combined_skill_check_keeper_instruction_required": "A combined skill check requires the Keeper to specify both the selected skills and whether any or all must succeed.",
+            "combined_skill_check_state_conflict": "The combined skill check page is stale; reload and try again.",
+            "combined_skill_check_invalid": "The combined skill check request is invalid; no roll or state change occurred.",
             "development_phase_active": "Inter-session development is active; finish it or have the Keeper close it before resuming play.",
             "development_phase_opened": "Keeper opened inter-session development for {interval_label}; {actor_count} investigators may process marks; optional Luck recovery={luck_recovery_status}.",
             "development_phase_closed": "Keeper closed inter-session development; skipped remaining items={skipped}.",
@@ -18336,6 +18908,7 @@ class SessionService:
             "development_phase_pending_damage": "Pending damage must be resolved before inter-session development can open.",
             "development_phase_pending_review": "Pending AI drafts require Keeper review before inter-session development can open.",
             "development_phase_pending_san_check": "Pending SAN checks must be resolved before inter-session development can open.",
+            "development_phase_pending_combined_skill_check": "Pending combined skill checks must be resolved before inter-session development can open.",
             "development_phase_pending_push_check": "Open pushed-check workflows must be resolved before inter-session development can open.",
             "development_phase_not_open": "No inter-session development phase is open for this investigator.",
             "development_phase_unresolved": "There are {mark_count} development marks and {luck_count} Luck recoveries unresolved; Keeper must explicitly confirm skipping them.",
@@ -18531,6 +19104,23 @@ class SessionService:
             "keeper_narration_unconfirmed": "The Keeper must explicitly confirm that this narration enters authoritative history now.",
             "keeper_narration_recipient_invalid": "Private narration recipient {actor_id} is not an investigator in this session.",
             "dice_backend_unavailable": "The optional dice backend is unavailable and no safe local fallback is configured.",
+            "combined_skill_prompt_operator_not_authorized": "Only the session Keeper may create or cancel combined skill check requests.",
+            "combined_skill_prompt_session_not_active": "Keeper combined skill check requests may only be created or resolved while the session is active.",
+            "combined_skill_prompt_source_not_pending": "That player action is no longer awaiting a rule check; no roll or state change occurred.",
+            "combined_skill_prompt_source_mismatch": "A combined skill check must target the investigator's current unresolved public action.",
+            "combined_skill_prompt_draft_pending": "That action already has an AI draft awaiting review and cannot also receive a combined skill check.",
+            "combined_skill_prompt_receipt_exists": "That action already has a deterministic rule-check receipt.",
+            "combined_skill_prompt_already_pending": "This investigator already has a pending combined skill check request.",
+            "combined_skill_prompt_skill_not_found": "A Keeper-selected skill is not present on the target investigator's current sheet.",
+            "combined_skill_prompt_skill_positive_required": "A Keeper-selected combined-check skill must currently be greater than zero.",
+            "combined_skill_prompt_already_closed": "This combined skill check request was already resolved or cancelled.",
+            "combined_skill_prompt_not_found": "The requested combined skill check was not found.",
+            "combined_skill_prompt_target_mismatch": "This combined skill check request does not belong to the current investigator.",
+            "combined_skill_prompt_expected_version_required": "The combined skill check request is missing its page state version; reload and try again.",
+            "combined_skill_prompt_state_conflict": "The combined skill check request is stale or its source action is closed; reload and try again.",
+            "combined_skill_prompt_recorded": "A one-time combined skill check request was created for the target investigator",
+            "combined_skill_prompt_cancelled": "The combined skill check request was cancelled without rolling dice or changing state",
+            "combined_skill_prompt_invalid": "The Keeper combined skill check request is invalid; no roll or state change occurred",
             "san_check_prompt_operator_not_authorized": "Only the session Keeper may create or cancel SAN check requests.",
             "san_check_prompt_session_not_active": "Keeper SAN check requests may only be created or resolved while the session is active.",
             "san_check_prompt_already_pending": "This investigator already has a pending SAN check request.",
