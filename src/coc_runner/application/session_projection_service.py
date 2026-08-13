@@ -2487,7 +2487,11 @@ class SessionProjectionService:
                     present_in_scene=runtime.present_in_scene,
                     active_scene_id=project_scene_ref(runtime.active_scene_id),
                     stance=runtime.stance,
-                    state_tags=list(runtime.state_tags),
+                    state_tags=(
+                        list(runtime.state_tags)
+                        if viewer_role == ViewerRole.KEEPER
+                        else []
+                    ),
                 )
             )
 

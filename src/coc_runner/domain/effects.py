@@ -139,6 +139,7 @@ class NpcRuntimeUpdate(BaseModel):
     known_to_investigators: bool | None = None
     present_in_scene: bool | None = None
     active_scene_id: str | None = None
+    clear_active_scene_id: bool = False
     stance: str | None = None
     add_state_tags: list[str] = Field(default_factory=list)
     visibility_scope: CanonicalVisibilityScope | None = None

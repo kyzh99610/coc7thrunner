@@ -11,6 +11,7 @@ from coc_runner.domain.canonical_state import (
     CanonicalSceneGateStatus,
     CanonicalWorldProjection,
     CanonicalWorldState,
+    NpcRuntimeState,
     WorldTimeState,
 )
 from coc_runner.domain.chase import (
@@ -417,6 +418,21 @@ class StatusEffect(BaseModel):
     remove_secret_state_refs: list[str] = Field(default_factory=list)
 
 
+class NpcStateEffect(BaseModel):
+    npc_id: str = Field(min_length=1, max_length=160)
+    stance: str = Field(min_length=1, max_length=120)
+    known_to_investigators: bool
+    present_in_current_scene: bool
+
+    @field_validator("npc_id", "stance")
+    @classmethod
+    def normalize_npc_state_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("NPC state text must not be blank")
+        return normalized
+
+
 class ActionEffects(BaseModel):
     scene_transitions: list[SceneTransitionEffect] = Field(default_factory=list)
     clue_state_effects: list[ClueStateEffect] = Field(default_factory=list)
@@ -428,6 +444,10 @@ class ActionEffects(BaseModel):
     )
     visibility_effects: list[VisibilityEffect] = Field(default_factory=list)
     status_effects: list[StatusEffect] = Field(default_factory=list)
+    npc_state_effects: list[NpcStateEffect] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+    )
 
 
 class AppliedEffectRecord(BaseModel):
@@ -3202,6 +3222,44 @@ class KeeperLiveControlRequest(BaseModel):
 class KeeperClueRevealRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1)
     reveal_confirmed: bool
+
+
+class KeeperNpcStateRequest(KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1)
+    stance: str = Field(min_length=1, max_length=120)
+    known_to_investigators: bool
+    present_in_current_scene: bool
+    public_note: str | None = Field(default=None, min_length=1, max_length=300)
+    update_confirmed: bool
+
+    @field_validator("stance", "public_note")
+    @classmethod
+    def normalize_keeper_npc_state_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("NPC state text must not be blank")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_public_note_boundary(self) -> "KeeperNpcStateRequest":
+        if self.known_to_investigators and self.public_note is None:
+            raise ValueError("public NPC state updates require a public-safe note")
+        if not self.known_to_investigators and self.public_note is not None:
+            raise ValueError("hidden NPC state updates cannot include a public note")
+        return self
+
+
+class KeeperNpcStateResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    npc_id: str
+    npc_name: str
+    npc_state: NpcRuntimeState
+    authoritative_event: SessionEvent
 
 
 class KeeperPurchaseRequest(KeeperLiveControlRequest):

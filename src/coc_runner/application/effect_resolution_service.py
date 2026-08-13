@@ -614,6 +614,28 @@ class EffectResolutionService:
                     add_state_tags=["attitude_shift", "beat_progression"],
                 )
             )
+        for effect in authoritative_action.effects.npc_state_effects:
+            npc_updates.append(
+                NpcRuntimeUpdate(
+                    npc_id=effect.npc_id,
+                    stance=session.progress_state.npc_attitudes.get(
+                        effect.npc_id,
+                        effect.stance,
+                    ),
+                    known_to_investigators=effect.known_to_investigators,
+                    present_in_scene=effect.present_in_current_scene,
+                    active_scene_id=(
+                        current_scene_id if effect.present_in_current_scene else None
+                    ),
+                    clear_active_scene_id=not effect.present_in_current_scene,
+                    visibility_scope=(
+                        CanonicalVisibilityScope.PUBLIC
+                        if effect.known_to_investigators
+                        else CanonicalVisibilityScope.KP_ONLY
+                    ),
+                    visible_to=[],
+                )
+            )
 
         threat_clock = build_threat_clock_state(session.progress_state)
         scene_transition_delta = 1 if previous_active_scene_id != current_scene_id else 0

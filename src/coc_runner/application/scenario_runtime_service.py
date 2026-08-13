@@ -298,7 +298,9 @@ class ScenarioRuntimeService:
                 runtime.known_to_investigators = update.known_to_investigators
             if update.present_in_scene is not None:
                 runtime.present_in_scene = update.present_in_scene
-            if update.active_scene_id is not None:
+            if update.clear_active_scene_id:
+                runtime.active_scene_id = None
+            elif update.active_scene_id is not None:
                 runtime.active_scene_id = update.active_scene_id
             if update.stance is not None:
                 runtime.stance = update.stance
@@ -470,6 +472,7 @@ class ScenarioRuntimeService:
             runtime.stance = session.progress_state.npc_attitudes.get(npc.npc_id, runtime.stance)
             if runtime.active_scene_id != canonical_state.active_scene_id:
                 runtime.present_in_scene = False
+                runtime.active_scene_id = None
             runtime.visibility_scope = (
                 CanonicalVisibilityScope.PUBLIC
                 if runtime.known_to_investigators

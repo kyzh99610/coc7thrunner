@@ -158,6 +158,8 @@ from coc_runner.domain.models import (
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
     KeeperNarrationRequest,
+    KeeperNpcStateRequest,
+    KeeperNpcStateResponse,
     KeeperSceneTransitionRequest,
     KeeperSceneTransitionResponse,
     KeeperWorldTimeAdvanceRequest,
@@ -209,6 +211,7 @@ from coc_runner.domain.models import (
     LanguagePreference,
     MagicPointRecoveryRecord,
     ManualActionRequest,
+    NpcStateEffect,
     CompletedObjectiveRecord,
     ObjectiveOrigin,
     ParticipantKind,
@@ -10860,6 +10863,216 @@ class SessionService:
             target_type="clue",
         )
 
+    def update_keeper_npc_state(
+        self,
+        session_id: str,
+        npc_id: str,
+        request: KeeperNpcStateRequest,
+    ) -> KeeperNpcStateResponse:
+        session, effective_language, error_context = self._load_keeper_live_control_context(
+            session_id,
+            request,
+        )
+        error_context["npc_id"] = npc_id
+        error_context["expected_state_version"] = request.expected_state_version
+        try:
+            if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+                raise ValueError(
+                    self._message("keeper_npc_state_session_unavailable", effective_language)
+                )
+            if not request.update_confirmed:
+                raise ValueError(
+                    self._message("keeper_npc_state_unconfirmed", effective_language)
+                )
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            npc = next(
+                (item for item in session.scenario.npcs if item.npc_id == npc_id),
+                None,
+            )
+            if npc is None:
+                raise LookupError(
+                    self._message("keeper_npc_state_not_found", effective_language, npc_id=npc_id)
+                )
+
+            current_time = datetime.now(timezone.utc)
+            self._ensure_session_canonical_state(session, current_time=current_time)
+            npc_runtime = session.canonical_state.npc_runtime.get(npc_id)
+            if npc_runtime is None:
+                raise LookupError(
+                    self._message("keeper_npc_state_not_found", effective_language, npc_id=npc_id)
+                )
+            if npc_runtime.known_to_investigators and not request.known_to_investigators:
+                raise ValueError(
+                    self._message("keeper_npc_state_visibility_cannot_revoke", effective_language)
+                )
+            unchanged = (
+                npc_runtime.stance == request.stance
+                and npc_runtime.known_to_investigators
+                == request.known_to_investigators
+                and npc_runtime.present_in_scene == request.present_in_current_scene
+                and (
+                    not request.present_in_current_scene
+                    or npc_runtime.active_scene_id == session.current_scene.scene_id
+                )
+            )
+            if unchanged:
+                raise ValueError(
+                    self._message("keeper_npc_state_unchanged", effective_language, name=npc.name)
+                )
+
+            event_text = self._message(
+                "keeper_npc_state_recorded",
+                effective_language,
+                name=npc.name,
+                stance=request.stance,
+            )
+            authoritative_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.KP_ONLY,
+                visible_to=[],
+                text=event_text,
+                structured_action={
+                    "type": "keeper_supervised_npc_state_update",
+                    "control_type": "update_npc_state",
+                    "npc_id": npc.npc_id,
+                    "npc_name": npc.name,
+                    "stance": request.stance,
+                    "known_to_investigators": request.known_to_investigators,
+                    "present_in_current_scene": request.present_in_current_scene,
+                    "public_note": request.public_note,
+                },
+                effects=ActionEffects(
+                    npc_state_effects=[
+                        NpcStateEffect(
+                            npc_id=npc.npc_id,
+                            stance=request.stance,
+                            known_to_investigators=request.known_to_investigators,
+                            present_in_current_scene=request.present_in_current_scene,
+                        )
+                    ]
+                ),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                review_summary=(
+                    "Keeper explicitly confirmed this NPC runtime state; "
+                    "no AI draft or automatic social-rule outcome was used."
+                ),
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._apply_authoritative_action(
+                session=session,
+                authoritative_action=authoritative_action,
+                event_type=EventType.MANUAL_ACTION,
+                language=effective_language,
+                current_time=current_time,
+            )
+            updated_runtime = session.canonical_state.npc_runtime[npc.npc_id]
+            if request.known_to_investigators:
+                authoritative_event.visibility_scope = VisibilityScope.PUBLIC
+                authoritative_event.visible_to = []
+                authoritative_event.text = self._message(
+                    "keeper_npc_state_public_event",
+                    effective_language,
+                    name=npc.name,
+                    note=request.public_note,
+                )
+                authoritative_event.structured_payload = {
+                    "control_type": "update_npc_state",
+                    "npc_id": npc.npc_id,
+                    "npc_name": npc.name,
+                    "npc_role": npc.role,
+                    "stance": updated_runtime.stance,
+                    "known_to_investigators": True,
+                    "present_in_current_scene": updated_runtime.present_in_scene,
+                    "active_scene_id": updated_runtime.active_scene_id,
+                    "public_note": request.public_note,
+                }
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=npc.npc_id,
+                current_time=current_time,
+                details={
+                    "control_type": "update_npc_state",
+                    "npc_id": npc.npc_id,
+                    "stance": updated_runtime.stance,
+                    "known_to_investigators": updated_runtime.known_to_investigators,
+                    "present_in_scene": updated_runtime.present_in_scene,
+                    "active_scene_id": updated_runtime.active_scene_id,
+                },
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_npc_state_updated",
+                language=effective_language,
+            )
+        except LookupError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "keeper_npc_state_not_found",
+                effective_language,
+                npc_id=npc_id,
+            )
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="keeper_npc_state_not_found",
+                    message=message,
+                    scope="keeper_npc_state_target",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "state_conflict",
+                effective_language,
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="keeper_npc_state_conflict",
+                    message=message,
+                    scope="keeper_npc_state_version",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "keeper_npc_state_invalid",
+                effective_language,
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="keeper_npc_state_invalid",
+                    message=message,
+                    scope="keeper_npc_state_request",
+                    **error_context,
+                )
+            ) from exc
+        return KeeperNpcStateResponse(
+            message=self._message(
+                "keeper_npc_state_recorded",
+                effective_language,
+                name=npc.name,
+                stance=updated_runtime.stance,
+            ),
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            npc_id=npc.npc_id,
+            npc_name=npc.name,
+            npc_state=updated_runtime.model_copy(deep=True),
+            authoritative_event=authoritative_event,
+        )
+
     def reveal_keeper_scene(
         self,
         session_id: str,
@@ -12630,6 +12843,7 @@ class SessionService:
                 effects.financial_effects,
                 effects.visibility_effects,
                 effects.status_effects,
+                effects.npc_state_effects,
             )
         )
 
@@ -13132,6 +13346,7 @@ class SessionService:
         merged.financial_effects.extend(extra_effects.financial_effects)
         merged.visibility_effects.extend(extra_effects.visibility_effects)
         merged.status_effects.extend(extra_effects.status_effects)
+        merged.npc_state_effects.extend(extra_effects.npc_state_effects)
         return merged
 
     def _apply_authoritative_action(
@@ -13162,6 +13377,12 @@ class SessionService:
             != AuthoritativeActionSource.MANUAL_OPERATOR
         ):
             raise ValueError("financial_state_mutation_requires_keeper_operator")
+        if authoritative_action.effects.npc_state_effects and (
+            authoritative_action.source_type != AuthoritativeActionSource.MANUAL_OPERATOR
+            or authoritative_action.structured_action.get("type")
+            != "keeper_supervised_npc_state_update"
+        ):
+            raise ValueError("npc_state_mutation_requires_keeper_supervised_control")
         authoritative_action.effects = self._expand_effects_with_triggers(
             session=session,
             authoritative_action=authoritative_action,
@@ -13232,6 +13453,15 @@ class SessionService:
                     current_time=current_time,
                 )
             )
+        for effect in authoritative_action.effects.npc_state_effects:
+            applied_effects.append(
+                self._apply_npc_state_effect(
+                    session=session,
+                    effect=effect,
+                    language=language,
+                    current_time=current_time,
+                )
+            )
 
         authoritative_action.applied_effects = applied_effects
         authoritative_action.applied_beat_transitions = self._update_scenario_progress(
@@ -13287,6 +13517,7 @@ class SessionService:
                 effects.financial_effects,
                 effects.visibility_effects,
                 effects.status_effects,
+                effects.npc_state_effects,
             )
         ):
             raise ValueError("authoritative facts cannot declare state effects")
@@ -15194,6 +15425,38 @@ class SessionService:
             ),
         )
 
+    def _apply_npc_state_effect(
+        self,
+        *,
+        session: SessionState,
+        effect: NpcStateEffect,
+        language: LanguagePreference,
+        current_time: datetime,
+    ) -> AppliedEffectRecord:
+        npc = next(
+            (item for item in session.scenario.npcs if item.npc_id == effect.npc_id),
+            None,
+        )
+        if npc is None:
+            raise LookupError(
+                self._message(
+                    "keeper_npc_state_not_found",
+                    language,
+                    npc_id=effect.npc_id,
+                )
+            )
+        session.progress_state.npc_attitudes[effect.npc_id] = effect.stance
+        session.progress_state.last_updated_at = current_time
+        return AppliedEffectRecord(
+            effect_type="npc_state",
+            target_ref=effect.npc_id,
+            summary=self._message(
+                "execution_npc_state_updated",
+                language,
+                name=npc.name,
+            ),
+        )
+
     def _ensure_character_state(
         self,
         session: SessionState,
@@ -16253,6 +16516,14 @@ class SessionService:
             "scene_already_revealed": "场景“{title}”已公开",
             "clue_already_revealed": "线索“{title}”已公开",
             "keeper_clue_reveal_unconfirmed": "请先明确确认将这条线索公开给全桌。",
+            "keeper_npc_state_session_unavailable": "只有进行中或已暂停的会话才能更新 NPC 状态。",
+            "keeper_npc_state_unconfirmed": "请先明确确认这次 NPC 状态更新。",
+            "keeper_npc_state_not_found": "找不到 NPC：{npc_id}。",
+            "keeper_npc_state_visibility_cannot_revoke": "已向调查员公开的 NPC 不能直接重新隐藏；如属误公开，请回滚到公开前版本。",
+            "keeper_npc_state_unchanged": "{name} 的 NPC 状态没有变化；如需追加叙事，请使用 Keeper 正式叙事。",
+            "keeper_npc_state_recorded": "已记录 {name} 的 NPC 状态：{stance}。",
+            "keeper_npc_state_public_event": "{name}：{note}",
+            "keeper_npc_state_invalid": "NPC 状态更新无效。",
             "keeper_live_control_completed": "当前会话已完成，不能继续执行实时控场操作。",
             "state_conflict": "会话状态版本冲突，请重新加载后再试",
             "database_temporarily_busy": "本地数据库正忙，请重新加载后再试",
@@ -16273,6 +16544,7 @@ class SessionService:
             "execution_character_updated": "角色“{actor_name}”的会话状态已更新",
             "execution_inventory_updated": "角色“{actor_name}”的物品状态已更新",
             "execution_status_updated": "角色“{actor_name}”的状态效果已更新",
+            "execution_npc_state_updated": "已更新 {name} 的 NPC 状态。",
             "execution_visibility_updated": "线索“{title}”的可见范围已更新",
             "execution_scene_revealed": "新场景线索“{scene_ref}”已加入推进状态",
             "execution_npc_attitude_updated": "NPC“{npc_id}”态度已更新为“{attitude}”",
@@ -16597,6 +16869,14 @@ class SessionService:
             "scene_already_revealed": "Scene {title} is already revealed",
             "clue_already_revealed": "Clue {title} is already revealed",
             "keeper_clue_reveal_unconfirmed": "Explicitly confirm before revealing this clue to the table.",
+            "keeper_npc_state_session_unavailable": "Only active or paused sessions accept NPC state updates.",
+            "keeper_npc_state_unconfirmed": "Explicitly confirm this NPC state update first.",
+            "keeper_npc_state_not_found": "NPC {npc_id} was not found.",
+            "keeper_npc_state_visibility_cannot_revoke": "An NPC already disclosed to investigators cannot be hidden again; roll back to a version before disclosure if it was accidental.",
+            "keeper_npc_state_unchanged": "NPC state for {name} is unchanged; use Keeper narration to add narrative context.",
+            "keeper_npc_state_recorded": "Recorded NPC state for {name}: {stance}.",
+            "keeper_npc_state_public_event": "{name}: {note}",
+            "keeper_npc_state_invalid": "The NPC state update is invalid.",
             "keeper_live_control_completed": "This session is completed and no longer accepts keeper live control actions.",
             "state_conflict": "Session state version conflict, reload and try again",
             "database_temporarily_busy": "The local database is busy; reload and try again",
@@ -16617,6 +16897,7 @@ class SessionService:
             "execution_character_updated": "Session character state updated for {actor_name}",
             "execution_inventory_updated": "Inventory updated for {actor_name}",
             "execution_status_updated": "Status effects updated for {actor_name}",
+            "execution_npc_state_updated": "NPC state updated for {name}.",
             "execution_visibility_updated": "Visibility updated for clue {title}",
             "execution_scene_revealed": "Scene hint {scene_ref} was added to progression state",
             "execution_npc_attitude_updated": "NPC {npc_id} attitude updated to {attitude}",

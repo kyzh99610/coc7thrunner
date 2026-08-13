@@ -41,6 +41,8 @@ from coc_runner.domain.models import (
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
     KeeperNarrationRequest,
+    KeeperNpcStateRequest,
+    KeeperNpcStateResponse,
     KeeperSceneTransitionRequest,
     KeeperSceneTransitionResponse,
     KeeperWorldTimeAdvanceRequest,
@@ -696,6 +698,41 @@ def record_keeper_narration(
 ) -> PlayerActionResponse:
     try:
         return service.record_keeper_narration(session_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/npcs/{npc_id}/state",
+    response_model=KeeperNpcStateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def update_keeper_npc_state(
+    session_id: str,
+    npc_id: str,
+    request: KeeperNpcStateRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperNpcStateResponse:
+    try:
+        return service.update_keeper_npc_state(session_id, npc_id, request)
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

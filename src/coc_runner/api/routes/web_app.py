@@ -155,6 +155,7 @@ from coc_runner.domain.models import (
     KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
     KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
     KeeperClueRevealRequest,
+    KeeperNpcStateRequest,
     KeeperPromptStatus,
     KeeperMagicPointRecoveryRequest,
     KeeperNarrationRequest,
@@ -12347,6 +12348,108 @@ def _render_keeper_clue_reveal_controls(
     """
 
 
+def _render_keeper_npc_state_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_status = str(snapshot.get("status") or "")
+    scenario = snapshot.get("scenario") or {}
+    current_scene = snapshot.get("current_scene") or {}
+    current_scene_id = str(current_scene.get("scene_id") or "")
+    canonical = snapshot.get("canonical_state") or {}
+    runtime_by_id = canonical.get("npc_runtime") or {}
+    cards: list[str] = []
+    for npc in scenario.get("npcs") or []:
+        if not isinstance(npc, dict):
+            continue
+        npc_id = str(npc.get("npc_id") or "")
+        if not npc_id:
+            continue
+        name = str(npc.get("name") or npc_id)
+        role = str(npc.get("role") or "身份尚未标注")
+        runtime = runtime_by_id.get(npc_id) or {}
+        stance = str(
+            runtime.get("stance")
+            or npc.get("initial_attitude")
+            or "neutral"
+        )
+        known = bool(runtime.get("known_to_investigators"))
+        present = bool(runtime.get("present_in_scene")) and (
+            not runtime.get("active_scene_id")
+            or str(runtime.get("active_scene_id")) == current_scene_id
+        )
+        visibility_badge = (
+            '<span class="tag success">调查员已知</span>'
+            if known
+            else '<span class="tag warn">仅 Keeper 可见</span>'
+        )
+        presence_badge = (
+            '<span class="tag success">当前场景在场</span>'
+            if present
+            else '<span class="tag">当前场景不在场</span>'
+        )
+        keeper_note_count = sum(
+            1
+            for note in npc.get("keeper_notes") or []
+            if str(note).strip()
+        )
+        if session_status not in {
+            SessionStatus.ACTIVE.value,
+            SessionStatus.PAUSED.value,
+        }:
+            controls = '<p class="meta-line">只有进行中或已暂停的会话才能更新 NPC 状态。</p>'
+        else:
+            known_control = (
+                """
+                <input type="hidden" name="known_to_investigators" value="true" />
+                <label class="checkbox-row"><input type="checkbox" checked disabled /> 已向调查员公开（公开后不可直接重新隐藏）</label>
+                """
+                if known
+                else """
+                <label class="checkbox-row"><input type="checkbox" name="known_to_investigators" value="true" /> 本次将 NPC 身份与公开状态告知调查员</label>
+                """
+            )
+            controls = f"""
+              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs/{escape(npc_id, quote=True)}/state">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                <label>当前态度 / stance
+                  <input type="text" name="stance" value="{escape(stance, quote=True)}" maxlength="120" required />
+                </label>
+                {known_control}
+                <label class="checkbox-row"><input type="checkbox" name="present_in_current_scene" value="true" {'checked' if present else ''} /> 当前场景在场</label>
+                <label>公开安全说明（公开或更新已知 NPC 时必填）
+                  <textarea name="public_note" maxlength="300" rows="2" placeholder="只写调查员此刻可感知的态度、言行或位置；不要写 Keeper-only 动机。" {'required' if known else ''}></textarea>
+                </label>
+                <label class="checkbox-row"><input type="checkbox" name="update_confirmed" value="true" required /> Keeper 确认按上述状态更新该 NPC</label>
+                <button class="button-button secondary" type="submit">确认 NPC 状态</button>
+              </form>
+            """
+        cards.append(
+            f"""
+            <article class="list-card keeper-npc-state-card" data-npc-id="{escape(npc_id, quote=True)}">
+              <div class="list-head"><h4>{escape(name)}</h4><span>{visibility_badge}{presence_badge}</span></div>
+              <p>{escape(role)} · 当前态度：<strong>{escape(stance)}</strong></p>
+              <p class="meta-line">已登记私密备注：{escape(str(keeper_note_count))} 条。默认工作区不嵌入原始 Keeper-only 正文。</p>
+              {controls}
+            </article>
+            """
+        )
+    cards_html = "".join(cards) or '<p class="empty">当前模组没有登记 NPC。</p>'
+    return f"""
+      <article id="keeper-npc-state-control" class="list-card">
+        <div class="list-head"><h3>NPC 状态与在场</h3><span class="tag">Keeper 明确确认</span></div>
+        <p>记录 NPC 当前态度、调查员是否已经认识该 NPC，以及其是否在当前场景。公开状态只输出姓名、角色、态度、在场状态和 Keeper 填写的公开安全说明。</p>
+        <p class="helper">规则锚点：COC7th核心规则书v1.2.1.pdf 的社交技能与 Keeper 裁定；COC七版规则空白卡.xlsx 的技能字段；house_rules.md 10.1-10.3 的 NPC 动机与边界一致性。</p>
+        <p class="meta-line">这个状态记录不会替代魅惑、话术、恐吓、说服、心理学检定或 Keeper 裁定，也不会调用 AI、推进时钟、公开线索或修改角色数值。已公开 NPC 如需撤回，必须回滚到公开前版本。</p>
+        <div class="card-list">{cards_html}</div>
+      </article>
+    """
+
+
 def _render_magic_point_recovery_cards(
     *,
     character_states: dict[str, dict[str, Any]],
@@ -12718,6 +12821,20 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 f"state_version：{payload.get('state_version') or '—'}",
                 "线索现在会出现在调查员已知信息中；相关 beat、场景门槛与 Keeper prompt 已按模组确定性规则重新计算。",
                 "没有调用 AI，也没有自动裁定玩家声明或推进游戏内时钟。",
+            ],
+        )
+    if kind == "keeper_npc_state":
+        npc_state = payload.get("npc_state") or {}
+        return _render_feedback_panel(
+            title="NPC 状态已由 Keeper 更新",
+            lines=[
+                str(payload.get("message") or ""),
+                f"NPC：{payload.get('npc_name') or payload.get('npc_id') or '—'}",
+                f"当前态度：{npc_state.get('stance') or '—'}",
+                f"调查员已知：{_bool_label(npc_state.get('known_to_investigators'))}",
+                f"当前场景在场：{_bool_label(npc_state.get('present_in_scene'))}",
+                f"state_version：{payload.get('state_version') or '—'}",
+                "这是 Keeper 明确确认的状态记录；没有调用 AI，也不替代社交技能检定或 Keeper 裁定。",
             ],
         )
     if kind == "draft_review":
@@ -14281,6 +14398,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_narration_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_development_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
@@ -16295,6 +16413,31 @@ def _render_investigator_financial_summary(
     """
 
 
+def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
+    canonical = view.get("canonical_projection") or {}
+    known_npcs = [
+        npc
+        for npc in canonical.get("npcs") or []
+        if isinstance(npc, dict) and npc.get("known_to_investigators")
+    ]
+    cards = []
+    for npc in known_npcs:
+        name = str(npc.get("name") or "未命名 NPC")
+        role = str(npc.get("role") or "身份尚未确认")
+        stance = str(npc.get("stance") or "态度尚不明确")
+        presence = "当前场景在场" if npc.get("present_in_scene") else "当前场景不在场"
+        cards.append(
+            f"""
+            <article class="list-card investigator-known-npc-card">
+              <div class="list-head"><h4>{escape(name)}</h4><span class="tag">{escape(presence)}</span></div>
+              <p>{escape(role)}</p>
+              <p class="meta-line">当前可感知态度：{escape(stance)}</p>
+            </article>
+            """
+        )
+    return "".join(cards) or '<p class="empty">你还没有认识新的 NPC。</p>'
+
+
 def _render_investigator_first_turn_human_surface(
     *,
     session_id: str,
@@ -16418,6 +16561,12 @@ def _render_investigator_first_turn_human_surface(
             <p class="eyebrow">可见线索</p>
             <h3>你已知的信息</h3>
             <div class="card-list">{clue_html}</div>
+          </article>
+          <article id="investigator-known-npcs" class="investigator-first-turn-card">
+            <p class="eyebrow">公开人物信息</p>
+            <h3>你已知的 NPC</h3>
+            <div class="card-list">{_render_investigator_known_npcs(view)}</div>
+            <p class="helper">只显示 Keeper 已公开的姓名、角色、当前可感知态度与在场状态；不会显示 Keeper-only 动机或备注。</p>
           </article>
           <article id="investigator-recent-visible-events" class="investigator-first-turn-card">
             <p class="eyebrow">调查员时间线</p>
@@ -21948,6 +22097,60 @@ async def web_app_keeper_reveal_clue(
             notice=response.message,
             action_result={
                 "kind": "keeper_clue_reveal",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/npcs/{npc_id}/state",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_update_npc_state(
+    session_id: str,
+    npc_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.update_keeper_npc_state(
+            session_id,
+            npc_id,
+            KeeperNpcStateRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                stance=_normalize_form_text(form.get("stance")) or "",
+                known_to_investigators=(
+                    _normalize_form_text(form.get("known_to_investigators"))
+                    == "true"
+                ),
+                present_in_current_scene=(
+                    _normalize_form_text(form.get("present_in_current_scene"))
+                    == "true"
+                ),
+                public_note=_normalize_form_text(form.get("public_note")) or None,
+                update_confirmed=(
+                    _normalize_form_text(form.get("update_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "keeper_npc_state",
                 "payload": response.model_dump(mode="json"),
             },
         )
