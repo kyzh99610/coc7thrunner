@@ -93,6 +93,7 @@ from coc_runner.application.local_llm_service import (
     LocalLLMService,
 )
 from coc_runner.application.player_turn_resolution import (
+    KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
     KEEPER_NARRATION_ACTION_TYPE,
     KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
     build_player_turn_token,
@@ -103,6 +104,12 @@ from coc_runner.application.player_turn_resolution import (
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.combat import CombatEndReason, CombatStatus
+from coc_runner.domain.clue_discovery import (
+    CLUE_DISCOVERY_HOUSE_RULE_REFERENCE,
+    COC7_CLUE_DISCOVERY_RULE_REFERENCE,
+    COC7_CLUE_DISCOVERY_SHEET_REFERENCE,
+    ClueDiscoveryOutcomeKind,
+)
 from coc_runner.domain.character_creation import (
     INVESTIGATOR_FINANCIAL_ERA_LABELS,
     OCCUPATION_BONUS_ATTRIBUTE_LABELS,
@@ -163,6 +170,7 @@ from coc_runner.domain.models import (
     KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
     KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
     KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
+    KeeperClueDiscoveryResolutionRequest,
     KeeperClueRevealRequest,
     KeeperNpcStateRequest,
     KeeperNpcSocialResolutionRequest,
@@ -12378,6 +12386,246 @@ def _render_keeper_clue_reveal_controls(
     """
 
 
+def _clue_discovery_outcome_options(
+    *,
+    clue: dict[str, Any],
+    check_succeeded: bool,
+) -> str:
+    labels = {
+        ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY: "完整发现并公开给全桌",
+        ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR: "完整发现，仅行动者可见",
+        ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD: "部分信息 / fail-forward",
+        ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION: "暂无新信息（线索仍保留）",
+    }
+    outcomes = [
+        ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY,
+        ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR,
+    ]
+    if clue.get("fail_forward_text") or clue.get("alternate_paths"):
+        outcomes.append(ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD)
+    if not (bool(clue.get("core_clue_flag")) and not check_succeeded):
+        outcomes.append(ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION)
+    return "".join(
+        f'<option value="{escape(outcome.value, quote=True)}">'
+        f"{escape(labels[outcome])}</option>"
+        for outcome in outcomes
+    )
+
+
+def _clue_discovery_outcome_label(value: Any) -> str:
+    normalized = str(value or "")
+    labels = {
+        ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY.value: "完整发现并公开给全桌",
+        ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR.value: "完整发现，仅行动者可见",
+        ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD.value: "部分信息 / fail-forward",
+        ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION.value: "暂无新信息，线索仍保留",
+    }
+    label = labels.get(normalized, "未知裁定")
+    return f"{label} · {normalized or '—'}"
+
+
+def _clue_discovery_state_label(value: Any) -> str:
+    normalized = str(value or "")
+    labels = {
+        "undiscovered": "尚未发现",
+        "partially_understood": "部分理解",
+        "discovered": "已发现但未全桌公开",
+        "private_to_actor": "仅行动者可见",
+        "shared_with_party": "已与全桌共享",
+    }
+    label = labels.get(normalized, "未改变")
+    return f"{label} · {normalized or '—'}"
+
+
+def _render_keeper_clue_discovery_resolution_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+    push_check_workflow: dict[str, list[dict[str, Any]]],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_status = str(snapshot.get("status") or "")
+    participants = [
+        participant
+        for participant in snapshot.get("participants") or []
+        if isinstance(participant, dict)
+    ]
+    participant_by_id = _participant_map(participants)
+    turn_status = snapshot.get("player_turn_status") or {}
+    pending_action_by_id = {
+        str(action.get("action_id") or ""): action
+        for action in turn_status.get("pending_actions") or []
+        if isinstance(action, dict) and action.get("action_id")
+    }
+    pending_draft_source_ids = {
+        str(source_id)
+        for source_id in turn_status.get("pending_draft_source_ids") or []
+    }
+    open_push_receipt_ids = {
+        str((item.get("receipt") or {}).get("action_id") or "")
+        for item in (
+            *(push_check_workflow.get("pending_requests") or []),
+            *(push_check_workflow.get("pending_authorizations") or []),
+        )
+        if isinstance(item, dict)
+    }
+    scenario = snapshot.get("scenario") or {}
+    current_scene_id = str((snapshot.get("current_scene") or {}).get("scene_id") or "")
+    current_scene_clue_ids = {
+        str(clue_id)
+        for scene in scenario.get("scenes") or []
+        if isinstance(scene, dict) and str(scene.get("scene_id") or "") == current_scene_id
+        for clue_id in scene.get("linked_clue_ids") or []
+        if str(clue_id)
+    }
+    eligible_clues = [
+        clue
+        for clue in scenario.get("clues") or []
+        if isinstance(clue, dict)
+        and str(clue.get("clue_id") or "") in current_scene_clue_ids
+        and str(clue.get("status") or "undiscovered") == "undiscovered"
+    ]
+    eligible_clues.sort(
+        key=lambda clue: (
+            not bool(clue.get("core_clue_flag")),
+            str(clue.get("title") or clue.get("clue_id") or ""),
+        )
+    )
+
+    cards: list[str] = []
+    for receipt in turn_status.get("rule_check_receipts") or []:
+        if not isinstance(receipt, dict):
+            continue
+        structured = receipt.get("structured_action") or {}
+        if not isinstance(structured, dict) or structured.get("check_kind") not in {
+            "skill",
+            "attribute",
+        }:
+            continue
+        source_action_id = str(structured.get("source_player_action_id") or "")
+        source_action = pending_action_by_id.get(source_action_id)
+        if (
+            source_action is None
+            or source_action.get("visibility_scope") != "public"
+            or source_action_id in pending_draft_source_ids
+        ):
+            continue
+        actor_id = str(source_action.get("actor_id") or "")
+        actor_name = str(
+            (participant_by_id.get(actor_id) or {}).get("display_name") or actor_id
+        )
+        receipt_action_id = str(receipt.get("action_id") or "")
+        base_receipt_action_id = str(
+            structured.get("rule_check_receipt_action_id") or receipt_action_id
+        )
+        check_label = str(structured.get("check_label") or "检定")
+        effective_total, effective_outcome = _effective_rule_check_display(structured)
+        check_succeeded = bool(structured.get("success"))
+        check_summary = (
+            f"{check_label} {effective_total}/"
+            f"{structured.get('target_value') or '—'} · "
+            f"{_roll_outcome_label(effective_outcome)}"
+        )
+        if base_receipt_action_id in open_push_receipt_ids:
+            cards.append(
+                f"""
+                <article class="list-card keeper-clue-discovery-card">
+                  <div class="list-head"><h4>{escape(actor_name)} · {escape(check_summary)}</h4><span class="tag warn">孤注一掷待处理</span></div>
+                  <p>{escape(_excerpt(source_action.get('text'), limit=220))}</p>
+                  <p class="helper">先完成或取消该检定的孤注一掷请求；最终规则结果确定前不能裁定线索。</p>
+                </article>
+                """
+            )
+            continue
+
+        target_forms: list[str] = []
+        for clue in eligible_clues:
+            clue_id = str(clue.get("clue_id") or "")
+            clue_title = str(clue.get("title") or clue_id)
+            clue_text = str(clue.get("text") or "尚未填写线索正文。")
+            is_core = bool(clue.get("core_clue_flag"))
+            fail_forward_text = str(clue.get("fail_forward_text") or "").strip()
+            alternate_paths = [
+                str(path).strip()
+                for path in clue.get("alternate_paths") or []
+                if str(path).strip()
+            ]
+            badges = (
+                '<span class="tag warn">核心线索 · fail-forward</span>'
+                if is_core
+                else '<span class="tag">可选线索</span>'
+            )
+            if is_core and not check_succeeded:
+                badges += '<span class="tag warn">失败不能彻底锁死</span>'
+            guidance_items = "".join(
+                f"<li>{escape(path)}</li>" for path in alternate_paths[:4]
+            )
+            guidance = (
+                f"""
+                <details>
+                  <summary>查看 fail-forward 与替代路径</summary>
+                  {f'<p>{escape(fail_forward_text)}</p>' if fail_forward_text else ''}
+                  {f'<ul class="meta-list">{guidance_items}</ul>' if guidance_items else ''}
+                </details>
+                """
+                if fail_forward_text or guidance_items
+                else ""
+            )
+            target_forms.append(
+                f"""
+                <form class="form-stack keeper-clue-discovery-form" method="post" action="/app/sessions/{escape(session_id)}/keeper/clues/{escape(clue_id, quote=True)}/discovery-resolution">
+                  <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                  <input type="hidden" name="source_player_action_id" value="{escape(source_action_id, quote=True)}" />
+                  <input type="hidden" name="rule_check_receipt_action_id" value="{escape(receipt_action_id, quote=True)}" />
+                  <div class="list-head"><h5>候选线索：{escape(clue_title)}</h5><span>{badges}</span></div>
+                  <p>{escape(clue_text)}</p>
+                  {guidance}
+                  <label>Keeper 线索裁定
+                    <select name="outcome" required>{_clue_discovery_outcome_options(clue=clue, check_succeeded=check_succeeded)}</select>
+                  </label>
+                  <label>本次可见结果叙事
+                    <textarea name="result_narration" maxlength="600" rows="3" placeholder="只写调查员此刻真正获得或观察到的信息；部分 fail-forward 不要复制完整隐藏线索正文。" required></textarea>
+                  </label>
+                  <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> Keeper 确认结合最终检定回执裁定这条线索，并关闭该玩家声明</label>
+                  <button class="button-button secondary" type="submit">确认线索发现裁定</button>
+                </form>
+                """
+            )
+        target_html = (
+            "".join(target_forms)
+            if target_forms
+            else '<p class="empty">当前场景没有尚未发现的关联线索；可使用 Keeper 正式叙事关闭行动。</p>'
+        )
+        cards.append(
+            f"""
+            <article class="list-card keeper-clue-discovery-card" data-source-action-id="{escape(source_action_id, quote=True)}">
+              <div class="list-head"><h4>{escape(actor_name)} · {escape(check_summary)}</h4><span class="tag">最终有效回执</span></div>
+              <p>{escape(_excerpt(source_action.get('text'), limit=220))}</p>
+              <p class="helper">检定决定信息质量与代价，不会自动公开线索。核心线索失败时必须保留部分信息或替代路径。</p>
+              <div class="card-list">{target_html}</div>
+            </article>
+            """
+        )
+
+    if session_status not in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}:
+        cards_html = '<p class="meta-line">只有进行中或已暂停的会话才能裁定调查结果。</p>'
+    else:
+        cards_html = "".join(cards) or (
+            '<p class="empty">当前没有可绑定线索的公开技能或属性检定。调查员可先声明搜查、查阅、观察或其他调查行动并完成检定。</p>'
+        )
+    return f"""
+      <article id="keeper-clue-discovery-resolution" class="list-card">
+        <div class="list-head"><h3>调查行动与线索裁定</h3><span class="tag">Keeper 明确确认</span></div>
+        <p>把公开调查声明、最终确定性检定回执与当前场景的一条线索绑定，一次记录公开、私密、部分 fail-forward 或暂无新信息的结果。</p>
+        <p class="helper">规则锚点：{escape(COC7_CLUE_DISCOVERY_RULE_REFERENCE)}；{escape(COC7_CLUE_DISCOVERY_SHEET_REFERENCE)}；{escape(CLUE_DISCOVERY_HOUSE_RULE_REFERENCE)}。</p>
+        <p class="meta-line">不会调用 AI、推进游戏内时钟或修改角色数值；完整发现可能按模组确定性规则完成 beat 或解锁后续场景。部分 fail-forward 只公开 Keeper 填写的安全叙事，不泄漏完整隐藏线索正文。</p>
+        <div class="card-list">{cards_html}</div>
+      </article>
+    """
+
+
 def _npc_social_outcome_options(mode: NpcSocialCheckMode) -> str:
     labels = {
         NpcSocialOutcomeKind.NO_CHANGE: "不改变态度 / 仅记录反应",
@@ -13035,6 +13283,22 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 f"可见范围：{audience}",
                 f"state_version：{payload.get('state_version') or '—'}",
                 "没有调用 AI，也没有自动修改场景、时钟、线索或角色数值。",
+            ],
+        )
+    if kind == "keeper_clue_discovery":
+        clue_state = payload.get("clue_state") or {}
+        return _render_feedback_panel(
+            title="调查行动与线索已由 Keeper 裁定",
+            lines=[
+                str(payload.get("message") or ""),
+                f"调查员：{payload.get('source_actor_name') or payload.get('source_actor_id') or '—'}",
+                f"最终回执：{payload.get('check_label') or '检定'} "
+                f"{payload.get('effective_roll_total') or '—'} · "
+                f"{_roll_outcome_label(payload.get('effective_outcome'))}",
+                f"Keeper 裁定：{_clue_discovery_outcome_label(payload.get('outcome'))}",
+                f"线索状态：{_clue_discovery_state_label(clue_state.get('status'))}",
+                f"state_version：{payload.get('state_version') or '—'}",
+                "玩家声明已关闭；没有调用 AI、自动推进游戏内时钟或修改角色数值。",
             ],
         )
     if kind == "keeper_clue_reveal":
@@ -14639,6 +14903,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_narration_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_npc_social_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot)}
@@ -16455,6 +16720,7 @@ def _render_investigator_turn_status(
             and isinstance(event.get("structured_payload"), dict)
             and (event.get("structured_payload") or {}).get("type")
             in {
+                KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
                 KEEPER_NARRATION_ACTION_TYPE,
                 KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
             }
@@ -22343,6 +22609,61 @@ async def web_app_keeper_reveal_clue(
             notice=response.message,
             action_result={
                 "kind": "keeper_clue_reveal",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/clues/{clue_id}/discovery-resolution",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_resolve_clue_discovery(
+    session_id: str,
+    clue_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.resolve_keeper_clue_discovery(
+            session_id,
+            clue_id,
+            KeeperClueDiscoveryResolutionRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                source_player_action_id=(
+                    _normalize_form_text(form.get("source_player_action_id")) or ""
+                ),
+                rule_check_receipt_action_id=(
+                    _normalize_form_text(form.get("rule_check_receipt_action_id"))
+                    or ""
+                ),
+                outcome=_normalize_form_text(form.get("outcome")) or "",
+                result_narration=(
+                    _normalize_form_text(form.get("result_narration")) or ""
+                ),
+                resolution_confirmed=(
+                    _normalize_form_text(form.get("resolution_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "keeper_clue_discovery",
                 "payload": response.model_dump(mode="json"),
             },
         )

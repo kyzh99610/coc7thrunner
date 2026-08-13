@@ -315,6 +315,10 @@ def test_keeper_may_rule_successful_influence_as_refusal_without_automatic_effec
     event = payload["authoritative_event"]
     assert event["visibility_scope"] == "public"
     assert event["structured_payload"]["type"] == KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE
+    assert event["structured_payload"]["resolves_player_actions"] is True
+    assert event["structured_payload"]["source_player_action_ids"] == [
+        source["action_id"]
+    ]
     assert event["structured_payload"]["automatic_social_outcome_applied"] is False
     assert event["structured_payload"]["public_response"] == public_response
 
@@ -355,6 +359,11 @@ def test_keeper_may_rule_successful_influence_as_refusal_without_automatic_effec
             action["structured_action"].get("type")
             for action in state["visible_authoritative_actions"]
         }
+    actor_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert "Keeper 已确认你的行动结果" in actor_page.text
+    assert public_response in actor_page.text
 
 
 def test_keeper_workspace_renders_final_receipt_and_web_form_closes_turn(

@@ -21,6 +21,7 @@ from coc_runner.domain.chase import (
     compute_movement_rate,
 )
 from coc_runner.domain.combat import CombatEndReason, CombatStatus
+from coc_runner.domain.clue_discovery import ClueDiscoveryOutcomeKind
 from coc_runner.domain.dice import (
     AttackDefenseMode,
     AttackResolution,
@@ -3226,6 +3227,46 @@ class KeeperLiveControlRequest(BaseModel):
 class KeeperClueRevealRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1)
     reveal_confirmed: bool
+
+
+class KeeperClueDiscoveryResolutionRequest(KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1)
+    source_player_action_id: str = Field(min_length=1, max_length=120)
+    rule_check_receipt_action_id: str = Field(min_length=1, max_length=120)
+    outcome: ClueDiscoveryOutcomeKind
+    result_narration: str = Field(min_length=1, max_length=600)
+    resolution_confirmed: bool
+
+    @field_validator(
+        "source_player_action_id",
+        "rule_check_receipt_action_id",
+        "result_narration",
+    )
+    @classmethod
+    def normalize_keeper_clue_discovery_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("clue discovery resolution text must not be blank")
+        return normalized
+
+
+class KeeperClueDiscoveryResolutionResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    clue_id: str
+    clue_title: str
+    source_actor_id: str
+    source_actor_name: str
+    check_kind: str
+    check_label: str
+    effective_roll_total: int = Field(ge=1, le=100)
+    effective_outcome: str
+    success: bool
+    outcome: ClueDiscoveryOutcomeKind
+    clue_state: ScenarioClue
+    authoritative_event: SessionEvent
 
 
 class KeeperNpcStateRequest(KeeperLiveControlRequest):

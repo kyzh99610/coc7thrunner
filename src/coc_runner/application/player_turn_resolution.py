@@ -20,6 +20,9 @@ from coc_runner.application.push_check_workflow import effective_rule_check_rece
 
 PLAYER_DECLARATION_ACTION_TYPE = "free_text_action"
 KEEPER_NARRATION_ACTION_TYPE = "keeper_narration"
+KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE = (
+    "keeper_supervised_clue_discovery_resolution"
+)
 KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE = "keeper_supervised_npc_social_resolution"
 
 
@@ -77,6 +80,7 @@ def resolved_player_action_ids(session: SessionState) -> frozenset[str]:
         if action.source_type == AuthoritativeActionSource.MANUAL_OPERATOR
         and action.structured_action.get("type") in {
             KEEPER_NARRATION_ACTION_TYPE,
+            KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
             KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
         }
         and action.structured_action.get("resolves_player_actions") is True

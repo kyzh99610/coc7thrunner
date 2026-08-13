@@ -38,6 +38,8 @@ from coc_runner.domain.models import (
     InvestigatorClueShareRequestResponse,
     InvestigatorView,
     KPDraftRequest,
+    KeeperClueDiscoveryResolutionRequest,
+    KeeperClueDiscoveryResolutionResponse,
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
     KeeperNarrationRequest,
@@ -715,6 +717,41 @@ def record_keeper_narration(
 ) -> PlayerActionResponse:
     try:
         return service.record_keeper_narration(session_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/clues/{clue_id}/discovery-resolution",
+    response_model=KeeperClueDiscoveryResolutionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def resolve_keeper_clue_discovery(
+    session_id: str,
+    clue_id: str,
+    request: KeeperClueDiscoveryResolutionRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperClueDiscoveryResolutionResponse:
+    try:
+        return service.resolve_keeper_clue_discovery(session_id, clue_id, request)
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

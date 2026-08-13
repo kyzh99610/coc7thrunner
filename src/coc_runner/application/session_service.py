@@ -153,6 +153,8 @@ from coc_runner.domain.models import (
     InvestigatorView,
     ImportCheckpointResponse,
     KPDraftRequest,
+    KeeperClueDiscoveryResolutionRequest,
+    KeeperClueDiscoveryResolutionResponse,
     KeeperClueRevealRequest,
     KeeperLiveControlRequest,
     KeeperMagicPointRecoveryRequest,
@@ -323,9 +325,17 @@ from coc_runner.application.push_check_workflow import (
     rule_check_receipt_by_id,
 )
 from coc_runner.application.player_turn_resolution import (
+    KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
     KEEPER_NARRATION_ACTION_TYPE,
     KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
     inspect_player_turn,
+)
+from coc_runner.domain.clue_discovery import (
+    CLUE_DISCOVERY_HOUSE_RULE_REFERENCE,
+    COC7_CLUE_DISCOVERY_RULE_REFERENCE,
+    COC7_CLUE_DISCOVERY_SHEET_REFERENCE,
+    ClueDiscoveryOutcomeKind,
+    clue_discovery_outcome_allowed,
 )
 from coc_runner.domain.npc_social import (
     COC7_NPC_SOCIAL_RULE_REFERENCE,
@@ -10877,6 +10887,462 @@ class SessionService:
             target_type="clue",
         )
 
+    def resolve_keeper_clue_discovery(
+        self,
+        session_id: str,
+        clue_id: str,
+        request: KeeperClueDiscoveryResolutionRequest,
+    ) -> KeeperClueDiscoveryResolutionResponse:
+        session, effective_language, error_context = self._load_keeper_live_control_context(
+            session_id,
+            request,
+        )
+        error_context.update(
+            {
+                "clue_id": clue_id,
+                "source_player_action_id": request.source_player_action_id,
+                "rule_check_receipt_action_id": request.rule_check_receipt_action_id,
+                "expected_state_version": request.expected_state_version,
+            }
+        )
+        try:
+            if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+                raise ValueError(
+                    self._message(
+                        "keeper_clue_discovery_session_unavailable",
+                        effective_language,
+                    )
+                )
+            if not request.resolution_confirmed:
+                raise ValueError(
+                    self._message("keeper_clue_discovery_unconfirmed", effective_language)
+                )
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            if any(
+                action.source_type == AuthoritativeActionSource.MANUAL_OPERATOR
+                and action.structured_action.get("type")
+                == KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE
+                and request.source_player_action_id
+                in {
+                    str(value)
+                    for value in action.structured_action.get(
+                        "source_player_action_ids",
+                        [],
+                    )
+                }
+                for action in session.authoritative_actions
+            ):
+                raise ConflictError(
+                    self._message(
+                        "keeper_clue_discovery_already_resolved",
+                        effective_language,
+                    )
+                )
+
+            turn_batch = inspect_player_turn(session)
+            source_action = next(
+                (
+                    action
+                    for action in turn_batch.source_actions
+                    if action.action_id == request.source_player_action_id
+                ),
+                None,
+            )
+            if source_action is None:
+                raise ValueError(
+                    self._message(
+                        "keeper_clue_discovery_source_not_pending",
+                        effective_language,
+                    )
+                )
+            if source_action.visibility_scope != VisibilityScope.PUBLIC:
+                raise ValueError(
+                    self._message(
+                        "keeper_clue_discovery_source_not_public",
+                        effective_language,
+                    )
+                )
+            if request.source_player_action_id in set(
+                turn_batch.pending_draft_source_ids
+            ):
+                raise ConflictError(
+                    self._message(
+                        "keeper_clue_discovery_draft_pending",
+                        effective_language,
+                    )
+                )
+            receipt = next(
+                (
+                    action
+                    for action in turn_batch.rule_check_receipts
+                    if action.action_id == request.rule_check_receipt_action_id
+                    and str(
+                        action.structured_action.get("source_player_action_id") or ""
+                    )
+                    == request.source_player_action_id
+                ),
+                None,
+            )
+            if receipt is None:
+                raise ValueError(
+                    self._message(
+                        "keeper_clue_discovery_receipt_not_current",
+                        effective_language,
+                    )
+                )
+            receipt_payload = receipt.structured_action
+            check_kind = str(receipt_payload.get("check_kind") or "")
+            if check_kind not in {"skill", "attribute"}:
+                raise ValueError(
+                    self._message(
+                        "keeper_clue_discovery_check_required",
+                        effective_language,
+                    )
+                )
+            check_label = str(receipt_payload.get("check_label") or "").strip()
+            base_receipt_action_id = str(
+                receipt_payload.get("rule_check_receipt_action_id")
+                or receipt.action_id
+            )
+            if self._rule_check_receipt_has_open_push_workflow(
+                session,
+                base_receipt_action_id=base_receipt_action_id,
+            ):
+                raise ConflictError(
+                    self._message(
+                        "keeper_clue_discovery_push_pending",
+                        effective_language,
+                    )
+                )
+
+            clue = self._find_clue(session, clue_id=clue_id, clue_title=None)
+            if clue is None:
+                raise LookupError(
+                    self._message("clue_not_found", effective_language, clue_ref=clue_id)
+                )
+            if clue.status != ClueProgressState.UNDISCOVERED:
+                raise ValueError(
+                    self._message(
+                        "keeper_clue_discovery_clue_unavailable",
+                        effective_language,
+                        title=clue.title,
+                    )
+                )
+            scenario_scene = next(
+                (
+                    scene
+                    for scene in session.scenario.scenes
+                    if scene.scene_id == session.current_scene.scene_id
+                ),
+                None,
+            )
+            if scenario_scene is None or clue.clue_id not in scenario_scene.linked_clue_ids:
+                raise ValueError(
+                    self._message(
+                        "keeper_clue_discovery_wrong_scene",
+                        effective_language,
+                    )
+                )
+
+            roll = receipt_payload.get("roll") or {}
+            effective_roll_total = int(
+                receipt_payload.get("effective_roll_total")
+                or roll.get("total")
+                or 0
+            )
+            effective_outcome = str(
+                receipt_payload.get("effective_outcome")
+                or roll.get("outcome")
+                or ""
+            )
+            target_value = int(receipt_payload.get("target_value") or 0)
+            if (
+                not check_label
+                or not 1 <= effective_roll_total <= 100
+                or target_value <= 0
+                or not effective_outcome
+            ):
+                raise ValueError(
+                    self._message(
+                        "keeper_clue_discovery_receipt_invalid",
+                        effective_language,
+                    )
+                )
+            success = bool(receipt_payload.get("success"))
+            fail_forward_supported = bool(
+                clue.fail_forward_text or clue.alternate_paths
+            )
+            if not clue_discovery_outcome_allowed(
+                outcome=request.outcome,
+                core_clue=clue.core_clue_flag,
+                check_succeeded=success,
+                fail_forward_supported=fail_forward_supported,
+            ):
+                message_key = (
+                    "keeper_clue_discovery_core_fail_forward_required"
+                    if (
+                        request.outcome
+                        == ClueDiscoveryOutcomeKind.NO_NEW_INFORMATION
+                        and clue.core_clue_flag
+                        and not success
+                    )
+                    else "keeper_clue_discovery_partial_unsupported"
+                )
+                raise ValueError(self._message(message_key, effective_language))
+
+            participant = self._get_participant(
+                session,
+                source_action.actor_id,
+                language=effective_language,
+            )
+            discovered_via = (
+                f"keeper_clue_discovery:{source_action.action_id}:{check_label}"
+            )
+            clue_effects: list[ClueStateEffect] = []
+            if request.outcome == ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY:
+                clue_effects.append(
+                    ClueStateEffect(
+                        clue_id=clue.clue_id,
+                        status=ClueProgressState.SHARED_WITH_PARTY,
+                        add_discovered_by=[source_action.actor_id],
+                        discovered_via=discovered_via,
+                        share_with_party=True,
+                    )
+                )
+            elif request.outcome == ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR:
+                clue_effects.append(
+                    ClueStateEffect(
+                        clue_id=clue.clue_id,
+                        status=ClueProgressState.PRIVATE_TO_ACTOR,
+                        add_discovered_by=[source_action.actor_id],
+                        add_owner_actor_ids=[source_action.actor_id],
+                        private_to_actor_ids=[source_action.actor_id],
+                        discovered_via=discovered_via,
+                    )
+                )
+            elif request.outcome == ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD:
+                clue_effects.append(
+                    ClueStateEffect(
+                        clue_id=clue.clue_id,
+                        status=ClueProgressState.PARTIALLY_UNDERSTOOD,
+                        visibility_scope=VisibilityScope.KP_ONLY,
+                        discovered_via=discovered_via,
+                        activate_fail_forward=True,
+                    )
+                )
+
+            current_time = datetime.now(timezone.utc)
+            event_text = (
+                f"{participant.display_name} 的调查由 Keeper 裁定："
+                f"{request.result_narration}"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    f"The Keeper resolved {participant.display_name}'s investigation: "
+                    f"{request.result_narration}"
+                )
+            )
+            authoritative_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.KP_ONLY,
+                visible_to=[],
+                text=event_text,
+                structured_action={
+                    "type": KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
+                    "control_type": "resolve_clue_discovery",
+                    "resolves_player_actions": True,
+                    "source_player_action_ids": [source_action.action_id],
+                    "rule_check_receipt_action_id": receipt.action_id,
+                    "source_actor_id": source_action.actor_id,
+                    "clue_id": clue.clue_id,
+                    "clue_title": clue.title,
+                    "core_clue_flag": clue.core_clue_flag,
+                    "check_kind": check_kind,
+                    "check_label": check_label,
+                    "target_value": target_value,
+                    "effective_roll_total": effective_roll_total,
+                    "effective_outcome": effective_outcome,
+                    "success": success,
+                    "outcome": request.outcome.value,
+                    "result_narration": request.result_narration,
+                    "keeper_decided": True,
+                    "automatic_clue_outcome_applied": False,
+                    "core_clue_fail_forward_applied": (
+                        request.outcome
+                        == ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD
+                    ),
+                    "scene_transition_requested": False,
+                    "world_time_advanced": False,
+                    "rule_references": [
+                        COC7_CLUE_DISCOVERY_RULE_REFERENCE,
+                        COC7_CLUE_DISCOVERY_SHEET_REFERENCE,
+                        CLUE_DISCOVERY_HOUSE_RULE_REFERENCE,
+                    ],
+                },
+                effects=ActionEffects(clue_state_effects=clue_effects),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                review_summary=(
+                    "Keeper explicitly interpreted the final deterministic check and "
+                    "confirmed the visible investigation result. No automatic clue "
+                    "outcome or AI draft was applied."
+                ),
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._apply_authoritative_action(
+                session=session,
+                authoritative_action=authoritative_action,
+                event_type=EventType.MANUAL_ACTION,
+                language=effective_language,
+                current_time=current_time,
+            )
+            private_result = (
+                request.outcome
+                == ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR
+            )
+            authoritative_event.visibility_scope = (
+                VisibilityScope.INVESTIGATOR_PRIVATE
+                if private_result
+                else VisibilityScope.PUBLIC
+            )
+            authoritative_event.visible_to = (
+                [source_action.actor_id] if private_result else []
+            )
+            authoritative_event.text = event_text
+            visible_payload: dict[str, Any] = {
+                "type": KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
+                "control_type": "resolve_clue_discovery",
+                "resolves_player_actions": True,
+                "source_player_action_ids": [source_action.action_id],
+                "source_actor_id": source_action.actor_id,
+                "source_actor_name": participant.display_name,
+                "rule_check_receipt_action_id": receipt.action_id,
+                "check_kind": check_kind,
+                "check_label": check_label,
+                "target_value": target_value,
+                "effective_roll_total": effective_roll_total,
+                "effective_outcome": effective_outcome,
+                "success": success,
+                "outcome": request.outcome.value,
+                "result_narration": request.result_narration,
+                "keeper_decided": True,
+                "automatic_clue_outcome_applied": False,
+                "fail_forward_applied": (
+                    request.outcome
+                    == ClueDiscoveryOutcomeKind.PARTIAL_FAIL_FORWARD
+                ),
+            }
+            if request.outcome in {
+                ClueDiscoveryOutcomeKind.SHARED_WITH_PARTY,
+                ClueDiscoveryOutcomeKind.PRIVATE_TO_INVESTIGATOR,
+            }:
+                visible_payload.update(
+                    {
+                        "clue_id": clue.clue_id,
+                        "clue_title": clue.title,
+                    }
+                )
+            authoritative_event.structured_payload = visible_payload
+            updated_clue = self._find_clue(
+                session,
+                clue_id=clue.clue_id,
+                clue_title=None,
+            )
+            if updated_clue is None:
+                raise RuntimeError("clue discovery resolution lost its target clue")
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=clue.clue_id,
+                current_time=current_time,
+                details={
+                    "control_type": "resolve_clue_discovery",
+                    "source_actor_id": source_action.actor_id,
+                    "source_player_action_id": source_action.action_id,
+                    "rule_check_receipt_action_id": receipt.action_id,
+                    "check_kind": check_kind,
+                    "check_label": check_label,
+                    "outcome": request.outcome.value,
+                    "clue_status": updated_clue.status.value,
+                },
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_clue_discovery_resolved",
+                language=effective_language,
+            )
+        except LookupError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "clue_not_found",
+                effective_language,
+                clue_ref=clue_id,
+            )
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="keeper_clue_discovery_not_found",
+                    message=message,
+                    scope="keeper_clue_discovery_target",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "state_conflict",
+                effective_language,
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="keeper_clue_discovery_conflict",
+                    message=message,
+                    scope="keeper_clue_discovery_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "keeper_clue_discovery_invalid",
+                effective_language,
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="keeper_clue_discovery_invalid",
+                    message=message,
+                    scope="keeper_clue_discovery_request",
+                    **error_context,
+                )
+            ) from exc
+        return KeeperClueDiscoveryResolutionResponse(
+            message=self._message(
+                "keeper_clue_discovery_recorded",
+                effective_language,
+            ),
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            clue_id=clue.clue_id,
+            clue_title=clue.title,
+            source_actor_id=source_action.actor_id,
+            source_actor_name=participant.display_name,
+            check_kind=check_kind,
+            check_label=check_label,
+            effective_roll_total=effective_roll_total,
+            effective_outcome=effective_outcome,
+            success=success,
+            outcome=request.outcome,
+            clue_state=updated_clue.model_copy(deep=True),
+            authoritative_event=authoritative_event,
+        )
+
     def update_keeper_npc_state(
         self,
         session_id: str,
@@ -11195,7 +11661,7 @@ class SessionService:
                 receipt_payload.get("rule_check_receipt_action_id")
                 or receipt.action_id
             )
-            if self._npc_social_receipt_has_open_push_workflow(
+            if self._rule_check_receipt_has_open_push_workflow(
                 session,
                 base_receipt_action_id=base_receipt_action_id,
             ):
@@ -11350,6 +11816,8 @@ class SessionService:
             authoritative_event.structured_payload = {
                 "type": KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
                 "control_type": "resolve_npc_social_interaction",
+                "resolves_player_actions": True,
+                "source_player_action_ids": [source_action.action_id],
                 "npc_id": npc.npc_id,
                 "npc_name": npc.name,
                 "npc_role": npc.role,
@@ -11460,7 +11928,7 @@ class SessionService:
         )
 
     @staticmethod
-    def _npc_social_receipt_has_open_push_workflow(
+    def _rule_check_receipt_has_open_push_workflow(
         session: SessionState,
         *,
         base_receipt_action_id: str,
@@ -14148,15 +14616,24 @@ class SessionService:
         language: LanguagePreference,
     ) -> list[ScenarioBeatTransitionRecord]:
         beats = session.scenario.beats
-        if not beats:
-            return []
-
         progress_state = session.progress_state
+        fail_forward_count_before = len(
+            progress_state.activated_fail_forward_clues
+        )
         transitions = self._collect_fail_forward_progress_transitions(
             session=session,
             authoritative_action=authoritative_action,
             language=language,
         )
+        fail_forward_changed = (
+            len(progress_state.activated_fail_forward_clues)
+            != fail_forward_count_before
+        )
+        if not beats:
+            if fail_forward_changed:
+                progress_state.last_updated_at = current_time
+            return transitions
+
         for beat in beats:
             if beat.beat_id in progress_state.completed_beats:
                 continue
@@ -14265,8 +14742,9 @@ class SessionService:
             language=language,
         )
         self._sync_beat_statuses(session)
-        if transitions:
+        if transitions or fail_forward_changed:
             progress_state.last_updated_at = current_time
+        if transitions:
             progress_state.transition_history.extend(
                 [transition.model_copy(deep=True) for transition in transitions]
             )
@@ -16921,6 +17399,22 @@ class SessionService:
             "scene_already_revealed": "场景“{title}”已公开",
             "clue_already_revealed": "线索“{title}”已公开",
             "keeper_clue_reveal_unconfirmed": "请先明确确认将这条线索公开给全桌。",
+            "keeper_clue_discovery_session_unavailable": "只有进行中或已暂停的会话才能裁定调查结果。",
+            "keeper_clue_discovery_unconfirmed": "请先明确确认这次线索发现裁定。",
+            "keeper_clue_discovery_already_resolved": "这条调查员声明已经完成线索裁定，不能重复应用。",
+            "keeper_clue_discovery_source_not_pending": "所选调查员声明不存在、已被裁定，或不属于当前待处理回合。",
+            "keeper_clue_discovery_source_not_public": "线索裁定只能绑定公开的调查员声明；私密行动请使用 Keeper 叙事。",
+            "keeper_clue_discovery_draft_pending": "这条声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
+            "keeper_clue_discovery_receipt_not_current": "所选检定回执不是这条声明当前有效的最终规则结果。",
+            "keeper_clue_discovery_check_required": "线索裁定必须绑定技能或属性检定回执。",
+            "keeper_clue_discovery_push_pending": "这条检定仍有孤注一掷请求或授权待处理；完成或取消后才能裁定线索。",
+            "keeper_clue_discovery_clue_unavailable": "线索“{title}”已经进入发现流程；请使用现有线索公开或分享控件继续处理。",
+            "keeper_clue_discovery_wrong_scene": "这条线索不属于当前场景，不能绑定为本次调查结果。",
+            "keeper_clue_discovery_core_fail_forward_required": "失败的核心线索检定不能裁定为完全没有新信息；请选择部分 fail-forward、仅行动者发现或全桌公开。",
+            "keeper_clue_discovery_partial_unsupported": "这条线索没有 fail-forward 或替代发现路径，不能裁定为部分 fail-forward。",
+            "keeper_clue_discovery_receipt_invalid": "检定回执缺少可验证的最终掷骰结果。",
+            "keeper_clue_discovery_recorded": "已由 Keeper 裁定线索发现结果；玩家声明现已完成。",
+            "keeper_clue_discovery_invalid": "线索发现裁定无效。",
             "keeper_npc_state_session_unavailable": "只有进行中或已暂停的会话才能更新 NPC 状态。",
             "keeper_npc_state_unconfirmed": "请先明确确认这次 NPC 状态更新。",
             "keeper_npc_state_not_found": "找不到 NPC：{npc_id}。",
@@ -17292,6 +17786,22 @@ class SessionService:
             "scene_already_revealed": "Scene {title} is already revealed",
             "clue_already_revealed": "Clue {title} is already revealed",
             "keeper_clue_reveal_unconfirmed": "Explicitly confirm before revealing this clue to the table.",
+            "keeper_clue_discovery_session_unavailable": "Only active or paused sessions accept investigation rulings.",
+            "keeper_clue_discovery_unconfirmed": "Explicitly confirm this clue discovery ruling first.",
+            "keeper_clue_discovery_already_resolved": "This investigator declaration already has a clue ruling and cannot be applied twice.",
+            "keeper_clue_discovery_source_not_pending": "The selected investigator declaration is missing, already resolved, or not part of the pending turn.",
+            "keeper_clue_discovery_source_not_public": "Clue rulings may only resolve public investigator declarations; use Keeper narration for private actions.",
+            "keeper_clue_discovery_draft_pending": "This declaration already has a pending AI draft; approve, edit, or reject it first.",
+            "keeper_clue_discovery_receipt_not_current": "The selected receipt is not the current effective rule result for this declaration.",
+            "keeper_clue_discovery_check_required": "Clue rulings require a skill or attribute check receipt.",
+            "keeper_clue_discovery_push_pending": "This check still has a pending pushed-check request or authorization; finish or cancel it before ruling on the clue.",
+            "keeper_clue_discovery_clue_unavailable": "Clue {title} has already entered discovery; continue with the existing clue reveal or sharing controls.",
+            "keeper_clue_discovery_wrong_scene": "This clue does not belong to the current scene and cannot be bound to this investigation result.",
+            "keeper_clue_discovery_core_fail_forward_required": "A failed core-clue check cannot result in no new information; choose partial fail-forward, private discovery, or party discovery.",
+            "keeper_clue_discovery_partial_unsupported": "This clue has no fail-forward or alternate discovery path and cannot use a partial fail-forward ruling.",
+            "keeper_clue_discovery_receipt_invalid": "The rule receipt lacks a verifiable effective roll result.",
+            "keeper_clue_discovery_recorded": "The Keeper resolved the clue discovery; the player declaration is complete.",
+            "keeper_clue_discovery_invalid": "The clue discovery ruling is invalid.",
             "keeper_npc_state_session_unavailable": "Only active or paused sessions accept NPC state updates.",
             "keeper_npc_state_unconfirmed": "Explicitly confirm this NPC state update first.",
             "keeper_npc_state_not_found": "NPC {npc_id} was not found.",
