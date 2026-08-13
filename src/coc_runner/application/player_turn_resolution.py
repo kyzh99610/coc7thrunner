@@ -15,10 +15,12 @@ from coc_runner.domain.models import (
     SessionStatus,
     SessionState,
 )
+from coc_runner.application.push_check_workflow import effective_rule_check_receipt
 
 
 PLAYER_DECLARATION_ACTION_TYPE = "free_text_action"
 KEEPER_NARRATION_ACTION_TYPE = "keeper_narration"
+KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE = "keeper_supervised_npc_social_resolution"
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +75,10 @@ def resolved_player_action_ids(session: SessionState) -> frozenset[str]:
         source_id
         for action in session.authoritative_actions
         if action.source_type == AuthoritativeActionSource.MANUAL_OPERATOR
-        and action.structured_action.get("type") == KEEPER_NARRATION_ACTION_TYPE
+        and action.structured_action.get("type") in {
+            KEEPER_NARRATION_ACTION_TYPE,
+            KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+        }
         and action.structured_action.get("resolves_player_actions") is True
         for source_id in extract_source_player_action_ids(action.structured_action)
     )
@@ -97,7 +102,7 @@ def inspect_player_turn(session: SessionState) -> PlayerTurnBatch:
         and action.action_id not in resolved_source_ids
     )
     source_action_by_id = {action.action_id: action for action in source_actions}
-    rule_check_receipts = tuple(
+    initial_rule_check_receipts = tuple(
         action
         for action in session.authoritative_actions
         if action.source_type == AuthoritativeActionSource.HUMAN_PLAYER
@@ -110,6 +115,10 @@ def inspect_player_turn(session: SessionState) -> PlayerTurnBatch:
         )
         is not None
         and source_action.actor_id == action.actor_id
+    )
+    rule_check_receipts = tuple(
+        effective_rule_check_receipt(session.authoritative_actions, receipt)
+        for receipt in initial_rule_check_receipts
     )
     submitted_actor_ids = tuple(
         dict.fromkeys(action.actor_id for action in source_actions)

@@ -160,6 +160,8 @@ from coc_runner.domain.models import (
     KeeperNarrationRequest,
     KeeperNpcStateRequest,
     KeeperNpcStateResponse,
+    KeeperNpcSocialResolutionRequest,
+    KeeperNpcSocialResolutionResponse,
     KeeperSceneTransitionRequest,
     KeeperSceneTransitionResponse,
     KeeperWorldTimeAdvanceRequest,
@@ -313,6 +315,8 @@ from coc_runner.application.luck_spend_workflow import (
 )
 from coc_runner.application.push_check_workflow import (
     has_open_push_check_workflow,
+    pending_push_check_authorizations,
+    pending_push_check_requests,
     require_pending_push_check_authorization,
     require_pending_push_check_request,
     require_pushable_rule_check_receipt,
@@ -320,7 +324,17 @@ from coc_runner.application.push_check_workflow import (
 )
 from coc_runner.application.player_turn_resolution import (
     KEEPER_NARRATION_ACTION_TYPE,
+    KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
     inspect_player_turn,
+)
+from coc_runner.domain.npc_social import (
+    COC7_NPC_SOCIAL_RULE_REFERENCE,
+    COC7_NPC_SOCIAL_SHEET_REFERENCE,
+    NPC_SOCIAL_HOUSE_RULE_REFERENCE,
+    NpcSocialCheckMode,
+    NpcSocialOutcomeKind,
+    classify_npc_social_skill,
+    npc_social_outcome_allowed,
 )
 from coc_runner.application.clue_share_workflow import (
     matching_pending_clue_share_request,
@@ -11073,6 +11087,394 @@ class SessionService:
             authoritative_event=authoritative_event,
         )
 
+    def resolve_keeper_npc_social_interaction(
+        self,
+        session_id: str,
+        npc_id: str,
+        request: KeeperNpcSocialResolutionRequest,
+    ) -> KeeperNpcSocialResolutionResponse:
+        session, effective_language, error_context = self._load_keeper_live_control_context(
+            session_id,
+            request,
+        )
+        error_context.update(
+            {
+                "npc_id": npc_id,
+                "source_player_action_id": request.source_player_action_id,
+                "rule_check_receipt_action_id": request.rule_check_receipt_action_id,
+                "expected_state_version": request.expected_state_version,
+            }
+        )
+        try:
+            if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+                raise ValueError(
+                    self._message("keeper_npc_social_session_unavailable", effective_language)
+                )
+            if not request.resolution_confirmed:
+                raise ValueError(
+                    self._message("keeper_npc_social_unconfirmed", effective_language)
+                )
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            if any(
+                action.source_type == AuthoritativeActionSource.MANUAL_OPERATOR
+                and action.structured_action.get("type")
+                == KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE
+                and request.source_player_action_id
+                in {
+                    str(value)
+                    for value in action.structured_action.get(
+                        "source_player_action_ids",
+                        [],
+                    )
+                }
+                for action in session.authoritative_actions
+            ):
+                raise ConflictError(
+                    self._message("keeper_npc_social_already_resolved", effective_language)
+                )
+
+            turn_batch = inspect_player_turn(session)
+            source_action = next(
+                (
+                    action
+                    for action in turn_batch.source_actions
+                    if action.action_id == request.source_player_action_id
+                ),
+                None,
+            )
+            if source_action is None:
+                raise ValueError(
+                    self._message("keeper_npc_social_source_not_pending", effective_language)
+                )
+            if source_action.visibility_scope != VisibilityScope.PUBLIC:
+                raise ValueError(
+                    self._message("keeper_npc_social_source_not_public", effective_language)
+                )
+            if request.source_player_action_id in set(
+                turn_batch.pending_draft_source_ids
+            ):
+                raise ConflictError(
+                    self._message("keeper_npc_social_draft_pending", effective_language)
+                )
+            receipt = next(
+                (
+                    action
+                    for action in turn_batch.rule_check_receipts
+                    if action.action_id == request.rule_check_receipt_action_id
+                    and str(
+                        action.structured_action.get("source_player_action_id") or ""
+                    )
+                    == request.source_player_action_id
+                ),
+                None,
+            )
+            if receipt is None:
+                raise ValueError(
+                    self._message("keeper_npc_social_receipt_not_current", effective_language)
+                )
+            receipt_payload = receipt.structured_action
+            if receipt_payload.get("check_kind") != "skill":
+                raise ValueError(
+                    self._message("keeper_npc_social_skill_required", effective_language)
+                )
+            check_label = str(receipt_payload.get("check_label") or "").strip()
+            check_mode = classify_npc_social_skill(check_label)
+            if check_mode is None:
+                raise ValueError(
+                    self._message(
+                        "keeper_npc_social_skill_not_supported",
+                        effective_language,
+                        skill_name=check_label,
+                    )
+                )
+            base_receipt_action_id = str(
+                receipt_payload.get("rule_check_receipt_action_id")
+                or receipt.action_id
+            )
+            if self._npc_social_receipt_has_open_push_workflow(
+                session,
+                base_receipt_action_id=base_receipt_action_id,
+            ):
+                raise ConflictError(
+                    self._message("keeper_npc_social_push_pending", effective_language)
+                )
+            if not npc_social_outcome_allowed(mode=check_mode, outcome=request.outcome):
+                raise ValueError(
+                    self._message("keeper_npc_social_outcome_invalid", effective_language)
+                )
+
+            npc = next(
+                (item for item in session.scenario.npcs if item.npc_id == npc_id),
+                None,
+            )
+            if npc is None:
+                raise LookupError(
+                    self._message("keeper_npc_state_not_found", effective_language, npc_id=npc_id)
+                )
+            current_time = datetime.now(timezone.utc)
+            self._ensure_session_canonical_state(session, current_time=current_time)
+            npc_runtime = session.canonical_state.npc_runtime.get(npc_id)
+            if npc_runtime is None:
+                raise LookupError(
+                    self._message("keeper_npc_state_not_found", effective_language, npc_id=npc_id)
+                )
+            if not npc_runtime.known_to_investigators:
+                raise ValueError(
+                    self._message("keeper_npc_social_npc_hidden", effective_language)
+                )
+            if (
+                not npc_runtime.present_in_scene
+                or npc_runtime.active_scene_id != session.current_scene.scene_id
+            ):
+                raise ValueError(
+                    self._message("keeper_npc_social_npc_absent", effective_language)
+                )
+            if (
+                check_mode == NpcSocialCheckMode.INSIGHT
+                and request.stance != npc_runtime.stance
+            ):
+                raise ValueError(
+                    self._message("keeper_npc_social_insight_stance_change", effective_language)
+                )
+            if (
+                request.outcome == NpcSocialOutcomeKind.NO_CHANGE
+                and request.stance != npc_runtime.stance
+            ):
+                raise ValueError(
+                    self._message("keeper_npc_social_no_change_stance_change", effective_language)
+                )
+
+            participant = self._get_participant(
+                session,
+                source_action.actor_id,
+                language=effective_language,
+            )
+            roll = receipt_payload.get("roll") or {}
+            effective_roll_total = int(
+                receipt_payload.get("effective_roll_total")
+                or roll.get("total")
+                or 0
+            )
+            effective_outcome = str(
+                receipt_payload.get("effective_outcome")
+                or roll.get("outcome")
+                or ""
+            )
+            if not 1 <= effective_roll_total <= 100 or not effective_outcome:
+                raise ValueError(
+                    self._message("keeper_npc_social_receipt_invalid", effective_language)
+                )
+            success = bool(receipt_payload.get("success"))
+            previous_stance = npc_runtime.stance
+            event_text = (
+                f"{participant.display_name} 与 {npc.name} 的互动由 Keeper 裁定："
+                f"{request.public_response}"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    f"The Keeper resolved {participant.display_name}'s interaction with "
+                    f"{npc.name}: {request.public_response}"
+                )
+            )
+            authoritative_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.KP_ONLY,
+                visible_to=[],
+                text=event_text,
+                structured_action={
+                    "type": KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+                    "control_type": "resolve_npc_social_interaction",
+                    "resolves_player_actions": True,
+                    "source_player_action_ids": [source_action.action_id],
+                    "rule_check_receipt_action_id": receipt.action_id,
+                    "source_actor_id": source_action.actor_id,
+                    "npc_id": npc.npc_id,
+                    "npc_name": npc.name,
+                    "check_kind": "skill",
+                    "check_label": check_label,
+                    "check_mode": check_mode.value,
+                    "target_value": int(receipt_payload.get("target_value") or 0),
+                    "effective_roll_total": effective_roll_total,
+                    "effective_outcome": effective_outcome,
+                    "success": success,
+                    "outcome": request.outcome.value,
+                    "previous_stance": previous_stance,
+                    "stance": request.stance,
+                    "public_response": request.public_response,
+                    "keeper_decided": True,
+                    "automatic_social_outcome_applied": False,
+                    "clue_visibility_changed": False,
+                    "scene_transitioned": False,
+                    "world_time_advanced": False,
+                    "rule_references": [
+                        COC7_NPC_SOCIAL_RULE_REFERENCE,
+                        COC7_NPC_SOCIAL_SHEET_REFERENCE,
+                        NPC_SOCIAL_HOUSE_RULE_REFERENCE,
+                    ],
+                },
+                effects=ActionEffects(
+                    npc_state_effects=[
+                        NpcStateEffect(
+                            npc_id=npc.npc_id,
+                            stance=request.stance,
+                            known_to_investigators=True,
+                            present_in_current_scene=True,
+                        )
+                    ]
+                ),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                review_summary=(
+                    "Keeper explicitly interpreted the deterministic check and confirmed "
+                    "the public NPC response. No automatic social outcome was applied."
+                ),
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._apply_authoritative_action(
+                session=session,
+                authoritative_action=authoritative_action,
+                event_type=EventType.MANUAL_ACTION,
+                language=effective_language,
+                current_time=current_time,
+            )
+            updated_runtime = session.canonical_state.npc_runtime[npc.npc_id]
+            authoritative_event.visibility_scope = VisibilityScope.PUBLIC
+            authoritative_event.visible_to = []
+            authoritative_event.text = event_text
+            authoritative_event.structured_payload = {
+                "type": KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+                "control_type": "resolve_npc_social_interaction",
+                "npc_id": npc.npc_id,
+                "npc_name": npc.name,
+                "npc_role": npc.role,
+                "source_actor_id": source_action.actor_id,
+                "source_actor_name": participant.display_name,
+                "source_player_action_id": source_action.action_id,
+                "rule_check_receipt_action_id": receipt.action_id,
+                "check_label": check_label,
+                "check_mode": check_mode.value,
+                "target_value": int(receipt_payload.get("target_value") or 0),
+                "effective_roll_total": effective_roll_total,
+                "effective_outcome": effective_outcome,
+                "success": success,
+                "outcome": request.outcome.value,
+                "previous_stance": previous_stance,
+                "stance": updated_runtime.stance,
+                "public_response": request.public_response,
+                "keeper_decided": True,
+                "automatic_social_outcome_applied": False,
+            }
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=npc.npc_id,
+                current_time=current_time,
+                details={
+                    "control_type": "resolve_npc_social_interaction",
+                    "source_actor_id": source_action.actor_id,
+                    "source_player_action_id": source_action.action_id,
+                    "rule_check_receipt_action_id": receipt.action_id,
+                    "check_label": check_label,
+                    "check_mode": check_mode.value,
+                    "outcome": request.outcome.value,
+                    "previous_stance": previous_stance,
+                    "stance": updated_runtime.stance,
+                },
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_npc_social_resolved",
+                language=effective_language,
+            )
+        except LookupError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "keeper_npc_state_not_found",
+                effective_language,
+                npc_id=npc_id,
+            )
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="keeper_npc_social_not_found",
+                    message=message,
+                    scope="keeper_npc_social_target",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "state_conflict",
+                effective_language,
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="keeper_npc_social_conflict",
+                    message=message,
+                    scope="keeper_npc_social_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "keeper_npc_social_invalid",
+                effective_language,
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="keeper_npc_social_invalid",
+                    message=message,
+                    scope="keeper_npc_social_request",
+                    **error_context,
+                )
+            ) from exc
+        return KeeperNpcSocialResolutionResponse(
+            message=self._message(
+                "keeper_npc_social_recorded",
+                effective_language,
+                name=npc.name,
+            ),
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            npc_id=npc.npc_id,
+            npc_name=npc.name,
+            source_actor_id=source_action.actor_id,
+            source_actor_name=participant.display_name,
+            check_label=check_label,
+            check_mode=check_mode,
+            effective_roll_total=effective_roll_total,
+            effective_outcome=effective_outcome,
+            success=success,
+            outcome=request.outcome,
+            npc_state=updated_runtime.model_copy(deep=True),
+            authoritative_event=authoritative_event,
+        )
+
+    @staticmethod
+    def _npc_social_receipt_has_open_push_workflow(
+        session: SessionState,
+        *,
+        base_receipt_action_id: str,
+    ) -> bool:
+        open_items = (
+            *pending_push_check_requests(session.authoritative_actions),
+            *pending_push_check_authorizations(session.authoritative_actions),
+        )
+        return any(
+            str(item.structured_action.get("rule_check_receipt_action_id") or "")
+            == base_receipt_action_id
+            for item in open_items
+        )
+
     def reveal_keeper_scene(
         self,
         session_id: str,
@@ -13380,7 +13782,10 @@ class SessionService:
         if authoritative_action.effects.npc_state_effects and (
             authoritative_action.source_type != AuthoritativeActionSource.MANUAL_OPERATOR
             or authoritative_action.structured_action.get("type")
-            != "keeper_supervised_npc_state_update"
+            not in {
+                "keeper_supervised_npc_state_update",
+                KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+            }
         ):
             raise ValueError("npc_state_mutation_requires_keeper_supervised_control")
         authoritative_action.effects = self._expand_effects_with_triggers(
@@ -16524,6 +16929,24 @@ class SessionService:
             "keeper_npc_state_recorded": "已记录 {name} 的 NPC 状态：{stance}。",
             "keeper_npc_state_public_event": "{name}：{note}",
             "keeper_npc_state_invalid": "NPC 状态更新无效。",
+            "keeper_npc_social_session_unavailable": "只有进行中或已暂停的会话才能裁定 NPC 互动。",
+            "keeper_npc_social_unconfirmed": "请先明确确认这次 NPC 互动裁定。",
+            "keeper_npc_social_already_resolved": "这条调查员声明已经完成 NPC 互动裁定，不能重复应用。",
+            "keeper_npc_social_source_not_pending": "所选调查员声明不存在、已被裁定，或不属于当前待处理回合。",
+            "keeper_npc_social_source_not_public": "NPC 互动裁定会改变全桌可见状态，因此只能绑定公开的调查员声明。",
+            "keeper_npc_social_draft_pending": "这条声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
+            "keeper_npc_social_receipt_not_current": "所选检定回执不是这条声明当前有效的最终规则结果。",
+            "keeper_npc_social_skill_required": "NPC 互动裁定必须绑定技能检定，不能绑定属性检定。",
+            "keeper_npc_social_skill_not_supported": "技能“{skill_name}”不是受支持的社交影响或心理学检定。",
+            "keeper_npc_social_push_pending": "这条检定仍有孤注一掷请求或授权待处理；完成或取消后才能裁定 NPC 反应。",
+            "keeper_npc_social_outcome_invalid": "所选裁定类型不适用于这项技能；心理学只记录洞察，不改变他人态度。",
+            "keeper_npc_social_npc_hidden": "请先由 Keeper 公开该 NPC，再记录全桌可见的互动结果。",
+            "keeper_npc_social_npc_absent": "该 NPC 当前不在本场景，不能作为这条现场互动的目标。",
+            "keeper_npc_social_insight_stance_change": "心理学用于洞察或对抗，不能直接改变 NPC 态度。",
+            "keeper_npc_social_no_change_stance_change": "裁定为“不改变态度”时，NPC stance 必须保持原值。",
+            "keeper_npc_social_receipt_invalid": "检定回执缺少可验证的最终掷骰结果。",
+            "keeper_npc_social_recorded": "已由 Keeper 裁定与 {name} 的互动；玩家声明现已完成。",
+            "keeper_npc_social_invalid": "NPC 互动裁定无效。",
             "keeper_live_control_completed": "当前会话已完成，不能继续执行实时控场操作。",
             "state_conflict": "会话状态版本冲突，请重新加载后再试",
             "database_temporarily_busy": "本地数据库正忙，请重新加载后再试",
@@ -16877,6 +17300,24 @@ class SessionService:
             "keeper_npc_state_recorded": "Recorded NPC state for {name}: {stance}.",
             "keeper_npc_state_public_event": "{name}: {note}",
             "keeper_npc_state_invalid": "The NPC state update is invalid.",
+            "keeper_npc_social_session_unavailable": "Only active or paused sessions accept NPC interaction rulings.",
+            "keeper_npc_social_unconfirmed": "Explicitly confirm this NPC interaction ruling first.",
+            "keeper_npc_social_already_resolved": "This investigator declaration already has an NPC interaction ruling and cannot be applied twice.",
+            "keeper_npc_social_source_not_pending": "The selected investigator declaration is missing, already resolved, or not part of the pending turn.",
+            "keeper_npc_social_source_not_public": "NPC interaction rulings change table-visible state and may only resolve public investigator declarations.",
+            "keeper_npc_social_draft_pending": "This declaration already has a pending AI draft; approve, edit, or reject it first.",
+            "keeper_npc_social_receipt_not_current": "The selected receipt is not the current effective rule result for this declaration.",
+            "keeper_npc_social_skill_required": "NPC interaction rulings require a skill check, not an attribute check.",
+            "keeper_npc_social_skill_not_supported": "Skill {skill_name} is not a supported influence or Psychology check.",
+            "keeper_npc_social_push_pending": "This check still has a pending pushed-check request or authorization; finish or cancel it before ruling on the NPC response.",
+            "keeper_npc_social_outcome_invalid": "The selected ruling does not apply to this skill; Psychology records insight and does not directly change another person's stance.",
+            "keeper_npc_social_npc_hidden": "The Keeper must disclose this NPC before recording a table-visible interaction outcome.",
+            "keeper_npc_social_npc_absent": "This NPC is not present in the current scene and cannot be the target of this interaction.",
+            "keeper_npc_social_insight_stance_change": "Psychology provides insight or opposition and cannot directly change an NPC stance.",
+            "keeper_npc_social_no_change_stance_change": "An outcome of no change must preserve the NPC's existing stance.",
+            "keeper_npc_social_receipt_invalid": "The rule receipt lacks a verifiable effective roll result.",
+            "keeper_npc_social_recorded": "The Keeper resolved the interaction with {name}; the player declaration is complete.",
+            "keeper_npc_social_invalid": "The NPC interaction ruling is invalid.",
             "keeper_live_control_completed": "This session is completed and no longer accepts keeper live control actions.",
             "state_conflict": "Session state version conflict, reload and try again",
             "database_temporarily_busy": "The local database is busy; reload and try again",

@@ -34,6 +34,10 @@ from coc_runner.domain.investigator_finances import (
     InvestigatorLivingStandard,
     InvestigatorPurchaseResolutionKind,
 )
+from coc_runner.domain.npc_social import (
+    NpcSocialCheckMode,
+    NpcSocialOutcomeKind,
+)
 from coc_runner.domain.world_time import MAX_KEEPER_TIME_ADVANCE_MINUTES
 
 
@@ -3258,6 +3262,48 @@ class KeeperNpcStateResponse(BaseModel):
     language_preference: LanguagePreference
     npc_id: str
     npc_name: str
+    npc_state: NpcRuntimeState
+    authoritative_event: SessionEvent
+
+
+class KeeperNpcSocialResolutionRequest(KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1)
+    source_player_action_id: str = Field(min_length=1, max_length=120)
+    rule_check_receipt_action_id: str = Field(min_length=1, max_length=120)
+    outcome: NpcSocialOutcomeKind
+    stance: str = Field(min_length=1, max_length=120)
+    public_response: str = Field(min_length=1, max_length=600)
+    resolution_confirmed: bool
+
+    @field_validator(
+        "source_player_action_id",
+        "rule_check_receipt_action_id",
+        "stance",
+        "public_response",
+    )
+    @classmethod
+    def normalize_keeper_npc_social_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("NPC social resolution text must not be blank")
+        return normalized
+
+
+class KeeperNpcSocialResolutionResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    npc_id: str
+    npc_name: str
+    source_actor_id: str
+    source_actor_name: str
+    check_label: str
+    check_mode: NpcSocialCheckMode
+    effective_roll_total: int = Field(ge=1, le=100)
+    effective_outcome: str
+    success: bool
+    outcome: NpcSocialOutcomeKind
     npc_state: NpcRuntimeState
     authoritative_event: SessionEvent
 

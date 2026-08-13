@@ -94,6 +94,7 @@ from coc_runner.application.local_llm_service import (
 )
 from coc_runner.application.player_turn_resolution import (
     KEEPER_NARRATION_ACTION_TYPE,
+    KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
     build_player_turn_token,
     extract_source_player_action_ids,
     inspect_player_turn,
@@ -122,6 +123,14 @@ from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
     COC7_INVESTIGATOR_SHEET_REFERENCE,
     format_usd_cents,
+)
+from coc_runner.domain.npc_social import (
+    COC7_NPC_SOCIAL_RULE_REFERENCE,
+    COC7_NPC_SOCIAL_SHEET_REFERENCE,
+    NPC_SOCIAL_HOUSE_RULE_REFERENCE,
+    NpcSocialCheckMode,
+    NpcSocialOutcomeKind,
+    classify_npc_social_skill,
 )
 from coc_runner.domain.world_time import format_elapsed_minutes, format_world_time
 from coc_runner.domain.models import (
@@ -156,6 +165,7 @@ from coc_runner.domain.models import (
     KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
     KeeperClueRevealRequest,
     KeeperNpcStateRequest,
+    KeeperNpcSocialResolutionRequest,
     KeeperPromptStatus,
     KeeperMagicPointRecoveryRequest,
     KeeperNarrationRequest,
@@ -1425,9 +1435,27 @@ def _roll_outcome_label(outcome_value: Any) -> str:
         "extreme_success": "极难成功",
         "hard_success": "困难成功",
         "regular_success": "成功",
+        "success": "成功",
         "failure": "失败",
         "fumble": "大失败",
     }.get(str(outcome_value or ""), str(outcome_value or "未知"))
+
+
+def _effective_rule_check_display(
+    structured_action: dict[str, Any],
+) -> tuple[int | str, str]:
+    roll = (
+        structured_action.get("roll")
+        if isinstance(structured_action.get("roll"), dict)
+        else {}
+    )
+    total = structured_action.get("effective_roll_total") or roll.get("total") or "—"
+    outcome = str(
+        structured_action.get("effective_outcome")
+        or roll.get("outcome")
+        or ""
+    )
+    return total, outcome
 
 
 def _attack_resolution_label(resolution_value: Any) -> str:
@@ -12143,13 +12171,15 @@ def _render_keeper_narration_controls(
         receipt_copy = ""
         if receipt is not None:
             structured = receipt.get("structured_action") or {}
-            roll = structured.get("roll") or {}
+            effective_total, effective_outcome = _effective_rule_check_display(
+                structured
+            )
             receipt_copy = (
                 '<span class="helper"><strong>确定性检定：</strong>'
                 f"{escape(str(structured.get('check_label') or '检定'))} "
-                f"{escape(str(roll.get('total') or '—'))}/"
+                f"{escape(str(effective_total))}/"
                 f"{escape(str(structured.get('target_value') or '—'))} · "
-                f"{escape(_roll_outcome_label(roll.get('outcome')))}。"
+                f"{escape(_roll_outcome_label(effective_outcome))}。"
                 "检定数值不会被这段叙事改写。</span>"
             )
         draft_pending = action_id in pending_draft_source_ids
@@ -12343,6 +12373,201 @@ def _render_keeper_clue_reveal_controls(
         <div class="list-head"><h3>线索裁定与公开</h3><span class="tag">Keeper 明确确认</span></div>
         <p>检查当前场景相关线索，并在调查员确实获得信息后明确公开。核心线索提供 fail-forward 提示，不会因一次失败永久消失。</p>
         <p class="meta-line">公开会更新 authoritative clue state，并可能按模组规则完成 beat、解锁场景或加入 Keeper prompt；不会自动裁定玩家声明，也不会推进时钟、调用 AI 或修改未声明的角色数值。</p>
+        <div class="card-list">{cards_html}</div>
+      </article>
+    """
+
+
+def _npc_social_outcome_options(mode: NpcSocialCheckMode) -> str:
+    labels = {
+        NpcSocialOutcomeKind.NO_CHANGE: "不改变态度 / 仅记录反应",
+        NpcSocialOutcomeKind.LIMITED_COOPERATION: "有限配合",
+        NpcSocialOutcomeKind.OPPORTUNITY_OPENED: "打开机会",
+        NpcSocialOutcomeKind.REFUSED: "拒绝",
+        NpcSocialOutcomeKind.BACKFIRED: "反感或恶化",
+        NpcSocialOutcomeKind.INSIGHT_OBTAINED: "获得洞察",
+    }
+    outcomes = (
+        (
+            NpcSocialOutcomeKind.NO_CHANGE,
+            NpcSocialOutcomeKind.INSIGHT_OBTAINED,
+        )
+        if mode == NpcSocialCheckMode.INSIGHT
+        else (
+            NpcSocialOutcomeKind.NO_CHANGE,
+            NpcSocialOutcomeKind.LIMITED_COOPERATION,
+            NpcSocialOutcomeKind.OPPORTUNITY_OPENED,
+            NpcSocialOutcomeKind.REFUSED,
+            NpcSocialOutcomeKind.BACKFIRED,
+        )
+    )
+    return "".join(
+        f'<option value="{escape(outcome.value, quote=True)}">'
+        f"{escape(labels[outcome])}</option>"
+        for outcome in outcomes
+    )
+
+
+def _render_keeper_npc_social_resolution_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+    push_check_workflow: dict[str, list[dict[str, Any]]],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_status = str(snapshot.get("status") or "")
+    participants = [
+        participant
+        for participant in snapshot.get("participants") or []
+        if isinstance(participant, dict)
+    ]
+    participant_by_id = _participant_map(participants)
+    turn_status = snapshot.get("player_turn_status") or {}
+    pending_action_by_id = {
+        str(action.get("action_id") or ""): action
+        for action in turn_status.get("pending_actions") or []
+        if isinstance(action, dict) and action.get("action_id")
+    }
+    pending_draft_source_ids = {
+        str(source_id)
+        for source_id in turn_status.get("pending_draft_source_ids") or []
+    }
+    open_push_receipt_ids = {
+        str((item.get("receipt") or {}).get("action_id") or "")
+        for item in (
+            *(push_check_workflow.get("pending_requests") or []),
+            *(push_check_workflow.get("pending_authorizations") or []),
+        )
+        if isinstance(item, dict)
+    }
+    scenario = snapshot.get("scenario") or {}
+    current_scene_id = str((snapshot.get("current_scene") or {}).get("scene_id") or "")
+    runtime_by_id = (snapshot.get("canonical_state") or {}).get("npc_runtime") or {}
+    eligible_npcs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for npc in scenario.get("npcs") or []:
+        if not isinstance(npc, dict):
+            continue
+        npc_id = str(npc.get("npc_id") or "")
+        runtime = runtime_by_id.get(npc_id) or {}
+        if (
+            npc_id
+            and bool(runtime.get("known_to_investigators"))
+            and bool(runtime.get("present_in_scene"))
+            and str(runtime.get("active_scene_id") or "") == current_scene_id
+        ):
+            eligible_npcs.append((npc, runtime))
+
+    cards: list[str] = []
+    for receipt in turn_status.get("rule_check_receipts") or []:
+        if not isinstance(receipt, dict):
+            continue
+        structured = receipt.get("structured_action") or {}
+        if not isinstance(structured, dict) or structured.get("check_kind") != "skill":
+            continue
+        check_label = str(structured.get("check_label") or "").strip()
+        check_mode = classify_npc_social_skill(check_label)
+        if check_mode is None:
+            continue
+        source_action_id = str(structured.get("source_player_action_id") or "")
+        source_action = pending_action_by_id.get(source_action_id)
+        if (
+            source_action is None
+            or source_action.get("visibility_scope") != "public"
+            or source_action_id in pending_draft_source_ids
+        ):
+            continue
+        actor_id = str(source_action.get("actor_id") or "")
+        actor_name = str(
+            (participant_by_id.get(actor_id) or {}).get("display_name") or actor_id
+        )
+        receipt_action_id = str(receipt.get("action_id") or "")
+        base_receipt_action_id = str(
+            structured.get("rule_check_receipt_action_id") or receipt_action_id
+        )
+        effective_total, effective_outcome = _effective_rule_check_display(structured)
+        check_summary = (
+            f"{check_label} {effective_total}/"
+            f"{structured.get('target_value') or '—'} · "
+            f"{_roll_outcome_label(effective_outcome)}"
+        )
+        if base_receipt_action_id in open_push_receipt_ids:
+            cards.append(
+                f"""
+                <article class="list-card keeper-npc-social-card">
+                  <div class="list-head"><h4>{escape(actor_name)} · {escape(check_summary)}</h4><span class="tag warn">孤注一掷待处理</span></div>
+                  <p>{escape(_excerpt(source_action.get('text'), limit=220))}</p>
+                  <p class="helper">先完成或取消该检定的孤注一掷请求；在最终规则结果确定前不能裁定 NPC 反应。</p>
+                </article>
+                """
+            )
+            continue
+        target_forms: list[str] = []
+        for npc, runtime in eligible_npcs:
+            npc_id = str(npc.get("npc_id") or "")
+            npc_name = str(npc.get("name") or npc_id)
+            stance = str(runtime.get("stance") or npc.get("initial_attitude") or "neutral")
+            if check_mode == NpcSocialCheckMode.INSIGHT:
+                stance_control = (
+                    f'<input type="hidden" name="stance" value="{escape(stance, quote=True)}" />'
+                    f'<p class="helper">心理学只记录洞察；NPC 态度保持为 <strong>{escape(stance)}</strong>。</p>'
+                )
+                mode_copy = "洞察"
+            else:
+                stance_control = f"""
+                  <label>裁定后的公开态度 / stance
+                    <input type="text" name="stance" value="{escape(stance, quote=True)}" maxlength="120" required />
+                  </label>
+                """
+                mode_copy = "社交影响"
+            target_forms.append(
+                f"""
+                <form class="form-stack keeper-npc-social-form" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs/{escape(npc_id, quote=True)}/social-resolution">
+                  <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                  <input type="hidden" name="source_player_action_id" value="{escape(source_action_id, quote=True)}" />
+                  <input type="hidden" name="rule_check_receipt_action_id" value="{escape(receipt_action_id, quote=True)}" />
+                  <div class="list-head"><h5>目标：{escape(npc_name)}</h5><span class="tag">{escape(mode_copy)}</span></div>
+                  <label>Keeper 裁定
+                    <select name="outcome" required>{_npc_social_outcome_options(check_mode)}</select>
+                  </label>
+                  {stance_control}
+                  <label>公开反应（全桌可见）
+                    <textarea name="public_response" maxlength="600" rows="3" placeholder="只写 NPC 此刻可见、可听的回应；不要写动机、秘密或私密标签。" required></textarea>
+                  </label>
+                  <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> Keeper 确认结合最终检定回执裁定 NPC 反应，并关闭这条玩家声明</label>
+                  <button class="button-button secondary" type="submit">确认 NPC 社交裁定</button>
+                </form>
+                """
+            )
+        target_html = (
+            "".join(target_forms)
+            if target_forms
+            else '<p class="empty">当前没有已公开且在本场景的 NPC；请先在“NPC 状态与在场”中登记。</p>'
+        )
+        cards.append(
+            f"""
+            <article class="list-card keeper-npc-social-card" data-source-action-id="{escape(source_action_id, quote=True)}">
+              <div class="list-head"><h4>{escape(actor_name)} · {escape(check_summary)}</h4><span class="tag">最终有效回执</span></div>
+              <p>{escape(_excerpt(source_action.get('text'), limit=220))}</p>
+              <p class="helper">骰点是 Keeper 裁定的证据，不会自动改变 NPC；即使成功，NPC 的动机、边界与可提供内容仍由 Keeper 决定。</p>
+              <div class="card-list">{target_html}</div>
+            </article>
+            """
+        )
+
+    if session_status not in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}:
+        cards_html = '<p class="meta-line">只有进行中或已暂停的会话才能裁定 NPC 互动。</p>'
+    else:
+        cards_html = "".join(cards) or (
+            '<p class="empty">当前没有可裁定的公开社交声明。调查员先声明行动并完成取悦、话术、恐吓、说服或心理学检定后，这里会出现最终回执。</p>'
+        )
+    return f"""
+      <article id="keeper-npc-social-resolution" class="list-card">
+        <div class="list-head"><h3>NPC 社交裁定</h3><span class="tag">Keeper 明确确认</span></div>
+        <p>把调查员的公开声明、确定性技能回执与一个当前在场 NPC 绑定，由 Keeper 决定对方如何回应以及态度是否变化。</p>
+        <p class="helper">规则锚点：{escape(COC7_NPC_SOCIAL_RULE_REFERENCE)}；{escape(COC7_NPC_SOCIAL_SHEET_REFERENCE)}；{escape(NPC_SOCIAL_HOUSE_RULE_REFERENCE)}。</p>
+        <p class="meta-line">取悦（魅惑）、话术、恐吓和说服可影响合作或机会，但不抹除 NPC 动机与边界；心理学只提供洞察。不会自动公开线索、切换场景、推进时间、调用 AI 或修改角色数值。</p>
         <div class="card-list">{cards_html}</div>
       </article>
     """
@@ -12835,6 +13060,23 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 f"当前场景在场：{_bool_label(npc_state.get('present_in_scene'))}",
                 f"state_version：{payload.get('state_version') or '—'}",
                 "这是 Keeper 明确确认的状态记录；没有调用 AI，也不替代社交技能检定或 Keeper 裁定。",
+            ],
+        )
+    if kind == "keeper_npc_social":
+        npc_state = payload.get("npc_state") or {}
+        return _render_feedback_panel(
+            title="NPC 社交互动已由 Keeper 裁定",
+            lines=[
+                str(payload.get("message") or ""),
+                f"调查员：{payload.get('source_actor_name') or payload.get('source_actor_id') or '—'}",
+                f"NPC：{payload.get('npc_name') or payload.get('npc_id') or '—'}",
+                f"最终回执：{payload.get('check_label') or '检定'} "
+                f"{payload.get('effective_roll_total') or '—'} · "
+                f"{_roll_outcome_label(payload.get('effective_outcome'))}",
+                f"Keeper 裁定：{payload.get('outcome') or '—'}",
+                f"当前态度：{npc_state.get('stance') or '—'}",
+                f"state_version：{payload.get('state_version') or '—'}",
+                "玩家声明已关闭；没有调用 AI，也没有自动公开线索、切换场景或推进游戏内时间。",
             ],
         )
     if kind == "draft_review":
@@ -14398,6 +14640,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_narration_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_npc_social_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_development_controls(session_id=session_id, snapshot=snapshot)}
@@ -16173,13 +16416,13 @@ def _render_investigator_turn_status(
     own_rule_check_copy = ""
     if own_rule_check is not None:
         rule_payload = own_rule_check.get("structured_payload") or {}
-        roll_payload = rule_payload.get("roll") or {}
+        effective_total, effective_outcome = _effective_rule_check_display(rule_payload)
         own_rule_check_copy = (
             '<p class="helper"><strong>规则检定已记录：</strong>'
             f"{escape(str(rule_payload.get('check_label') or '检定'))} "
-            f"{escape(str(roll_payload.get('total') or '—'))}/"
+            f"{escape(str(effective_total))}/"
             f"{escape(str(rule_payload.get('target_value') or '—'))} · "
-            f"{escape(_roll_outcome_label(roll_payload.get('outcome')))}。"
+            f"{escape(_roll_outcome_label(effective_outcome))}。"
             "叙事后果仍待 Keeper 审查。</p>"
         )
     latest_player = next(
@@ -16211,7 +16454,10 @@ def _render_investigator_turn_status(
             if event.get("event_type") == "manual_action"
             and isinstance(event.get("structured_payload"), dict)
             and (event.get("structured_payload") or {}).get("type")
-            == KEEPER_NARRATION_ACTION_TYPE
+            in {
+                KEEPER_NARRATION_ACTION_TYPE,
+                KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+            }
             and (event.get("structured_payload") or {}).get(
                 "resolves_player_actions"
             )
@@ -22151,6 +22397,62 @@ async def web_app_keeper_update_npc_state(
             notice=response.message,
             action_result={
                 "kind": "keeper_npc_state",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/npcs/{npc_id}/social-resolution",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_resolve_npc_social_interaction(
+    session_id: str,
+    npc_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.resolve_keeper_npc_social_interaction(
+            session_id,
+            npc_id,
+            KeeperNpcSocialResolutionRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                source_player_action_id=(
+                    _normalize_form_text(form.get("source_player_action_id")) or ""
+                ),
+                rule_check_receipt_action_id=(
+                    _normalize_form_text(form.get("rule_check_receipt_action_id"))
+                    or ""
+                ),
+                outcome=_normalize_form_text(form.get("outcome")) or "",
+                stance=_normalize_form_text(form.get("stance")) or "",
+                public_response=(
+                    _normalize_form_text(form.get("public_response")) or ""
+                ),
+                resolution_confirmed=(
+                    _normalize_form_text(form.get("resolution_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "keeper_npc_social",
                 "payload": response.model_dump(mode="json"),
             },
         )
