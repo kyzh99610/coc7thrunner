@@ -5,11 +5,13 @@ from coc_runner.domain.dice import (
     AttackResolution,
     D100Roll,
     HitLocation,
+    OpposedCheckResolution,
     RollOutcome,
     compute_damage_bonus_expression,
     evaluate_d100_roll,
     evaluate_heavy_wound,
     evaluate_melee_attack_resolution,
+    evaluate_opposed_rolls,
     evaluate_ranged_attack_resolution,
     evaluate_wound_aftermath,
     resolve_hit_location,
@@ -109,6 +111,39 @@ def test_attack_resolution_helpers_keep_authoritative_hit_and_defense_logic_loca
     ) == AttackResolution.MISS
     assert evaluate_ranged_attack_resolution(actor_roll) == AttackResolution.HIT
     assert evaluate_ranged_attack_resolution(double_failure_roll) == AttackResolution.MISS
+
+
+def test_opposed_check_uses_target_value_to_break_equal_success_levels() -> None:
+    lower_skill_hard_success = D100Roll(
+        unit_die=7,
+        tens_dice=[0],
+        selected_tens=0,
+        total=7,
+        target=20,
+        outcome=RollOutcome.HARD_SUCCESS,
+    )
+    higher_skill_hard_success = D100Roll(
+        unit_die=8,
+        tens_dice=[2],
+        selected_tens=2,
+        total=28,
+        target=80,
+        outcome=RollOutcome.HARD_SUCCESS,
+    )
+    exact_tie = higher_skill_hard_success.model_copy(update={"total": 25})
+
+    assert (
+        evaluate_opposed_rolls(lower_skill_hard_success, higher_skill_hard_success)
+        == OpposedCheckResolution.OPPONENT_WIN
+    )
+    assert (
+        evaluate_opposed_rolls(higher_skill_hard_success, lower_skill_hard_success)
+        == OpposedCheckResolution.ACTOR_WIN
+    )
+    assert (
+        evaluate_opposed_rolls(higher_skill_hard_success, exact_tie)
+        == OpposedCheckResolution.DRAW
+    )
 
 
 def test_damage_expression_helpers_support_stable_db_and_static_modifier_combinations() -> None:

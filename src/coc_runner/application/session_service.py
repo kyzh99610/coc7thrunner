@@ -27,10 +27,12 @@ from coc_runner.domain.dice import (
     AttackResolution,
     HitLocation,
     OpposedCheckResolution,
+    RollOutcome,
     compute_damage_bonus_expression,
     evaluate_d100_roll,
     evaluate_heavy_wound,
     evaluate_melee_attack_resolution,
+    evaluate_opposed_rolls,
     evaluate_wound_aftermath,
     evaluate_ranged_attack_resolution,
     roll_hit_location,
@@ -140,6 +142,8 @@ from coc_runner.domain.models import (
     InvestigatorLuckRecoveryResponse,
     InvestigatorOpposedCheckRequest,
     InvestigatorOpposedCheckResponse,
+    InvestigatorPromptedOpposedCheckRequest,
+    InvestigatorPromptedOpposedCheckResponse,
     InvestigatorPushCheckRequest,
     InvestigatorPushCheckRequestResponse,
     InvestigatorClueShareRequest,
@@ -165,6 +169,10 @@ from coc_runner.domain.models import (
     KeeperCombinedSkillCheckPromptCancelResponse,
     KeeperCombinedSkillCheckPromptRequest,
     KeeperCombinedSkillCheckPromptResponse,
+    KeeperOpposedCheckPromptCancelRequest,
+    KeeperOpposedCheckPromptCancelResponse,
+    KeeperOpposedCheckPromptRequest,
+    KeeperOpposedCheckPromptResponse,
     KeeperClueRevealRequest,
     KeeperGroupSkillCheckResolutionRequest,
     KeeperGroupSkillCheckResolutionResponse,
@@ -215,6 +223,8 @@ from coc_runner.domain.models import (
     KeeperPromptStatus,
     KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_COMBINED_SKILL_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+    KEEPER_OPPOSED_CHECK_PROMPT_ACTION_TYPE,
+    KEEPER_OPPOSED_CHECK_PROMPT_CANCEL_ACTION_TYPE,
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
     KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
@@ -350,6 +360,10 @@ from coc_runner.application.combined_skill_check_workflow import (
     pending_combined_skill_check_prompts,
     require_pending_combined_skill_check_prompt,
 )
+from coc_runner.application.opposed_check_workflow import (
+    pending_opposed_check_prompts,
+    require_pending_opposed_check_prompt,
+)
 from coc_runner.domain.group_skill_check import (
     COC7_GROUP_SKILL_CHECK_RULE_REFERENCE,
     COC7_GROUP_SKILL_CHECK_SHEET_REFERENCE,
@@ -363,6 +377,13 @@ from coc_runner.domain.combined_skill_check import (
     CombinedSkillCheckResolutionMode,
     combined_skill_check_target,
     evaluate_combined_skill_check,
+)
+from coc_runner.domain.opposed_check import (
+    COC7_OPPOSED_CHECK_MODIFIER_RULE_REFERENCE,
+    COC7_OPPOSED_CHECK_RULE_REFERENCE,
+    COC7_OPPOSED_CHECK_SHEET_REFERENCE,
+    OPPOSED_CHECK_HOUSE_RULE_REFERENCE,
+    OpposedCheckReferenceKind,
 )
 from coc_runner.domain.clue_discovery import (
     CLUE_DISCOVERY_HOUSE_RULE_REFERENCE,
@@ -421,6 +442,8 @@ _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
         KEEPER_PUSH_CHECK_REJECTION_ACTION_TYPE,
         KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE,
         KEEPER_COMBINED_SKILL_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+        KEEPER_OPPOSED_CHECK_PROMPT_ACTION_TYPE,
+        KEEPER_OPPOSED_CHECK_PROMPT_CANCEL_ACTION_TYPE,
         KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
         KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
     }
@@ -3442,6 +3465,11 @@ class SessionService:
                 target_actor_id=request.target_actor_id,
             ):
                 raise ConflictError("combined_skill_prompt_already_pending")
+            if pending_opposed_check_prompts(
+                session.authoritative_actions,
+                target_actor_id=request.target_actor_id,
+            ):
+                raise ConflictError("combined_skill_prompt_competing_rule_prompt")
 
             character_state = session.character_states.get(request.target_actor_id)
             skill_scores = self._current_skill_scores(participant, character_state)
@@ -5653,6 +5681,803 @@ class SessionService:
                     code=code,
                     message=self._message(code, effective_language),
                     scope="push_check_execution",
+                    **error_context,
+                )
+            ) from exc
+
+    def request_investigator_opposed_check_prompt(
+        self,
+        session_id: str,
+        request: KeeperOpposedCheckPromptRequest,
+    ) -> KeeperOpposedCheckPromptResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+            "target_actor_id": request.target_actor_id,
+            "source_player_action_id": request.source_player_action_id,
+        }
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="opposed_check_prompt_operator_not_authorized",
+                message=self._message(
+                    "opposed_check_prompt_operator_not_authorized",
+                    effective_language,
+                ),
+                scope="opposed_check_prompt_permission",
+                **error_context,
+            ),
+        )
+        try:
+            if session.status != SessionStatus.ACTIVE:
+                raise ValueError("opposed_check_prompt_session_not_active")
+            self._require_no_active_development_phase(session, effective_language)
+            participant = self._get_participant(
+                session,
+                request.target_actor_id,
+                language=effective_language,
+            )
+            if participant.kind != ParticipantKind.HUMAN:
+                raise ValueError("opposed_check_prompt_human_investigator_required")
+            turn_batch = inspect_player_turn(session)
+            source_action = next(
+                (
+                    action
+                    for action in turn_batch.source_actions
+                    if action.action_id == request.source_player_action_id
+                ),
+                None,
+            )
+            if source_action is None:
+                raise ValueError("opposed_check_prompt_source_not_pending")
+            if (
+                source_action.source_type != AuthoritativeActionSource.HUMAN_PLAYER
+                or source_action.actor_id != request.target_actor_id
+                or source_action.structured_action.get("type") != "free_text_action"
+            ):
+                raise ValueError("opposed_check_prompt_source_mismatch")
+            if request.source_player_action_id in set(
+                turn_batch.pending_draft_source_ids
+            ):
+                raise ConflictError("opposed_check_prompt_draft_pending")
+            if any(
+                receipt.structured_action.get("source_player_action_id")
+                == request.source_player_action_id
+                for receipt in turn_batch.rule_check_receipts
+            ):
+                raise ConflictError("opposed_check_prompt_receipt_exists")
+            if pending_opposed_check_prompts(
+                session.authoritative_actions,
+                target_actor_id=request.target_actor_id,
+            ):
+                raise ConflictError("opposed_check_prompt_already_pending")
+            if pending_combined_skill_check_prompts(
+                session.authoritative_actions,
+                target_actor_id=request.target_actor_id,
+            ):
+                raise ConflictError("opposed_check_prompt_competing_rule_prompt")
+
+            actor_check_name = request.actor_check_name
+            if request.actor_check_kind == OpposedCheckReferenceKind.SKILL:
+                character_state = session.character_states.get(
+                    request.target_actor_id
+                )
+                skill_scores = self._current_skill_scores(
+                    participant,
+                    character_state,
+                )
+                if actor_check_name not in skill_scores:
+                    raise ValueError("opposed_check_prompt_skill_not_found")
+                actor_target_value = int(skill_scores[actor_check_name])
+                if actor_target_value <= 0:
+                    raise ValueError("opposed_check_prompt_skill_positive_required")
+                actor_check_label = actor_check_name
+            else:
+                if actor_check_name not in self._ATTRIBUTE_CHECK_LABELS:
+                    raise ValueError("opposed_check_prompt_attribute_not_found")
+                actor_target_value = int(
+                    getattr(participant.character.attributes, actor_check_name)
+                )
+                actor_check_label = self._attribute_check_label(actor_check_name)
+
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            current_time = datetime.now(timezone.utc)
+            actor_modifier = self._combined_skill_modifier_label(
+                bonus_dice=request.actor_bonus_dice,
+                penalty_dice=request.actor_penalty_dice,
+                language=effective_language,
+            )
+            opponent_modifier = self._combined_skill_modifier_label(
+                bonus_dice=request.opponent_bonus_dice,
+                penalty_dice=request.opponent_penalty_dice,
+                language=effective_language,
+            )
+            if effective_language == LanguagePreference.ZH_CN:
+                prompt_text = (
+                    f"Keeper 请求 {participant.display_name} 进行对抗检定："
+                    f"{actor_check_label} {actor_target_value}（{actor_modifier}）"
+                    f"对抗 {request.opponent_label} {request.opponent_target_value}"
+                    f"（{opponent_modifier}）。调查员目标：{source_action.text}；"
+                    f"对手目标：{request.opponent_goal}。双方参数已锁定，各掷一次 d100。"
+                )
+            else:
+                prompt_text = (
+                    f"The Keeper requested an opposed check from "
+                    f"{participant.display_name}: {actor_check_label} "
+                    f"{actor_target_value} ({actor_modifier}) versus "
+                    f"{request.opponent_label} {request.opponent_target_value} "
+                    f"({opponent_modifier}). Investigator goal: {source_action.text}; "
+                    f"opponent goal: {request.opponent_goal}. Parameters are locked "
+                    "and each side rolls one d100."
+                )
+            prompt_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+                visible_to=[request.target_actor_id],
+                text=prompt_text,
+                structured_action={
+                    "type": KEEPER_OPPOSED_CHECK_PROMPT_ACTION_TYPE,
+                    "prompt_version": 1,
+                    "target_actor_id": request.target_actor_id,
+                    "source_player_action_id": request.source_player_action_id,
+                    "actor_goal": source_action.text,
+                    "actor_check_kind": request.actor_check_kind.value,
+                    "actor_check_name": actor_check_name,
+                    "actor_check_label": actor_check_label,
+                    "actor_target_value": actor_target_value,
+                    "opponent_label": request.opponent_label,
+                    "opponent_goal": request.opponent_goal,
+                    "opponent_target_value": request.opponent_target_value,
+                    "actor_bonus_dice": request.actor_bonus_dice,
+                    "actor_penalty_dice": request.actor_penalty_dice,
+                    "opponent_bonus_dice": request.opponent_bonus_dice,
+                    "opponent_penalty_dice": request.opponent_penalty_dice,
+                    "keeper_authorized": True,
+                    "requested_at_state_version": session.state_version + 1,
+                    "player_parameters_locked": True,
+                    "two_rolls_required": True,
+                    "pushed_check_supported": False,
+                    "rule_references": [
+                        COC7_OPPOSED_CHECK_RULE_REFERENCE,
+                        COC7_OPPOSED_CHECK_MODIFIER_RULE_REFERENCE,
+                        COC7_OPPOSED_CHECK_SHEET_REFERENCE,
+                        OPPOSED_CHECK_HOUSE_RULE_REFERENCE,
+                    ],
+                },
+                effects=ActionEffects(),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            prompt_event = self._append_authoritative_fact(
+                session=session,
+                authoritative_action=prompt_action,
+                event_type=EventType.MANUAL_ACTION,
+                current_time=current_time,
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=prompt_action.action_id,
+                current_time=current_time,
+                details={
+                    "control_type": "opposed_check_prompt_created",
+                    "target_actor_id": request.target_actor_id,
+                    "source_player_action_id": request.source_player_action_id,
+                    "actor_check_kind": request.actor_check_kind.value,
+                    "actor_check_name": actor_check_name,
+                },
+            )
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_opposed_check_prompt_created",
+                language=effective_language,
+            )
+            return KeeperOpposedCheckPromptResponse(
+                message=self._message(
+                    "opposed_check_prompt_recorded",
+                    effective_language,
+                ),
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                target_actor_id=request.target_actor_id,
+                source_player_action_id=request.source_player_action_id,
+                opposed_check_prompt_action_id=prompt_action.action_id,
+                authoritative_event=prompt_event,
+                authoritative_action=prompt_action,
+            )
+        except ConflictError as exc:
+            marker = str(exc)
+            code = (
+                marker
+                if marker.startswith("opposed_check_prompt_")
+                else "opposed_check_prompt_state_conflict"
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="opposed_check_prompt_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = str(exc)
+            code = (
+                marker
+                if marker.startswith("opposed_check_prompt_")
+                else "opposed_check_prompt_invalid"
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="opposed_check_prompt_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def cancel_investigator_opposed_check_prompt(
+        self,
+        session_id: str,
+        prompt_action_id: str,
+        request: KeeperOpposedCheckPromptCancelRequest,
+    ) -> KeeperOpposedCheckPromptCancelResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "operator_id": request.operator_id,
+            "opposed_check_prompt_action_id": prompt_action_id,
+        }
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="opposed_check_prompt_operator_not_authorized",
+                message=self._message(
+                    "opposed_check_prompt_operator_not_authorized",
+                    effective_language,
+                ),
+                scope="opposed_check_prompt_permission",
+                **error_context,
+            ),
+        )
+        try:
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            prompt_action = require_pending_opposed_check_prompt(
+                session.authoritative_actions,
+                prompt_action_id=prompt_action_id,
+            )
+            payload = prompt_action.structured_action
+            target_actor_id = str(payload["target_actor_id"])
+            participant = self._get_participant(
+                session,
+                target_actor_id,
+                language=effective_language,
+            )
+            current_time = datetime.now(timezone.utc)
+            cancellation_text = (
+                f"Keeper 已取消 {participant.display_name} 的对抗检定请求。"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    f"The Keeper cancelled {participant.display_name}'s "
+                    "opposed check request."
+                )
+            )
+            cancellation_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=prompt_action.visibility_scope,
+                visible_to=list(prompt_action.visible_to),
+                text=cancellation_text,
+                structured_action={
+                    "type": KEEPER_OPPOSED_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+                    "opposed_check_prompt_action_id": prompt_action_id,
+                    "target_actor_id": target_actor_id,
+                    "source_player_action_id": str(
+                        payload["source_player_action_id"]
+                    ),
+                    "cancelled_by_keeper": True,
+                },
+                effects=ActionEffects(),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            cancellation_event = self._append_authoritative_fact(
+                session=session,
+                authoritative_action=cancellation_action,
+                event_type=EventType.MANUAL_ACTION,
+                current_time=current_time,
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=prompt_action_id,
+                current_time=current_time,
+                details={
+                    "control_type": "opposed_check_prompt_cancelled",
+                    "target_actor_id": target_actor_id,
+                    "source_player_action_id": str(
+                        payload["source_player_action_id"]
+                    ),
+                },
+            )
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_opposed_check_prompt_cancelled",
+                language=effective_language,
+            )
+            return KeeperOpposedCheckPromptCancelResponse(
+                message=self._message(
+                    "opposed_check_prompt_cancelled",
+                    effective_language,
+                ),
+                session_id=session.session_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                opposed_check_prompt_action_id=prompt_action_id,
+                authoritative_event=cancellation_event,
+                authoritative_action=cancellation_action,
+            )
+        except ConflictError as exc:
+            marker = str(exc)
+            code = (
+                marker
+                if marker.startswith("opposed_check_prompt_")
+                else "opposed_check_prompt_state_conflict"
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="opposed_check_prompt_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            marker = str(exc)
+            code = (
+                marker
+                if marker.startswith("opposed_check_prompt_")
+                else "opposed_check_prompt_invalid"
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="opposed_check_prompt_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def perform_investigator_prompted_opposed_check(
+        self,
+        session_id: str,
+        request: InvestigatorPromptedOpposedCheckRequest,
+    ) -> InvestigatorPromptedOpposedCheckResponse:
+        error_language = self._resolve_language(request.language_preference)
+        try:
+            session = self._load_session(session_id, language=error_language)
+        except LookupError as exc:
+            message = (
+                exc.args[0]
+                if exc.args and isinstance(exc.args[0], str)
+                else self._message(
+                    "session_not_found",
+                    error_language,
+                    session_id=session_id,
+                )
+            )
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="opposed_check_session_not_found",
+                    message=message,
+                    scope="opposed_check_session",
+                    session_id=session_id,
+                    actor_id=request.actor_id,
+                )
+            ) from exc
+
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        error_context = {
+            "session_id": session.session_id,
+            "actor_id": request.actor_id,
+            "opposed_check_prompt_action_id": (
+                request.opposed_check_prompt_action_id
+            ),
+        }
+        try:
+            participant = self._get_participant(
+                session,
+                request.actor_id,
+                language=effective_language,
+            )
+            if participant.kind != ParticipantKind.HUMAN:
+                raise ValueError("opposed_check_prompt_human_investigator_required")
+            if session.status != SessionStatus.ACTIVE:
+                raise ValueError("opposed_check_prompt_session_not_active")
+            self._require_no_active_development_phase(session, effective_language)
+            prompt_action = require_pending_opposed_check_prompt(
+                session.authoritative_actions,
+                prompt_action_id=request.opposed_check_prompt_action_id,
+                target_actor_id=request.actor_id,
+            )
+            prompt_payload = prompt_action.structured_action
+            requested_at_state_version = int(
+                prompt_payload["requested_at_state_version"]
+            )
+            if (
+                request.expected_state_version > session.state_version
+                or request.expected_state_version < requested_at_state_version
+            ):
+                raise ConflictError("opposed_check_prompt_state_conflict")
+            source_player_action_id = str(
+                prompt_payload["source_player_action_id"]
+            )
+            if not any(
+                action.action_id == source_player_action_id
+                for action in inspect_player_turn(session).source_actions
+            ):
+                raise ConflictError("opposed_check_prompt_source_not_pending")
+
+            actor_check_kind = OpposedCheckReferenceKind(
+                str(prompt_payload["actor_check_kind"])
+            )
+            actor_check_name = str(
+                prompt_payload["actor_check_name"]
+            ).strip()
+            actor_check_label = str(
+                prompt_payload["actor_check_label"]
+            ).strip()
+            actor_goal = str(prompt_payload["actor_goal"]).strip()
+            actor_target_value = int(prompt_payload["actor_target_value"])
+            opponent_label = str(prompt_payload["opponent_label"]).strip()
+            opponent_goal = str(prompt_payload["opponent_goal"]).strip()
+            opponent_target_value = int(
+                prompt_payload["opponent_target_value"]
+            )
+            actor_bonus_dice = int(
+                prompt_payload.get("actor_bonus_dice") or 0
+            )
+            actor_penalty_dice = int(
+                prompt_payload.get("actor_penalty_dice") or 0
+            )
+            opponent_bonus_dice = int(
+                prompt_payload.get("opponent_bonus_dice") or 0
+            )
+            opponent_penalty_dice = int(
+                prompt_payload.get("opponent_penalty_dice") or 0
+            )
+            if (
+                not actor_check_name
+                or not actor_check_label
+                or not actor_goal
+                or not opponent_label
+                or not opponent_goal
+                or actor_target_value <= 0
+                or opponent_target_value <= 0
+                or actor_bonus_dice not in {0, 1, 2}
+                or actor_penalty_dice not in {0, 1, 2}
+                or opponent_bonus_dice not in {0, 1, 2}
+                or opponent_penalty_dice not in {0, 1, 2}
+                or (actor_bonus_dice and actor_penalty_dice)
+                or (opponent_bonus_dice and opponent_penalty_dice)
+                or prompt_payload.get("keeper_authorized") is not True
+                or prompt_payload.get("player_parameters_locked") is not True
+                or prompt_payload.get("two_rolls_required") is not True
+            ):
+                raise ValueError("opposed_check_prompt_invalid")
+
+            visibility_scope, visible_to = (
+                self._resolve_rule_check_receipt_visibility(
+                    session=session,
+                    actor_id=request.actor_id,
+                    source_player_action_id=source_player_action_id,
+                )
+            )
+            dice_result = self._execute_dice_check(
+                session_id=session.session_id,
+                actor_id=request.actor_id,
+                check_kind=DiceCheckKind.OPPOSED,
+                label=actor_check_label,
+                target_value=actor_target_value,
+                language=effective_language,
+                bonus_dice=actor_bonus_dice,
+                penalty_dice=actor_penalty_dice,
+                opposed_label=opponent_label,
+                opposed_target_value=opponent_target_value,
+                opposed_bonus_dice=opponent_bonus_dice,
+                opposed_penalty_dice=opponent_penalty_dice,
+            )
+            if dice_result.opposed_roll is None:
+                raise ValueError("opposed_check_secondary_roll_missing")
+            actor_roll = dice_result.roll.model_copy(
+                update={
+                    "target": actor_target_value,
+                    "bonus_dice": actor_bonus_dice,
+                    "penalty_dice": actor_penalty_dice,
+                    "outcome": evaluate_d100_roll(
+                        dice_result.roll.total,
+                        actor_target_value,
+                    ),
+                }
+            )
+            opponent_roll = dice_result.opposed_roll.model_copy(
+                update={
+                    "target": opponent_target_value,
+                    "bonus_dice": opponent_bonus_dice,
+                    "penalty_dice": opponent_penalty_dice,
+                    "outcome": evaluate_d100_roll(
+                        dice_result.opposed_roll.total,
+                        opponent_target_value,
+                    ),
+                }
+            )
+            resolution = evaluate_opposed_rolls(actor_roll, opponent_roll)
+            success = resolution == OpposedCheckResolution.ACTOR_WIN
+            normalized_dice_result = dice_result.model_copy(
+                update={
+                    "roll": actor_roll,
+                    "opposed_roll": opponent_roll,
+                    "opposed_label": opponent_label,
+                    "opposed_resolution": resolution,
+                    "success": success,
+                    "pushed": False,
+                }
+            )
+            actor_outcome = self._rule_check_outcome_label(
+                actor_roll.outcome.value,
+                language=effective_language,
+            )
+            opponent_outcome = self._rule_check_outcome_label(
+                opponent_roll.outcome.value,
+                language=effective_language,
+            )
+            resolution_label = self._opposed_check_resolution_label(
+                resolution,
+                language=effective_language,
+            )
+            if effective_language == LanguagePreference.ZH_CN:
+                receipt_text = (
+                    f"对抗检定：{actor_check_label} {actor_roll.total}/"
+                    f"{actor_target_value}（{actor_outcome}）对抗 "
+                    f"{opponent_label} {opponent_roll.total}/"
+                    f"{opponent_target_value}（{opponent_outcome}）；"
+                    f"结果：{resolution_label}。同成功等级先比较技能/属性值；"
+                    "仍相同则为僵局，是否重新发起由 Keeper 决定。"
+                    "对抗检定不能孤注一掷；叙事与状态后果仍待 Keeper 审查。"
+                )
+            else:
+                receipt_text = (
+                    f"Opposed check: {actor_check_label} {actor_roll.total}/"
+                    f"{actor_target_value} ({actor_outcome}) versus "
+                    f"{opponent_label} {opponent_roll.total}/"
+                    f"{opponent_target_value} ({opponent_outcome}); "
+                    f"result: {resolution_label}. Equal success levels compare "
+                    "skill or characteristic values; an exact tie is a stalemate "
+                    "and only the Keeper may start a new check. Opposed checks "
+                    "cannot be pushed; narrative and state consequences still "
+                    "require Keeper review."
+                )
+            same_success_level = actor_roll.outcome == opponent_roll.outcome
+            both_succeeded = actor_roll.outcome not in {
+                RollOutcome.FAILURE,
+                RollOutcome.FUMBLE,
+            } and opponent_roll.outcome not in {
+                RollOutcome.FAILURE,
+                RollOutcome.FUMBLE,
+            }
+            current_time = datetime.now(timezone.utc)
+            authoritative_event, authoritative_action = (
+                self._record_investigator_rule_check_receipt(
+                    session=session,
+                    actor_id=request.actor_id,
+                    check_kind=DiceCheckKind.OPPOSED,
+                    check_label=actor_check_label,
+                    target_value=actor_target_value,
+                    dice_result=normalized_dice_result,
+                    source_player_action_id=source_player_action_id,
+                    visibility_scope=visibility_scope,
+                    visible_to=visible_to,
+                    language=effective_language,
+                    current_time=current_time,
+                    receipt_text_override=receipt_text,
+                    structured_action_updates={
+                        "opposed_check": True,
+                        "opposed_check_prompt_action_id": prompt_action.action_id,
+                        "actor_goal": actor_goal,
+                        "actor_check_kind": actor_check_kind.value,
+                        "actor_check_name": actor_check_name,
+                        "actor_check_label": actor_check_label,
+                        "actor_target_value": actor_target_value,
+                        "opponent_label": opponent_label,
+                        "opponent_goal": opponent_goal,
+                        "opponent_target_value": opponent_target_value,
+                        "opponent_roll": opponent_roll.model_dump(mode="json"),
+                        "resolution": resolution.value,
+                        "roll_count": 2,
+                        "actor_bonus_dice": actor_bonus_dice,
+                        "actor_penalty_dice": actor_penalty_dice,
+                        "opponent_bonus_dice": opponent_bonus_dice,
+                        "opponent_penalty_dice": opponent_penalty_dice,
+                        "keeper_instruction_confirmed": True,
+                        "keeper_instruction_source": "persisted_keeper_prompt",
+                        "player_parameters_locked": True,
+                        "success_level_compared_first": True,
+                        "target_value_tie_break_used": (
+                            same_success_level
+                            and both_succeeded
+                            and actor_target_value != opponent_target_value
+                        ),
+                        "stalemate_recheck_required": (
+                            resolution == OpposedCheckResolution.DRAW
+                        ),
+                        "keeper_follow_up_required": resolution in {
+                            OpposedCheckResolution.DRAW,
+                            OpposedCheckResolution.DOUBLE_FAILURE,
+                        },
+                        "luck_spend_supported": False,
+                        "pushed_check_supported": False,
+                        "automatic_consequence_applied": False,
+                        "rule_references": [
+                            COC7_OPPOSED_CHECK_RULE_REFERENCE,
+                            COC7_OPPOSED_CHECK_MODIFIER_RULE_REFERENCE,
+                            COC7_OPPOSED_CHECK_SHEET_REFERENCE,
+                            OPPOSED_CHECK_HOUSE_RULE_REFERENCE,
+                        ],
+                    },
+                )
+            )
+            development_mark_eligible = False
+            development_mark_added = False
+            development_mark_reason: str | None = None
+            if actor_check_kind == OpposedCheckReferenceKind.SKILL:
+                (
+                    development_mark_eligible,
+                    development_mark_added,
+                    development_mark_reason,
+                ) = self._record_skill_development_mark(
+                    session=session,
+                    actor_id=request.actor_id,
+                    skill_name=actor_check_name,
+                    skill_value=actor_target_value,
+                    check_succeeded=success,
+                    bonus_dice=actor_bonus_dice,
+                    source_check_id=authoritative_action.action_id,
+                    current_time=current_time,
+                )
+                authoritative_action.structured_action.update(
+                    {
+                        "development_mark_eligible": development_mark_eligible,
+                        "development_mark_added": development_mark_added,
+                        "development_mark_reason": development_mark_reason,
+                    }
+                )
+            expected_version = session.state_version
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="investigator_opposed_check_receipt",
+                language=effective_language,
+            )
+            return InvestigatorPromptedOpposedCheckResponse(
+                message=self._message("opposed_check_recorded", effective_language),
+                session_id=session.session_id,
+                viewer_id=request.actor_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                actor_check_kind=actor_check_kind,
+                actor_check_name=actor_check_name,
+                actor_check_label=actor_check_label,
+                actor_target_value=actor_target_value,
+                actor_goal=actor_goal,
+                opponent_label=opponent_label,
+                opponent_goal=opponent_goal,
+                opponent_target_value=opponent_target_value,
+                actor_bonus_dice=actor_bonus_dice,
+                actor_penalty_dice=actor_penalty_dice,
+                opponent_bonus_dice=opponent_bonus_dice,
+                opponent_penalty_dice=opponent_penalty_dice,
+                roll=actor_roll,
+                opponent_roll=opponent_roll,
+                resolution=resolution,
+                success=success,
+                roll_count=2,
+                stalemate_recheck_required=(
+                    resolution == OpposedCheckResolution.DRAW
+                ),
+                keeper_follow_up_required=resolution in {
+                    OpposedCheckResolution.DRAW,
+                    OpposedCheckResolution.DOUBLE_FAILURE,
+                },
+                opposed_check_prompt_action_id=prompt_action.action_id,
+                development_mark_eligible=development_mark_eligible,
+                development_mark_added=development_mark_added,
+                development_mark_reason=development_mark_reason,
+                authoritative_event=authoritative_event,
+                authoritative_action=authoritative_action,
+            )
+        except PermissionError as exc:
+            raise PermissionError(
+                build_session_action_error_detail(
+                    code="opposed_check_prompt_target_mismatch",
+                    message=self._message(
+                        "opposed_check_prompt_target_mismatch",
+                        effective_language,
+                    ),
+                    scope="opposed_check_prompt_permission",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            marker = str(exc)
+            code = (
+                marker
+                if marker.startswith("opposed_check_prompt_")
+                else "opposed_check_state_conflict"
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="opposed_check_state",
+                    **error_context,
+                )
+            ) from exc
+        except (KeyError, TypeError, ValueError) as exc:
+            marker = str(exc)
+            code = (
+                marker
+                if marker.startswith("opposed_check_prompt_")
+                else "opposed_check_invalid"
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code=code,
+                    message=self._message(code, effective_language),
+                    scope="opposed_check_request",
                     **error_context,
                 )
             ) from exc
@@ -9250,6 +10075,8 @@ class SessionService:
                 raise ValueError("development_phase_pending_san_check")
             if pending_combined_skill_check_prompts(session.authoritative_actions):
                 raise ValueError("development_phase_pending_combined_skill_check")
+            if pending_opposed_check_prompts(session.authoritative_actions):
+                raise ValueError("development_phase_pending_opposed_check")
             if has_open_push_check_workflow(session.authoritative_actions):
                 raise ValueError("development_phase_pending_push_check")
 
@@ -15433,6 +16260,21 @@ class SessionService:
             else "no bonus or penalty dice"
         )
 
+    @staticmethod
+    def _opposed_check_resolution_label(
+        resolution: OpposedCheckResolution,
+        *,
+        language: LanguagePreference,
+    ) -> str:
+        labels = {
+            OpposedCheckResolution.ACTOR_WIN: ("调查员胜出", "investigator wins"),
+            OpposedCheckResolution.OPPONENT_WIN: ("对手胜出", "opponent wins"),
+            OpposedCheckResolution.DRAW: ("僵局", "stalemate"),
+            OpposedCheckResolution.DOUBLE_FAILURE: ("双方失败", "both sides fail"),
+        }
+        zh_label, en_label = labels[resolution]
+        return zh_label if language == LanguagePreference.ZH_CN else en_label
+
     @classmethod
     def _resolve_action_effect_contract(
         cls,
@@ -18479,6 +19321,7 @@ class SessionService:
             "development_phase_pending_review": "仍有 AI 草稿等待 Keeper 审查，不能开启幕间成长。",
             "development_phase_pending_san_check": "仍有待执行的理智检定，不能开启幕间成长。",
             "development_phase_pending_combined_skill_check": "仍有待执行的组合技能检定，不能开启幕间成长。",
+            "development_phase_pending_opposed_check": "仍有待执行的对抗检定，不能开启幕间成长。",
             "development_phase_pending_push_check": "仍有未完成的孤注一掷流程，不能开启幕间成长。",
             "development_phase_not_open": "当前没有对该调查员开放的幕间成长阶段。",
             "development_phase_unresolved": "仍有 {mark_count} 个成长勾和 {luck_count} 位调查员尚未处理幸运恢复；如需放弃，必须由 Keeper 明确确认跳过。",
@@ -18539,6 +19382,8 @@ class SessionService:
             "clue_share_invalid": "线索分享请求参数无效，状态没有改变。",
             "opposed_check_recorded": "已完成对抗检定",
             "opposed_check_session_completed": "本局已结束，当前页面不再进行新的对抗检定。",
+            "opposed_check_state_conflict": "对抗检定页面已过期，请刷新后重试。",
+            "opposed_check_invalid": "对抗检定请求无效，未记录规则回执或状态后果。",
             "melee_attack_recorded": "已完成近战攻击判定",
             "melee_attack_session_completed": "本局已结束，当前页面不再进行新的近战攻击判定。",
             "melee_attack_invalid": "近战攻击参数无效",
@@ -18681,6 +19526,7 @@ class SessionService:
             "combined_skill_prompt_draft_pending": "这条行动已有 AI 草稿等待审查，不能同时发起组合技能检定。",
             "combined_skill_prompt_receipt_exists": "这条行动已经有确定性规则检定回执。",
             "combined_skill_prompt_already_pending": "该调查员已有一条待执行的组合技能检定请求。",
+            "combined_skill_prompt_competing_rule_prompt": "该调查员已有待执行的对抗检定请求；请先执行或取消现有规则请求。",
             "combined_skill_prompt_skill_not_found": "Keeper 选择的技能不在目标调查员当前人物卡中。",
             "combined_skill_prompt_skill_positive_required": "Keeper 选择的组合检定技能当前值必须大于 0。",
             "combined_skill_prompt_already_closed": "这条组合技能检定请求已经执行或取消。",
@@ -18691,6 +19537,25 @@ class SessionService:
             "combined_skill_prompt_recorded": "已为目标调查员创建一次性组合技能检定请求",
             "combined_skill_prompt_cancelled": "已取消组合技能检定请求，未进行掷骰或状态变更",
             "combined_skill_prompt_invalid": "Keeper 组合技能检定请求无效，未进行掷骰或状态变更",
+            "opposed_check_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消对抗检定请求。",
+            "opposed_check_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 对抗检定请求。",
+            "opposed_check_prompt_human_investigator_required": "Keeper 对抗检定请求只能发给当前真人调查员。",
+            "opposed_check_prompt_source_not_pending": "这条玩家行动已不再等待规则检定，未进行掷骰或状态变更。",
+            "opposed_check_prompt_source_mismatch": "对抗检定必须绑定目标调查员当前未解决的公开行动。",
+            "opposed_check_prompt_draft_pending": "这条行动已有 AI 草稿等待审查，不能同时发起对抗检定。",
+            "opposed_check_prompt_receipt_exists": "这条行动已经有确定性规则检定回执。",
+            "opposed_check_prompt_already_pending": "该调查员已有一条待执行的对抗检定请求。",
+            "opposed_check_prompt_competing_rule_prompt": "该调查员已有待执行的组合技能检定请求；请先执行或取消现有规则请求。",
+            "opposed_check_prompt_skill_not_found": "Keeper 选择的技能不在目标调查员当前人物卡中。",
+            "opposed_check_prompt_skill_positive_required": "Keeper 选择的对抗技能当前值必须大于 0。",
+            "opposed_check_prompt_attribute_not_found": "Keeper 选择的属性不在目标调查员当前人物卡中。",
+            "opposed_check_prompt_already_closed": "这条对抗检定请求已经执行或取消。",
+            "opposed_check_prompt_not_found": "未找到指定的对抗检定请求。",
+            "opposed_check_prompt_target_mismatch": "这条对抗检定请求不属于当前调查员。",
+            "opposed_check_prompt_state_conflict": "对抗检定请求页面已过期或源行动已关闭，请刷新后重试。",
+            "opposed_check_prompt_recorded": "已为目标调查员创建一次性对抗检定请求",
+            "opposed_check_prompt_cancelled": "已取消对抗检定请求，未进行掷骰或状态变更",
+            "opposed_check_prompt_invalid": "Keeper 对抗检定请求无效，未进行掷骰或状态变更",
             "san_check_prompt_operator_not_authorized": "只有本局 Keeper 可以发起或取消理智检定请求。",
             "san_check_prompt_session_not_active": "只有进行中的会话可以发起或执行 Keeper 理智检定请求。",
             "san_check_prompt_already_pending": "该调查员已有一条待执行的理智检定请求。",
@@ -18909,6 +19774,7 @@ class SessionService:
             "development_phase_pending_review": "Pending AI drafts require Keeper review before inter-session development can open.",
             "development_phase_pending_san_check": "Pending SAN checks must be resolved before inter-session development can open.",
             "development_phase_pending_combined_skill_check": "Pending combined skill checks must be resolved before inter-session development can open.",
+            "development_phase_pending_opposed_check": "Pending opposed checks must be resolved before inter-session development can open.",
             "development_phase_pending_push_check": "Open pushed-check workflows must be resolved before inter-session development can open.",
             "development_phase_not_open": "No inter-session development phase is open for this investigator.",
             "development_phase_unresolved": "There are {mark_count} development marks and {luck_count} Luck recoveries unresolved; Keeper must explicitly confirm skipping them.",
@@ -18969,6 +19835,8 @@ class SessionService:
             "clue_share_invalid": "The clue-share request is invalid; state was not changed.",
             "opposed_check_recorded": "Opposed check completed",
             "opposed_check_session_completed": "This session is completed and no longer accepts new opposed checks.",
+            "opposed_check_state_conflict": "The opposed check page is stale; reload and try again.",
+            "opposed_check_invalid": "The opposed check request is invalid; no rule receipt or state consequence was recorded.",
             "melee_attack_recorded": "Melee attack check completed",
             "melee_attack_session_completed": "This session is completed and no longer accepts new melee attack checks.",
             "melee_attack_invalid": "Melee attack request is invalid",
@@ -19111,6 +19979,7 @@ class SessionService:
             "combined_skill_prompt_draft_pending": "That action already has an AI draft awaiting review and cannot also receive a combined skill check.",
             "combined_skill_prompt_receipt_exists": "That action already has a deterministic rule-check receipt.",
             "combined_skill_prompt_already_pending": "This investigator already has a pending combined skill check request.",
+            "combined_skill_prompt_competing_rule_prompt": "This investigator already has a pending opposed check request; resolve or cancel it first.",
             "combined_skill_prompt_skill_not_found": "A Keeper-selected skill is not present on the target investigator's current sheet.",
             "combined_skill_prompt_skill_positive_required": "A Keeper-selected combined-check skill must currently be greater than zero.",
             "combined_skill_prompt_already_closed": "This combined skill check request was already resolved or cancelled.",
@@ -19121,6 +19990,25 @@ class SessionService:
             "combined_skill_prompt_recorded": "A one-time combined skill check request was created for the target investigator",
             "combined_skill_prompt_cancelled": "The combined skill check request was cancelled without rolling dice or changing state",
             "combined_skill_prompt_invalid": "The Keeper combined skill check request is invalid; no roll or state change occurred",
+            "opposed_check_prompt_operator_not_authorized": "Only the session Keeper may create or cancel opposed check requests.",
+            "opposed_check_prompt_session_not_active": "Keeper opposed check requests may only be created or resolved while the session is active.",
+            "opposed_check_prompt_human_investigator_required": "Keeper opposed check requests may only target a current human investigator.",
+            "opposed_check_prompt_source_not_pending": "That player action is no longer awaiting a rule check; no roll or state change occurred.",
+            "opposed_check_prompt_source_mismatch": "An opposed check must target the investigator's current unresolved public action.",
+            "opposed_check_prompt_draft_pending": "That action already has an AI draft awaiting review and cannot also receive an opposed check.",
+            "opposed_check_prompt_receipt_exists": "That action already has a deterministic rule-check receipt.",
+            "opposed_check_prompt_already_pending": "This investigator already has a pending opposed check request.",
+            "opposed_check_prompt_competing_rule_prompt": "This investigator already has a pending combined skill check request; resolve or cancel it first.",
+            "opposed_check_prompt_skill_not_found": "The Keeper-selected skill is not present on the target investigator's current sheet.",
+            "opposed_check_prompt_skill_positive_required": "The Keeper-selected opposed skill must currently be greater than zero.",
+            "opposed_check_prompt_attribute_not_found": "The Keeper-selected characteristic is not present on the target investigator's current sheet.",
+            "opposed_check_prompt_already_closed": "This opposed check request was already resolved or cancelled.",
+            "opposed_check_prompt_not_found": "The requested opposed check was not found.",
+            "opposed_check_prompt_target_mismatch": "This opposed check request does not belong to the current investigator.",
+            "opposed_check_prompt_state_conflict": "The opposed check request is stale or its source action is closed; reload and try again.",
+            "opposed_check_prompt_recorded": "A one-time opposed check request was created for the target investigator",
+            "opposed_check_prompt_cancelled": "The opposed check request was cancelled without rolling dice or changing state",
+            "opposed_check_prompt_invalid": "The Keeper opposed check request is invalid; no roll or state change occurred",
             "san_check_prompt_operator_not_authorized": "Only the session Keeper may create or cancel SAN check requests.",
             "san_check_prompt_session_not_active": "Keeper SAN check requests may only be created or resolved while the session is active.",
             "san_check_prompt_already_pending": "This investigator already has a pending SAN check request.",

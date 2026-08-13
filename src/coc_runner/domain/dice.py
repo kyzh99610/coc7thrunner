@@ -115,6 +115,10 @@ def evaluate_opposed_rolls(
         return OpposedCheckResolution.ACTOR_WIN
     if opponent_priority > actor_priority:
         return OpposedCheckResolution.OPPONENT_WIN
+    if actor_roll.target > opponent_roll.target:
+        return OpposedCheckResolution.ACTOR_WIN
+    if opponent_roll.target > actor_roll.target:
+        return OpposedCheckResolution.OPPONENT_WIN
     return OpposedCheckResolution.DRAW
 
 

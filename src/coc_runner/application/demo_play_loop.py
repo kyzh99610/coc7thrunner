@@ -9,6 +9,9 @@ from urllib.parse import unquote, urlsplit
 from coc_runner.application.combined_skill_check_workflow import (
     rebasable_combined_skill_check_action_count,
 )
+from coc_runner.application.opposed_check_workflow import (
+    rebasable_opposed_check_action_count,
+)
 from coc_runner.application.san_check_workflow import (
     rebasable_san_check_action_count,
 )
@@ -212,6 +215,9 @@ def build_fog_harbor_demo_round_token(session: SessionState) -> str:
             session.authoritative_actions
         )
     )
+    rebasable_opposed_check_prompt_count = rebasable_opposed_check_action_count(
+        session.authoritative_actions
+    )
     rebasable_push_check_count = rebasable_push_check_action_count(
         session.authoritative_actions
     )
@@ -224,6 +230,7 @@ def build_fog_harbor_demo_round_token(session: SessionState) -> str:
         - rebasable_receipt_count
         - rebasable_san_prompt_count
         - rebasable_combined_skill_prompt_count
+        - rebasable_opposed_check_prompt_count
         - rebasable_push_check_count
         - rebasable_luck_spend_count
     )
@@ -542,6 +549,26 @@ def _rule_check_receipt_summary(receipt: AuthoritativeAction) -> dict[str, objec
                     if isinstance(item, dict)
                 ],
                 "single_roll_reused": bool(payload.get("single_roll_reused")),
+                "roll_count": int(payload.get("roll_count") or 0),
+            }
+        )
+    if payload.get("opposed_check") is True:
+        opponent_roll = (
+            payload.get("opponent_roll")
+            if isinstance(payload.get("opponent_roll"), dict)
+            else {}
+        )
+        summary.update(
+            {
+                "opposed_check": True,
+                "actor_check_kind": str(payload.get("actor_check_kind") or ""),
+                "opponent_label": str(payload.get("opponent_label") or ""),
+                "opponent_target_value": int(
+                    payload.get("opponent_target_value") or 0
+                ),
+                "opponent_roll_total": int(opponent_roll.get("total") or 0),
+                "opponent_outcome": str(opponent_roll.get("outcome") or ""),
+                "resolution": str(payload.get("resolution") or ""),
                 "roll_count": int(payload.get("roll_count") or 0),
             }
         )

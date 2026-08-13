@@ -145,6 +145,13 @@ from coc_runner.domain.combined_skill_check import (
     COMBINED_SKILL_CHECK_HOUSE_RULE_REFERENCE,
     CombinedSkillCheckResolutionMode,
 )
+from coc_runner.domain.opposed_check import (
+    COC7_OPPOSED_CHECK_MODIFIER_RULE_REFERENCE,
+    COC7_OPPOSED_CHECK_RULE_REFERENCE,
+    COC7_OPPOSED_CHECK_SHEET_REFERENCE,
+    OPPOSED_CHECK_HOUSE_RULE_REFERENCE,
+    OpposedCheckReferenceKind,
+)
 from coc_runner.domain.npc_social import (
     COC7_NPC_SOCIAL_RULE_REFERENCE,
     COC7_NPC_SOCIAL_SHEET_REFERENCE,
@@ -167,6 +174,7 @@ from coc_runner.domain.models import (
     EndCombatContextRequest,
     InvestigatorAttributeCheckRequest,
     InvestigatorCombinedSkillCheckRequest,
+    InvestigatorPromptedOpposedCheckRequest,
     InvestigatorChaseActionRequest,
     InvestigatorClueShareRequest,
     InvestigatorView,
@@ -183,6 +191,8 @@ from coc_runner.domain.models import (
     InvestigatorSkillDevelopmentRequest,
     KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_COMBINED_SKILL_CHECK_PROMPT_CANCEL_ACTION_TYPE,
+    KEEPER_OPPOSED_CHECK_PROMPT_ACTION_TYPE,
+    KEEPER_OPPOSED_CHECK_PROMPT_CANCEL_ACTION_TYPE,
     KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE,
     KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE,
     KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
@@ -191,6 +201,8 @@ from coc_runner.domain.models import (
     KeeperClueRevealRequest,
     KeeperCombinedSkillCheckPromptCancelRequest,
     KeeperCombinedSkillCheckPromptRequest,
+    KeeperOpposedCheckPromptCancelRequest,
+    KeeperOpposedCheckPromptRequest,
     KeeperGroupSkillCheckResolutionRequest,
     KeeperNpcStateRequest,
     KeeperNpcSocialResolutionRequest,
@@ -253,6 +265,8 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "san-check-resolved": "理智检定已按 Keeper 锁定参数结算；刷新页面不会重复掷骰。",
     "combined-skill-check-requested": "Keeper 已创建一次性组合技能检定请求；技能、聚合方式与奖惩骰已锁定，尚未掷骰。",
     "combined-skill-check-cancelled": "组合技能检定请求已取消；没有掷骰或状态变更。",
+    "opposed-check-requested": "Keeper 已创建一次性对抗检定请求；双方目标、检定值与奖惩骰已锁定，尚未掷骰。",
+    "opposed-check-cancelled": "对抗检定请求已取消；没有掷骰或状态变更。",
     "push-check-requested": "孤注一掷请求已提交；尚未重掷，等待 Keeper 锁定失败后果。",
     "push-check-authorized": "Keeper 已批准孤注一掷并锁定失败后果；等待调查员执行一次。",
     "push-check-cancelled": "Keeper 已撤销孤注一掷授权；没有重掷或应用失败后果。",
@@ -290,6 +304,12 @@ DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "combined-skill-check-already-closed": "这条组合技能检定请求已执行或取消，未重复掷骰。",
     "combined-skill-check-session-not-active": "只有进行中的会话可以创建或执行组合技能检定请求。",
     "combined-skill-check-source-closed": "绑定的玩家行动已关闭或进入其他裁定流程，未进行掷骰。",
+    "opposed-check-pending": "该调查员已有待执行的对抗检定请求，未创建重复请求。",
+    "opposed-check-not-found": "未找到这条对抗检定请求，未进行掷骰或状态变更。",
+    "opposed-check-wrong-target": "这条对抗检定请求不属于当前调查员，未进行掷骰。",
+    "opposed-check-already-closed": "这条对抗检定请求已执行或取消，未重复掷骰。",
+    "opposed-check-session-not-active": "只有进行中的会话可以创建或执行对抗检定请求。",
+    "opposed-check-source-closed": "绑定的玩家行动已关闭或进入其他裁定流程，未进行掷骰。",
     "push-check-not-eligible": "这条检定不能孤注一掷；仅支持尚未重试的失败技能或属性检定。",
     "push-check-not-found": "未找到对应的孤注一掷请求或授权，未进行重掷。",
     "push-check-wrong-actor": "这条孤注一掷记录不属于当前调查员，未进行重掷。",
@@ -417,7 +437,10 @@ def _demo_loop_error_code(exc: BaseException) -> str:
         or "combined_skill_prompt_expected_version_required" in marker
     ):
         return "stale-state"
-    if "combined_skill_prompt_already_pending" in marker:
+    if (
+        "combined_skill_prompt_already_pending" in marker
+        or "combined_skill_prompt_competing_rule_prompt" in marker
+    ):
         return "combined-skill-check-pending"
     if "combined_skill_prompt_not_found" in marker:
         return "combined-skill-check-not-found"
@@ -429,6 +452,20 @@ def _demo_loop_error_code(exc: BaseException) -> str:
         return "combined-skill-check-session-not-active"
     if "combined_skill_prompt_source_not_pending" in marker:
         return "combined-skill-check-source-closed"
+    if "opposed_check_prompt_state_conflict" in marker or "opposed_check_state_conflict" in marker:
+        return "stale-state"
+    if "opposed_check_prompt_already_pending" in marker or "opposed_check_prompt_competing_rule_prompt" in marker:
+        return "opposed-check-pending"
+    if "opposed_check_prompt_not_found" in marker:
+        return "opposed-check-not-found"
+    if "opposed_check_prompt_target_mismatch" in marker:
+        return "opposed-check-wrong-target"
+    if "opposed_check_prompt_already_closed" in marker:
+        return "opposed-check-already-closed"
+    if "opposed_check_prompt_session_not_active" in marker:
+        return "opposed-check-session-not-active"
+    if "opposed_check_prompt_source_not_pending" in marker:
+        return "opposed-check-source-closed"
     if "demo_play_loop_stale_state" in marker or "state_version_required" in marker:
         return "stale-state"
     if (
@@ -1575,6 +1612,15 @@ def _parse_investigator_dice_modifier(dice_modifier: str) -> tuple[int, int]:
     if dice_modifier == "normal":
         return (0, 0)
     raise ValueError("invalid investigator dice modifier")
+
+
+def _parse_opposed_check_reference(
+    value: str,
+) -> tuple[OpposedCheckReferenceKind, str]:
+    kind_value, separator, check_name = value.partition(":")
+    if not separator or not check_name.strip():
+        raise ValueError("invalid opposed check reference")
+    return OpposedCheckReferenceKind(kind_value), check_name.strip()
 
 
 def _parse_investigator_ranged_attack_modifier(
@@ -13904,6 +13950,7 @@ def _render_keeper_combined_skill_check_controls(
     session_id: str,
     snapshot: dict[str, Any],
     pending_prompts: list[dict[str, Any]],
+    competing_prompts: list[dict[str, Any]],
 ) -> str:
     participants = [
         participant
@@ -13937,11 +13984,13 @@ def _render_keeper_combined_skill_check_controls(
         str(source_id)
         for source_id in turn_status.get("pending_draft_source_ids") or []
     }
+    all_rule_prompts = [*pending_prompts, *competing_prompts]
     pending_target_ids = {
-        str(prompt.get("target_actor_id") or "") for prompt in pending_prompts
+        str(prompt.get("target_actor_id") or "") for prompt in all_rule_prompts
     }
     pending_source_ids = {
-        str(prompt.get("source_player_action_id") or "") for prompt in pending_prompts
+        str(prompt.get("source_player_action_id") or "")
+        for prompt in all_rule_prompts
     }
     source_action_by_id = {
         str(action.get("action_id") or ""): action for action in pending_actions
@@ -14083,6 +14132,181 @@ def _render_keeper_combined_skill_check_controls(
         <h4>待执行请求</h4>
         <div class="card-list">{''.join(pending_cards) or '<p class="empty">当前没有待执行的组合技能检定。</p>'}</div>
         <p class="helper">规则锚点：{escape(COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE)}；{escape(COC7_COMBINED_SKILL_CHECK_SHEET_REFERENCE)}；{escape(COMBINED_SKILL_CHECK_HOUSE_RULE_REFERENCE)}。</p>
+      </article>
+    """
+
+
+def _render_keeper_opposed_check_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+    pending_prompts: list[dict[str, Any]],
+    competing_prompts: list[dict[str, Any]],
+) -> str:
+    participants = [
+        participant
+        for participant in snapshot.get("participants") or []
+        if isinstance(participant, dict)
+    ]
+    participant_by_id = _participant_map(participants)
+    character_states = {
+        str(actor_id): state
+        for actor_id, state in (snapshot.get("character_states") or {}).items()
+        if isinstance(state, dict)
+    }
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_active = str(snapshot.get("status") or "") == SessionStatus.ACTIVE.value
+    turn_status = snapshot.get("player_turn_status") or {}
+    pending_actions = [
+        action
+        for action in turn_status.get("pending_actions") or []
+        if isinstance(action, dict) and action.get("action_id")
+    ]
+    receipted_source_ids = {
+        str(
+            (receipt.get("structured_action") or {}).get("source_player_action_id")
+            or ""
+        )
+        for receipt in turn_status.get("rule_check_receipts") or []
+        if isinstance(receipt, dict)
+    }
+    pending_draft_source_ids = {
+        str(source_id)
+        for source_id in turn_status.get("pending_draft_source_ids") or []
+    }
+    all_rule_prompts = [*pending_prompts, *competing_prompts]
+    pending_target_ids = {
+        str(prompt.get("target_actor_id") or "") for prompt in all_rule_prompts
+    }
+    pending_source_ids = {
+        str(prompt.get("source_player_action_id") or "")
+        for prompt in all_rule_prompts
+    }
+    source_action_by_id = {
+        str(action.get("action_id") or ""): action for action in pending_actions
+    }
+
+    request_cards: list[str] = []
+    if session_active:
+        for action in pending_actions:
+            source_action_id = str(action.get("action_id") or "")
+            target_actor_id = str(action.get("actor_id") or "")
+            participant = participant_by_id.get(target_actor_id) or {}
+            if (
+                not source_action_id
+                or not target_actor_id
+                or source_action_id in receipted_source_ids
+                or source_action_id in pending_draft_source_ids
+                or source_action_id in pending_source_ids
+                or target_actor_id in pending_target_ids
+                or str(participant.get("kind") or "") != "human"
+            ):
+                continue
+            skill_options = [
+                item
+                for item in _investigator_skill_options(
+                    participant,
+                    character_states.get(target_actor_id) or {},
+                )
+                if item[1] > 0
+            ]
+            attribute_options = _investigator_attribute_options(participant)
+            check_options = "".join(
+                f'<option value="skill:{escape(skill_name, quote=True)}">'
+                f"技能 · {escape(skill_name)} ({escape(str(skill_value))})</option>"
+                for skill_name, skill_value in skill_options
+            ) + "".join(
+                f'<option value="attribute:{escape(attribute_name, quote=True)}">'
+                f"属性 · {escape(label)} ({escape(str(attribute_value))})</option>"
+                for attribute_name, label, attribute_value in attribute_options
+            )
+            if not check_options:
+                continue
+            target_name = str(
+                participant.get("display_name") or target_actor_id or "调查员"
+            )
+            request_cards.append(
+                f"""
+                <form class="list-card form-stack keeper-opposed-check-prompt-form" method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/opposed-check-prompts">
+                  <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                  <input type="hidden" name="target_actor_id" value="{escape(target_actor_id, quote=True)}" />
+                  <input type="hidden" name="source_player_action_id" value="{escape(source_action_id, quote=True)}" />
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                  <div class="list-head"><h4>{escape(target_name)}</h4><span class="tag">待指定对抗</span></div>
+                  <p><strong>调查员目标：</strong>{escape(_excerpt(action.get('text'), limit=220))}</p>
+                  <label>调查员使用的技能或属性<select name="actor_check_ref" required>{check_options}</select></label>
+                  <div class="field-grid">
+                    <label>对手与检定项目<input name="opponent_label" maxlength="80" required placeholder="例如：守卫的意志" /></label>
+                    <label>对手当前值<input type="number" name="opponent_target_value" min="1" max="999" required value="50" /></label>
+                  </div>
+                  <label>对手的互斥目标<textarea name="opponent_goal" maxlength="300" required placeholder="例如：阻止调查员进入档案室"></textarea></label>
+                  <div class="field-grid">
+                    <label>调查员奖惩骰<select name="actor_dice_modifier">
+                      <option value="normal">普通检定</option><option value="bonus_1">奖励骰 x1</option><option value="bonus_2">奖励骰 x2</option><option value="penalty_1">惩罚骰 x1</option><option value="penalty_2">惩罚骰 x2</option>
+                    </select></label>
+                    <label>对手奖惩骰<select name="opponent_dice_modifier">
+                      <option value="normal">普通检定</option><option value="bonus_1">奖励骰 x1</option><option value="bonus_2">奖励骰 x2</option><option value="penalty_1">惩罚骰 x1</option><option value="penalty_2">惩罚骰 x2</option>
+                    </select></label>
+                  </div>
+                  <p class="helper">提交后双方目标、技能/属性当前值与奖惩骰全部锁定。双方各掷一次；同成功等级先比较技能/属性值，仍相同则为僵局。</p>
+                  <button class="button-button secondary" type="submit">向该调查员发起对抗检定</button>
+                </form>
+                """
+            )
+
+    pending_cards: list[str] = []
+    for prompt in pending_prompts:
+        target_actor_id = str(prompt.get("target_actor_id") or "")
+        target_name = str(
+            (participant_by_id.get(target_actor_id) or {}).get("display_name")
+            or target_actor_id
+            or "调查员"
+        )
+        source_action_id = str(prompt.get("source_player_action_id") or "")
+        source_action = source_action_by_id.get(source_action_id) or {}
+        actor_modifier = _combined_skill_modifier_display(
+            bonus_dice=int(prompt.get("actor_bonus_dice") or 0),
+            penalty_dice=int(prompt.get("actor_penalty_dice") or 0),
+        )
+        opponent_modifier = _combined_skill_modifier_display(
+            bonus_dice=int(prompt.get("opponent_bonus_dice") or 0),
+            penalty_dice=int(prompt.get("opponent_penalty_dice") or 0),
+        )
+        pending_cards.append(
+            f"""
+            <article class="list-card">
+              <div class="list-head"><h4>{escape(target_name)}</h4><span class="tag warn">待调查员执行</span></div>
+              <p><strong>调查员目标：</strong>{escape(_excerpt(source_action.get('text') or prompt.get('actor_goal') or source_action_id, limit=220))}</p>
+              <p><strong>对手目标：</strong>{escape(_excerpt(prompt.get('opponent_goal'), limit=220))}</p>
+              <p><strong>锁定对抗：</strong>{escape(str(prompt.get('actor_check_label') or '—'))} {escape(str(prompt.get('actor_target_value') or '—'))}（{escape(actor_modifier)}） vs {escape(str(prompt.get('opponent_label') or '—'))} {escape(str(prompt.get('opponent_target_value') or '—'))}（{escape(opponent_modifier)}）</p>
+              <form method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/opposed-check-prompts/{escape(str(prompt.get('action_id') or ''), quote=True)}/cancel">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                <button class="button-button ghost" type="submit">取消这条请求</button>
+              </form>
+            </article>
+            """
+        )
+    if not session_active:
+        request_html = '<p class="empty">只有进行中的会话可以发起对抗检定请求。</p>'
+    else:
+        request_html = "".join(request_cards) or (
+            '<p class="empty">当前没有可发起对抗检定的未解决调查行动；先让调查员声明行动，或处理已有草稿、回执与请求。</p>'
+        )
+    return f"""
+      <article id="keeper-opposed-check-control" class="list-card">
+        <div class="list-head">
+          <div><p class="eyebrow">Keeper-supervised rules</p><h3>发起对抗检定</h3></div>
+          <span class="tag">{escape(str(len(pending_prompts)))} 条待执行</span>
+        </div>
+        <p>Keeper 为一条真实未解决的行动锁定双方互斥目标、调查员当前人物卡数值、对手数值与各自奖惩骰。</p>
+        <div class="card-list">{request_html}</div>
+        <div class="divider"></div>
+        <h4>待执行请求</h4>
+        <div class="card-list">{"".join(pending_cards) or '<p class="empty">当前没有待执行的对抗检定。</p>'}</div>
+        <p class="helper">双方各掷一次；先比较成功等级，再比较技能/属性值；仍相同由 Keeper 判定僵局或重新发起。对抗检定不能孤注一掷。</p>
+        <p class="helper">规则锚点：{escape(COC7_OPPOSED_CHECK_RULE_REFERENCE)}；{escape(COC7_OPPOSED_CHECK_MODIFIER_RULE_REFERENCE)}；{escape(COC7_OPPOSED_CHECK_SHEET_REFERENCE)}；{escape(OPPOSED_CHECK_HOUSE_RULE_REFERENCE)}。</p>
       </article>
     """
 
@@ -15213,6 +15437,9 @@ def _render_keeper_workspace_page(
             keeper_authoritative_actions
         )
     )
+    pending_opposed_check_prompts = _pending_opposed_check_prompt_payloads(
+        keeper_authoritative_actions
+    )
     push_check_workflow = _push_check_workflow_payloads(
         keeper_authoritative_actions
     )
@@ -15338,6 +15565,11 @@ def _render_keeper_workspace_page(
               <span>Keeper 已锁定 · 待执行</span>
             </article>
             <article class="metric">
+              <p class="metric-label">Opposed Checks</p>
+              <strong>{escape(str(len(pending_opposed_check_prompts)))}</strong>
+              <span>双方参数已锁定 · 待执行</span>
+            </article>
+            <article class="metric">
               <p class="metric-label">Pushed Checks</p>
               <strong>{escape(str(len(push_check_workflow.get('pending_requests') or []) + len(push_check_workflow.get('pending_authorizations') or [])))}</strong>
               <span>等待决定或执行</span>
@@ -15370,7 +15602,8 @@ def _render_keeper_workspace_page(
             {_render_keeper_development_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_chase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
-            {_render_keeper_combined_skill_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_combined_skill_check_prompts)}
+            {_render_keeper_combined_skill_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_combined_skill_check_prompts, competing_prompts=pending_opposed_check_prompts)}
+            {_render_keeper_opposed_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_opposed_check_prompts, competing_prompts=pending_combined_skill_check_prompts)}
             {_render_keeper_san_check_controls(session_id=session_id, snapshot=snapshot, pending_prompts=pending_san_check_prompts)}
             {_render_keeper_push_check_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=push_check_workflow)}
             {_render_keeper_clue_share_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id, workflow=clue_share_workflow)}
@@ -15792,6 +16025,101 @@ def _pending_combined_skill_check_prompt_payloads(
     return pending
 
 
+def _pending_opposed_check_prompt_payloads(
+    actions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    actions_by_id = {
+        str(action.get("action_id") or ""): action
+        for action in actions
+        if isinstance(action, dict) and action.get("action_id")
+    }
+    closed_prompt_ids: set[str] = set()
+    for action in actions:
+        if not isinstance(action, dict):
+            continue
+        structured = action.get("structured_action")
+        if not isinstance(structured, dict):
+            continue
+        action_type = structured.get("type")
+        if (
+            action_type == DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
+            and structured.get("check_kind") == "opposed"
+        ) or action_type == KEEPER_OPPOSED_CHECK_PROMPT_CANCEL_ACTION_TYPE:
+            prompt_action_id = str(
+                structured.get("opposed_check_prompt_action_id") or ""
+            ).strip()
+            if prompt_action_id:
+                closed_prompt_ids.add(prompt_action_id)
+
+    pending: list[dict[str, Any]] = []
+    for action in actions:
+        if not isinstance(action, dict):
+            continue
+        structured = action.get("structured_action")
+        action_id = str(action.get("action_id") or "").strip()
+        if (
+            not action_id
+            or action_id in closed_prompt_ids
+            or action.get("source_type") != "manual_operator"
+            or action.get("actor_type") != "keeper"
+            or not isinstance(structured, dict)
+            or structured.get("type") != KEEPER_OPPOSED_CHECK_PROMPT_ACTION_TYPE
+        ):
+            continue
+        source_player_action_id = str(
+            structured.get("source_player_action_id") or ""
+        )
+        pending.append(
+            {
+                "action_id": action_id,
+                "target_actor_id": str(structured.get("target_actor_id") or ""),
+                "source_player_action_id": source_player_action_id,
+                "source_action_text": str(
+                    (actions_by_id.get(source_player_action_id) or {}).get("text")
+                    or ""
+                ),
+                "actor_goal": str(structured.get("actor_goal") or ""),
+                "actor_check_kind": str(
+                    structured.get("actor_check_kind") or ""
+                ),
+                "actor_check_name": str(
+                    structured.get("actor_check_name") or ""
+                ),
+                "actor_check_label": str(
+                    structured.get("actor_check_label") or ""
+                ),
+                "actor_target_value": int(
+                    structured.get("actor_target_value") or 0
+                ),
+                "opponent_label": str(structured.get("opponent_label") or ""),
+                "opponent_goal": str(structured.get("opponent_goal") or ""),
+                "opponent_target_value": int(
+                    structured.get("opponent_target_value") or 0
+                ),
+                "actor_bonus_dice": int(
+                    structured.get("actor_bonus_dice") or 0
+                ),
+                "actor_penalty_dice": int(
+                    structured.get("actor_penalty_dice") or 0
+                ),
+                "opponent_bonus_dice": int(
+                    structured.get("opponent_bonus_dice") or 0
+                ),
+                "opponent_penalty_dice": int(
+                    structured.get("opponent_penalty_dice") or 0
+                ),
+                "requested_at_state_version": int(
+                    structured.get("requested_at_state_version") or 0
+                ),
+                "keeper_authorized": bool(structured.get("keeper_authorized")),
+                "player_parameters_locked": bool(
+                    structured.get("player_parameters_locked")
+                ),
+            }
+        )
+    return pending
+
+
 def _push_check_workflow_payloads(
     actions: list[dict[str, Any]],
 ) -> dict[str, list[dict[str, Any]]]:
@@ -16122,6 +16450,27 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 *skill_lines,
                 f"聚合成功：{_bool_label(payload.get('success'))}",
                 "叙事与线索后果仍待 Keeper 审查。",
+            ],
+        )
+    if kind == "opposed_check":
+        opponent_roll = payload.get("opponent_roll") or {}
+        resolution_label = {
+            "actor_win": "调查员胜出",
+            "opponent_win": "对手胜出",
+            "draw": "僵局",
+            "double_failure": "双方失败",
+        }.get(str(payload.get("resolution") or ""), "待 Keeper 复核")
+        return _render_feedback_panel(
+            title="最近一次对抗检定",
+            lines=[
+                str(payload.get("message") or ""),
+                f"你的目标：{payload.get('actor_goal') or '—'}",
+                f"对手目标：{payload.get('opponent_goal') or '—'}",
+                f"调查员：{payload.get('actor_check_label') or '—'} {payload.get('actor_target_value') or '—'} · {roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
+                f"对手：{payload.get('opponent_label') or '—'} {payload.get('opponent_target_value') or '—'} · {opponent_roll.get('total') or '—'} / {_roll_outcome_label(opponent_roll.get('outcome'))}",
+                f"结果：{resolution_label}",
+                "同成功等级先比较技能/属性值；仍相同由 Keeper 决定是否重新发起。对抗检定不能孤注一掷。",
+                "叙事、线索与状态后果仍待 Keeper 审查。",
             ],
         )
     if kind == "attribute_check":
@@ -16478,6 +16827,65 @@ def _render_investigator_combined_skill_form(
         <p class="helper">player_parameters_locked=true。只掷一次骰，并把同一结果分别对照 2–4 项技能；浏览器提交不能覆盖 Keeper 参数。叙事、线索与状态后果仍由 Keeper 审查。</p>
         <p class="helper">规则锚点：{escape(COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE)}；{escape(COC7_COMBINED_SKILL_CHECK_SHEET_REFERENCE)}；{escape(COMBINED_SKILL_CHECK_HOUSE_RULE_REFERENCE)}。</p>
         <button class="button-button secondary" type="submit">执行 Keeper 发起的组合技能检定</button>
+      </form>
+    """
+
+
+def _render_investigator_opposed_check_form(
+    *,
+    session_id: str,
+    viewer_id: str,
+    session_status: str,
+    state_version: int,
+    demo_round_token: str | None,
+    player_turn_token: str | None,
+    block_reason: str | None,
+    pending_prompt: dict[str, Any] | None,
+) -> str:
+    if session_status == SessionStatus.COMPLETED.value:
+        return '<p class="empty">本局已结束，当前页面不再进行新的对抗检定。</p>'
+    if session_status != SessionStatus.ACTIVE.value:
+        return '<p class="empty">会话尚未开始或已暂停；对抗检定只能由 Keeper 在进行中的会话里发起。</p>'
+    if pending_prompt is None:
+        return (
+            '<p class="empty">当前没有 Keeper 发起的对抗检定。'
+            '请先声明行动，再等待 Keeper 锁定双方目标、技能或属性、数值与奖惩骰。</p>'
+        )
+    if block_reason:
+        return f'<p class="empty">{escape(block_reason)}</p>'
+    prompt_action_id = escape(
+        str(pending_prompt.get("action_id") or ""),
+        quote=True,
+    )
+    actor_modifier = _combined_skill_modifier_display(
+        bonus_dice=int(pending_prompt.get("actor_bonus_dice") or 0),
+        penalty_dice=int(pending_prompt.get("actor_penalty_dice") or 0),
+    )
+    opponent_modifier = _combined_skill_modifier_display(
+        bonus_dice=int(pending_prompt.get("opponent_bonus_dice") or 0),
+        penalty_dice=int(pending_prompt.get("opponent_penalty_dice") or 0),
+    )
+    return f"""
+      <form class="form-stack" method="post" action="/app/sessions/{escape(session_id, quote=True)}/investigator/{escape(viewer_id, quote=True)}/opposed-check">
+        <input type="hidden" name="opposed_check_prompt_action_id" value="{prompt_action_id}" />
+        <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+        {
+            f'<input type="hidden" name="expected_demo_round_token" value="{escape(demo_round_token, quote=True)}" />'
+            if demo_round_token
+            else ''
+        }
+        {
+            f'<input type="hidden" name="expected_player_turn_token" value="{escape(player_turn_token, quote=True)}" />'
+            if player_turn_token
+            else ''
+        }
+        <p><strong>你的目标：</strong>{escape(_excerpt(pending_prompt.get('source_action_text') or pending_prompt.get('actor_goal'), limit=220) or '当前调查行动')}</p>
+        <p><strong>对手目标：</strong>{escape(_excerpt(pending_prompt.get('opponent_goal'), limit=220) or '—')}</p>
+        <p><strong>Keeper 锁定对抗：</strong>{escape(str(pending_prompt.get('actor_check_label') or '—'))} {escape(str(pending_prompt.get('actor_target_value') or '—'))}（{escape(actor_modifier)}） vs {escape(str(pending_prompt.get('opponent_label') or '—'))} {escape(str(pending_prompt.get('opponent_target_value') or '—'))}（{escape(opponent_modifier)}）</p>
+        <p class="helper">player_parameters_locked=true。双方各掷一次；先比较成功等级，再比较技能/属性值。仍相同则是僵局，是否重新发起由 Keeper 决定；不能孤注一掷。</p>
+        <p class="helper">本次只记录确定性规则回执，不会自动应用叙事、线索、角色或场景后果。</p>
+        <p class="helper">规则锚点：{escape(COC7_OPPOSED_CHECK_RULE_REFERENCE)}；{escape(COC7_OPPOSED_CHECK_MODIFIER_RULE_REFERENCE)}；{escape(COC7_OPPOSED_CHECK_SHEET_REFERENCE)}；{escape(OPPOSED_CHECK_HOUSE_RULE_REFERENCE)}。</p>
+        <button class="button-button secondary" type="submit">执行 Keeper 发起的对抗检定</button>
       </form>
     """
 
@@ -17831,6 +18239,16 @@ def _render_investigator_workspace_page(
         ),
         None,
     )
+    pending_opposed_check_prompt = next(
+        (
+            prompt
+            for prompt in _pending_opposed_check_prompt_payloads(
+                visible_authoritative_actions
+            )
+            if prompt.get("target_actor_id") == viewer_id
+        ),
+        None,
+    )
     push_check_workflow = _push_check_workflow_payloads(
         visible_authoritative_actions
     )
@@ -17988,6 +18406,28 @@ def _render_investigator_workspace_page(
                           viewer_id=viewer_id,
                       ),
                       pending_prompt=pending_combined_skill_check_prompt,
+                  )}
+                </article>
+                <article class="list-card">
+                  <h3>对抗检定</h3>
+                  {_render_investigator_opposed_check_form(
+                      session_id=session_id,
+                      viewer_id=viewer_id,
+                      session_status=session_status,
+                      state_version=int(view.get('state_version') or 0),
+                      demo_round_token=str(
+                          (view.get("demo_round_status") or {}).get("round_token") or ""
+                      )
+                      or None,
+                      player_turn_token=str(
+                          (view.get("player_turn_status") or {}).get("turn_token") or ""
+                      )
+                      or None,
+                      block_reason=_fog_harbor_investigator_rule_check_block_reason(
+                          view,
+                          viewer_id=viewer_id,
+                      ),
+                      pending_prompt=pending_opposed_check_prompt,
                   )}
                 </article>
                 <article class="list-card">
@@ -22509,6 +22949,121 @@ async def web_app_keeper_combined_skill_check_prompt_cancel(
 
 
 @router.post(
+    "/sessions/{session_id}/keeper/opposed-check-prompts",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_opposed_check_prompt(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        actor_check_kind, actor_check_name = _parse_opposed_check_reference(
+            _normalize_form_text(form.get("actor_check_ref")) or ""
+        )
+        actor_bonus_dice, actor_penalty_dice = (
+            _parse_investigator_dice_modifier(
+                _normalize_form_text(form.get("actor_dice_modifier")) or "normal"
+            )
+        )
+        opponent_bonus_dice, opponent_penalty_dice = (
+            _parse_investigator_dice_modifier(
+                _normalize_form_text(form.get("opponent_dice_modifier"))
+                or "normal"
+            )
+        )
+        service.request_investigator_opposed_check_prompt(
+            session_id,
+            KeeperOpposedCheckPromptRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                target_actor_id=(
+                    _normalize_form_text(form.get("target_actor_id")) or ""
+                ),
+                source_player_action_id=(
+                    _normalize_form_text(form.get("source_player_action_id")) or ""
+                ),
+                actor_check_kind=actor_check_kind,
+                actor_check_name=actor_check_name,
+                opponent_label=(
+                    _normalize_form_text(form.get("opponent_label")) or ""
+                ),
+                opponent_goal=(
+                    _normalize_form_text(form.get("opponent_goal")) or ""
+                ),
+                opponent_target_value=int(
+                    _normalize_form_text(form.get("opponent_target_value")) or "0"
+                ),
+                actor_bonus_dice=actor_bonus_dice,
+                actor_penalty_dice=actor_penalty_dice,
+                opponent_bonus_dice=opponent_bonus_dice,
+                opponent_penalty_dice=opponent_penalty_dice,
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result="opposed-check-requested",
+            fragment="keeper-opposed-check-control",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            error=_demo_loop_error_code(exc),
+            fragment="keeper-opposed-check-control",
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/opposed-check-prompts/{prompt_action_id}/cancel",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_opposed_check_prompt_cancel(
+    session_id: str,
+    prompt_action_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        service.cancel_investigator_opposed_check_prompt(
+            session_id,
+            prompt_action_id,
+            KeeperOpposedCheckPromptCancelRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            result="opposed-check-cancelled",
+            fragment="keeper-opposed-check-control",
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _demo_loop_redirect(
+            f"/app/sessions/{session_id}/keeper",
+            error=_demo_loop_error_code(exc),
+            fragment="keeper-opposed-check-control",
+        )
+
+
+@router.post(
     "/sessions/{session_id}/keeper/san-check-prompts",
     response_class=HTMLResponse,
 )
@@ -23885,6 +24440,76 @@ async def web_app_investigator_combined_skill_check(
             notice=response.message,
             action_result={
                 "kind": "combined_skill_check",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/investigator/{viewer_id}",
+                error=_demo_loop_error_code(exc),
+                fragment="investigator-action-tools",
+            )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/opposed-check",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_opposed_check(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    demo_session = False
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
+        expected_state_version, _source_player_action_id = (
+            _guard_player_turn_rule_check_write(
+                request=request,
+                session=session,
+                actor_id=viewer_id,
+                expected_state_version=form.get("expected_state_version"),
+                expected_demo_round_token=form.get("expected_demo_round_token"),
+                expected_player_turn_token=form.get("expected_player_turn_token"),
+            )
+        )
+        opposed_check_prompt_action_id = _normalize_form_text(
+            form.get("opposed_check_prompt_action_id")
+        )
+        if not opposed_check_prompt_action_id:
+            raise ValueError("opposed_check_prompt_not_found")
+        response = service.perform_investigator_prompted_opposed_check(
+            session_id,
+            InvestigatorPromptedOpposedCheckRequest(
+                actor_id=viewer_id,
+                opposed_check_prompt_action_id=opposed_check_prompt_action_id,
+                expected_state_version=expected_state_version,
+            ),
+        )
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/investigator/{viewer_id}",
+                result="rule-check-recorded",
+                fragment="investigator-turn-status",
+            )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "opposed_check",
                 "payload": response.model_dump(mode="json"),
             },
         )

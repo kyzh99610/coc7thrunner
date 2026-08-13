@@ -581,7 +581,11 @@ def test_dice_style_subprocess_client_parses_official_like_bonus_and_penalty_rav
     assert actor_bonus_result.opposed_roll is not None
     assert actor_bonus_result.opposed_roll.total == 28
     assert actor_bonus_result.opposed_roll.outcome == RollOutcome.HARD_SUCCESS
-    assert actor_bonus_result.opposed_resolution == OpposedCheckResolution.DRAW
+    assert (
+        actor_bonus_result.opposed_resolution
+        == OpposedCheckResolution.OPPONENT_WIN
+    )
+    assert actor_bonus_result.success is False
 
     assert opponent_penalty_result.roll.total == 42
     assert opponent_penalty_result.roll.outcome == RollOutcome.SUCCESS

@@ -38,6 +38,7 @@ from coc_runner.domain.investigator_finances import (
 )
 from coc_runner.domain.group_skill_check import GroupSkillCheckResolutionMode
 from coc_runner.domain.combined_skill_check import CombinedSkillCheckResolutionMode
+from coc_runner.domain.opposed_check import OpposedCheckReferenceKind
 from coc_runner.domain.npc_social import (
     NpcSocialCheckMode,
     NpcSocialOutcomeKind,
@@ -51,6 +52,10 @@ KEEPER_COMBINED_SKILL_CHECK_PROMPT_ACTION_TYPE = (
 )
 KEEPER_COMBINED_SKILL_CHECK_PROMPT_CANCEL_ACTION_TYPE = (
     "keeper_combined_skill_check_prompt_cancelled"
+)
+KEEPER_OPPOSED_CHECK_PROMPT_ACTION_TYPE = "keeper_opposed_check_prompt"
+KEEPER_OPPOSED_CHECK_PROMPT_CANCEL_ACTION_TYPE = (
+    "keeper_opposed_check_prompt_cancelled"
 )
 KEEPER_SAN_CHECK_PROMPT_ACTION_TYPE = "keeper_san_check_prompt"
 KEEPER_SAN_CHECK_PROMPT_CANCEL_ACTION_TYPE = "keeper_san_check_prompt_cancelled"
@@ -2311,6 +2316,111 @@ class KeeperCombinedSkillCheckPromptCancelResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     combined_skill_prompt_action_id: str
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class KeeperOpposedCheckPromptRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    source_player_action_id: str = Field(min_length=1, max_length=120)
+    actor_check_kind: OpposedCheckReferenceKind
+    actor_check_name: str = Field(min_length=1, max_length=80)
+    opponent_label: str = Field(min_length=1, max_length=80)
+    opponent_goal: str = Field(min_length=1, max_length=300)
+    opponent_target_value: int = Field(ge=1, le=999)
+    actor_bonus_dice: int = Field(default=0, ge=0, le=2)
+    actor_penalty_dice: int = Field(default=0, ge=0, le=2)
+    opponent_bonus_dice: int = Field(default=0, ge=0, le=2)
+    opponent_penalty_dice: int = Field(default=0, ge=0, le=2)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("actor_check_name", "opponent_label", "opponent_goal")
+    @classmethod
+    def normalize_opposed_check_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("opposed check labels must not be blank")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_opposed_check_modifiers(self) -> "KeeperOpposedCheckPromptRequest":
+        if self.actor_bonus_dice and self.actor_penalty_dice:
+            raise ValueError("actor bonus and penalty dice cannot both be non-zero")
+        if self.opponent_bonus_dice and self.opponent_penalty_dice:
+            raise ValueError("opponent bonus and penalty dice cannot both be non-zero")
+        return self
+
+
+class KeeperOpposedCheckPromptResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    target_actor_id: str
+    source_player_action_id: str
+    opposed_check_prompt_action_id: str
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class KeeperOpposedCheckPromptCancelRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperOpposedCheckPromptCancelResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    opposed_check_prompt_action_id: str
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
+
+
+class InvestigatorPromptedOpposedCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str = Field(min_length=1, max_length=80)
+    opposed_check_prompt_action_id: str = Field(min_length=1, max_length=120)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorPromptedOpposedCheckResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    actor_check_kind: OpposedCheckReferenceKind
+    actor_check_name: str
+    actor_check_label: str
+    actor_target_value: int = Field(ge=1)
+    actor_goal: str
+    opponent_label: str
+    opponent_goal: str
+    opponent_target_value: int = Field(ge=1)
+    actor_bonus_dice: int = Field(ge=0, le=2)
+    actor_penalty_dice: int = Field(ge=0, le=2)
+    opponent_bonus_dice: int = Field(ge=0, le=2)
+    opponent_penalty_dice: int = Field(ge=0, le=2)
+    roll: D100Roll
+    opponent_roll: D100Roll
+    resolution: OpposedCheckResolution
+    success: bool
+    roll_count: int = Field(default=2, ge=2, le=2)
+    keeper_instruction_source: str = "persisted_keeper_prompt"
+    player_parameters_locked: bool = True
+    stalemate_recheck_required: bool = False
+    keeper_follow_up_required: bool = False
+    opposed_check_prompt_action_id: str
+    development_mark_eligible: bool = False
+    development_mark_added: bool = False
+    development_mark_reason: str | None = None
     authoritative_event: SessionEvent
     authoritative_action: AuthoritativeAction
 
