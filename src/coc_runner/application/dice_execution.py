@@ -23,6 +23,7 @@ from coc_runner.domain.models import LanguagePreference
 
 class DiceCheckKind(StrEnum):
     SKILL = "skill"
+    COMBINED_SKILL = "combined_skill"
     ATTRIBUTE = "attribute"
     SANITY = "sanity"
     OPPOSED = "opposed"

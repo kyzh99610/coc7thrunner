@@ -28,6 +28,7 @@ from coc_runner.domain.dice import (
     D100Roll,
     HitLocation,
     OpposedCheckResolution,
+    RollOutcome,
 )
 from coc_runner.domain.recovery import RecoveryRestQuality, WoundRecoveryTrack
 from coc_runner.domain.investigator_finances import (
@@ -36,6 +37,7 @@ from coc_runner.domain.investigator_finances import (
     InvestigatorPurchaseResolutionKind,
 )
 from coc_runner.domain.group_skill_check import GroupSkillCheckResolutionMode
+from coc_runner.domain.combined_skill_check import CombinedSkillCheckResolutionMode
 from coc_runner.domain.npc_social import (
     NpcSocialCheckMode,
     NpcSocialOutcomeKind,
@@ -2156,6 +2158,72 @@ class InvestigatorSkillCheckResponse(BaseModel):
     development_mark_eligible: bool = False
     development_mark_added: bool = False
     development_mark_reason: str | None = None
+    authoritative_event: SessionEvent | None = None
+    authoritative_action: AuthoritativeAction | None = None
+
+
+class CombinedSkillCheckSkillResult(BaseModel):
+    skill_name: str = Field(min_length=1, max_length=80)
+    skill_value: int = Field(ge=1, le=100)
+    outcome: RollOutcome
+    success: bool
+
+
+class CombinedSkillDevelopmentMarkResult(BaseModel):
+    skill_name: str = Field(min_length=1, max_length=80)
+    skill_value: int = Field(ge=1, le=100)
+    check_succeeded: bool
+    development_mark_eligible: bool
+    development_mark_added: bool
+    development_mark_reason: str = Field(min_length=1, max_length=80)
+
+
+class InvestigatorCombinedSkillCheckRequest(BaseModel):
+    actor_id: str
+    skill_names: list[str] = Field(min_length=2, max_length=4)
+    resolution_mode: CombinedSkillCheckResolutionMode
+    keeper_instruction_confirmed: bool = False
+    bonus_dice: int = Field(default=0, ge=0, le=2)
+    penalty_dice: int = Field(default=0, ge=0, le=2)
+    expected_state_version: int | None = Field(default=None, ge=1)
+    source_player_action_id: str | None = Field(default=None, min_length=1, max_length=120)
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("skill_names")
+    @classmethod
+    def normalize_combined_skill_names(cls, value: list[str]) -> list[str]:
+        normalized = [str(skill_name).strip() for skill_name in value]
+        if any(not skill_name or len(skill_name) > 80 for skill_name in normalized):
+            raise ValueError("combined skill names must be 1-80 characters")
+        if len({skill_name.casefold() for skill_name in normalized}) != len(normalized):
+            raise ValueError("combined skill names must be unique")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_combined_skill_modifier(self) -> "InvestigatorCombinedSkillCheckRequest":
+        if self.bonus_dice and self.penalty_dice:
+            raise ValueError("bonus_dice and penalty_dice cannot both be non-zero")
+        return self
+
+
+class InvestigatorCombinedSkillCheckResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    check_label: str
+    resolution_mode: CombinedSkillCheckResolutionMode
+    aggregate_target: int = Field(ge=1, le=100)
+    skill_results: list[CombinedSkillCheckSkillResult] = Field(min_length=2, max_length=4)
+    roll: D100Roll
+    success: bool
+    roll_count: int = Field(default=1, ge=1, le=1)
+    keeper_instruction_confirmed: bool = True
+    development_mark_results: list[CombinedSkillDevelopmentMarkResult] = Field(
+        default_factory=list,
+        max_length=4,
+    )
     authoritative_event: SessionEvent | None = None
     authoritative_action: AuthoritativeAction | None = None
 

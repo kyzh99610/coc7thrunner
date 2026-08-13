@@ -139,6 +139,12 @@ from coc_runner.domain.group_skill_check import (
     GROUP_SKILL_CHECK_HOUSE_RULE_REFERENCE,
     GroupSkillCheckResolutionMode,
 )
+from coc_runner.domain.combined_skill_check import (
+    COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE,
+    COC7_COMBINED_SKILL_CHECK_SHEET_REFERENCE,
+    COMBINED_SKILL_CHECK_HOUSE_RULE_REFERENCE,
+    CombinedSkillCheckResolutionMode,
+)
 from coc_runner.domain.npc_social import (
     COC7_NPC_SOCIAL_RULE_REFERENCE,
     COC7_NPC_SOCIAL_SHEET_REFERENCE,
@@ -160,6 +166,7 @@ from coc_runner.domain.models import (
     DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
     EndCombatContextRequest,
     InvestigatorAttributeCheckRequest,
+    InvestigatorCombinedSkillCheckRequest,
     InvestigatorChaseActionRequest,
     InvestigatorClueShareRequest,
     InvestigatorView,
@@ -12693,6 +12700,7 @@ def _render_keeper_clue_discovery_resolution_controls(
         if not isinstance(structured, dict) or structured.get("check_kind") not in {
             "skill",
             "attribute",
+            "combined_skill",
         }:
             continue
         source_action_id = str(structured.get("source_player_action_id") or "")
@@ -12714,11 +12722,29 @@ def _render_keeper_clue_discovery_resolution_controls(
         check_label = str(structured.get("check_label") or "检定")
         effective_total, effective_outcome = _effective_rule_check_display(structured)
         check_succeeded = bool(structured.get("success"))
-        check_summary = (
-            f"{check_label} {effective_total}/"
-            f"{structured.get('target_value') or '—'} · "
-            f"{_roll_outcome_label(effective_outcome)}"
-        )
+        if structured.get("check_kind") == "combined_skill":
+            mode_label = (
+                "任一成功"
+                if structured.get("resolution_mode")
+                == CombinedSkillCheckResolutionMode.ANY_SUCCESS.value
+                else "全部成功"
+            )
+            per_skill_summary = "；".join(
+                f"{item.get('skill_name') or '技能'} {item.get('skill_value') or '—'}="
+                f"{_roll_outcome_label(item.get('outcome'))}"
+                for item in structured.get("skill_results") or []
+                if isinstance(item, dict)
+            )
+            check_summary = (
+                f"组合技能 · 一次掷骰 {effective_total} · {mode_label} · "
+                f"{per_skill_summary or check_label}"
+            )
+        else:
+            check_summary = (
+                f"{check_label} {effective_total}/"
+                f"{structured.get('target_value') or '—'} · "
+                f"{_roll_outcome_label(effective_outcome)}"
+            )
         if base_receipt_action_id in open_push_receipt_ids:
             cards.append(
                 f"""
@@ -12805,7 +12831,7 @@ def _render_keeper_clue_discovery_resolution_controls(
         cards_html = '<p class="meta-line">只有进行中或已暂停的会话才能裁定调查结果。</p>'
     else:
         cards_html = "".join(cards) or (
-            '<p class="empty">当前没有可绑定线索的公开技能或属性检定。调查员可先声明搜查、查阅、观察或其他调查行动并完成检定。</p>'
+            '<p class="empty">当前没有可绑定线索的公开技能、组合技能或属性检定。调查员可先声明搜查、查阅、观察或其他调查行动并完成检定。</p>'
         )
     return f"""
       <article id="keeper-clue-discovery-resolution" class="list-card">
@@ -15749,6 +15775,31 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"成功：{_bool_label(payload.get('success'))}",
             ],
         )
+    if kind == "combined_skill_check":
+        mode_label = (
+            "任一技能成功即可"
+            if payload.get("resolution_mode")
+            == CombinedSkillCheckResolutionMode.ANY_SUCCESS.value
+            else "全部技能都须成功"
+        )
+        skill_lines = [
+            f"{item.get('skill_name') or '未命名技能'}："
+            f"{item.get('skill_value') if item.get('skill_value') is not None else '—'} / "
+            f"{_roll_outcome_label(item.get('outcome'))}"
+            for item in payload.get("skill_results") or []
+            if isinstance(item, dict)
+        ]
+        return _render_feedback_panel(
+            title="最近一次组合技能检定",
+            lines=[
+                str(payload.get("message") or ""),
+                f"Keeper 指定：{mode_label}",
+                f"一次掷骰：{roll.get('total') or '—'}",
+                *skill_lines,
+                f"聚合成功：{_bool_label(payload.get('success'))}",
+                "叙事与线索后果仍待 Keeper 审查。",
+            ],
+        )
     if kind == "attribute_check":
         return _render_feedback_panel(
             title="最近一次属性检定",
@@ -16034,6 +16085,74 @@ def _render_investigator_skill_form(
         </label>
         <p class="helper">若已有未裁定声明，本检定会与它关联且只能记录一次；否则保留为仅你与 Keeper 可见的独立规则回执。初次检定不能直接标记 pushed。</p>
         <button class="button-button secondary" type="submit">技能检定</button>
+      </form>
+    """
+
+
+def _render_investigator_combined_skill_form(
+    *,
+    session_id: str,
+    viewer_id: str,
+    skill_options: list[tuple[str, int]],
+    session_status: str,
+    state_version: int,
+    demo_round_token: str | None,
+    player_turn_token: str | None,
+    block_reason: str | None,
+) -> str:
+    if session_status == SessionStatus.COMPLETED.value:
+        return '<p class="empty">本局已结束，当前页面不再进行新的组合技能检定。</p>'
+    positive_options = [item for item in skill_options if item[1] > 0]
+    if len(positive_options) < 2:
+        return '<p class="empty">当前角色至少需要两项大于 0 的技能才能进行组合检定。</p>'
+    if block_reason:
+        return f'<p class="empty">{escape(block_reason)}</p>'
+
+    def options_html(*, selected_index: int | None, optional: bool) -> str:
+        empty_option = '<option value="">不使用此额外技能</option>' if optional else ""
+        return empty_option + "".join(
+            f'<option value="{escape(skill_name, quote=True)}"'
+            f"{' selected' if index == selected_index else ''}>"
+            f"{escape(skill_name)} ({escape(str(skill_value))})</option>"
+            for index, (skill_name, skill_value) in enumerate(positive_options)
+        )
+
+    return f"""
+      <form class="form-stack" method="post" action="/app/sessions/{escape(session_id, quote=True)}/investigator/{escape(viewer_id, quote=True)}/combined-skill-check">
+        <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+        {
+            f'<input type="hidden" name="expected_demo_round_token" value="{escape(demo_round_token, quote=True)}" />'
+            if demo_round_token
+            else ''
+        }
+        {
+            f'<input type="hidden" name="expected_player_turn_token" value="{escape(player_turn_token, quote=True)}" />'
+            if player_turn_token
+            else ''
+        }
+        <label>第一项技能<select name="skill_name_1" required>{options_html(selected_index=0, optional=False)}</select></label>
+        <label>第二项技能<select name="skill_name_2" required>{options_html(selected_index=1, optional=False)}</select></label>
+        <label>第三项技能（可选）<select name="skill_name_3">{options_html(selected_index=None, optional=True)}</select></label>
+        <label>第四项技能（可选）<select name="skill_name_4">{options_html(selected_index=None, optional=True)}</select></label>
+        <label>Keeper 指定的聚合方式
+          <select name="resolution_mode" required>
+            <option value="{CombinedSkillCheckResolutionMode.ANY_SUCCESS.value}">任一技能成功即可</option>
+            <option value="{CombinedSkillCheckResolutionMode.ALL_SUCCEED.value}">全部技能都须成功</option>
+          </select>
+        </label>
+        <label>奖惩骰
+          <select name="dice_modifier">
+            <option value="normal">普通检定</option>
+            <option value="bonus_1">奖励骰 x1</option>
+            <option value="bonus_2">奖励骰 x2</option>
+            <option value="penalty_1">惩罚骰 x1</option>
+            <option value="penalty_2">惩罚骰 x2</option>
+          </select>
+        </label>
+        <label class="checkbox-row"><input type="checkbox" name="keeper_instruction_confirmed" value="true" required /> Keeper 已指定这些技能与聚合方式</label>
+        <p class="helper">只掷一次骰，并把同一结果分别对照 2–4 项技能。组合检定不自动开放 Luck 消耗或孤注一掷；叙事、线索与状态后果仍由 Keeper 审查。</p>
+        <p class="helper">规则锚点：{escape(COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE)}；{escape(COC7_COMBINED_SKILL_CHECK_SHEET_REFERENCE)}；{escape(COMBINED_SKILL_CHECK_HOUSE_RULE_REFERENCE)}。</p>
+        <button class="button-button secondary" type="submit">进行一次组合技能检定</button>
       </form>
     """
 
@@ -17495,6 +17614,28 @@ def _render_investigator_workspace_page(
                 <article class="list-card">
                   <h3>技能检定</h3>
                   {_render_investigator_skill_form(
+                      session_id=session_id,
+                      viewer_id=viewer_id,
+                      skill_options=skill_options,
+                      session_status=session_status,
+                      state_version=int(view.get('state_version') or 0),
+                      demo_round_token=str(
+                          (view.get("demo_round_status") or {}).get("round_token") or ""
+                      )
+                      or None,
+                      player_turn_token=str(
+                          (view.get("player_turn_status") or {}).get("turn_token") or ""
+                      )
+                      or None,
+                      block_reason=_fog_harbor_investigator_rule_check_block_reason(
+                          view,
+                          viewer_id=viewer_id,
+                      ),
+                  )}
+                </article>
+                <article class="list-card">
+                  <h3>组合技能检定</h3>
+                  {_render_investigator_combined_skill_form(
                       session_id=session_id,
                       viewer_id=viewer_id,
                       skill_options=skill_options,
@@ -23236,6 +23377,91 @@ async def web_app_investigator_skill_check(
             viewer_id=viewer_id,
             notice=response.message,
             action_result={"kind": "skill_check", "payload": response.model_dump(mode="json")},
+        )
+    except (ValidationError, LookupError, ConflictError, ValueError) as exc:
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/investigator/{viewer_id}",
+                error=_demo_loop_error_code(exc),
+                fragment="investigator-action-tools",
+            )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/combined-skill-check",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_combined_skill_check(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    demo_session = False
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
+        expected_state_version, source_player_action_id = (
+            _guard_player_turn_rule_check_write(
+                request=request,
+                session=session,
+                actor_id=viewer_id,
+                expected_state_version=form.get("expected_state_version"),
+                expected_demo_round_token=form.get("expected_demo_round_token"),
+                expected_player_turn_token=form.get("expected_player_turn_token"),
+            )
+        )
+        skill_names = [
+            skill_name
+            for index in range(1, 5)
+            if (
+                skill_name := _normalize_form_text(form.get(f"skill_name_{index}"))
+            )
+        ]
+        bonus_dice, penalty_dice = _parse_investigator_dice_modifier(
+            _normalize_form_text(form.get("dice_modifier")) or "normal"
+        )
+        response = service.perform_investigator_combined_skill_check(
+            session_id,
+            InvestigatorCombinedSkillCheckRequest(
+                actor_id=viewer_id,
+                skill_names=skill_names,
+                resolution_mode=CombinedSkillCheckResolutionMode(
+                    _normalize_form_text(form.get("resolution_mode")) or ""
+                ),
+                keeper_instruction_confirmed=(
+                    _normalize_form_text(form.get("keeper_instruction_confirmed"))
+                    == "true"
+                ),
+                bonus_dice=bonus_dice,
+                penalty_dice=penalty_dice,
+                expected_state_version=expected_state_version,
+                source_player_action_id=source_player_action_id,
+            ),
+        )
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/investigator/{viewer_id}",
+                result="rule-check-recorded",
+                fragment="investigator-turn-status",
+            )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "combined_skill_check",
+                "payload": response.model_dump(mode="json"),
+            },
         )
     except (ValidationError, LookupError, ConflictError, ValueError) as exc:
         if demo_session:

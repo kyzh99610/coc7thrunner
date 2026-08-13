@@ -28,6 +28,7 @@ from coc_runner.domain.dice import (
     HitLocation,
     OpposedCheckResolution,
     compute_damage_bonus_expression,
+    evaluate_d100_roll,
     evaluate_heavy_wound,
     evaluate_melee_attack_resolution,
     evaluate_wound_aftermath,
@@ -91,6 +92,8 @@ from coc_runner.domain.models import (
     ChasePursuerState,
     CombatContext,
     CombatTurnEntry,
+    CombinedSkillCheckSkillResult,
+    CombinedSkillDevelopmentMarkResult,
     DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
@@ -124,6 +127,8 @@ from coc_runner.domain.models import (
     AdvanceCombatTurnResponse,
     InvestigatorAttributeCheckRequest,
     InvestigatorAttributeCheckResponse,
+    InvestigatorCombinedSkillCheckRequest,
+    InvestigatorCombinedSkillCheckResponse,
     InvestigatorFirstAidRequest,
     InvestigatorFirstAidResponse,
     HitLocationStatus,
@@ -340,6 +345,14 @@ from coc_runner.domain.group_skill_check import (
     COC7_GROUP_SKILL_CHECK_SHEET_REFERENCE,
     GROUP_SKILL_CHECK_HOUSE_RULE_REFERENCE,
     evaluate_group_skill_check,
+)
+from coc_runner.domain.combined_skill_check import (
+    COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE,
+    COC7_COMBINED_SKILL_CHECK_SHEET_REFERENCE,
+    COMBINED_SKILL_CHECK_HOUSE_RULE_REFERENCE,
+    CombinedSkillCheckResolutionMode,
+    combined_skill_check_target,
+    evaluate_combined_skill_check,
 )
 from coc_runner.domain.clue_discovery import (
     CLUE_DISCOVERY_HOUSE_RULE_REFERENCE,
@@ -3341,6 +3354,304 @@ class SessionService:
                     code="skill_check_invalid",
                     message=message,
                     scope="skill_check_request",
+                    **error_context,
+                )
+            ) from exc
+
+    def perform_investigator_combined_skill_check(
+        self,
+        session_id: str,
+        request: InvestigatorCombinedSkillCheckRequest,
+    ) -> InvestigatorCombinedSkillCheckResponse:
+        error_language = self._resolve_language(request.language_preference)
+        try:
+            session = self._load_session(session_id, language=error_language)
+        except LookupError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "session_not_found",
+                error_language,
+                session_id=session_id,
+            )
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="combined_skill_check_session_not_found",
+                    message=message,
+                    scope="combined_skill_check_session",
+                    session_id=session_id,
+                    actor_id=request.actor_id,
+                )
+            ) from exc
+
+        error_context = {
+            "session_id": session.session_id,
+            "actor_id": request.actor_id,
+            "skill_names": list(request.skill_names),
+            "resolution_mode": request.resolution_mode.value,
+        }
+        try:
+            participant = self._get_participant(
+                session,
+                request.actor_id,
+                language=error_language,
+            )
+        except ValueError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "actor_not_participant",
+                error_language,
+                actor_id=request.actor_id,
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="combined_skill_check_invalid",
+                    message=message,
+                    scope="combined_skill_check_request",
+                    **error_context,
+                )
+            ) from exc
+
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        try:
+            if session.status == SessionStatus.COMPLETED:
+                raise ValueError(
+                    self._message(
+                        "combined_skill_check_session_completed",
+                        effective_language,
+                    )
+                )
+            self._require_no_active_development_phase(session, effective_language)
+            if not request.keeper_instruction_confirmed:
+                raise ValueError(
+                    self._message(
+                        "combined_skill_check_keeper_instruction_required",
+                        effective_language,
+                    )
+                )
+
+            current_time = datetime.now(timezone.utc)
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            visibility_scope, visible_to = self._resolve_rule_check_receipt_visibility(
+                session=session,
+                actor_id=request.actor_id,
+                source_player_action_id=request.source_player_action_id,
+            )
+            character_state = session.character_states.get(request.actor_id)
+            skill_scores = self._current_skill_scores(participant, character_state)
+            if not skill_scores:
+                raise ValueError(
+                    self._message("combined_skill_check_no_skills", effective_language)
+                )
+
+            selected_skills: list[tuple[str, int]] = []
+            for skill_name in request.skill_names:
+                if skill_name not in skill_scores:
+                    raise ValueError(
+                        self._message(
+                            "combined_skill_check_skill_not_found",
+                            effective_language,
+                            skill_name=skill_name,
+                        )
+                    )
+                skill_value = int(skill_scores[skill_name])
+                if skill_value <= 0:
+                    raise ValueError(
+                        self._message(
+                            "combined_skill_check_skill_positive_required",
+                            effective_language,
+                            skill_name=skill_name,
+                        )
+                    )
+                selected_skills.append((skill_name, skill_value))
+
+            aggregate_target = combined_skill_check_target(
+                mode=request.resolution_mode,
+                skills=selected_skills,
+            )
+            check_label = " + ".join(skill_name for skill_name, _value in selected_skills)
+            dice_result = self._execute_dice_check(
+                session_id=session.session_id,
+                actor_id=request.actor_id,
+                check_kind=DiceCheckKind.COMBINED_SKILL,
+                label=check_label,
+                target_value=aggregate_target,
+                language=effective_language,
+                bonus_dice=request.bonus_dice,
+                penalty_dice=request.penalty_dice,
+                pushed=False,
+            )
+            combined_result = evaluate_combined_skill_check(
+                mode=request.resolution_mode,
+                skills=selected_skills,
+                roll_total=dice_result.roll.total,
+            )
+            normalized_roll = dice_result.roll.model_copy(
+                update={
+                    "target": aggregate_target,
+                    "outcome": evaluate_d100_roll(
+                        dice_result.roll.total,
+                        aggregate_target,
+                    ),
+                }
+            )
+            normalized_dice_result = dice_result.model_copy(
+                update={
+                    "roll": normalized_roll,
+                    "success": combined_result.aggregate_success,
+                    "pushed": False,
+                }
+            )
+            skill_results = [
+                CombinedSkillCheckSkillResult(
+                    skill_name=result.skill_name,
+                    skill_value=result.skill_value,
+                    outcome=result.outcome,
+                    success=result.success,
+                )
+                for result in combined_result.skill_results
+            ]
+            mode_label = (
+                "任一技能成功即可"
+                if request.resolution_mode
+                == CombinedSkillCheckResolutionMode.ANY_SUCCESS
+                else "全部技能都须成功"
+            )
+            if effective_language == LanguagePreference.ZH_CN:
+                skill_summary = "；".join(
+                    f"{result.skill_name} {result.skill_value}："
+                    f"{self._rule_check_outcome_label(result.outcome.value, language=effective_language)}"
+                    for result in skill_results
+                )
+                receipt_text = (
+                    f"组合技能检定（Keeper 指定{mode_label}）：一次掷骰 "
+                    f"{normalized_roll.total}；{skill_summary}；"
+                    f"聚合结果：{'成功' if combined_result.aggregate_success else '失败'}。"
+                    "规则结果已记录；叙事与线索后果仍待 Keeper 审查。"
+                )
+            else:
+                english_mode = (
+                    "any selected skill may succeed"
+                    if request.resolution_mode
+                    == CombinedSkillCheckResolutionMode.ANY_SUCCESS
+                    else "every selected skill must succeed"
+                )
+                skill_summary = "; ".join(
+                    f"{result.skill_name} {result.skill_value}: "
+                    f"{self._rule_check_outcome_label(result.outcome.value, language=effective_language)}"
+                    for result in skill_results
+                )
+                receipt_text = (
+                    f"Combined skill check (Keeper specified {english_mode}): one roll "
+                    f"{normalized_roll.total}; {skill_summary}; aggregate "
+                    f"{'success' if combined_result.aggregate_success else 'failure'}. "
+                    "The deterministic result is recorded; narrative and clue consequences still require Keeper review."
+                )
+
+            authoritative_event, authoritative_action = (
+                self._record_investigator_rule_check_receipt(
+                    session=session,
+                    actor_id=request.actor_id,
+                    check_kind=DiceCheckKind.COMBINED_SKILL,
+                    check_label=check_label,
+                    target_value=aggregate_target,
+                    dice_result=normalized_dice_result,
+                    source_player_action_id=request.source_player_action_id,
+                    visibility_scope=visibility_scope,
+                    visible_to=visible_to,
+                    language=effective_language,
+                    current_time=current_time,
+                    receipt_text_override=receipt_text,
+                    structured_action_updates={
+                        "combined_skill_check": True,
+                        "resolution_mode": request.resolution_mode.value,
+                        "skill_results": [
+                            result.model_dump(mode="json") for result in skill_results
+                        ],
+                        "aggregate_target": aggregate_target,
+                        "aggregate_success": combined_result.aggregate_success,
+                        "single_roll_reused": True,
+                        "roll_count": 1,
+                        "keeper_instruction_confirmed": True,
+                        "keeper_mode_reported_by_investigator": True,
+                        "luck_spend_supported": False,
+                        "pushed_check_supported": False,
+                        "automatic_consequence_applied": False,
+                        "rule_references": [
+                            COC7_COMBINED_SKILL_CHECK_RULE_REFERENCE,
+                            COC7_COMBINED_SKILL_CHECK_SHEET_REFERENCE,
+                            COMBINED_SKILL_CHECK_HOUSE_RULE_REFERENCE,
+                        ],
+                    },
+                    development_skill_results=[
+                        (result.skill_name, result.skill_value, result.success)
+                        for result in skill_results
+                    ],
+                )
+            )
+            development_mark_results = [
+                CombinedSkillDevelopmentMarkResult.model_validate(item)
+                for item in authoritative_action.structured_action.get(
+                    "development_mark_results",
+                    [],
+                )
+            ]
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="investigator_combined_skill_check_receipt",
+                language=effective_language,
+            )
+            return InvestigatorCombinedSkillCheckResponse(
+                message=self._message(
+                    "combined_skill_check_recorded",
+                    effective_language,
+                ),
+                session_id=session.session_id,
+                viewer_id=request.actor_id,
+                state_version=session.state_version,
+                language_preference=effective_language,
+                check_label=check_label,
+                resolution_mode=request.resolution_mode,
+                aggregate_target=aggregate_target,
+                skill_results=skill_results,
+                roll=normalized_roll,
+                success=combined_result.aggregate_success,
+                roll_count=1,
+                keeper_instruction_confirmed=True,
+                development_mark_results=development_mark_results,
+                authoritative_event=authoritative_event,
+                authoritative_action=authoritative_action,
+            )
+        except ConflictError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "state_conflict",
+                effective_language,
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="combined_skill_check_state_conflict",
+                    message=message,
+                    scope="combined_skill_check_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else self._message(
+                "invalid_scene_transition",
+                effective_language,
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="combined_skill_check_invalid",
+                    message=message,
+                    scope="combined_skill_check_request",
                     **error_context,
                 )
             ) from exc
@@ -11379,7 +11690,11 @@ class SessionService:
                 )
             receipt_payload = receipt.structured_action
             check_kind = str(receipt_payload.get("check_kind") or "")
-            if check_kind not in {"skill", "attribute"}:
+            if check_kind not in {
+                DiceCheckKind.SKILL.value,
+                DiceCheckKind.ATTRIBUTE.value,
+                DiceCheckKind.COMBINED_SKILL.value,
+            }:
                 raise ValueError(
                     self._message(
                         "keeper_clue_discovery_check_required",
@@ -11455,6 +11770,42 @@ class SessionService:
                         effective_language,
                     )
                 )
+            combined_skill_context: dict[str, Any] = {}
+            if check_kind == DiceCheckKind.COMBINED_SKILL.value:
+                resolution_mode = str(
+                    receipt_payload.get("resolution_mode") or ""
+                )
+                skill_results = receipt_payload.get("skill_results")
+                if (
+                    receipt_payload.get("combined_skill_check") is not True
+                    or resolution_mode
+                    not in {
+                        CombinedSkillCheckResolutionMode.ANY_SUCCESS.value,
+                        CombinedSkillCheckResolutionMode.ALL_SUCCEED.value,
+                    }
+                    or not isinstance(skill_results, list)
+                    or not 2 <= len(skill_results) <= 4
+                    or any(
+                        not isinstance(result, dict)
+                        or not str(result.get("skill_name") or "").strip()
+                        or int(result.get("skill_value") or 0) <= 0
+                        or not str(result.get("outcome") or "").strip()
+                        for result in skill_results
+                    )
+                ):
+                    raise ValueError(
+                        self._message(
+                            "keeper_clue_discovery_receipt_invalid",
+                            effective_language,
+                        )
+                    )
+                combined_skill_context = {
+                    "combined_skill_check": True,
+                    "resolution_mode": resolution_mode,
+                    "skill_results": skill_results,
+                    "single_roll_reused": True,
+                    "roll_count": 1,
+                }
             success = bool(receipt_payload.get("success"))
             fail_forward_supported = bool(
                 clue.fail_forward_text or clue.alternate_paths
@@ -11551,6 +11902,7 @@ class SessionService:
                     "effective_roll_total": effective_roll_total,
                     "effective_outcome": effective_outcome,
                     "success": success,
+                    **combined_skill_context,
                     "outcome": request.outcome.value,
                     "result_narration": request.result_narration,
                     "keeper_decided": True,
@@ -11612,6 +11964,7 @@ class SessionService:
                 "effective_roll_total": effective_roll_total,
                 "effective_outcome": effective_outcome,
                 "success": success,
+                **combined_skill_context,
                 "outcome": request.outcome.value,
                 "result_narration": request.result_narration,
                 "keeper_decided": True,
@@ -14305,6 +14658,8 @@ class SessionService:
         push_failure_consequence: str | None = None,
         structured_action_updates: dict[str, Any] | None = None,
         development_check_succeeded: bool | None = None,
+        development_skill_results: list[tuple[str, int, bool]] | None = None,
+        receipt_text_override: str | None = None,
     ) -> tuple[SessionEvent, AuthoritativeAction]:
         outcome_label = self._rule_check_outcome_label(
             dice_result.roll.outcome.value,
@@ -14313,7 +14668,9 @@ class SessionService:
         pushed_label = (
             "孤注一掷" if language == LanguagePreference.ZH_CN else "Pushed "
         ) if dice_result.pushed else ""
-        if language == LanguagePreference.ZH_CN:
+        if receipt_text_override is not None:
+            receipt_text = receipt_text_override
+        elif language == LanguagePreference.ZH_CN:
             receipt_text = (
                 f"{pushed_label}{check_label}检定："
                 f"{dice_result.roll.total}/{target_value}，{outcome_label}。"
@@ -14405,6 +14762,54 @@ class SessionService:
                     "development_mark_eligible": development_mark_eligible,
                     "development_mark_added": development_mark_added,
                     "development_mark_reason": development_mark_reason,
+                }
+            )
+        elif development_skill_results is not None:
+            normalized_skill_names = [
+                skill_name.strip()
+                for skill_name, _skill_value, _check_succeeded in development_skill_results
+            ]
+            if (
+                not 2 <= len(normalized_skill_names) <= 4
+                or any(not skill_name for skill_name in normalized_skill_names)
+                or len({name.casefold() for name in normalized_skill_names})
+                != len(normalized_skill_names)
+            ):
+                raise ValueError(
+                    "combined skill development results require 2-4 unique skills"
+                )
+            mark_results: list[dict[str, Any]] = []
+            for skill_name, skill_value, check_succeeded in development_skill_results:
+                eligible, added, reason = self._record_skill_development_mark(
+                    session=session,
+                    actor_id=actor_id,
+                    skill_name=skill_name,
+                    skill_value=skill_value,
+                    check_succeeded=check_succeeded,
+                    bonus_dice=dice_result.roll.bonus_dice,
+                    source_check_id=authoritative_action.action_id,
+                    current_time=current_time,
+                )
+                mark_results.append(
+                    {
+                        "skill_name": skill_name,
+                        "skill_value": skill_value,
+                        "check_succeeded": check_succeeded,
+                        "development_mark_eligible": eligible,
+                        "development_mark_added": added,
+                        "development_mark_reason": reason,
+                    }
+                )
+            authoritative_action.structured_action.update(
+                {
+                    "development_mark_eligible": any(
+                        item["development_mark_eligible"] for item in mark_results
+                    ),
+                    "development_mark_added": any(
+                        item["development_mark_added"] for item in mark_results
+                    ),
+                    "development_mark_reason": "per_skill_results",
+                    "development_mark_results": mark_results,
                 }
             )
         authoritative_event = self._append_authoritative_fact(
@@ -17504,6 +17909,12 @@ class SessionService:
             "skill_check_session_completed": "本局已结束，当前页面不再进行新的技能检定。",
             "skill_check_no_skills": "当前角色没有可用于快速检定的技能。",
             "skill_check_skill_not_found": "技能“{skill_name}”不在当前角色的可用技能列表中。",
+            "combined_skill_check_recorded": "已完成一次组合技能检定",
+            "combined_skill_check_session_completed": "本局已结束，当前页面不再进行新的组合技能检定。",
+            "combined_skill_check_no_skills": "当前角色没有可用于组合检定的技能。",
+            "combined_skill_check_skill_not_found": "组合检定技能“{skill_name}”不在当前角色的可用技能列表中。",
+            "combined_skill_check_skill_positive_required": "组合检定技能“{skill_name}”的当前值必须大于 0。",
+            "combined_skill_check_keeper_instruction_required": "组合技能检定必须先由 Keeper 指定所用技能，以及任一成功或全部成功的聚合方式。",
             "development_phase_active": "当前正在进行幕间成长；请先完成或由 Keeper 关闭成长阶段。",
             "development_phase_opened": "Keeper 已为“{interval_label}”开启幕间成长，共 {actor_count} 位调查员可处理成长勾；可选幸运恢复={luck_recovery_status}。",
             "development_phase_closed": "Keeper 已关闭幕间成长；跳过剩余项目={skipped}。",
@@ -17806,7 +18217,7 @@ class SessionService:
             "keeper_clue_discovery_source_not_public": "线索裁定只能绑定公开的调查员声明；私密行动请使用 Keeper 叙事。",
             "keeper_clue_discovery_draft_pending": "这条声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
             "keeper_clue_discovery_receipt_not_current": "所选检定回执不是这条声明当前有效的最终规则结果。",
-            "keeper_clue_discovery_check_required": "线索裁定必须绑定技能或属性检定回执。",
+            "keeper_clue_discovery_check_required": "线索裁定必须绑定技能、组合技能或属性检定回执。",
             "keeper_clue_discovery_push_pending": "这条检定仍有孤注一掷请求或授权待处理；完成或取消后才能裁定线索。",
             "keeper_clue_discovery_clue_unavailable": "线索“{title}”已经进入发现流程；请使用现有线索公开或分享控件继续处理。",
             "keeper_clue_discovery_wrong_scene": "这条线索不属于当前场景，不能绑定为本次调查结果。",
@@ -17908,6 +18319,12 @@ class SessionService:
             "skill_check_session_completed": "This session is completed and no longer accepts new skill checks.",
             "skill_check_no_skills": "This character has no skills available for quick checks.",
             "skill_check_skill_not_found": "Skill {skill_name} is not available on this character.",
+            "combined_skill_check_recorded": "Combined skill check completed",
+            "combined_skill_check_session_completed": "This session is completed and no longer accepts new combined skill checks.",
+            "combined_skill_check_no_skills": "This character has no skills available for a combined check.",
+            "combined_skill_check_skill_not_found": "Combined-check skill {skill_name} is not available on this character.",
+            "combined_skill_check_skill_positive_required": "Combined-check skill {skill_name} must currently be greater than zero.",
+            "combined_skill_check_keeper_instruction_required": "A combined skill check requires the Keeper to specify both the selected skills and whether any or all must succeed.",
             "development_phase_active": "Inter-session development is active; finish it or have the Keeper close it before resuming play.",
             "development_phase_opened": "Keeper opened inter-session development for {interval_label}; {actor_count} investigators may process marks; optional Luck recovery={luck_recovery_status}.",
             "development_phase_closed": "Keeper closed inter-session development; skipped remaining items={skipped}.",
@@ -18210,7 +18627,7 @@ class SessionService:
             "keeper_clue_discovery_source_not_public": "Clue rulings may only resolve public investigator declarations; use Keeper narration for private actions.",
             "keeper_clue_discovery_draft_pending": "This declaration already has a pending AI draft; approve, edit, or reject it first.",
             "keeper_clue_discovery_receipt_not_current": "The selected receipt is not the current effective rule result for this declaration.",
-            "keeper_clue_discovery_check_required": "Clue rulings require a skill or attribute check receipt.",
+            "keeper_clue_discovery_check_required": "Clue rulings require a skill, combined-skill, or attribute check receipt.",
             "keeper_clue_discovery_push_pending": "This check still has a pending pushed-check request or authorization; finish or cancel it before ruling on the clue.",
             "keeper_clue_discovery_clue_unavailable": "Clue {title} has already entered discovery; continue with the existing clue reveal or sharing controls.",
             "keeper_clue_discovery_wrong_scene": "This clue does not belong to the current scene and cannot be bound to this investigation result.",

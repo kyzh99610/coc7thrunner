@@ -517,6 +517,25 @@ def _rule_check_receipt_summary(receipt: AuthoritativeAction) -> dict[str, objec
     luck_spent = int(payload.get("luck_spent") or 0)
     if luck_spent:
         summary["luck_spent"] = luck_spent
+    if payload.get("combined_skill_check") is True:
+        summary.update(
+            {
+                "combined_skill_check": True,
+                "resolution_mode": str(payload.get("resolution_mode") or ""),
+                "skill_results": [
+                    {
+                        "skill_name": str(item.get("skill_name") or ""),
+                        "skill_value": int(item.get("skill_value") or 0),
+                        "outcome": str(item.get("outcome") or ""),
+                        "success": bool(item.get("success")),
+                    }
+                    for item in payload.get("skill_results") or []
+                    if isinstance(item, dict)
+                ],
+                "single_roll_reused": bool(payload.get("single_roll_reused")),
+                "roll_count": int(payload.get("roll_count") or 0),
+            }
+        )
     return summary
 
 

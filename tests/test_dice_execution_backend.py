@@ -197,6 +197,19 @@ def test_render_dice_style_command_supports_common_bonus_and_penalty_variants() 
     assert render_dice_style_command(attribute_penalty_request) == ".ra p2 教育75"
 
 
+def test_render_dice_style_command_uses_one_aggregate_combined_skill_roll() -> None:
+    request = DiceExecutionRequest(
+        session_id="session-1",
+        actor_id="investigator-1",
+        check_kind=DiceCheckKind.COMBINED_SKILL,
+        label="侦查 + 心理学",
+        target_value=60,
+        language_preference=LanguagePreference.ZH_CN,
+    )
+
+    assert render_dice_style_command(request) == ".rc 侦查 + 心理学60"
+
+
 def test_render_dice_style_command_supports_opposed_execution_and_keeps_pushed_as_internal_semantics() -> None:
     pushed_request = DiceExecutionRequest(
         session_id="session-1",
