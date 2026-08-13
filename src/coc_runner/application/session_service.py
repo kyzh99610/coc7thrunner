@@ -114,6 +114,7 @@ from coc_runner.domain.models import (
     EffectContractOrigin,
     EventType,
     FinancialEffect,
+    GroupSkillCheckParticipantResult,
     InventoryEffect,
     InvestigatorDamageResolutionRequest,
     InvestigatorDamageResolutionResponse,
@@ -156,6 +157,8 @@ from coc_runner.domain.models import (
     KeeperClueDiscoveryResolutionRequest,
     KeeperClueDiscoveryResolutionResponse,
     KeeperClueRevealRequest,
+    KeeperGroupSkillCheckResolutionRequest,
+    KeeperGroupSkillCheckResolutionResponse,
     KeeperLiveControlRequest,
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
@@ -326,10 +329,17 @@ from coc_runner.application.push_check_workflow import (
 )
 from coc_runner.application.player_turn_resolution import (
     KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
+    KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
     KEEPER_NARRATION_ACTION_TYPE,
     KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
     KEEPER_SCENE_TRANSITION_ACTION_TYPE,
     inspect_player_turn,
+)
+from coc_runner.domain.group_skill_check import (
+    COC7_GROUP_SKILL_CHECK_RULE_REFERENCE,
+    COC7_GROUP_SKILL_CHECK_SHEET_REFERENCE,
+    GROUP_SKILL_CHECK_HOUSE_RULE_REFERENCE,
+    evaluate_group_skill_check,
 )
 from coc_runner.domain.clue_discovery import (
     CLUE_DISCOVERY_HOUSE_RULE_REFERENCE,
@@ -8024,6 +8034,304 @@ class SessionService:
         else:
             response.message = self._message("keeper_narration_recorded", effective_language)
         return response
+
+    def resolve_keeper_group_skill_check(
+        self,
+        session_id: str,
+        request: KeeperGroupSkillCheckResolutionRequest,
+    ) -> KeeperGroupSkillCheckResolutionResponse:
+        session, effective_language, _error_context = (
+            self._load_keeper_live_control_context(session_id, request)
+        )
+        if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+            raise ValueError(
+                self._message(
+                    "keeper_group_skill_check_session_unavailable",
+                    effective_language,
+                )
+            )
+        if not request.resolution_confirmed:
+            raise ValueError(
+                self._message(
+                    "keeper_group_skill_check_unconfirmed",
+                    effective_language,
+                )
+            )
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        turn_batch = inspect_player_turn(session)
+        receipt_by_id = {
+            receipt.action_id: receipt for receipt in turn_batch.rule_check_receipts
+        }
+        source_action_by_id = {
+            action.action_id: action for action in turn_batch.source_actions
+        }
+        pending_draft_source_ids = set(turn_batch.pending_draft_source_ids)
+
+        selected_receipts: list[AuthoritativeAction] = []
+        participant_results: list[GroupSkillCheckParticipantResult] = []
+        for receipt_action_id in request.rule_check_receipt_action_ids:
+            receipt = receipt_by_id.get(receipt_action_id)
+            if receipt is None:
+                raise ValueError(
+                    self._message(
+                        "keeper_group_skill_check_receipt_not_current",
+                        effective_language,
+                    )
+                )
+            receipt_payload = receipt.structured_action
+            if str(receipt_payload.get("check_kind") or "") != DiceCheckKind.SKILL.value:
+                raise ValueError(
+                    self._message(
+                        "keeper_group_skill_check_skill_required",
+                        effective_language,
+                    )
+                )
+            source_player_action_id = str(
+                receipt_payload.get("source_player_action_id") or ""
+            )
+            source_action = source_action_by_id.get(source_player_action_id)
+            if source_action is None or source_action.actor_id != receipt.actor_id:
+                raise ValueError(
+                    self._message(
+                        "keeper_group_skill_check_source_not_pending",
+                        effective_language,
+                    )
+                )
+            if source_action.visibility_scope != VisibilityScope.PUBLIC:
+                raise ValueError(
+                    self._message(
+                        "keeper_group_skill_check_source_not_public",
+                        effective_language,
+                    )
+                )
+            if source_player_action_id in pending_draft_source_ids:
+                raise ConflictError(
+                    self._message(
+                        "keeper_group_skill_check_draft_pending",
+                        effective_language,
+                    )
+                )
+            base_receipt_action_id = str(
+                receipt_payload.get("rule_check_receipt_action_id")
+                or receipt.action_id
+            )
+            if self._rule_check_receipt_has_open_push_workflow(
+                session,
+                base_receipt_action_id=base_receipt_action_id,
+            ):
+                raise ConflictError(
+                    self._message(
+                        "keeper_group_skill_check_push_pending",
+                        effective_language,
+                    )
+                )
+
+            roll = receipt_payload.get("roll") or {}
+            check_label = str(receipt_payload.get("check_label") or "").strip()
+            target_value = int(receipt_payload.get("target_value") or 0)
+            effective_roll_total = int(
+                receipt_payload.get("effective_roll_total")
+                or roll.get("total")
+                or 0
+            )
+            effective_outcome = str(
+                receipt_payload.get("effective_outcome")
+                or roll.get("outcome")
+                or ""
+            )
+            if (
+                not check_label
+                or target_value < 0
+                or not 1 <= effective_roll_total <= 100
+                or not effective_outcome
+            ):
+                raise ValueError(
+                    self._message(
+                        "keeper_group_skill_check_receipt_invalid",
+                        effective_language,
+                    )
+                )
+            participant = self._get_participant(
+                session,
+                source_action.actor_id,
+                language=effective_language,
+            )
+            selected_receipts.append(receipt)
+            participant_results.append(
+                GroupSkillCheckParticipantResult(
+                    actor_id=source_action.actor_id,
+                    actor_name=participant.display_name,
+                    source_player_action_id=source_action.action_id,
+                    rule_check_receipt_action_id=receipt.action_id,
+                    skill_name=check_label,
+                    skill_value=target_value,
+                    effective_roll_total=effective_roll_total,
+                    effective_outcome=effective_outcome,
+                    success=bool(receipt_payload.get("success")),
+                )
+            )
+
+        source_player_action_ids = [
+            result.source_player_action_id for result in participant_results
+        ]
+        source_actor_ids = [result.actor_id for result in participant_results]
+        if len(source_player_action_ids) != len(set(source_player_action_ids)):
+            raise ValueError(
+                self._message(
+                    "keeper_group_skill_check_duplicate_source",
+                    effective_language,
+                )
+            )
+        if len(source_actor_ids) != len(set(source_actor_ids)):
+            raise ValueError(
+                self._message(
+                    "keeper_group_skill_check_duplicate_actor",
+                    effective_language,
+                )
+            )
+        normalized_skill_names = {
+            result.skill_name.casefold() for result in participant_results
+        }
+        if len(normalized_skill_names) != 1:
+            raise ValueError(
+                self._message(
+                    "keeper_group_skill_check_same_skill_required",
+                    effective_language,
+                )
+            )
+
+        aggregate_success = evaluate_group_skill_check(
+            mode=request.resolution_mode,
+            participant_successes=[result.success for result in participant_results],
+        )
+        success_count = sum(result.success for result in participant_results)
+        failure_count = len(participant_results) - success_count
+        result_label = (
+            "成功" if aggregate_success else "失败，需由 Keeper 保留推进或明确代价"
+        )
+        if effective_language == LanguagePreference.ZH_CN:
+            event_text = (
+                f"多人检定“{request.objective_label}”由 Keeper 裁定为{result_label}："
+                f"{request.result_narration}"
+            )
+        else:
+            event_text = (
+                f'The Keeper resolved group check "{request.objective_label}" as '
+                f"{'successful' if aggregate_success else 'failed with follow-up review required'}: "
+                f"{request.result_narration}"
+            )
+        current_time = datetime.now(timezone.utc)
+        participant_payloads = [
+            result.model_dump(mode="json") for result in participant_results
+        ]
+        structured_action = {
+            "type": KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
+            "control_type": "resolve_group_skill_check",
+            "resolves_player_actions": True,
+            "source_player_action_ids": source_player_action_ids,
+            "source_actor_ids": source_actor_ids,
+            "rule_check_receipt_action_ids": [
+                receipt.action_id for receipt in selected_receipts
+            ],
+            "resolution_mode": request.resolution_mode.value,
+            "objective_label": request.objective_label,
+            "participant_results": participant_payloads,
+            "success_count": success_count,
+            "failure_count": failure_count,
+            "aggregate_success": aggregate_success,
+            "result_narration": request.result_narration,
+            "keeper_decided": True,
+            "deterministic_receipts_reused": True,
+            "automatic_dice_roll_performed": False,
+            "automatic_consequence_applied": False,
+            "fail_forward_review_required": not aggregate_success,
+            "world_time_advanced": False,
+            "clue_state_mutated": False,
+            "character_state_mutated": False,
+            "rule_references": [
+                COC7_GROUP_SKILL_CHECK_RULE_REFERENCE,
+                COC7_GROUP_SKILL_CHECK_SHEET_REFERENCE,
+                GROUP_SKILL_CHECK_HOUSE_RULE_REFERENCE,
+            ],
+        }
+        authoritative_action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+            actor_id=request.operator_id,
+            actor_type=ActorType.KEEPER,
+            visibility_scope=VisibilityScope.PUBLIC,
+            visible_to=[],
+            text=event_text,
+            structured_action=structured_action,
+            effects=ActionEffects(),
+            effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None,
+            review_summary=(
+                "Keeper explicitly selected current deterministic skill receipts and "
+                "confirmed the group aggregation mode. No automatic reroll or state "
+                "consequence was applied."
+            ),
+            language_preference=effective_language,
+            created_at=current_time,
+        )
+        authoritative_event = self._apply_authoritative_action(
+            session=session,
+            authoritative_action=authoritative_action,
+            event_type=EventType.MANUAL_ACTION,
+            language=effective_language,
+            current_time=current_time,
+        )
+        authoritative_event.visibility_scope = VisibilityScope.PUBLIC
+        authoritative_event.visible_to = []
+        authoritative_event.text = event_text
+        authoritative_event.structured_payload = dict(structured_action)
+        self._append_audit_log(
+            session,
+            action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id,
+            subject_id=request.objective_label,
+            current_time=current_time,
+            details={
+                "control_type": "resolve_group_skill_check",
+                "resolution_mode": request.resolution_mode.value,
+                "source_player_action_ids": source_player_action_ids,
+                "source_actor_ids": source_actor_ids,
+                "rule_check_receipt_action_ids": [
+                    receipt.action_id for receipt in selected_receipts
+                ],
+                "success_count": success_count,
+                "failure_count": failure_count,
+                "aggregate_success": aggregate_success,
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_group_skill_check_resolved",
+            language=effective_language,
+        )
+        return KeeperGroupSkillCheckResolutionResponse(
+            message=self._message(
+                "keeper_group_skill_check_resolved",
+                effective_language,
+            ),
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            resolution_mode=request.resolution_mode,
+            objective_label=request.objective_label,
+            participant_results=participant_results,
+            success_count=success_count,
+            failure_count=failure_count,
+            aggregate_success=aggregate_success,
+            authoritative_event=authoritative_event,
+            authoritative_action=authoritative_action,
+        )
 
     def _validate_keeper_scene_transition_mutation(
         self,
@@ -17384,6 +17692,19 @@ class SessionService:
             "keeper_scene_transition_source_not_public": "公开场景切换只能绑定公开的调查员声明。",
             "keeper_scene_transition_draft_pending": "所选声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
             "keeper_scene_transition_push_pending": "所选声明仍有待处理的推动检定；请先完成或取消该规则流程。",
+            "keeper_group_skill_check_session_unavailable": "只有进行中或已暂停的会话才能裁定多人检定。",
+            "keeper_group_skill_check_unconfirmed": "必须由 Keeper 明确确认多人检定的聚合方式与公开结果。",
+            "keeper_group_skill_check_receipt_not_current": "所选检定回执不存在、已失效，或不属于当前待处理回合。",
+            "keeper_group_skill_check_skill_required": "多人技能检定只能聚合技能检定回执；属性合力需走单独的人体极限规则。",
+            "keeper_group_skill_check_source_not_pending": "所选回执没有对应的当前待裁定调查员声明。",
+            "keeper_group_skill_check_source_not_public": "公开多人检定只能绑定公开的调查员声明。",
+            "keeper_group_skill_check_draft_pending": "所选声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
+            "keeper_group_skill_check_push_pending": "所选检定仍有待处理的孤注一掷流程；请先完成或取消。",
+            "keeper_group_skill_check_receipt_invalid": "所选多人检定回执缺少有效技能、目标值或最终骰点。",
+            "keeper_group_skill_check_duplicate_source": "每条调查员声明在一次多人检定中只能使用一次。",
+            "keeper_group_skill_check_duplicate_actor": "每名调查员在一次多人检定中只能贡献一份检定回执。",
+            "keeper_group_skill_check_same_skill_required": "核心规则的多人技能检定只能聚合同一项技能的回执。",
+            "keeper_group_skill_check_resolved": "Keeper 已记录多人技能检定结果并关闭所选调查员声明。",
             "keeper_narration_recorded": "Keeper 已将确认后的叙事写入本局正式历史。",
             "keeper_narration_session_unavailable": "只有进行中或已暂停的会话才能记录 Keeper 正式叙事。",
             "keeper_narration_unconfirmed": "必须由 Keeper 明确确认这段文字立即进入正式历史。",
@@ -17775,6 +18096,19 @@ class SessionService:
             "keeper_scene_transition_source_not_public": "A public scene transition may only resolve public investigator declarations.",
             "keeper_scene_transition_draft_pending": "A selected declaration already has a pending AI draft; review or return that draft first.",
             "keeper_scene_transition_push_pending": "A selected declaration still has an open pushed-check workflow; resolve or cancel it first.",
+            "keeper_group_skill_check_session_unavailable": "Group checks can only be resolved while the session is active or paused.",
+            "keeper_group_skill_check_unconfirmed": "The Keeper must explicitly confirm the group aggregation mode and public result.",
+            "keeper_group_skill_check_receipt_not_current": "A selected check receipt is missing, superseded, or outside the current turn.",
+            "keeper_group_skill_check_skill_required": "Group skill checks only aggregate skill receipts; combined attributes require the separate human-limits rule.",
+            "keeper_group_skill_check_source_not_pending": "A selected receipt has no matching pending investigator declaration.",
+            "keeper_group_skill_check_source_not_public": "A public group check may only resolve public investigator declarations.",
+            "keeper_group_skill_check_draft_pending": "A selected declaration already has a pending AI draft; review or return it first.",
+            "keeper_group_skill_check_push_pending": "A selected check still has an open pushed-roll workflow; resolve or cancel it first.",
+            "keeper_group_skill_check_receipt_invalid": "A selected group-check receipt lacks a valid skill, target, or final roll.",
+            "keeper_group_skill_check_duplicate_source": "Each investigator declaration may appear only once in a group check.",
+            "keeper_group_skill_check_duplicate_actor": "Each investigator may contribute only one receipt to a group check.",
+            "keeper_group_skill_check_same_skill_required": "A core-rules group skill check may only aggregate receipts for the same skill.",
+            "keeper_group_skill_check_resolved": "The Keeper recorded the group skill check and resolved the selected declarations.",
             "keeper_narration_recorded": "The confirmed Keeper narration was added to authoritative session history.",
             "keeper_narration_session_unavailable": "Keeper narration can only be recorded while the session is active or paused.",
             "keeper_narration_unconfirmed": "The Keeper must explicitly confirm that this narration enters authoritative history now.",

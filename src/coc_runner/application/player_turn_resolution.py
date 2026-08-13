@@ -25,6 +25,9 @@ KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE = (
 )
 KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE = "keeper_supervised_npc_social_resolution"
 KEEPER_SCENE_TRANSITION_ACTION_TYPE = "keeper_supervised_scene_transition"
+KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE = (
+    "keeper_supervised_group_skill_check_resolution"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +85,7 @@ def resolved_player_action_ids(session: SessionState) -> frozenset[str]:
         and action.structured_action.get("type") in {
             KEEPER_NARRATION_ACTION_TYPE,
             KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
+            KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
             KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
         }
         and action.structured_action.get("resolves_player_actions") is True

@@ -94,6 +94,7 @@ from coc_runner.application.local_llm_service import (
 )
 from coc_runner.application.player_turn_resolution import (
     KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
+    KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
     KEEPER_NARRATION_ACTION_TYPE,
     KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
     KEEPER_SCENE_TRANSITION_ACTION_TYPE,
@@ -131,6 +132,12 @@ from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
     COC7_INVESTIGATOR_SHEET_REFERENCE,
     format_usd_cents,
+)
+from coc_runner.domain.group_skill_check import (
+    COC7_GROUP_SKILL_CHECK_RULE_REFERENCE,
+    COC7_GROUP_SKILL_CHECK_SHEET_REFERENCE,
+    GROUP_SKILL_CHECK_HOUSE_RULE_REFERENCE,
+    GroupSkillCheckResolutionMode,
 )
 from coc_runner.domain.npc_social import (
     COC7_NPC_SOCIAL_RULE_REFERENCE,
@@ -173,6 +180,7 @@ from coc_runner.domain.models import (
     KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
     KeeperClueDiscoveryResolutionRequest,
     KeeperClueRevealRequest,
+    KeeperGroupSkillCheckResolutionRequest,
     KeeperNpcStateRequest,
     KeeperNpcSocialResolutionRequest,
     KeeperPromptStatus,
@@ -244,6 +252,7 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "san-aftermath-resolved": "理智后续已由 Keeper 人工裁定，并写入该调查员的私密临时状态。",
     "san-aftermath-cleared": "理智后续状态已由 Keeper 明确结束。",
     "scene-transitioned": "当前场景已由 Keeper 明确切换；没有自动推进游戏内时间或调用 AI。",
+    "group-skill-check-resolved": "Keeper 已按所选聚合方式记录多人技能检定；没有重掷或自动应用叙事后果。",
     "keeper-narration-recorded": "Keeper 已确认并记录这段正式叙事；没有调用 AI 或自动修改其他游戏状态。",
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
@@ -505,6 +514,7 @@ def _parse_optional_state_version(value: str | int | None) -> int | None:
 
 
 PLAYER_TURN_RESOLUTION_FIELD_PREFIX = "resolve_player_action__"
+GROUP_SKILL_CHECK_RECEIPT_FIELD_PREFIX = "group_skill_check_receipt__"
 
 
 def _player_turn_status_payload(
@@ -580,6 +590,22 @@ def _selected_player_turn_resolution_source_ids(
         and _normalize_form_text(value) == "true"
         and (
             source_id := key[len(PLAYER_TURN_RESOLUTION_FIELD_PREFIX) :].strip()
+        )
+    ]
+
+
+def _selected_group_skill_check_receipt_ids(
+    form: Mapping[str, str],
+) -> list[str]:
+    return [
+        receipt_id
+        for key, value in form.items()
+        if key.startswith(GROUP_SKILL_CHECK_RECEIPT_FIELD_PREFIX)
+        and _normalize_form_text(value) == "true"
+        and (
+            receipt_id := key[
+                len(GROUP_SKILL_CHECK_RECEIPT_FIELD_PREFIX) :
+            ].strip()
         )
     ]
 
@@ -12174,6 +12200,131 @@ def _render_keeper_scene_transition_controls(
     """
 
 
+def _render_keeper_group_skill_check_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+    push_check_workflow: dict[str, list[dict[str, Any]]],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_status = str(snapshot.get("status") or "")
+    participant_by_id = _participant_map(snapshot.get("participants") or [])
+    turn_status = snapshot.get("player_turn_status") or {}
+    pending_action_by_id = {
+        str(action.get("action_id") or ""): action
+        for action in turn_status.get("pending_actions") or []
+        if isinstance(action, dict) and action.get("action_id")
+    }
+    pending_draft_source_ids = {
+        str(source_id)
+        for source_id in turn_status.get("pending_draft_source_ids") or []
+    }
+    open_push_receipt_ids = {
+        str((item.get("receipt") or {}).get("action_id") or "")
+        for item in (
+            *(push_check_workflow.get("pending_requests") or []),
+            *(push_check_workflow.get("pending_authorizations") or []),
+        )
+        if isinstance(item, dict)
+    }
+
+    receipt_controls: list[str] = []
+    eligible_count = 0
+    for receipt in turn_status.get("rule_check_receipts") or []:
+        if not isinstance(receipt, dict):
+            continue
+        structured = receipt.get("structured_action") or {}
+        if not isinstance(structured, dict) or structured.get("check_kind") != "skill":
+            continue
+        source_action_id = str(structured.get("source_player_action_id") or "")
+        source_action = pending_action_by_id.get(source_action_id)
+        if source_action is None or source_action.get("visibility_scope") != "public":
+            continue
+        actor_id = str(source_action.get("actor_id") or "")
+        actor_name = str(
+            (participant_by_id.get(actor_id) or {}).get("display_name") or actor_id
+        )
+        receipt_action_id = str(receipt.get("action_id") or "")
+        if not receipt_action_id:
+            continue
+        base_receipt_action_id = str(
+            structured.get("rule_check_receipt_action_id") or receipt_action_id
+        )
+        disabled_reason = ""
+        if source_action_id in pending_draft_source_ids:
+            disabled_reason = "已有待审 AI 草稿，必须先处理草稿。"
+        elif base_receipt_action_id in open_push_receipt_ids:
+            disabled_reason = "孤注一掷流程尚未结束，必须先得到最终回执。"
+        else:
+            eligible_count += 1
+        effective_total, effective_outcome = _effective_rule_check_display(structured)
+        check_label = str(structured.get("check_label") or "技能")
+        check_summary = (
+            f"{check_label} {effective_total}/"
+            f"{structured.get('target_value') or '—'} · "
+            f"{_roll_outcome_label(effective_outcome)}"
+        )
+        field_name = GROUP_SKILL_CHECK_RECEIPT_FIELD_PREFIX + receipt_action_id
+        disabled = " disabled" if disabled_reason else ""
+        tag = (
+            '<span class="tag warn">暂不可选</span>'
+            if disabled_reason
+            else '<span class="tag">最终有效回执</span>'
+        )
+        helper = disabled_reason or "选择后，这份回执会参与同一目标的多人聚合。"
+        receipt_controls.append(
+            f"""
+            <label class="checkbox-row keeper-group-skill-check-receipt">
+              <input type="checkbox" name="{escape(field_name, quote=True)}" value="true"{disabled} />
+              <span><strong>{escape(actor_name)} · {escape(check_summary)}</strong> {tag}<br />{escape(_excerpt(source_action.get('text'), limit=180))}<span class="helper">{escape(helper)}</span></span>
+            </label>
+            """
+        )
+
+    receipts_html = "".join(receipt_controls)
+    if session_status not in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}:
+        form_html = '<p class="meta-line">只有进行中或已暂停的会话才能裁定多人检定。</p>'
+    elif eligible_count < 2:
+        form_html = (
+            receipts_html
+            + '<p class="empty">至少需要两名调查员各自完成一份公开技能检定，才能建立多人检定。</p>'
+        )
+    else:
+        form_html = f"""
+          <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/group-skill-check-resolution">
+            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+            <fieldset><legend>选择 2–4 份同一技能的最终回执</legend>{receipts_html}</fieldset>
+            <label>共同目标
+              <input type="text" name="objective_label" maxlength="120" placeholder="例如：在档案库中找到失踪船员名册" required />
+            </label>
+            <label>规则聚合方式
+              <select name="resolution_mode" required>
+                <option value="{GroupSkillCheckResolutionMode.ANY_SUCCESS.value}">任一成功即可（研究、侦查、急救协作）</option>
+                <option value="{GroupSkillCheckResolutionMode.ALL_SUCCEED.value}">所有人都须成功（全员潜行等）</option>
+              </select>
+            </label>
+            <label>公开结果叙事
+              <textarea name="result_narration" maxlength="600" rows="3" placeholder="只写全桌此刻可见的共同结果；失败时写清推进方式、时间、风险或信息代价。" required></textarea>
+            </label>
+            <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> Keeper 确认所选回执属于同一目标与同一技能，并按该聚合方式关闭对应玩家声明</label>
+            <button class="button-button secondary" type="submit">确认多人技能检定</button>
+          </form>
+        """
+    if not receipt_controls:
+        form_html = '<p class="empty">当前没有与公开调查员声明关联的最终技能回执。</p>'
+    return f"""
+      <article id="keeper-group-skill-check-resolution" class="list-card">
+        <div class="list-head"><h3>多人技能检定</h3><span class="tag">Keeper 聚合裁定</span></div>
+        <p>每名调查员先各自掷一次同一项确定性技能检定；Keeper 再根据共同目标选择“任一成功”或“全部成功”，不会额外重掷。</p>
+        <p class="helper">规则锚点：{escape(COC7_GROUP_SKILL_CHECK_RULE_REFERENCE)}；{escape(COC7_GROUP_SKILL_CHECK_SHEET_REFERENCE)}；{escape(GROUP_SKILL_CHECK_HOUSE_RULE_REFERENCE)}。</p>
+        <p class="meta-line">不会自动公开线索、推进时间、修改角色数值或调用 AI；属性合力与人体极限不在本控件中处理。失败结果仍需保留 fail-forward、明确代价或后续机会。</p>
+        {form_html}
+      </article>
+    """
+
+
 def _render_keeper_narration_controls(
     *,
     session_id: str,
@@ -14943,6 +15094,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_group_skill_check_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_narration_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot)}
@@ -16424,6 +16576,7 @@ def _is_player_turn_resolution_event(event: dict[str, Any]) -> bool:
         and isinstance(structured, dict)
         and structured.get("type")
         in {
+            KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
             KEEPER_NARRATION_ACTION_TYPE,
             KEEPER_SCENE_TRANSITION_ACTION_TYPE,
         }
@@ -16766,6 +16919,7 @@ def _render_investigator_turn_status(
             and (event.get("structured_payload") or {}).get("type")
             in {
                 KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
+                KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
                 KEEPER_NARRATION_ACTION_TYPE,
                 KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
                 KEEPER_SCENE_TRANSITION_ACTION_TYPE,
@@ -22562,6 +22716,60 @@ async def web_app_keeper_scene_transition(
             notice=DEMO_LOOP_NOTICE_COPY["scene-transitioned"],
             action_result={
                 "kind": "keeper_scene_transition",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/group-skill-check-resolution",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_group_skill_check_resolution(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.resolve_keeper_group_skill_check(
+            session_id,
+            KeeperGroupSkillCheckResolutionRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                rule_check_receipt_action_ids=(
+                    _selected_group_skill_check_receipt_ids(form)
+                ),
+                resolution_mode=GroupSkillCheckResolutionMode(
+                    _normalize_form_text(form.get("resolution_mode")) or ""
+                ),
+                objective_label=(
+                    _normalize_form_text(form.get("objective_label")) or ""
+                ),
+                result_narration=(
+                    _normalize_form_text(form.get("result_narration")) or ""
+                ),
+                resolution_confirmed=(
+                    _normalize_form_text(form.get("resolution_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=DEMO_LOOP_NOTICE_COPY["group-skill-check-resolved"],
+            action_result={
+                "kind": "keeper_group_skill_check_resolution",
                 "payload": response.model_dump(mode="json"),
             },
         )

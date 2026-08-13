@@ -35,6 +35,7 @@ from coc_runner.domain.investigator_finances import (
     InvestigatorLivingStandard,
     InvestigatorPurchaseResolutionKind,
 )
+from coc_runner.domain.group_skill_check import GroupSkillCheckResolutionMode
 from coc_runner.domain.npc_social import (
     NpcSocialCheckMode,
     NpcSocialOutcomeKind,
@@ -2830,6 +2831,64 @@ class KeeperSceneTransitionResponse(BaseModel):
     keeper_override_used: bool = False
     applied_effect: AppliedEffectRecord
     authoritative_event: SessionEvent
+
+
+class GroupSkillCheckParticipantResult(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    actor_name: str = Field(min_length=1, max_length=80)
+    source_player_action_id: str = Field(min_length=1, max_length=120)
+    rule_check_receipt_action_id: str = Field(min_length=1, max_length=120)
+    skill_name: str = Field(min_length=1, max_length=80)
+    skill_value: int = Field(ge=0)
+    effective_roll_total: int = Field(ge=1, le=100)
+    effective_outcome: str = Field(min_length=1, max_length=40)
+    success: bool
+
+
+class KeeperGroupSkillCheckResolutionRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    rule_check_receipt_action_ids: list[str] = Field(min_length=2, max_length=4)
+    resolution_mode: GroupSkillCheckResolutionMode
+    objective_label: str = Field(min_length=1, max_length=120)
+    result_narration: str = Field(min_length=1, max_length=600)
+    resolution_confirmed: bool
+    language_preference: LanguagePreference | None = None
+
+    @field_validator(
+        "rule_check_receipt_action_ids",
+    )
+    @classmethod
+    def normalize_group_skill_check_receipt_ids(cls, value: list[str]) -> list[str]:
+        normalized = [str(item).strip() for item in value]
+        if any(not item or len(item) > 120 for item in normalized):
+            raise ValueError("group skill check receipt IDs must be 1-120 characters")
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("group skill check receipt IDs must be unique")
+        return normalized
+
+    @field_validator("objective_label", "result_narration")
+    @classmethod
+    def normalize_group_skill_check_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("group skill check text must not be blank")
+        return normalized
+
+
+class KeeperGroupSkillCheckResolutionResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    resolution_mode: GroupSkillCheckResolutionMode
+    objective_label: str
+    participant_results: list[GroupSkillCheckParticipantResult]
+    success_count: int = Field(ge=0, le=4)
+    failure_count: int = Field(ge=0, le=4)
+    aggregate_success: bool
+    authoritative_event: SessionEvent
+    authoritative_action: AuthoritativeAction
 
 
 class KeeperNarrationRequest(BaseModel):
