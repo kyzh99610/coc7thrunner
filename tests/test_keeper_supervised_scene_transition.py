@@ -4,7 +4,21 @@ import json
 
 from fastapi.testclient import TestClient
 
-from coc_runner.domain.models import StartCombatContextRequest
+from coc_runner.application.dice_execution import LocalDiceExecutionBackend
+from coc_runner.application.player_turn_resolution import (
+    KEEPER_SCENE_TRANSITION_ACTION_TYPE,
+    inspect_player_turn,
+)
+from coc_runner.config import Settings
+from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
+from coc_runner.domain.models import (
+    InvestigatorPushCheckRequest,
+    InvestigatorSkillCheckRequest,
+    KPDraftRequest,
+    PlayerActionRequest,
+    StartCombatContextRequest,
+)
+from coc_runner.main import create_app
 from tests.helpers import make_participant, make_scenario
 from tests.test_session_import import KEEPER_ID, _get_snapshot
 
@@ -90,6 +104,7 @@ def _transition(
     reason: str = "调查员前往新的调查地点",
     public_title: str | None = None,
     public_summary: str | None = None,
+    source_player_action_ids: list[str] | None = None,
 ) -> object:
     return client.post(
         f"/sessions/{session_id}/keeper/scene-transition",
@@ -100,6 +115,7 @@ def _transition(
             "reason": reason,
             "public_title": public_title,
             "public_summary": public_summary,
+            "source_player_action_ids": source_player_action_ids or [],
             "transition_confirmed": confirmed,
             "keeper_override_confirmed": override,
         },
@@ -129,6 +145,67 @@ def _runtime_stats(snapshot: dict) -> dict:
         actor_id: {key: state.get(key) for key in keys}
         for actor_id, state in snapshot["character_states"].items()
     }
+
+
+def _declare_travel(
+    client: TestClient,
+    session_id: str,
+    *,
+    actor_index: int,
+    text: str | None = None,
+    visibility_scope: str = "public",
+) -> dict:
+    service = client.app.state.session_service
+    session = service.repository.get(session_id)
+    assert session is not None
+    response = service.submit_player_action(
+        session_id,
+        PlayerActionRequest(
+            actor_id=f"investigator-{actor_index}",
+            action_text=text or f"调查员{actor_index}提议全员前往港务档案室。",
+            expected_state_version=session.state_version,
+            visibility_scope=visibility_scope,
+            visible_to=(
+                [f"investigator-{actor_index}"]
+                if visibility_scope == "investigator_private"
+                else []
+            ),
+        ),
+    )
+    assert response.authoritative_action is not None
+    return response.authoritative_action.model_dump(mode="json")
+
+
+def _pending_action_ids(client: TestClient, session_id: str) -> set[str]:
+    session = client.app.state.session_service.repository.get(session_id)
+    assert session is not None
+    return set(inspect_player_turn(session).source_action_ids)
+
+
+def _use_next_d100_roll(client: TestClient, total: int) -> None:
+    def roller(
+        target: int,
+        *,
+        seed: int | None = None,
+        bonus_dice: int = 0,
+        penalty_dice: int = 0,
+    ) -> D100Roll:
+        selected_tens, unit_die = divmod(total if total < 100 else 0, 10)
+        return D100Roll(
+            seed=seed,
+            unit_die=unit_die,
+            tens_dice=[selected_tens],
+            selected_tens=selected_tens,
+            total=total,
+            target=target,
+            bonus_dice=bonus_dice,
+            penalty_dice=penalty_dice,
+            outcome=evaluate_d100_roll(total, target),
+        )
+
+    client.app.state.session_service.dice_execution_backend = (
+        LocalDiceExecutionBackend(roller=roller)
+    )
 
 
 def test_keeper_transitions_between_available_authored_scenes_without_implicit_effects(
@@ -204,6 +281,244 @@ def test_keeper_transitions_between_available_authored_scenes_without_implicit_e
     assert returned.status_code == 201, returned.text
     assert returned.json()["gate_status_before"] == "available"
     assert returned.json()["keeper_override_used"] is False
+
+
+def test_keeper_scene_transition_resolves_selected_group_travel_declarations(
+    client: TestClient,
+) -> None:
+    session_id = _start_session(client, participant_count=4)
+    sources = [
+        _declare_travel(client, session_id, actor_index=index)
+        for index in range(1, 5)
+    ]
+    source_ids = [str(source["action_id"]) for source in sources]
+    before = _get_snapshot(client, session_id)
+    before_stats = _runtime_stats(before)
+    before_clues = before["scenario"]["clues"]
+    before_time = before["canonical_state"]["world_time_state"]
+    assert _pending_action_ids(client, session_id) == set(source_ids)
+
+    keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
+    assert keeper_page.status_code == 200
+    assert "绑定待裁定移动声明" in keeper_page.text
+    for index, source_id in enumerate(source_ids, start=1):
+        assert f"调查员{index}提议全员前往港务档案室" in keeper_page.text
+        assert f'resolve_player_action__{source_id}' in keeper_page.text
+
+    response = _transition(
+        client,
+        session_id,
+        expected_state_version=before["state_version"],
+        target_scene_id=PUBLIC_ARCHIVE_ID,
+        reason="四名调查员一致决定前往港务档案室",
+        source_player_action_ids=source_ids,
+    )
+
+    assert response.status_code == 201, response.text
+    event = response.json()["authoritative_event"]
+    assert event["structured_payload"] == {
+        "type": KEEPER_SCENE_TRANSITION_ACTION_TYPE,
+        "control_type": "keeper_scene_transition",
+        "resolves_player_actions": True,
+        "source_player_action_ids": source_ids,
+        "source_actor_ids": [f"investigator-{index}" for index in range(1, 5)],
+        "previous_scene_title": "雾港旅店前厅",
+        "current_scene_title": "港务档案室",
+        "reason": "四名调查员一致决定前往港务档案室",
+        "keeper_override_used": False,
+    }
+    after = _get_snapshot(client, session_id)
+    assert _pending_action_ids(client, session_id) == set()
+    assert _runtime_stats(after) == before_stats
+    assert after["scenario"]["clues"] == before_clues
+    for field in (
+        "clock_configured",
+        "game_day",
+        "minute_of_day",
+        "elapsed_minutes_total",
+        "last_advance_minutes",
+        "clock_last_changed_at",
+        "last_advance_reason",
+        "last_advanced_at",
+    ):
+        assert after["canonical_state"]["world_time_state"][field] == before_time[field]
+
+    for index in range(1, 5):
+        view = _view(
+            client,
+            session_id,
+            viewer_role="investigator",
+            viewer_id=f"investigator-{index}",
+        )
+        public_event = next(
+            item
+            for item in view["visible_events"]
+            if (item.get("structured_payload") or {}).get("type")
+            == KEEPER_SCENE_TRANSITION_ACTION_TYPE
+        )
+        assert public_event["structured_payload"]["source_player_action_ids"] == source_ids
+        page = client.get(
+            f"/app/sessions/{session_id}/investigator/investigator-{index}"
+        )
+        assert "Keeper 已确认你的行动结果" in page.text
+
+    restarted_app = create_app(Settings(db_url=str(client.app.state.settings.db_url)))
+    with TestClient(restarted_app) as restarted:
+        assert _pending_action_ids(restarted, session_id) == set()
+        assert _get_snapshot(restarted, session_id)["current_scene"]["scene_id"] == (
+            PUBLIC_ARCHIVE_ID
+        )
+
+
+def test_scene_transition_leaves_unselected_declarations_pending(
+    client: TestClient,
+) -> None:
+    session_id = _start_session(client, participant_count=2)
+    selected = _declare_travel(client, session_id, actor_index=1)
+    unselected = _declare_travel(
+        client,
+        session_id,
+        actor_index=2,
+        text="我暂时留在旅店，继续核对前厅证词。",
+    )
+    before = _get_snapshot(client, session_id)
+
+    response = _transition(
+        client,
+        session_id,
+        expected_state_version=before["state_version"],
+        target_scene_id=PUBLIC_ARCHIVE_ID,
+        source_player_action_ids=[selected["action_id"]],
+    )
+
+    assert response.status_code == 201, response.text
+    assert _pending_action_ids(client, session_id) == {unselected["action_id"]}
+    payload = response.json()["authoritative_event"]["structured_payload"]
+    assert payload["source_player_action_ids"] == [selected["action_id"]]
+    selected_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    unselected_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-2"
+    )
+    assert "Keeper 已确认你的行动结果" in selected_page.text
+    assert "行动已提交，等待 Keeper 裁定" in unselected_page.text
+
+
+def test_scene_transition_rejects_unavailable_private_and_draft_bound_sources(
+    client: TestClient,
+) -> None:
+    session_id = _start_session(client, participant_count=2)
+    other_session_id = _start_session(client, participant_count=1)
+    foreign_source = _declare_travel(client, other_session_id, actor_index=1)
+    before_foreign_attempt = _get_snapshot(client, session_id)
+    foreign = _transition(
+        client,
+        session_id,
+        expected_state_version=before_foreign_attempt["state_version"],
+        target_scene_id=PUBLIC_ARCHIVE_ID,
+        source_player_action_ids=[foreign_source["action_id"]],
+    )
+    assert foreign.status_code == 400
+    assert "不存在、已被裁定" in foreign.text
+    assert _get_snapshot(client, session_id) == before_foreign_attempt
+
+    private_source = _declare_travel(
+        client,
+        session_id,
+        actor_index=1,
+        text="我私下告诉 Keeper，我想先潜入档案室。",
+        visibility_scope="investigator_private",
+    )
+    before_private_attempt = _get_snapshot(client, session_id)
+    private = _transition(
+        client,
+        session_id,
+        expected_state_version=before_private_attempt["state_version"],
+        target_scene_id=PUBLIC_ARCHIVE_ID,
+        source_player_action_ids=[private_source["action_id"]],
+    )
+    assert private.status_code == 400
+    assert "只能绑定公开" in private.text
+    assert _get_snapshot(client, session_id) == before_private_attempt
+
+    public_source = _declare_travel(client, session_id, actor_index=2)
+    service = client.app.state.session_service
+    current = service.repository.get(session_id)
+    assert current is not None
+    service.submit_kp_draft(
+        session_id,
+        KPDraftRequest(
+            draft_text="待审的移动场景草稿。",
+            expected_state_version=current.state_version,
+            structured_action={
+                "type": "generic_supervised_outcome",
+                "source_player_action_ids": [public_source["action_id"]],
+            },
+        ),
+    )
+    before_draft_attempt = _get_snapshot(client, session_id)
+    draft_blocked = _transition(
+        client,
+        session_id,
+        expected_state_version=before_draft_attempt["state_version"],
+        target_scene_id=PUBLIC_ARCHIVE_ID,
+        source_player_action_ids=[public_source["action_id"]],
+    )
+    assert draft_blocked.status_code == 409
+    assert "待审 AI 草稿" in draft_blocked.text
+    assert _get_snapshot(client, session_id) == before_draft_attempt
+
+
+def test_scene_transition_does_not_bypass_open_pushed_check(
+    client: TestClient,
+) -> None:
+    session_id = _start_session(client, participant_count=1)
+    source = _declare_travel(
+        client,
+        session_id,
+        actor_index=1,
+        text="我试着撬开通往档案室的侧门。",
+    )
+    service = client.app.state.session_service
+    _use_next_d100_roll(client, 90)
+    current = service.repository.get(session_id)
+    assert current is not None
+    check = service.perform_investigator_skill_check(
+        session_id,
+        InvestigatorSkillCheckRequest(
+            actor_id="investigator-1",
+            skill_name="侦查",
+            expected_state_version=current.state_version,
+            source_player_action_id=source["action_id"],
+        ),
+    )
+    assert check.authoritative_action is not None
+    current = service.repository.get(session_id)
+    assert current is not None
+    service.request_investigator_pushed_check(
+        session_id,
+        InvestigatorPushCheckRequest(
+            actor_id="investigator-1",
+            rule_check_receipt_action_id=check.authoritative_action.action_id,
+            justification="我改从窗缝观察锁舌，再尝试一次。",
+            expected_state_version=current.state_version,
+        ),
+    )
+    before = _get_snapshot(client, session_id)
+
+    blocked = _transition(
+        client,
+        session_id,
+        expected_state_version=before["state_version"],
+        target_scene_id=PUBLIC_ARCHIVE_ID,
+        source_player_action_ids=[source["action_id"]],
+    )
+
+    assert blocked.status_code == 409
+    assert "待处理的推动检定" in blocked.text
+    assert _get_snapshot(client, session_id) == before
+    assert source["action_id"] in _pending_action_ids(client, session_id)
 
 
 def test_scene_transition_failures_are_atomic_and_require_explicit_override(
@@ -357,8 +672,15 @@ def test_scene_transition_rollback_restores_scene_gate_objective_and_event(
     client: TestClient,
 ) -> None:
     session_id = _start_session(client, participant_count=1)
+    source = _declare_travel(
+        client,
+        session_id,
+        actor_index=1,
+        text="我沿潮湿脚印前往那间尚未公开的石室。",
+    )
     before = _get_snapshot(client, session_id)
     target_version = before["state_version"]
+    assert source["action_id"] in _pending_action_ids(client, session_id)
 
     transitioned = _transition(
         client,
@@ -368,6 +690,7 @@ def test_scene_transition_rollback_restores_scene_gate_objective_and_event(
         override=True,
         public_title="潮湿石室",
         public_summary="石墙渗水，远处传来低沉钟声。",
+        source_player_action_ids=[source["action_id"]],
     )
     assert transitioned.status_code == 201, transitioned.text
     after = _get_snapshot(client, session_id)
@@ -378,6 +701,7 @@ def test_scene_transition_rollback_restores_scene_gate_objective_and_event(
         after["canonical_state"]["objective_runtime"]["objective.private-vault-marker"]["status"]
         == "active"
     )
+    assert source["action_id"] not in _pending_action_ids(client, session_id)
 
     rollback = client.post(
         f"/sessions/{session_id}/rollback",
@@ -394,12 +718,19 @@ def test_scene_transition_rollback_restores_scene_gate_objective_and_event(
     )
     restored_events = json.dumps(restored["timeline"], ensure_ascii=False)
     assert "调查员前往新的调查地点" not in restored_events
+    assert source["action_id"] in _pending_action_ids(client, session_id)
 
 
 def test_main_and_legacy_keeper_ui_submit_escaped_scene_transitions(
     client: TestClient,
 ) -> None:
     session_id = _start_session(client, participant_count=2)
+    source = _declare_travel(
+        client,
+        session_id,
+        actor_index=1,
+        text="我提议大家转移到港务档案室继续调查。",
+    )
     main_page = client.get(f"/app/sessions/{session_id}/keeper")
     legacy_page = client.get(f"/playtest/sessions/{session_id}/keeper")
     for page in (main_page, legacy_page):
@@ -409,6 +740,9 @@ def test_main_and_legacy_keeper_ui_submit_escaped_scene_transitions(
         assert "不会自动推进" in page.text or "不会自动推进时钟" in page.text
         assert "keeper_override_confirmed" in page.text
         assert PUBLIC_ARCHIVE_ID in page.text
+    assert "绑定待裁定移动声明" in main_page.text
+    assert source["action_id"] in main_page.text
+    assert "我提议大家转移到港务档案室继续调查" in main_page.text
 
     before = _get_snapshot(client, session_id)
     hostile_reason = '<script>alert("scene")</script>'
@@ -420,12 +754,14 @@ def test_main_and_legacy_keeper_ui_submit_escaped_scene_transitions(
             "target_scene_id": PUBLIC_ARCHIVE_ID,
             "reason": hostile_reason,
             "transition_confirmed": "true",
+            f'resolve_player_action__{source["action_id"]}': "true",
         },
     )
     assert main_submit.status_code == 200
     assert "当前场景已由 Keeper 明确切换" in main_submit.text
     assert hostile_reason not in main_submit.text
     assert "&lt;script&gt;" in main_submit.text
+    assert source["action_id"] not in _pending_action_ids(client, session_id)
 
     after_main = _get_snapshot(client, session_id)
     legacy_submit = client.post(

@@ -96,6 +96,7 @@ from coc_runner.application.player_turn_resolution import (
     KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
     KEEPER_NARRATION_ACTION_TYPE,
     KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+    KEEPER_SCENE_TRANSITION_ACTION_TYPE,
     build_player_turn_token,
     extract_source_player_action_ids,
     inspect_player_turn,
@@ -12083,6 +12084,45 @@ def _render_keeper_scene_transition_controls(
     canonical = snapshot.get("canonical_state") or {}
     gate_runtime = canonical.get("scene_gate_runtime") or {}
     blocked_reason = _keeper_wound_recovery_blocker(snapshot)
+    participant_by_id = _participant_map(snapshot.get("participants") or [])
+    turn_status = snapshot.get("player_turn_status") or {}
+    pending_draft_source_ids = {
+        str(source_id)
+        for source_id in turn_status.get("pending_draft_source_ids") or []
+    }
+    pending_action_controls: list[str] = []
+    for action in turn_status.get("pending_actions") or []:
+        if not isinstance(action, dict) or action.get("visibility_scope") != "public":
+            continue
+        action_id = str(action.get("action_id") or "")
+        actor_id = str(action.get("actor_id") or "")
+        if not action_id or not actor_id:
+            continue
+        participant = participant_by_id.get(actor_id) or {}
+        display_name = str(participant.get("display_name") or actor_id)
+        draft_pending = action_id in pending_draft_source_ids
+        disabled = " disabled" if draft_pending else ""
+        helper = (
+            "已有待审 AI 草稿，必须先处理草稿。"
+            if draft_pending
+            else "勾选后，本次切换会同时裁定这条移动声明。"
+        )
+        field_name = PLAYER_TURN_RESOLUTION_FIELD_PREFIX + action_id
+        pending_action_controls.append(
+            f"""
+            <label class="checkbox-row keeper-pending-travel-declaration">
+              <input type="checkbox" name="{escape(field_name, quote=True)}" value="true"{disabled} />
+              <span><strong>{escape(display_name)}</strong>：{escape(_excerpt(action.get('text'), limit=180))}<span class="helper">{escape(helper)}</span></span>
+            </label>
+            """
+        )
+    pending_actions_html = (
+        "<fieldset><legend>绑定待裁定移动声明（可选，最多 4 条）</legend>"
+        + "".join(pending_action_controls)
+        + "</fieldset>"
+        if pending_action_controls
+        else '<p class="helper">当前没有可绑定的公开调查员声明；仍可由 Keeper 独立切换场景。</p>'
+    )
     options: list[str] = []
     for scene in scenario.get("scenes") or []:
         if not isinstance(scene, dict):
@@ -12112,6 +12152,7 @@ def _render_keeper_scene_transition_controls(
           <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/scene-transition">
             <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
             <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            {pending_actions_html}
             <label>目标场景
               <select name="target_scene_id" required>{''.join(options)}</select>
             </label>
@@ -12127,7 +12168,7 @@ def _render_keeper_scene_transition_controls(
       <article id="keeper-scene-transition" class="list-card">
         <div class="list-head"><h3>场景切换</h3><span class="tag">{escape(str(current_scene.get('title') or '未知场景'))}</span></div>
         <p class="helper">由 Keeper 明确确认 authored scene transition。公开说明与 framing 会展示给所有调查员，严禁填写 Keeper-only 真相。</p>
-        <p class="meta-line">不会自动推进游戏内时间、公开线索、调用 AI、修改角色数值或绕过人工审查。锁定场景只能通过单独勾选 override 进入。</p>
+        <p class="meta-line">只有显式勾选的移动声明才会被裁定；不会自动推进游戏内时间、公开线索、调用 AI、修改角色数值或绕过人工审查。锁定场景只能通过单独勾选 override 进入。</p>
         {form_html}
       </article>
     """
@@ -16381,7 +16422,11 @@ def _is_player_turn_resolution_event(event: dict[str, Any]) -> bool:
     return (
         event.get("event_type") == "manual_action"
         and isinstance(structured, dict)
-        and structured.get("type") == KEEPER_NARRATION_ACTION_TYPE
+        and structured.get("type")
+        in {
+            KEEPER_NARRATION_ACTION_TYPE,
+            KEEPER_SCENE_TRANSITION_ACTION_TYPE,
+        }
         and structured.get("resolves_player_actions") is True
         and bool(extract_source_player_action_ids(structured))
     )
@@ -16723,6 +16768,7 @@ def _render_investigator_turn_status(
                 KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
                 KEEPER_NARRATION_ACTION_TYPE,
                 KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+                KEEPER_SCENE_TRANSITION_ACTION_TYPE,
             }
             and (event.get("structured_payload") or {}).get(
                 "resolves_player_actions"
@@ -22498,6 +22544,9 @@ async def web_app_keeper_scene_transition(
                 reason=_normalize_form_text(form.get("reason")) or "",
                 public_title=_normalize_form_text(form.get("public_title")) or None,
                 public_summary=_normalize_form_text(form.get("public_summary")) or None,
+                source_player_action_ids=(
+                    _selected_player_turn_resolution_source_ids(form)
+                ),
                 transition_confirmed=(
                     _normalize_form_text(form.get("transition_confirmed")) == "true"
                 ),

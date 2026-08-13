@@ -24,6 +24,7 @@ KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE = (
     "keeper_supervised_clue_discovery_resolution"
 )
 KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE = "keeper_supervised_npc_social_resolution"
+KEEPER_SCENE_TRANSITION_ACTION_TYPE = "keeper_supervised_scene_transition"
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +86,15 @@ def resolved_player_action_ids(session: SessionState) -> frozenset[str]:
         }
         and action.structured_action.get("resolves_player_actions") is True
         for source_id in extract_source_player_action_ids(action.structured_action)
+    )
+    resolved.update(
+        source_id
+        for event in session.timeline
+        if event.is_authoritative
+        and event.structured_payload.get("type")
+        == KEEPER_SCENE_TRANSITION_ACTION_TYPE
+        and event.structured_payload.get("resolves_player_actions") is True
+        for source_id in extract_source_player_action_ids(event.structured_payload)
     )
     return frozenset(resolved)
 

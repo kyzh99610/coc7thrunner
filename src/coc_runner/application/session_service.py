@@ -328,6 +328,7 @@ from coc_runner.application.player_turn_resolution import (
     KEEPER_CLUE_DISCOVERY_RESOLUTION_ACTION_TYPE,
     KEEPER_NARRATION_ACTION_TYPE,
     KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
+    KEEPER_SCENE_TRANSITION_ACTION_TYPE,
     inspect_player_turn,
 )
 from coc_runner.domain.clue_discovery import (
@@ -7685,6 +7686,72 @@ class SessionService:
             request.expected_state_version,
             language=effective_language,
         )
+        source_player_action_ids = tuple(request.source_player_action_ids)
+        source_actions: list[AuthoritativeAction] = []
+        if source_player_action_ids:
+            turn_batch = inspect_player_turn(session)
+            pending_action_by_id = {
+                action.action_id: action for action in turn_batch.source_actions
+            }
+            unavailable_source_ids = [
+                source_id
+                for source_id in source_player_action_ids
+                if source_id not in pending_action_by_id
+            ]
+            if unavailable_source_ids:
+                raise ValueError(
+                    self._message(
+                        "keeper_scene_transition_source_not_pending",
+                        effective_language,
+                    )
+                )
+            pending_draft_source_ids = set(turn_batch.pending_draft_source_ids)
+            if any(
+                source_id in pending_draft_source_ids
+                for source_id in source_player_action_ids
+            ):
+                raise ConflictError(
+                    self._message(
+                        "keeper_scene_transition_draft_pending",
+                        effective_language,
+                    )
+                )
+            selected_source_id_set = set(source_player_action_ids)
+            for receipt in turn_batch.rule_check_receipts:
+                receipt_payload = receipt.structured_action
+                if (
+                    str(receipt_payload.get("source_player_action_id") or "")
+                    not in selected_source_id_set
+                ):
+                    continue
+                base_receipt_action_id = str(
+                    receipt_payload.get("rule_check_receipt_action_id")
+                    or receipt.action_id
+                )
+                if self._rule_check_receipt_has_open_push_workflow(
+                    session,
+                    base_receipt_action_id=base_receipt_action_id,
+                ):
+                    raise ConflictError(
+                        self._message(
+                            "keeper_scene_transition_push_pending",
+                            effective_language,
+                        )
+                    )
+            source_actions = [
+                pending_action_by_id[source_id]
+                for source_id in source_player_action_ids
+            ]
+            if any(
+                action.visibility_scope != VisibilityScope.PUBLIC
+                for action in source_actions
+            ):
+                raise ValueError(
+                    self._message(
+                        "keeper_scene_transition_source_not_public",
+                        effective_language,
+                    )
+                )
         target_scene = self._find_scenario_scene(
             session.scenario.scenes,
             scene_id=request.target_scene_id,
@@ -7787,7 +7854,11 @@ class SessionService:
             visible_to=[],
             text=event_text,
             structured_payload={
+                "type": KEEPER_SCENE_TRANSITION_ACTION_TYPE,
                 "control_type": "keeper_scene_transition",
+                "resolves_player_actions": bool(source_player_action_ids),
+                "source_player_action_ids": list(source_player_action_ids),
+                "source_actor_ids": [action.actor_id for action in source_actions],
                 "previous_scene_title": previous_scene.title,
                 "current_scene_title": session.current_scene.title,
                 "reason": request.reason,
@@ -7812,6 +7883,10 @@ class SessionService:
                     "keeper_override_used": keeper_override_used,
                     "reason": request.reason,
                     "source_action_id": source_action_id,
+                    "source_player_action_ids": list(source_player_action_ids),
+                    "source_actor_ids": [
+                        action.actor_id for action in source_actions
+                    ],
                 },
                 created_at=current_time,
             )
@@ -17305,6 +17380,10 @@ class SessionService:
             "keeper_scene_transition_same_scene": "目标场景已经是当前场景。",
             "keeper_scene_transition_gate_locked": "场景“{title}”尚未开放；如需绕过模组门槛，必须由 Keeper 明确确认 override。",
             "keeper_scene_transition_private_framing_required": "目标场景包含非公开信息；必须填写公开标题和公开描述后才能切换。",
+            "keeper_scene_transition_source_not_pending": "所选调查员移动声明不存在、已被裁定，或不属于当前待处理回合。",
+            "keeper_scene_transition_source_not_public": "公开场景切换只能绑定公开的调查员声明。",
+            "keeper_scene_transition_draft_pending": "所选声明已有待审 AI 草稿；请先批准、编辑或退回草稿。",
+            "keeper_scene_transition_push_pending": "所选声明仍有待处理的推动检定；请先完成或取消该规则流程。",
             "keeper_narration_recorded": "Keeper 已将确认后的叙事写入本局正式历史。",
             "keeper_narration_session_unavailable": "只有进行中或已暂停的会话才能记录 Keeper 正式叙事。",
             "keeper_narration_unconfirmed": "必须由 Keeper 明确确认这段文字立即进入正式历史。",
@@ -17692,6 +17771,10 @@ class SessionService:
             "keeper_scene_transition_same_scene": "The target scene is already current.",
             "keeper_scene_transition_gate_locked": "Scene {title} is locked; the Keeper must explicitly confirm an override to bypass the scenario gate.",
             "keeper_scene_transition_private_framing_required": "The target scene contains non-public information; provide a public title and summary before changing scenes.",
+            "keeper_scene_transition_source_not_pending": "A selected investigator travel declaration is missing, already resolved, or outside the current turn.",
+            "keeper_scene_transition_source_not_public": "A public scene transition may only resolve public investigator declarations.",
+            "keeper_scene_transition_draft_pending": "A selected declaration already has a pending AI draft; review or return that draft first.",
+            "keeper_scene_transition_push_pending": "A selected declaration still has an open pushed-check workflow; resolve or cancel it first.",
             "keeper_narration_recorded": "The confirmed Keeper narration was added to authoritative session history.",
             "keeper_narration_session_unavailable": "Keeper narration can only be recorded while the session is active or paused.",
             "keeper_narration_unconfirmed": "The Keeper must explicitly confirm that this narration enters authoritative history now.",

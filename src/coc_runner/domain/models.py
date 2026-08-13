@@ -2791,6 +2791,7 @@ class KeeperSceneTransitionRequest(BaseModel):
     )
     public_title: str | None = Field(default=None, min_length=1, max_length=120)
     public_summary: str | None = Field(default=None, min_length=1, max_length=600)
+    source_player_action_ids: list[str] = Field(default_factory=list, max_length=4)
     transition_confirmed: bool
     keeper_override_confirmed: bool = False
     language_preference: LanguagePreference | None = None
@@ -2803,6 +2804,18 @@ class KeeperSceneTransitionRequest(BaseModel):
         normalized = value.strip()
         if not normalized:
             raise ValueError("scene transition text must not be blank")
+        return normalized
+
+    @field_validator("source_player_action_ids")
+    @classmethod
+    def normalize_scene_transition_source_ids(cls, value: list[str]) -> list[str]:
+        normalized = [str(item).strip() for item in value]
+        if any(not item or len(item) > 120 for item in normalized):
+            raise ValueError(
+                "scene transition source action IDs must be 1-120 characters"
+            )
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("scene transition source action IDs must be unique")
         return normalized
 
 
