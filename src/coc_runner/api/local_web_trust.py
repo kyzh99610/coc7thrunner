@@ -36,13 +36,14 @@ class LocalTrustScope:
 
 
 def local_trust_scope_for_path(path: str) -> LocalTrustScope:
+    # Explicit setup endpoints must take precedence over the generic session route.
+    if path in _SETUP_PATHS:
+        return LocalTrustScope(value="setup")
     match = _SESSION_PATH.match(path)
     if match is not None:
         return LocalTrustScope(
             value=f"session:{unquote(match.group('session_id'))}"
         )
-    if path in _SETUP_PATHS:
-        return LocalTrustScope(value="setup")
     return LocalTrustScope(value="general")
 
 

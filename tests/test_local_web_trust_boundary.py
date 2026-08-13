@@ -59,6 +59,16 @@ def _copy_cookies(source: TestClient, target: TestClient) -> None:
         target.cookies.set(cookie.name, cookie.value)
 
 
+def test_explicit_setup_paths_take_precedence_over_session_route_matching() -> None:
+    assert local_trust_scope_for_path("/app/setup").value == "setup"
+    assert local_trust_scope_for_path("/playtest/sessions/create").value == "setup"
+    assert local_trust_scope_for_path("/sessions/start").value == "setup"
+    assert (
+        local_trust_scope_for_path("/sessions/session-a/player-action").value
+        == "session:session-a"
+    )
+
+
 def test_real_network_mutation_requires_loopback_same_origin_and_capability() -> None:
     app = _build_boundary_app(secret=b"a" * 32)
     with _network_client(app) as client:
@@ -152,6 +162,13 @@ def test_capability_is_session_scoped_tamper_evident_and_process_local() -> None
         assert valid_session.status_code == 200
         assert first_app.state.mutations == ["session-a"]
 
+        setup_with_session_capability = first_client.post(
+            "/app/setup",
+            headers={"origin": LOCAL_ORIGIN},
+        )
+        assert setup_with_session_capability.status_code == 403
+        assert first_app.state.mutations == ["session-a"]
+
         restarted_app = _build_boundary_app(secret=b"d" * 32)
         with _network_client(restarted_app) as restarted_client:
             _copy_cookies(first_client, restarted_client)
@@ -227,8 +244,20 @@ def test_integrated_json_api_requires_setup_capability_and_same_origin(tmp_path:
         )
         assert rejected.status_code == 403
 
-        capability_probe = client.get("/sessions/start")
-        assert capability_probe.status_code == 405
+        capability_probe = client.get("/app/setup")
+        assert capability_probe.status_code == 200
+
+        session_write_without_session_capability = client.post(
+            "/sessions/unrelated-session/player-action",
+            json={
+                "actor_id": "investigator-1",
+                "action_text": "不应执行。",
+                "expected_state_version": 1,
+            },
+            headers={"origin": LOCAL_ORIGIN},
+        )
+        assert session_write_without_session_capability.status_code == 403
+
         accepted = client.post(
             "/sessions/start",
             json=body,
