@@ -40,6 +40,8 @@ from coc_runner.domain.models import (
     KPDraftRequest,
     KeeperCharacterStateAdjustmentRequest,
     KeeperCharacterStateAdjustmentResponse,
+    KeeperInventoryAdjustmentRequest,
+    KeeperInventoryAdjustmentResponse,
     KeeperClueDiscoveryResolutionRequest,
     KeeperClueDiscoveryResolutionResponse,
     KeeperGroupSkillCheckResolutionRequest,
@@ -825,6 +827,41 @@ def adjust_keeper_character_state(
 ) -> KeeperCharacterStateAdjustmentResponse:
     try:
         return service.adjust_keeper_character_state(session_id, actor_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/investigators/{actor_id}/inventory",
+    response_model=KeeperInventoryAdjustmentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def adjust_keeper_inventory(
+    session_id: str,
+    actor_id: str,
+    request: KeeperInventoryAdjustmentRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperInventoryAdjustmentResponse:
+    try:
+        return service.adjust_keeper_inventory(session_id, actor_id, request)
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

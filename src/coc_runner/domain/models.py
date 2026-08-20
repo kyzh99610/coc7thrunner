@@ -36,6 +36,7 @@ from coc_runner.domain.investigator_finances import (
     InvestigatorLivingStandard,
     InvestigatorPurchaseResolutionKind,
 )
+from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
 from coc_runner.domain.group_skill_check import GroupSkillCheckResolutionMode
 from coc_runner.domain.combined_skill_check import CombinedSkillCheckResolutionMode
 from coc_runner.domain.opposed_check import OpposedCheckReferenceKind
@@ -3626,6 +3627,53 @@ class KeeperCharacterStateAdjustmentResponse(BaseModel):
     changed_fields: list[str] = Field(min_length=1)
     before: KeeperCharacterStateSnapshot
     after: KeeperCharacterStateSnapshot
+    authoritative_event: SessionEvent
+
+
+class KeeperInventoryAdjustmentRequest(KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1)
+    operation: InventoryAdjustmentOperation
+    item_name: str = Field(min_length=1, max_length=120)
+    destination_actor_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+    )
+    reason: str = Field(min_length=5, max_length=300)
+    adjustment_confirmed: bool
+
+    @field_validator("item_name", "destination_actor_id", "reason")
+    @classmethod
+    def normalize_inventory_adjustment_text(
+        cls,
+        value: str | None,
+    ) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("inventory adjustment text must not be blank")
+        return normalized
+
+
+class KeeperInventorySnapshot(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    display_name: str = Field(min_length=1, max_length=80)
+    inventory: list[str] = Field(default_factory=list)
+
+
+class KeeperInventoryAdjustmentResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    operation: InventoryAdjustmentOperation
+    item_name: str = Field(min_length=1, max_length=120)
+    affected_actor_ids: list[str] = Field(min_length=1, max_length=2)
+    primary_before: KeeperInventorySnapshot
+    primary_after: KeeperInventorySnapshot
+    destination_before: KeeperInventorySnapshot | None = None
+    destination_after: KeeperInventorySnapshot | None = None
     authoritative_event: SessionEvent
 
 

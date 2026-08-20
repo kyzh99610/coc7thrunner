@@ -68,6 +68,15 @@ from coc_runner.domain.investigator_finances import (
     format_usd_cents,
     resolve_keeper_supervised_purchase,
 )
+from coc_runner.domain.inventory_adjustment import (
+    COC7_INVENTORY_SHEET_REFERENCE,
+    INVENTORY_ADJUSTMENT_HOUSE_RULE_REFERENCE,
+    KEEPER_INVENTORY_ADJUSTMENT_ACTION_TYPE,
+    InventoryAdjustmentOperation,
+    InventoryAdjustmentPlan,
+    InventoryAdjustmentValidationError,
+    plan_inventory_adjustment,
+)
 from coc_runner.domain.magic_point_recovery import (
     MAGIC_POINT_RECOVERY_RULE_REFERENCE,
     MAGIC_POINT_RECOVERY_SHEET_REFERENCE,
@@ -178,6 +187,9 @@ from coc_runner.domain.models import (
     KeeperCharacterStateAdjustmentRequest,
     KeeperCharacterStateAdjustmentResponse,
     KeeperCharacterStateSnapshot,
+    KeeperInventoryAdjustmentRequest,
+    KeeperInventoryAdjustmentResponse,
+    KeeperInventorySnapshot,
     KeeperCombinedSkillCheckPromptCancelRequest,
     KeeperCombinedSkillCheckPromptCancelResponse,
     KeeperCombinedSkillCheckPromptRequest,
@@ -13834,6 +13846,351 @@ class SessionService:
             authoritative_event=authoritative_event,
         )
 
+    @staticmethod
+    def _build_keeper_inventory_snapshot(
+        *,
+        participant: SessionParticipant,
+        character_state: SessionCharacterState,
+    ) -> KeeperInventorySnapshot:
+        return KeeperInventorySnapshot(
+            actor_id=participant.actor_id,
+            display_name=participant.display_name,
+            inventory=list(character_state.inventory),
+        )
+
+    @staticmethod
+    def _build_keeper_inventory_adjustment_effects(
+        *,
+        primary_actor_id: str,
+        plan: InventoryAdjustmentPlan,
+    ) -> ActionEffects:
+        effects = [
+            InventoryEffect(
+                actor_id=primary_actor_id,
+                add_items=list(plan.primary_add_items),
+                remove_items=list(plan.primary_remove_items),
+            )
+        ]
+        if plan.destination_actor_id is not None:
+            effects.append(
+                InventoryEffect(
+                    actor_id=plan.destination_actor_id,
+                    add_items=list(plan.destination_add_items),
+                )
+            )
+        return ActionEffects(inventory_effects=effects)
+
+    def adjust_keeper_inventory(
+        self,
+        session_id: str,
+        primary_actor_id: str,
+        request: KeeperInventoryAdjustmentRequest,
+    ) -> KeeperInventoryAdjustmentResponse:
+        session, effective_language, error_context = self._load_keeper_live_control_context(
+            session_id,
+            request,
+        )
+        error_context.update(
+            {
+                "primary_actor_id": primary_actor_id,
+                "destination_actor_id": request.destination_actor_id,
+                "operation": request.operation.value,
+                "expected_state_version": request.expected_state_version,
+            }
+        )
+        try:
+            if not request.adjustment_confirmed:
+                raise ValueError(
+                    self._message(
+                        "keeper_inventory_unconfirmed",
+                        effective_language,
+                    )
+                )
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            primary_participant = self._find_participant(session, primary_actor_id)
+            if primary_participant is None:
+                raise LookupError(
+                    self._message(
+                        "keeper_inventory_actor_not_found",
+                        effective_language,
+                        actor_id=primary_actor_id,
+                    )
+                )
+            if primary_participant.kind != ParticipantKind.HUMAN:
+                raise ValueError(
+                    self._message(
+                        "keeper_inventory_human_target_required",
+                        effective_language,
+                    )
+                )
+
+            current_time = datetime.now(timezone.utc)
+            primary_state = self._ensure_character_state(
+                session,
+                actor_id=primary_actor_id,
+                current_time=current_time,
+                language=effective_language,
+            )
+            primary_before = self._build_keeper_inventory_snapshot(
+                participant=primary_participant,
+                character_state=primary_state,
+            )
+            destination_participant: SessionParticipant | None = None
+            destination_state: SessionCharacterState | None = None
+            destination_before: KeeperInventorySnapshot | None = None
+            if request.destination_actor_id is not None:
+                destination_participant = self._find_participant(
+                    session,
+                    request.destination_actor_id,
+                )
+                if destination_participant is None:
+                    raise LookupError(
+                        self._message(
+                            "keeper_inventory_actor_not_found",
+                            effective_language,
+                            actor_id=request.destination_actor_id,
+                        )
+                    )
+                if destination_participant.kind != ParticipantKind.HUMAN:
+                    raise ValueError(
+                        self._message(
+                            "keeper_inventory_human_destination_required",
+                            effective_language,
+                        )
+                    )
+                destination_state = self._ensure_character_state(
+                    session,
+                    actor_id=destination_participant.actor_id,
+                    current_time=current_time,
+                    language=effective_language,
+                )
+                destination_before = self._build_keeper_inventory_snapshot(
+                    participant=destination_participant,
+                    character_state=destination_state,
+                )
+
+            try:
+                plan = plan_inventory_adjustment(
+                    operation=request.operation,
+                    item_name=request.item_name,
+                    primary_actor_id=primary_actor_id,
+                    primary_inventory=primary_before.inventory,
+                    destination_actor_id=request.destination_actor_id,
+                    destination_inventory=(
+                        destination_before.inventory
+                        if destination_before is not None
+                        else None
+                    ),
+                )
+            except InventoryAdjustmentValidationError as exc:
+                raise ValueError(
+                    self._message(
+                        f"keeper_inventory_{exc.code}",
+                        effective_language,
+                        **exc.context,
+                    )
+                ) from exc
+
+            if plan.operation == InventoryAdjustmentOperation.ADD:
+                event_text = self._message(
+                    "keeper_inventory_event_add",
+                    effective_language,
+                    name=primary_participant.display_name,
+                    item_name=plan.item_name,
+                    reason=request.reason,
+                )
+            elif plan.operation == InventoryAdjustmentOperation.REMOVE:
+                event_text = self._message(
+                    "keeper_inventory_event_remove",
+                    effective_language,
+                    name=primary_participant.display_name,
+                    item_name=plan.item_name,
+                    reason=request.reason,
+                )
+            else:
+                if destination_participant is None:
+                    raise RuntimeError("validated transfer has no destination participant")
+                event_text = self._message(
+                    "keeper_inventory_event_transfer",
+                    effective_language,
+                    source_name=primary_participant.display_name,
+                    destination_name=destination_participant.display_name,
+                    item_name=plan.item_name,
+                    reason=request.reason,
+                )
+
+            affected_actor_ids = [primary_actor_id]
+            if plan.destination_actor_id is not None:
+                affected_actor_ids.append(plan.destination_actor_id)
+            visibility_scope = (
+                VisibilityScope.SHARED_SUBSET
+                if len(affected_actor_ids) == 2
+                else VisibilityScope.INVESTIGATOR_PRIVATE
+            )
+            authoritative_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=visibility_scope,
+                visible_to=affected_actor_ids,
+                text=event_text,
+                structured_action={
+                    "type": KEEPER_INVENTORY_ADJUSTMENT_ACTION_TYPE,
+                    "control_type": "adjust_inventory",
+                    "operation": plan.operation.value,
+                    "item_name": plan.item_name,
+                    "primary_actor_id": primary_actor_id,
+                    "primary_display_name": primary_participant.display_name,
+                    "destination_actor_id": plan.destination_actor_id,
+                    "destination_display_name": (
+                        destination_participant.display_name
+                        if destination_participant is not None
+                        else None
+                    ),
+                    "affected_actor_ids": list(affected_actor_ids),
+                    "reason": request.reason,
+                    "manual_operator_confirmed": True,
+                    "character_sheet_reference": COC7_INVENTORY_SHEET_REFERENCE,
+                    "house_rule_reference": (
+                        INVENTORY_ADJUSTMENT_HOUSE_RULE_REFERENCE
+                    ),
+                },
+                effects=self._build_keeper_inventory_adjustment_effects(
+                    primary_actor_id=primary_actor_id,
+                    plan=plan,
+                ),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                review_summary=(
+                    "The Keeper explicitly confirmed a private inventory custody "
+                    "change; no AI draft or automatic purchase was used."
+                ),
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._apply_authoritative_action(
+                session=session,
+                authoritative_action=authoritative_action,
+                event_type=EventType.MANUAL_ACTION,
+                language=effective_language,
+                current_time=current_time,
+            )
+            primary_after = self._build_keeper_inventory_snapshot(
+                participant=primary_participant,
+                character_state=primary_state,
+            )
+            destination_after = (
+                self._build_keeper_inventory_snapshot(
+                    participant=destination_participant,
+                    character_state=destination_state,
+                )
+                if destination_participant is not None
+                and destination_state is not None
+                else None
+            )
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=primary_actor_id,
+                current_time=current_time,
+                details={
+                    "control_type": "adjust_inventory",
+                    "operation": plan.operation.value,
+                    "item_name": plan.item_name,
+                    "affected_actor_ids": list(affected_actor_ids),
+                    "primary_before": primary_before.model_dump(mode="json"),
+                    "primary_after": primary_after.model_dump(mode="json"),
+                    "destination_before": (
+                        destination_before.model_dump(mode="json")
+                        if destination_before is not None
+                        else None
+                    ),
+                    "destination_after": (
+                        destination_after.model_dump(mode="json")
+                        if destination_after is not None
+                        else None
+                    ),
+                    "reason": request.reason,
+                },
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_inventory_adjusted",
+                language=effective_language,
+            )
+        except LookupError as exc:
+            message = (
+                exc.args[0]
+                if exc.args and isinstance(exc.args[0], str)
+                else self._message(
+                    "keeper_inventory_actor_not_found",
+                    effective_language,
+                    actor_id=primary_actor_id,
+                )
+            )
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="keeper_inventory_actor_not_found",
+                    message=message,
+                    scope="keeper_inventory_actor",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            message = (
+                exc.args[0]
+                if exc.args and isinstance(exc.args[0], str)
+                else self._message("state_conflict", effective_language)
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="keeper_inventory_conflict",
+                    message=message,
+                    scope="keeper_inventory_version",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = (
+                exc.args[0]
+                if exc.args and isinstance(exc.args[0], str)
+                else self._message("keeper_inventory_invalid", effective_language)
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="keeper_inventory_invalid",
+                    message=message,
+                    scope="keeper_inventory_request",
+                    **error_context,
+                )
+            ) from exc
+        return KeeperInventoryAdjustmentResponse(
+            message=self._message(
+                "keeper_inventory_recorded",
+                effective_language,
+                item_name=plan.item_name,
+            ),
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            operation=plan.operation,
+            item_name=plan.item_name,
+            affected_actor_ids=affected_actor_ids,
+            primary_before=primary_before,
+            primary_after=primary_after,
+            destination_before=destination_before,
+            destination_after=destination_after,
+            authoritative_event=authoritative_event,
+        )
+
     def update_keeper_npc_state(
         self,
         session_id: str,
@@ -20086,6 +20443,27 @@ class SessionService:
             "keeper_character_state_event": "Keeper 已修正 {name} 的人物当前状态：{summary}。原因：{reason}",
             "keeper_character_state_recorded": "已由 Keeper 修正 {name} 的人物当前状态。",
             "keeper_character_state_invalid": "人物当前状态修正无效。",
+            "keeper_inventory_unconfirmed": "请先明确确认这次随身物品变更。",
+            "keeper_inventory_actor_not_found": "找不到调查员：{actor_id}。",
+            "keeper_inventory_human_target_required": "当前入口只允许调整真人调查员的随身物品。",
+            "keeper_inventory_human_destination_required": "随身物品只能转交给真人调查员。",
+            "keeper_inventory_item_blank": "物品名称不能为空。",
+            "keeper_inventory_item_too_long": "物品名称不能超过 {maximum} 个字符。",
+            "keeper_inventory_destination_not_allowed": "只有转交物品时才能选择接收调查员。",
+            "keeper_inventory_item_exists": "随身物品“{item_name}”已经存在；请用包含数量或状态的明确名称区分。",
+            "keeper_inventory_item_missing": "随身物品中找不到“{item_name}”。",
+            "keeper_inventory_item_ambiguous": "随身物品中有多个名称等价的“{item_name}”，请先由 Keeper 清理重复记录。",
+            "keeper_inventory_inventory_full": "该调查员的随身物品已达到开发安全上限 {maximum} 项。",
+            "keeper_inventory_destination_required": "转交物品时必须选择接收调查员。",
+            "keeper_inventory_same_actor_transfer": "不能把物品转交给同一名调查员。",
+            "keeper_inventory_destination_missing": "找不到转交物品的接收调查员。",
+            "keeper_inventory_destination_item_exists": "接收调查员已经持有“{item_name}”；请先用明确数量或状态名称区分。",
+            "keeper_inventory_destination_inventory_full": "接收调查员的随身物品已达到开发安全上限 {maximum} 项。",
+            "keeper_inventory_event_add": "Keeper 已将“{item_name}”加入 {name} 的随身物品。原因：{reason}",
+            "keeper_inventory_event_remove": "Keeper 已从 {name} 的随身物品移除“{item_name}”。原因：{reason}",
+            "keeper_inventory_event_transfer": "Keeper 已确认 {source_name} 将“{item_name}”转交给 {destination_name}。原因：{reason}",
+            "keeper_inventory_recorded": "已由 Keeper 记录随身物品“{item_name}”的保管变化。",
+            "keeper_inventory_invalid": "随身物品变更无效。",
             "keeper_npc_state_session_unavailable": "只有进行中或已暂停的会话才能更新 NPC 状态。",
             "keeper_npc_state_unconfirmed": "请先明确确认这次 NPC 状态更新。",
             "keeper_npc_state_not_found": "找不到 NPC：{npc_id}。",
@@ -20561,6 +20939,27 @@ class SessionService:
             "keeper_character_state_event": "The Keeper corrected {name}'s current character state: {summary}. Reason: {reason}",
             "keeper_character_state_recorded": "The Keeper corrected the current character state for {name}.",
             "keeper_character_state_invalid": "The character-state correction is invalid.",
+            "keeper_inventory_unconfirmed": "Explicitly confirm this inventory change first.",
+            "keeper_inventory_actor_not_found": "Investigator {actor_id} was not found.",
+            "keeper_inventory_human_target_required": "This control only changes inventory for human investigators.",
+            "keeper_inventory_human_destination_required": "Inventory can only be transferred to a human investigator.",
+            "keeper_inventory_item_blank": "The item name must not be blank.",
+            "keeper_inventory_item_too_long": "The item name must not exceed {maximum} characters.",
+            "keeper_inventory_destination_not_allowed": "A destination investigator may only be selected for a transfer.",
+            "keeper_inventory_item_exists": "Inventory item {item_name} already exists; use an explicit quantity or condition label to distinguish it.",
+            "keeper_inventory_item_missing": "Inventory item {item_name} was not found.",
+            "keeper_inventory_item_ambiguous": "Multiple equivalent inventory entries match {item_name}; the Keeper must clean up the duplicate records first.",
+            "keeper_inventory_inventory_full": "This investigator has reached the development safety limit of {maximum} inventory entries.",
+            "keeper_inventory_destination_required": "Select a destination investigator for an inventory transfer.",
+            "keeper_inventory_same_actor_transfer": "An item cannot be transferred to the same investigator.",
+            "keeper_inventory_destination_missing": "The destination investigator was not found.",
+            "keeper_inventory_destination_item_exists": "The destination investigator already has {item_name}; use an explicit quantity or condition label to distinguish it.",
+            "keeper_inventory_destination_inventory_full": "The destination investigator has reached the development safety limit of {maximum} inventory entries.",
+            "keeper_inventory_event_add": "The Keeper added {item_name} to {name}'s inventory. Reason: {reason}",
+            "keeper_inventory_event_remove": "The Keeper removed {item_name} from {name}'s inventory. Reason: {reason}",
+            "keeper_inventory_event_transfer": "The Keeper confirmed that {source_name} transferred {item_name} to {destination_name}. Reason: {reason}",
+            "keeper_inventory_recorded": "The Keeper recorded the custody change for inventory item {item_name}.",
+            "keeper_inventory_invalid": "The inventory change is invalid.",
             "keeper_npc_state_session_unavailable": "Only active or paused sessions accept NPC state updates.",
             "keeper_npc_state_unconfirmed": "Explicitly confirm this NPC state update first.",
             "keeper_npc_state_not_found": "NPC {npc_id} was not found.",

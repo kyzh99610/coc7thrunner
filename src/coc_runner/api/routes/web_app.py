@@ -139,6 +139,11 @@ from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_SHEET_REFERENCE,
     format_usd_cents,
 )
+from coc_runner.domain.inventory_adjustment import (
+    COC7_INVENTORY_SHEET_REFERENCE,
+    INVENTORY_ADJUSTMENT_HOUSE_RULE_REFERENCE,
+    InventoryAdjustmentOperation,
+)
 from coc_runner.domain.group_skill_check import (
     COC7_GROUP_SKILL_CHECK_RULE_REFERENCE,
     COC7_GROUP_SKILL_CHECK_SHEET_REFERENCE,
@@ -206,6 +211,7 @@ from coc_runner.domain.models import (
     KeeperClueDiscoveryResolutionRequest,
     KeeperClueRevealRequest,
     KeeperCharacterStateAdjustmentRequest,
+    KeeperInventoryAdjustmentRequest,
     KeeperCombinedSkillCheckPromptCancelRequest,
     KeeperCombinedSkillCheckPromptRequest,
     KeeperOpposedCheckPromptCancelRequest,
@@ -13377,6 +13383,94 @@ def _render_keeper_character_state_adjustment_controls(
     """
 
 
+def _render_keeper_inventory_adjustment_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+    participant_by_id: dict[str, dict[str, Any]],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_completed = (
+        str(snapshot.get("status") or "") == SessionStatus.COMPLETED.value
+    )
+    character_states = snapshot.get("character_states") or {}
+    human_participants = [
+        (actor_id, participant)
+        for actor_id, participant in participant_by_id.items()
+        if str(participant.get("kind") or "") == "human"
+    ]
+    cards: list[str] = []
+    for actor_id, participant in human_participants:
+        display_name = str(participant.get("display_name") or actor_id)
+        state = character_states.get(actor_id) or {}
+        inventory = [
+            str(item)
+            for item in state.get("inventory") or []
+            if str(item).strip()
+        ]
+        inventory_html = "".join(
+            f"<li>{escape(item)}</li>" for item in inventory
+        ) or "<li>当前没有随身物品。</li>"
+        destination_options = "".join(
+            f'<option value="{escape(other_actor_id, quote=True)}">'
+            f"{escape(str(other.get('display_name') or other_actor_id))}</option>"
+            for other_actor_id, other in human_participants
+            if other_actor_id != actor_id
+        )
+        if session_completed:
+            controls = '<p class="meta-line">本局已结束；随身物品保持只读。</p>'
+        else:
+            controls = f"""
+              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/investigators/{escape(actor_id, quote=True)}/inventory">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                <div class="form-grid compact-form-grid">
+                  <label>保管操作
+                    <select name="operation" required>
+                      <option value="add">加入 / 拾取</option>
+                      <option value="remove">移除 / 消耗 / 丢弃</option>
+                      <option value="transfer">转交给另一位调查员</option>
+                    </select>
+                  </label>
+                  <label>物品名称
+                    <input type="text" name="item_name" maxlength="120" required placeholder="例如：便携相机（胶卷 2 卷）" />
+                  </label>
+                  <label>接收调查员（仅转交时）
+                    <select name="destination_actor_id">
+                      <option value="">不适用</option>
+                      {destination_options}
+                    </select>
+                  </label>
+                </div>
+                <label>变更原因（受影响调查员可见）
+                  <textarea name="reason" minlength="5" maxlength="300" rows="2" required placeholder="例如：在码头储物柜拾取；使用后消耗；当面交给同伴保管。"></textarea>
+                </label>
+                <label class="checkbox-row"><input type="checkbox" name="adjustment_confirmed" value="true" required /> Keeper 确认物品保管变化；转交将以一个原子记录同时更新双方</label>
+                <button class="button-button secondary" type="submit">确认随身物品变更</button>
+              </form>
+            """
+        cards.append(
+            f"""
+            <article class="list-card keeper-inventory-card" data-actor-id="{escape(actor_id, quote=True)}">
+              <div class="list-head"><h4>{escape(display_name)}</h4><span class="tag">{escape(str(len(inventory)))} 项</span></div>
+              <ul class="meta-list keeper-inventory-list">{inventory_html}</ul>
+              {controls}
+            </article>
+            """
+        )
+    cards_html = "".join(cards) or '<p class="empty">当前会话没有真人调查员。</p>'
+    return f"""
+      <article id="keeper-inventory-adjustment" class="list-card keeper-inventory-control">
+        <div class="list-head"><h3>调查员随身物品保管</h3><span class="tag">Keeper 监督</span></div>
+        <p>记录拾取、消耗、丢弃与调查员之间的整项转交。物品栏采用唯一命名条目；多个同类物品请在名称中写明数量或状态。</p>
+        <p class="helper">转交记录只让来源、接收者与 Keeper 看见，不会向其他调查员公开双方完整物品栏；不会扣款或调用 AI。</p>
+        <p class="helper">人物卡锚点：{escape(COC7_INVENTORY_SHEET_REFERENCE)}；{escape(INVENTORY_ADJUSTMENT_HOUSE_RULE_REFERENCE)}。</p>
+        <div class="card-list keeper-inventory-grid">{cards_html}</div>
+      </article>
+    """
+
+
 def _render_magic_point_recovery_cards(
     *,
     character_states: dict[str, dict[str, Any]],
@@ -13788,6 +13882,40 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 f"state_version：{payload.get('state_version') or '—'}",
                 "该记录只对 Keeper 与目标调查员可见；没有调用 AI，也没有绕过伤势或 SAN 专用流程。",
             ],
+        )
+    if kind == "keeper_inventory":
+        operation = str(payload.get("operation") or "")
+        operation_label = {
+            "add": "加入 / 拾取",
+            "remove": "移除 / 消耗 / 丢弃",
+            "transfer": "转交",
+        }.get(operation, operation or "未知")
+        primary_before = payload.get("primary_before") or {}
+        primary_after = payload.get("primary_after") or {}
+        destination_after = payload.get("destination_after") or {}
+        lines = [
+            str(payload.get("message") or ""),
+            f"操作：{operation_label}",
+            f"物品：{payload.get('item_name') or '—'}",
+            (
+                f"{primary_after.get('display_name') or primary_before.get('display_name') or '调查员'}："
+                f"{len(primary_before.get('inventory') or [])} → "
+                f"{len(primary_after.get('inventory') or [])} 项"
+            ),
+        ]
+        if destination_after:
+            lines.append(
+                f"接收者：{destination_after.get('display_name') or destination_after.get('actor_id') or '—'}"
+            )
+        lines.extend(
+            [
+                f"state_version：{payload.get('state_version') or '—'}",
+                "该记录只对 Keeper 与受影响调查员可见；没有调用 AI，也没有自动扣款。",
+            ]
+        )
+        return _render_feedback_panel(
+            title="随身物品变更已由 Keeper 记录",
+            lines=lines,
         )
     if kind == "keeper_npc_state":
         npc_state = payload.get("npc_state") or {}
@@ -15782,6 +15910,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_npc_social_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_character_state_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
+            {_render_keeper_inventory_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_development_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
@@ -18115,6 +18244,29 @@ def _render_investigator_turn_status(
     """
 
 
+def _render_investigator_inventory_summary(
+    own_character_state: dict[str, Any],
+) -> str:
+    inventory = [
+        str(item)
+        for item in own_character_state.get("inventory") or []
+        if str(item).strip()
+    ]
+    item_rows = "".join(
+        f'<li><span class="tag">随身</span> {escape(item)}</li>'
+        for item in inventory
+    )
+    return f"""
+      <article id="investigator-inventory-summary" class="investigator-first-turn-card">
+        <p class="eyebrow">仅你与 Keeper 可见</p>
+        <h3>随身物品</h3>
+        <div class="list-head"><p>当前保管记录</p><span class="tag">{escape(str(len(inventory)))} 项</span></div>
+        <ul class="meta-list">{item_rows or '<li>当前没有随身物品。</li>'}</ul>
+        <p class="helper">拾取、消耗、丢弃或转交请先在行动中说明，再由 Keeper 确认；系统不会替你决定使用或交出物品。</p>
+      </article>
+    """
+
+
 def _render_investigator_financial_summary(
     own_character_state: dict[str, Any],
 ) -> str:
@@ -18305,6 +18457,7 @@ def _render_investigator_first_turn_human_surface(
           </article>
           {_render_investigator_turn_status(view, viewer_id=viewer_id)}
           {_render_investigator_financial_summary(own_character_state)}
+          {_render_investigator_inventory_summary(own_character_state)}
           <article id="investigator-known-information" class="investigator-first-turn-card">
             <p class="eyebrow">可见线索</p>
             <h3>你已知的信息</h3>
@@ -24303,6 +24456,59 @@ async def web_app_keeper_adjust_character_state(
             notice=response.message,
             action_result={
                 "kind": "keeper_character_state",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/investigators/{actor_id}/inventory",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_adjust_inventory(
+    session_id: str,
+    actor_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.adjust_keeper_inventory(
+            session_id,
+            actor_id,
+            KeeperInventoryAdjustmentRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                operation=InventoryAdjustmentOperation(
+                    _normalize_form_text(form.get("operation")) or ""
+                ),
+                item_name=_normalize_form_text(form.get("item_name")) or "",
+                destination_actor_id=(
+                    _normalize_form_text(form.get("destination_actor_id")) or None
+                ),
+                reason=_normalize_form_text(form.get("reason")) or "",
+                adjustment_confirmed=(
+                    _normalize_form_text(form.get("adjustment_confirmed"))
+                    == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "keeper_inventory",
                 "payload": response.model_dump(mode="json"),
             },
         )

@@ -8522,6 +8522,15 @@ a {
 .keeper-character-state-card .compact-form-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.keeper-inventory-control {
+  grid-column: 1 / -1;
+}
+.keeper-inventory-grid {
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+}
+.keeper-inventory-list {
+  min-height: 48px;
+}
 .surface h2 {
   margin: 0 0 10px;
   font-size: 22px;
@@ -9587,7 +9596,8 @@ code,
     grid-template-columns: minmax(0, 1fr);
   }
   .keeper-character-state-grid,
-  .keeper-character-state-card .compact-form-grid {
+  .keeper-character-state-card .compact-form-grid,
+  .keeper-inventory-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .page-head .button-link,
