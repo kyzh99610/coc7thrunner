@@ -13,6 +13,8 @@ from coc_runner.domain.models import (
     QueueKPPromptConsequence,
     ScenarioBeat,
     ScenarioClue,
+    ScenarioConclusion,
+    ScenarioConclusionOutcome,
     ScenarioNPC,
     ScenarioScaffold,
     ScenarioScene,
@@ -672,6 +674,58 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                     "只开放可验证的声源和盐晶证据，不直接揭示林守潮的位置或搬运者身份。"
                 ],
             ),
+            ScenarioScene(
+                scene_id="scene.fog_harbor_tower_mechanism",
+                title="旧钟楼机械层",
+                summary=(
+                    "停摆的钟锤下方仍有一组被潮气侵蚀的传动杆。新换过的铜销连接着"
+                    "通往礁岸的细钢索，刻度盘则把第三声钟响对准最低潮前二十分钟。"
+                ),
+                revealed=False,
+                linked_clue_ids=[
+                    "clue.fog_harbor_tide_mechanism",
+                    "clue.fog_harbor_cave_signal",
+                ],
+                scene_objectives=[
+                    SceneObjective(
+                        objective_id="objective.fog_harbor.decode_mechanism",
+                        text="确认钟声、钢索与最低潮窗口之间的关系",
+                        beat_id="beat.fog_harbor_tower_mechanism",
+                    )
+                ],
+                keeper_notes=[
+                    "机械不是超自然装置；有人用它在雾中向潮洞传递撤离信号。"
+                ],
+            ),
+            ScenarioScene(
+                scene_id="scene.fog_harbor_tide_cave",
+                title="退潮潮洞",
+                summary=(
+                    "礁岸下的潮洞只在最低潮前后短暂露出。洞内回声混着三短一长的敲击，"
+                    "搁浅小艇旁散落着受潮货签与一盏仍有余温的信号灯。"
+                ),
+                phase="finale",
+                revealed=False,
+                linked_clue_ids=[
+                    "clue.fog_harbor_cave_signal",
+                    "clue.fog_harbor_smuggling_manifest",
+                ],
+                scene_objectives=[
+                    SceneObjective(
+                        objective_id="objective.fog_harbor.rescue_lin",
+                        text="在涨潮前找到林守潮并确认其状态",
+                        beat_id="beat.fog_harbor_rescue",
+                    ),
+                    SceneObjective(
+                        objective_id="objective.fog_harbor.secure_evidence",
+                        text="取得能独立证明秘密搬运链的公开证据",
+                        beat_id="beat.fog_harbor_smuggling_evidence",
+                    ),
+                ],
+                keeper_notes=[
+                    "林守潮因拒绝继续协助搬运而被困；完整名单只存在于货签夹层中。"
+                ],
+            ),
         ],
         clues=[
             ScenarioClue(
@@ -713,6 +767,54 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 alternate_paths=["检查蓝色复写纸压痕", "用阿岚的时间证言交叉核对来客"],
                 fail_forward_text=(
                     "若没有发现压痕，阿岚在持续追问下会承认自己锁起过缺页账册。"
+                ),
+                language_preference=LanguagePreference.ZH_CN,
+            ),
+            ScenarioClue(
+                clue_id="clue.fog_harbor_tide_mechanism",
+                title="钟锤下的退潮刻度",
+                text=(
+                    "钟楼传动杆上的新铜销连接礁岸钢索，刻度把第三声钟响固定在"
+                    "最低潮前二十分钟，证明钟声是人为信号。"
+                ),
+                visibility_scope=VisibilityScope.KP_ONLY,
+                core_clue_flag=True,
+                alternate_paths=["检查传动杆磨损", "请周伯解释旧钟楼的维护刻度"],
+                fail_forward_text=(
+                    "即使机械维修检定失败，下一次海风仍会拉紧钢索并带动刻度盘；"
+                    "代价是调查员失去一部分安全退潮时间。"
+                ),
+                language_preference=LanguagePreference.ZH_CN,
+            ),
+            ScenarioClue(
+                clue_id="clue.fog_harbor_cave_signal",
+                title="潮洞中的三短一长",
+                text=(
+                    "礁岸潮洞传出三短一长的重复敲击，与林守潮短信背面的记号一致，"
+                    "说明他仍在洞内并能回应。"
+                ),
+                visibility_scope=VisibilityScope.KP_ONLY,
+                core_clue_flag=True,
+                alternate_paths=["沿钢索追到礁岸", "在最低潮时倾听洞内回声"],
+                fail_forward_text=(
+                    "若聆听或导航失败，林守潮会在下一次浪隙点亮信号灯；"
+                    "调查员仍能定位潮洞，但涨潮压力立即升级。"
+                ),
+                language_preference=LanguagePreference.ZH_CN,
+            ),
+            ScenarioClue(
+                clue_id="clue.fog_harbor_smuggling_manifest",
+                title="受潮货签夹层",
+                text=(
+                    "小艇货签夹层保存着旅店登记缩写、搬运日期与收货暗号，"
+                    "能把账册缺页、钟声信号和秘密搬运链连接成可公开核验的证据。"
+                ),
+                visibility_scope=VisibilityScope.KP_ONLY,
+                core_clue_flag=True,
+                alternate_paths=["拆开受潮货签", "请林守潮指出用于记账的暗号"],
+                fail_forward_text=(
+                    "若会计或侦查失败，林守潮会指出货签夹层；证据仍可取得，"
+                    "但一部分字迹被海水毁坏，后续追责范围缩小。"
                 ),
                 language_preference=LanguagePreference.ZH_CN,
             ),
@@ -791,11 +893,112 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 ),
                 consequences=[
                     BeatConsequence(
-                        reveal_scenes=[{"scene_id": "scene.fog_harbor_bell_tower"}],
+                        reveal_scenes=[
+                            {"scene_id": "scene.fog_harbor_bell_tower"},
+                            {"scene_id": "scene.fog_harbor_tower_mechanism"},
+                        ],
                         mark_scene_objectives_complete=[
                             MarkSceneObjectiveCompleteConsequence(
                                 objective_id="objective.fog_harbor.connect_evidence",
                                 scene_id="scene.fog_harbor_bell_tower",
+                            )
+                        ],
+                    )
+                ],
+                next_beats=["beat.fog_harbor_tower_mechanism"],
+            ),
+            ScenarioBeat(
+                beat_id="beat.fog_harbor_tower_mechanism",
+                title="解读钟楼退潮信号",
+                unlock_conditions=BeatCondition.model_validate(
+                    {
+                        "beat_status_is": {
+                            "beat_id": "beat.fog_harbor_contradiction",
+                            "status": "completed",
+                        }
+                    }
+                ),
+                complete_conditions=BeatCondition.model_validate(
+                    {
+                        "clue_discovered": {
+                            "clue_id": "clue.fog_harbor_tide_mechanism"
+                        }
+                    }
+                ),
+                consequences=[
+                    BeatConsequence(
+                        reveal_scenes=[{"scene_id": "scene.fog_harbor_tide_cave"}],
+                        mark_scene_objectives_complete=[
+                            MarkSceneObjectiveCompleteConsequence(
+                                objective_id="objective.fog_harbor.decode_mechanism",
+                                scene_id="scene.fog_harbor_tower_mechanism",
+                            )
+                        ],
+                    )
+                ],
+                next_beats=["beat.fog_harbor_rescue"],
+            ),
+            ScenarioBeat(
+                beat_id="beat.fog_harbor_rescue",
+                title="在涨潮前找到林守潮",
+                unlock_conditions=BeatCondition.model_validate(
+                    {
+                        "beat_status_is": {
+                            "beat_id": "beat.fog_harbor_tower_mechanism",
+                            "status": "completed",
+                        }
+                    }
+                ),
+                complete_conditions=BeatCondition.model_validate(
+                    {
+                        "clue_discovered": {
+                            "clue_id": "clue.fog_harbor_cave_signal"
+                        }
+                    }
+                ),
+                consequences=[
+                    BeatConsequence(
+                        npc_attitude_updates=[
+                            UpdateNPCAttitudeConsequence(
+                                npc_id="npc.fog_harbor.lin",
+                                attitude="rescued_and_cooperative",
+                                note="调查员回应了求救信号，林守潮愿意说明公开可核验的搬运事实。",
+                            )
+                        ],
+                        mark_scene_objectives_complete=[
+                            MarkSceneObjectiveCompleteConsequence(
+                                objective_id="objective.fog_harbor.rescue_lin",
+                                scene_id="scene.fog_harbor_tide_cave",
+                            )
+                        ],
+                    )
+                ],
+                next_beats=["beat.fog_harbor_smuggling_evidence"],
+            ),
+            ScenarioBeat(
+                beat_id="beat.fog_harbor_smuggling_evidence",
+                title="固定秘密搬运证据链",
+                unlock_conditions=BeatCondition.model_validate(
+                    {
+                        "beat_status_is": {
+                            "beat_id": "beat.fog_harbor_rescue",
+                            "status": "completed",
+                        }
+                    }
+                ),
+                complete_conditions=BeatCondition.model_validate(
+                    {
+                        "clue_discovered": {
+                            "clue_id": "clue.fog_harbor_smuggling_manifest"
+                        }
+                    }
+                ),
+                consequences=[
+                    BeatConsequence(
+                        mark_scene_objectives_complete=[
+                            MarkSceneObjectiveCompleteConsequence(
+                                objective_id="objective.fog_harbor.secure_evidence",
+                                scene_id="scene.fog_harbor_tide_cave",
                             )
                         ],
                     )
@@ -825,6 +1028,64 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 role="巡夜邮差",
                 initial_attitude="helpful_but_nervous",
                 keeper_notes=["钟声说法保持不变，但隐瞒自己替林守潮送过短信。"],
+            ),
+            ScenarioNPC(
+                npc_id="npc.fog_harbor.lin",
+                name="林守潮",
+                role="失踪的潮汐记录员",
+                initial_attitude="trapped_but_alert",
+                keeper_notes=[
+                    "他拒绝继续替搬运者校准钟声，因此被困潮洞；他只在获救后提供可核验名单。"
+                ],
+            ),
+        ],
+        conclusions=[
+            ScenarioConclusion(
+                conclusion_id="conclusion.fog_harbor_resolved",
+                title="钟声止于退潮",
+                outcome=ScenarioConclusionOutcome.RESOLVED,
+                public_epilogue=(
+                    "调查员在涨潮前救出林守潮，并保全了受潮货签中的搬运记录。"
+                    "当晚旧钟楼没有再响，码头与旅店的证词也首次能够相互核验。"
+                ),
+                public_follow_up_hook=(
+                    "货签中仍有一枚外港仓库暗号，Keeper 可在幕间成长后决定是否延伸为后续案件。"
+                ),
+                keeper_notes=["完整证据足以收束本地搬运链，但不自动决定后续司法或超自然解释。"],
+                required_completed_beat_ids=[
+                    "beat.fog_harbor_smuggling_evidence"
+                ],
+                required_discovered_clue_ids=[
+                    "clue.fog_harbor_cave_signal",
+                    "clue.fog_harbor_smuggling_manifest",
+                ],
+                required_current_scene_ids=["scene.fog_harbor_tide_cave"],
+            ),
+            ScenarioConclusion(
+                conclusion_id="conclusion.fog_harbor_partial",
+                title="人已归来，钟声未解",
+                outcome=ScenarioConclusionOutcome.PARTIAL,
+                public_epilogue=(
+                    "调查员在潮水封洞前带回林守潮，但受潮货签未能形成完整证据链。"
+                    "雾港暂时安静下来，谁在利用钟声掩护搬运仍留待追查。"
+                ),
+                public_follow_up_hook="未解的货签暗号可作为下一次会话的公开调查线索。",
+                keeper_notes=["这是救援成功、调查未完全收束的安全部分结局。"],
+                required_completed_beat_ids=["beat.fog_harbor_rescue"],
+                required_discovered_clue_ids=["clue.fog_harbor_cave_signal"],
+                required_current_scene_ids=["scene.fog_harbor_tide_cave"],
+            ),
+            ScenarioConclusion(
+                conclusion_id="conclusion.fog_harbor_withdrawal",
+                title="雾中撤离",
+                outcome=ScenarioConclusionOutcome.ABANDONED,
+                public_epilogue=(
+                    "调查员带着已确认的公开线索离开雾港，没有让未经核验的猜测写入案件结论。"
+                    "旧钟声仍在雾后回荡，本局以主动撤离收束。"
+                ),
+                public_follow_up_hook="Keeper 可保留尚未解决的公开线索，待未来会话重新进入雾港。",
+                keeper_notes=["撤离必须由 Keeper 明确确认，不能由系统因超时自动触发。"],
+                required_completed_beat_ids=["beat.fog_harbor_arrival"],
             ),
         ],
         language_preference=LanguagePreference.ZH_CN,

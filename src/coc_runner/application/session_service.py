@@ -190,6 +190,8 @@ from coc_runner.domain.models import (
     KeeperInventoryAdjustmentRequest,
     KeeperInventoryAdjustmentResponse,
     KeeperInventorySnapshot,
+    KeeperScenarioResolutionRequest,
+    KeeperScenarioResolutionResponse,
     KeeperCombinedSkillCheckPromptCancelRequest,
     KeeperCombinedSkillCheckPromptCancelResponse,
     KeeperCombinedSkillCheckPromptRequest,
@@ -292,6 +294,7 @@ from coc_runner.domain.models import (
     ScenarioScene,
     ScenarioScaffold,
     ScenarioProgressState,
+    ScenarioResolutionRecord,
     SceneState,
     SceneTransitionEffect,
     SessionEvent,
@@ -429,6 +432,15 @@ from coc_runner.domain.npc_social import (
 from coc_runner.application.clue_share_workflow import (
     matching_pending_clue_share_request,
     require_pending_clue_share_request,
+)
+from coc_runner.application.scenario_resolution import (
+    collect_scenario_resolution_runtime_blockers,
+)
+from coc_runner.domain.scenario_resolution import (
+    KEEPER_SCENARIO_RESOLUTION_ACTION_TYPE,
+    SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE,
+    assess_scenario_conclusion,
+    find_scenario_conclusion,
 )
 from coc_runner.application.session_projection_service import SessionProjectionService
 from coc_runner.error_details import (
@@ -12176,6 +12188,8 @@ class SessionService:
         self,
         session_id: str,
         request: KeeperLiveControlRequest,
+        *,
+        allow_completed: bool = False,
     ) -> tuple[SessionState, LanguagePreference, dict[str, Any]]:
         error_language = self._resolve_language(request.language_preference)
         try:
@@ -12214,7 +12228,7 @@ class SessionService:
                 **error_context,
             ),
         )
-        if session.status == SessionStatus.COMPLETED:
+        if session.status == SessionStatus.COMPLETED and not allow_completed:
             raise ValueError(
                 build_session_action_error_detail(
                     code="keeper_live_control_invalid",
@@ -15077,6 +15091,199 @@ class SessionService:
             target_type="beat",
         )
 
+    def resolve_keeper_scenario(
+        self,
+        session_id: str,
+        request: KeeperScenarioResolutionRequest,
+    ) -> KeeperScenarioResolutionResponse:
+        session, effective_language, error_context = (
+            self._load_keeper_live_control_context(
+                session_id,
+                request,
+                allow_completed=True,
+            )
+        )
+        error_context.update(
+            {
+                "conclusion_id": request.conclusion_id,
+                "expected_state_version": request.expected_state_version,
+            }
+        )
+        try:
+            if not request.resolution_confirmed:
+                raise ValueError(
+                    "Keeper must explicitly confirm the scenario resolution"
+                )
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            if session.scenario_resolution is not None:
+                raise ConflictError("scenario resolution was already recorded")
+            runtime_blockers = collect_scenario_resolution_runtime_blockers(session)
+            if runtime_blockers:
+                raise ConflictError(
+                    "scenario resolution is blocked by unresolved runtime work: "
+                    + ", ".join(runtime_blockers)
+                )
+
+            conclusion = find_scenario_conclusion(session, request.conclusion_id)
+            assessment = assess_scenario_conclusion(session, conclusion)
+            if assessment.eligible:
+                if request.override_confirmed or request.override_reason is not None:
+                    raise ValueError(
+                        "eligible scenario resolution cannot use a Keeper override"
+                    )
+                override_reason = None
+            else:
+                if not request.override_confirmed or request.override_reason is None:
+                    raise ValueError(
+                        "ineligible scenario resolution requires explicit Keeper override confirmation and reason"
+                    )
+                override_reason = request.override_reason
+
+            current_time = datetime.now(timezone.utc)
+            resulting_state_version = session.state_version + 1
+            resolution = ScenarioResolutionRecord(
+                conclusion_id=conclusion.conclusion_id,
+                conclusion_title=conclusion.title,
+                outcome=conclusion.outcome,
+                public_epilogue=request.public_epilogue,
+                public_follow_up_hook=conclusion.public_follow_up_hook,
+                keeper_note=request.keeper_note,
+                eligibility_met=assessment.eligible,
+                eligibility_blockers=list(assessment.blocker_codes),
+                override_reason=override_reason,
+                resolved_by_operator_id=request.operator_id,
+                resolved_at=current_time,
+                resolved_at_state_version=resulting_state_version,
+                house_rule_reference=SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE,
+                development_rule_reference=COC7_DEVELOPMENT_RULE_REFERENCE,
+                character_sheet_reference=(
+                    COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE
+                ),
+            )
+            event_text = (
+                f"本局结局：{conclusion.title}。{request.public_epilogue}"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    f"Scenario conclusion: {conclusion.title}. "
+                    f"{request.public_epilogue}"
+                )
+            )
+            authoritative_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_action={
+                    "type": KEEPER_SCENARIO_RESOLUTION_ACTION_TYPE,
+                    "conclusion_id": conclusion.conclusion_id,
+                    "conclusion_title": conclusion.title,
+                    "outcome": conclusion.outcome.value,
+                    "public_epilogue": request.public_epilogue,
+                    "public_follow_up_hook": conclusion.public_follow_up_hook,
+                    "keeper_confirmed": True,
+                    "keeper_override_used": not assessment.eligible,
+                    "house_rule_reference": (
+                        SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE
+                    ),
+                    "development_rule_reference": (
+                        COC7_DEVELOPMENT_RULE_REFERENCE
+                    ),
+                    "character_sheet_reference": (
+                        COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE
+                    ),
+                },
+                effects=ActionEffects(),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                review_summary=(
+                    "The Keeper explicitly confirmed the scenario conclusion; "
+                    "no AI output or lifecycle shortcut selected it."
+                ),
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._apply_authoritative_action(
+                session=session,
+                authoritative_action=authoritative_action,
+                event_type=EventType.MANUAL_ACTION,
+                language=effective_language,
+                current_time=current_time,
+            )
+            session.scenario_resolution = resolution
+            session.status = SessionStatus.COMPLETED
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=session.session_id,
+                current_time=current_time,
+                details={
+                    "control_type": "scenario_resolution",
+                    "conclusion_id": conclusion.conclusion_id,
+                    "outcome": conclusion.outcome.value,
+                    "eligibility_met": assessment.eligible,
+                    "eligibility_blockers": list(assessment.blocker_codes),
+                    "override_reason": override_reason,
+                    "keeper_note": request.keeper_note,
+                    "house_rule_reference": (
+                        SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE
+                    ),
+                },
+            )
+            session.state_version = resulting_state_version
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_scenario_resolution",
+                language=effective_language,
+            )
+        except LookupError as exc:
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="scenario_resolution_conclusion_not_found",
+                    message=str(exc),
+                    scope="scenario_resolution_conclusion",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="scenario_resolution_conflict",
+                    message=str(exc),
+                    scope="scenario_resolution_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="scenario_resolution_invalid",
+                    message=str(exc),
+                    scope="scenario_resolution",
+                    **error_context,
+                )
+            ) from exc
+        return KeeperScenarioResolutionResponse(
+            message=(
+                f"Keeper 已确认结局：{resolution.conclusion_title}。"
+                if effective_language == LanguagePreference.ZH_CN
+                else f"Keeper confirmed conclusion: {resolution.conclusion_title}."
+            ),
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            resolution=resolution,
+            authoritative_event=authoritative_event,
+        )
+
     def update_keeper_session_lifecycle(
         self,
         session_id: str,
@@ -15109,6 +15316,13 @@ class SessionService:
                         from_status=self._session_status_label(current_status, effective_language),
                         to_status=self._session_status_label(request.target_status, effective_language),
                     )
+                )
+            if (
+                request.target_status == SessionStatus.COMPLETED
+                and session.scenario.conclusions
+            ):
+                raise ValueError(
+                    "structured scenario conclusions require Keeper resolution confirmation"
                 )
             current_time = datetime.now(timezone.utc)
             expected_version = self._resolve_mutation_expected_version(

@@ -19,6 +19,9 @@ from coc_runner.domain.models import (
     ViewerRole,
     VisibilityScope,
 )
+from coc_runner.domain.scenario_resolution import (
+    build_public_scenario_resolution_view,
+)
 
 
 PUBLIC_CURRENT_SCENE_REF = "scene.current-public-view"
@@ -562,6 +565,11 @@ def filter_session_for_viewer(
                     ]
                 ),
                 "npcs": session.scenario.npcs if viewer_role == ViewerRole.KEEPER else [],
+                "conclusions": (
+                    session.scenario.conclusions
+                    if viewer_role == ViewerRole.KEEPER
+                    else []
+                ),
             }
         ),
         current_scene=project_current_scene_for_viewer(
@@ -585,6 +593,9 @@ def filter_session_for_viewer(
         if session.chase_context is not None
         else None,
         active_development_phase=active_development_phase,
+        scenario_resolution=build_public_scenario_resolution_view(
+            session.scenario_resolution
+        ),
         behavior_memory_by_actor=behavior_memory_by_actor,
         progress_state=keeper_progress_state if viewer_role == ViewerRole.KEEPER else None,
         keeper_workflow=keeper_workflow,

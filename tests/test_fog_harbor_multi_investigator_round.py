@@ -768,18 +768,24 @@ def test_stale_round_token_rejects_a_real_gameplay_state_change(
     )
 
 
-def test_seeded_one_to_four_investigator_self_play_completes_three_rounds(
+def test_seeded_one_to_four_investigator_self_play_completes_six_rounds(
     client: TestClient,
 ) -> None:
     round_actions = (
         "我在码头石阶核对潮湿脚印。",
         "我去旅店询问阿岚，并核对未寄出的短信。",
         "我把证言与第三夜账册缺页逐项核对。",
+        "我检查钟锤下的新铜销、钢索与退潮刻度。",
+        "我沿钢索找到潮洞，回应三短一长信号并救援林守潮。",
+        "我核对受潮货签夹层、搬运日期与收货暗号。",
     )
     expected_clue_ids = (
         "clue.fog_harbor_footprints",
         "clue.fog_harbor_unsent_message",
         "clue.fog_harbor_missing_ledger_page",
+        "clue.fog_harbor_tide_mechanism",
+        "clue.fog_harbor_cave_signal",
+        "clue.fog_harbor_smuggling_manifest",
     )
 
     for party_size in range(1, 5):
@@ -817,7 +823,7 @@ def test_seeded_one_to_four_investigator_self_play_completes_three_rounds(
             assert clue["owner_actor_ids"] == active_actor_ids
 
         final = _snapshot(client, session_id)
-        assert len(final["reviewed_actions"]) == 3
+        assert len(final["reviewed_actions"]) == 6
         assert all(
             clue["status"] == "shared_with_party"
             for clue in final["scenario"]["clues"]
@@ -826,5 +832,5 @@ def test_seeded_one_to_four_investigator_self_play_completes_three_rounds(
             page = client.get(
                 f"/app/sessions/{session_id}/investigator/{actor_id}"
             ).text
-            assert "本段 demo 已完成" in page
+            assert "请等待 Keeper 确认本局结局" in page
             assert 'name="action_text"' not in page

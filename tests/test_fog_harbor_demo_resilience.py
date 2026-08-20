@@ -362,11 +362,17 @@ def test_seeded_multi_session_self_play_preserves_turn_invariants(
         "我沿潮湿脚印检查石阶。",
         "我询问阿岚并核对未寄出的短信。",
         "我把阿岚的证言与第三夜账册逐项核对。",
+        "我检查钟锤下的新铜销、钢索与退潮刻度。",
+        "我沿钢索进入潮洞，回应三短一长信号并寻找林守潮。",
+        "我核对受潮货签夹层、搬运日期与收货暗号。",
     )
     clue_ids = (
         "clue.fog_harbor_footprints",
         "clue.fog_harbor_unsent_message",
         "clue.fog_harbor_missing_ledger_page",
+        "clue.fog_harbor_tide_mechanism",
+        "clue.fog_harbor_cave_signal",
+        "clue.fog_harbor_smuggling_manifest",
     )
 
     for session_index in range(8):
@@ -421,7 +427,7 @@ def test_seeded_multi_session_self_play_preserves_turn_invariants(
         completed_page = client.get(
             f"/app/sessions/{session_id}/investigator/{investigator_id}"
         )
-        assert "本段 demo 已完成" in completed_page.text
+        assert "请等待 Keeper 确认本局结局" in completed_page.text
         assert 'name="action_text"' not in completed_page.text
         completed_signature = _state_signature(final)
         completed_action, _ = _post_versioned(

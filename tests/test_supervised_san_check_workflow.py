@@ -30,11 +30,13 @@ def _session(client: TestClient, session_id: str) -> SessionState:
 def _create_active_session(
     client: TestClient,
     party_size: int = 2,
+    *,
+    scenario_template: str = "fog_harbor_bells",
 ) -> tuple[str, str, list[str]]:
     payload = {
         "keeper_name": "理智检定 Keeper",
         "playtest_group": "supervised-san-check",
-        "scenario_template": "fog_harbor_bells",
+        "scenario_template": scenario_template,
     }
     payload.update(
         {
@@ -59,8 +61,11 @@ def _create_active_session(
         },
         follow_redirects=False,
     )
-    assert started.status_code == 303
-    assert "demo_result=lifecycle-updated" in started.headers["location"]
+    if scenario_template == "fog_harbor_bells":
+        assert started.status_code == 303
+        assert "demo_result=lifecycle-updated" in started.headers["location"]
+    else:
+        assert started.status_code == 200
     return session_id, keeper_id, actor_ids
 
 
@@ -245,7 +250,10 @@ def test_keeper_prompt_is_private_persistent_and_has_no_state_effect(
 def test_non_keeper_and_non_active_session_cannot_create_prompt(
     client: TestClient,
 ) -> None:
-    session_id, keeper_id, actor_ids = _create_active_session(client)
+    session_id, keeper_id, actor_ids = _create_active_session(
+        client,
+        scenario_template="whispering_guesthouse",
+    )
     before = _snapshot(client, session_id)
     unauthorized = client.post(
         f"/app/sessions/{session_id}/keeper/san-check-prompts",
@@ -271,7 +279,7 @@ def test_non_keeper_and_non_active_session_cannot_create_prompt(
         },
         follow_redirects=False,
     )
-    assert "demo_result=lifecycle-updated" in completed.headers["location"]
+    assert completed.status_code == 200
     completed_snapshot = _snapshot(client, session_id)
     rejected = client.post(
         f"/app/sessions/{session_id}/keeper/san-check-prompts",

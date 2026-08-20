@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.application.demo_play_loop import (
+    FOG_HARBOR_CORE_CLUE_IDS,
     FOG_HARBOR_SCENARIO_ID,
     build_fog_harbor_demo_turn_draft,
     require_isolated_demo_database,
@@ -147,13 +148,20 @@ def test_fog_harbor_scenario_is_structured_for_fail_forward_play() -> None:
     assert scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
     assert scenario.title == "雾港钟声"
     assert scenario.start_scene_id == "scene.fog_harbor_dock"
-    assert len(scenario.scenes) == 3
-    assert len(scenario.npcs) == 3
+    assert len(scenario.scenes) == 5
+    assert len(scenario.npcs) == 4
+    assert {clue.clue_id for clue in scenario.clues} == set(
+        FOG_HARBOR_CORE_CLUE_IDS
+    )
     assert [beat.beat_id for beat in scenario.beats] == [
         "beat.fog_harbor_arrival",
         "beat.fog_harbor_witness",
         "beat.fog_harbor_contradiction",
+        "beat.fog_harbor_tower_mechanism",
+        "beat.fog_harbor_rescue",
+        "beat.fog_harbor_smuggling_evidence",
     ]
+    assert len(scenario.conclusions) == 3
     assert all(clue.core_clue_flag for clue in scenario.clues)
     assert all(clue.alternate_paths and clue.fail_forward_text for clue in scenario.clues)
     assert all(clue.visibility_scope.value == "kp_only" for clue in scenario.clues)
@@ -286,11 +294,11 @@ def test_fog_harbor_web_loop_approves_two_rounds_and_keeps_investigator_safe(
         decision="approve",
         final_text=str(third_draft["draft_text"]),
     )
-    completed_segment = client.get(f"/app/sessions/{session_id}/keeper")
-    assert "三条核心线索均已通过 Keeper 审查公开" in completed_segment.text
-    assert "查看本局回顾" in completed_segment.text
-    assert "系统不会自动继续场景或 table-loop" in completed_segment.text
-    assert "准备本轮待审草稿" not in completed_segment.text
+    continuing_segment = client.get(f"/app/sessions/{session_id}/keeper")
+    assert "全部核心调查线索均已通过 Keeper 审查公开" not in continuing_segment.text
+    assert "等待 Investigator 提交下一条行动声明" in continuing_segment.text
+    assert "本轮 0/1 人已提交" in continuing_segment.text
+    assert "准备本轮待审草稿" not in continuing_segment.text
 
 
 def test_rejected_demo_draft_never_applies_effects_and_can_be_rebuilt(

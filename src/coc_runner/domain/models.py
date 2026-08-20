@@ -167,6 +167,13 @@ class SessionStatus(StrEnum):
     COMPLETED = "completed"
 
 
+class ScenarioConclusionOutcome(StrEnum):
+    RESOLVED = "resolved"
+    PARTIAL = "partial"
+    FAILED = "failed"
+    ABANDONED = "abandoned"
+
+
 class DevelopmentPhaseStatus(StrEnum):
     OPEN = "open"
     CLOSED = "closed"
@@ -806,6 +813,50 @@ class ScenarioBeat(BaseModel):
         return self
 
 
+class ScenarioConclusion(BaseModel):
+    conclusion_id: str = Field(min_length=1, max_length=120)
+    title: str = Field(min_length=1, max_length=120)
+    outcome: ScenarioConclusionOutcome
+    public_epilogue: str = Field(min_length=1, max_length=1200)
+    public_follow_up_hook: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=600,
+    )
+    keeper_notes: list[str] = Field(default_factory=list)
+    required_completed_beat_ids: list[str] = Field(default_factory=list)
+    required_discovered_clue_ids: list[str] = Field(default_factory=list)
+    required_current_scene_ids: list[str] = Field(default_factory=list)
+
+    @field_validator(
+        "public_epilogue",
+        "public_follow_up_hook",
+    )
+    @classmethod
+    def normalize_conclusion_public_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("scenario conclusion public text must not be blank")
+        return normalized
+
+    @field_validator(
+        "keeper_notes",
+        "required_completed_beat_ids",
+        "required_discovered_clue_ids",
+        "required_current_scene_ids",
+    )
+    @classmethod
+    def normalize_conclusion_lists(cls, values: list[str]) -> list[str]:
+        normalized = [str(value).strip() for value in values]
+        if any(not value for value in normalized):
+            raise ValueError("scenario conclusion lists cannot contain blank values")
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("scenario conclusion lists must contain unique values")
+        return normalized
+
+
 class ScenarioBeatTransitionRecord(BaseModel):
     beat_id: str
     transition: ScenarioBeatTransitionType
@@ -1335,6 +1386,10 @@ class ScenarioScaffold(BaseModel):
     clues: list[ScenarioClue] = Field(default_factory=list)
     beats: list[ScenarioBeat] = Field(default_factory=list)
     npcs: list[ScenarioNPC] = Field(default_factory=list)
+    conclusions: list[ScenarioConclusion] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+    )
     language_preference: LanguagePreference | None = None
 
     @model_validator(mode="after")
@@ -1570,6 +1625,12 @@ class ScenarioScaffold(BaseModel):
         duplicate_beat_id = find_duplicate(beat_ids)
         if duplicate_beat_id is not None:
             raise ValueError(f"scenario beat_id {duplicate_beat_id} must be unique")
+        conclusion_ids = [conclusion.conclusion_id for conclusion in self.conclusions]
+        duplicate_conclusion_id = find_duplicate(conclusion_ids)
+        if duplicate_conclusion_id is not None:
+            raise ValueError(
+                f"scenario conclusion_id {duplicate_conclusion_id} must be unique"
+            )
         scene_id_set = set(scene_ids)
         scene_title_set = {scene.title for scene in self.scenes}
         scene_phase_set = {scene.phase for scene in self.scenes}
@@ -1580,6 +1641,7 @@ class ScenarioScaffold(BaseModel):
             if clue_ref
         }
         beat_id_set = set(beat_ids)
+        clue_id_set = set(clue_ids)
         objective_ids: set[str] = set()
         completed_status_consumers: dict[str, set[str]] = {beat_id: set() for beat_id in beat_id_set}
 
@@ -1779,6 +1841,23 @@ class ScenarioScaffold(BaseModel):
                     f"{impossible_complete_reason}"
                 )
 
+        for conclusion in self.conclusions:
+            for beat_id in conclusion.required_completed_beat_ids:
+                if beat_id not in beat_id_set:
+                    raise ValueError(
+                        f"scenario conclusion {conclusion.conclusion_id} references unknown beat {beat_id}"
+                    )
+            for clue_id in conclusion.required_discovered_clue_ids:
+                if clue_id not in clue_id_set:
+                    raise ValueError(
+                        f"scenario conclusion {conclusion.conclusion_id} references unknown clue {clue_id}"
+                    )
+            for scene_id in conclusion.required_current_scene_ids:
+                if scene_id not in scene_id_set:
+                    raise ValueError(
+                        f"scenario conclusion {conclusion.conclusion_id} references unknown scene {scene_id}"
+                    )
+
         if not self.beats:
             return self
 
@@ -1834,6 +1913,55 @@ class ScenarioScaffold(BaseModel):
                 + ", ".join(unreachable_beats)
             )
         return self
+
+
+class ScenarioResolutionRecord(BaseModel):
+    resolution_id: str = Field(
+        default_factory=lambda: f"scenario-resolution-{uuid4().hex}"
+    )
+    conclusion_id: str = Field(min_length=1, max_length=120)
+    conclusion_title: str = Field(min_length=1, max_length=120)
+    outcome: ScenarioConclusionOutcome
+    public_epilogue: str = Field(min_length=1, max_length=1200)
+    public_follow_up_hook: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=600,
+    )
+    keeper_note: str | None = Field(default=None, min_length=1, max_length=1200)
+    eligibility_met: bool
+    eligibility_blockers: list[str] = Field(default_factory=list)
+    override_reason: str | None = Field(default=None, min_length=5, max_length=600)
+    resolved_by_operator_id: str = Field(min_length=1, max_length=80)
+    resolved_at: datetime = Field(default_factory=utc_now)
+    resolved_at_state_version: int = Field(ge=1)
+    house_rule_reference: str = Field(min_length=1)
+    development_rule_reference: str = Field(min_length=1)
+    character_sheet_reference: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_resolution_override(self) -> "ScenarioResolutionRecord":
+        if not self.eligibility_met and self.override_reason is None:
+            raise ValueError(
+                "ineligible scenario resolution requires an explicit override reason"
+            )
+        if self.eligibility_met and self.override_reason is not None:
+            raise ValueError(
+                "eligible scenario resolution cannot contain an override reason"
+            )
+        return self
+
+
+class ScenarioResolutionView(BaseModel):
+    resolution_id: str
+    conclusion_id: str
+    conclusion_title: str
+    outcome: ScenarioConclusionOutcome
+    public_epilogue: str
+    public_follow_up_hook: str | None = None
+    resolved_at: datetime
+    development_rule_reference: str
+    character_sheet_reference: str
 
 
 class SceneState(BaseModel):
@@ -2021,6 +2149,10 @@ class SessionState(BaseModel):
         default_factory=list,
         max_length=50,
     )
+    scenario_resolution: ScenarioResolutionRecord | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
     progress_state: ScenarioProgressState = Field(default_factory=ScenarioProgressState)
     canonical_state: CanonicalWorldState | None = None
     behavior_memory: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
@@ -2080,6 +2212,10 @@ class InvestigatorView(BaseModel):
     combat_context: CombatContext | None = None
     chase_context: ChaseContext | None = None
     active_development_phase: InvestigatorDevelopmentPhase | None = None
+    scenario_resolution: ScenarioResolutionView | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
     behavior_memory_by_actor: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
     progress_state: ScenarioProgressState | None = None
     keeper_workflow: KeeperWorkflowState | None = None
@@ -3674,6 +3810,43 @@ class KeeperInventoryAdjustmentResponse(BaseModel):
     primary_after: KeeperInventorySnapshot
     destination_before: KeeperInventorySnapshot | None = None
     destination_after: KeeperInventorySnapshot | None = None
+    authoritative_event: SessionEvent
+
+
+class KeeperScenarioResolutionRequest(KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1)
+    conclusion_id: str = Field(min_length=1, max_length=120)
+    public_epilogue: str = Field(min_length=1, max_length=1200)
+    keeper_note: str | None = Field(default=None, min_length=1, max_length=1200)
+    override_reason: str | None = Field(default=None, min_length=5, max_length=600)
+    resolution_confirmed: bool
+    override_confirmed: bool = False
+
+    @field_validator(
+        "conclusion_id",
+        "public_epilogue",
+        "keeper_note",
+        "override_reason",
+    )
+    @classmethod
+    def normalize_scenario_resolution_text(
+        cls,
+        value: str | None,
+    ) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("scenario resolution text must not be blank")
+        return normalized
+
+
+class KeeperScenarioResolutionResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    resolution: ScenarioResolutionRecord
     authoritative_event: SessionEvent
 
 

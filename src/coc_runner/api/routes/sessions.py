@@ -42,6 +42,8 @@ from coc_runner.domain.models import (
     KeeperCharacterStateAdjustmentResponse,
     KeeperInventoryAdjustmentRequest,
     KeeperInventoryAdjustmentResponse,
+    KeeperScenarioResolutionRequest,
+    KeeperScenarioResolutionResponse,
     KeeperClueDiscoveryResolutionRequest,
     KeeperClueDiscoveryResolutionResponse,
     KeeperGroupSkillCheckResolutionRequest,
@@ -862,6 +864,40 @@ def adjust_keeper_inventory(
 ) -> KeeperInventoryAdjustmentResponse:
     try:
         return service.adjust_keeper_inventory(session_id, actor_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/scenario-resolution",
+    response_model=KeeperScenarioResolutionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def resolve_keeper_scenario(
+    session_id: str,
+    request: KeeperScenarioResolutionRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperScenarioResolutionResponse:
+    try:
+        return service.resolve_keeper_scenario(session_id, request)
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

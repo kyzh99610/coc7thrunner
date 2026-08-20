@@ -5796,11 +5796,13 @@ def build_original_scenario_scaffold_contract() -> dict[str, object]:
         ],
         "keeper_only_sections": [
             "keeper_secret",
+            "hidden_locations",
             "hidden_clues",
             "npc_private_claims",
             "timeline_truth",
             "failure_states",
             "review_notes",
+            "resolution_paths",
         ],
         "public_player_content": {
             "public_hook": (
@@ -5840,17 +5842,25 @@ def build_original_scenario_scaffold_contract() -> dict[str, object]:
                 "并追查到有人利用钟声掩护夜间搬运。第三夜他主动躲入潮洞，"
                 "等待可信的人带着缺失账页来接应；这是真相规划草案，不是 canonical state。"
             ),
+            "hidden_locations": [
+                "旧钟楼机械层：新铜销、退潮刻度与通往礁岸的细钢索都在这里。",
+                "退潮潮洞：只在最低潮前后短暂露出，是林守潮与搬运证据所在的终章场景。",
+            ],
             "hidden_clues": [
                 "钟楼后门的潮湿脚印与码头鞋印纹路相同，却在干燥门槛前中断。",
                 "林守潮的怀表卡在第三声钟响前一分钟，表盖内侧刻有退潮时刻。",
                 "旅店账册缺失的第三夜登记页留下蓝色复写纸压痕。",
                 "沈青描述的钟声方向与阿岚、周伯相反，暗示海面存在第二个声源。",
                 "废弃钟锤上的新鲜盐晶来自潮洞渗水，不是广场海雾。",
+                "钟楼传动杆上的新铜销连接礁岸钢索，退潮刻度证明钟声是人为信号。",
+                "潮洞内三短一长的敲击与林守潮短信背面的记号一致，证明他仍能回应。",
+                "受潮货签夹层中的日期、旅店缩写与收货暗号能组成可公开核验的搬运证据链。",
             ],
             "npc_private_claims": [
                 "阿岚坚持午夜后无人进出旅店，但她把缺页账册锁进柜台时看见一枚湿纽扣。",
                 "周伯否认保留旧钟楼钥匙，却能准确说出后门锁芯最近被海盐卡住。",
                 "沈青说第三声钟响后雾里有人回话，并隐瞒自己曾替林守潮送过短信。",
+                "林守潮获救前只用敲击回应；获救后会区分亲眼所见、账目推断与尚未核实的猜测。",
             ],
             "timeline_truth": [
                 "第一夜：退潮水压误触潮洞机械，林守潮开始记录钟声间隔。",
@@ -5858,6 +5868,9 @@ def build_original_scenario_scaffold_contract() -> dict[str, object]:
                 "第三夜：林守潮留下短信并躲入潮洞，第二声源制造了相反证词。",
                 "开局傍晚：调查员抵达码头，潮湿脚印和未寄短信成为公开入口。",
                 "下一次退潮前：若调查取得两条独立线索，Keeper 可开放钟楼后门场景。",
+                "最低潮前二十分钟：钢索拉动第三声钟响，潮洞入口短暂露出。",
+                "涨潮前：调查员可回应三短一长信号并救出林守潮；失败只增加时间代价，不抹去入口。",
+                "安全撤离后：只有 Keeper 明确选择结局，公开尾声才进入 authoritative history。",
             ],
             "failure_states": [
                 "如果调查停滞，允许邮差补充公开路线传闻，确保核心入口不会因单次失败永久丢失。",
@@ -5880,8 +5893,8 @@ def build_original_scenario_scaffold_contract() -> dict[str, object]:
                 "湿石阶上只剩半串朝镇内延伸的脚印；远处没有钟锤的旧钟楼，传来一声沉闷余响。"
             ),
             "keeper_goal": (
-                "先让调查员自由选择码头、旅店或钟楼外围；在下一次退潮前，让他们获得"
-                "至少两条彼此独立的线索，再开放钟楼后门。"
+                "先让调查员自由选择码头、旅店或钟楼外围；连接证言后开放机械层，"
+                "再让他们在涨潮前找到林守潮、保全货签证据，最后由 Keeper 明确确认结局。"
             ),
             "tension": "海雾逐渐封路，下一次退潮会让潮洞机械再次启动。",
             "first_keeper_move": (
@@ -5902,7 +5915,8 @@ def build_original_scenario_scaffold_contract() -> dict[str, object]:
                 },
             ],
             "escalation_condition": (
-                "取得两条独立线索，或提出能合理突破钟楼外围的计划时，开放后门与潮洞渗水迹象。"
+                "取得两条独立线索，或提出能合理突破钟楼外围的计划时，开放后门与机械层；"
+                "确认钢索信号后再开放潮洞，不因单次失败永久封锁终章。"
             ),
         },
         "scene_beats": [
@@ -5946,6 +5960,46 @@ def build_original_scenario_scaffold_contract() -> dict[str, object]:
                 "keeper_move": "开放新场景而非直接揭晓林守潮位置或搬运者身份。",
                 "required_order": False,
             },
+            {
+                "beat_id": "tower_mechanism",
+                "title": "解读退潮信号",
+                "when": "进入钟楼机械层后",
+                "player_signal": "新铜销、退潮刻度与通往礁岸的细钢索相互对应。",
+                "keeper_move": "确认钟声是人为信号；检定只决定耗时、风险与额外细节。",
+                "required_order": False,
+            },
+            {
+                "beat_id": "cave_signal",
+                "title": "潮洞回应",
+                "when": "调查员沿钢索抵达礁岸或等待最低潮",
+                "player_signal": "洞内传来三短一长的敲击，随后出现微弱信号灯。",
+                "keeper_move": "即使聆听或导航失败也给出入口，但立即推进涨潮压力。",
+                "required_order": False,
+            },
+            {
+                "beat_id": "rescue",
+                "title": "救出林守潮",
+                "when": "调查员回应信号并进入潮洞",
+                "player_signal": "林守潮仍然清醒，能区分亲历事实与未经核验的推断。",
+                "keeper_move": "明确救援结果，并让林守潮只提供可公开核验的证言。",
+                "required_order": False,
+            },
+            {
+                "beat_id": "evidence_chain",
+                "title": "固定搬运证据链",
+                "when": "林守潮获救且货签可以检查",
+                "player_signal": "日期、旅店缩写与收货暗号能和前三条线索交叉核对。",
+                "keeper_move": "让失败降低追责范围而非销毁核心证据；记录证据链是否完整。",
+                "required_order": False,
+            },
+            {
+                "beat_id": "keeper_resolution",
+                "title": "Keeper 确认结局",
+                "when": "救援、证据状态与当前安全边界均已明确",
+                "player_signal": "公开尾声只描述已确认事实，并提示是否存在后续调查钩子。",
+                "keeper_move": "选择完整、部分或撤离结局；系统不得按轮数自动结案。",
+                "required_order": False,
+            },
         ],
         "clue_playbook": [
             {
@@ -5968,6 +6022,27 @@ def build_original_scenario_scaffold_contract() -> dict[str, object]:
                 "tells_players": "有人刻意抹掉第三夜的来客记录，钟声可能在掩护行动。",
                 "sources": ["旅店账册", "蓝色复写纸压痕", "阿岚的湿纽扣证言"],
                 "fail_forward": "若没有发现压痕，允许阿岚在被追问时承认自己锁起过缺页账册。",
+            },
+            {
+                "title": "钟锤下的退潮刻度",
+                "core": True,
+                "tells_players": "钟声由新铜销与钢索在固定潮位触发，是可重复核验的人为信号。",
+                "sources": ["钟楼机械层", "周伯的维护知识", "钢索磨损"],
+                "fail_forward": "若机械维修失败，海风仍会拉紧钢索并带动刻度盘；代价是安全退潮时间缩短。",
+            },
+            {
+                "title": "潮洞中的三短一长",
+                "core": True,
+                "tells_players": "林守潮仍在潮洞内，并能回应短信背面的约定信号。",
+                "sources": ["礁岸钢索", "潮洞回声", "林守潮的信号灯"],
+                "fail_forward": "若聆听或导航失败，下一次浪隙仍会显出信号灯；代价是涨潮压力升级。",
+            },
+            {
+                "title": "受潮货签夹层",
+                "core": True,
+                "tells_players": "旅店记录、钟声日期与收货暗号组成了可公开核验的秘密搬运证据链。",
+                "sources": ["搁浅小艇", "林守潮的指认", "货签夹层"],
+                "fail_forward": "若会计或侦查失败，林守潮会指出夹层；证据仍在，但部分字迹损毁。",
             },
         ],
         "npc_quick_play": [
@@ -6004,6 +6079,40 @@ def build_original_scenario_scaffold_contract() -> dict[str, object]:
                 "pressure_response": "被反复追问时保持钟声说法不变，只松口短信与路线。",
                 "voice_cue": "先说听见什么，再补充自己当时站在哪里。",
             },
+            {
+                "name": "林守潮",
+                "public_role": "失踪的潮汐记录员",
+                "current_goal": "离开即将涨潮的洞穴，并把能核验的搬运证据交给可信调查员。",
+                "surface_attitude": "获救前警觉克制；确认安全后愿意逐条核对事实。",
+                "hidden_concern": "完整名单可能牵连尚未核实的人，他拒绝把猜测当成指控。",
+                "knows": "钟声信号如何运作、货签暗号、自己亲眼见过的搬运日期。",
+                "resists": "在证据不足时点名幕后人物或替 Keeper 宣布案件已经解决。",
+                "pressure_response": "被催促时先区分亲眼所见与推断，再指出可独立核验的货签。",
+                "voice_cue": "先说潮位和时间，再说人物；对不确定内容明确使用‘我不能确认’。",
+            },
+        ],
+        "resolution_paths": [
+            {
+                "conclusion_id": "conclusion.fog_harbor_resolved",
+                "title": "钟声止于退潮",
+                "outcome": "resolved",
+                "eligibility": "林守潮获救、搬运证据链完整、当前位于退潮潮洞。",
+                "keeper_instruction": "确认完整结局并公开安全尾声；随后由 Keeper 决定是否进入幕间成长。",
+            },
+            {
+                "conclusion_id": "conclusion.fog_harbor_partial",
+                "title": "人已归来，钟声未解",
+                "outcome": "partial",
+                "eligibility": "林守潮获救，但货签证据仍不完整。",
+                "keeper_instruction": "保留未解暗号作为公开后续钩子，不自动补全幕后真相。",
+            },
+            {
+                "conclusion_id": "conclusion.fog_harbor_withdrawal",
+                "title": "雾中撤离",
+                "outcome": "abandoned",
+                "eligibility": "调查已经开始，但玩家或 Keeper 明确决定安全撤离。",
+                "keeper_instruction": "仅记录已确认的公开线索；必须显式确认，不能由超时或轮数自动触发。",
+            },
         ],
         "improvisation_aids": [
             {
@@ -6028,10 +6137,11 @@ def build_original_scenario_scaffold_contract() -> dict[str, object]:
             },
         ],
         "scaffold_entities": {
-            "npc_count": 3,
-            "location_count": 3,
-            "clue_seed_count": 5,
-            "timeline_beat_count": 5,
+            "npc_count": 4,
+            "location_count": 5,
+            "clue_seed_count": 8,
+            "timeline_beat_count": 10,
+            "resolution_path_count": 3,
         },
         "visibility_boundaries": {
             "player_visible_never_contains_keeper_secret": True,
@@ -9279,6 +9389,7 @@ code,
 .scenario-action-card,
 .scenario-clue-card,
 .scenario-npc-card,
+.scenario-resolution-card,
 .scenario-improv-card {
   min-width: 0;
   padding: 16px;
@@ -9294,12 +9405,14 @@ code,
 .scenario-action-card h3,
 .scenario-clue-card h3,
 .scenario-npc-card h3,
+.scenario-resolution-card h3,
 .scenario-improv-card h3 {
   margin: 5px 0 8px;
 }
 .scenario-action-card p,
 .scenario-clue-card p,
 .scenario-npc-card p,
+.scenario-resolution-card p,
 .scenario-improv-card p {
   line-height: 1.65;
 }
@@ -9362,6 +9475,9 @@ code,
 }
 .scenario-npc-card {
   border-top: 4px solid var(--accent-2);
+}
+.scenario-resolution-card {
+  border-top: 4px solid var(--warn);
 }
 .scenario-field-list {
   display: grid;

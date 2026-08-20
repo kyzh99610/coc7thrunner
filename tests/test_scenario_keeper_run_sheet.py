@@ -14,20 +14,21 @@ def test_keeper_run_sheet_has_flexible_fail_forward_play_material() -> None:
     scene_beats = contract["scene_beats"]
     clue_playbook = contract["clue_playbook"]
     npc_quick_play = contract["npc_quick_play"]
+    resolution_paths = contract["resolution_paths"]
     improvisation_aids = contract["improvisation_aids"]
 
     assert "林守潮" in run_sheet["one_sentence_premise"]
     assert "末班渡船" in run_sheet["opening_read_aloud"]
     assert len(run_sheet["likely_actions"]) >= 3
-    assert len(scene_beats) == 5
+    assert len(scene_beats) == 10
     assert all(item["required_order"] is False for item in scene_beats)
 
-    assert len(clue_playbook) >= 3
+    assert len(clue_playbook) == 6
     assert all(item["core"] is True for item in clue_playbook)
     assert all(len(item["sources"]) >= 2 for item in clue_playbook)
     assert all(item["fail_forward"] for item in clue_playbook)
 
-    assert len(npc_quick_play) >= 3
+    assert len(npc_quick_play) == 4
     required_npc_fields = {
         "name",
         "current_goal",
@@ -39,6 +40,11 @@ def test_keeper_run_sheet_has_flexible_fail_forward_play_material() -> None:
         "voice_cue",
     }
     assert all(required_npc_fields <= item.keys() for item in npc_quick_play)
+    assert {item["outcome"] for item in resolution_paths} == {
+        "resolved",
+        "partial",
+        "abandoned",
+    }
 
     improvisation_text = " ".join(
         f"{item['situation']} {item['keeper_response']}"
@@ -68,14 +74,17 @@ def test_scenario_route_defaults_to_keeper_run_sheet(client: TestClient) -> None
         "错过时怎么补",
         "NPC 快速扮演",
         "被施压时",
+        "结局路径",
+        "不自动结案",
         "临场应变",
         "玩家可见素材",
         "开发与安全资料",
     ]
     assert all(copy in html for copy in required_copy)
-    assert html.count('class="scenario-beat-card"') == 5
-    assert html.count('class="scenario-clue-card"') == 3
-    assert html.count('class="scenario-npc-card"') == 3
+    assert html.count('class="scenario-beat-card"') == 10
+    assert html.count('class="scenario-clue-card"') == 6
+    assert html.count('class="scenario-npc-card"') == 4
+    assert html.count('class="scenario-resolution-card"') == 3
     assert html.count('class="scenario-improv-card"') == 5
     assert html.count('class="scenario-jump-nav"') == 1
     assert html.count('href="#') >= 6

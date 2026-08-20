@@ -63,6 +63,7 @@ from coc_runner.application.ai_sandbox_bounded_demo_single_shot_execution import
 )
 from coc_runner.application.demo_play_loop import (
     DEMO_DRAFT_ACTION_TYPE,
+    FOG_HARBOR_CORE_CLUE_IDS,
     FOG_HARBOR_SCENARIO_ID,
     RULE_CHECK_RECEIPT_ACTION_TYPE,
     build_fog_harbor_demo_round_token,
@@ -104,6 +105,9 @@ from coc_runner.application.player_turn_resolution import (
     resolve_player_action_expected_version,
     resolve_player_rule_check_expected_version,
 )
+from coc_runner.application.scenario_resolution import (
+    collect_scenario_resolution_runtime_blockers,
+)
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.combat import CombatEndReason, CombatStatus
 from coc_runner.domain.character_state_adjustment import (
@@ -132,7 +136,11 @@ from coc_runner.domain.character_creation import (
     calculate_occupation_skill_point_budget,
     resolve_expected_skill_base_value,
 )
-from coc_runner.domain.development import cthulhu_mythos_skill_value
+from coc_runner.domain.development import (
+    COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE,
+    COC7_DEVELOPMENT_RULE_REFERENCE,
+    cthulhu_mythos_skill_value,
+)
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
@@ -212,6 +220,7 @@ from coc_runner.domain.models import (
     KeeperClueRevealRequest,
     KeeperCharacterStateAdjustmentRequest,
     KeeperInventoryAdjustmentRequest,
+    KeeperScenarioResolutionRequest,
     KeeperCombinedSkillCheckPromptCancelRequest,
     KeeperCombinedSkillCheckPromptRequest,
     KeeperOpposedCheckPromptCancelRequest,
@@ -247,6 +256,7 @@ from coc_runner.domain.models import (
     OpenDevelopmentPhaseRequest,
     PlayerActionRequest,
     ReviewDraftRequest,
+    SessionState,
     SessionStatus,
     StartCombatContextRequest,
     StartChaseRequest,
@@ -254,6 +264,10 @@ from coc_runner.domain.models import (
     UpdateSessionLifecycleRequest,
     VisibilityScope,
     ViewerRole,
+)
+from coc_runner.domain.scenario_resolution import (
+    SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE,
+    assess_scenario_conclusion,
 )
 from knowledge.schemas import CharacterSheetImportRequest
 from coc_runner.domain.scenario_examples import (
@@ -294,13 +308,14 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "scene-transitioned": "当前场景已由 Keeper 明确切换；没有自动推进游戏内时间或调用 AI。",
     "group-skill-check-resolved": "Keeper 已按所选聚合方式记录多人技能检定；没有重掷或自动应用叙事后果。",
     "keeper-narration-recorded": "Keeper 已确认并记录这段正式叙事；没有调用 AI 或自动修改其他游戏状态。",
+    "scenario-resolved": "本局结局已由 Keeper 明确确认；公开尾声已记录，接下来可以进入幕间成长。",
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
     "action-waiting": "你本轮的行动已提交，或 Keeper 已开始审查；未重复记录新行动。",
     "rule-check-action-required": "请先声明本轮行动，再记录与该行动关联的技能或属性检定。",
     "rule-check-already-recorded": "本轮行动已经有一条规则检定回执，未重复掷骰。",
-    "segment-completed": "三条核心线索已完成，本段 demo 不再接受新的调查行动。",
+    "segment-completed": "全部核心调查线索已完成；请由 Keeper 选择并确认本局结局。",
     "draft-pending": "当前已经有一条待审草稿，未创建重复草稿。",
     "action-resolved": "这条调查行动已经裁定，未创建重复结果。",
     "review-finished": "这条草稿已经处理，未重复写入 authoritative history。",
@@ -1729,7 +1744,11 @@ def _keeper_operator_id(snapshot: dict[str, Any]) -> str:
     return str(snapshot.get("keeper_id") or "keeper")
 
 
-def _allowed_lifecycle_targets(current_status: Any) -> list[tuple[str, str]]:
+def _allowed_lifecycle_targets(
+    current_status: Any,
+    *,
+    structured_resolution_required: bool = False,
+) -> list[tuple[str, str]]:
     normalized = str(current_status or SessionStatus.PLANNED.value)
     transitions = {
         SessionStatus.PLANNED.value: [(SessionStatus.ACTIVE.value, "开始本局")],
@@ -1743,7 +1762,14 @@ def _allowed_lifecycle_targets(current_status: Any) -> list[tuple[str, str]]:
         ],
         SessionStatus.COMPLETED.value: [],
     }
-    return transitions.get(normalized, [])
+    targets = transitions.get(normalized, [])
+    if structured_resolution_required:
+        return [
+            target
+            for target in targets
+            if target[0] != SessionStatus.COMPLETED.value
+        ]
+    return targets
 
 
 def _assistant_task_selection(
@@ -10464,6 +10490,7 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
     scene_beats = list(scaffold["scene_beats"])
     clue_playbook = list(scaffold["clue_playbook"])
     npc_quick_play = list(scaffold["npc_quick_play"])
+    resolution_paths = list(scaffold["resolution_paths"])
     improvisation_aids = list(scaffold["improvisation_aids"])
     entities = scaffold["scaffold_entities"]
     hooks = scaffold["integration_hooks"]
@@ -10473,21 +10500,26 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
         "雾港码头 -> 半串潮湿脚印与未寄短信",
         "旧钟楼外侧广场 -> 钟声来源、后门路线与潮洞渗水",
         "潮线旅店公共厅 -> 账册缺页、目击者证言与湿纽扣",
+        "旧钟楼机械层 -> 退潮刻度、铜销与礁岸钢索",
+        "退潮潮洞 -> 林守潮的求救信号与受潮货签证据",
     ]
     public_claims = [
         "阿岚愿意公开确认：第三夜公共厅里至少有三桌客人听见钟声。",
         "周伯可以公开说明：旧钟楼没有可用钟锤，后门却常被海盐卡住。",
         "沈青可公开追问：第三声钟响后，海雾里似乎有人回应林守潮。",
+        "林守潮获救后可公开确认：钟声是退潮行动信号，货签记录可以独立核验。",
     ]
     claim_to_clue_hooks = [
         "阿岚 -> 旅店账册缺页",
         "周伯 -> 旧钟楼钥匙与钟锤盐晶",
         "沈青 -> 钟声方向矛盾与雾中回话",
+        "林守潮 -> 潮洞信号与受潮货签夹层",
     ]
     claim_to_location_hooks = [
         "阿岚 -> 潮线旅店公共厅",
         "周伯 -> 旧钟楼外侧广场",
         "沈青 -> 雾港码头到旧钟楼路线",
+        "林守潮 -> 退潮潮洞与搁浅小艇",
     ]
     claim_provenance = [
         "source=scenario_scaffold_v1 · claim_type=public_safe",
@@ -10561,6 +10593,17 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
         """
         for item in npc_quick_play
     )
+    resolution_cards = "".join(
+        f"""
+        <article class="scenario-resolution-card" data-conclusion-id="{escape(str(item['conclusion_id']))}">
+          <p class="eyebrow">{escape(str(item['outcome']))} · Keeper confirmation required</p>
+          <h3>{escape(str(item['title']))}</h3>
+          <p><strong>资格：</strong>{escape(str(item['eligibility']))}</p>
+          <p><strong>主持动作：</strong>{escape(str(item['keeper_instruction']))}</p>
+        </article>
+        """
+        for item in resolution_paths
+    )
     improvisation_cards = "".join(
         f"""
         <article class="scenario-improv-card">
@@ -10595,6 +10638,7 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
           <a href="#scene-beats">场景节拍</a>
           <a href="#clue-playbook">核心线索</a>
           <a href="#npc-quick-play">NPC 快速扮演</a>
+          <a href="#resolution-paths">结局路径</a>
           <a href="#keeper-improv">临场应变</a>
           <a href="#player-safe-reference">玩家可见素材</a>
         </nav>
@@ -10664,6 +10708,19 @@ def _render_scenario_scaffold_page() -> HTMLResponse:
             <span class="tag warn">Keeper Only</span>
           </div>
           <div class="scenario-npc-grid">{npc_cards}</div>
+        </section>
+        <section id="resolution-paths" class="surface scenario-anchor-target">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Keeper-supervised conclusions</p>
+              <h2>结局路径</h2>
+              <p>结局资格由已确认的场景、线索与节拍计算；最终选择和公开尾声必须由 Keeper 明确确认。</p>
+            </div>
+            <span class="tag warn">不自动结案</span>
+          </div>
+          <div class="scenario-npc-grid">{resolution_cards}</div>
+          <p class="helper">幕间成长参考：{escape(COC7_DEVELOPMENT_RULE_REFERENCE)}</p>
+          <p class="helper">人物卡参考：{escape(COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE)}</p>
         </section>
         <section id="keeper-improv" class="surface scenario-anchor-target">
           <div class="surface-header">
@@ -11192,6 +11249,47 @@ def _render_public_event_cards(
     )
 
 
+def _render_public_scenario_resolution(payload: object) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    title = str(payload.get("conclusion_title") or "本局已收束")
+    outcome = str(payload.get("outcome") or "")
+    epilogue = str(payload.get("public_epilogue") or "")
+    follow_up = str(payload.get("public_follow_up_hook") or "").strip()
+    development_reference = str(
+        payload.get("development_rule_reference")
+        or COC7_DEVELOPMENT_RULE_REFERENCE
+    )
+    sheet_reference = str(
+        payload.get("character_sheet_reference")
+        or COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE
+    )
+    return f"""
+      <section id="public-scenario-resolution" class="surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Keeper-confirmed ending</p>
+            <h2>本局结局：{escape(title)}</h2>
+            <p>{escape(epilogue)}</p>
+          </div>
+          <span class="tag success">{escape(outcome)}</span>
+        </div>
+        {f'<p class="meta-line">后续公开线索：{escape(follow_up)}</p>' if follow_up else ''}
+        <div class="callout">
+          <strong>下一步：由 Keeper 决定是否开启幕间成长</strong>
+          <p>成长检定与幸运恢复继续使用确定性规则，并由人物卡记录；本页不会自动修改角色。</p>
+        </div>
+        <details class="web-shell-advanced">
+          <summary>规则与人物卡来源</summary>
+          <ul class="meta-list">
+            <li>{escape(development_reference)}</li>
+            <li>{escape(sheet_reference)}</li>
+          </ul>
+        </details>
+      </section>
+    """
+
+
 def _render_session_overview_human_surface(
     *,
     session_id: str,
@@ -11418,6 +11516,7 @@ def _render_public_recap_human_surface(
       <div class="local-safety-banner">
         公开回顾只包含玩家可见信息；Keeper-only 内容默认不会公开。回顾页面不会自动推进场景。
       </div>
+      {_render_public_scenario_resolution(snapshot.get('scenario_resolution'))}
       <section id="session-public-recap" class="surface session-public-recap">
         <div class="surface-header">
           <div>
@@ -11537,6 +11636,7 @@ def _render_session_overview_page(*, session_id: str, snapshot: dict[str, Any]) 
             session_id=session_id,
             snapshot=snapshot,
         )
+        + _render_public_scenario_resolution(snapshot.get("scenario_resolution"))
         + f"""
         <details class="surface collapsible-surface">
           <summary class="collapsible-summary">
@@ -14074,8 +14174,186 @@ def _render_review_decision_feedback_panel(
     """
 
 
+_SCENARIO_RESOLUTION_RUNTIME_BLOCKER_LABELS = {
+    "session_not_active_or_paused": "本局尚未开始或状态不允许收束",
+    "active_development_phase": "幕间成长仍在进行",
+    "active_combat": "战斗尚未结束",
+    "active_chase": "追逐尚未结束或仍待 Keeper 裁定",
+    "pending_draft": "仍有待审 AI 草稿",
+    "unresolved_player_turn": "仍有调查员行动等待 Keeper 裁定",
+    "pending_san_check": "仍有待执行的理智检定",
+    "pending_combined_skill_check": "仍有待执行的组合技能检定",
+    "pending_opposed_check": "仍有待执行的对抗检定",
+    "open_push_check": "仍有孤注一掷流程未关闭",
+    "pending_clue_share_request": "仍有线索分享请求待决定",
+    "active_keeper_prompt": "仍有 Keeper prompt 待处理",
+}
+
+
+def _render_keeper_scenario_resolution_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+) -> str:
+    scenario = snapshot.get("scenario") or {}
+    conclusions = [
+        conclusion
+        for conclusion in scenario.get("conclusions") or []
+        if isinstance(conclusion, dict)
+    ]
+    if not conclusions:
+        return ""
+
+    existing_resolution = snapshot.get("scenario_resolution")
+    if isinstance(existing_resolution, dict):
+        follow_up = str(existing_resolution.get("public_follow_up_hook") or "").strip()
+        return f"""
+          <article id="keeper-scenario-resolution" class="list-card">
+            <div class="list-head">
+              <h3>本局结局</h3>
+              <span class="tag success">Keeper 已确认</span>
+            </div>
+            <h4>{escape(str(existing_resolution.get('conclusion_title') or '已收束'))}</h4>
+            <p>{escape(str(existing_resolution.get('public_epilogue') or ''))}</p>
+            {f'<p class="meta-line">后续钩子：{escape(follow_up)}</p>' if follow_up else ''}
+            <ul class="meta-list">
+              <li>结局类型：<code>{escape(str(existing_resolution.get('outcome') or ''))}</code></li>
+              <li>{escape(COC7_DEVELOPMENT_RULE_REFERENCE)}</li>
+              <li>{escape(COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE)}</li>
+            </ul>
+            <p class="helper">本局 authoritative history 已收束。接下来由 Keeper 决定是否开启幕间成长；系统不会自动修改人物卡。</p>
+          </article>
+        """
+
+    try:
+        session = SessionState.model_validate(snapshot)
+    except ValidationError:
+        return """
+          <article id="keeper-scenario-resolution" class="list-card">
+            <div class="list-head"><h3>本局结局</h3><span class="tag warn">状态不可解析</span></div>
+            <p>当前快照未通过结局判定模型；没有提供结束操作。</p>
+          </article>
+        """
+
+    runtime_blockers = collect_scenario_resolution_runtime_blockers(session)
+    blocker_list = "".join(
+        f"<li>{escape(_SCENARIO_RESOLUTION_RUNTIME_BLOCKER_LABELS.get(code, code))}</li>"
+        for code in runtime_blockers
+    )
+    runtime_notice = (
+        f"""
+          <div class="callout warn">
+            <strong>必须先关闭当前流程</strong>
+            <ul class="meta-list">{blocker_list}</ul>
+            <p>这些运行中流程不可由结局 override 绕过。</p>
+          </div>
+        """
+        if runtime_blockers
+        else '<p class="helper">运行中流程已清空；结局仍必须由 Keeper 明确确认。</p>'
+    )
+    disabled = " disabled" if runtime_blockers else ""
+    beat_title_by_id = {
+        str(beat.get("beat_id") or ""): str(beat.get("title") or "")
+        for beat in scenario.get("beats") or []
+        if isinstance(beat, dict)
+    }
+    clue_title_by_id = {
+        str(clue.get("clue_id") or ""): str(clue.get("title") or "")
+        for clue in scenario.get("clues") or []
+        if isinstance(clue, dict)
+    }
+    conclusion_by_id = {
+        conclusion.conclusion_id: conclusion
+        for conclusion in session.scenario.conclusions
+    }
+    cards: list[str] = []
+    for payload in conclusions:
+        conclusion_id = str(payload.get("conclusion_id") or "")
+        conclusion = conclusion_by_id.get(conclusion_id)
+        if conclusion is None:
+            continue
+        assessment = assess_scenario_conclusion(session, conclusion)
+        missing_labels = [
+            "未完成节点：" + beat_title_by_id.get(beat_id, beat_id)
+            for beat_id in assessment.missing_completed_beat_ids
+        ]
+        missing_labels.extend(
+            "未取得线索：" + clue_title_by_id.get(clue_id, clue_id)
+            for clue_id in assessment.missing_discovered_clue_ids
+        )
+        if not assessment.current_scene_allowed:
+            missing_labels.append("当前位置不符合该结局条件")
+        readiness_html = (
+            '<span class="tag success">条件已满足</span>'
+            if assessment.eligible
+            else '<span class="tag warn">需要 Keeper override</span>'
+        )
+        missing_html = "".join(
+            f"<li>{escape(label)}</li>" for label in missing_labels
+        )
+        override_html = ""
+        if not assessment.eligible:
+            override_html = f"""
+              <label>Keeper override 理由
+                <textarea name="override_reason" rows="3" maxlength="600" required placeholder="说明为何仍在当前证据状态下收束；不会公开给调查员。"></textarea>
+              </label>
+              <label class="checkbox-row"><input type="checkbox" name="override_confirmed" value="true" required /> 我确认这是 Keeper 人工 override，不是 AI 自动选择。</label>
+            """
+        keeper_notes = "".join(
+            f"<li>{escape(note)}</li>" for note in conclusion.keeper_notes
+        )
+        cards.append(
+            f"""
+            <form class="list-card" method="post" action="/app/sessions/{escape(session_id)}/keeper/scenario-resolution">
+              <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot), quote=True)}" />
+              <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0), quote=True)}" />
+              <input type="hidden" name="conclusion_id" value="{escape(conclusion.conclusion_id, quote=True)}" />
+              <div class="list-head">
+                <h4>{escape(conclusion.title)}</h4>
+                {readiness_html}
+              </div>
+              <p>{escape(conclusion.public_epilogue)}</p>
+              {f'<ul class="meta-list">{missing_html}</ul>' if missing_html else ''}
+              <label>公开尾声
+                <textarea name="public_epilogue" rows="5" maxlength="1200" required>{escape(conclusion.public_epilogue)}</textarea>
+              </label>
+              <label>Keeper 私密结局备注（可选）
+                <textarea name="keeper_note" rows="3" maxlength="1200" placeholder="仅 Keeper 快照与审计可见。"></textarea>
+              </label>
+              {override_html}
+              <label class="checkbox-row"><input type="checkbox" name="resolution_confirmed" value="true" required /> 我确认该结局与公开尾声，并结束本局。</label>
+              <button class="button-button danger" type="submit"{disabled}>确认此结局</button>
+              <details class="web-shell-advanced">
+                <summary>Keeper 条件与规则锚点</summary>
+                <ul class="meta-list">
+                  {keeper_notes or '<li>无额外 Keeper 备注。</li>'}
+                  <li>{escape(SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE)}</li>
+                  <li>{escape(COC7_DEVELOPMENT_RULE_REFERENCE)}</li>
+                  <li>{escape(COC7_CHARACTER_SHEET_DEVELOPMENT_REFERENCE)}</li>
+                </ul>
+              </details>
+            </form>
+            """
+        )
+
+    return f"""
+      <article id="keeper-scenario-resolution" class="list-card">
+        <div class="list-head">
+          <h3>Keeper 结局确认</h3>
+          <span class="tag">结构化收束</span>
+        </div>
+        <p>选择结局、核对公开尾声并显式确认。结局走向不会由 AI、倒计时或普通 lifecycle 自动决定。</p>
+        {runtime_notice}
+        <div class="card-list">{''.join(cards)}</div>
+      </article>
+    """
+
+
 def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, Any]) -> str:
     operator_id = _keeper_operator_id(snapshot)
+    structured_resolution_required = bool(
+        ((snapshot.get("scenario") or {}).get("conclusions") or [])
+    )
     target_forms = "".join(
         f"""
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/lifecycle">
@@ -14085,7 +14363,10 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
           <button class="button-button {'ghost' if target_status != SessionStatus.COMPLETED.value else 'danger'}" type="submit">{escape(label)}</button>
         </form>
         """
-        for target_status, label in _allowed_lifecycle_targets(snapshot.get("status"))
+        for target_status, label in _allowed_lifecycle_targets(
+            snapshot.get("status"),
+            structured_resolution_required=structured_resolution_required,
+        )
     )
     return (
         f"""
@@ -14095,6 +14376,11 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
             {_status_pill(snapshot.get('status'))}
           </div>
           <p class="meta-line">operator_id：<code>{escape(operator_id)}</code></p>
+          {
+              '<p class="helper">此剧本提供结构化结局；请使用“Keeper 结局确认”，普通 lifecycle 不提供结束按钮。</p>'
+              if structured_resolution_required and snapshot.get('status') != SessionStatus.COMPLETED.value
+              else ''
+          }
           <div class="inline-form-grid">
             {target_forms or '<p class="empty">当前状态没有可继续的生命周期切换。</p>'}
           </div>
@@ -15343,9 +15629,9 @@ def _render_keeper_first_turn_human_surface(
             )
         elif not unresolved_demo_clues:
             demo_turn_body = f"""
-              <p>三条核心线索均已通过 Keeper 审查公开，本段受监督调查循环已完成。</p>
+              <p>全部核心调查线索均已通过 Keeper 审查公开；请在下方选择并确认本局结局。</p>
               <a class="button-link secondary" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
-              <p class="helper">下一幕由 Keeper 人工决定；系统不会自动继续场景或 table-loop。</p>
+              <p class="helper">结局与下一幕由 Keeper 人工决定；系统不会自动结案、继续场景或调用 table-loop。</p>
             """
         elif not current_round_actions:
             demo_turn_body = (
@@ -15900,6 +16186,7 @@ def _render_keeper_workspace_page(
             </div>
           </div>
           <div class="surface-grid">
+            {_render_keeper_scenario_resolution_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
@@ -17840,8 +18127,8 @@ def _fog_harbor_investigator_action_block_reason(
         and isinstance(event.get("structured_payload"), dict)
         and _is_fog_harbor_demo_outcome_event(event)
     ]
-    if len(completed_outcomes) >= 3:
-        return "三条核心线索已经公开，本段 demo 已完成，不再接受新的调查行动。"
+    if len(completed_outcomes) >= len(FOG_HARBOR_CORE_CLUE_IDS):
+        return "全部核心调查线索已经公开；请等待 Keeper 确认本局结局。"
     if _fog_harbor_pending_round_draft(view):
         return "Keeper 已收束本轮行动并开始审查；请等待公开结果。"
     if any(
@@ -17886,8 +18173,8 @@ def _fog_harbor_investigator_rule_check_block_reason(
         for event in view.get("visible_events") or []
         if isinstance(event, dict) and _is_fog_harbor_demo_outcome_event(event)
     ]
-    if len(completed_outcomes) >= 3:
-        return "三条核心线索已经公开，本段 demo 已完成，不再接受新的规则检定。"
+    if len(completed_outcomes) >= len(FOG_HARBOR_CORE_CLUE_IDS):
+        return "全部核心调查线索已经公开；请等待 Keeper 确认本局结局。"
     if _fog_harbor_pending_round_draft(view):
         return "Keeper 已收束本轮行动并开始审查；当前不再接受新的规则检定。"
     own_action = next(
@@ -18405,6 +18692,30 @@ def _render_investigator_first_turn_human_surface(
         or view.get("status")
         or SessionStatus.PLANNED.value
     )
+    if session_status == SessionStatus.COMPLETED.value:
+        resolution = view.get("scenario_resolution") or {}
+        conclusion_title = str(
+            resolution.get("conclusion_title") or "本局已由 Keeper 收束"
+        )
+        next_action_card = f"""
+          <article id="investigator-next-action" class="investigator-first-turn-card investigator-next-action-card">
+            <p class="eyebrow">本局已收束</p>
+            <h3>等待 Keeper 开启幕间成长</h3>
+            <p>{escape(conclusion_title)}已经写入公开结局；当前不再接受新的调查行动。</p>
+            <a class="button-link" href="/app/sessions/{escape(session_id)}/recap">查看本局回顾</a>
+            <p class="helper">成长检定与幸运恢复仍由 Keeper 明确开启，并按规则书和人物卡确定性处理。</p>
+          </article>
+        """
+    else:
+        next_action_card = """
+          <article id="investigator-next-action" class="investigator-first-turn-card investigator-next-action-card">
+            <p class="eyebrow">下一步行动</p>
+            <h3>声明下一步行动</h3>
+            <p>描述你要调查、询问、移动或使用的技能；提交后仍需 Keeper 处理。</p>
+            <a class="button-link" href="#investigator-action-tools">声明下一步行动</a>
+            <p class="helper">不会自动调用 provider，也不会替 Keeper 决定结果。</p>
+          </article>
+        """
     return f"""
       <section id="investigator-first-turn-surface" class="surface investigator-first-turn-surface">
         <div class="surface-header">
@@ -18448,13 +18759,7 @@ def _render_investigator_first_turn_human_surface(
             {scene_html}
             <p class="helper">只采用当前调查员视图中的公开场景描述。</p>
           </article>
-          <article id="investigator-next-action" class="investigator-first-turn-card investigator-next-action-card">
-            <p class="eyebrow">下一步行动</p>
-            <h3>声明下一步行动</h3>
-            <p>描述你要调查、询问、移动或使用的技能；提交后仍需 Keeper 处理。</p>
-            <a class="button-link" href="#investigator-action-tools">声明下一步行动</a>
-            <p class="helper">不会自动调用 provider，也不会替 Keeper 决定结果。</p>
-          </article>
+          {next_action_card}
           {_render_investigator_turn_status(view, viewer_id=viewer_id)}
           {_render_investigator_financial_summary(own_character_state)}
           {_render_investigator_inventory_summary(own_character_state)}
@@ -18625,6 +18930,7 @@ def _render_investigator_workspace_page(
             "</div>"
         )
         + completed_notice
+        + _render_public_scenario_resolution(view.get("scenario_resolution"))
         + _notice_block(notice)
         + _detail_block(detail)
         + _render_investigator_operation_result(action_result)
@@ -22952,6 +23258,85 @@ async def web_app_keeper_demo_turn_draft(
                 f"/app/sessions/{session_id}/keeper",
                 error=_demo_loop_error_code(exc),
                 fragment="keeper-demo-turn",
+            )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/scenario-resolution",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_scenario_resolution(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    demo_session = False
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        demo_session = session.scenario.scenario_id == FOG_HARBOR_SCENARIO_ID
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.resolve_keeper_scenario(
+            session_id,
+            KeeperScenarioResolutionRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                conclusion_id=(
+                    _normalize_form_text(form.get("conclusion_id")) or ""
+                ),
+                public_epilogue=(
+                    _normalize_form_text(form.get("public_epilogue")) or ""
+                ),
+                keeper_note=(
+                    _normalize_form_text(form.get("keeper_note")) or None
+                ),
+                override_reason=(
+                    _normalize_form_text(form.get("override_reason")) or None
+                ),
+                resolution_confirmed=(
+                    _normalize_form_text(form.get("resolution_confirmed"))
+                    == "true"
+                ),
+                override_confirmed=(
+                    _normalize_form_text(form.get("override_confirmed"))
+                    == "true"
+                ),
+            ),
+        )
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/keeper",
+                result="scenario-resolved",
+                fragment="keeper-scenario-resolution",
+            )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "scenario_resolution",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        if demo_session:
+            return _demo_loop_redirect(
+                f"/app/sessions/{session_id}/keeper",
+                error=_demo_loop_error_code(exc),
+                fragment="keeper-scenario-resolution",
             )
         return _render_app_keeper_from_service(
             service=service,

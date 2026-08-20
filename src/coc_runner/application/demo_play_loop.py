@@ -43,6 +43,14 @@ from coc_runner.domain.models import (
 
 
 FOG_HARBOR_SCENARIO_ID = "scenario.fog_harbor_bells"
+FOG_HARBOR_CORE_CLUE_IDS = (
+    "clue.fog_harbor_footprints",
+    "clue.fog_harbor_unsent_message",
+    "clue.fog_harbor_missing_ledger_page",
+    "clue.fog_harbor_tide_mechanism",
+    "clue.fog_harbor_cave_signal",
+    "clue.fog_harbor_smuggling_manifest",
+)
 DEMO_DRAFT_ACTION_TYPE = "fog_harbor_supervised_outcome"
 RULE_CHECK_RECEIPT_ACTION_TYPE = DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
 
@@ -475,6 +483,12 @@ def build_fog_harbor_demo_turn_draft(session: SessionState) -> DemoTurnDraftPlan
             "claim": "阿岚确认第三夜的时间记录存在缺口，并同意让调查员核对柜台材料。",
             "continuity_status": "keeper_review_required",
         }
+    elif npc_id == "npc.fog_harbor.lin":
+        structured_action["public_npc_claim"] = {
+            "npc_id": npc_id,
+            "claim": "林守潮确认钟声是退潮行动信号，并指出可公开核验的货签记录。",
+            "continuity_status": "keeper_review_required",
+        }
 
     return DemoTurnDraftPlan(
         source_action_ids=source_action_ids,
@@ -594,13 +608,22 @@ def _select_next_clue_id(
         semantic_order.append("clue.fog_harbor_missing_ledger_page")
     if any(token in action_text for token in ("脚印", "码头", "钟楼", "石阶")):
         semantic_order.append("clue.fog_harbor_footprints")
-    semantic_order.extend(
-        [
-            "clue.fog_harbor_footprints",
-            "clue.fog_harbor_unsent_message",
-            "clue.fog_harbor_missing_ledger_page",
-        ]
-    )
+    if any(
+        token in action_text
+        for token in ("机械", "铜销", "钢索", "刻度", "钟锤", "机关")
+    ):
+        semantic_order.append("clue.fog_harbor_tide_mechanism")
+    if any(
+        token in action_text
+        for token in ("潮洞", "敲击", "信号", "林守潮", "救援", "回应")
+    ):
+        semantic_order.append("clue.fog_harbor_cave_signal")
+    if any(
+        token in action_text
+        for token in ("货签", "清单", "搬运", "走私", "暗号", "证据")
+    ):
+        semantic_order.append("clue.fog_harbor_smuggling_manifest")
+    semantic_order.extend(FOG_HARBOR_CORE_CLUE_IDS)
     for clue_id in semantic_order:
         if clue_id in undiscovered:
             return clue_id
@@ -693,10 +716,36 @@ def _build_public_outcome(
             "并要求收信人核对第三夜旅店记录；她承认自己保管过相关材料，但没有替调查员解释真相。",
             SceneTransitionEffect(scene_id="scene.fog_harbor_inn"),
         )
-    return (
-        "npc.fog_harbor.alan",
-        revision_copy
-        + "继续核对阿岚的说法与旅店账册后，调查员发现第三夜登记页被刻意撕去，"
-        "蓝色复写纸仍留下午夜后来客的压痕。账册缺口与钟声时间能够交叉核对，但尚未指认幕后人物。",
-        SceneTransitionEffect(scene_id="scene.fog_harbor_bell_tower"),
-    )
+    if clue_id == "clue.fog_harbor_missing_ledger_page":
+        return (
+            "npc.fog_harbor.alan",
+            revision_copy
+            + "继续核对阿岚的说法与旅店账册后，调查员发现第三夜登记页被刻意撕去，"
+            "蓝色复写纸仍留下午夜后来客的压痕。账册缺口与钟声时间能够交叉核对，但尚未指认幕后人物。",
+            SceneTransitionEffect(scene_id="scene.fog_harbor_bell_tower"),
+        )
+    if clue_id == "clue.fog_harbor_tide_mechanism":
+        return (
+            "npc.fog_harbor.zhou",
+            revision_copy
+            + "调查员在钟锤下找到新换过的铜销与通往礁岸的细钢索。"
+            "周伯确认刻度盘把第三声钟响对准最低潮前二十分钟；钟声是人为信号，而非停摆机械的余响。",
+            SceneTransitionEffect(scene_id="scene.fog_harbor_tower_mechanism"),
+        )
+    if clue_id == "clue.fog_harbor_cave_signal":
+        return (
+            "npc.fog_harbor.lin",
+            revision_copy
+            + "沿钢索抵达礁岸后，调查员听见潮洞内重复三短一长的敲击。"
+            "回应短信背面的记号后，林守潮点亮信号灯；他仍活着，但涨潮窗口正在收窄。",
+            SceneTransitionEffect(scene_id="scene.fog_harbor_tide_cave"),
+        )
+    if clue_id == "clue.fog_harbor_smuggling_manifest":
+        return (
+            "npc.fog_harbor.lin",
+            revision_copy
+            + "在林守潮指认下，调查员拆开受潮货签夹层，保全了旅店登记缩写、"
+            "搬运日期与收货暗号。三处记录相互印证，形成可由 Keeper 确认的公开证据链。",
+            SceneTransitionEffect(scene_id="scene.fog_harbor_tide_cave"),
+        )
+    raise ValueError("demo_play_loop_unknown_clue")

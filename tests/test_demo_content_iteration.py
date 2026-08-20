@@ -67,11 +67,15 @@ def test_original_demo_content_is_polished_and_keeps_visibility_boundary() -> No
     assert len(public_content["known_npcs"]) >= 3
     assert len(public_content["public_clue_seeds"]) >= 3
     assert len(keeper_content["hidden_clues"]) >= 5
+    assert len(keeper_content["hidden_locations"]) == 2
     assert len(keeper_content["timeline_truth"]) >= 5
     assert len(keeper_content["failure_states"]) >= 3
     assert len(keeper_content["review_notes"]) >= 3
     assert "Keeper Only" in keeper_content["keeper_secret"]
     assert "潮洞机械" not in player_text
+    assert "退潮潮洞" not in player_text
+    assert any("受潮货签" in item for item in keeper_content["hidden_clues"])
+    assert len(scaffold["resolution_paths"]) == 3
     assert scaffold["visibility_boundaries"][
         "player_visible_never_contains_keeper_secret"
     ] is True
@@ -133,6 +137,8 @@ def test_demo_content_iteration_route_is_visible_read_only_and_public_safe(
     assert "Keeper-only secret summary" in html
     assert "停滞与失败状态说明 / Failure states" in html
     assert "人工审查说明 / Review notes" in html
+    assert "结局路径" in html
+    assert "Keeper confirmation required" in html
     assert "场景 scaffold 人工审查清单" in html
     assert "这是 scaffold，不是正式 campaign state" in html
     assert smoke["success"] is True
@@ -182,4 +188,3 @@ def test_demo_content_iteration_milestone_closure_is_safe() -> None:
     assert smoke["success"] is True
     assert smoke["forbidden_hits"] == []
     assert "milestone_status=closed_original_demo_content_iteration" in markdown
-

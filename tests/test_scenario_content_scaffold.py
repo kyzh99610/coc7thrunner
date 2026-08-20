@@ -65,11 +65,19 @@ def test_original_scenario_scaffold_contract_is_safe_and_deterministic() -> None
     assert "public_hook" in contract["public_player_sections"]
     assert "opening_scene" in contract["public_player_sections"]
     assert "hidden_clues" in contract["keeper_only_sections"]
+    assert "hidden_locations" in contract["keeper_only_sections"]
     assert "npc_private_claims" in contract["keeper_only_sections"]
-    assert contract["scaffold_entities"]["npc_count"] >= 3
-    assert contract["scaffold_entities"]["location_count"] >= 3
-    assert contract["scaffold_entities"]["clue_seed_count"] >= 5
-    assert contract["scaffold_entities"]["timeline_beat_count"] >= 4
+    assert "resolution_paths" in contract["keeper_only_sections"]
+    assert contract["scaffold_entities"]["npc_count"] == 4
+    assert contract["scaffold_entities"]["location_count"] == 5
+    assert contract["scaffold_entities"]["clue_seed_count"] == 8
+    assert contract["scaffold_entities"]["timeline_beat_count"] == 10
+    assert contract["scaffold_entities"]["resolution_path_count"] == 3
+    assert {item["outcome"] for item in contract["resolution_paths"]} == {
+        "resolved",
+        "partial",
+        "abandoned",
+    }
     assert contract["visibility_boundaries"][
         "player_visible_never_contains_keeper_secret"
     ] is True
@@ -106,6 +114,13 @@ def test_scenario_scaffold_read_only_route_is_public_safe(client: TestClient) ->
     assert "线索种子" in html
     assert "NPC 记忆 hooks" in html
     assert "Review gate notes" in html
+    assert "结局路径" in html
+    assert "钟声止于退潮" in html
+    assert "人已归来，钟声未解" in html
+    assert "雾中撤离" in html
+    assert "系统不得按轮数自动结案" in html
+    assert "COC7th核心规则书v1.2.1.pdf" in html
+    assert "COC七版规则空白卡.xlsx" in html
     assert smoke["scenario_scaffold_read_only_ui_present"] is True
     assert smoke["ui_status"] == "read_only_original_scenario_scaffold_visible"
     assert smoke["chinese_first"] is True
