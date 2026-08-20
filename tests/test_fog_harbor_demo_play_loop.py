@@ -149,7 +149,13 @@ def test_fog_harbor_scenario_is_structured_for_fail_forward_play() -> None:
     assert scenario.title == "雾港钟声"
     assert scenario.start_scene_id == "scene.fog_harbor_dock"
     assert len(scenario.scenes) == 5
-    assert len(scenario.npcs) == 4
+    assert len(scenario.npcs) == 5
+    combat_npc = next(
+        npc for npc in scenario.npcs if npc.npc_id == "npc.fog_harbor.he"
+    )
+    assert combat_npc.name == "贺凛"
+    assert combat_npc.combat_profile is not None
+    assert combat_npc.combat_profile.max_hit_points == 12
     assert {clue.clue_id for clue in scenario.clues} == set(
         FOG_HARBOR_CORE_CLUE_IDS
     )

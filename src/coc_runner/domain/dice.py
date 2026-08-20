@@ -127,16 +127,43 @@ def evaluate_melee_attack_resolution(
     defender_roll: D100Roll,
     defense_mode: AttackDefenseMode,
 ) -> AttackResolution:
-    opposed_resolution = evaluate_opposed_rolls(actor_roll, defender_roll)
-    if opposed_resolution == OpposedCheckResolution.ACTOR_WIN:
+    actor_failed = actor_roll.outcome in {RollOutcome.FAILURE, RollOutcome.FUMBLE}
+    defender_failed = defender_roll.outcome in {RollOutcome.FAILURE, RollOutcome.FUMBLE}
+    if actor_failed and defender_failed:
+        return AttackResolution.MISS
+    if defender_failed:
         return AttackResolution.HIT
-    if opposed_resolution == OpposedCheckResolution.OPPONENT_WIN:
-        if defense_mode == AttackDefenseMode.COUNTERATTACK:
-            return AttackResolution.COUNTERATTACK_SUCCESS
+    if actor_failed:
+        return (
+            AttackResolution.COUNTERATTACK_SUCCESS
+            if defense_mode == AttackDefenseMode.COUNTERATTACK
+            else AttackResolution.DODGE_SUCCESS
+        )
+
+    outcome_priority = {
+        RollOutcome.CRITICAL_SUCCESS: 5,
+        RollOutcome.EXTREME_SUCCESS: 4,
+        RollOutcome.HARD_SUCCESS: 3,
+        RollOutcome.SUCCESS: 2,
+        RollOutcome.FAILURE: 1,
+        RollOutcome.FUMBLE: 0,
+    }
+    actor_priority = outcome_priority[actor_roll.outcome]
+    defender_priority = outcome_priority[defender_roll.outcome]
+    if actor_priority > defender_priority:
+        return AttackResolution.HIT
+    if defender_priority > actor_priority:
+        return (
+            AttackResolution.COUNTERATTACK_SUCCESS
+            if defense_mode == AttackDefenseMode.COUNTERATTACK
+            else AttackResolution.DODGE_SUCCESS
+        )
+
+    # CoC 7e melee uses mode-specific ties rather than the generic opposed-check
+    # skill-value tiebreak: dodge favors the defender; counterattack favors the attacker.
+    if defense_mode == AttackDefenseMode.DODGE:
         return AttackResolution.DODGE_SUCCESS
-    if opposed_resolution == OpposedCheckResolution.DRAW:
-        return AttackResolution.KP_REVIEW
-    return AttackResolution.MISS
+    return AttackResolution.HIT
 
 
 def evaluate_ranged_attack_resolution(actor_roll: D100Roll) -> AttackResolution:

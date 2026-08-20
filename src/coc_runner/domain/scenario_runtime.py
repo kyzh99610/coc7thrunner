@@ -40,6 +40,7 @@ from coc_runner.domain.canonical_state import (
     UnresolvedResidualRuntimeState,
     WorldTimeState,
 )
+from coc_runner.domain.combat import NpcCombatStatus
 from coc_runner.domain.models import (
     ActiveSceneObjective,
     BeatConsequence,
@@ -1632,6 +1633,7 @@ def build_npc_runtime_state(
     npc: ScenarioNPC,
     progress_state: ScenarioProgressState,
 ) -> NpcRuntimeState:
+    combat_profile = npc.combat_profile
     return NpcRuntimeState(
         npc_id=npc.npc_id,
         known_to_investigators=False,
@@ -1639,6 +1641,12 @@ def build_npc_runtime_state(
         active_scene_id=None,
         stance=progress_state.npc_attitudes.get(npc.npc_id, npc.initial_attitude),
         state_tags=[],
+        combat_capable=combat_profile is not None,
+        max_hit_points=(combat_profile.max_hit_points if combat_profile is not None else None),
+        current_hit_points=(
+            combat_profile.max_hit_points if combat_profile is not None else None
+        ),
+        combat_status=(NpcCombatStatus.READY if combat_profile is not None else None),
     )
 
 

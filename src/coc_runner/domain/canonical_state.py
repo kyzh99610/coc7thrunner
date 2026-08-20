@@ -5,6 +5,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from coc_runner.compat import StrEnum
+from coc_runner.domain.combat import NpcCombatStatus
 
 
 class CanonicalSceneStatus(StrEnum):
@@ -616,6 +617,23 @@ class NpcRuntimeState(BaseModel):
     active_scene_id: str | None = None
     stance: str = Field(default="neutral", min_length=1)
     state_tags: list[str] = Field(default_factory=list)
+    combat_capable: bool = Field(default=False, exclude_if=lambda value: not value)
+    max_hit_points: int | None = Field(
+        default=None,
+        ge=1,
+        le=99,
+        exclude_if=lambda value: value is None,
+    )
+    current_hit_points: int | None = Field(
+        default=None,
+        ge=0,
+        le=99,
+        exclude_if=lambda value: value is None,
+    )
+    combat_status: NpcCombatStatus | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
     visibility_scope: CanonicalVisibilityScope = CanonicalVisibilityScope.KP_ONLY
     visible_to: list[str] = Field(default_factory=list)
 
@@ -777,6 +795,23 @@ class CanonicalNpcProjection(BaseModel):
     active_scene_id: str | None = None
     stance: str = Field(default="neutral", min_length=1)
     state_tags: list[str] = Field(default_factory=list)
+    combat_capable: bool = Field(default=False, exclude_if=lambda value: not value)
+    max_hit_points: int | None = Field(
+        default=None,
+        ge=1,
+        le=99,
+        exclude_if=lambda value: value is None,
+    )
+    current_hit_points: int | None = Field(
+        default=None,
+        ge=0,
+        le=99,
+        exclude_if=lambda value: value is None,
+    )
+    combat_status: NpcCombatStatus | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
 
 
 class CanonicalKeeperOperatorTurnSnapshot(BaseModel):

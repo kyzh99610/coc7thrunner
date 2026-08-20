@@ -20,7 +20,14 @@ from coc_runner.domain.chase import (
     ChaseStatus,
     compute_movement_rate,
 )
-from coc_runner.domain.combat import CombatEndReason, CombatStatus
+from coc_runner.domain.combat import (
+    COC7_COMBAT_RULE_REFERENCE,
+    COC7_COMBAT_SHEET_REFERENCE,
+    CombatActorKind,
+    CombatEndReason,
+    CombatStatus,
+    NpcCombatStatus,
+)
 from coc_runner.domain.clue_discovery import ClueDiscoveryOutcomeKind
 from coc_runner.domain.dice import (
     AttackDefenseMode,
@@ -771,12 +778,38 @@ class ScenarioScene(BaseModel):
     suggestion_hooks: list[SuggestionHookMaterial] = Field(default_factory=list)
 
 
+class ScenarioNpcCombatProfile(BaseModel):
+    strength: int = Field(ge=1, le=99)
+    constitution: int = Field(ge=1, le=99)
+    size: int = Field(ge=1, le=99)
+    dexterity: int = Field(ge=1, le=99)
+    fighting_brawl: int = Field(ge=1, le=99)
+    dodge: int = Field(ge=1, le=99)
+    armor_value: int = Field(default=0, ge=0, le=99)
+    attack_label: str = Field(default="格斗（斗殴）", min_length=1, max_length=80)
+    damage_expression: str = Field(
+        default="1d3+db",
+        min_length=1,
+        max_length=40,
+        pattern=r"^(?:\d+d\d+|\d+)(?:[+-](?:db|\d+d\d+|\d+))*$",
+    )
+
+    @computed_field
+    @property
+    def max_hit_points(self) -> int:
+        return max(1, (self.constitution + self.size) // 10)
+
+
 class ScenarioNPC(BaseModel):
     npc_id: str = Field(min_length=1)
     name: str = Field(min_length=1, max_length=80)
     role: str | None = None
     initial_attitude: str = Field(default="neutral", min_length=1)
     keeper_notes: list[str] = Field(default_factory=list)
+    combat_profile: ScenarioNpcCombatProfile | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
 
 
 class ScenarioBeat(BaseModel):
@@ -1227,20 +1260,40 @@ class PendingDamageContext(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class PendingNpcAttack(BaseModel):
+    npc_id: str = Field(min_length=1, max_length=120)
+    npc_display_name: str = Field(min_length=1, max_length=80)
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    target_display_name: str = Field(min_length=1, max_length=80)
+    attack_label: str = Field(min_length=1, max_length=80)
+    declared_by_operator_id: str = Field(min_length=1, max_length=80)
+    round_number: int = Field(ge=1)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class CombatTurnEntry(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     display_name: str = Field(min_length=1, max_length=80)
     dexterity: int = Field(ge=1, le=99)
+    actor_kind: CombatActorKind = CombatActorKind.INVESTIGATOR
 
 
 class CombatContext(BaseModel):
     participant_actor_ids: list[str] = Field(default_factory=list)
+    selected_npc_ids: list[str] = Field(default_factory=list)
     turn_order: list[CombatTurnEntry] = Field(default_factory=list)
     current_turn_index: int = Field(default=0, ge=0)
     round_number: int = Field(default=1, ge=1)
     current_actor_id: str | None = None
     next_actor_id: str | None = None
     manual_tie_break_required: bool = False
+    current_turn_action_recorded: bool = False
+    pending_npc_attack: PendingNpcAttack | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    rules_reference: str = COC7_COMBAT_RULE_REFERENCE
+    character_sheet_reference: str = COC7_COMBAT_SHEET_REFERENCE
     status: CombatStatus = CombatStatus.ACTIVE
     end_reason: CombatEndReason | None = None
     started_at: datetime = Field(default_factory=utc_now)
@@ -2939,7 +2992,19 @@ class InvestigatorFirstAidResponse(BaseModel):
 class StartCombatContextRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     starting_actor_id: str | None = Field(default=None, min_length=1, max_length=80)
+    npc_actor_ids: list[str] = Field(default_factory=list, max_length=8)
+    expected_state_version: int | None = Field(default=None, ge=1)
     language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def normalize_npc_actor_ids(self) -> "StartCombatContextRequest":
+        normalized = [npc_id.strip() for npc_id in self.npc_actor_ids]
+        if any(not npc_id for npc_id in normalized):
+            raise ValueError("combat npc actor ids must not be blank")
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("combat npc actor ids must be unique")
+        self.npc_actor_ids = normalized
+        return self
 
 
 class StartCombatContextResponse(BaseModel):
@@ -2950,8 +3015,89 @@ class StartCombatContextResponse(BaseModel):
     combat_context: CombatContext
 
 
+class InvestigatorNpcMeleeAttackRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    target_npc_id: str = Field(min_length=1, max_length=120)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorNpcMeleeAttackResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    target_npc_id: str
+    target_npc_name: str
+    attack_label: str
+    attack_target_value: int = Field(ge=1)
+    defense_mode: AttackDefenseMode
+    defense_label: str
+    defense_target_value: int = Field(ge=1)
+    roll: D100Roll
+    defender_roll: D100Roll
+    attack_resolution: AttackResolution
+    success: bool
+    damage_expression: str | None = None
+    final_damage: int = Field(default=0, ge=0)
+    target_condition_label: str
+    target_defeated: bool = False
+
+
+class KeeperNpcAttackDeclarationRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    npc_id: str = Field(min_length=1, max_length=120)
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    declaration_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperNpcAttackDeclarationResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    pending_attack: PendingNpcAttack
+    combat_context: CombatContext
+
+
+class InvestigatorNpcDefenseRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    defense_mode: AttackDefenseMode
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorNpcDefenseResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    npc_id: str
+    npc_name: str
+    defense_mode: AttackDefenseMode
+    defense_label: str
+    defense_target_value: int = Field(ge=1)
+    roll: D100Roll
+    defender_roll: D100Roll
+    attack_resolution: AttackResolution
+    damage_target_id: str | None = None
+    damage_target_name: str | None = None
+    damage_expression: str | None = None
+    final_damage: int = Field(default=0, ge=0)
+    hp_before: int | None = Field(default=None, ge=0)
+    hp_after: int | None = Field(default=None, ge=0)
+    target_condition_label: str | None = None
+    npc_defeated: bool = False
+    kp_follow_up_required: bool = False
+
+
 class AdvanceCombatTurnRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int | None = Field(default=None, ge=1)
     language_preference: LanguagePreference | None = None
 
 

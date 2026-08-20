@@ -16,6 +16,7 @@ from coc_runner.domain.models import (
     ScenarioConclusion,
     ScenarioConclusionOutcome,
     ScenarioNPC,
+    ScenarioNpcCombatProfile,
     ScenarioScaffold,
     ScenarioScene,
     SceneObjective,
@@ -1037,6 +1038,25 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                 keeper_notes=[
                     "他拒绝继续替搬运者校准钟声，因此被困潮洞；他只在获救后提供可核验名单。"
                 ],
+            ),
+            ScenarioNPC(
+                npc_id="npc.fog_harbor.he",
+                name="贺凛",
+                role="潮洞搬运头目",
+                initial_attitude="hostile_and_cornered",
+                keeper_notes=[
+                    "只在潮洞终局由 Keeper 明确公开并登记在场；他会先威胁、再寻找退路，不会自动开战。"
+                ],
+                combat_profile=ScenarioNpcCombatProfile(
+                    strength=65,
+                    constitution=55,
+                    size=65,
+                    dexterity=55,
+                    fighting_brawl=55,
+                    dodge=27,
+                    attack_label="格斗（斗殴）",
+                    damage_expression="1d3+db",
+                ),
             ),
         ],
         conclusions=[

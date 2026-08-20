@@ -2492,6 +2492,18 @@ class SessionProjectionService:
                         if viewer_role == ViewerRole.KEEPER
                         else []
                     ),
+                    combat_capable=runtime.combat_capable,
+                    max_hit_points=(
+                        runtime.max_hit_points
+                        if viewer_role == ViewerRole.KEEPER
+                        else None
+                    ),
+                    current_hit_points=(
+                        runtime.current_hit_points
+                        if viewer_role == ViewerRole.KEEPER
+                        else None
+                    ),
+                    combat_status=runtime.combat_status,
                 )
             )
 

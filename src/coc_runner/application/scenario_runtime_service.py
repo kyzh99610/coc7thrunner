@@ -19,6 +19,7 @@ from coc_runner.domain.canonical_state import (
     SceneRuntimeState,
     UnresolvedResidualRuntimeState,
 )
+from coc_runner.domain.combat import NpcCombatStatus
 from coc_runner.domain.effects import CanonicalStateEffectSet
 from coc_runner.domain.models import SessionState
 from coc_runner.domain.scenario_runtime import (
@@ -469,6 +470,11 @@ class ScenarioRuntimeService:
                 npc=npc,
                 progress_state=session.progress_state,
             )
+            if npc.combat_profile is not None and not runtime.combat_capable:
+                runtime.combat_capable = True
+                runtime.max_hit_points = npc.combat_profile.max_hit_points
+                runtime.current_hit_points = npc.combat_profile.max_hit_points
+                runtime.combat_status = NpcCombatStatus.READY
             runtime.stance = session.progress_state.npc_attitudes.get(npc.npc_id, runtime.stance)
             if runtime.active_scene_id != canonical_state.active_scene_id:
                 runtime.present_in_scene = False

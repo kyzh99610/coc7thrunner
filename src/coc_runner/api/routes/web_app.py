@@ -109,7 +109,15 @@ from coc_runner.application.scenario_resolution import (
     collect_scenario_resolution_runtime_blockers,
 )
 from coc_runner.application.session_service import SessionService
-from coc_runner.domain.combat import CombatEndReason, CombatStatus
+from coc_runner.domain.combat import (
+    COC7_COMBAT_RULE_REFERENCE,
+    COC7_COMBAT_SHEET_REFERENCE,
+    CombatActorKind,
+    CombatEndReason,
+    CombatStatus,
+    NpcCombatStatus,
+    resolve_investigator_combat_skill_value,
+)
 from coc_runner.domain.character_state_adjustment import (
     CHARACTER_STATE_ADJUSTMENT_HOUSE_RULE_REFERENCE,
     COC7_CHARACTER_STATE_RULE_REFERENCE,
@@ -200,6 +208,8 @@ from coc_runner.domain.models import (
     InvestigatorDamageResolutionRequest,
     InvestigatorFirstAidRequest,
     InvestigatorMeleeAttackRequest,
+    InvestigatorNpcDefenseRequest,
+    InvestigatorNpcMeleeAttackRequest,
     InvestigatorLuckSpendRequest,
     InvestigatorLuckRecoveryRequest,
     InvestigatorPushCheckRequest,
@@ -227,6 +237,7 @@ from coc_runner.domain.models import (
     KeeperOpposedCheckPromptRequest,
     KeeperGroupSkillCheckResolutionRequest,
     KeeperNpcStateRequest,
+    KeeperNpcAttackDeclarationRequest,
     KeeperNpcSocialResolutionRequest,
     KeeperPromptStatus,
     KeeperMagicPointRecoveryRequest,
@@ -13889,6 +13900,17 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
             title="战斗流程已更新",
             lines=lines,
         )
+    if kind == "npc_attack_declaration":
+        pending = payload.get("pending_attack") or {}
+        return _render_feedback_panel(
+            title="NPC 攻击已声明",
+            lines=[
+                str(payload.get("message") or ""),
+                f"NPC：{pending.get('npc_display_name') or '—'}",
+                f"目标：{pending.get('target_display_name') or '—'}",
+                "等待目标调查员本人选择闪避或反击；尚未结算伤害。",
+            ],
+        )
     if kind in {"chase_start", "chase_decision"}:
         chase = payload.get("chase_context") or {}
         return _render_feedback_panel(
@@ -15146,6 +15168,14 @@ def _combat_context_status(combat_context: Mapping[str, Any]) -> str | None:
     return str(combat_context.get("status") or CombatStatus.ACTIVE.value)
 
 
+def _npc_combat_status_label(value: Any) -> str:
+    return {
+        NpcCombatStatus.READY.value: "仍可战斗",
+        NpcCombatStatus.WOUNDED.value: "已受伤",
+        NpcCombatStatus.DEFEATED.value: "失去战斗能力",
+    }.get(str(value or ""), "状态待 Keeper 确认")
+
+
 def _active_combat_actor_id(combat_context: Mapping[str, Any]) -> str | None:
     if _combat_context_status(combat_context) != CombatStatus.ACTIVE.value:
         return None
@@ -15164,8 +15194,21 @@ def _combat_context_display_label(
     if status == CombatStatus.RESOLVED.value:
         return f"战斗已结束：{_combat_end_reason_label(combat_context.get('end_reason'))}"
     actor_id = _active_combat_actor_id(combat_context)
+    turn_entry = next(
+        (
+            item
+            for item in combat_context.get("turn_order") or []
+            if isinstance(item, Mapping) and str(item.get("actor_id") or "") == actor_id
+        ),
+        {},
+    )
     participant = (participant_by_id or {}).get(actor_id or "") or {}
-    return str(participant.get("display_name") or actor_id or "行动者未指定")
+    return str(
+        turn_entry.get("display_name")
+        or participant.get("display_name")
+        or actor_id
+        or "行动者未指定"
+    )
 
 
 def _render_keeper_combat_controls(
@@ -15183,6 +15226,26 @@ def _render_keeper_combat_controls(
     operator_id = _keeper_operator_id(snapshot)
     current_status = str(snapshot.get("status") or SessionStatus.PLANNED.value)
     state_version = int(snapshot.get("state_version") or 0)
+    current_scene_id = str((snapshot.get("current_scene") or {}).get("scene_id") or "")
+    canonical = snapshot.get("canonical_state") or {}
+    npc_runtime_by_id = canonical.get("npc_runtime") or {}
+    combat_npc_candidates: list[tuple[str, str]] = []
+    for npc in (snapshot.get("scenario") or {}).get("npcs") or []:
+        if not isinstance(npc, dict) or not isinstance(npc.get("combat_profile"), dict):
+            continue
+        npc_id = str(npc.get("npc_id") or "")
+        runtime = npc_runtime_by_id.get(npc_id) or {}
+        if (
+            npc_id
+            and runtime.get("known_to_investigators")
+            and runtime.get("present_in_scene")
+            and str(runtime.get("active_scene_id") or "") == current_scene_id
+            and str(runtime.get("combat_status") or "") != NpcCombatStatus.DEFEATED.value
+            and int(runtime.get("current_hit_points") or 0) > 0
+        ):
+            combat_npc_candidates.append(
+                (npc_id, str(npc.get("name") or npc_id))
+            )
     if current_status != SessionStatus.ACTIVE.value:
         return """
           <article class="list-card">
@@ -15197,6 +15260,10 @@ def _render_keeper_combat_controls(
             for participant in participants
             if participant.get("actor_id")
         )
+        npc_options = "".join(
+            f'<option value="{escape(npc_id, quote=True)}">{escape(name)}（已公开且在场）</option>'
+            for npc_id, name in combat_npc_candidates
+        )
         previous_result = ""
         if combat_context:
             previous_result = f"""
@@ -15207,9 +15274,19 @@ def _render_keeper_combat_controls(
           <article class="list-card">
             <h3>Combat Control</h3>
             {previous_result}
-            <p>{'需要再次进入战斗时，可建立新的行动顺序。' if combat_context else '战斗未建立时，直接在 keeper workspace 内决定默认起始行动者。'}</p>
+            <p>{'需要再次进入战斗时，可建立新的行动顺序。' if combat_context else '先公开并登记当前场景中的敌对 NPC，再由 Keeper 把它加入行动顺序。'}</p>
+            <p class="helper">规则锚点：{escape(COC7_COMBAT_RULE_REFERENCE)}；人物卡锚点：{escape(COC7_COMBAT_SHEET_REFERENCE)}。行动顺序按 DEX 排列，技能、HP、伤害加值和 NPC 防御值均来自已登记资料。</p>
             <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/start">
               <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+              <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+              <label>
+                加入战斗的 NPC（可选）
+                <select name="npc_actor_id">
+                  <option value="">本次不加入 NPC</option>
+                  {npc_options}
+                </select>
+              </label>
+              {'<p class="meta-line">当前没有已公开、在场且具备战斗资料的 NPC。可先在“NPC 状态与在场”中登记。</p>' if not combat_npc_candidates else ''}
               <label>
                 起始行动者（可选）
                 <select name="starting_actor_id">
@@ -15221,23 +15298,97 @@ def _render_keeper_combat_controls(
             </form>
           </article>
         """
+    turn_order = [
+        item for item in combat_context.get("turn_order") or [] if isinstance(item, dict)
+    ]
     current_actor_id = str(combat_context.get("current_actor_id") or "")
-    current_actor_name = str(
-        (participant_by_id.get(current_actor_id) or {}).get("display_name") or current_actor_id or "—"
+    current_entry = next(
+        (item for item in turn_order if str(item.get("actor_id") or "") == current_actor_id),
+        {},
     )
-    return f"""
-      <article class="list-card">
-        <div class="list-head">
-          <h3>Combat Control</h3>
-          <span class="tag warn">round {escape(str(combat_context.get('round_number') or '—'))}</span>
-        </div>
-        <p>当前行动者：{escape(current_actor_name)}</p>
+    current_actor_name = str(
+        current_entry.get("display_name")
+        or (participant_by_id.get(current_actor_id) or {}).get("display_name")
+        or current_actor_id
+        or "—"
+    )
+    current_actor_kind = str(
+        current_entry.get("actor_kind") or CombatActorKind.INVESTIGATOR.value
+    )
+    turn_cards: list[str] = []
+    for item in turn_order:
+        actor_id = str(item.get("actor_id") or "")
+        actor_kind = str(item.get("actor_kind") or CombatActorKind.INVESTIGATOR.value)
+        actor_name = str(item.get("display_name") or actor_id or "未命名行动者")
+        detail = f"DEX {item.get('dexterity') or '—'}"
+        if actor_kind == CombatActorKind.NPC.value:
+            runtime = npc_runtime_by_id.get(actor_id) or {}
+            detail += (
+                f" · HP {runtime.get('current_hit_points', '—')}/"
+                f"{runtime.get('max_hit_points', '—')} · "
+                f"{_npc_combat_status_label(runtime.get('combat_status'))}"
+            )
+        turn_cards.append(
+            '<li>'
+            f"{'▶ ' if actor_id == current_actor_id else ''}"
+            f"{escape(actor_name)} · {escape('NPC' if actor_kind == CombatActorKind.NPC.value else '调查员')}"
+            f" · {escape(detail)}"
+            "</li>"
+        )
+    pending_attack = combat_context.get("pending_npc_attack") or {}
+    action_recorded = bool(combat_context.get("current_turn_action_recorded"))
+    target_options = "".join(
+        f'<option value="{escape(actor_id, quote=True)}">{escape(str(participant.get("display_name") or actor_id))}</option>'
+        for actor_id, participant in participant_by_id.items()
+        if actor_id in {str(item.get("actor_id") or "") for item in turn_order}
+        and str(participant.get("kind") or "") == "human"
+        and not (snapshot.get("character_states") or {}).get(actor_id, {}).get("is_unconscious")
+        and not (snapshot.get("character_states") or {}).get(actor_id, {}).get("death_confirmed")
+    )
+    if pending_attack:
+        npc_action_controls = f"""
+          <div class="feedback-panel">
+            <h4>等待目标调查员回应</h4>
+            <p>{escape(str(pending_attack.get('npc_display_name') or current_actor_name))} 已向 {escape(str(pending_attack.get('target_display_name') or '目标调查员'))} 声明攻击。</p>
+            <p class="helper">只有被攻击者本人可以选择闪避或反击；在回应前不能推进或结束战斗。</p>
+          </div>
+        """
+    elif current_actor_kind == CombatActorKind.NPC.value and not action_recorded:
+        npc_action_controls = (
+            f"""
+            <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
+              <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+              <input type="hidden" name="npc_id" value="{escape(current_actor_id, quote=True)}" />
+              <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+              <label>攻击目标<select name="target_actor_id" required>{target_options}</select></label>
+              <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认由 {escape(current_actor_name)} 发起本回合攻击</label>
+              <button class="button-button secondary" type="submit">声明 NPC 攻击并等待目标选择防御</button>
+            </form>
+            """
+            if target_options
+            else '<p class="empty">当前没有仍可回应攻击的人类调查员。</p>'
+        )
+    elif current_actor_kind == CombatActorKind.NPC.value:
+        npc_action_controls = '<p class="meta-line">该 NPC 本回合行动已经结算，可以推进顺序。</p>'
+    else:
+        npc_action_controls = '<p class="meta-line">当前由调查员本人在其工作区决定行动；Keeper 可以等待或明确跳过该行动位。</p>'
+    advance_controls = (
+        ""
+        if pending_attack
+        else f"""
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/advance">
-          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+          <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
           <button class="button-button secondary" type="submit">推进到下一位行动者</button>
         </form>
+        """
+    )
+    end_controls = (
+        ""
+        if pending_attack
+        else f"""
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/end">
-          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+          <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
           <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
           <label>公开收尾原因
             <select name="end_reason" required>
@@ -15250,6 +15401,20 @@ def _render_keeper_combat_controls(
           <p class="helper">若仍有待结算伤害，系统会拒绝收尾；伤势与急救状态不会被清除。</p>
           <button class="button-button" type="submit">结束战斗并返回调查</button>
         </form>
+        """
+    )
+    return f"""
+      <article class="list-card">
+        <div class="list-head">
+          <h3>Combat Control</h3>
+          <span class="tag warn">round {escape(str(combat_context.get('round_number') or '—'))}</span>
+        </div>
+        <p>当前行动者：{escape(current_actor_name)}</p>
+        <p class="helper">规则锚点：{escape(COC7_COMBAT_RULE_REFERENCE)}；人物卡锚点：{escape(COC7_COMBAT_SHEET_REFERENCE)}。精确 NPC HP 与战斗资料仅在 Keeper 视图显示。</p>
+        <ul class="meta-list">{''.join(turn_cards)}</ul>
+        {npc_action_controls}
+        {advance_controls}
+        {end_controls}
       </article>
     """
 
@@ -17119,6 +17284,35 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"结果：{_attack_resolution_label(payload.get('attack_resolution'))}",
             ],
         )
+    if kind == "npc_melee_attack":
+        defender_roll = payload.get("defender_roll") or {}
+        return _render_feedback_panel(
+            title="本回合近战攻击已结算",
+            lines=[
+                str(payload.get("message") or ""),
+                f"目标：{payload.get('target_npc_name') or '—'}",
+                f"人物卡攻击值：{payload.get('attack_label') or '格斗（斗殴）'} {payload.get('attack_target_value') or '—'}",
+                f"你的掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
+                f"目标防御掷骰：{defender_roll.get('total') or '—'} / {_roll_outcome_label(defender_roll.get('outcome'))}",
+                f"结果：{_attack_resolution_label(payload.get('attack_resolution'))}",
+                f"伤害：{payload.get('final_damage') or 0} · 目标状态：{payload.get('target_condition_label') or '—'}",
+                "目标的精确 HP 与战斗数值只在 Keeper 视图中显示。",
+            ],
+        )
+    if kind == "npc_defense":
+        defender_roll = payload.get("defender_roll") or {}
+        return _render_feedback_panel(
+            title="NPC 攻击回应已结算",
+            lines=[
+                str(payload.get("message") or ""),
+                f"NPC：{payload.get('npc_name') or '—'}",
+                f"你的选择：{_defense_mode_label(payload.get('defense_mode'))} / {payload.get('defense_target_value') or '—'}",
+                f"NPC 攻击掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
+                f"你的防御掷骰：{defender_roll.get('total') or '—'} / {_roll_outcome_label(defender_roll.get('outcome'))}",
+                f"结果：{_attack_resolution_label(payload.get('attack_resolution'))}",
+                f"伤害：{payload.get('final_damage') or 0} · 状态：{payload.get('target_condition_label') or '无伤害'}",
+            ],
+        )
     if kind == "ranged_attack":
         return _render_feedback_panel(
             title="最近一次远程攻击",
@@ -17830,6 +18024,124 @@ def _render_investigator_san_form(
         <p class="helper">这是一次性请求。提交后会执行一次确定性 d100 检定；刷新不会重复掷骰。叙事与疯狂状态仍由 Keeper 审查。</p>
         <button class="button-button secondary" type="submit">执行 Keeper 发起的理智检定</button>
       </form>
+    """
+
+
+def _render_investigator_supervised_combat_controls(
+    *,
+    session_id: str,
+    viewer_id: str,
+    view: dict[str, Any],
+    participant: dict[str, Any],
+    own_character_state: dict[str, Any],
+    session_status: str,
+) -> str:
+    combat = view.get("combat_context") or {}
+    combat_status = str(combat.get("status") or "")
+    state_version = int(view.get("state_version") or 0)
+    rules_copy = (
+        f'<p class="helper">规则锚点：{escape(str(combat.get("rules_reference") or COC7_COMBAT_RULE_REFERENCE))}；'
+        f'人物卡锚点：{escape(str(combat.get("character_sheet_reference") or COC7_COMBAT_SHEET_REFERENCE))}。'
+        "技能值、HP 与伤害加值来自人物卡或 Keeper 复核的 NPC 资料，不接受玩家手填数值。</p>"
+    )
+    if session_status == SessionStatus.COMPLETED.value:
+        return rules_copy + '<p class="empty">本局已结束，当前页面只保留战斗记录。</p>'
+    if combat_status != CombatStatus.ACTIVE.value:
+        return (
+            rules_copy
+            + '<p class="empty">当前没有进行中的战斗顺序。由 Keeper 公开并登记在场 NPC 后开始战斗。</p>'
+        )
+
+    turn_order = [item for item in combat.get("turn_order") or [] if isinstance(item, dict)]
+    current_actor_id = str(combat.get("current_actor_id") or "")
+    current_entry = next(
+        (item for item in turn_order if str(item.get("actor_id") or "") == current_actor_id),
+        {},
+    )
+    current_actor_name = str(current_entry.get("display_name") or current_actor_id or "未指定")
+    current_actor_kind = str(
+        current_entry.get("actor_kind") or CombatActorKind.INVESTIGATOR.value
+    )
+    skills = dict(_investigator_skill_options(participant, own_character_state))
+    attributes = (participant.get("character") or {}).get("attributes") or {}
+    dexterity = int(attributes.get("dexterity") or 1)
+    brawl_value = resolve_investigator_combat_skill_value(
+        skill_name="格斗（斗殴）",
+        skills=skills,
+        dexterity=dexterity,
+    )
+    dodge_value = resolve_investigator_combat_skill_value(
+        skill_name="闪避",
+        skills=skills,
+        dexterity=dexterity,
+    )
+    pending = combat.get("pending_npc_attack") or {}
+    if pending and str(pending.get("target_actor_id") or "") == viewer_id:
+        action_html = f"""
+          <div class="feedback-panel">
+            <h4>{escape(str(pending.get('npc_display_name') or 'NPC'))} 正在攻击你</h4>
+            <p>攻击方式：{escape(str(pending.get('attack_label') or '格斗'))}。现在由你本人选择防御方式。</p>
+          </div>
+          <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-defense">
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <div class="toolbar">
+              <button class="button-button secondary" type="submit" name="defense_mode" value="dodge">闪避（{escape(str(dodge_value))}）</button>
+              <button class="button-button" type="submit" name="defense_mode" value="counterattack">反击：格斗（斗殴）（{escape(str(brawl_value))}）</button>
+            </div>
+            <p class="helper">同成功等级时，闪避由防守方胜出；反击则由攻击方胜出。提交后本次选择不可重复。</p>
+          </form>
+        """
+    elif pending:
+        action_html = (
+            '<p class="empty">NPC 攻击正在等待被攻击的调查员本人选择闪避或反击；其他角色不能代答。</p>'
+        )
+    elif current_actor_id == viewer_id and current_actor_kind == CombatActorKind.INVESTIGATOR.value:
+        if combat.get("current_turn_action_recorded"):
+            action_html = '<p class="empty">你本回合的战斗行动已经结算，请等待 Keeper 推进行动顺序。</p>'
+        else:
+            canonical_npcs = {
+                str(npc.get("npc_id") or ""): npc
+                for npc in (view.get("canonical_projection") or {}).get("npcs") or []
+                if isinstance(npc, dict)
+            }
+            target_options = "".join(
+                f'<option value="{escape(npc_id, quote=True)}">{escape(str(npc.get("name") or npc_id))} · {escape(_npc_combat_status_label(npc.get("combat_status")))}</option>'
+                for npc_id in combat.get("selected_npc_ids") or []
+                if (npc := canonical_npcs.get(str(npc_id)))
+                and npc.get("present_in_scene")
+                and str(npc.get("combat_status") or "") != NpcCombatStatus.DEFEATED.value
+            )
+            action_html = (
+                f"""
+                <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-melee-attack">
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                  <p><strong>你的攻击：</strong>格斗（斗殴） {escape(str(brawl_value))}</p>
+                  <label>当前可攻击的 NPC<select name="target_npc_id" required>{target_options}</select></label>
+                  <p class="helper">目标使用其 Keeper 复核资料中的闪避值；命中后系统按人物卡 STR/SIZ 自动计算伤害加值。</p>
+                  <button class="button-button secondary" type="submit">发起本回合近战攻击</button>
+                </form>
+                """
+                if target_options
+                else '<p class="empty">当前战斗顺序中没有仍可战斗且对你可见的 NPC 目标。</p>'
+            )
+    elif current_actor_kind == CombatActorKind.NPC.value:
+        action_html = '<p class="empty">当前是 NPC 行动位；等待 Keeper 声明攻击或推进顺序。</p>'
+    else:
+        action_html = f'<p class="empty">当前行动者是 {escape(current_actor_name)}；请等待自己的行动位。</p>'
+
+    order_items = "".join(
+        '<li>'
+        f"{'▶ ' if str(item.get('actor_id') or '') == current_actor_id else ''}"
+        f"{escape(str(item.get('display_name') or item.get('actor_id') or '未命名行动者'))}"
+        f" · DEX {escape(str(item.get('dexterity') or '—'))}"
+        "</li>"
+        for item in turn_order
+    )
+    return f"""
+      {rules_copy}
+      <p class="meta-line">第 {escape(str(combat.get('round_number') or '—'))} 轮 · 当前行动者：{escape(current_actor_name)}</p>
+      <ul class="meta-list">{order_items}</ul>
+      {action_html}
     """
 
 
@@ -18613,12 +18925,18 @@ def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
         role = str(npc.get("role") or "身份尚未确认")
         stance = str(npc.get("stance") or "态度尚不明确")
         presence = "当前场景在场" if npc.get("present_in_scene") else "当前场景不在场"
+        combat_condition = (
+            f'<p class="meta-line">可见战斗状态：{escape(_npc_combat_status_label(npc.get("combat_status")))}</p>'
+            if npc.get("combat_capable")
+            else ""
+        )
         cards.append(
             f"""
             <article class="list-card investigator-known-npc-card">
               <div class="list-head"><h4>{escape(name)}</h4><span class="tag">{escape(presence)}</span></div>
               <p>{escape(role)}</p>
               <p class="meta-line">当前可感知态度：{escape(stance)}</p>
+              {combat_condition}
             </article>
             """
         )
@@ -18679,13 +18997,9 @@ def _render_investigator_first_turn_human_surface(
         if combat_status == CombatStatus.ACTIVE.value
         else ""
     )
-    current_actor_name = str(
-        (participant_by_id.get(current_actor_id) or {}).get("display_name")
-        or (
-            f"战斗已结束：{_combat_end_reason_label(combat_context.get('end_reason'))}"
-            if combat_status == CombatStatus.RESOLVED.value
-            else "未建立战斗顺序"
-        )
+    current_actor_name = _combat_context_display_label(
+        combat_context,
+        participant_by_id=participant_by_id,
     )
     session_status = str(
         view.get("session_status")
@@ -18846,7 +19160,7 @@ def _render_investigator_workspace_page(
     )
     skill_options = _investigator_skill_options(participant, own_character_state)
     attribute_options = _investigator_attribute_options(participant)
-    target_options = _investigator_target_options(participants)
+    first_aid_target_options = _investigator_target_options(participants)
     first_aid_skill_options = _investigator_first_aid_skill_options(
         participant,
         own_character_state,
@@ -19128,25 +19442,17 @@ def _render_investigator_workspace_page(
               <div class="surface-header">
                 <div>
                   <h2>主要动作</h2>
-                  <p>需要时可在这里发起攻击、结算待处理伤害或进行紧急急救。</p>
+                  <p>战斗由 Keeper 建立行动顺序；攻击、防御与伤害只使用人物卡和已复核 NPC 资料。</p>
                 </div>
               </div>
               <div class="surface-grid">
                 <article class="list-card">
-                  <h3>近战攻击</h3>
-                  {_render_investigator_melee_form(session_id=session_id, viewer_id=viewer_id, target_options=target_options, session_status=session_status)}
-                </article>
-                <article class="list-card">
-                  <h3>远程攻击</h3>
-                  {_render_investigator_ranged_form(session_id=session_id, viewer_id=viewer_id, target_options=target_options, session_status=session_status)}
-                </article>
-                <article class="list-card">
-                  <h3>伤害结算</h3>
-                  {_render_investigator_damage_form(session_id=session_id, viewer_id=viewer_id, pending_damage_context=pending_damage_context, session_status=session_status)}
+                  <h3>Keeper 监督战斗</h3>
+                  {_render_investigator_supervised_combat_controls(session_id=session_id, viewer_id=viewer_id, view=view, participant=participant, own_character_state=own_character_state, session_status=session_status)}
                 </article>
                 <article class="list-card">
                   <h3>紧急急救</h3>
-                  {_render_investigator_first_aid_form(session_id=session_id, viewer_id=viewer_id, target_options=target_options, skill_options=first_aid_skill_options, session_status=session_status)}
+                  {_render_investigator_first_aid_form(session_id=session_id, viewer_id=viewer_id, target_options=first_aid_target_options, skill_options=first_aid_skill_options, session_status=session_status)}
                 </article>
               </div>
               <div class="toolbar">
@@ -19164,7 +19470,7 @@ def _render_investigator_workspace_page(
               <div class="collapsible-body">
                 <ul class="meta-list">
                   <li>战斗状态：{escape(combat_status_label)}</li>
-                  <li>当前行动者：{escape(str((participant_by_id.get(str(combat_context.get('current_actor_id') or '')) or {}).get('display_name') or ('—' if combat_status == CombatStatus.RESOLVED.value else '未建立战斗顺序')))}</li>
+                  <li>当前行动者：{escape(_combat_context_display_label(combat_context, participant_by_id=participant_by_id))}</li>
                   <li>当前回合：{escape(str(combat_context.get('round_number') or '—'))}</li>
                   <li>顺序人数：{escape(str(len(combat_context.get('turn_order') or [])))}</li>
                   <li>会话状态：{escape(_status_label(session_status))}</li>
@@ -24114,11 +24420,22 @@ async def web_app_keeper_combat_start(
 ) -> HTMLResponse:
     form = await _read_form_payload(request)
     try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        npc_actor_id = _normalize_form_text(form.get("npc_actor_id"))
         response = service.start_combat_context(
             session_id,
             StartCombatContextRequest(
-                operator_id=form.get("operator_id", ""),
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
                 starting_actor_id=_normalize_form_text(form.get("starting_actor_id")),
+                npc_actor_ids=[npc_actor_id] if npc_actor_id else [],
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
             ),
         )
         return _render_app_keeper_from_service(
@@ -24127,6 +24444,59 @@ async def web_app_keeper_combat_start(
             local_llm_service=local_llm_service,
             notice=response.message,
             action_result={"kind": "combat_start", "payload": response.model_dump(mode="json")},
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/combat/npc-attack/declare",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_npc_attack_declare(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.declare_keeper_npc_attack(
+            session_id,
+            KeeperNpcAttackDeclarationRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                npc_id=_normalize_form_text(form.get("npc_id")) or "",
+                target_actor_id=_normalize_form_text(form.get("target_actor_id")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+                declaration_confirmed=(
+                    _normalize_form_text(form.get("declaration_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "npc_attack_declaration",
+                "payload": response.model_dump(mode="json"),
+            },
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -24147,9 +24517,20 @@ async def web_app_keeper_combat_advance(
 ) -> HTMLResponse:
     form = await _read_form_payload(request)
     try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
         response = service.advance_combat_turn(
             session_id,
-            AdvanceCombatTurnRequest(operator_id=form.get("operator_id", "")),
+            AdvanceCombatTurnRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
         )
         return _render_app_keeper_from_service(
             service=service,
@@ -25660,8 +26041,11 @@ async def web_app_investigator_san_check(
         )
 
 
-@router.post("/sessions/{session_id}/investigator/{viewer_id}/melee-attack", response_class=HTMLResponse)
-async def web_app_investigator_melee_attack(
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/npc-melee-attack",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_npc_melee_attack(
     session_id: str,
     viewer_id: str,
     request: Request,
@@ -25669,16 +26053,21 @@ async def web_app_investigator_melee_attack(
 ) -> HTMLResponse:
     form = await _read_form_payload(request)
     try:
-        response = service.perform_investigator_melee_attack(
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.perform_investigator_npc_melee_attack(
             session_id,
-            InvestigatorMeleeAttackRequest(
+            InvestigatorNpcMeleeAttackRequest(
                 actor_id=viewer_id,
-                target_actor_id=_normalize_form_text(form.get("melee_target_actor_id")) or "",
-                attack_label=_normalize_form_text(form.get("attack_label")) or "",
-                attack_target_value=_normalize_form_text(form.get("attack_target_value")) or "",
-                defense_mode=_normalize_form_text(form.get("defense_mode")) or "dodge",
-                defense_label=_normalize_form_text(form.get("defense_label")) or "",
-                defense_target_value=_normalize_form_text(form.get("defense_target_value")) or "",
+                target_npc_id=_normalize_form_text(form.get("target_npc_id")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
             ),
         )
         return _render_app_investigator_from_service(
@@ -25686,9 +26075,12 @@ async def web_app_investigator_melee_attack(
             session_id=session_id,
             viewer_id=viewer_id,
             notice=response.message,
-            action_result={"kind": "melee_attack", "payload": response.model_dump(mode="json")},
+            action_result={
+                "kind": "npc_melee_attack",
+                "payload": response.model_dump(mode="json"),
+            },
         )
-    except (ValidationError, LookupError, ConflictError, ValueError) as exc:
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_investigator_from_service(
             service=service,
             session_id=session_id,
@@ -25696,6 +26088,78 @@ async def web_app_investigator_melee_attack(
             detail=extract_error_detail(exc),
             status_code=_exception_status_code(exc),
         )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/npc-defense",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_npc_defense(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.resolve_investigator_npc_defense(
+            session_id,
+            InvestigatorNpcDefenseRequest(
+                actor_id=viewer_id,
+                defense_mode=_normalize_form_text(form.get("defense_mode")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "npc_defense",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post("/sessions/{session_id}/investigator/{viewer_id}/melee-attack", response_class=HTMLResponse)
+async def web_app_investigator_melee_attack(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    await _read_form_payload(request)
+    return _render_app_investigator_from_service(
+        service=service,
+        session_id=session_id,
+        viewer_id=viewer_id,
+        detail={
+            "code": "legacy_manual_combat_disabled",
+            "message": (
+                "现代调查员工作区不接受手填攻击或防御数值；"
+                "请等待 Keeper 建立战斗顺序并使用人物卡驱动的 NPC 战斗面板。"
+            ),
+        },
+        status_code=status.HTTP_409_CONFLICT,
+    )
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/ranged-attack", response_class=HTMLResponse)
@@ -25705,38 +26169,17 @@ async def web_app_investigator_ranged_attack(
     request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
-    form = await _read_form_payload(request)
-    try:
-        bonus_dice, penalty_dice, modifier_label = _parse_investigator_ranged_attack_modifier(
-            _normalize_form_text(form.get("ranged_attack_modifier")) or "normal"
-        )
-        response = service.perform_investigator_ranged_attack(
-            session_id,
-            InvestigatorRangedAttackRequest(
-                actor_id=viewer_id,
-                target_actor_id=_normalize_form_text(form.get("ranged_target_actor_id")) or "",
-                attack_label=_normalize_form_text(form.get("ranged_attack_label")) or "",
-                attack_target_value=_normalize_form_text(form.get("ranged_attack_target_value")) or "",
-                bonus_dice=bonus_dice,
-                penalty_dice=penalty_dice,
-                modifier_label=modifier_label,
-            ),
-        )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={"kind": "ranged_attack", "payload": response.model_dump(mode="json")},
-        )
-    except (ValidationError, LookupError, ConflictError, ValueError) as exc:
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            detail=extract_error_detail(exc),
-            status_code=_exception_status_code(exc),
-        )
+    await _read_form_payload(request)
+    return _render_app_investigator_from_service(
+        service=service,
+        session_id=session_id,
+        viewer_id=viewer_id,
+        detail={
+            "code": "legacy_manual_combat_disabled",
+            "message": "现代调查员工作区暂不接受手填远程攻击数值；请使用旧版调试页进行规则实验。",
+        },
+        status_code=status.HTTP_409_CONFLICT,
+    )
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/damage-resolution", response_class=HTMLResponse)
@@ -25746,34 +26189,17 @@ async def web_app_investigator_damage_resolution(
     request: Request,
     service: SessionService = Depends(get_session_service),
 ) -> HTMLResponse:
-    form = await _read_form_payload(request)
-    try:
-        response = service.resolve_investigator_damage(
-            session_id,
-            InvestigatorDamageResolutionRequest(
-                actor_id=viewer_id,
-                target_actor_id=_normalize_form_text(form.get("damage_target_actor_id")) or "",
-                damage_expression=_normalize_form_text(form.get("damage_expression")) or "",
-                damage_bonus_expression=_normalize_form_text(form.get("damage_bonus_expression")),
-                armor_value=_normalize_form_text(form.get("armor_value")) or "0",
-                skip_hit_location=_normalize_form_text(form.get("skip_hit_location")) == "true",
-            ),
-        )
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            notice=response.message,
-            action_result={"kind": "damage_resolution", "payload": response.model_dump(mode="json")},
-        )
-    except (ValidationError, LookupError, ConflictError, ValueError) as exc:
-        return _render_app_investigator_from_service(
-            service=service,
-            session_id=session_id,
-            viewer_id=viewer_id,
-            detail=extract_error_detail(exc),
-            status_code=_exception_status_code(exc),
-        )
+    await _read_form_payload(request)
+    return _render_app_investigator_from_service(
+        service=service,
+        session_id=session_id,
+        viewer_id=viewer_id,
+        detail={
+            "code": "legacy_manual_combat_disabled",
+            "message": "现代调查员工作区不接受手填伤害表达式、护甲或命中部位；受监督 NPC 战斗会自动结算。",
+        },
+        status_code=status.HTTP_409_CONFLICT,
+    )
 
 
 @router.post("/sessions/{session_id}/investigator/{viewer_id}/first-aid", response_class=HTMLResponse)

@@ -13,6 +13,7 @@ from coc_runner.domain.canonical_state import (
     CanonicalSceneGateSource,
     CanonicalSceneGateStatus,
     CanonicalSceneStatus,
+    NpcRuntimeState,
 )
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.chase import (
@@ -21,7 +22,15 @@ from coc_runner.domain.chase import (
     apply_chase_gap_delta,
     resolve_chase_gap_delta,
 )
-from coc_runner.domain.combat import CombatEndReason, CombatStatus
+from coc_runner.domain.combat import (
+    COC7_COMBAT_RULE_REFERENCE,
+    COC7_COMBAT_SHEET_REFERENCE,
+    CombatActorKind,
+    CombatEndReason,
+    CombatStatus,
+    NpcCombatStatus,
+    resolve_investigator_combat_skill_value,
+)
 from coc_runner.domain.character_state_adjustment import (
     CHARACTER_STATE_ADJUSTMENT_HOUSE_RULE_REFERENCE,
     COC7_CHARACTER_STATE_RULE_REFERENCE,
@@ -155,6 +164,10 @@ from coc_runner.domain.models import (
     HitLocationStatus,
     InvestigatorMeleeAttackRequest,
     InvestigatorMeleeAttackResponse,
+    InvestigatorNpcDefenseRequest,
+    InvestigatorNpcDefenseResponse,
+    InvestigatorNpcMeleeAttackRequest,
+    InvestigatorNpcMeleeAttackResponse,
     InvestigatorLuckSpendRequest,
     InvestigatorLuckSpendResponse,
     InvestigatorLuckRecoveryRequest,
@@ -209,6 +222,8 @@ from coc_runner.domain.models import (
     KeeperNarrationRequest,
     KeeperNpcStateRequest,
     KeeperNpcStateResponse,
+    KeeperNpcAttackDeclarationRequest,
+    KeeperNpcAttackDeclarationResponse,
     KeeperNpcSocialResolutionRequest,
     KeeperNpcSocialResolutionResponse,
     KeeperSceneTransitionRequest,
@@ -291,6 +306,8 @@ from coc_runner.domain.models import (
     ScenarioBeatTransitionRecord,
     ScenarioBeatTransitionType,
     ScenarioClue,
+    ScenarioNPC,
+    ScenarioNpcCombatProfile,
     ScenarioScene,
     ScenarioScaffold,
     ScenarioProgressState,
@@ -311,6 +328,7 @@ from coc_runner.domain.models import (
     SessionStartResponse,
     SessionState,
     PendingDamageContext,
+    PendingNpcAttack,
     OpenDevelopmentPhaseRequest,
     SeedSuggestionHookRequest,
     SuggestionHookMaterial,
@@ -6664,7 +6682,17 @@ class SessionService:
             }:
                 raise ValueError(self._message("combat_chase_active", effective_language))
 
-            turn_order = self._build_combat_turn_order(session)
+            current_time = datetime.now(timezone.utc)
+            self._ensure_session_canonical_state(session, current_time=current_time)
+            selected_npc_ids = self._validate_combat_npc_selection(
+                session,
+                request.npc_actor_ids,
+                language=effective_language,
+            )
+            turn_order = self._build_combat_turn_order(
+                session,
+                npc_actor_ids=selected_npc_ids,
+            )
             if not turn_order:
                 raise ValueError(self._message("combat_context_no_participants", effective_language))
             actor_ids = {entry.actor_id for entry in turn_order}
@@ -6683,13 +6711,21 @@ class SessionService:
                     for index, entry in enumerate(turn_order)
                     if entry.actor_id == request.starting_actor_id
                 )
-            current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
+            expected_version = (
+                self._resolve_mutation_expected_version(
+                    session,
+                    request.expected_state_version,
+                    language=effective_language,
+                )
+                if request.expected_state_version is not None
+                else session.state_version
+            )
             session.combat_context = self._build_combat_context_state(
                 turn_order=turn_order,
                 current_turn_index=current_turn_index,
                 round_number=1,
                 started_at=current_time,
+                selected_npc_ids=selected_npc_ids,
             )
             session.audit_log.append(
                 AuditLogEntry(
@@ -6700,6 +6736,9 @@ class SessionService:
                     details={
                         "combat_action": "start",
                         "current_actor_id": session.combat_context.current_actor_id,
+                        "selected_npc_ids": selected_npc_ids,
+                        "rules_reference": COC7_COMBAT_RULE_REFERENCE,
+                        "character_sheet_reference": COC7_COMBAT_SHEET_REFERENCE,
                     },
                     created_at=current_time,
                 )
@@ -6800,20 +6839,32 @@ class SessionService:
                 raise ValueError(self._message("combat_context_session_not_active", effective_language))
             if session.combat_context.status != CombatStatus.ACTIVE:
                 raise ConflictError(self._message("combat_context_already_resolved", effective_language))
+            if session.combat_context.pending_npc_attack is not None:
+                raise ValueError(
+                    "当前 NPC 攻击仍在等待目标调查员选择闪避或反击。"
+                )
 
             current_time = datetime.now(timezone.utc)
-            expected_version = session.state_version
+            expected_version = (
+                self._resolve_mutation_expected_version(
+                    session,
+                    request.expected_state_version,
+                    language=effective_language,
+                )
+                if request.expected_state_version is not None
+                else session.state_version
+            )
             current_context = session.combat_context
-            next_index = current_context.current_turn_index + 1
-            round_number = current_context.round_number
-            if next_index >= len(current_context.turn_order):
-                next_index = 0
-                round_number += 1
+            next_index, round_number = self._next_combat_turn_position(
+                session,
+                current_context,
+            )
             session.combat_context = self._build_combat_context_state(
                 turn_order=current_context.turn_order,
                 current_turn_index=next_index,
                 round_number=round_number,
                 started_at=current_context.started_at,
+                selected_npc_ids=current_context.selected_npc_ids,
             )
             session.audit_log.append(
                 AuditLogEntry(
@@ -6920,6 +6971,10 @@ class SessionService:
                 raise ValueError(self._message("combat_context_missing", effective_language))
             if combat.status != CombatStatus.ACTIVE:
                 raise ConflictError(self._message("combat_context_already_resolved", effective_language))
+            if combat.pending_npc_attack is not None:
+                raise ValueError(
+                    "当前 NPC 攻击仍在等待目标调查员选择闪避或反击。"
+                )
             pending_damage_actor_ids = sorted(
                 actor_id
                 for actor_id, state in session.character_states.items()
@@ -7568,6 +7623,557 @@ class SessionService:
                     **error_context,
                 )
             ) from exc
+
+    def perform_investigator_npc_melee_attack(
+        self,
+        session_id: str,
+        request: InvestigatorNpcMeleeAttackRequest,
+    ) -> InvestigatorNpcMeleeAttackResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以执行战斗行动。")
+        self._require_no_active_development_phase(session, effective_language)
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        current_entry = self._require_current_combat_entry(
+            combat,
+            actor_id=request.actor_id,
+            actor_kind=CombatActorKind.INVESTIGATOR,
+        )
+        if combat.current_turn_action_recorded:
+            raise ConflictError("当前行动位已经完成；请等待 Keeper 推进战斗顺序。")
+        if combat.pending_npc_attack is not None:
+            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+        target_entry = next(
+            (
+                entry
+                for entry in combat.turn_order
+                if entry.actor_id == request.target_npc_id
+                and entry.actor_kind == CombatActorKind.NPC
+            ),
+            None,
+        )
+        if target_entry is None or request.target_npc_id not in combat.selected_npc_ids:
+            raise ValueError("目标 NPC 不在当前战斗顺序中。")
+
+        attacker = self._get_participant(
+            session,
+            current_entry.actor_id,
+            language=effective_language,
+        )
+        if attacker.kind != ParticipantKind.HUMAN:
+            raise PermissionError("这条受监督战斗路径只接受人类调查员的明确行动。")
+        npc, profile, npc_runtime = self._require_combat_npc(
+            session,
+            request.target_npc_id,
+        )
+        if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+        attacker_state = session.character_states.get(attacker.actor_id)
+        attack_label = "格斗（斗殴）"
+        attack_target_value = self._require_character_combat_skill(
+            attacker,
+            attacker_state,
+            attack_label,
+        )
+        defense_label = "闪避"
+        defense_target_value = profile.dodge
+        dice_result = self._execute_dice_check(
+            session_id=session.session_id,
+            actor_id=attacker.actor_id,
+            check_kind=DiceCheckKind.ATTACK_MELEE,
+            label=attack_label,
+            target_value=attack_target_value,
+            language=effective_language,
+            opposed_label=defense_label,
+            opposed_target_value=defense_target_value,
+        )
+        if dice_result.opposed_roll is None:
+            raise ValueError("melee attack execution did not return an NPC defense roll")
+        attack_resolution = evaluate_melee_attack_resolution(
+            actor_roll=dice_result.roll,
+            defender_roll=dice_result.opposed_roll,
+            defense_mode=AttackDefenseMode.DODGE,
+        )
+
+        final_damage = 0
+        damage_expression: str | None = None
+        if attack_resolution == AttackResolution.HIT:
+            damage_expression = "1d3+db"
+            raw_damage = roll_damage_expression(
+                damage_expression,
+                db_expression=compute_damage_bonus_expression(
+                    strength=attacker.character.attributes.strength,
+                    size=attacker.character.attributes.size,
+                ),
+            )
+            final_damage = max(0, raw_damage - profile.armor_value)
+            self._apply_npc_combat_damage(npc_runtime, final_damage)
+        condition_label = self._npc_combat_condition_label(npc_runtime.combat_status)
+        combat.current_turn_action_recorded = True
+        current_time = datetime.now(timezone.utc)
+        event_text = (
+            f"{attacker.display_name} 向 {npc.name} 发起近战攻击："
+            f"{self._attack_resolution_public_label(attack_resolution)}"
+        )
+        if final_damage:
+            event_text += f"，造成 {final_damage} 点伤害（{condition_label}）"
+        event_text += "。"
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=attacker.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload={
+                    "control_type": "investigator_npc_melee_attack",
+                    "target_npc_id": npc.npc_id,
+                    "attack_resolution": attack_resolution.value,
+                    "final_damage": final_damage,
+                    "target_condition": npc_runtime.combat_status.value,
+                    "rules_reference": COC7_COMBAT_RULE_REFERENCE,
+                },
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=attacker.actor_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "investigator_npc_melee_attack",
+                    "attack_resolution": attack_resolution.value,
+                    "final_damage": final_damage,
+                    "target_condition": npc_runtime.combat_status.value,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_npc_melee_attack",
+            language=effective_language,
+        )
+        return InvestigatorNpcMeleeAttackResponse(
+            message=event_text,
+            session_id=session.session_id,
+            viewer_id=attacker.actor_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            target_npc_id=npc.npc_id,
+            target_npc_name=npc.name,
+            attack_label=attack_label,
+            attack_target_value=attack_target_value,
+            defense_mode=AttackDefenseMode.DODGE,
+            defense_label=defense_label,
+            defense_target_value=defense_target_value,
+            roll=dice_result.roll,
+            defender_roll=dice_result.opposed_roll,
+            attack_resolution=attack_resolution,
+            success=attack_resolution == AttackResolution.HIT,
+            damage_expression=damage_expression,
+            final_damage=final_damage,
+            target_condition_label=condition_label,
+            target_defeated=npc_runtime.combat_status == NpcCombatStatus.DEFEATED,
+        )
+
+    def declare_keeper_npc_attack(
+        self,
+        session_id: str,
+        request: KeeperNpcAttackDeclarationRequest,
+    ) -> KeeperNpcAttackDeclarationResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="npc_attack_operator_not_authorized",
+                message="只有本局 Keeper 可以声明 NPC 攻击。",
+                scope="npc_attack_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以声明 NPC 攻击。")
+        if not request.declaration_confirmed:
+            raise ValueError("Keeper 必须明确确认这次 NPC 攻击声明。")
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        self._require_current_combat_entry(
+            combat,
+            actor_id=request.npc_id,
+            actor_kind=CombatActorKind.NPC,
+        )
+        if combat.current_turn_action_recorded:
+            raise ConflictError("当前 NPC 行动位已经完成。")
+        if combat.pending_npc_attack is not None:
+            raise ConflictError("当前已有 NPC 攻击等待调查员回应。")
+        npc, profile, npc_runtime = self._require_combat_npc(session, request.npc_id)
+        if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+        target = self._get_participant(
+            session,
+            request.target_actor_id,
+            language=effective_language,
+        )
+        if target.kind != ParticipantKind.HUMAN:
+            raise ValueError("NPC 攻击必须指向可亲自选择闪避或反击的人类调查员。")
+        if target.actor_id not in combat.participant_actor_ids:
+            raise ValueError("目标调查员不在当前战斗顺序中。")
+        target_state = self._ensure_character_state(
+            session,
+            actor_id=target.actor_id,
+            current_time=datetime.now(timezone.utc),
+            language=effective_language,
+        )
+        if target_state.death_confirmed or target_state.is_unconscious:
+            raise ValueError("目标调查员当前无法进行闪避或反击。")
+
+        current_time = datetime.now(timezone.utc)
+        pending = PendingNpcAttack(
+            npc_id=npc.npc_id,
+            npc_display_name=npc.name,
+            target_actor_id=target.actor_id,
+            target_display_name=target.display_name,
+            attack_label=profile.attack_label,
+            declared_by_operator_id=request.operator_id,
+            round_number=combat.round_number,
+            created_at=current_time,
+        )
+        combat.pending_npc_attack = pending
+        event_text = (
+            f"Keeper 声明 {npc.name} 向 {target.display_name} 发起"
+            f"{profile.attack_label}；目标调查员请选择闪避或反击。"
+        )
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload={
+                    "control_type": "keeper_npc_attack_declaration",
+                    "npc_id": npc.npc_id,
+                    "target_actor_id": target.actor_id,
+                    "round_number": combat.round_number,
+                },
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "declare_npc_attack",
+                    "target_actor_id": target.actor_id,
+                    "round_number": combat.round_number,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_npc_attack_declared",
+            language=effective_language,
+        )
+        return KeeperNpcAttackDeclarationResponse(
+            message=event_text,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            pending_attack=pending,
+            combat_context=combat,
+        )
+
+    def resolve_investigator_npc_defense(
+        self,
+        session_id: str,
+        request: InvestigatorNpcDefenseRequest,
+    ) -> InvestigatorNpcDefenseResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以回应 NPC 攻击。")
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        pending = combat.pending_npc_attack
+        if pending is None:
+            raise ValueError("当前没有等待回应的 NPC 攻击。")
+        if pending.target_actor_id != request.actor_id:
+            raise PermissionError("只有被攻击的调查员可以选择闪避或反击。")
+        self._require_current_combat_entry(
+            combat,
+            actor_id=pending.npc_id,
+            actor_kind=CombatActorKind.NPC,
+        )
+        defender = self._get_participant(
+            session,
+            request.actor_id,
+            language=effective_language,
+        )
+        if defender.kind != ParticipantKind.HUMAN:
+            raise PermissionError("这条受监督防御路径只接受目标人类调查员本人回应。")
+        defender_state = self._ensure_character_state(
+            session,
+            actor_id=defender.actor_id,
+            current_time=datetime.now(timezone.utc),
+            language=effective_language,
+        )
+        if defender_state.death_confirmed or defender_state.is_unconscious:
+            raise ConflictError("目标调查员当前无法进行闪避或反击。")
+        npc, profile, npc_runtime = self._require_combat_npc(
+            session,
+            pending.npc_id,
+        )
+        defense_label = (
+            "闪避"
+            if request.defense_mode == AttackDefenseMode.DODGE
+            else "格斗（斗殴）"
+        )
+        defense_target_value = self._require_character_combat_skill(
+            defender,
+            defender_state,
+            defense_label,
+        )
+        dice_result = self._execute_dice_check(
+            session_id=session.session_id,
+            actor_id=npc.npc_id,
+            check_kind=DiceCheckKind.ATTACK_MELEE,
+            label=profile.attack_label,
+            target_value=profile.fighting_brawl,
+            language=effective_language,
+            opposed_label=defense_label,
+            opposed_target_value=defense_target_value,
+        )
+        if dice_result.opposed_roll is None:
+            raise ValueError("NPC attack execution did not return an investigator defense roll")
+        attack_resolution = evaluate_melee_attack_resolution(
+            actor_roll=dice_result.roll,
+            defender_roll=dice_result.opposed_roll,
+            defense_mode=request.defense_mode,
+        )
+
+        current_time = datetime.now(timezone.utc)
+        damage_target_id: str | None = None
+        damage_target_name: str | None = None
+        damage_expression: str | None = None
+        final_damage = 0
+        hp_before: int | None = None
+        hp_after: int | None = None
+        target_condition_label: str | None = None
+        kp_follow_up_required = False
+        if attack_resolution == AttackResolution.HIT:
+            damage_target_id = defender.actor_id
+            damage_target_name = defender.display_name
+            damage_expression = profile.damage_expression
+            final_damage = roll_damage_expression(
+                damage_expression,
+                db_expression=compute_damage_bonus_expression(
+                    strength=profile.strength,
+                    size=profile.size,
+                ),
+            )
+            hp_before = defender_state.current_hit_points
+            hp_after = max(0, hp_before - final_damage)
+            wound = evaluate_wound_aftermath(
+                final_damage=final_damage,
+                hp_after=hp_after,
+                max_hit_points=defender.character.max_hit_points,
+            )
+            defender_state.current_hit_points = hp_after
+            self._apply_humane_wound_state(
+                defender_state,
+                heavy_wound=wound.heavy_wound,
+                unconscious=wound.unconscious,
+                dying=wound.dying,
+                stable=wound.stable,
+                rescue_window_open=wound.rescue_window_open,
+                death_confirmed=False,
+                current_time=current_time,
+            )
+            kp_follow_up_required = wound.kp_follow_up_required
+            target_condition_label = self._render_wound_state_label(defender_state)
+            if wound.kp_follow_up_required:
+                _hit_location_roll, hit_location = roll_hit_location()
+                self._queue_heavy_wound_follow_up_prompt(
+                    session=session,
+                    pending_context=PendingDamageContext(
+                        source_actor_id=npc.npc_id,
+                        target_actor_id=defender.actor_id,
+                        target_display_name=defender.display_name,
+                        attack_mode="melee",
+                        attack_label=profile.attack_label,
+                        created_at=current_time,
+                    ),
+                    target_actor_name=defender.display_name,
+                    target_actor_id=defender.actor_id,
+                    hit_location_status=HitLocationStatus.ROLLED,
+                    hit_location=hit_location,
+                    final_damage=final_damage,
+                    hp_before=hp_before,
+                    hp_after=hp_after,
+                    threshold=max(1, (defender.character.max_hit_points + 1) // 2),
+                    dying=wound.dying,
+                    current_time=current_time,
+                )
+        elif attack_resolution == AttackResolution.COUNTERATTACK_SUCCESS:
+            damage_target_id = npc.npc_id
+            damage_target_name = npc.name
+            damage_expression = "1d3+db"
+            raw_damage = roll_damage_expression(
+                damage_expression,
+                db_expression=compute_damage_bonus_expression(
+                    strength=defender.character.attributes.strength,
+                    size=defender.character.attributes.size,
+                ),
+            )
+            final_damage = max(0, raw_damage - profile.armor_value)
+            self._apply_npc_combat_damage(npc_runtime, final_damage)
+            target_condition_label = self._npc_combat_condition_label(
+                npc_runtime.combat_status
+            )
+
+        combat.pending_npc_attack = None
+        combat.current_turn_action_recorded = True
+        resolution_label = self._attack_resolution_public_label(attack_resolution)
+        event_text = (
+            f"{defender.display_name} 以{defense_label}回应 {npc.name} 的攻击："
+            f"{resolution_label}"
+        )
+        if final_damage and damage_target_name:
+            event_text += f"；{damage_target_name} 承受 {final_damage} 点伤害"
+            if target_condition_label:
+                event_text += f"（{target_condition_label}）"
+        event_text += "。"
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=defender.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload={
+                    "control_type": "investigator_npc_defense",
+                    "npc_id": npc.npc_id,
+                    "target_actor_id": defender.actor_id,
+                    "defense_mode": request.defense_mode.value,
+                    "attack_resolution": attack_resolution.value,
+                    "damage_target_id": damage_target_id,
+                    "final_damage": final_damage,
+                    "target_condition": (
+                        npc_runtime.combat_status.value
+                        if damage_target_id == npc.npc_id
+                        else target_condition_label
+                    ),
+                    "rules_reference": COC7_COMBAT_RULE_REFERENCE,
+                },
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=defender.actor_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "investigator_npc_defense",
+                    "defense_mode": request.defense_mode.value,
+                    "attack_resolution": attack_resolution.value,
+                    "damage_target_id": damage_target_id,
+                    "final_damage": final_damage,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_npc_defense_resolved",
+            language=effective_language,
+        )
+        return InvestigatorNpcDefenseResponse(
+            message=event_text,
+            session_id=session.session_id,
+            viewer_id=defender.actor_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            npc_id=npc.npc_id,
+            npc_name=npc.name,
+            defense_mode=request.defense_mode,
+            defense_label=defense_label,
+            defense_target_value=defense_target_value,
+            roll=dice_result.roll,
+            defender_roll=dice_result.opposed_roll,
+            attack_resolution=attack_resolution,
+            damage_target_id=damage_target_id,
+            damage_target_name=damage_target_name,
+            damage_expression=damage_expression,
+            final_damage=final_damage,
+            hp_before=hp_before,
+            hp_after=hp_after,
+            target_condition_label=target_condition_label,
+            npc_defeated=npc_runtime.combat_status == NpcCombatStatus.DEFEATED,
+            kp_follow_up_required=kp_follow_up_required,
+        )
 
     def perform_investigator_melee_attack(
         self,
@@ -15930,16 +16536,88 @@ class SessionService:
         return None
 
     @staticmethod
-    def _build_combat_turn_order(session: SessionState) -> list[CombatTurnEntry]:
+    def _build_combat_turn_order(
+        session: SessionState,
+        *,
+        npc_actor_ids: list[str] | None = None,
+    ) -> list[CombatTurnEntry]:
         entries = [
             CombatTurnEntry(
                 actor_id=participant.actor_id,
                 display_name=participant.display_name,
                 dexterity=participant.character.attributes.dexterity,
+                actor_kind=CombatActorKind.INVESTIGATOR,
             )
             for participant in session.participants
         ]
+        npc_by_id = {npc.npc_id: npc for npc in session.scenario.npcs}
+        for npc_id in npc_actor_ids or []:
+            npc = npc_by_id[npc_id]
+            profile = npc.combat_profile
+            if profile is None:
+                continue
+            entries.append(
+                CombatTurnEntry(
+                    actor_id=npc.npc_id,
+                    display_name=npc.name,
+                    dexterity=profile.dexterity,
+                    actor_kind=CombatActorKind.NPC,
+                )
+            )
         return sorted(entries, key=lambda entry: (-entry.dexterity, entry.actor_id))
+
+    @staticmethod
+    def _validate_combat_npc_selection(
+        session: SessionState,
+        npc_actor_ids: list[str],
+        *,
+        language: LanguagePreference,
+    ) -> list[str]:
+        if not npc_actor_ids:
+            return []
+        if session.canonical_state is None:
+            raise ValueError("NPC runtime state is unavailable")
+        npc_by_id = {npc.npc_id: npc for npc in session.scenario.npcs}
+        selected: list[str] = []
+        for npc_id in npc_actor_ids:
+            npc = npc_by_id.get(npc_id)
+            runtime = session.canonical_state.npc_runtime.get(npc_id)
+            if npc is None or runtime is None:
+                raise ValueError(
+                    f"场景中不存在 NPC：{npc_id}"
+                    if language == LanguagePreference.ZH_CN
+                    else f"Scenario NPC was not found: {npc_id}"
+                )
+            if npc.combat_profile is None or not runtime.combat_capable:
+                raise ValueError(
+                    f"{npc.name} 没有经过 Keeper 复核的战斗资料。"
+                    if language == LanguagePreference.ZH_CN
+                    else f"{npc.name} has no Keeper-reviewed combat profile."
+                )
+            if (
+                not runtime.known_to_investigators
+                or not runtime.present_in_scene
+                or runtime.active_scene_id != session.current_scene.scene_id
+            ):
+                raise ValueError(
+                    f"{npc.name} 必须先由 Keeper 公开并登记在当前场景。"
+                    if language == LanguagePreference.ZH_CN
+                    else (
+                        f"{npc.name} must be revealed and marked present in the "
+                        "current scene first."
+                    )
+                )
+            if (
+                runtime.combat_status == NpcCombatStatus.DEFEATED
+                or runtime.current_hit_points == 0
+            ):
+                raise ValueError(
+                    f"{npc.name} 已失去战斗能力。"
+                    if language == LanguagePreference.ZH_CN
+                    else f"{npc.name} is no longer combat-capable."
+                )
+            selected.append(npc_id)
+        return selected
 
     @staticmethod
     def _build_combat_context_state(
@@ -15948,6 +16626,7 @@ class SessionService:
         current_turn_index: int,
         round_number: int,
         started_at: datetime,
+        selected_npc_ids: list[str] | None = None,
     ) -> CombatContext:
         if not turn_order:
             raise ValueError("combat turn order must not be empty")
@@ -15957,14 +16636,134 @@ class SessionService:
         manual_tie_break_required = len(dexterity_values) != len(set(dexterity_values))
         return CombatContext(
             participant_actor_ids=[entry.actor_id for entry in turn_order],
+            selected_npc_ids=list(selected_npc_ids or []),
             turn_order=turn_order,
             current_turn_index=normalized_index,
             round_number=round_number,
             current_actor_id=turn_order[normalized_index].actor_id,
             next_actor_id=turn_order[next_index].actor_id if len(turn_order) > 1 else None,
             manual_tie_break_required=manual_tie_break_required,
+            current_turn_action_recorded=False,
             started_at=started_at,
         )
+
+    @staticmethod
+    def _next_combat_turn_position(
+        session: SessionState,
+        combat_context: CombatContext,
+    ) -> tuple[int, int]:
+        count = len(combat_context.turn_order)
+        if count == 0:
+            raise ValueError("combat turn order must not be empty")
+        for offset in range(1, count + 1):
+            absolute_index = combat_context.current_turn_index + offset
+            candidate_index = absolute_index % count
+            entry = combat_context.turn_order[candidate_index]
+            if entry.actor_kind == CombatActorKind.NPC:
+                runtime = (
+                    session.canonical_state.npc_runtime.get(entry.actor_id)
+                    if session.canonical_state is not None
+                    else None
+                )
+                if runtime is None or runtime.combat_status == NpcCombatStatus.DEFEATED:
+                    continue
+            else:
+                character_state = session.character_states.get(entry.actor_id)
+                if character_state is not None and (
+                    character_state.death_confirmed or character_state.is_unconscious
+                ):
+                    continue
+            round_number = combat_context.round_number + (absolute_index // count)
+            return candidate_index, round_number
+        raise ValueError("战斗中没有仍可行动的角色。")
+
+    @staticmethod
+    def _require_active_combat_context(session: SessionState) -> CombatContext:
+        combat = session.combat_context
+        if combat is None or combat.status != CombatStatus.ACTIVE:
+            raise ValueError("当前没有进行中的战斗顺序。")
+        return combat
+
+    @staticmethod
+    def _require_current_combat_entry(
+        combat: CombatContext,
+        *,
+        actor_id: str,
+        actor_kind: CombatActorKind,
+    ) -> CombatTurnEntry:
+        if combat.current_actor_id != actor_id:
+            raise PermissionError("现在不是该角色的行动位。")
+        entry = next(
+            (item for item in combat.turn_order if item.actor_id == actor_id),
+            None,
+        )
+        if entry is None or entry.actor_kind != actor_kind:
+            raise PermissionError("当前行动者类型与请求不匹配。")
+        return entry
+
+    @staticmethod
+    def _require_combat_npc(
+        session: SessionState,
+        npc_id: str,
+    ) -> tuple[ScenarioNPC, ScenarioNpcCombatProfile, NpcRuntimeState]:
+        npc = next((item for item in session.scenario.npcs if item.npc_id == npc_id), None)
+        if npc is None or npc.combat_profile is None:
+            raise ValueError("目标 NPC 没有可用的战斗资料。")
+        runtime = (
+            session.canonical_state.npc_runtime.get(npc_id)
+            if session.canonical_state is not None
+            else None
+        )
+        if runtime is None or not runtime.combat_capable:
+            raise ValueError("目标 NPC 没有可用的运行时战斗状态。")
+        return npc, npc.combat_profile, runtime
+
+    @classmethod
+    def _require_character_combat_skill(
+        cls,
+        participant: SessionParticipant,
+        character_state: SessionCharacterState | None,
+        skill_name: str,
+    ) -> int:
+        scores = cls._current_skill_scores(participant, character_state)
+        return resolve_investigator_combat_skill_value(
+            skill_name=skill_name,
+            skills=scores,
+            dexterity=participant.character.attributes.dexterity,
+        )
+
+    @staticmethod
+    def _apply_npc_combat_damage(
+        runtime: NpcRuntimeState,
+        final_damage: int,
+    ) -> None:
+        if runtime.current_hit_points is None or runtime.max_hit_points is None:
+            raise ValueError("NPC combat hit points are unavailable")
+        runtime.current_hit_points = max(0, runtime.current_hit_points - final_damage)
+        if runtime.current_hit_points == 0:
+            runtime.combat_status = NpcCombatStatus.DEFEATED
+        elif runtime.current_hit_points < runtime.max_hit_points:
+            runtime.combat_status = NpcCombatStatus.WOUNDED
+        else:
+            runtime.combat_status = NpcCombatStatus.READY
+
+    @staticmethod
+    def _npc_combat_condition_label(status: NpcCombatStatus | None) -> str:
+        return {
+            NpcCombatStatus.READY: "仍可战斗",
+            NpcCombatStatus.WOUNDED: "已受伤",
+            NpcCombatStatus.DEFEATED: "失去战斗能力",
+        }.get(status, "状态待 Keeper 确认")
+
+    @staticmethod
+    def _attack_resolution_public_label(resolution: AttackResolution) -> str:
+        return {
+            AttackResolution.HIT: "攻击命中",
+            AttackResolution.MISS: "双方失败，未造成伤害",
+            AttackResolution.DODGE_SUCCESS: "目标闪避成功",
+            AttackResolution.COUNTERATTACK_SUCCESS: "反击成功",
+            AttackResolution.KP_REVIEW: "等待 Keeper 复核",
+        }[resolution]
 
     @staticmethod
     def _render_hit_location_label(hit_location: HitLocation | None) -> str:

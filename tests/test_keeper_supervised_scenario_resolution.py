@@ -133,7 +133,11 @@ def test_fog_harbor_has_complete_fail_forward_finale_and_valid_conclusions(
     assert len(scenario.scenes) == 5
     assert len(scenario.clues) == 6
     assert len(scenario.beats) == 6
-    assert len(scenario.npcs) == 4
+    assert len(scenario.npcs) == 5
+    combat_npc = next(
+        npc for npc in scenario.npcs if npc.npc_id == "npc.fog_harbor.he"
+    )
+    assert combat_npc.combat_profile is not None
     assert {item.outcome for item in scenario.conclusions} == {
         ScenarioConclusionOutcome.RESOLVED,
         ScenarioConclusionOutcome.PARTIAL,

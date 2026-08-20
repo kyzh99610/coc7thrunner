@@ -103,7 +103,12 @@ def test_attack_resolution_helpers_keep_authoritative_hit_and_defense_logic_loca
         actor_roll=draw_roll,
         defender_roll=draw_roll,
         defense_mode=AttackDefenseMode.DODGE,
-    ) == AttackResolution.KP_REVIEW
+    ) == AttackResolution.DODGE_SUCCESS
+    assert evaluate_melee_attack_resolution(
+        actor_roll=draw_roll,
+        defender_roll=draw_roll,
+        defense_mode=AttackDefenseMode.COUNTERATTACK,
+    ) == AttackResolution.HIT
     assert evaluate_melee_attack_resolution(
         actor_roll=double_failure_roll,
         defender_roll=double_failure_roll,

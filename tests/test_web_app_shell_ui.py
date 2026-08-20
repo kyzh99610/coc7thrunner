@@ -7138,8 +7138,13 @@ def test_web_app_investigator_workspace_preserves_secret_boundary_and_action_gro
     assert f'action="/app/sessions/{session_id}/investigator/investigator-1/san-check"' not in html
     assert 'name="success_loss"' not in html
     assert 'name="failure_loss"' not in html
-    assert f'action="/app/sessions/{session_id}/investigator/investigator-1/melee-attack"' in html
-    assert f'action="/app/sessions/{session_id}/investigator/investigator-1/ranged-attack"' in html
+    assert "Keeper 监督战斗" in html
+    assert "不接受玩家手填数值" in html
+    assert f'action="/app/sessions/{session_id}/investigator/investigator-1/melee-attack"' not in html
+    assert f'action="/app/sessions/{session_id}/investigator/investigator-1/ranged-attack"' not in html
+    assert 'name="attack_target_value"' not in html
+    assert 'name="defense_target_value"' not in html
+    assert 'name="damage_expression"' not in html
     assert "当前角色没有急救或医学技能可用于紧急急救。" in html
     assert "林舟 的私人笔记" in html
     assert "周岚 的私人笔记" not in html
@@ -7216,7 +7221,7 @@ def test_web_app_keeper_actions_update_lifecycle_combat_and_wound_follow_up(
     )
 
     attack_response = client.post(
-        f"/app/sessions/{session_id}/investigator/investigator-2/melee-attack",
+        f"/playtest/sessions/{session_id}/investigator/investigator-2/melee-attack",
         data={
             "melee_target_actor_id": "investigator-1",
             "attack_label": "斗殴",
@@ -7229,7 +7234,7 @@ def test_web_app_keeper_actions_update_lifecycle_combat_and_wound_follow_up(
     assert attack_response.status_code == 200
 
     damage_response = client.post(
-        f"/app/sessions/{session_id}/investigator/investigator-2/damage-resolution",
+        f"/playtest/sessions/{session_id}/investigator/investigator-2/damage-resolution",
         data={
             "damage_target_actor_id": "investigator-1",
             "damage_expression": "1d6+1",
@@ -7319,7 +7324,7 @@ def test_web_app_investigator_actions_run_inside_shell(
     )
 
     attack_response = client.post(
-        f"/app/sessions/{session_id}/investigator/investigator-2/melee-attack",
+        f"/playtest/sessions/{session_id}/investigator/investigator-2/melee-attack",
         data={
             "melee_target_actor_id": "investigator-1",
             "attack_label": "斗殴",
@@ -7331,11 +7336,11 @@ def test_web_app_investigator_actions_run_inside_shell(
     )
     assert attack_response.status_code == 200
     attack_html = attack_response.text
-    assert "最近一次近战攻击" in attack_html
+    assert "最近一次攻击结果" in attack_html
     assert "已完成近战攻击判定" in attack_html
 
     damage_response = client.post(
-        f"/app/sessions/{session_id}/investigator/investigator-2/damage-resolution",
+        f"/playtest/sessions/{session_id}/investigator/investigator-2/damage-resolution",
         data={
             "damage_target_actor_id": "investigator-1",
             "damage_expression": "1d6+1",

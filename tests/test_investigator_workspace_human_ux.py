@@ -125,13 +125,17 @@ def test_investigator_workspace_first_turn_is_player_scoped_and_read_only(
     for action in (
         "skill-check",
         "attribute-check",
-        "melee-attack",
-        "ranged-attack",
     ):
         assert (
             f'method="post" action="/app/sessions/{session_id}/investigator/'
             f'investigator-1/{action}"'
         ) in html
+    assert "Keeper 监督战斗" in html
+    assert "不接受玩家手填数值" in html
+    assert "/melee-attack\"" not in html
+    assert "/ranged-attack\"" not in html
+    assert 'name="attack_target_value"' not in html
+    assert 'name="damage_expression"' not in html
     assert "会话尚未开始" in html
     assert "理智检定只能由 Keeper 在进行中的会话里发起" in html
     assert (
@@ -145,10 +149,10 @@ def test_investigator_workspace_first_turn_is_player_scoped_and_read_only(
     for field_name in (
         "skill_name",
         "attribute_name",
-        "melee_target_actor_id",
-        "ranged_target_actor_id",
     ):
         assert f'name="{field_name}"' in html
+    for field_name in ("melee_target_actor_id", "ranged_target_actor_id"):
+        assert f'name="{field_name}"' not in html
     assert "林舟 的私人笔记" in html
     assert "周岚 的私人笔记" not in html
     assert "周岚 的私有线索" not in html
