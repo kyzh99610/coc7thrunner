@@ -22,6 +22,16 @@ from coc_runner.domain.chase import (
     resolve_chase_gap_delta,
 )
 from coc_runner.domain.combat import CombatEndReason, CombatStatus
+from coc_runner.domain.character_state_adjustment import (
+    CHARACTER_STATE_ADJUSTMENT_HOUSE_RULE_REFERENCE,
+    COC7_CHARACTER_STATE_RULE_REFERENCE,
+    COC7_CHARACTER_STATE_SHEET_REFERENCE,
+    CharacterStateAdjustmentPlan,
+    CharacterStateAdjustmentValidationError,
+    KEEPER_CHARACTER_STATE_ADJUSTMENT_ACTION_TYPE,
+    MANAGED_WOUND_STATE_FIELDS,
+    plan_character_state_adjustment,
+)
 from coc_runner.domain.dice import (
     AttackDefenseMode,
     AttackResolution,
@@ -165,6 +175,9 @@ from coc_runner.domain.models import (
     KPDraftRequest,
     KeeperClueDiscoveryResolutionRequest,
     KeeperClueDiscoveryResolutionResponse,
+    KeeperCharacterStateAdjustmentRequest,
+    KeeperCharacterStateAdjustmentResponse,
+    KeeperCharacterStateSnapshot,
     KeeperCombinedSkillCheckPromptCancelRequest,
     KeeperCombinedSkillCheckPromptCancelResponse,
     KeeperCombinedSkillCheckPromptRequest,
@@ -13431,6 +13444,396 @@ class SessionService:
             authoritative_event=authoritative_event,
         )
 
+    @staticmethod
+    def _build_keeper_character_state_snapshot(
+        *,
+        participant: SessionParticipant,
+        character_state: SessionCharacterState,
+    ) -> KeeperCharacterStateSnapshot:
+        return KeeperCharacterStateSnapshot(
+            actor_id=participant.actor_id,
+            display_name=participant.display_name,
+            current_hit_points=character_state.current_hit_points,
+            max_hit_points=participant.character.max_hit_points,
+            current_magic_points=character_state.current_magic_points,
+            max_magic_points=participant.character.max_magic_points,
+            current_sanity=character_state.current_sanity,
+            maximum_sanity=max(
+                0,
+                99 - cthulhu_mythos_skill_value(participant.character.skills),
+            ),
+            current_luck=character_state.current_luck,
+            status_effects=list(character_state.status_effects),
+            temporary_conditions=list(character_state.temporary_conditions),
+        )
+
+    @staticmethod
+    def _build_keeper_character_state_adjustment_effects(
+        *,
+        actor_id: str,
+        plan: CharacterStateAdjustmentPlan,
+    ) -> ActionEffects:
+        effects = ActionEffects()
+        if any(
+            value is not None
+            for value in (
+                plan.current_hit_points,
+                plan.current_magic_points,
+                plan.current_sanity,
+                plan.current_luck,
+            )
+        ):
+            effects.character_stat_effects.append(
+                CharacterStatEffect(
+                    actor_id=actor_id,
+                    current_hit_points=plan.current_hit_points,
+                    current_magic_points=plan.current_magic_points,
+                    current_sanity=plan.current_sanity,
+                    current_luck=plan.current_luck,
+                )
+            )
+        if any(
+            (
+                plan.add_status_effect,
+                plan.remove_status_effect,
+                plan.add_temporary_condition,
+                plan.remove_temporary_condition,
+            )
+        ):
+            effects.status_effects.append(
+                StatusEffect(
+                    actor_id=actor_id,
+                    add_status_effects=(
+                        [plan.add_status_effect]
+                        if plan.add_status_effect is not None
+                        else []
+                    ),
+                    remove_status_effects=(
+                        [plan.remove_status_effect]
+                        if plan.remove_status_effect is not None
+                        else []
+                    ),
+                    add_temporary_conditions=(
+                        [plan.add_temporary_condition]
+                        if plan.add_temporary_condition is not None
+                        else []
+                    ),
+                    remove_temporary_conditions=(
+                        [plan.remove_temporary_condition]
+                        if plan.remove_temporary_condition is not None
+                        else []
+                    ),
+                )
+            )
+        return effects
+
+    @staticmethod
+    def _describe_keeper_character_state_adjustment(
+        *,
+        before: KeeperCharacterStateSnapshot,
+        plan: CharacterStateAdjustmentPlan,
+        language: LanguagePreference,
+    ) -> str:
+        parts: list[str] = []
+        if plan.current_hit_points is not None:
+            parts.append(f"HP {before.current_hit_points}→{plan.current_hit_points}")
+        if plan.current_magic_points is not None:
+            parts.append(
+                f"MP {before.current_magic_points}→{plan.current_magic_points}"
+            )
+        if plan.current_sanity is not None:
+            parts.append(f"SAN {before.current_sanity}→{plan.current_sanity}")
+        if plan.current_luck is not None:
+            parts.append(f"Luck {before.current_luck}→{plan.current_luck}")
+        status_label = "状态" if language == LanguagePreference.ZH_CN else "status"
+        temporary_label = (
+            "临时状态"
+            if language == LanguagePreference.ZH_CN
+            else "temporary condition"
+        )
+        if plan.add_status_effect is not None:
+            parts.append(f"{status_label} +{plan.add_status_effect}")
+        if plan.remove_status_effect is not None:
+            parts.append(f"{status_label} -{plan.remove_status_effect}")
+        if plan.add_temporary_condition is not None:
+            parts.append(f"{temporary_label} +{plan.add_temporary_condition}")
+        if plan.remove_temporary_condition is not None:
+            parts.append(f"{temporary_label} -{plan.remove_temporary_condition}")
+        separator = "；" if language == LanguagePreference.ZH_CN else "; "
+        return separator.join(parts)
+
+    def adjust_keeper_character_state(
+        self,
+        session_id: str,
+        target_actor_id: str,
+        request: KeeperCharacterStateAdjustmentRequest,
+    ) -> KeeperCharacterStateAdjustmentResponse:
+        session, effective_language, error_context = self._load_keeper_live_control_context(
+            session_id,
+            request,
+        )
+        error_context.update(
+            {
+                "target_actor_id": target_actor_id,
+                "expected_state_version": request.expected_state_version,
+            }
+        )
+        try:
+            if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+                raise ValueError(
+                    self._message(
+                        "keeper_character_state_session_unavailable",
+                        effective_language,
+                    )
+                )
+            if not request.adjustment_confirmed:
+                raise ValueError(
+                    self._message(
+                        "keeper_character_state_unconfirmed",
+                        effective_language,
+                    )
+                )
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            participant = next(
+                (
+                    item
+                    for item in session.participants
+                    if item.actor_id == target_actor_id
+                ),
+                None,
+            )
+            if participant is None:
+                raise LookupError(
+                    self._message(
+                        "keeper_character_state_target_not_found",
+                        effective_language,
+                        actor_id=target_actor_id,
+                    )
+                )
+            if participant.kind != ParticipantKind.HUMAN:
+                raise ValueError(
+                    self._message(
+                        "keeper_character_state_human_target_required",
+                        effective_language,
+                    )
+                )
+
+            current_time = datetime.now(timezone.utc)
+            character_state = self._ensure_character_state(
+                session,
+                actor_id=target_actor_id,
+                current_time=current_time,
+                language=effective_language,
+            )
+            before = self._build_keeper_character_state_snapshot(
+                participant=participant,
+                character_state=character_state,
+            )
+            try:
+                plan = plan_character_state_adjustment(
+                    current_hit_points=before.current_hit_points,
+                    max_hit_points=before.max_hit_points,
+                    current_magic_points=before.current_magic_points,
+                    max_magic_points=before.max_magic_points,
+                    current_sanity=before.current_sanity,
+                    maximum_sanity=before.maximum_sanity,
+                    current_luck=before.current_luck,
+                    status_effects=before.status_effects,
+                    temporary_conditions=before.temporary_conditions,
+                    target_hit_points=request.target_hit_points,
+                    target_magic_points=request.target_magic_points,
+                    target_sanity=request.target_sanity,
+                    target_luck=request.target_luck,
+                    add_status_effect=request.add_status_effect,
+                    remove_status_effect=request.remove_status_effect,
+                    add_temporary_condition=request.add_temporary_condition,
+                    remove_temporary_condition=request.remove_temporary_condition,
+                    hp_change_blocked_by_pending_damage=any(
+                        state.pending_damage_context is not None
+                        and state.pending_damage_context.target_actor_id
+                        == target_actor_id
+                        for state in session.character_states.values()
+                    ),
+                    hp_change_blocked_by_wound_workflow=any(
+                        bool(getattr(character_state, field_name))
+                        for field_name in MANAGED_WOUND_STATE_FIELDS
+                    ),
+                    san_change_blocked_by_pending_check=bool(
+                        pending_san_check_prompts(
+                            session.authoritative_actions,
+                            target_actor_id=target_actor_id,
+                        )
+                    ),
+                )
+            except CharacterStateAdjustmentValidationError as exc:
+                message_context = dict(exc.context)
+                if exc.code == "unchanged":
+                    message_context["name"] = participant.display_name
+                raise ValueError(
+                    self._message(
+                        f"keeper_character_state_{exc.code}",
+                        effective_language,
+                        **message_context,
+                    )
+                ) from exc
+
+            changed_fields = list(plan.changed_fields)
+            effects = self._build_keeper_character_state_adjustment_effects(
+                actor_id=target_actor_id,
+                plan=plan,
+            )
+
+            event_text = self._message(
+                "keeper_character_state_event",
+                effective_language,
+                name=participant.display_name,
+                summary=self._describe_keeper_character_state_adjustment(
+                    before=before,
+                    plan=plan,
+                    language=effective_language,
+                ),
+                reason=request.reason,
+            )
+            authoritative_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+                visible_to=[target_actor_id],
+                text=event_text,
+                structured_action={
+                    "type": KEEPER_CHARACTER_STATE_ADJUSTMENT_ACTION_TYPE,
+                    "control_type": "adjust_character_state",
+                    "target_actor_id": target_actor_id,
+                    "target_display_name": participant.display_name,
+                    "reason": request.reason,
+                    "changed_fields": list(changed_fields),
+                    "before": before.model_dump(mode="json"),
+                    "after": None,
+                    "manual_operator_confirmed": True,
+                    "rules_reference": COC7_CHARACTER_STATE_RULE_REFERENCE,
+                    "character_sheet_reference": COC7_CHARACTER_STATE_SHEET_REFERENCE,
+                    "house_rule_reference": (
+                        CHARACTER_STATE_ADJUSTMENT_HOUSE_RULE_REFERENCE
+                    ),
+                },
+                effects=effects,
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                review_summary=(
+                    "The Keeper explicitly confirmed a target-private character-state "
+                    "correction; no AI draft or automatic ruling was used."
+                ),
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._apply_authoritative_action(
+                session=session,
+                authoritative_action=authoritative_action,
+                event_type=EventType.MANUAL_ACTION,
+                language=effective_language,
+                current_time=current_time,
+            )
+            after = self._build_keeper_character_state_snapshot(
+                participant=participant,
+                character_state=character_state,
+            )
+            after_payload = after.model_dump(mode="json")
+            authoritative_action.structured_action["after"] = after_payload
+            authoritative_event.structured_payload["after"] = after_payload
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=target_actor_id,
+                current_time=current_time,
+                details={
+                    "control_type": "adjust_character_state",
+                    "target_actor_id": target_actor_id,
+                    "changed_fields": list(changed_fields),
+                    "before": before.model_dump(mode="json"),
+                    "after": after_payload,
+                    "reason": request.reason,
+                },
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_character_state_adjusted",
+                language=effective_language,
+            )
+        except LookupError as exc:
+            message = (
+                exc.args[0]
+                if exc.args and isinstance(exc.args[0], str)
+                else self._message(
+                    "keeper_character_state_target_not_found",
+                    effective_language,
+                    actor_id=target_actor_id,
+                )
+            )
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="keeper_character_state_target_not_found",
+                    message=message,
+                    scope="keeper_character_state_target",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            message = (
+                exc.args[0]
+                if exc.args and isinstance(exc.args[0], str)
+                else self._message("state_conflict", effective_language)
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="keeper_character_state_conflict",
+                    message=message,
+                    scope="keeper_character_state_version",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = (
+                exc.args[0]
+                if exc.args and isinstance(exc.args[0], str)
+                else self._message(
+                    "keeper_character_state_invalid",
+                    effective_language,
+                )
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="keeper_character_state_invalid",
+                    message=message,
+                    scope="keeper_character_state_request",
+                    **error_context,
+                )
+            ) from exc
+        return KeeperCharacterStateAdjustmentResponse(
+            message=self._message(
+                "keeper_character_state_recorded",
+                effective_language,
+                name=participant.display_name,
+            ),
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            target_actor_id=target_actor_id,
+            target_display_name=participant.display_name,
+            changed_fields=changed_fields,
+            before=before,
+            after=after,
+            authoritative_event=authoritative_event,
+        )
+
     def update_keeper_npc_state(
         self,
         session_id: str,
@@ -19661,6 +20064,28 @@ class SessionService:
             "keeper_clue_discovery_receipt_invalid": "检定回执缺少可验证的最终掷骰结果。",
             "keeper_clue_discovery_recorded": "已由 Keeper 裁定线索发现结果；玩家声明现已完成。",
             "keeper_clue_discovery_invalid": "线索发现裁定无效。",
+            "keeper_character_state_session_unavailable": "只有进行中或已暂停的会话才能修正调查员当前状态。",
+            "keeper_character_state_unconfirmed": "请先明确确认这次人物当前状态修正。",
+            "keeper_character_state_target_not_found": "找不到调查员：{actor_id}。",
+            "keeper_character_state_human_target_required": "当前入口只允许修正真人调查员；AI 测试角色请使用隔离测试工具。",
+            "keeper_character_state_hp_above_max": "HP 不能高于人物卡上限 {maximum}。",
+            "keeper_character_state_mp_above_max": "MP 不能高于人物卡上限 {maximum}。",
+            "keeper_character_state_san_above_max": "SAN 不能高于当前克苏鲁神话技能限定的上限 {maximum}。",
+            "keeper_character_state_pending_damage": "该调查员仍有一次命中后的伤害待结算；请先完成或撤销伤害流程。",
+            "keeper_character_state_wound_workflow_active": "该调查员正处于重伤、昏迷、濒死、稳定或死亡流程；HP 变化必须使用专用伤势/恢复控件。",
+            "keeper_character_state_zero_hp_requires_wound_workflow": "将 HP 调整为 0 会触发伤势后续，必须使用专用伤害与伤势裁定流程。",
+            "keeper_character_state_pending_san": "该调查员仍有待执行的 SAN 检定；请先完成或取消该检定。",
+            "keeper_character_state_reserved_label": "“{label}”由伤势或 SAN 后续专用流程管理，不能从通用状态修正入口增删。",
+            "keeper_character_state_same_status_operation": "同一个常驻状态不能在一次修正中同时添加和移除。",
+            "keeper_character_state_same_condition_operation": "同一个临时状态不能在一次修正中同时添加和移除。",
+            "keeper_character_state_status_exists": "常驻状态“{label}”已经存在。",
+            "keeper_character_state_status_missing": "找不到要移除的常驻状态“{label}”。",
+            "keeper_character_state_condition_exists": "临时状态“{label}”已经存在。",
+            "keeper_character_state_condition_missing": "找不到要移除的临时状态“{label}”。",
+            "keeper_character_state_unchanged": "{name} 的人物当前状态没有变化。",
+            "keeper_character_state_event": "Keeper 已修正 {name} 的人物当前状态：{summary}。原因：{reason}",
+            "keeper_character_state_recorded": "已由 Keeper 修正 {name} 的人物当前状态。",
+            "keeper_character_state_invalid": "人物当前状态修正无效。",
             "keeper_npc_state_session_unavailable": "只有进行中或已暂停的会话才能更新 NPC 状态。",
             "keeper_npc_state_unconfirmed": "请先明确确认这次 NPC 状态更新。",
             "keeper_npc_state_not_found": "找不到 NPC：{npc_id}。",
@@ -20114,6 +20539,28 @@ class SessionService:
             "keeper_clue_discovery_receipt_invalid": "The rule receipt lacks a verifiable effective roll result.",
             "keeper_clue_discovery_recorded": "The Keeper resolved the clue discovery; the player declaration is complete.",
             "keeper_clue_discovery_invalid": "The clue discovery ruling is invalid.",
+            "keeper_character_state_session_unavailable": "Only active or paused sessions accept investigator state corrections.",
+            "keeper_character_state_unconfirmed": "Explicitly confirm this character-state correction first.",
+            "keeper_character_state_target_not_found": "Investigator {actor_id} was not found.",
+            "keeper_character_state_human_target_required": "This control only adjusts human investigators; use isolated test tooling for AI test actors.",
+            "keeper_character_state_hp_above_max": "HP cannot exceed the character-sheet maximum of {maximum}.",
+            "keeper_character_state_mp_above_max": "MP cannot exceed the character-sheet maximum of {maximum}.",
+            "keeper_character_state_san_above_max": "SAN cannot exceed the current Cthulhu Mythos-adjusted maximum of {maximum}.",
+            "keeper_character_state_pending_damage": "This investigator still has damage pending after a hit; resolve or cancel that damage workflow first.",
+            "keeper_character_state_wound_workflow_active": "This investigator is in a major-wound, unconscious, dying, stable, or death workflow; change HP through the dedicated wound controls.",
+            "keeper_character_state_zero_hp_requires_wound_workflow": "Setting HP to zero requires the dedicated damage and wound-ruling workflow.",
+            "keeper_character_state_pending_san": "This investigator still has a pending SAN check; resolve or cancel it first.",
+            "keeper_character_state_reserved_label": "{label} is managed by the dedicated wound or SAN-aftermath workflow and cannot be changed here.",
+            "keeper_character_state_same_status_operation": "The same persistent status cannot be added and removed in one correction.",
+            "keeper_character_state_same_condition_operation": "The same temporary condition cannot be added and removed in one correction.",
+            "keeper_character_state_status_exists": "Persistent status {label} already exists.",
+            "keeper_character_state_status_missing": "Persistent status {label} was not found for removal.",
+            "keeper_character_state_condition_exists": "Temporary condition {label} already exists.",
+            "keeper_character_state_condition_missing": "Temporary condition {label} was not found for removal.",
+            "keeper_character_state_unchanged": "Character state for {name} is unchanged.",
+            "keeper_character_state_event": "The Keeper corrected {name}'s current character state: {summary}. Reason: {reason}",
+            "keeper_character_state_recorded": "The Keeper corrected the current character state for {name}.",
+            "keeper_character_state_invalid": "The character-state correction is invalid.",
             "keeper_npc_state_session_unavailable": "Only active or paused sessions accept NPC state updates.",
             "keeper_npc_state_unconfirmed": "Explicitly confirm this NPC state update first.",
             "keeper_npc_state_not_found": "NPC {npc_id} was not found.",

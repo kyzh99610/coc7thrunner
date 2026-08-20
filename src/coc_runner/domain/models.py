@@ -3561,6 +3561,74 @@ class KeeperLiveControlRequest(BaseModel):
     language_preference: LanguagePreference | None = None
 
 
+class KeeperCharacterStateAdjustmentRequest(KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1)
+    target_hit_points: int = Field(ge=0)
+    target_magic_points: int = Field(ge=0)
+    target_sanity: int = Field(ge=0, le=99)
+    target_luck: int = Field(ge=0, le=99)
+    add_status_effect: str | None = Field(default=None, min_length=1, max_length=120)
+    remove_status_effect: str | None = Field(default=None, min_length=1, max_length=120)
+    add_temporary_condition: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+    )
+    remove_temporary_condition: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+    )
+    reason: str = Field(min_length=5, max_length=300)
+    adjustment_confirmed: bool
+
+    @field_validator(
+        "add_status_effect",
+        "remove_status_effect",
+        "add_temporary_condition",
+        "remove_temporary_condition",
+        "reason",
+    )
+    @classmethod
+    def normalize_character_state_adjustment_text(
+        cls,
+        value: str | None,
+    ) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("character state adjustment text must not be blank")
+        return normalized
+
+
+class KeeperCharacterStateSnapshot(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    display_name: str = Field(min_length=1, max_length=80)
+    current_hit_points: int = Field(ge=0)
+    max_hit_points: int = Field(ge=1)
+    current_magic_points: int = Field(ge=0)
+    max_magic_points: int = Field(ge=1)
+    current_sanity: int = Field(ge=0, le=99)
+    maximum_sanity: int = Field(ge=0, le=99)
+    current_luck: int = Field(ge=0, le=99)
+    status_effects: list[str] = Field(default_factory=list)
+    temporary_conditions: list[str] = Field(default_factory=list)
+
+
+class KeeperCharacterStateAdjustmentResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    target_display_name: str = Field(min_length=1, max_length=80)
+    changed_fields: list[str] = Field(min_length=1)
+    before: KeeperCharacterStateSnapshot
+    after: KeeperCharacterStateSnapshot
+    authoritative_event: SessionEvent
+
+
 class KeeperClueRevealRequest(KeeperLiveControlRequest):
     expected_state_version: int = Field(ge=1)
     reveal_confirmed: bool

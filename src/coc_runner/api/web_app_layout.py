@@ -8513,6 +8513,15 @@ a {
 .surface-grid {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 }
+.keeper-character-state-control {
+  grid-column: 1 / -1;
+}
+.keeper-character-state-grid {
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+}
+.keeper-character-state-card .compact-form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .surface h2 {
   margin: 0 0 10px;
   font-size: 22px;
@@ -9575,6 +9584,10 @@ code,
   .page-head .toolbar,
   .metric-grid,
   .surface-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .keeper-character-state-grid,
+  .keeper-character-state-card .compact-form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .page-head .button-link,

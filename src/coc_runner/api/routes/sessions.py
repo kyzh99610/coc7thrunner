@@ -38,6 +38,8 @@ from coc_runner.domain.models import (
     InvestigatorClueShareRequestResponse,
     InvestigatorView,
     KPDraftRequest,
+    KeeperCharacterStateAdjustmentRequest,
+    KeeperCharacterStateAdjustmentResponse,
     KeeperClueDiscoveryResolutionRequest,
     KeeperClueDiscoveryResolutionResponse,
     KeeperGroupSkillCheckResolutionRequest,
@@ -788,6 +790,41 @@ def resolve_keeper_clue_discovery(
 ) -> KeeperClueDiscoveryResolutionResponse:
     try:
         return service.resolve_keeper_clue_discovery(session_id, clue_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/investigators/{actor_id}/character-state",
+    response_model=KeeperCharacterStateAdjustmentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def adjust_keeper_character_state(
+    session_id: str,
+    actor_id: str,
+    request: KeeperCharacterStateAdjustmentRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperCharacterStateAdjustmentResponse:
+    try:
+        return service.adjust_keeper_character_state(session_id, actor_id, request)
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

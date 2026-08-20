@@ -106,6 +106,11 @@ from coc_runner.application.player_turn_resolution import (
 )
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.combat import CombatEndReason, CombatStatus
+from coc_runner.domain.character_state_adjustment import (
+    CHARACTER_STATE_ADJUSTMENT_HOUSE_RULE_REFERENCE,
+    COC7_CHARACTER_STATE_RULE_REFERENCE,
+    COC7_CHARACTER_STATE_SHEET_REFERENCE,
+)
 from coc_runner.domain.clue_discovery import (
     CLUE_DISCOVERY_HOUSE_RULE_REFERENCE,
     COC7_CLUE_DISCOVERY_RULE_REFERENCE,
@@ -127,6 +132,7 @@ from coc_runner.domain.character_creation import (
     calculate_occupation_skill_point_budget,
     resolve_expected_skill_base_value,
 )
+from coc_runner.domain.development import cthulhu_mythos_skill_value
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
@@ -199,6 +205,7 @@ from coc_runner.domain.models import (
     KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
     KeeperClueDiscoveryResolutionRequest,
     KeeperClueRevealRequest,
+    KeeperCharacterStateAdjustmentRequest,
     KeeperCombinedSkillCheckPromptCancelRequest,
     KeeperCombinedSkillCheckPromptRequest,
     KeeperOpposedCheckPromptCancelRequest,
@@ -13217,6 +13224,159 @@ def _render_keeper_npc_state_controls(
     """
 
 
+def _render_keeper_character_state_adjustment_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+    participant_by_id: dict[str, dict[str, Any]],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_status = str(snapshot.get("status") or "")
+    character_states = snapshot.get("character_states") or {}
+    cards: list[str] = []
+    for actor_id, participant in participant_by_id.items():
+        if str(participant.get("kind") or "") != "human":
+            continue
+        state = character_states.get(actor_id) or {}
+        character = participant.get("character") or {}
+        attributes = character.get("attributes") or {}
+        max_hit_points = int(
+            character.get("max_hit_points")
+            or (int(attributes.get("constitution") or 0) + int(attributes.get("size") or 0))
+            // 10
+            or 1
+        )
+        max_magic_points = int(
+            character.get("max_magic_points")
+            or int(attributes.get("power") or 0) // 5
+            or 1
+        )
+        maximum_sanity = max(
+            0,
+            99
+            - cthulhu_mythos_skill_value(
+                {
+                    str(name): int(value)
+                    for name, value in (character.get("skills") or {}).items()
+                }
+            ),
+        )
+        current_hit_points = int(
+            state.get("current_hit_points")
+            if state.get("current_hit_points") is not None
+            else max_hit_points
+        )
+        current_magic_points = int(
+            state.get("current_magic_points")
+            if state.get("current_magic_points") is not None
+            else max_magic_points
+        )
+        current_sanity = int(
+            state.get("current_sanity")
+            if state.get("current_sanity") is not None
+            else int(attributes.get("power") or 0)
+        )
+        current_luck = int(state.get("current_luck") or 0)
+        status_effects = [
+            str(value)
+            for value in state.get("status_effects") or []
+            if str(value).strip()
+        ]
+        temporary_conditions = [
+            str(value)
+            for value in state.get("temporary_conditions") or []
+            if str(value).strip()
+        ]
+        state_labels = [
+            *[f"常驻：{value}" for value in status_effects],
+            *[f"临时：{value}" for value in temporary_conditions],
+        ]
+        state_copy = " · ".join(state_labels) if state_labels else "无自定义状态"
+        wound_workflow_active = any(
+            bool(state.get(field_name))
+            for field_name in (
+                "heavy_wound_active",
+                "is_unconscious",
+                "is_dying",
+                "is_stable",
+                "rescue_window_open",
+                "death_confirmed",
+            )
+        )
+        workflow_note = (
+            '<p class="callout warn">当前有伤势后续状态：HP 修正已锁定，请使用专用伤势/恢复控件。</p>'
+            if wound_workflow_active
+            else ""
+        )
+        if session_status not in {
+            SessionStatus.ACTIVE.value,
+            SessionStatus.PAUSED.value,
+        }:
+            controls = '<p class="meta-line">只有进行中或已暂停的会话才能修正人物当前状态。</p>'
+        else:
+            controls = f"""
+              <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/investigators/{escape(actor_id, quote=True)}/character-state">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                <div class="form-grid compact-form-grid">
+                  <label>当前 HP（上限 {escape(str(max_hit_points))}）
+                    <input type="number" name="target_hit_points" value="{escape(str(current_hit_points), quote=True)}" min="0" max="{escape(str(max_hit_points), quote=True)}" required />
+                  </label>
+                  <label>当前 SAN（上限 {escape(str(maximum_sanity))}）
+                    <input type="number" name="target_sanity" value="{escape(str(current_sanity), quote=True)}" min="0" max="{escape(str(maximum_sanity), quote=True)}" required />
+                  </label>
+                  <label>当前 MP（上限 {escape(str(max_magic_points))}）
+                    <input type="number" name="target_magic_points" value="{escape(str(current_magic_points), quote=True)}" min="0" max="{escape(str(max_magic_points), quote=True)}" required />
+                  </label>
+                  <label>当前 Luck（0–99）
+                    <input type="number" name="target_luck" value="{escape(str(current_luck), quote=True)}" min="0" max="99" required />
+                  </label>
+                </div>
+                <div class="form-grid compact-form-grid">
+                  <label>添加常驻状态（可选）
+                    <input type="text" name="add_status_effect" maxlength="120" placeholder="例如：脚踝扭伤" />
+                  </label>
+                  <label>移除常驻状态（可选）
+                    <input type="text" name="remove_status_effect" maxlength="120" placeholder="填写现有状态的完整名称" />
+                  </label>
+                  <label>添加临时状态（可选）
+                    <input type="text" name="add_temporary_condition" maxlength="120" placeholder="例如：被雨水浸透" />
+                  </label>
+                  <label>移除临时状态（可选）
+                    <input type="text" name="remove_temporary_condition" maxlength="120" placeholder="填写现有状态的完整名称" />
+                  </label>
+                </div>
+                <label>修正原因（目标调查员可见）
+                  <textarea name="reason" minlength="5" maxlength="300" rows="2" required placeholder="例如：录入人物卡时 HP 少记了 1 点；按刚才的桌面裁定修正。"></textarea>
+                </label>
+                <label class="checkbox-row"><input type="checkbox" name="adjustment_confirmed" value="true" required /> Keeper 确认这是人工裁定或录入纠错，并理解它会写入正式会话历史</label>
+                <button class="button-button secondary" type="submit">确认人物状态修正</button>
+              </form>
+            """
+        cards.append(
+            f"""
+            <article class="list-card keeper-character-state-card" data-actor-id="{escape(actor_id, quote=True)}">
+              <div class="list-head"><h4>{escape(str(participant.get('display_name') or actor_id))}</h4><span class="tag">目标私密</span></div>
+              <p><strong>HP {escape(str(current_hit_points))}/{escape(str(max_hit_points))}</strong> · SAN {escape(str(current_sanity))}/{escape(str(maximum_sanity))} · MP {escape(str(current_magic_points))}/{escape(str(max_magic_points))} · Luck {escape(str(current_luck))}</p>
+              <p class="meta-line">{escape(state_copy)}</p>
+              {workflow_note}
+              {controls}
+            </article>
+            """
+        )
+    cards_html = "".join(cards) or '<p class="empty">当前会话没有可修正的真人调查员。</p>'
+    return f"""
+      <article id="keeper-character-state-adjustment" class="list-card keeper-character-state-control">
+        <div class="list-head"><h3>人物当前状态修正</h3><span class="tag">Keeper 明确确认</span></div>
+        <p>用于处理线下桌面裁定、导入纠错和意外行动造成的 HP、SAN、MP、Luck 或自定义状态变化；每次修正都会留下目标私密的 before/after 记录。</p>
+        <p class="helper">规则锚点：{escape(COC7_CHARACTER_STATE_RULE_REFERENCE)}；{escape(COC7_CHARACTER_STATE_SHEET_REFERENCE)}；{escape(CHARACTER_STATE_ADJUSTMENT_HOUSE_RULE_REFERENCE)}。</p>
+        <p class="meta-line">重伤、死亡、昏迷、濒死与“理智后续”由专用流程管理；待结算伤害会锁住 HP，待执行 SAN 检定会锁住 SAN。不会调用 AI，不会替玩家行动，其他调查员看不到修正原因。</p>
+        <div class="card-list keeper-character-state-grid">{cards_html}</div>
+      </article>
+    """
+
+
 def _render_magic_point_recovery_cards(
     *,
     character_states: dict[str, dict[str, Any]],
@@ -13604,6 +13764,29 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 f"state_version：{payload.get('state_version') or '—'}",
                 "线索现在会出现在调查员已知信息中；相关 beat、场景门槛与 Keeper prompt 已按模组确定性规则重新计算。",
                 "没有调用 AI，也没有自动裁定玩家声明或推进游戏内时钟。",
+            ],
+        )
+    if kind == "keeper_character_state":
+        before = payload.get("before") or {}
+        after = payload.get("after") or {}
+        return _render_feedback_panel(
+            title="人物当前状态已由 Keeper 修正",
+            lines=[
+                str(payload.get("message") or ""),
+                f"调查员：{payload.get('target_display_name') or payload.get('target_actor_id') or '—'}",
+                (
+                    "HP "
+                    f"{before.get('current_hit_points')}→{after.get('current_hit_points')} · "
+                    "SAN "
+                    f"{before.get('current_sanity')}→{after.get('current_sanity')} · "
+                    "MP "
+                    f"{before.get('current_magic_points')}→{after.get('current_magic_points')} · "
+                    "Luck "
+                    f"{before.get('current_luck')}→{after.get('current_luck')}"
+                ),
+                f"变更字段：{', '.join(payload.get('changed_fields') or [])}",
+                f"state_version：{payload.get('state_version') or '—'}",
+                "该记录只对 Keeper 与目标调查员可见；没有调用 AI，也没有绕过伤势或 SAN 专用流程。",
             ],
         )
     if kind == "keeper_npc_state":
@@ -15598,6 +15781,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_clue_reveal_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_npc_social_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_npc_state_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_character_state_adjustment_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_purchase_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
             {_render_keeper_development_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_combat_controls(session_id=session_id, snapshot=snapshot, participant_by_id=participant_by_id)}
@@ -24056,6 +24240,69 @@ async def web_app_keeper_resolve_clue_discovery(
             notice=response.message,
             action_result={
                 "kind": "keeper_clue_discovery",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/investigators/{actor_id}/character-state",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_adjust_character_state(
+    session_id: str,
+    actor_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.adjust_keeper_character_state(
+            session_id,
+            actor_id,
+            KeeperCharacterStateAdjustmentRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                target_hit_points=int(form.get("target_hit_points") or 0),
+                target_magic_points=int(form.get("target_magic_points") or 0),
+                target_sanity=int(form.get("target_sanity") or 0),
+                target_luck=int(form.get("target_luck") or 0),
+                add_status_effect=(
+                    _normalize_form_text(form.get("add_status_effect")) or None
+                ),
+                remove_status_effect=(
+                    _normalize_form_text(form.get("remove_status_effect")) or None
+                ),
+                add_temporary_condition=(
+                    _normalize_form_text(form.get("add_temporary_condition"))
+                    or None
+                ),
+                remove_temporary_condition=(
+                    _normalize_form_text(form.get("remove_temporary_condition"))
+                    or None
+                ),
+                reason=_normalize_form_text(form.get("reason")) or "",
+                adjustment_confirmed=(
+                    _normalize_form_text(form.get("adjustment_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "keeper_character_state",
                 "payload": response.model_dump(mode="json"),
             },
         )
