@@ -248,6 +248,7 @@ from coc_runner.domain.models import (
     KeeperGroupSkillCheckResolutionRequest,
     KeeperNpcStateRequest,
     KeeperNpcAttackDeclarationRequest,
+    KeeperNpcFirearmReloadRequest,
     KeeperCombatNpcDistanceRequest,
     KeeperNpcSocialResolutionRequest,
     KeeperPromptStatus,
@@ -15397,10 +15398,12 @@ def _render_keeper_combat_controls(
             ).get("firearm_profile")
             if isinstance(firearm_profile, dict):
                 firearm_status = (
-                    "故障"
-                    if runtime.get("firearm_malfunctioned")
-                    else f"装填 {runtime.get('firearm_loaded_ammo', '—')}/{firearm_profile.get('magazine_capacity', '—')}"
+                    f"装填 {runtime.get('firearm_loaded_ammo', '—')}/"
+                    f"{firearm_profile.get('magazine_capacity', '—')}"
+                    f" · 备用 {runtime.get('firearm_reserve_ammo', '—')}"
                 )
+                if runtime.get("firearm_malfunctioned"):
+                    firearm_status = f"故障 · {firearm_status}"
                 detail += (
                     f" · {firearm_profile.get('name') or 'NPC 枪械'} · {firearm_status}"
                 )
@@ -15471,33 +15474,45 @@ def _render_keeper_combat_controls(
               <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
               <label>攻击目标<select name="target_actor_id" required>{target_options}</select></label>
         """
-        melee_form = f"""
+        melee_form = (
+            f"""
             <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
               {shared_attack_fields}
               <input type="hidden" name="attack_mode" value="melee" />
               <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认由 {escape(current_actor_name)} 发起本回合近战攻击</label>
               <button class="button-button secondary" type="submit">声明 NPC 攻击并等待目标选择防御</button>
             </form>
-        """
+            """
+            if target_options
+            else '<p class="empty">当前没有仍可回应攻击的人类调查员。</p>'
+        )
         firearm_form = ""
+        reload_form = ""
         if isinstance(current_firearm, dict):
             loaded_ammo = int(current_runtime.get("firearm_loaded_ammo") or 0)
+            reserve_ammo = int(current_runtime.get("firearm_reserve_ammo") or 0)
+            magazine_capacity = int(current_firearm.get("magazine_capacity") or 0)
             malfunctioned = bool(current_runtime.get("firearm_malfunctioned"))
             distance = (combat_context.get("npc_distance_feet") or {}).get(
                 current_actor_id
             )
             firearm_name = str(current_firearm.get("name") or "NPC 枪械")
-            if loaded_ammo > 0 and not malfunctioned and distance is not None:
+            if (
+                loaded_ammo > 0
+                and not malfunctioned
+                and distance is not None
+                and target_options
+            ):
                 firearm_form = f"""
                   <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
                     {shared_attack_fields}
                     <input type="hidden" name="attack_mode" value="firearm" />
-                    <p><strong>{escape(firearm_name)}</strong> · 单发 · 当前距离 {escape(str(distance))} 英尺 · 装填 {loaded_ammo}/{escape(str(current_firearm.get('magazine_capacity') or '—'))}</p>
+                    <p><strong>{escape(firearm_name)}</strong> · 单发 · 当前距离 {escape(str(distance))} 英尺 · 装填 {loaded_ammo}/{magazine_capacity} · 备用 {reserve_ammo}</p>
                     <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认使用剧本复核的枪械资料单发射击</label>
                     <button class="button-button" type="submit">声明 NPC 单发枪击并等待目标决定是否卧倒</button>
                   </form>
                 """
-            else:
+            elif malfunctioned or loaded_ammo <= 0 or distance is None:
                 unavailable_reason = (
                     "枪械已故障"
                     if malfunctioned
@@ -15509,10 +15524,23 @@ def _render_keeper_combat_controls(
                     f'<p class="empty">{escape(firearm_name)} 当前不可射击：'
                     f'{escape(unavailable_reason)}。</p>'
                 )
+            if (
+                not malfunctioned
+                and loaded_ammo < magazine_capacity
+                and reserve_ammo > 0
+            ):
+                reload_form = f"""
+                  <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-firearm/reload">
+                    <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                    <input type="hidden" name="npc_id" value="{escape(current_actor_id, quote=True)}" />
+                    <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                    <p><strong>{escape(firearm_name)}</strong> · 装填 {loaded_ammo}/{magazine_capacity} · 备用 {reserve_ammo}</p>
+                    <label class="checkbox-row"><input type="checkbox" name="reload_confirmed" value="true" required /> Keeper 确认由 {escape(current_actor_name)} 用本回合完整行动装填</label>
+                    <button class="button-button ghost" type="submit">用完整行动装填 NPC 枪械</button>
+                  </form>
+                """
         npc_action_controls = (
-            f"<h4>NPC 本回合行动</h4>{melee_form}{firearm_form}"
-            if target_options
-            else '<p class="empty">当前没有仍可回应攻击的人类调查员。</p>'
+            f"<h4>NPC 本回合行动</h4>{melee_form}{firearm_form}{reload_form}"
         )
     elif current_actor_kind == CombatActorKind.NPC.value:
         npc_action_controls = '<p class="meta-line">该 NPC 本回合行动已经结算，可以推进顺序。</p>'
@@ -24908,6 +24936,58 @@ async def web_app_keeper_npc_attack_declare(
             notice=response.message,
             action_result={
                 "kind": "npc_attack_declaration",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/combat/npc-firearm/reload",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_npc_firearm_reload(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.reload_keeper_npc_firearm(
+            session_id,
+            KeeperNpcFirearmReloadRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                npc_id=_normalize_form_text(form.get("npc_id")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+                reload_confirmed=(
+                    _normalize_form_text(form.get("reload_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "npc_firearm_reload",
                 "payload": response.model_dump(mode="json"),
             },
         )

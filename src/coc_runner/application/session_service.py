@@ -245,6 +245,8 @@ from coc_runner.domain.models import (
     KeeperNpcStateResponse,
     KeeperNpcAttackDeclarationRequest,
     KeeperNpcAttackDeclarationResponse,
+    KeeperNpcFirearmReloadRequest,
+    KeeperNpcFirearmReloadResponse,
     KeeperCombatNpcDistanceRequest,
     KeeperCombatNpcDistanceResponse,
     KeeperNpcSocialResolutionRequest,
@@ -8643,6 +8645,132 @@ class SessionService:
             state_version=session.state_version,
             language_preference=effective_language,
             pending_attack=pending,
+            combat_context=combat,
+        )
+
+    def reload_keeper_npc_firearm(
+        self,
+        session_id: str,
+        request: KeeperNpcFirearmReloadRequest,
+    ) -> KeeperNpcFirearmReloadResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="npc_firearm_reload_operator_not_authorized",
+                message="只有本局 Keeper 可以确认 NPC 枪械装填。",
+                scope="npc_firearm_reload_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以确认 NPC 枪械装填。")
+        if not request.reload_confirmed:
+            raise ValueError("Keeper 必须明确确认 NPC 用本回合装填枪械。")
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        self._require_current_combat_entry(
+            combat,
+            actor_id=request.npc_id,
+            actor_kind=CombatActorKind.NPC,
+        )
+        if combat.current_turn_action_recorded:
+            raise ConflictError("当前 NPC 行动位已经完成。")
+        if combat.pending_npc_attack is not None:
+            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+        npc, profile, npc_runtime = self._require_combat_npc(session, request.npc_id)
+        if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+        firearm = profile.firearm_profile
+        if firearm is None:
+            raise ValueError(f"{npc.name} 没有经过 Keeper 复核的枪械资料。")
+        if npc_runtime.firearm_malfunctioned:
+            raise ConflictError("故障武器不能通过装填恢复，需按故障规则另行处理。")
+        if (
+            npc_runtime.firearm_loaded_ammo is None
+            or npc_runtime.firearm_reserve_ammo is None
+        ):
+            raise ValueError("NPC 枪械弹药状态尚未初始化。")
+        available_space = firearm.magazine_capacity - npc_runtime.firearm_loaded_ammo
+        rounds_loaded = min(available_space, npc_runtime.firearm_reserve_ammo)
+        if rounds_loaded <= 0:
+            raise ConflictError("该 NPC 枪械无需装填，或已没有登记的备用弹药。")
+
+        current_time = datetime.now(timezone.utc)
+        npc_runtime.firearm_loaded_ammo += rounds_loaded
+        npc_runtime.firearm_reserve_ammo -= rounds_loaded
+        combat.current_turn_action_recorded = True
+        event_text = f"Keeper 确认 {npc.name} 用一个完整行动为 {firearm.name} 装填。"
+        public_payload = {
+            "control_type": "keeper_npc_firearm_reload",
+            "npc_id": npc.npc_id,
+            "weapon_id": firearm.weapon_id,
+            "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+        }
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload=public_payload,
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "keeper_npc_firearm_reload",
+                    **public_payload,
+                    "rounds_loaded": rounds_loaded,
+                    "firearm_loaded_ammo": npc_runtime.firearm_loaded_ammo,
+                    "firearm_reserve_ammo": npc_runtime.firearm_reserve_ammo,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_npc_firearm_reloaded",
+            language=effective_language,
+        )
+        return KeeperNpcFirearmReloadResponse(
+            message=event_text,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            npc_id=npc.npc_id,
+            npc_name=npc.name,
+            weapon_id=firearm.weapon_id,
+            weapon_name=firearm.name,
+            rounds_loaded=rounds_loaded,
+            loaded_ammo=npc_runtime.firearm_loaded_ammo,
+            reserve_ammo=npc_runtime.firearm_reserve_ammo,
             combat_context=combat,
         )
 

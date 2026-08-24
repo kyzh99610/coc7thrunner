@@ -852,6 +852,7 @@ class ScenarioNpcFirearmProfile(BaseModel):
     attacks_per_round: str = Field(default="1", min_length=1, max_length=20)
     magazine_capacity: int = Field(ge=1, le=500)
     starting_loaded_ammo: int = Field(ge=0, le=500)
+    starting_reserve_ammo: int = Field(default=0, ge=0, le=5000)
     malfunction_threshold: int = Field(ge=1, le=100)
     source_anchor: str | None = Field(default=None, max_length=160)
 
@@ -3354,6 +3355,29 @@ class KeeperNpcAttackDeclarationResponse(BaseModel):
     state_version: int
     language_preference: LanguagePreference
     pending_attack: PendingNpcAttack
+    combat_context: CombatContext
+
+
+class KeeperNpcFirearmReloadRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    npc_id: str = Field(min_length=1, max_length=120)
+    expected_state_version: int = Field(ge=1)
+    reload_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperNpcFirearmReloadResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    npc_id: str
+    npc_name: str
+    weapon_id: str
+    weapon_name: str
+    rounds_loaded: int = Field(ge=1, le=500)
+    loaded_ammo: int = Field(ge=1, le=500)
+    reserve_ammo: int = Field(ge=0, le=5000)
     combat_context: CombatContext
 
 

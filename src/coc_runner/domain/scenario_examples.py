@@ -1068,6 +1068,7 @@ def build_fog_harbor_bells_scenario() -> ScenarioScaffold:
                         attacks_per_round="1(3)",
                         magazine_capacity=6,
                         starting_loaded_ammo=6,
+                        starting_reserve_ammo=12,
                         malfunction_threshold=100,
                         source_anchor="COC七版规则空白卡.xlsx 人物卡!B54:AJ56",
                     ),

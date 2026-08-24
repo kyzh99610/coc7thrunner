@@ -482,6 +482,8 @@ class ScenarioRuntimeService:
             )
             if firearm_profile is not None and runtime.firearm_loaded_ammo is None:
                 runtime.firearm_loaded_ammo = firearm_profile.starting_loaded_ammo
+            if firearm_profile is not None and runtime.firearm_reserve_ammo is None:
+                runtime.firearm_reserve_ammo = firearm_profile.starting_reserve_ammo
             runtime.stance = session.progress_state.npc_attitudes.get(npc.npc_id, runtime.stance)
             if runtime.active_scene_id != canonical_state.active_scene_id:
                 runtime.present_in_scene = False

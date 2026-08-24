@@ -640,6 +640,12 @@ class NpcRuntimeState(BaseModel):
         le=500,
         exclude_if=lambda value: value is None,
     )
+    firearm_reserve_ammo: int | None = Field(
+        default=None,
+        ge=0,
+        le=5000,
+        exclude_if=lambda value: value is None,
+    )
     firearm_malfunctioned: bool = Field(
         default=False,
         exclude_if=lambda value: not value,

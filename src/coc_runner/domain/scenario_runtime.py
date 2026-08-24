@@ -1655,6 +1655,11 @@ def build_npc_runtime_state(
             if firearm_profile is not None
             else None
         ),
+        firearm_reserve_ammo=(
+            firearm_profile.starting_reserve_ammo
+            if firearm_profile is not None
+            else None
+        ),
     )
 
 

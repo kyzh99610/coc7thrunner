@@ -21,6 +21,7 @@ from coc_runner.domain.models import (
     InvestigatorNpcDefenseRequest,
     InvestigatorNpcFirearmResponseRequest,
     KeeperNpcAttackDeclarationRequest,
+    KeeperNpcFirearmReloadRequest,
     KeeperNpcStateRequest,
     ScenarioNpcFirearmProfile,
     StartCombatContextRequest,
@@ -37,7 +38,11 @@ SCENE_ID = "scene.firearm-confrontation"
 WEAPON_ID = "npc-weapon.gu-revolver"
 
 
-def _scenario() -> dict:
+def _scenario(
+    *,
+    starting_loaded_ammo: int = 6,
+    starting_reserve_ammo: int = 12,
+) -> dict:
     return make_scenario(
         start_scene_id=SCENE_ID,
         scenes=[
@@ -75,7 +80,8 @@ def _scenario() -> dict:
                         "impaling": True,
                         "attacks_per_round": "1(3)",
                         "magazine_capacity": 6,
-                        "starting_loaded_ammo": 6,
+                        "starting_loaded_ammo": starting_loaded_ammo,
+                        "starting_reserve_ammo": starting_reserve_ammo,
                         "malfunction_threshold": 100,
                         "source_anchor": "COC七版规则空白卡.xlsx 人物卡!B54:AJ56",
                     },
@@ -85,13 +91,17 @@ def _scenario() -> dict:
     )
 
 
-def _start_active_session(client: TestClient) -> str:
+def _start_active_session(
+    client: TestClient,
+    *,
+    scenario: dict | None = None,
+) -> str:
     response = client.post(
         "/sessions/start",
         json={
             "keeper_name": "枪战 Keeper",
             "keeper_id": KEEPER_ID,
-            "scenario": _scenario(),
+            "scenario": scenario or _scenario(),
             "participants": [
                 make_participant("investigator-1", "调查员甲"),
                 make_participant("investigator-2", "调查员乙"),
@@ -215,6 +225,7 @@ def test_npc_firearm_profile_and_runtime_are_rule_and_card_anchored(
         attacks_per_round="1(3)",
         magazine_capacity=6,
         starting_loaded_ammo=6,
+        starting_reserve_ammo=12,
         malfunction_threshold=100,
     )
     assert profile.skill_name == "射击（手枪）"
@@ -241,6 +252,7 @@ def test_npc_firearm_profile_and_runtime_are_rule_and_card_anchored(
     session_id = _start_active_session(client)
     runtime = _get_snapshot(client, session_id)["canonical_state"]["npc_runtime"][NPC_ID]
     assert runtime["firearm_loaded_ammo"] == 6
+    assert runtime["firearm_reserve_ammo"] == 12
     assert runtime.get("firearm_malfunctioned") is None
 
     fog_harbor = fog_harbor_bells_payload()
@@ -249,6 +261,7 @@ def test_npc_firearm_profile_and_runtime_are_rule_and_card_anchored(
     )
     firearm = antagonist["combat_profile"]["firearm_profile"]
     assert firearm["name"] == "旧式 .32 左轮手枪"
+    assert firearm["starting_reserve_ammo"] == 12
     assert firearm["source_anchor"].endswith("人物卡!B54:AJ56")
 
 
@@ -596,3 +609,238 @@ def test_web_combat_start_blank_actor_uses_default_dex_order(
     combat = _get_snapshot(client, session_id)["combat_context"]
     assert combat["current_actor_id"] == "investigator-1"
     assert combat["turn_order"][0]["actor_id"] == "investigator-1"
+
+
+def test_keeper_reloads_npc_firearm_from_reviewed_reserve_ammo(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(
+        client,
+        scenario=_scenario(starting_loaded_ammo=0, starting_reserve_ammo=8),
+    )
+    start_version = _reveal_and_start_combat(client, session_id)
+
+    response = client.app.state.session_service.reload_keeper_npc_firearm(
+        session_id,
+        KeeperNpcFirearmReloadRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            expected_state_version=start_version,
+            reload_confirmed=True,
+        ),
+    )
+
+    assert response.rounds_loaded == 6
+    assert response.loaded_ammo == 6
+    assert response.reserve_ammo == 2
+    assert response.combat_context.current_turn_action_recorded is True
+    snapshot = _get_snapshot(client, session_id)
+    runtime = snapshot["canonical_state"]["npc_runtime"][NPC_ID]
+    assert runtime["firearm_loaded_ammo"] == 6
+    assert runtime["firearm_reserve_ammo"] == 2
+    event = snapshot["timeline"][-1]
+    assert event["text"] == f"Keeper 确认 {NPC_NAME} 用一个完整行动为 旧式 .32 左轮手枪 装填。"
+    assert event["structured_payload"] == {
+        "control_type": "keeper_npc_firearm_reload",
+        "npc_id": NPC_ID,
+        "weapon_id": WEAPON_ID,
+        "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+    }
+    assert "rounds_loaded" not in event["structured_payload"]
+    investigator_state = client.get(
+        f"/sessions/{session_id}/state",
+        params={"viewer_role": "investigator", "viewer_id": "investigator-1"},
+    ).json()
+    assert "firearm_reserve_ammo" not in str(investigator_state)
+    assert "firearm_loaded_ammo" not in str(investigator_state)
+    after = _get_snapshot(client, session_id)
+    with pytest.raises(ConflictError, match="行动位已经完成"):
+        client.app.state.session_service.reload_keeper_npc_firearm(
+            session_id,
+            KeeperNpcFirearmReloadRequest(
+                operator_id=KEEPER_ID,
+                npc_id=NPC_ID,
+                expected_state_version=response.state_version,
+                reload_confirmed=True,
+            ),
+        )
+    assert _get_snapshot(client, session_id) == after
+
+
+def test_npc_reload_never_fabricates_more_than_available_reserve(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(
+        client,
+        scenario=_scenario(starting_loaded_ammo=4, starting_reserve_ammo=1),
+    )
+    start_version = _reveal_and_start_combat(client, session_id)
+
+    response = client.app.state.session_service.reload_keeper_npc_firearm(
+        session_id,
+        KeeperNpcFirearmReloadRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            expected_state_version=start_version,
+            reload_confirmed=True,
+        ),
+    )
+
+    assert response.rounds_loaded == 1
+    assert response.loaded_ammo == 5
+    assert response.reserve_ammo == 0
+
+
+def test_web_npc_reload_uses_fixed_fields_and_keeps_exact_ammo_keeper_only(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(
+        client,
+        scenario=_scenario(starting_loaded_ammo=0, starting_reserve_ammo=8),
+    )
+    start_version = _reveal_and_start_combat(client, session_id)
+    keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
+    assert keeper_page.status_code == 200
+    assert "装填 0/6 · 备用 8" in keeper_page.text
+    assert "用完整行动装填 NPC 枪械" in keeper_page.text
+    assert 'name="rounds_loaded"' not in keeper_page.text
+    assert 'name="firearm_reserve_ammo"' not in keeper_page.text
+
+    response = client.post(
+        f"/app/sessions/{session_id}/keeper/combat/npc-firearm/reload",
+        data={
+            "operator_id": KEEPER_ID,
+            "npc_id": NPC_ID,
+            "expected_state_version": start_version,
+            "reload_confirmed": "true",
+            "rounds_loaded": "500",
+            "firearm_loaded_ammo": "500",
+            "firearm_reserve_ammo": "5000",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert "装填 6/6 · 备用 2" in response.text
+    snapshot = _get_snapshot(client, session_id)
+    runtime = snapshot["canonical_state"]["npc_runtime"][NPC_ID]
+    assert runtime["firearm_loaded_ammo"] == 6
+    assert runtime["firearm_reserve_ammo"] == 2
+    peer_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-2"
+    )
+    assert "装填 6/6" not in peer_page.text
+    assert "备用 2" not in peer_page.text
+    unchanged = _get_snapshot(client, session_id)
+    duplicate = client.post(
+        f"/app/sessions/{session_id}/keeper/combat/npc-firearm/reload",
+        data={
+            "operator_id": KEEPER_ID,
+            "npc_id": NPC_ID,
+            "expected_state_version": start_version,
+            "reload_confirmed": "true",
+        },
+    )
+    assert duplicate.status_code == 409
+    assert _get_snapshot(client, session_id) == unchanged
+
+
+def test_npc_reload_failures_do_not_mutate_session(
+    client: TestClient,
+) -> None:
+    full_session = _start_active_session(client)
+    full_version = _reveal_and_start_combat(client, full_session)
+    full_before = _get_snapshot(client, full_session)
+    service = client.app.state.session_service
+    with pytest.raises(PermissionError):
+        service.reload_keeper_npc_firearm(
+            full_session,
+            KeeperNpcFirearmReloadRequest(
+                operator_id="not-the-keeper",
+                npc_id=NPC_ID,
+                expected_state_version=full_version,
+                reload_confirmed=True,
+            ),
+        )
+    with pytest.raises(ValueError, match="明确确认"):
+        service.reload_keeper_npc_firearm(
+            full_session,
+            KeeperNpcFirearmReloadRequest(
+                operator_id=KEEPER_ID,
+                npc_id=NPC_ID,
+                expected_state_version=full_version,
+                reload_confirmed=False,
+            ),
+        )
+    with pytest.raises(ConflictError, match="无需装填"):
+        service.reload_keeper_npc_firearm(
+            full_session,
+            KeeperNpcFirearmReloadRequest(
+                operator_id=KEEPER_ID,
+                npc_id=NPC_ID,
+                expected_state_version=full_version,
+                reload_confirmed=True,
+            ),
+        )
+    assert _get_snapshot(client, full_session) == full_before
+
+    empty_session = _start_active_session(
+        client,
+        scenario=_scenario(starting_loaded_ammo=0, starting_reserve_ammo=0),
+    )
+    empty_version = _reveal_and_start_combat(client, empty_session)
+    empty_before = _get_snapshot(client, empty_session)
+    with pytest.raises(ConflictError, match="备用弹药"):
+        service.reload_keeper_npc_firearm(
+            empty_session,
+            KeeperNpcFirearmReloadRequest(
+                operator_id=KEEPER_ID,
+                npc_id=NPC_ID,
+                expected_state_version=empty_version,
+                reload_confirmed=True,
+            ),
+        )
+    assert _get_snapshot(client, empty_session) == empty_before
+
+
+def test_malfunctioned_npc_firearm_cannot_be_cleared_by_reload(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(
+        client,
+        scenario=_scenario(starting_loaded_ammo=1, starting_reserve_ammo=6),
+    )
+    _reveal_and_start_combat(client, session_id)
+    pending_version = _declare_firearm_attack(client, session_id)
+    _use_rolls(client, 100)
+    response = client.app.state.session_service.resolve_investigator_npc_firearm_response(
+        session_id,
+        InvestigatorNpcFirearmResponseRequest(
+            actor_id="investigator-1",
+            response_mode=FirearmDefenseChoice.DO_NOT_DIVE,
+            expected_state_version=pending_version,
+        ),
+    )
+    current_version = response.state_version
+    for _ in range(3):
+        advanced = client.app.state.session_service.advance_combat_turn(
+            session_id,
+            AdvanceCombatTurnRequest(
+                operator_id=KEEPER_ID,
+                expected_state_version=current_version,
+            ),
+        )
+        current_version = advanced.state_version
+    before = _get_snapshot(client, session_id)
+
+    with pytest.raises(ConflictError, match="故障武器"):
+        client.app.state.session_service.reload_keeper_npc_firearm(
+            session_id,
+            KeeperNpcFirearmReloadRequest(
+                operator_id=KEEPER_ID,
+                npc_id=NPC_ID,
+                expected_state_version=current_version,
+                reload_confirmed=True,
+            ),
+        )
+
+    assert _get_snapshot(client, session_id) == before
