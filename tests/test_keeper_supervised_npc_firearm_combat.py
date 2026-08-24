@@ -1,0 +1,598 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+
+import coc_runner.application.session_service as session_service_module
+from coc_runner.application.dice_execution import LocalDiceExecutionBackend
+from coc_runner.domain.combat import (
+    COC7_FIREARM_RULE_REFERENCE,
+    COC7_FIREARM_SHEET_REFERENCE,
+    FirearmDefenseChoice,
+    NpcAttackMode,
+    resolve_firearm_dice_modifiers,
+)
+from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
+from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.models import (
+    AdvanceCombatTurnRequest,
+    InvestigatorNpcDefenseRequest,
+    InvestigatorNpcFirearmResponseRequest,
+    KeeperNpcAttackDeclarationRequest,
+    KeeperNpcStateRequest,
+    ScenarioNpcFirearmProfile,
+    StartCombatContextRequest,
+)
+from coc_runner.domain.scenario_examples import fog_harbor_bells_payload
+from tests.helpers import make_participant, make_scenario
+from tests.test_session_import import KEEPER_ID, _get_snapshot
+
+
+NPC_ID = "npc.firearm-threat"
+NPC_NAME = "顾九"
+NPC_SECRET = "KEEPER_ONLY_FIREARM_MOTIVE"
+SCENE_ID = "scene.firearm-confrontation"
+WEAPON_ID = "npc-weapon.gu-revolver"
+
+
+def _scenario() -> dict:
+    return make_scenario(
+        start_scene_id=SCENE_ID,
+        scenes=[
+            {
+                "scene_id": SCENE_ID,
+                "title": "封锁仓库",
+                "summary": "雨水敲击铁皮屋顶，仓库出口已被封住。",
+                "phase": "confrontation",
+                "revealed": True,
+            }
+        ],
+        npcs=[
+            {
+                "npc_id": NPC_ID,
+                "name": NPC_NAME,
+                "role": "持枪看守",
+                "initial_attitude": "hostile_and_cornered",
+                "keeper_notes": [NPC_SECRET],
+                "combat_profile": {
+                    "strength": 55,
+                    "constitution": 55,
+                    "size": 55,
+                    "dexterity": 55,
+                    "fighting_brawl": 45,
+                    "dodge": 27,
+                    "attack_label": "枪托挥击",
+                    "damage_expression": "1d3+db",
+                    "firearm_profile": {
+                        "weapon_id": WEAPON_ID,
+                        "name": "旧式 .32 左轮手枪",
+                        "skill_name": "射击（手枪）",
+                        "skill_value": 40,
+                        "damage_expression": "1d8",
+                        "base_range_yards": 15,
+                        "impaling": True,
+                        "attacks_per_round": "1(3)",
+                        "magazine_capacity": 6,
+                        "starting_loaded_ammo": 6,
+                        "malfunction_threshold": 100,
+                        "source_anchor": "COC七版规则空白卡.xlsx 人物卡!B54:AJ56",
+                    },
+                },
+            }
+        ],
+    )
+
+
+def _start_active_session(client: TestClient) -> str:
+    response = client.post(
+        "/sessions/start",
+        json={
+            "keeper_name": "枪战 Keeper",
+            "keeper_id": KEEPER_ID,
+            "scenario": _scenario(),
+            "participants": [
+                make_participant("investigator-1", "调查员甲"),
+                make_participant("investigator-2", "调查员乙"),
+            ],
+        },
+    )
+    assert response.status_code == 201, response.text
+    session_id = response.json()["session_id"]
+    activated = client.post(
+        f"/playtest/sessions/{session_id}/keeper/lifecycle",
+        data={"operator_id": KEEPER_ID, "target_status": "active"},
+    )
+    assert activated.status_code == 200, activated.text
+    return session_id
+
+
+def _reveal_and_start_combat(
+    client: TestClient,
+    session_id: str,
+    *,
+    distance_feet: int = 40,
+) -> int:
+    service = client.app.state.session_service
+    version = _get_snapshot(client, session_id)["state_version"]
+    revealed = service.update_keeper_npc_state(
+        session_id,
+        NPC_ID,
+        KeeperNpcStateRequest(
+            operator_id=KEEPER_ID,
+            expected_state_version=version,
+            stance="持枪守住仓库出口",
+            known_to_investigators=True,
+            present_in_current_scene=True,
+            public_note="顾九亮出一把旧式左轮，但尚未扣动扳机。",
+            update_confirmed=True,
+        ),
+    )
+    started = service.start_combat_context(
+        session_id,
+        StartCombatContextRequest(
+            operator_id=KEEPER_ID,
+            npc_actor_ids=[NPC_ID],
+            npc_distance_feet={NPC_ID: distance_feet},
+            starting_actor_id=NPC_ID,
+            expected_state_version=revealed.state_version,
+        ),
+    )
+    return started.state_version
+
+
+def _declare_firearm_attack(
+    client: TestClient,
+    session_id: str,
+    *,
+    target_actor_id: str = "investigator-1",
+) -> int:
+    service = client.app.state.session_service
+    version = _get_snapshot(client, session_id)["state_version"]
+    response = service.declare_keeper_npc_attack(
+        session_id,
+        KeeperNpcAttackDeclarationRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            target_actor_id=target_actor_id,
+            attack_mode=NpcAttackMode.FIREARM,
+            expected_state_version=version,
+            declaration_confirmed=True,
+        ),
+    )
+    return response.state_version
+
+
+def _use_rolls(client: TestClient, *totals: int) -> list[dict[str, int]]:
+    remaining: Iterator[int] = iter(totals)
+    calls: list[dict[str, int]] = []
+
+    def roller(
+        target: int,
+        *,
+        seed: int | None = None,
+        bonus_dice: int = 0,
+        penalty_dice: int = 0,
+    ) -> D100Roll:
+        total = next(remaining)
+        calls.append(
+            {
+                "target": target,
+                "bonus_dice": bonus_dice,
+                "penalty_dice": penalty_dice,
+            }
+        )
+        selected_tens, unit_die = divmod(total if total < 100 else 0, 10)
+        return D100Roll(
+            seed=seed,
+            unit_die=unit_die,
+            tens_dice=[selected_tens],
+            selected_tens=selected_tens,
+            total=total,
+            target=target,
+            bonus_dice=bonus_dice,
+            penalty_dice=penalty_dice,
+            outcome=evaluate_d100_roll(total, target),
+        )
+
+    client.app.state.session_service.dice_execution_backend = LocalDiceExecutionBackend(
+        roller=roller
+    )
+    return calls
+
+
+def test_npc_firearm_profile_and_runtime_are_rule_and_card_anchored(
+    client: TestClient,
+) -> None:
+    profile = ScenarioNpcFirearmProfile(
+        weapon_id=WEAPON_ID,
+        name="旧式 .32 左轮手枪",
+        skill_value=40,
+        damage_expression="1d8",
+        base_range_yards=15,
+        impaling=True,
+        attacks_per_round="1(3)",
+        magazine_capacity=6,
+        starting_loaded_ammo=6,
+        malfunction_threshold=100,
+    )
+    assert profile.skill_name == "射击（手枪）"
+    assert "PDF p96-102" in COC7_FIREARM_RULE_REFERENCE
+    assert "B54:AJ56" in COC7_FIREARM_SHEET_REFERENCE
+    assert resolve_firearm_dice_modifiers(
+        range_bonus_dice=1,
+        aimed=False,
+        multiple_shots=False,
+        cover_penalty_dice=1,
+    ).bonus_dice == 0
+    with pytest.raises(ValueError, match="cannot exceed"):
+        ScenarioNpcFirearmProfile(
+            weapon_id=WEAPON_ID,
+            name="错误弹仓",
+            skill_value=40,
+            damage_expression="1d8",
+            base_range_yards=15,
+            magazine_capacity=6,
+            starting_loaded_ammo=7,
+            malfunction_threshold=100,
+        )
+
+    session_id = _start_active_session(client)
+    runtime = _get_snapshot(client, session_id)["canonical_state"]["npc_runtime"][NPC_ID]
+    assert runtime["firearm_loaded_ammo"] == 6
+    assert runtime.get("firearm_malfunctioned") is None
+
+    fog_harbor = fog_harbor_bells_payload()
+    antagonist = next(
+        npc for npc in fog_harbor["npcs"] if npc["npc_id"] == "npc.fog_harbor.he"
+    )
+    firearm = antagonist["combat_profile"]["firearm_profile"]
+    assert firearm["name"] == "旧式 .32 左轮手枪"
+    assert firearm["source_anchor"].endswith("人物卡!B54:AJ56")
+
+
+def test_keeper_declares_card_backed_firearm_and_public_views_remain_safe(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(client)
+    _reveal_and_start_combat(client, session_id)
+    pending_version = _declare_firearm_attack(client, session_id)
+    snapshot = _get_snapshot(client, session_id)
+    pending = snapshot["combat_context"]["pending_npc_attack"]
+    assert pending["attack_mode"] == NpcAttackMode.FIREARM.value
+    assert pending["weapon_id"] == WEAPON_ID
+    assert pending["distance_feet"] == 40
+    assert snapshot["state_version"] == pending_version
+
+    owner_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert owner_page.status_code == 200
+    assert "正在向你开枪" in owner_page.text
+    assert "卧倒寻找掩护（闪避" in owner_page.text
+    assert "不卧倒，直接结算射击" in owner_page.text
+    assert "枪击不能用反击或普通闪避回应" in owner_page.text
+    assert 'name="skill_value"' not in owner_page.text
+    assert 'name="damage_expression"' not in owner_page.text
+    assert 'name="distance_feet"' not in owner_page.text
+    assert 'name="firearm_loaded_ammo"' not in owner_page.text
+    assert NPC_SECRET not in owner_page.text
+
+    peer_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-2"
+    )
+    assert "其他角色不能代答" in peer_page.text
+    assert 'name="response_mode" value="dive_for_cover"' not in peer_page.text
+    player_state = client.get(
+        f"/sessions/{session_id}/state",
+        params={"viewer_role": "investigator", "viewer_id": "investigator-1"},
+    ).json()
+    assert "firearm_loaded_ammo" not in str(player_state)
+    assert NPC_SECRET not in str(player_state)
+
+
+def test_no_dive_single_shot_uses_npc_profile_and_applies_wound(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_id = _start_active_session(client)
+    _reveal_and_start_combat(client, session_id)
+    pending_version = _declare_firearm_attack(client, session_id)
+    calls = _use_rolls(client, 20)
+    monkeypatch.setattr(
+        session_service_module,
+        "roll_damage_expression",
+        lambda expression, *, db_expression=None, seed=None: 4,
+    )
+
+    response = client.app.state.session_service.resolve_investigator_npc_firearm_response(
+        session_id,
+        InvestigatorNpcFirearmResponseRequest(
+            actor_id="investigator-1",
+            response_mode=FirearmDefenseChoice.DO_NOT_DIVE,
+            expected_state_version=pending_version,
+        ),
+    )
+
+    assert response.success is True
+    assert response.dodge_roll is None
+    assert response.final_damage == 4
+    assert response.hp_before == 11
+    assert response.hp_after == 7
+    assert calls == [{"target": 40, "bonus_dice": 0, "penalty_dice": 0}]
+    snapshot = _get_snapshot(client, session_id)
+    runtime = snapshot["canonical_state"]["npc_runtime"][NPC_ID]
+    assert runtime["firearm_loaded_ammo"] == 5
+    assert snapshot["combat_context"].get("forfeited_action_counts") is None
+    assert snapshot["combat_context"]["current_turn_action_recorded"] is True
+
+
+def test_successful_dive_penalizes_shot_and_skips_exactly_next_action(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(client)
+    _reveal_and_start_combat(client, session_id)
+    pending_version = _declare_firearm_attack(client, session_id)
+    calls = _use_rolls(client, 20, 80)
+
+    response = client.app.state.session_service.resolve_investigator_npc_firearm_response(
+        session_id,
+        InvestigatorNpcFirearmResponseRequest(
+            actor_id="investigator-1",
+            response_mode=FirearmDefenseChoice.DIVE_FOR_COVER,
+            expected_state_version=pending_version,
+        ),
+    )
+
+    assert response.dive_for_cover_succeeded is True
+    assert response.next_action_forfeited is True
+    assert response.success is False
+    assert response.attack_roll.penalty_dice == 1
+    assert calls == [
+        {"target": 32, "bonus_dice": 0, "penalty_dice": 0},
+        {"target": 40, "bonus_dice": 0, "penalty_dice": 1},
+    ]
+    snapshot = _get_snapshot(client, session_id)
+    assert snapshot["combat_context"]["forfeited_action_counts"] == {
+        "investigator-1": 1
+    }
+
+    advanced = client.app.state.session_service.advance_combat_turn(
+        session_id,
+        AdvanceCombatTurnRequest(
+            operator_id=KEEPER_ID,
+            expected_state_version=response.state_version,
+        ),
+    )
+    assert advanced.combat_context.current_actor_id == "investigator-2"
+    assert advanced.combat_context.round_number == 2
+    assert advanced.combat_context.forfeited_action_counts == {}
+    timeline = _get_snapshot(client, session_id)["timeline"]
+    skipped_event = next(
+        event
+        for event in reversed(timeline)
+        if event.get("structured_payload", {}).get("control_type")
+        == "combat_forfeited_action_consumed"
+    )
+    assert skipped_event["structured_payload"]["actor_ids"] == ["investigator-1"]
+    assert "本次攻击或行动被跳过" in skipped_event["text"]
+
+
+def test_failed_dive_does_not_penalize_shot_but_still_forfeits_action(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_id = _start_active_session(client)
+    _reveal_and_start_combat(client, session_id)
+    pending_version = _declare_firearm_attack(client, session_id)
+    calls = _use_rolls(client, 80, 20)
+    monkeypatch.setattr(
+        session_service_module,
+        "roll_damage_expression",
+        lambda expression, *, db_expression=None, seed=None: 3,
+    )
+
+    response = client.app.state.session_service.resolve_investigator_npc_firearm_response(
+        session_id,
+        InvestigatorNpcFirearmResponseRequest(
+            actor_id="investigator-1",
+            response_mode=FirearmDefenseChoice.DIVE_FOR_COVER,
+            expected_state_version=pending_version,
+        ),
+    )
+
+    assert response.dive_for_cover_succeeded is False
+    assert response.next_action_forfeited is True
+    assert response.success is True
+    assert response.final_damage == 3
+    assert response.attack_roll.penalty_dice == 0
+    assert calls[1] == {"target": 40, "bonus_dice": 0, "penalty_dice": 0}
+    assert _get_snapshot(client, session_id)["combat_context"][
+        "forfeited_action_counts"
+    ] == {"investigator-1": 1}
+
+
+def test_wrong_actor_wrong_response_path_and_stale_replay_fail_closed(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(client)
+    _reveal_and_start_combat(client, session_id)
+    pending_version = _declare_firearm_attack(client, session_id)
+    service = client.app.state.session_service
+    before = _get_snapshot(client, session_id)
+
+    with pytest.raises(PermissionError):
+        service.resolve_investigator_npc_firearm_response(
+            session_id,
+            InvestigatorNpcFirearmResponseRequest(
+                actor_id="investigator-2",
+                response_mode=FirearmDefenseChoice.DO_NOT_DIVE,
+                expected_state_version=pending_version,
+            ),
+        )
+    with pytest.raises(ValueError, match="枪械攻击"):
+        service.resolve_investigator_npc_defense(
+            session_id,
+            InvestigatorNpcDefenseRequest(
+                actor_id="investigator-1",
+                defense_mode="counterattack",
+                expected_state_version=pending_version,
+            ),
+        )
+    assert _get_snapshot(client, session_id) == before
+
+    _use_rolls(client, 80)
+    resolved = service.resolve_investigator_npc_firearm_response(
+        session_id,
+        InvestigatorNpcFirearmResponseRequest(
+            actor_id="investigator-1",
+            response_mode=FirearmDefenseChoice.DO_NOT_DIVE,
+            expected_state_version=pending_version,
+        ),
+    )
+    after = _get_snapshot(client, session_id)
+    with pytest.raises(ConflictError):
+        service.resolve_investigator_npc_firearm_response(
+            session_id,
+            InvestigatorNpcFirearmResponseRequest(
+                actor_id="investigator-1",
+                response_mode=FirearmDefenseChoice.DO_NOT_DIVE,
+                expected_state_version=pending_version,
+            ),
+        )
+    assert after["state_version"] == resolved.state_version
+    assert _get_snapshot(client, session_id) == after
+
+
+def test_out_of_range_declaration_and_malfunction_fail_closed(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(client)
+    _reveal_and_start_combat(client, session_id, distance_feet=181)
+    before = _get_snapshot(client, session_id)
+    with pytest.raises(ValueError, match="超出"):
+        _declare_firearm_attack(client, session_id)
+    assert _get_snapshot(client, session_id) == before
+
+    valid_session = _start_active_session(client)
+    _reveal_and_start_combat(client, valid_session)
+    pending_version = _declare_firearm_attack(client, valid_session)
+    _use_rolls(client, 100)
+    response = client.app.state.session_service.resolve_investigator_npc_firearm_response(
+        valid_session,
+        InvestigatorNpcFirearmResponseRequest(
+            actor_id="investigator-1",
+            response_mode=FirearmDefenseChoice.DO_NOT_DIVE,
+            expected_state_version=pending_version,
+        ),
+    )
+    assert response.malfunctioned is True
+    assert response.success is False
+    assert response.final_damage == 0
+    runtime = _get_snapshot(client, valid_session)["canonical_state"]["npc_runtime"][
+        NPC_ID
+    ]
+    assert runtime["firearm_loaded_ammo"] == 5
+    assert runtime["firearm_malfunctioned"] is True
+
+    current_version = response.state_version
+    service = client.app.state.session_service
+    for _ in range(3):
+        advanced = service.advance_combat_turn(
+            valid_session,
+            AdvanceCombatTurnRequest(
+                operator_id=KEEPER_ID,
+                expected_state_version=current_version,
+            ),
+        )
+        current_version = advanced.state_version
+    assert advanced.combat_context.current_actor_id == NPC_ID
+    with pytest.raises(ConflictError, match="故障"):
+        _declare_firearm_attack(client, valid_session)
+
+
+def test_web_firearm_response_uses_safe_fixed_fields_only(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(client)
+    start_version = _reveal_and_start_combat(client, session_id)
+    keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
+    assert keeper_page.status_code == 200
+    assert "声明 NPC 单发枪击并等待目标决定是否卧倒" in keeper_page.text
+    assert "旧式 .32 左轮手枪" in keeper_page.text
+    assert "装填 6/6" in keeper_page.text
+
+    declared = client.post(
+        f"/app/sessions/{session_id}/keeper/combat/npc-attack/declare",
+        data={
+            "operator_id": KEEPER_ID,
+            "npc_id": NPC_ID,
+            "target_actor_id": "investigator-1",
+            "attack_mode": "firearm",
+            "expected_state_version": start_version,
+            "declaration_confirmed": "true",
+        },
+    )
+    assert declared.status_code == 200, declared.text
+    assert "单发射击" in declared.text
+
+    _use_rolls(client, 80)
+    current_version = _get_snapshot(client, session_id)["state_version"]
+    resolved = client.post(
+        f"/app/sessions/{session_id}/investigator/investigator-1/npc-firearm-response",
+        data={
+            "response_mode": "do_not_dive",
+            "expected_state_version": current_version,
+            "skill_value": "99",
+            "damage_expression": "99d99",
+            "distance_feet": "0",
+            "firearm_loaded_ammo": "500",
+        },
+    )
+    assert resolved.status_code == 200, resolved.text
+    assert "NPC 枪械攻击回应" not in resolved.text
+    assert "不卧倒" in resolved.text
+    snapshot = _get_snapshot(client, session_id)
+    assert snapshot["canonical_state"]["npc_runtime"][NPC_ID][
+        "firearm_loaded_ammo"
+    ] == 5
+    assert snapshot["combat_context"]["current_turn_action_recorded"] is True
+    assert NPC_SECRET not in resolved.text
+
+
+def test_web_combat_start_blank_actor_uses_default_dex_order(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(client)
+    service = client.app.state.session_service
+    version = _get_snapshot(client, session_id)["state_version"]
+    revealed = service.update_keeper_npc_state(
+        session_id,
+        NPC_ID,
+        KeeperNpcStateRequest(
+            operator_id=KEEPER_ID,
+            expected_state_version=version,
+            stance="持枪守住仓库出口",
+            known_to_investigators=True,
+            present_in_current_scene=True,
+            public_note="顾九亮出一把旧式左轮，但尚未扣动扳机。",
+            update_confirmed=True,
+        ),
+    )
+
+    response = client.post(
+        f"/app/sessions/{session_id}/keeper/combat/start",
+        data={
+            "operator_id": KEEPER_ID,
+            "expected_state_version": revealed.state_version,
+            "npc_actor_id": NPC_ID,
+            "npc_distance_feet": "40",
+            "starting_actor_id": "",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    combat = _get_snapshot(client, session_id)["combat_context"]
+    assert combat["current_actor_id"] == "investigator-1"
+    assert combat["turn_order"][0]["actor_id"] == "investigator-1"

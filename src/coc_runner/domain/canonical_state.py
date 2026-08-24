@@ -634,6 +634,16 @@ class NpcRuntimeState(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
+    firearm_loaded_ammo: int | None = Field(
+        default=None,
+        ge=0,
+        le=500,
+        exclude_if=lambda value: value is None,
+    )
+    firearm_malfunctioned: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+    )
     visibility_scope: CanonicalVisibilityScope = CanonicalVisibilityScope.KP_ONLY
     visible_to: list[str] = Field(default_factory=list)
 

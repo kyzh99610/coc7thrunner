@@ -475,6 +475,13 @@ class ScenarioRuntimeService:
                 runtime.max_hit_points = npc.combat_profile.max_hit_points
                 runtime.current_hit_points = npc.combat_profile.max_hit_points
                 runtime.combat_status = NpcCombatStatus.READY
+            firearm_profile = (
+                npc.combat_profile.firearm_profile
+                if npc.combat_profile is not None
+                else None
+            )
+            if firearm_profile is not None and runtime.firearm_loaded_ammo is None:
+                runtime.firearm_loaded_ammo = firearm_profile.starting_loaded_ammo
             runtime.stance = session.progress_state.npc_attitudes.get(npc.npc_id, runtime.stance)
             if runtime.active_scene_id != canonical_state.active_scene_id:
                 runtime.present_in_scene = False

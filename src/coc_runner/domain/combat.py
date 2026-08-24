@@ -40,6 +40,16 @@ class CombatStatus(StrEnum):
     RESOLVED = "resolved"
 
 
+class NpcAttackMode(StrEnum):
+    MELEE = "melee"
+    FIREARM = "firearm"
+
+
+class FirearmDefenseChoice(StrEnum):
+    DIVE_FOR_COVER = "dive_for_cover"
+    DO_NOT_DIVE = "do_not_dive"
+
+
 class CombatEndReason(StrEnum):
     THREAT_NEUTRALIZED = "threat_neutralized"
     OPPONENTS_WITHDREW = "opponents_withdrew"
@@ -208,12 +218,20 @@ def resolve_firearm_dice_modifiers(
     range_bonus_dice: int,
     aimed: bool,
     multiple_shots: bool,
+    cover_penalty_dice: int = 0,
 ) -> FirearmDiceModifiers:
     """Combine rule-backed firearm modifiers into at most two net dice."""
 
     if range_bonus_dice < 0:
         raise ValueError("range bonus dice must not be negative")
-    net_modifier = range_bonus_dice + int(aimed) - int(multiple_shots)
+    if cover_penalty_dice not in {0, 1}:
+        raise ValueError("cover penalty dice must be zero or one")
+    net_modifier = (
+        range_bonus_dice
+        + int(aimed)
+        - int(multiple_shots)
+        - cover_penalty_dice
+    )
     net_modifier = max(-2, min(2, net_modifier))
     return FirearmDiceModifiers(
         bonus_dice=max(0, net_modifier),

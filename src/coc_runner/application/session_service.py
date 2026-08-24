@@ -29,7 +29,9 @@ from coc_runner.domain.combat import (
     CombatActorKind,
     CombatEndReason,
     CombatStatus,
+    FirearmDefenseChoice,
     FirearmDiceModifiers,
+    NpcAttackMode,
     NpcCombatStatus,
     firearm_outcome_meets_required_level,
     firearm_roll_malfunctions,
@@ -176,6 +178,8 @@ from coc_runner.domain.models import (
     InvestigatorMeleeAttackResponse,
     InvestigatorNpcDefenseRequest,
     InvestigatorNpcDefenseResponse,
+    InvestigatorNpcFirearmResponse,
+    InvestigatorNpcFirearmResponseRequest,
     InvestigatorNpcMeleeAttackRequest,
     InvestigatorNpcMeleeAttackResponse,
     InvestigatorNpcFirearmAttackRequest,
@@ -327,6 +331,7 @@ from coc_runner.domain.models import (
     ScenarioClue,
     ScenarioNPC,
     ScenarioNpcCombatProfile,
+    ScenarioNpcFirearmProfile,
     ScenarioScene,
     ScenarioScaffold,
     ScenarioProgressState,
@@ -6881,7 +6886,12 @@ class SessionService:
                 else session.state_version
             )
             current_context = session.combat_context
-            next_index, round_number = self._next_combat_turn_position(
+            (
+                next_index,
+                round_number,
+                forfeited_action_counts,
+                skipped_actor_ids,
+            ) = self._next_combat_turn_position(
                 session,
                 current_context,
             )
@@ -6892,7 +6902,41 @@ class SessionService:
                 started_at=current_context.started_at,
                 selected_npc_ids=current_context.selected_npc_ids,
                 npc_distance_feet=current_context.npc_distance_feet,
+                forfeited_action_counts=forfeited_action_counts,
             )
+            if skipped_actor_ids:
+                skipped_names = [
+                    next(
+                        (
+                            entry.display_name
+                            for entry in current_context.turn_order
+                            if entry.actor_id == actor_id
+                        ),
+                        actor_id,
+                    )
+                    for actor_id in skipped_actor_ids
+                ]
+                session.timeline.append(
+                    SessionEvent(
+                        event_type=EventType.MANUAL_ACTION,
+                        actor_id=request.operator_id,
+                        actor_type=ActorType.KEEPER,
+                        visibility_scope=VisibilityScope.PUBLIC,
+                        visible_to=[],
+                        text=(
+                            f"因先前卧倒寻找掩护，{'、'.join(skipped_names)} "
+                            "本次攻击或行动被跳过。"
+                        ),
+                        structured_payload={
+                            "control_type": "combat_forfeited_action_consumed",
+                            "actor_ids": skipped_actor_ids,
+                            "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+                        },
+                        is_authoritative=True,
+                        language_preference=effective_language,
+                        created_at=current_time,
+                    )
+                )
             session.audit_log.append(
                 AuditLogEntry(
                     action=AuditActionType.KEEPER_LIVE_CONTROL,
@@ -6903,6 +6947,7 @@ class SessionService:
                         "combat_action": "advance",
                         "current_actor_id": session.combat_context.current_actor_id,
                         "round_number": round_number,
+                        "forfeited_action_actor_ids_skipped": skipped_actor_ids,
                     },
                     created_at=current_time,
                 )
@@ -8478,13 +8523,37 @@ class SessionService:
         npc, profile, npc_runtime = self._require_combat_npc(session, request.npc_id)
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
             raise ConflictError(f"{npc.name} 已失去战斗能力。")
+        firearm_profile: ScenarioNpcFirearmProfile | None = None
+        weapon_id: str | None = None
+        distance_feet: int | None = None
+        attack_label = profile.attack_label
+        if request.attack_mode == NpcAttackMode.FIREARM:
+            firearm_profile = profile.firearm_profile
+            if firearm_profile is None:
+                raise ValueError(f"{npc.name} 没有经过 Keeper 复核的枪械资料。")
+            if npc_runtime.firearm_malfunctioned:
+                raise ConflictError(f"{npc.name} 的 {firearm_profile.name} 已故障。")
+            if npc_runtime.firearm_loaded_ammo is None:
+                raise ValueError("NPC 枪械弹药状态尚未初始化。")
+            if npc_runtime.firearm_loaded_ammo <= 0:
+                raise ConflictError(f"{npc.name} 的 {firearm_profile.name} 已无装填弹药。")
+            distance_feet = combat.npc_distance_feet.get(npc.npc_id)
+            if distance_feet is None:
+                raise ValueError("Keeper 尚未确认该 NPC 与调查员的当前距离。")
+            resolve_firearm_attack_parameters(
+                distance_feet=distance_feet,
+                base_range_yards=firearm_profile.base_range_yards,
+                dexterity=profile.dexterity,
+            )
+            weapon_id = firearm_profile.weapon_id
+            attack_label = firearm_profile.name
         target = self._get_participant(
             session,
             request.target_actor_id,
             language=effective_language,
         )
         if target.kind != ParticipantKind.HUMAN:
-            raise ValueError("NPC 攻击必须指向可亲自选择闪避或反击的人类调查员。")
+            raise ValueError("NPC 攻击必须指向可亲自回应的人类调查员。")
         if target.actor_id not in combat.participant_actor_ids:
             raise ValueError("目标调查员不在当前战斗顺序中。")
         target_state = self._ensure_character_state(
@@ -8494,7 +8563,7 @@ class SessionService:
             language=effective_language,
         )
         if target_state.death_confirmed or target_state.is_unconscious:
-            raise ValueError("目标调查员当前无法进行闪避或反击。")
+            raise ValueError("目标调查员当前无法回应这次攻击。")
 
         current_time = datetime.now(timezone.utc)
         pending = PendingNpcAttack(
@@ -8502,16 +8571,25 @@ class SessionService:
             npc_display_name=npc.name,
             target_actor_id=target.actor_id,
             target_display_name=target.display_name,
-            attack_label=profile.attack_label,
+            attack_mode=request.attack_mode,
+            attack_label=attack_label,
+            weapon_id=weapon_id,
+            distance_feet=distance_feet,
             declared_by_operator_id=request.operator_id,
             round_number=combat.round_number,
             created_at=current_time,
         )
         combat.pending_npc_attack = pending
-        event_text = (
-            f"Keeper 声明 {npc.name} 向 {target.display_name} 发起"
-            f"{profile.attack_label}；目标调查员请选择闪避或反击。"
-        )
+        if request.attack_mode == NpcAttackMode.FIREARM:
+            event_text = (
+                f"Keeper 声明 {npc.name} 使用 {attack_label} 向 "
+                f"{target.display_name} 单发射击；目标调查员请选择是否卧倒寻找掩护。"
+            )
+        else:
+            event_text = (
+                f"Keeper 声明 {npc.name} 向 {target.display_name} 发起"
+                f"{attack_label}；目标调查员请选择闪避或反击。"
+            )
         session.timeline.append(
             SessionEvent(
                 event_type=EventType.MANUAL_ACTION,
@@ -8524,6 +8602,9 @@ class SessionService:
                     "control_type": "keeper_npc_attack_declaration",
                     "npc_id": npc.npc_id,
                     "target_actor_id": target.actor_id,
+                    "attack_mode": request.attack_mode.value,
+                    "weapon_id": weapon_id,
+                    "distance_feet": distance_feet,
                     "round_number": combat.round_number,
                 },
                 is_authoritative=True,
@@ -8540,6 +8621,9 @@ class SessionService:
                 details={
                     "combat_action": "declare_npc_attack",
                     "target_actor_id": target.actor_id,
+                    "attack_mode": request.attack_mode.value,
+                    "weapon_id": weapon_id,
+                    "distance_feet": distance_feet,
                     "round_number": combat.round_number,
                 },
                 created_at=current_time,
@@ -8586,6 +8670,8 @@ class SessionService:
         pending = combat.pending_npc_attack
         if pending is None:
             raise ValueError("当前没有等待回应的 NPC 攻击。")
+        if pending.attack_mode != NpcAttackMode.MELEE:
+            raise ValueError("当前是 NPC 枪械攻击，请选择是否卧倒寻找掩护。")
         if pending.target_actor_id != request.actor_id:
             raise PermissionError("只有被攻击的调查员可以选择闪避或反击。")
         self._require_current_combat_entry(
@@ -8806,6 +8892,292 @@ class SessionService:
             hp_after=hp_after,
             target_condition_label=target_condition_label,
             npc_defeated=npc_runtime.combat_status == NpcCombatStatus.DEFEATED,
+            kp_follow_up_required=kp_follow_up_required,
+        )
+
+    def resolve_investigator_npc_firearm_response(
+        self,
+        session_id: str,
+        request: InvestigatorNpcFirearmResponseRequest,
+    ) -> InvestigatorNpcFirearmResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以回应 NPC 枪械攻击。")
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        pending = combat.pending_npc_attack
+        if pending is None:
+            raise ValueError("当前没有等待回应的 NPC 攻击。")
+        if pending.attack_mode != NpcAttackMode.FIREARM:
+            raise ValueError("当前是 NPC 近战攻击，请选择闪避或反击。")
+        if pending.target_actor_id != request.actor_id:
+            raise PermissionError("只有被射击的调查员可以决定是否卧倒寻找掩护。")
+        self._require_current_combat_entry(
+            combat,
+            actor_id=pending.npc_id,
+            actor_kind=CombatActorKind.NPC,
+        )
+        defender = self._get_participant(
+            session,
+            request.actor_id,
+            language=effective_language,
+        )
+        if defender.kind != ParticipantKind.HUMAN:
+            raise PermissionError("这条受监督枪击回应只接受目标人类调查员本人。")
+        defender_state = self._ensure_character_state(
+            session,
+            actor_id=defender.actor_id,
+            current_time=datetime.now(timezone.utc),
+            language=effective_language,
+        )
+        if defender_state.death_confirmed or defender_state.is_unconscious:
+            raise ConflictError("目标调查员当前无法回应这次枪击。")
+        npc, profile, npc_runtime = self._require_combat_npc(session, pending.npc_id)
+        firearm = profile.firearm_profile
+        if firearm is None or pending.weapon_id != firearm.weapon_id:
+            raise ValueError("待回应的 NPC 枪械资料与剧本不一致。")
+        if pending.distance_feet is None:
+            raise ValueError("待回应的 NPC 枪击缺少 Keeper 确认的距离。")
+        if npc_runtime.firearm_malfunctioned:
+            raise ConflictError(f"{npc.name} 的 {firearm.name} 已故障。")
+        if npc_runtime.firearm_loaded_ammo is None:
+            raise ValueError("NPC 枪械弹药状态尚未初始化。")
+        if npc_runtime.firearm_loaded_ammo <= 0:
+            raise ConflictError(f"{npc.name} 的 {firearm.name} 已无装填弹药。")
+
+        dive_attempted = (
+            request.response_mode == FirearmDefenseChoice.DIVE_FOR_COVER
+        )
+        if dive_attempted and combat.forfeited_action_counts.get(defender.actor_id, 0) >= 20:
+            raise ConflictError("该调查员待跳过行动数已达到安全上限，需 Keeper 复核。")
+        dodge_target_value: int | None = None
+        dodge_roll = None
+        dive_succeeded = False
+        if dive_attempted:
+            dodge_target_value = self._require_character_combat_skill(
+                defender,
+                defender_state,
+                "闪避",
+            )
+            dodge_result = self._execute_dice_check(
+                session_id=session.session_id,
+                actor_id=defender.actor_id,
+                check_kind=DiceCheckKind.SKILL,
+                label="卧倒寻找掩护（闪避）",
+                target_value=dodge_target_value,
+                language=effective_language,
+            )
+            dodge_roll = dodge_result.roll
+            dive_succeeded = dodge_roll.outcome not in {
+                RollOutcome.FAILURE,
+                RollOutcome.FUMBLE,
+            }
+
+        attack_parameters = resolve_firearm_attack_parameters(
+            distance_feet=pending.distance_feet,
+            base_range_yards=firearm.base_range_yards,
+            dexterity=profile.dexterity,
+        )
+        modifiers = resolve_firearm_dice_modifiers(
+            range_bonus_dice=attack_parameters.bonus_dice,
+            aimed=False,
+            multiple_shots=False,
+            cover_penalty_dice=int(dive_succeeded),
+        )
+        attack_result = self._execute_dice_check(
+            session_id=session.session_id,
+            actor_id=npc.npc_id,
+            check_kind=DiceCheckKind.ATTACK_RANGED,
+            label=firearm.skill_name,
+            target_value=firearm.skill_value,
+            language=effective_language,
+            bonus_dice=modifiers.bonus_dice,
+            penalty_dice=modifiers.penalty_dice,
+        )
+        npc_runtime.firearm_loaded_ammo -= 1
+        malfunctioned = firearm_roll_malfunctions(
+            roll_total=attack_result.roll.total,
+            malfunction_threshold=firearm.malfunction_threshold,
+        )
+        npc_runtime.firearm_malfunctioned = malfunctioned
+        success = (
+            not malfunctioned
+            and firearm_outcome_meets_required_level(
+                attack_result.roll.outcome,
+                attack_parameters.required_outcome,
+            )
+        )
+
+        current_time = datetime.now(timezone.utc)
+        final_damage = 0
+        hp_before: int | None = None
+        hp_after: int | None = None
+        target_condition_label: str | None = None
+        kp_follow_up_required = False
+        if success:
+            if attack_result.roll.outcome in {
+                RollOutcome.CRITICAL_SUCCESS,
+                RollOutcome.EXTREME_SUCCESS,
+            }:
+                final_damage = maximum_damage_expression(firearm.damage_expression)
+                if firearm.impaling:
+                    final_damage += roll_damage_expression(firearm.damage_expression)
+            else:
+                final_damage = roll_damage_expression(firearm.damage_expression)
+            hp_before = defender_state.current_hit_points
+            hp_after = max(0, hp_before - final_damage)
+            wound = evaluate_wound_aftermath(
+                final_damage=final_damage,
+                hp_after=hp_after,
+                max_hit_points=defender.character.max_hit_points,
+            )
+            defender_state.current_hit_points = hp_after
+            self._apply_humane_wound_state(
+                defender_state,
+                heavy_wound=wound.heavy_wound,
+                unconscious=wound.unconscious,
+                dying=wound.dying,
+                stable=wound.stable,
+                rescue_window_open=wound.rescue_window_open,
+                death_confirmed=False,
+                current_time=current_time,
+            )
+            kp_follow_up_required = wound.kp_follow_up_required
+            target_condition_label = self._render_wound_state_label(defender_state)
+            if wound.kp_follow_up_required:
+                _hit_location_roll, hit_location = roll_hit_location()
+                self._queue_heavy_wound_follow_up_prompt(
+                    session=session,
+                    pending_context=PendingDamageContext(
+                        source_actor_id=npc.npc_id,
+                        target_actor_id=defender.actor_id,
+                        target_display_name=defender.display_name,
+                        attack_mode="ranged",
+                        attack_label=firearm.name,
+                        created_at=current_time,
+                    ),
+                    target_actor_name=defender.display_name,
+                    target_actor_id=defender.actor_id,
+                    hit_location_status=HitLocationStatus.ROLLED,
+                    hit_location=hit_location,
+                    final_damage=final_damage,
+                    hp_before=hp_before,
+                    hp_after=hp_after,
+                    threshold=max(1, (defender.character.max_hit_points + 1) // 2),
+                    dying=wound.dying,
+                    current_time=current_time,
+                )
+
+        if dive_attempted:
+            combat.forfeited_action_counts[defender.actor_id] = (
+                combat.forfeited_action_counts.get(defender.actor_id, 0) + 1
+            )
+        defender_state.last_updated_at = current_time
+        combat.pending_npc_attack = None
+        combat.current_turn_action_recorded = True
+        response_label = "卧倒寻找掩护" if dive_attempted else "不卧倒"
+        if dive_attempted:
+            response_label += "成功" if dive_succeeded else "失败"
+        result_label = "命中" if success else "未命中"
+        if malfunctioned:
+            result_label = "武器故障，未命中"
+        event_text = (
+            f"{defender.display_name} 面对 {npc.name} 的 {firearm.name} 单发射击，"
+            f"选择{response_label}；射击{result_label}"
+        )
+        if final_damage:
+            event_text += f"，造成 {final_damage} 点伤害（{target_condition_label}）"
+        if dive_attempted:
+            event_text += "；其下一次攻击或行动将被跳过"
+        event_text += "。"
+        public_payload = {
+            "control_type": "investigator_npc_firearm_response",
+            "npc_id": npc.npc_id,
+            "target_actor_id": defender.actor_id,
+            "weapon_id": firearm.weapon_id,
+            "response_mode": request.response_mode.value,
+            "dive_for_cover_succeeded": dive_succeeded,
+            "next_action_forfeited": dive_attempted,
+            "distance_feet": pending.distance_feet,
+            "range_band": attack_parameters.range_band.value,
+            "required_outcome": attack_parameters.required_outcome.value,
+            "success": success,
+            "malfunctioned": malfunctioned,
+            "final_damage": final_damage,
+            "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+        }
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=defender.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload=public_payload,
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=defender.actor_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "investigator_npc_firearm_response",
+                    **public_payload,
+                    "firearm_loaded_ammo": npc_runtime.firearm_loaded_ammo,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_npc_firearm_response_resolved",
+            language=effective_language,
+        )
+        return InvestigatorNpcFirearmResponse(
+            message=event_text,
+            session_id=session.session_id,
+            viewer_id=defender.actor_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            npc_id=npc.npc_id,
+            npc_name=npc.name,
+            weapon_id=firearm.weapon_id,
+            weapon_name=firearm.name,
+            response_mode=request.response_mode,
+            dodge_target_value=dodge_target_value,
+            dodge_roll=dodge_roll,
+            dive_for_cover_succeeded=dive_succeeded,
+            next_action_forfeited=dive_attempted,
+            distance_feet=pending.distance_feet,
+            range_band=attack_parameters.range_band,
+            required_outcome=attack_parameters.required_outcome,
+            attack_roll=attack_result.roll,
+            success=success,
+            malfunctioned=malfunctioned,
+            final_damage=final_damage,
+            hp_before=hp_before,
+            hp_after=hp_after,
+            target_condition_label=target_condition_label,
             kp_follow_up_required=kp_follow_up_required,
         )
 
@@ -17262,6 +17634,7 @@ class SessionService:
         started_at: datetime,
         selected_npc_ids: list[str] | None = None,
         npc_distance_feet: dict[str, int] | None = None,
+        forfeited_action_counts: dict[str, int] | None = None,
     ) -> CombatContext:
         if not turn_order:
             raise ValueError("combat turn order must not be empty")
@@ -17280,6 +17653,7 @@ class SessionService:
             next_actor_id=turn_order[next_index].actor_id if len(turn_order) > 1 else None,
             manual_tie_break_required=manual_tie_break_required,
             current_turn_action_recorded=False,
+            forfeited_action_counts=dict(forfeited_action_counts or {}),
             started_at=started_at,
         )
 
@@ -17287,11 +17661,13 @@ class SessionService:
     def _next_combat_turn_position(
         session: SessionState,
         combat_context: CombatContext,
-    ) -> tuple[int, int]:
+    ) -> tuple[int, int, dict[str, int], list[str]]:
         count = len(combat_context.turn_order)
         if count == 0:
             raise ValueError("combat turn order must not be empty")
-        for offset in range(1, count + 1):
+        remaining_forfeits = dict(combat_context.forfeited_action_counts)
+        skipped_actor_ids: list[str] = []
+        for offset in range(1, (count * 21) + 1):
             absolute_index = combat_context.current_turn_index + offset
             candidate_index = absolute_index % count
             entry = combat_context.turn_order[candidate_index]
@@ -17309,8 +17685,21 @@ class SessionService:
                     character_state.death_confirmed or character_state.is_unconscious
                 ):
                     continue
+                forfeited_count = remaining_forfeits.get(entry.actor_id, 0)
+                if forfeited_count:
+                    skipped_actor_ids.append(entry.actor_id)
+                    if forfeited_count == 1:
+                        remaining_forfeits.pop(entry.actor_id, None)
+                    else:
+                        remaining_forfeits[entry.actor_id] = forfeited_count - 1
+                    continue
             round_number = combat_context.round_number + (absolute_index // count)
-            return candidate_index, round_number
+            return (
+                candidate_index,
+                round_number,
+                remaining_forfeits,
+                skipped_actor_ids,
+            )
         raise ValueError("战斗中没有仍可行动的角色。")
 
     @staticmethod

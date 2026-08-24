@@ -26,7 +26,9 @@ from coc_runner.domain.combat import (
     CombatActorKind,
     CombatEndReason,
     CombatStatus,
+    FirearmDefenseChoice,
     FirearmRangeBand,
+    NpcAttackMode,
     NpcCombatStatus,
 )
 from coc_runner.domain.clue_discovery import ClueDiscoveryOutcomeKind
@@ -831,6 +833,51 @@ class ScenarioScene(BaseModel):
     suggestion_hooks: list[SuggestionHookMaterial] = Field(default_factory=list)
 
 
+class ScenarioNpcFirearmProfile(BaseModel):
+    weapon_id: str = Field(
+        min_length=1,
+        max_length=120,
+        pattern=r"^[A-Za-z0-9._:-]+$",
+    )
+    name: str = Field(min_length=1, max_length=120)
+    skill_name: str = Field(default="射击（手枪）", min_length=1, max_length=80)
+    skill_value: int = Field(ge=1, le=99)
+    damage_expression: str = Field(
+        min_length=1,
+        max_length=40,
+        pattern=r"^(?:\d+[dD]\d+|\d+)(?:[+-](?:\d+[dD]\d+|\d+))*$",
+    )
+    base_range_yards: int = Field(ge=1, le=5000)
+    impaling: bool = False
+    attacks_per_round: str = Field(default="1", min_length=1, max_length=20)
+    magazine_capacity: int = Field(ge=1, le=500)
+    starting_loaded_ammo: int = Field(ge=0, le=500)
+    malfunction_threshold: int = Field(ge=1, le=100)
+    source_anchor: str | None = Field(default=None, max_length=160)
+
+    @field_validator(
+        "name",
+        "skill_name",
+        "attacks_per_round",
+        "source_anchor",
+        mode="before",
+    )
+    @classmethod
+    def normalize_firearm_text(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("damage_expression", mode="before")
+    @classmethod
+    def normalize_firearm_damage_expression(cls, value: object) -> object:
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_loaded_ammo(self) -> "ScenarioNpcFirearmProfile":
+        if self.starting_loaded_ammo > self.magazine_capacity:
+            raise ValueError("NPC firearm loaded ammo cannot exceed magazine capacity")
+        return self
+
+
 class ScenarioNpcCombatProfile(BaseModel):
     strength: int = Field(ge=1, le=99)
     constitution: int = Field(ge=1, le=99)
@@ -845,6 +892,10 @@ class ScenarioNpcCombatProfile(BaseModel):
         min_length=1,
         max_length=40,
         pattern=r"^(?:\d+d\d+|\d+)(?:[+-](?:db|\d+d\d+|\d+))*$",
+    )
+    firearm_profile: ScenarioNpcFirearmProfile | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
     )
 
     @computed_field
@@ -1349,10 +1400,22 @@ class PendingNpcAttack(BaseModel):
     npc_display_name: str = Field(min_length=1, max_length=80)
     target_actor_id: str = Field(min_length=1, max_length=80)
     target_display_name: str = Field(min_length=1, max_length=80)
+    attack_mode: NpcAttackMode = NpcAttackMode.MELEE
     attack_label: str = Field(min_length=1, max_length=80)
+    weapon_id: str | None = Field(default=None, min_length=1, max_length=120)
+    distance_feet: int | None = Field(default=None, ge=0, le=12000)
     declared_by_operator_id: str = Field(min_length=1, max_length=80)
     round_number: int = Field(ge=1)
     created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_attack_shape(self) -> "PendingNpcAttack":
+        if self.attack_mode == NpcAttackMode.FIREARM:
+            if self.weapon_id is None or self.distance_feet is None:
+                raise ValueError("pending NPC firearm attacks require weapon and distance")
+        elif self.weapon_id is not None or self.distance_feet is not None:
+            raise ValueError("pending NPC melee attacks cannot contain firearm fields")
+        return self
 
 
 class CombatTurnEntry(BaseModel):
@@ -1376,6 +1439,10 @@ class CombatContext(BaseModel):
     next_actor_id: str | None = None
     manual_tie_break_required: bool = False
     current_turn_action_recorded: bool = False
+    forfeited_action_counts: dict[str, int] = Field(
+        default_factory=dict,
+        exclude_if=lambda value: not value,
+    )
     pending_npc_attack: PendingNpcAttack | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
@@ -1400,6 +1467,16 @@ class CombatContext(BaseModel):
             for distance in self.npc_distance_feet.values()
         ):
             raise ValueError("combat npc distances must be between 0 and 12000 feet")
+        if any(
+            actor_id not in self.participant_actor_ids
+            for actor_id in self.forfeited_action_counts
+        ):
+            raise ValueError("forfeited combat actions must reference participants")
+        if any(
+            not 1 <= count <= 20
+            for count in self.forfeited_action_counts.values()
+        ):
+            raise ValueError("forfeited combat action counts must be between 1 and 20")
         resolution_values = (
             self.end_reason,
             self.resolved_at,
@@ -3265,6 +3342,7 @@ class KeeperNpcAttackDeclarationRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     npc_id: str = Field(min_length=1, max_length=120)
     target_actor_id: str = Field(min_length=1, max_length=80)
+    attack_mode: NpcAttackMode = NpcAttackMode.MELEE
     expected_state_version: int = Field(ge=1)
     declaration_confirmed: bool = False
     language_preference: LanguagePreference | None = None
@@ -3308,6 +3386,41 @@ class InvestigatorNpcDefenseResponse(BaseModel):
     hp_after: int | None = Field(default=None, ge=0)
     target_condition_label: str | None = None
     npc_defeated: bool = False
+    kp_follow_up_required: bool = False
+
+
+class InvestigatorNpcFirearmResponseRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    response_mode: FirearmDefenseChoice
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorNpcFirearmResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    npc_id: str
+    npc_name: str
+    weapon_id: str
+    weapon_name: str
+    response_mode: FirearmDefenseChoice
+    dodge_target_value: int | None = Field(default=None, ge=1)
+    dodge_roll: D100Roll | None = None
+    dive_for_cover_succeeded: bool = False
+    next_action_forfeited: bool = False
+    distance_feet: int = Field(ge=0, le=12000)
+    range_band: FirearmRangeBand
+    required_outcome: RollOutcome
+    attack_roll: D100Roll
+    success: bool
+    malfunctioned: bool = False
+    final_damage: int = Field(default=0, ge=0)
+    hp_before: int | None = Field(default=None, ge=0)
+    hp_after: int | None = Field(default=None, ge=0)
+    target_condition_label: str | None = None
     kp_follow_up_required: bool = False
 
 

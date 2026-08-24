@@ -1634,6 +1634,9 @@ def build_npc_runtime_state(
     progress_state: ScenarioProgressState,
 ) -> NpcRuntimeState:
     combat_profile = npc.combat_profile
+    firearm_profile = (
+        combat_profile.firearm_profile if combat_profile is not None else None
+    )
     return NpcRuntimeState(
         npc_id=npc.npc_id,
         known_to_investigators=False,
@@ -1647,6 +1650,11 @@ def build_npc_runtime_state(
             combat_profile.max_hit_points if combat_profile is not None else None
         ),
         combat_status=(NpcCombatStatus.READY if combat_profile is not None else None),
+        firearm_loaded_ammo=(
+            firearm_profile.starting_loaded_ammo
+            if firearm_profile is not None
+            else None
+        ),
     )
 
 

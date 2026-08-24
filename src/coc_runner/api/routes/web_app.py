@@ -118,6 +118,7 @@ from coc_runner.domain.combat import (
     CombatActorKind,
     CombatEndReason,
     CombatStatus,
+    NpcAttackMode,
     NpcCombatStatus,
     resolve_firearm_max_shots_per_round,
     resolve_investigator_combat_skill_value,
@@ -215,6 +216,7 @@ from coc_runner.domain.models import (
     InvestigatorFirstAidRequest,
     InvestigatorMeleeAttackRequest,
     InvestigatorNpcDefenseRequest,
+    InvestigatorNpcFirearmResponseRequest,
     InvestigatorNpcFirearmAttackRequest,
     InvestigatorNpcMeleeAttackRequest,
     InvestigatorFirearmReloadRequest,
@@ -15279,6 +15281,11 @@ def _render_keeper_combat_controls(
     current_scene_id = str((snapshot.get("current_scene") or {}).get("scene_id") or "")
     canonical = snapshot.get("canonical_state") or {}
     npc_runtime_by_id = canonical.get("npc_runtime") or {}
+    scenario_npc_by_id = {
+        str(npc.get("npc_id") or ""): npc
+        for npc in (snapshot.get("scenario") or {}).get("npcs") or []
+        if isinstance(npc, dict)
+    }
     combat_npc_candidates: list[tuple[str, str]] = []
     for npc in (snapshot.get("scenario") or {}).get("npcs") or []:
         if not isinstance(npc, dict) or not isinstance(npc.get("combat_profile"), dict):
@@ -15385,6 +15392,24 @@ def _render_keeper_combat_controls(
                 f"{_npc_combat_status_label(runtime.get('combat_status'))}"
                 f" · 距离 {distance if distance is not None else '待确认'} 英尺"
             )
+            firearm_profile = (
+                (scenario_npc_by_id.get(actor_id) or {}).get("combat_profile") or {}
+            ).get("firearm_profile")
+            if isinstance(firearm_profile, dict):
+                firearm_status = (
+                    "故障"
+                    if runtime.get("firearm_malfunctioned")
+                    else f"装填 {runtime.get('firearm_loaded_ammo', '—')}/{firearm_profile.get('magazine_capacity', '—')}"
+                )
+                detail += (
+                    f" · {firearm_profile.get('name') or 'NPC 枪械'} · {firearm_status}"
+                )
+        else:
+            forfeited_count = int(
+                (combat_context.get("forfeited_action_counts") or {}).get(actor_id, 0)
+            )
+            if forfeited_count:
+                detail += f" · 因卧倒掩护待跳过 {forfeited_count} 次行动"
         turn_cards.append(
             '<li>'
             f"{'▶ ' if actor_id == current_actor_id else ''}"
@@ -15393,11 +15418,6 @@ def _render_keeper_combat_controls(
             "</li>"
         )
     pending_attack = combat_context.get("pending_npc_attack") or {}
-    scenario_npc_by_id = {
-        str(npc.get("npc_id") or ""): npc
-        for npc in (snapshot.get("scenario") or {}).get("npcs") or []
-        if isinstance(npc, dict)
-    }
     distance_controls = "".join(
         f"""
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-distance">
@@ -15423,25 +15443,74 @@ def _render_keeper_combat_controls(
         and not (snapshot.get("character_states") or {}).get(actor_id, {}).get("death_confirmed")
     )
     if pending_attack:
+        pending_is_firearm = (
+            str(pending_attack.get("attack_mode") or NpcAttackMode.MELEE.value)
+            == NpcAttackMode.FIREARM.value
+        )
+        response_copy = (
+            "只有被射击者本人可以选择是否卧倒寻找掩护；枪击不能用反击或普通闪避回应，回应前不能推进或结束战斗。"
+            if pending_is_firearm
+            else "只有被攻击者本人可以选择闪避或反击；在回应前不能推进或结束战斗。"
+        )
         npc_action_controls = f"""
           <div class="feedback-panel">
             <h4>等待目标调查员回应</h4>
-            <p>{escape(str(pending_attack.get('npc_display_name') or current_actor_name))} 已向 {escape(str(pending_attack.get('target_display_name') or '目标调查员'))} 声明攻击。</p>
-            <p class="helper">只有被攻击者本人可以选择闪避或反击；在回应前不能推进或结束战斗。</p>
+            <p>{escape(str(pending_attack.get('npc_display_name') or current_actor_name))} 已向 {escape(str(pending_attack.get('target_display_name') or '目标调查员'))} 声明{escape('单发枪击' if pending_is_firearm else '近战攻击')}。</p>
+            <p class="helper">{escape(response_copy)}</p>
           </div>
         """
     elif current_actor_kind == CombatActorKind.NPC.value and not action_recorded:
-        npc_action_controls = (
-            f"""
-            <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
+        current_npc_profile = (
+            (scenario_npc_by_id.get(current_actor_id) or {}).get("combat_profile") or {}
+        )
+        current_firearm = current_npc_profile.get("firearm_profile")
+        current_runtime = npc_runtime_by_id.get(current_actor_id) or {}
+        shared_attack_fields = f"""
               <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
               <input type="hidden" name="npc_id" value="{escape(current_actor_id, quote=True)}" />
               <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
               <label>攻击目标<select name="target_actor_id" required>{target_options}</select></label>
-              <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认由 {escape(current_actor_name)} 发起本回合攻击</label>
+        """
+        melee_form = f"""
+            <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
+              {shared_attack_fields}
+              <input type="hidden" name="attack_mode" value="melee" />
+              <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认由 {escape(current_actor_name)} 发起本回合近战攻击</label>
               <button class="button-button secondary" type="submit">声明 NPC 攻击并等待目标选择防御</button>
             </form>
-            """
+        """
+        firearm_form = ""
+        if isinstance(current_firearm, dict):
+            loaded_ammo = int(current_runtime.get("firearm_loaded_ammo") or 0)
+            malfunctioned = bool(current_runtime.get("firearm_malfunctioned"))
+            distance = (combat_context.get("npc_distance_feet") or {}).get(
+                current_actor_id
+            )
+            firearm_name = str(current_firearm.get("name") or "NPC 枪械")
+            if loaded_ammo > 0 and not malfunctioned and distance is not None:
+                firearm_form = f"""
+                  <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
+                    {shared_attack_fields}
+                    <input type="hidden" name="attack_mode" value="firearm" />
+                    <p><strong>{escape(firearm_name)}</strong> · 单发 · 当前距离 {escape(str(distance))} 英尺 · 装填 {loaded_ammo}/{escape(str(current_firearm.get('magazine_capacity') or '—'))}</p>
+                    <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认使用剧本复核的枪械资料单发射击</label>
+                    <button class="button-button" type="submit">声明 NPC 单发枪击并等待目标决定是否卧倒</button>
+                  </form>
+                """
+            else:
+                unavailable_reason = (
+                    "枪械已故障"
+                    if malfunctioned
+                    else "没有装填弹药"
+                    if loaded_ammo <= 0
+                    else "Keeper 尚未确认距离"
+                )
+                firearm_form = (
+                    f'<p class="empty">{escape(firearm_name)} 当前不可射击：'
+                    f'{escape(unavailable_reason)}。</p>'
+                )
+        npc_action_controls = (
+            f"<h4>NPC 本回合行动</h4>{melee_form}{firearm_form}"
             if target_options
             else '<p class="empty">当前没有仍可回应攻击的人类调查员。</p>'
         )
@@ -15487,7 +15556,7 @@ def _render_keeper_combat_controls(
           <span class="tag warn">round {escape(str(combat_context.get('round_number') or '—'))}</span>
         </div>
         <p>当前行动者：{escape(current_actor_name)}</p>
-        <p class="helper">规则锚点：{escape(COC7_COMBAT_RULE_REFERENCE)}；人物卡锚点：{escape(COC7_COMBAT_SHEET_REFERENCE)}。精确 NPC HP 与战斗资料仅在 Keeper 视图显示。</p>
+        <p class="helper">规则锚点：{escape(COC7_COMBAT_RULE_REFERENCE)}；枪械规则：{escape(COC7_FIREARM_RULE_REFERENCE)}；人物卡锚点：{escape(COC7_FIREARM_SHEET_REFERENCE)}。精确 NPC HP、枪械技能与剩余弹药仅在 Keeper 视图显示。</p>
         <ul class="meta-list">{''.join(turn_cards)}</ul>
         {distance_controls}
         {npc_action_controls}
@@ -18214,23 +18283,41 @@ def _render_investigator_supervised_combat_controls(
     weapon_states = own_character_state.get("weapon_states") or {}
     pending = combat.get("pending_npc_attack") or {}
     if pending and str(pending.get("target_actor_id") or "") == viewer_id:
-        action_html = f"""
-          <div class="feedback-panel">
-            <h4>{escape(str(pending.get('npc_display_name') or 'NPC'))} 正在攻击你</h4>
-            <p>攻击方式：{escape(str(pending.get('attack_label') or '格斗'))}。现在由你本人选择防御方式。</p>
-          </div>
-          <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-defense">
-            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-            <div class="toolbar">
-              <button class="button-button secondary" type="submit" name="defense_mode" value="dodge">闪避（{escape(str(dodge_value))}）</button>
-              <button class="button-button" type="submit" name="defense_mode" value="counterattack">反击：格斗（斗殴）（{escape(str(brawl_value))}）</button>
-            </div>
-            <p class="helper">同成功等级时，闪避由防守方胜出；反击则由攻击方胜出。提交后本次选择不可重复。</p>
-          </form>
-        """
+        pending_mode = str(pending.get("attack_mode") or NpcAttackMode.MELEE.value)
+        if pending_mode == NpcAttackMode.FIREARM.value:
+            action_html = f"""
+              <div class="feedback-panel">
+                <h4>{escape(str(pending.get('npc_display_name') or 'NPC'))} 正在向你开枪</h4>
+                <p>武器：{escape(str(pending.get('attack_label') or '枪械'))} · 距离 {escape(str(pending.get('distance_feet') if pending.get('distance_feet') is not None else '待确认'))} 英尺。</p>
+                <p class="helper">枪击不能用反击或普通闪避回应。你可以卧倒寻找掩护：先检定闪避，成功会给射手 1 个惩罚骰；无论成功与否，你的下一次攻击或行动都会被跳过。</p>
+              </div>
+              <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-firearm-response">
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <div class="toolbar">
+                  <button class="button-button" type="submit" name="response_mode" value="dive_for_cover">卧倒寻找掩护（闪避 {escape(str(dodge_value))}）</button>
+                  <button class="button-button secondary" type="submit" name="response_mode" value="do_not_dive">不卧倒，直接结算射击</button>
+                </div>
+                <p class="helper">选择由被射击者本人提交一次；页面不接受手填 NPC 技能、伤害、射程、弹药或故障值。</p>
+              </form>
+            """
+        else:
+            action_html = f"""
+              <div class="feedback-panel">
+                <h4>{escape(str(pending.get('npc_display_name') or 'NPC'))} 正在攻击你</h4>
+                <p>攻击方式：{escape(str(pending.get('attack_label') or '格斗'))}。现在由你本人选择防御方式。</p>
+              </div>
+              <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-defense">
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <div class="toolbar">
+                  <button class="button-button secondary" type="submit" name="defense_mode" value="dodge">闪避（{escape(str(dodge_value))}）</button>
+                  <button class="button-button" type="submit" name="defense_mode" value="counterattack">反击：格斗（斗殴）（{escape(str(brawl_value))}）</button>
+                </div>
+                <p class="helper">同成功等级时，闪避由防守方胜出；反击则由攻击方胜出。提交后本次选择不可重复。</p>
+              </form>
+            """
     elif pending:
         action_html = (
-            '<p class="empty">NPC 攻击正在等待被攻击的调查员本人选择闪避或反击；其他角色不能代答。</p>'
+            '<p class="empty">NPC 攻击正在等待被攻击的调查员本人回应；其他角色不能代答。</p>'
         )
     elif current_actor_id == viewer_id and current_actor_kind == CombatActorKind.INVESTIGATOR.value:
         if combat.get("current_turn_action_recorded"):
@@ -18386,9 +18473,19 @@ def _render_investigator_supervised_combat_controls(
         "</li>"
         for item in turn_order
     )
+    forfeited_count = int(
+        (combat.get("forfeited_action_counts") or {}).get(viewer_id, 0)
+    )
+    forfeited_notice = (
+        '<p class="meta-line">你因卧倒寻找掩护仍有 '
+        f'{forfeited_count} 次攻击或行动将在战斗顺序中自动跳过。</p>'
+        if forfeited_count
+        else ""
+    )
     return f"""
       {rules_copy}
       <p class="meta-line">第 {escape(str(combat.get('round_number') or '—'))} 轮 · 当前行动者：{escape(current_actor_name)}</p>
+      {forfeited_notice}
       <ul class="meta-list">{order_items}</ul>
       {action_html}
     """
@@ -24681,7 +24778,9 @@ async def web_app_keeper_combat_start(
             session_id,
             StartCombatContextRequest(
                 operator_id=_normalize_form_text(form.get("operator_id")) or "",
-                starting_actor_id=_normalize_form_text(form.get("starting_actor_id")),
+                starting_actor_id=(
+                    _normalize_form_text(form.get("starting_actor_id")) or None
+                ),
                 npc_actor_ids=[npc_actor_id] if npc_actor_id else [],
                 npc_distance_feet=(
                     {npc_actor_id: int(raw_npc_distance)}
@@ -24789,6 +24888,10 @@ async def web_app_keeper_npc_attack_declare(
                 operator_id=_normalize_form_text(form.get("operator_id")) or "",
                 npc_id=_normalize_form_text(form.get("npc_id")) or "",
                 target_actor_id=_normalize_form_text(form.get("target_actor_id")) or "",
+                attack_mode=(
+                    _normalize_form_text(form.get("attack_mode"))
+                    or NpcAttackMode.MELEE.value
+                ),
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
                 )
@@ -26586,6 +26689,55 @@ async def web_app_investigator_npc_defense(
             notice=response.message,
             action_result={
                 "kind": "npc_defense",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/npc-firearm-response",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_npc_firearm_response(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.resolve_investigator_npc_firearm_response(
+            session_id,
+            InvestigatorNpcFirearmResponseRequest(
+                actor_id=viewer_id,
+                response_mode=_normalize_form_text(form.get("response_mode")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "npc_firearm_response",
                 "payload": response.model_dump(mode="json"),
             },
         )
