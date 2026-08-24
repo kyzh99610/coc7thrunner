@@ -8541,6 +8541,15 @@ class SessionService:
                 raise ValueError("NPC 枪械弹药状态尚未初始化。")
             if npc_runtime.firearm_loaded_ammo <= 0:
                 raise ConflictError(f"{npc.name} 的 {firearm_profile.name} 已无装填弹药。")
+            max_shots = resolve_firearm_max_shots_per_round(
+                firearm_profile.attacks_per_round
+            )
+            if request.shot_count > max_shots:
+                raise ValueError(
+                    f"剧本复核的每轮栏只允许这件武器最多射击 {max_shots} 发。"
+                )
+            if request.shot_count > npc_runtime.firearm_loaded_ammo:
+                raise ConflictError("弹仓内没有足够弹药完成所选 NPC 射击次数。")
             distance_feet = combat.npc_distance_feet.get(npc.npc_id)
             if distance_feet is None:
                 raise ValueError("Keeper 尚未确认该 NPC 与调查员的当前距离。")
@@ -8551,6 +8560,8 @@ class SessionService:
             )
             weapon_id = firearm_profile.weapon_id
             attack_label = firearm_profile.name
+        elif request.shot_count != 1:
+            raise ValueError("NPC 近战攻击不能声明枪械射击发数。")
         target = self._get_participant(
             session,
             request.target_actor_id,
@@ -8579,15 +8590,22 @@ class SessionService:
             attack_label=attack_label,
             weapon_id=weapon_id,
             distance_feet=distance_feet,
+            shot_count=request.shot_count,
             declared_by_operator_id=request.operator_id,
             round_number=combat.round_number,
             created_at=current_time,
         )
         combat.pending_npc_attack = pending
         if request.attack_mode == NpcAttackMode.FIREARM:
+            firearm_action_label = (
+                "单发射击"
+                if request.shot_count == 1
+                else f"连续射击 {request.shot_count} 发"
+            )
             event_text = (
                 f"Keeper 声明 {npc.name} 使用 {attack_label} 向 "
-                f"{target.display_name} 单发射击；目标调查员请选择是否卧倒寻找掩护。"
+                f"{target.display_name} {firearm_action_label}；"
+                "目标调查员请选择是否卧倒寻找掩护。"
             )
         else:
             event_text = (
@@ -8609,6 +8627,12 @@ class SessionService:
                     "attack_mode": request.attack_mode.value,
                     "weapon_id": weapon_id,
                     "distance_feet": distance_feet,
+                    **(
+                        {"shot_count": request.shot_count}
+                        if request.attack_mode == NpcAttackMode.FIREARM
+                        and request.shot_count > 1
+                        else {}
+                    ),
                     "round_number": combat.round_number,
                 },
                 is_authoritative=True,
@@ -8628,6 +8652,12 @@ class SessionService:
                     "attack_mode": request.attack_mode.value,
                     "weapon_id": weapon_id,
                     "distance_feet": distance_feet,
+                    **(
+                        {"shot_count": request.shot_count}
+                        if request.attack_mode == NpcAttackMode.FIREARM
+                        and request.shot_count > 1
+                        else {}
+                    ),
                     "round_number": combat.round_number,
                 },
                 created_at=current_time,
@@ -9271,6 +9301,11 @@ class SessionService:
             raise ValueError("NPC 枪械弹药状态尚未初始化。")
         if npc_runtime.firearm_loaded_ammo <= 0:
             raise ConflictError(f"{npc.name} 的 {firearm.name} 已无装填弹药。")
+        max_shots = resolve_firearm_max_shots_per_round(firearm.attacks_per_round)
+        if pending.shot_count > max_shots:
+            raise ValueError("待回应的 NPC 射击发数超出剧本复核的每轮上限。")
+        if pending.shot_count > npc_runtime.firearm_loaded_ammo:
+            raise ConflictError("NPC 枪械当前弹药不足以完成已声明的射击次数。")
 
         dive_attempted = (
             request.response_mode == FirearmDefenseChoice.DIVE_FOR_COVER
@@ -9305,97 +9340,145 @@ class SessionService:
             base_range_yards=firearm.base_range_yards,
             dexterity=profile.dexterity,
         )
-        modifiers = resolve_firearm_dice_modifiers(
-            range_bonus_dice=attack_parameters.bonus_dice,
-            aimed=False,
-            multiple_shots=False,
-            cover_penalty_dice=int(dive_succeeded),
-        )
-        attack_result = self._execute_dice_check(
-            session_id=session.session_id,
-            actor_id=npc.npc_id,
-            check_kind=DiceCheckKind.ATTACK_RANGED,
-            label=firearm.skill_name,
-            target_value=firearm.skill_value,
-            language=effective_language,
-            bonus_dice=modifiers.bonus_dice,
-            penalty_dice=modifiers.penalty_dice,
-        )
-        npc_runtime.firearm_loaded_ammo -= 1
-        malfunctioned = firearm_roll_malfunctions(
-            roll_total=attack_result.roll.total,
-            malfunction_threshold=firearm.malfunction_threshold,
-        )
-        npc_runtime.firearm_malfunctioned = malfunctioned
-        if malfunctioned:
-            npc_runtime.firearm_repair_actions_remaining = None
-        success = (
-            not malfunctioned
-            and firearm_outcome_meets_required_level(
-                attack_result.roll.outcome,
-                attack_parameters.required_outcome,
-            )
-        )
-
         current_time = datetime.now(timezone.utc)
+        shot_results: list[FirearmShotResolution] = []
+        hit_count = 0
         final_damage = 0
         hp_before: int | None = None
         hp_after: int | None = None
         target_condition_label: str | None = None
-        kp_follow_up_required = False
-        if success:
-            if attack_result.roll.outcome in {
-                RollOutcome.CRITICAL_SUCCESS,
-                RollOutcome.EXTREME_SUCCESS,
-            }:
-                final_damage = maximum_damage_expression(firearm.damage_expression)
-                if firearm.impaling:
-                    final_damage += roll_damage_expression(firearm.damage_expression)
-            else:
-                final_damage = roll_damage_expression(firearm.damage_expression)
-            hp_before = defender_state.current_hit_points
-            hp_after = max(0, hp_before - final_damage)
-            wound = evaluate_wound_aftermath(
-                final_damage=final_damage,
-                hp_after=hp_after,
-                max_hit_points=defender.character.max_hit_points,
+        follow_up: tuple[int, int, int, bool] | None = None
+        for shot_number in range(1, pending.shot_count + 1):
+            modifiers = resolve_firearm_dice_modifiers(
+                range_bonus_dice=attack_parameters.bonus_dice,
+                aimed=False,
+                multiple_shots=pending.shot_count > 1,
+                cover_penalty_dice=int(dive_succeeded),
             )
-            defender_state.current_hit_points = hp_after
-            self._apply_humane_wound_state(
-                defender_state,
-                heavy_wound=wound.heavy_wound,
-                unconscious=wound.unconscious,
-                dying=wound.dying,
-                stable=wound.stable,
-                rescue_window_open=wound.rescue_window_open,
-                death_confirmed=False,
-                current_time=current_time,
+            attack_result = self._execute_dice_check(
+                session_id=session.session_id,
+                actor_id=npc.npc_id,
+                check_kind=DiceCheckKind.ATTACK_RANGED,
+                label=firearm.skill_name,
+                target_value=firearm.skill_value,
+                language=effective_language,
+                bonus_dice=modifiers.bonus_dice,
+                penalty_dice=modifiers.penalty_dice,
             )
-            kp_follow_up_required = wound.kp_follow_up_required
-            target_condition_label = self._render_wound_state_label(defender_state)
-            if wound.kp_follow_up_required:
-                _hit_location_roll, hit_location = roll_hit_location()
-                self._queue_heavy_wound_follow_up_prompt(
-                    session=session,
-                    pending_context=PendingDamageContext(
-                        source_actor_id=npc.npc_id,
-                        target_actor_id=defender.actor_id,
-                        target_display_name=defender.display_name,
-                        attack_mode="ranged",
-                        attack_label=firearm.name,
-                        created_at=current_time,
-                    ),
-                    target_actor_name=defender.display_name,
-                    target_actor_id=defender.actor_id,
-                    hit_location_status=HitLocationStatus.ROLLED,
-                    hit_location=hit_location,
-                    final_damage=final_damage,
-                    hp_before=hp_before,
-                    hp_after=hp_after,
-                    threshold=max(1, (defender.character.max_hit_points + 1) // 2),
-                    dying=wound.dying,
+            npc_runtime.firearm_loaded_ammo -= 1
+            shot_malfunctioned = firearm_roll_malfunctions(
+                roll_total=attack_result.roll.total,
+                malfunction_threshold=firearm.malfunction_threshold,
+            )
+            shot_success = (
+                not shot_malfunctioned
+                and firearm_outcome_meets_required_level(
+                    attack_result.roll.outcome,
+                    attack_parameters.required_outcome,
+                )
+            )
+            shot_damage = 0
+            if shot_success:
+                if attack_result.roll.outcome in {
+                    RollOutcome.CRITICAL_SUCCESS,
+                    RollOutcome.EXTREME_SUCCESS,
+                }:
+                    shot_damage = maximum_damage_expression(
+                        firearm.damage_expression
+                    )
+                    if firearm.impaling:
+                        shot_damage += roll_damage_expression(
+                            firearm.damage_expression
+                        )
+                else:
+                    shot_damage = roll_damage_expression(firearm.damage_expression)
+                shot_hp_before = defender_state.current_hit_points
+                shot_hp_after = max(0, shot_hp_before - shot_damage)
+                wound = evaluate_wound_aftermath(
+                    final_damage=shot_damage,
+                    hp_after=shot_hp_after,
+                    max_hit_points=defender.character.max_hit_points,
+                )
+                defender_state.current_hit_points = shot_hp_after
+                accumulated_heavy_wound = (
+                    defender_state.heavy_wound_active or wound.heavy_wound
+                )
+                accumulated_dying = (
+                    wound.unconscious and accumulated_heavy_wound
+                )
+                self._apply_humane_wound_state(
+                    defender_state,
+                    heavy_wound=accumulated_heavy_wound,
+                    unconscious=wound.unconscious,
+                    dying=accumulated_dying,
+                    stable=wound.unconscious and not accumulated_dying,
+                    rescue_window_open=accumulated_dying,
+                    death_confirmed=False,
                     current_time=current_time,
                 )
+                if hp_before is None:
+                    hp_before = shot_hp_before
+                hp_after = shot_hp_after
+                hit_count += 1
+                final_damage += shot_damage
+                target_condition_label = self._render_wound_state_label(
+                    defender_state
+                )
+                if wound.heavy_wound or accumulated_dying:
+                    follow_up = (
+                        shot_damage,
+                        shot_hp_before,
+                        shot_hp_after,
+                        accumulated_dying,
+                    )
+            shot_results.append(
+                FirearmShotResolution(
+                    shot_number=shot_number,
+                    roll=attack_result.roll,
+                    success=shot_success,
+                    malfunctioned=shot_malfunctioned,
+                    final_damage=shot_damage,
+                )
+            )
+            if (
+                shot_malfunctioned
+                or defender_state.death_confirmed
+                or defender_state.is_unconscious
+            ):
+                break
+
+        success = hit_count > 0
+        malfunctioned = any(shot.malfunctioned for shot in shot_results)
+        npc_runtime.firearm_malfunctioned = malfunctioned
+        if malfunctioned:
+            npc_runtime.firearm_repair_actions_remaining = None
+        kp_follow_up_required = follow_up is not None
+        if follow_up is not None:
+            follow_up_damage, follow_up_before, follow_up_after, follow_up_dying = (
+                follow_up
+            )
+            _hit_location_roll, hit_location = roll_hit_location()
+            self._queue_heavy_wound_follow_up_prompt(
+                session=session,
+                pending_context=PendingDamageContext(
+                    source_actor_id=npc.npc_id,
+                    target_actor_id=defender.actor_id,
+                    target_display_name=defender.display_name,
+                    attack_mode="ranged",
+                    attack_label=firearm.name,
+                    created_at=current_time,
+                ),
+                target_actor_name=defender.display_name,
+                target_actor_id=defender.actor_id,
+                hit_location_status=HitLocationStatus.ROLLED,
+                hit_location=hit_location,
+                final_damage=follow_up_damage,
+                hp_before=follow_up_before,
+                hp_after=follow_up_after,
+                threshold=max(1, (defender.character.max_hit_points + 1) // 2),
+                dying=follow_up_dying,
+                current_time=current_time,
+            )
 
         if dive_attempted:
             combat.forfeited_action_counts[defender.actor_id] = (
@@ -9407,11 +9490,21 @@ class SessionService:
         response_label = "卧倒寻找掩护" if dive_attempted else "不卧倒"
         if dive_attempted:
             response_label += "成功" if dive_succeeded else "失败"
-        result_label = "命中" if success else "未命中"
-        if malfunctioned:
+        shots_fired = len(shot_results)
+        action_label = (
+            "单发射击"
+            if pending.shot_count == 1
+            else f"连续射击（声明 {pending.shot_count} 发，实际 {shots_fired} 发）"
+        )
+        result_label = (
+            "命中" if success else "未命中"
+        ) if pending.shot_count == 1 else f"{hit_count} 发命中"
+        if malfunctioned and pending.shot_count == 1:
             result_label = "武器故障，未命中"
+        elif malfunctioned:
+            result_label += "，随后武器故障"
         event_text = (
-            f"{defender.display_name} 面对 {npc.name} 的 {firearm.name} 单发射击，"
+            f"{defender.display_name} 面对 {npc.name} 的 {firearm.name} {action_label}，"
             f"选择{response_label}；射击{result_label}"
         )
         if final_damage:
@@ -9430,6 +9523,19 @@ class SessionService:
             "distance_feet": pending.distance_feet,
             "range_band": attack_parameters.range_band.value,
             "required_outcome": attack_parameters.required_outcome.value,
+            "shots_requested": pending.shot_count,
+            "shots_fired": shots_fired,
+            "hit_count": hit_count,
+            "multiple_shot_penalty_applied": pending.shot_count > 1,
+            "shot_results": [
+                {
+                    "shot_number": shot.shot_number,
+                    "success": shot.success,
+                    "malfunctioned": shot.malfunctioned,
+                    "final_damage": shot.final_damage,
+                }
+                for shot in shot_results
+            ],
             "success": success,
             "malfunctioned": malfunctioned,
             "final_damage": final_damage,
@@ -9458,6 +9564,9 @@ class SessionService:
                 details={
                     "combat_action": "investigator_npc_firearm_response",
                     **public_payload,
+                    "shot_roll_totals": [
+                        shot.roll.total for shot in shot_results
+                    ],
                     "firearm_loaded_ammo": npc_runtime.firearm_loaded_ammo,
                 },
                 created_at=current_time,
@@ -9489,7 +9598,12 @@ class SessionService:
             distance_feet=pending.distance_feet,
             range_band=attack_parameters.range_band,
             required_outcome=attack_parameters.required_outcome,
-            attack_roll=attack_result.roll,
+            attack_roll=shot_results[0].roll,
+            shots_requested=pending.shot_count,
+            shots_fired=shots_fired,
+            shot_results=shot_results,
+            hit_count=hit_count,
+            multiple_shot_penalty_applied=pending.shot_count > 1,
             success=success,
             malfunctioned=malfunctioned,
             final_damage=final_damage,

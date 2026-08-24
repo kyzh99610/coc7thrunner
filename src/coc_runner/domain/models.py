@@ -1405,6 +1405,12 @@ class PendingNpcAttack(BaseModel):
     attack_label: str = Field(min_length=1, max_length=80)
     weapon_id: str | None = Field(default=None, min_length=1, max_length=120)
     distance_feet: int | None = Field(default=None, ge=0, le=12000)
+    shot_count: int = Field(
+        default=1,
+        ge=1,
+        le=3,
+        exclude_if=lambda value: value == 1,
+    )
     declared_by_operator_id: str = Field(min_length=1, max_length=80)
     round_number: int = Field(ge=1)
     created_at: datetime = Field(default_factory=utc_now)
@@ -1414,7 +1420,11 @@ class PendingNpcAttack(BaseModel):
         if self.attack_mode == NpcAttackMode.FIREARM:
             if self.weapon_id is None or self.distance_feet is None:
                 raise ValueError("pending NPC firearm attacks require weapon and distance")
-        elif self.weapon_id is not None or self.distance_feet is not None:
+        elif (
+            self.weapon_id is not None
+            or self.distance_feet is not None
+            or self.shot_count != 1
+        ):
             raise ValueError("pending NPC melee attacks cannot contain firearm fields")
         return self
 
@@ -3344,6 +3354,7 @@ class KeeperNpcAttackDeclarationRequest(BaseModel):
     npc_id: str = Field(min_length=1, max_length=120)
     target_actor_id: str = Field(min_length=1, max_length=80)
     attack_mode: NpcAttackMode = NpcAttackMode.MELEE
+    shot_count: int = Field(default=1, ge=1, le=20)
     expected_state_version: int = Field(ge=1)
     declaration_confirmed: bool = False
     language_preference: LanguagePreference | None = None
@@ -3466,6 +3477,14 @@ class InvestigatorNpcFirearmResponse(BaseModel):
     range_band: FirearmRangeBand
     required_outcome: RollOutcome
     attack_roll: D100Roll
+    shots_requested: int = Field(default=1, ge=1, le=20)
+    shots_fired: int = Field(default=1, ge=1, le=20)
+    shot_results: list[FirearmShotResolution] = Field(
+        default_factory=list,
+        max_length=20,
+    )
+    hit_count: int = Field(default=0, ge=0, le=20)
+    multiple_shot_penalty_applied: bool = False
     success: bool
     malfunctioned: bool = False
     final_damage: int = Field(default=0, ge=0)

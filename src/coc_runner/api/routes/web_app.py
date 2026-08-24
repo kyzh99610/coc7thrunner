@@ -15510,6 +15510,17 @@ def _render_keeper_combat_controls(
                 current_actor_id
             )
             firearm_name = str(current_firearm.get("name") or "NPC 枪械")
+            attacks_per_round = str(
+                current_firearm.get("attacks_per_round") or "1"
+            )
+            max_shots = min(
+                resolve_firearm_max_shots_per_round(attacks_per_round),
+                loaded_ammo,
+            )
+            shot_options = "".join(
+                f'<option value="{shot_count}">{shot_count} 发</option>'
+                for shot_count in range(1, max_shots + 1)
+            )
             if (
                 loaded_ammo > 0
                 and not malfunctioned
@@ -15520,9 +15531,11 @@ def _render_keeper_combat_controls(
                   <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
                     {shared_attack_fields}
                     <input type="hidden" name="attack_mode" value="firearm" />
-                    <p><strong>{escape(firearm_name)}</strong> · 单发 · 当前距离 {escape(str(distance))} 英尺 · 装填 {loaded_ammo}/{magazine_capacity} · 备用 {reserve_ammo}</p>
-                    <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认使用剧本复核的枪械资料单发射击</label>
-                    <button class="button-button" type="submit">声明 NPC 单发枪击并等待目标决定是否卧倒</button>
+                    <p><strong>{escape(firearm_name)}</strong> · 每轮 {escape(attacks_per_round)} · 当前距离 {escape(str(distance))} 英尺 · 装填 {loaded_ammo}/{magazine_capacity} · 备用 {reserve_ammo}</p>
+                    <label>本回合射击发数<select name="shot_count" required>{shot_options}</select></label>
+                    <p class="helper">选择多于 1 发时，每一发都承受多发射击惩罚骰；自动火力不在此控件支持范围。</p>
+                    <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认使用剧本复核的枪械资料与所选发数射击</label>
+                    <button class="button-button" type="submit">声明 NPC 枪击并等待目标决定是否卧倒</button>
                   </form>
                 """
             elif malfunctioned or loaded_ammo <= 0 or distance is None:
@@ -17542,6 +17555,39 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 "目标的精确 HP 与战斗数值只在 Keeper 视图中显示。",
             ],
         )
+    if kind == "npc_firearm_response":
+        shot_lines = [
+            (
+                f"第 {shot.get('shot_number') or '—'} 发："
+                f"命中 {_bool_label(shot.get('success'))} · "
+                f"伤害 {shot.get('final_damage') or 0} · "
+                f"故障 {_bool_label(shot.get('malfunctioned'))}"
+            )
+            for shot in payload.get("shot_results") or []
+        ]
+        response_label = {
+            "dive_for_cover": "卧倒寻找掩护",
+            "do_not_dive": "不卧倒",
+        }.get(str(payload.get("response_mode") or ""), "—")
+        hp_line = "你的 HP：未受到伤害"
+        if payload.get("hp_before") is not None:
+            hp_line = (
+                f"你的 HP：{payload.get('hp_before')} → "
+                f"{payload.get('hp_after')}"
+            )
+        return _render_feedback_panel(
+            title="本回合 NPC 枪击已结算",
+            lines=[
+                str(payload.get("message") or ""),
+                f"你的选择：{response_label}",
+                f"射击：声明 {payload.get('shots_requested') or 1} 发 · 实际 {payload.get('shots_fired') or 1} 发 · 命中 {payload.get('hit_count') or 0} 发",
+                f"多发惩罚骰：{_bool_label(payload.get('multiple_shot_penalty_applied'))} · 卧倒掩护成功：{_bool_label(payload.get('dive_for_cover_succeeded'))}",
+                *shot_lines,
+                f"总伤害：{payload.get('final_damage') or 0}",
+                hp_line,
+                "NPC 的精确技能值、弹药余量与 Keeper-only 资料不会在这里显示。",
+            ],
+        )
     if kind == "firearm_aim":
         return _render_feedback_panel(
             title="本回合瞄准已记录",
@@ -18351,11 +18397,17 @@ def _render_investigator_supervised_combat_controls(
     if pending and str(pending.get("target_actor_id") or "") == viewer_id:
         pending_mode = str(pending.get("attack_mode") or NpcAttackMode.MELEE.value)
         if pending_mode == NpcAttackMode.FIREARM.value:
+            pending_shot_count = int(pending.get("shot_count") or 1)
+            pending_shot_label = (
+                "单发"
+                if pending_shot_count == 1
+                else f"连续 {pending_shot_count} 发"
+            )
             action_html = f"""
               <div class="feedback-panel">
                 <h4>{escape(str(pending.get('npc_display_name') or 'NPC'))} 正在向你开枪</h4>
-                <p>武器：{escape(str(pending.get('attack_label') or '枪械'))} · 距离 {escape(str(pending.get('distance_feet') if pending.get('distance_feet') is not None else '待确认'))} 英尺。</p>
-                <p class="helper">枪击不能用反击或普通闪避回应。你可以卧倒寻找掩护：先检定闪避，成功会给射手 1 个惩罚骰；无论成功与否，你的下一次攻击或行动都会被跳过。</p>
+                <p>武器：{escape(str(pending.get('attack_label') or '枪械'))} · {escape(pending_shot_label)} · 距离 {escape(str(pending.get('distance_feet') if pending.get('distance_feet') is not None else '待确认'))} 英尺。</p>
+                <p class="helper">枪击不能用反击或普通闪避回应。你可以对整组射击卧倒寻找掩护：只检定一次闪避，成功会让每一发增加 1 个惩罚骰；无论成功与否，你的下一次攻击或行动都会被跳过。</p>
               </div>
               <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-firearm-response">
                 <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
@@ -24957,6 +25009,9 @@ async def web_app_keeper_npc_attack_declare(
                 attack_mode=(
                     _normalize_form_text(form.get("attack_mode"))
                     or NpcAttackMode.MELEE.value
+                ),
+                shot_count=(
+                    _parse_optional_state_version(form.get("shot_count")) or 1
                 ),
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
