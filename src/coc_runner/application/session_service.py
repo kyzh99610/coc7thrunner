@@ -245,6 +245,8 @@ from coc_runner.domain.models import (
     KeeperNpcStateResponse,
     KeeperNpcAttackDeclarationRequest,
     KeeperNpcAttackDeclarationResponse,
+    KeeperNpcFirearmAimRequest,
+    KeeperNpcFirearmAimResponse,
     KeeperNpcFirearmReloadRequest,
     KeeperNpcFirearmReloadResponse,
     KeeperNpcFirearmRepairRequest,
@@ -6753,6 +6755,8 @@ class SessionService:
             )
             for character_state in session.character_states.values():
                 self._clear_character_firearm_aim(character_state)
+            for npc_runtime in session.canonical_state.npc_runtime.values():
+                self._clear_npc_firearm_aim(npc_runtime)
             session.combat_context = self._build_combat_context_state(
                 turn_order=turn_order,
                 current_turn_index=current_turn_index,
@@ -7073,6 +7077,8 @@ class SessionService:
             current_time = datetime.now(timezone.utc)
             for character_state in session.character_states.values():
                 self._clear_character_firearm_aim(character_state)
+            for npc_runtime in session.canonical_state.npc_runtime.values():
+                self._clear_npc_firearm_aim(npc_runtime)
             combat.status = CombatStatus.RESOLVED
             combat.end_reason = request.end_reason
             combat.resolved_at = current_time
@@ -8531,6 +8537,7 @@ class SessionService:
         weapon_id: str | None = None
         distance_feet: int | None = None
         attack_label = profile.attack_label
+        aim_bonus_applies = False
         if request.attack_mode == NpcAttackMode.FIREARM:
             firearm_profile = profile.firearm_profile
             if firearm_profile is None:
@@ -8581,6 +8588,11 @@ class SessionService:
             raise ValueError("目标调查员当前无法回应这次攻击。")
 
         current_time = datetime.now(timezone.utc)
+        aim_bonus_applies = (
+            request.attack_mode == NpcAttackMode.FIREARM
+            and npc_runtime.firearm_aimed_target_actor_id == target.actor_id
+        )
+        self._clear_npc_firearm_aim(npc_runtime)
         pending = PendingNpcAttack(
             npc_id=npc.npc_id,
             npc_display_name=npc.name,
@@ -8591,6 +8603,7 @@ class SessionService:
             weapon_id=weapon_id,
             distance_feet=distance_feet,
             shot_count=request.shot_count,
+            aim_bonus_applies=aim_bonus_applies,
             declared_by_operator_id=request.operator_id,
             round_number=combat.round_number,
             created_at=current_time,
@@ -8607,6 +8620,8 @@ class SessionService:
                 f"{target.display_name} {firearm_action_label}；"
                 "目标调查员请选择是否卧倒寻找掩护。"
             )
+            if aim_bonus_applies:
+                event_text += " 首枪使用上一行动建立的瞄准奖励。"
         else:
             event_text = (
                 f"Keeper 声明 {npc.name} 向 {target.display_name} 发起"
@@ -8633,6 +8648,7 @@ class SessionService:
                         and request.shot_count > 1
                         else {}
                     ),
+                    **({"aim_bonus_applies": True} if aim_bonus_applies else {}),
                     "round_number": combat.round_number,
                 },
                 is_authoritative=True,
@@ -8658,6 +8674,7 @@ class SessionService:
                         and request.shot_count > 1
                         else {}
                     ),
+                    **({"aim_bonus_applies": True} if aim_bonus_applies else {}),
                     "round_number": combat.round_number,
                 },
                 created_at=current_time,
@@ -8677,6 +8694,147 @@ class SessionService:
             state_version=session.state_version,
             language_preference=effective_language,
             pending_attack=pending,
+            combat_context=combat,
+        )
+
+    def aim_keeper_npc_firearm(
+        self,
+        session_id: str,
+        request: KeeperNpcFirearmAimRequest,
+    ) -> KeeperNpcFirearmAimResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="npc_firearm_aim_operator_not_authorized",
+                message="只有本局 Keeper 可以确认 NPC 枪械瞄准。",
+                scope="npc_firearm_aim_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以确认 NPC 枪械瞄准。")
+        if not request.aim_confirmed:
+            raise ValueError("Keeper 必须明确确认 NPC 用本回合瞄准。")
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        self._require_current_combat_entry(
+            combat,
+            actor_id=request.npc_id,
+            actor_kind=CombatActorKind.NPC,
+        )
+        if combat.current_turn_action_recorded:
+            raise ConflictError("当前 NPC 行动位已经完成。")
+        if combat.pending_npc_attack is not None:
+            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+        npc, profile, npc_runtime = self._require_combat_npc(session, request.npc_id)
+        if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+        firearm = profile.firearm_profile
+        if firearm is None:
+            raise ValueError(f"{npc.name} 没有经过 Keeper 复核的枪械资料。")
+        if npc_runtime.firearm_malfunctioned:
+            raise ConflictError("故障武器不能用于瞄准，需先完成排障。")
+        if npc_runtime.firearm_loaded_ammo is None:
+            raise ValueError("NPC 枪械弹药状态尚未初始化。")
+        if npc_runtime.firearm_loaded_ammo <= 0:
+            raise ConflictError("没有装填弹药的 NPC 枪械不能用于瞄准。")
+        if request.npc_id not in combat.npc_distance_feet:
+            raise ValueError("Keeper 尚未确认该 NPC 与调查员的当前距离。")
+        target = self._get_participant(
+            session,
+            request.target_actor_id,
+            language=effective_language,
+        )
+        if target.kind != ParticipantKind.HUMAN:
+            raise ValueError("NPC 枪械瞄准必须指向可亲自回应的人类调查员。")
+        if target.actor_id not in combat.participant_actor_ids:
+            raise ValueError("目标调查员不在当前战斗顺序中。")
+        target_state = self._ensure_character_state(
+            session,
+            actor_id=target.actor_id,
+            current_time=datetime.now(timezone.utc),
+            language=effective_language,
+        )
+        if target_state.death_confirmed or target_state.is_unconscious:
+            raise ValueError("目标调查员当前不能作为瞄准目标。")
+        if npc_runtime.firearm_aimed_target_actor_id == target.actor_id:
+            raise ConflictError("该 NPC 枪械已经瞄准这个目标。")
+
+        current_time = datetime.now(timezone.utc)
+        npc_runtime.firearm_aimed_target_actor_id = target.actor_id
+        combat.current_turn_action_recorded = True
+        event_text = (
+            f"Keeper 确认 {npc.name} 用一个完整行动以 {firearm.name} 瞄准 "
+            f"{target.display_name}；若下一次射击同一目标，首枪获得 1 个奖励骰。"
+        )
+        public_payload = {
+            "control_type": "keeper_npc_firearm_aim",
+            "npc_id": npc.npc_id,
+            "target_actor_id": target.actor_id,
+            "weapon_id": firearm.weapon_id,
+            "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+        }
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload=public_payload,
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "keeper_npc_firearm_aim",
+                    **public_payload,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_npc_firearm_aimed",
+            language=effective_language,
+        )
+        return KeeperNpcFirearmAimResponse(
+            message=event_text,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            npc_id=npc.npc_id,
+            npc_name=npc.name,
+            target_actor_id=target.actor_id,
+            target_actor_name=target.display_name,
+            weapon_id=firearm.weapon_id,
+            weapon_name=firearm.name,
             combat_context=combat,
         )
 
@@ -8743,6 +8901,7 @@ class SessionService:
             raise ConflictError("该 NPC 枪械无需装填，或已没有登记的备用弹药。")
 
         current_time = datetime.now(timezone.utc)
+        self._clear_npc_firearm_aim(npc_runtime)
         npc_runtime.firearm_loaded_ammo += rounds_loaded
         npc_runtime.firearm_reserve_ammo -= rounds_loaded
         combat.current_turn_action_recorded = True
@@ -8860,6 +9019,7 @@ class SessionService:
             raise ConflictError(f"{npc.name} 的 {firearm.name} 当前没有故障。")
 
         current_time = datetime.now(timezone.utc)
+        self._clear_npc_firearm_aim(npc_runtime)
         repair_actions_required: int | None = None
         skill_roll = None
         skill_succeeded: bool | None = None
@@ -9351,7 +9511,7 @@ class SessionService:
         for shot_number in range(1, pending.shot_count + 1):
             modifiers = resolve_firearm_dice_modifiers(
                 range_bonus_dice=attack_parameters.bonus_dice,
-                aimed=False,
+                aimed=pending.aim_bonus_applies and shot_number == 1,
                 multiple_shots=pending.shot_count > 1,
                 cover_penalty_dice=int(dive_succeeded),
             )
@@ -9509,6 +9669,8 @@ class SessionService:
         )
         if final_damage:
             event_text += f"，造成 {final_damage} 点伤害（{target_condition_label}）"
+        if pending.aim_bonus_applies:
+            event_text += "；首枪使用瞄准奖励"
         if dive_attempted:
             event_text += "；其下一次攻击或行动将被跳过"
         event_text += "。"
@@ -9526,6 +9688,7 @@ class SessionService:
             "shots_requested": pending.shot_count,
             "shots_fired": shots_fired,
             "hit_count": hit_count,
+            "aim_bonus_used": pending.aim_bonus_applies,
             "multiple_shot_penalty_applied": pending.shot_count > 1,
             "shot_results": [
                 {
@@ -9603,6 +9766,7 @@ class SessionService:
             shots_fired=shots_fired,
             shot_results=shot_results,
             hit_count=hit_count,
+            aim_bonus_used=pending.aim_bonus_applies,
             multiple_shot_penalty_applied=pending.shot_count > 1,
             success=success,
             malfunctioned=malfunctioned,
@@ -18224,6 +18388,10 @@ class SessionService:
             weapon_state.aimed_target_npc_id = None
 
     @staticmethod
+    def _clear_npc_firearm_aim(runtime: NpcRuntimeState) -> None:
+        runtime.firearm_aimed_target_actor_id = None
+
+    @staticmethod
     def _apply_npc_combat_damage(
         runtime: NpcRuntimeState,
         final_damage: int,
@@ -18233,6 +18401,7 @@ class SessionService:
         runtime.current_hit_points = max(0, runtime.current_hit_points - final_damage)
         if runtime.current_hit_points == 0:
             runtime.combat_status = NpcCombatStatus.DEFEATED
+            runtime.firearm_aimed_target_actor_id = None
         elif runtime.current_hit_points < runtime.max_hit_points:
             runtime.combat_status = NpcCombatStatus.WOUNDED
         else:

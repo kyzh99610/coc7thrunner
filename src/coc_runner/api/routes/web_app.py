@@ -248,6 +248,7 @@ from coc_runner.domain.models import (
     KeeperGroupSkillCheckResolutionRequest,
     KeeperNpcStateRequest,
     KeeperNpcAttackDeclarationRequest,
+    KeeperNpcFirearmAimRequest,
     KeeperNpcFirearmReloadRequest,
     KeeperNpcFirearmRepairRequest,
     KeeperCombatNpcDistanceRequest,
@@ -13965,6 +13966,16 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 "等待目标调查员本人选择闪避或反击；尚未结算伤害。",
             ],
         )
+    if kind == "npc_firearm_aim":
+        return _render_feedback_panel(
+            title="NPC 枪械瞄准已记录",
+            lines=[
+                str(payload.get("message") or ""),
+                f"NPC：{payload.get('npc_name') or '—'}",
+                f"目标：{payload.get('target_actor_name') or '—'}",
+                "瞄准消耗完整行动；下一次射击同一目标时仅首枪获得奖励骰。",
+            ],
+        )
     if kind in {"chase_start", "chase_decision"}:
         chase = payload.get("chase_context") or {}
         return _render_feedback_panel(
@@ -15413,6 +15424,19 @@ def _render_keeper_combat_controls(
                         else "故障 · 尚未开始排障"
                     )
                     firearm_status = f"{repair_status} · {firearm_status}"
+                aimed_target_id = str(
+                    runtime.get("firearm_aimed_target_actor_id") or ""
+                )
+                if aimed_target_id:
+                    aimed_target_name = str(
+                        (participant_by_id.get(aimed_target_id) or {}).get(
+                            "display_name"
+                        )
+                        or aimed_target_id
+                    )
+                    firearm_status = (
+                        f"已瞄准 {aimed_target_name} · {firearm_status}"
+                    )
                 detail += (
                     f" · {firearm_profile.get('name') or 'NPC 枪械'} · {firearm_status}"
                 )
@@ -15464,10 +15488,20 @@ def _render_keeper_combat_controls(
             if pending_is_firearm
             else "只有被攻击者本人可以选择闪避或反击；在回应前不能推进或结束战斗。"
         )
+        pending_shot_count = int(pending_attack.get("shot_count") or 1)
+        pending_action_label = "近战攻击"
+        if pending_is_firearm:
+            pending_action_label = (
+                "单发枪击"
+                if pending_shot_count == 1
+                else f"连续 {pending_shot_count} 发枪击"
+            )
+            if pending_attack.get("aim_bonus_applies"):
+                pending_action_label += "（首枪已瞄准）"
         npc_action_controls = f"""
           <div class="feedback-panel">
             <h4>等待目标调查员回应</h4>
-            <p>{escape(str(pending_attack.get('npc_display_name') or current_actor_name))} 已向 {escape(str(pending_attack.get('target_display_name') or '目标调查员'))} 声明{escape('单发枪击' if pending_is_firearm else '近战攻击')}。</p>
+            <p>{escape(str(pending_attack.get('npc_display_name') or current_actor_name))} 已向 {escape(str(pending_attack.get('target_display_name') or '目标调查员'))} 声明{escape(pending_action_label)}。</p>
             <p class="helper">{escape(response_copy)}</p>
           </div>
         """
@@ -15496,6 +15530,7 @@ def _render_keeper_combat_controls(
             else '<p class="empty">当前没有仍可回应攻击的人类调查员。</p>'
         )
         firearm_form = ""
+        aim_form = ""
         reload_form = ""
         repair_form = ""
         if isinstance(current_firearm, dict):
@@ -15527,6 +15562,33 @@ def _render_keeper_combat_controls(
                 and distance is not None
                 and target_options
             ):
+                aimed_target_id = str(
+                    current_runtime.get("firearm_aimed_target_actor_id") or ""
+                )
+                aimed_status = ""
+                if aimed_target_id:
+                    aimed_target_name = str(
+                        (participant_by_id.get(aimed_target_id) or {}).get(
+                            "display_name"
+                        )
+                        or aimed_target_id
+                    )
+                    aimed_status = (
+                        f'<p class="meta-line">当前已瞄准 '
+                        f'{escape(aimed_target_name)}；改瞄其他目标会替换该状态。</p>'
+                    )
+                aim_form = f"""
+                  <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-firearm/aim">
+                    <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                    <input type="hidden" name="npc_id" value="{escape(current_actor_id, quote=True)}" />
+                    <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                    <label>瞄准目标<select name="target_actor_id" required>{target_options}</select></label>
+                    {aimed_status}
+                    <p class="helper">瞄准消耗完整行动；下一次以同一 NPC 枪械射击同一目标时，仅首枪获得 1 个奖励骰。</p>
+                    <label class="checkbox-row"><input type="checkbox" name="aim_confirmed" value="true" required /> Keeper 确认由 {escape(current_actor_name)} 用本回合完整行动瞄准</label>
+                    <button class="button-button ghost" type="submit">用完整行动瞄准 NPC 枪械</button>
+                  </form>
+                """
                 firearm_form = f"""
                   <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
                     {shared_attack_fields}
@@ -15591,7 +15653,7 @@ def _render_keeper_combat_controls(
                   </form>
                 """
         npc_action_controls = (
-            f"<h4>NPC 本回合行动</h4>{melee_form}{firearm_form}{reload_form}{repair_form}"
+            f"<h4>NPC 本回合行动</h4>{melee_form}{aim_form}{firearm_form}{reload_form}{repair_form}"
         )
     elif current_actor_kind == CombatActorKind.NPC.value:
         npc_action_controls = '<p class="meta-line">该 NPC 本回合行动已经结算，可以推进顺序。</p>'
@@ -17581,7 +17643,7 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 str(payload.get("message") or ""),
                 f"你的选择：{response_label}",
                 f"射击：声明 {payload.get('shots_requested') or 1} 发 · 实际 {payload.get('shots_fired') or 1} 发 · 命中 {payload.get('hit_count') or 0} 发",
-                f"多发惩罚骰：{_bool_label(payload.get('multiple_shot_penalty_applied'))} · 卧倒掩护成功：{_bool_label(payload.get('dive_for_cover_succeeded'))}",
+                f"瞄准奖励：{_bool_label(payload.get('aim_bonus_used'))} · 多发惩罚骰：{_bool_label(payload.get('multiple_shot_penalty_applied'))} · 卧倒掩护成功：{_bool_label(payload.get('dive_for_cover_succeeded'))}",
                 *shot_lines,
                 f"总伤害：{payload.get('final_damage') or 0}",
                 hp_line,
@@ -18403,11 +18465,16 @@ def _render_investigator_supervised_combat_controls(
                 if pending_shot_count == 1
                 else f"连续 {pending_shot_count} 发"
             )
+            aim_copy = (
+                " 首枪会使用 NPC 上一行动建立的瞄准奖励。"
+                if pending.get("aim_bonus_applies")
+                else ""
+            )
             action_html = f"""
               <div class="feedback-panel">
                 <h4>{escape(str(pending.get('npc_display_name') or 'NPC'))} 正在向你开枪</h4>
                 <p>武器：{escape(str(pending.get('attack_label') or '枪械'))} · {escape(pending_shot_label)} · 距离 {escape(str(pending.get('distance_feet') if pending.get('distance_feet') is not None else '待确认'))} 英尺。</p>
-                <p class="helper">枪击不能用反击或普通闪避回应。你可以对整组射击卧倒寻找掩护：只检定一次闪避，成功会让每一发增加 1 个惩罚骰；无论成功与否，你的下一次攻击或行动都会被跳过。</p>
+                <p class="helper">枪击不能用反击或普通闪避回应。你可以对整组射击卧倒寻找掩护：只检定一次闪避，成功会让每一发增加 1 个惩罚骰；无论成功与否，你的下一次攻击或行动都会被跳过。{escape(aim_copy)}</p>
               </div>
               <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-firearm-response">
                 <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
@@ -25029,6 +25096,61 @@ async def web_app_keeper_npc_attack_declare(
             notice=response.message,
             action_result={
                 "kind": "npc_attack_declaration",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/combat/npc-firearm/aim",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_npc_firearm_aim(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.aim_keeper_npc_firearm(
+            session_id,
+            KeeperNpcFirearmAimRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                npc_id=_normalize_form_text(form.get("npc_id")) or "",
+                target_actor_id=(
+                    _normalize_form_text(form.get("target_actor_id")) or ""
+                ),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+                aim_confirmed=(
+                    _normalize_form_text(form.get("aim_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "npc_firearm_aim",
                 "payload": response.model_dump(mode="json"),
             },
         )

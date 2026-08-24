@@ -656,6 +656,12 @@ class NpcRuntimeState(BaseModel):
         le=5,
         exclude_if=lambda value: value is None,
     )
+    firearm_aimed_target_actor_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        exclude_if=lambda value: value is None,
+    )
     visibility_scope: CanonicalVisibilityScope = CanonicalVisibilityScope.KP_ONLY
     visible_to: list[str] = Field(default_factory=list)
 
@@ -666,6 +672,11 @@ class NpcRuntimeState(BaseModel):
             and not self.firearm_malfunctioned
         ):
             raise ValueError("NPC firearm repair progress requires a malfunction")
+        if (
+            self.firearm_malfunctioned
+            and self.firearm_aimed_target_actor_id is not None
+        ):
+            raise ValueError("a malfunctioned NPC firearm cannot retain aim")
         return self
 
 

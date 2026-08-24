@@ -1411,6 +1411,10 @@ class PendingNpcAttack(BaseModel):
         le=3,
         exclude_if=lambda value: value == 1,
     )
+    aim_bonus_applies: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+    )
     declared_by_operator_id: str = Field(min_length=1, max_length=80)
     round_number: int = Field(ge=1)
     created_at: datetime = Field(default_factory=utc_now)
@@ -1424,6 +1428,7 @@ class PendingNpcAttack(BaseModel):
             self.weapon_id is not None
             or self.distance_feet is not None
             or self.shot_count != 1
+            or self.aim_bonus_applies
         ):
             raise ValueError("pending NPC melee attacks cannot contain firearm fields")
         return self
@@ -3377,6 +3382,29 @@ class KeeperNpcFirearmReloadRequest(BaseModel):
     language_preference: LanguagePreference | None = None
 
 
+class KeeperNpcFirearmAimRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    npc_id: str = Field(min_length=1, max_length=120)
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    aim_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperNpcFirearmAimResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    npc_id: str
+    npc_name: str
+    target_actor_id: str
+    target_actor_name: str
+    weapon_id: str
+    weapon_name: str
+    combat_context: CombatContext
+
+
 class KeeperNpcFirearmReloadResponse(BaseModel):
     message: str
     session_id: str
@@ -3484,6 +3512,7 @@ class InvestigatorNpcFirearmResponse(BaseModel):
         max_length=20,
     )
     hit_count: int = Field(default=0, ge=0, le=20)
+    aim_bonus_used: bool = False
     multiple_shot_penalty_applied: bool = False
     success: bool
     malfunctioned: bool = False
