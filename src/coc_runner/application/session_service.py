@@ -247,6 +247,8 @@ from coc_runner.domain.models import (
     KeeperNpcAttackDeclarationResponse,
     KeeperNpcFirearmReloadRequest,
     KeeperNpcFirearmReloadResponse,
+    KeeperNpcFirearmRepairRequest,
+    KeeperNpcFirearmRepairResponse,
     KeeperCombatNpcDistanceRequest,
     KeeperCombatNpcDistanceResponse,
     KeeperNpcSocialResolutionRequest,
@@ -8774,6 +8776,192 @@ class SessionService:
             combat_context=combat,
         )
 
+    def repair_keeper_npc_firearm(
+        self,
+        session_id: str,
+        request: KeeperNpcFirearmRepairRequest,
+    ) -> KeeperNpcFirearmRepairResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="npc_firearm_repair_operator_not_authorized",
+                message="只有本局 Keeper 可以确认 NPC 排除枪械故障。",
+                scope="npc_firearm_repair_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以排除 NPC 枪械故障。")
+        if not request.repair_confirmed:
+            raise ValueError("Keeper 必须明确确认 NPC 用本回合排除枪械故障。")
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        self._require_current_combat_entry(
+            combat,
+            actor_id=request.npc_id,
+            actor_kind=CombatActorKind.NPC,
+        )
+        if combat.current_turn_action_recorded:
+            raise ConflictError("当前 NPC 行动位已经完成。")
+        if combat.pending_npc_attack is not None:
+            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+        npc, profile, npc_runtime = self._require_combat_npc(session, request.npc_id)
+        if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+        firearm = profile.firearm_profile
+        if firearm is None:
+            raise ValueError(f"{npc.name} 没有经过 Keeper 复核的枪械资料。")
+        if not npc_runtime.firearm_malfunctioned:
+            raise ConflictError(f"{npc.name} 的 {firearm.name} 当前没有故障。")
+
+        current_time = datetime.now(timezone.utc)
+        repair_actions_required: int | None = None
+        skill_roll = None
+        skill_succeeded: bool | None = None
+        repair_in_progress = npc_runtime.firearm_repair_actions_remaining is not None
+        malfunction_cleared = False
+        if repair_in_progress:
+            remaining = (npc_runtime.firearm_repair_actions_remaining or 1) - 1
+            if remaining <= 0:
+                npc_runtime.firearm_repair_actions_remaining = None
+                npc_runtime.firearm_malfunctioned = False
+                malfunction_cleared = True
+                event_text = (
+                    f"Keeper 确认 {npc.name} 完成 {firearm.name} 排障，武器恢复可用。"
+                )
+            else:
+                npc_runtime.firearm_repair_actions_remaining = remaining
+                event_text = (
+                    f"Keeper 确认 {npc.name} 用一个完整行动继续排除 "
+                    f"{firearm.name} 故障。"
+                )
+        else:
+            skill_result = self._execute_dice_check(
+                session_id=session.session_id,
+                actor_id=npc.npc_id,
+                check_kind=DiceCheckKind.SKILL,
+                label=f"排除 {firearm.name} 故障（{firearm.skill_name}）",
+                target_value=firearm.skill_value,
+                language=effective_language,
+            )
+            skill_roll = skill_result.roll
+            skill_succeeded = skill_roll.outcome not in {
+                RollOutcome.FAILURE,
+                RollOutcome.FUMBLE,
+            }
+            if skill_succeeded:
+                repair_actions_required = int(roll_damage_expression("1d6"))
+                if not 1 <= repair_actions_required <= 6:
+                    raise ValueError("NPC 枪械排障时长必须在 1 到 6 个行动轮之间。")
+                remaining = repair_actions_required - 1
+                if remaining == 0:
+                    npc_runtime.firearm_malfunctioned = False
+                    malfunction_cleared = True
+                    event_text = (
+                        f"Keeper 确认 {npc.name} 成功排除 {firearm.name} 故障，"
+                        "武器恢复可用。"
+                    )
+                else:
+                    npc_runtime.firearm_repair_actions_remaining = remaining
+                    event_text = (
+                        f"Keeper 确认 {npc.name} 通过技能检定并开始排除 "
+                        f"{firearm.name} 故障。"
+                    )
+            else:
+                event_text = (
+                    f"Keeper 确认 {npc.name} 尝试排除 {firearm.name} 故障，"
+                    "但本回合未能开始有效排障。"
+                )
+
+        combat.current_turn_action_recorded = True
+        public_payload = {
+            "control_type": "keeper_npc_firearm_repair",
+            "npc_id": npc.npc_id,
+            "weapon_id": firearm.weapon_id,
+            "repair_phase": "continue" if repair_in_progress else "attempt",
+            "malfunction_cleared": malfunction_cleared,
+            "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+        }
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload=public_payload,
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "keeper_npc_firearm_repair",
+                    **public_payload,
+                    "skill_name": firearm.skill_name,
+                    "skill_target_value": firearm.skill_value,
+                    "skill_roll_total": skill_roll.total if skill_roll is not None else None,
+                    "skill_roll_outcome": (
+                        skill_roll.outcome.value if skill_roll is not None else None
+                    ),
+                    "skill_succeeded": skill_succeeded,
+                    "repair_actions_required": repair_actions_required,
+                    "repair_actions_remaining": (
+                        npc_runtime.firearm_repair_actions_remaining
+                    ),
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_npc_firearm_repair_advanced",
+            language=effective_language,
+        )
+        return KeeperNpcFirearmRepairResponse(
+            message=event_text,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            npc_id=npc.npc_id,
+            npc_name=npc.name,
+            weapon_id=firearm.weapon_id,
+            weapon_name=firearm.name,
+            skill_name=firearm.skill_name,
+            skill_target_value=firearm.skill_value,
+            skill_roll=skill_roll,
+            skill_succeeded=skill_succeeded,
+            repair_actions_required=repair_actions_required,
+            repair_actions_remaining=npc_runtime.firearm_repair_actions_remaining,
+            malfunction_cleared=malfunction_cleared,
+            combat_context=combat,
+        )
+
     def resolve_investigator_npc_defense(
         self,
         session_id: str,
@@ -9139,6 +9327,8 @@ class SessionService:
             malfunction_threshold=firearm.malfunction_threshold,
         )
         npc_runtime.firearm_malfunctioned = malfunctioned
+        if malfunctioned:
+            npc_runtime.firearm_repair_actions_remaining = None
         success = (
             not malfunctioned
             and firearm_outcome_meets_required_level(

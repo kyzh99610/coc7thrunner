@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from coc_runner.compat import StrEnum
 from coc_runner.domain.combat import NpcCombatStatus
@@ -650,8 +650,23 @@ class NpcRuntimeState(BaseModel):
         default=False,
         exclude_if=lambda value: not value,
     )
+    firearm_repair_actions_remaining: int | None = Field(
+        default=None,
+        ge=1,
+        le=5,
+        exclude_if=lambda value: value is None,
+    )
     visibility_scope: CanonicalVisibilityScope = CanonicalVisibilityScope.KP_ONLY
     visible_to: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_firearm_repair_state(self) -> "NpcRuntimeState":
+        if (
+            self.firearm_repair_actions_remaining is not None
+            and not self.firearm_malfunctioned
+        ):
+            raise ValueError("NPC firearm repair progress requires a malfunction")
+        return self
 
 
 class ObjectiveRuntimeState(BaseModel):

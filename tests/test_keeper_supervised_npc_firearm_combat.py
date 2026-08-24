@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 import coc_runner.application.session_service as session_service_module
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
+from coc_runner.domain.canonical_state import NpcRuntimeState
 from coc_runner.domain.combat import (
     COC7_FIREARM_RULE_REFERENCE,
     COC7_FIREARM_SHEET_REFERENCE,
@@ -22,6 +23,7 @@ from coc_runner.domain.models import (
     InvestigatorNpcFirearmResponseRequest,
     KeeperNpcAttackDeclarationRequest,
     KeeperNpcFirearmReloadRequest,
+    KeeperNpcFirearmRepairRequest,
     KeeperNpcStateRequest,
     ScenarioNpcFirearmProfile,
     StartCombatContextRequest,
@@ -210,6 +212,43 @@ def _use_rolls(client: TestClient, *totals: int) -> list[dict[str, int]]:
         roller=roller
     )
     return calls
+
+
+def _advance_to_next_npc_turn(
+    client: TestClient,
+    session_id: str,
+    current_version: int,
+) -> int:
+    service = client.app.state.session_service
+    for _ in range(3):
+        advanced = service.advance_combat_turn(
+            session_id,
+            AdvanceCombatTurnRequest(
+                operator_id=KEEPER_ID,
+                expected_state_version=current_version,
+            ),
+        )
+        current_version = advanced.state_version
+    assert advanced.combat_context.current_actor_id == NPC_ID
+    return current_version
+
+
+def _malfunction_and_advance_to_npc_turn(
+    client: TestClient,
+    session_id: str,
+) -> int:
+    pending_version = _declare_firearm_attack(client, session_id)
+    _use_rolls(client, 100)
+    response = client.app.state.session_service.resolve_investigator_npc_firearm_response(
+        session_id,
+        InvestigatorNpcFirearmResponseRequest(
+            actor_id="investigator-1",
+            response_mode=FirearmDefenseChoice.DO_NOT_DIVE,
+            expected_state_version=pending_version,
+        ),
+    )
+    assert response.malfunctioned is True
+    return _advance_to_next_npc_turn(client, session_id, response.state_version)
 
 
 def test_npc_firearm_profile_and_runtime_are_rule_and_card_anchored(
@@ -844,3 +883,281 @@ def test_malfunctioned_npc_firearm_cannot_be_cleared_by_reload(
         )
 
     assert _get_snapshot(client, session_id) == before
+
+
+def test_keeper_repairs_malfunction_over_rule_rolled_action_rounds(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_id = _start_active_session(client)
+    _reveal_and_start_combat(client, session_id)
+    current_version = _malfunction_and_advance_to_npc_turn(client, session_id)
+    duration_rolls: list[str] = []
+
+    def roll_duration(expression: str, **_: object) -> int:
+        duration_rolls.append(expression)
+        return 3
+
+    monkeypatch.setattr(session_service_module, "roll_damage_expression", roll_duration)
+    calls = _use_rolls(client, 20)
+    started = client.app.state.session_service.repair_keeper_npc_firearm(
+        session_id,
+        KeeperNpcFirearmRepairRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            expected_state_version=current_version,
+            repair_confirmed=True,
+        ),
+    )
+
+    assert calls == [{"target": 40, "bonus_dice": 0, "penalty_dice": 0}]
+    assert duration_rolls == ["1d6"]
+    assert started.skill_succeeded is True
+    assert started.repair_actions_required == 3
+    assert started.repair_actions_remaining == 2
+    assert started.malfunction_cleared is False
+    assert started.combat_context.current_turn_action_recorded is True
+    snapshot = _get_snapshot(client, session_id)
+    runtime = snapshot["canonical_state"]["npc_runtime"][NPC_ID]
+    assert runtime["firearm_malfunctioned"] is True
+    assert runtime["firearm_repair_actions_remaining"] == 2
+    event = snapshot["timeline"][-1]
+    assert event["structured_payload"] == {
+        "control_type": "keeper_npc_firearm_repair",
+        "npc_id": NPC_ID,
+        "weapon_id": WEAPON_ID,
+        "repair_phase": "attempt",
+        "malfunction_cleared": False,
+        "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+    }
+    assert "skill_target_value" not in event["structured_payload"]
+    assert "repair_actions_remaining" not in event["structured_payload"]
+
+    current_version = _advance_to_next_npc_turn(
+        client, session_id, started.state_version
+    )
+    continued = client.app.state.session_service.repair_keeper_npc_firearm(
+        session_id,
+        KeeperNpcFirearmRepairRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            expected_state_version=current_version,
+            repair_confirmed=True,
+        ),
+    )
+    assert continued.skill_roll is None
+    assert continued.skill_succeeded is None
+    assert continued.repair_actions_required is None
+    assert continued.repair_actions_remaining == 1
+    assert continued.malfunction_cleared is False
+    assert duration_rolls == ["1d6"]
+
+    current_version = _advance_to_next_npc_turn(
+        client, session_id, continued.state_version
+    )
+    completed = client.app.state.session_service.repair_keeper_npc_firearm(
+        session_id,
+        KeeperNpcFirearmRepairRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            expected_state_version=current_version,
+            repair_confirmed=True,
+        ),
+    )
+    assert completed.repair_actions_remaining is None
+    assert completed.malfunction_cleared is True
+    runtime = _get_snapshot(client, session_id)["canonical_state"]["npc_runtime"][
+        NPC_ID
+    ]
+    assert runtime.get("firearm_malfunctioned") is None
+    assert runtime.get("firearm_repair_actions_remaining") is None
+
+    current_version = _advance_to_next_npc_turn(
+        client, session_id, completed.state_version
+    )
+    declared = client.app.state.session_service.declare_keeper_npc_attack(
+        session_id,
+        KeeperNpcAttackDeclarationRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            target_actor_id="investigator-1",
+            attack_mode=NpcAttackMode.FIREARM,
+            expected_state_version=current_version,
+            declaration_confirmed=True,
+        ),
+    )
+    assert declared.combat_context.pending_npc_attack is not None
+
+
+def test_failed_firearm_repair_consumes_action_without_starting_duration(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_id = _start_active_session(client)
+    _reveal_and_start_combat(client, session_id)
+    current_version = _malfunction_and_advance_to_npc_turn(client, session_id)
+
+    def unexpected_duration_roll(*_: object, **__: object) -> int:
+        raise AssertionError("duration must not be rolled after a failed skill check")
+
+    monkeypatch.setattr(
+        session_service_module, "roll_damage_expression", unexpected_duration_roll
+    )
+    _use_rolls(client, 80)
+    failed = client.app.state.session_service.repair_keeper_npc_firearm(
+        session_id,
+        KeeperNpcFirearmRepairRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            expected_state_version=current_version,
+            repair_confirmed=True,
+        ),
+    )
+
+    assert failed.skill_succeeded is False
+    assert failed.repair_actions_required is None
+    assert failed.repair_actions_remaining is None
+    assert failed.malfunction_cleared is False
+    assert failed.combat_context.current_turn_action_recorded is True
+    runtime = _get_snapshot(client, session_id)["canonical_state"]["npc_runtime"][
+        NPC_ID
+    ]
+    assert runtime["firearm_malfunctioned"] is True
+    assert runtime.get("firearm_repair_actions_remaining") is None
+
+    current_version = _advance_to_next_npc_turn(
+        client, session_id, failed.state_version
+    )
+    monkeypatch.setattr(
+        session_service_module,
+        "roll_damage_expression",
+        lambda expression, **_: 1 if expression == "1d6" else 0,
+    )
+    _use_rolls(client, 20)
+    retried = client.app.state.session_service.repair_keeper_npc_firearm(
+        session_id,
+        KeeperNpcFirearmRepairRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            expected_state_version=current_version,
+            repair_confirmed=True,
+        ),
+    )
+    assert retried.skill_succeeded is True
+    assert retried.repair_actions_required == 1
+    assert retried.repair_actions_remaining is None
+    assert retried.malfunction_cleared is True
+
+
+def test_web_npc_firearm_repair_uses_fixed_fields_and_keeps_progress_keeper_only(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_id = _start_active_session(client)
+    _reveal_and_start_combat(client, session_id)
+    current_version = _malfunction_and_advance_to_npc_turn(client, session_id)
+    keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
+    assert keeper_page.status_code == 200
+    assert "故障 · 尚未开始排障" in keeper_page.text
+    assert "使用 射击（手枪） 40 尝试开始排障" in keeper_page.text
+    assert "尝试排除 NPC 枪械故障" in keeper_page.text
+    assert 'name="skill_value"' not in keeper_page.text
+    assert 'name="repair_actions_required"' not in keeper_page.text
+    investigator_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert "尚未开始排障" not in investigator_page.text
+    assert "射击（手枪） 40" not in investigator_page.text
+    assert "排除 NPC 枪械故障" not in investigator_page.text
+
+    monkeypatch.setattr(
+        session_service_module,
+        "roll_damage_expression",
+        lambda expression, **_: 3 if expression == "1d6" else 0,
+    )
+    _use_rolls(client, 20)
+    response = client.post(
+        f"/app/sessions/{session_id}/keeper/combat/npc-firearm/repair",
+        data={
+            "operator_id": KEEPER_ID,
+            "npc_id": NPC_ID,
+            "expected_state_version": current_version,
+            "repair_confirmed": "true",
+            "skill_value": "99",
+            "repair_actions_required": "1",
+            "repair_actions_remaining": "0",
+            "firearm_malfunctioned": "false",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert "排障剩余 2 次行动" in response.text
+    snapshot = _get_snapshot(client, session_id)
+    runtime = snapshot["canonical_state"]["npc_runtime"][NPC_ID]
+    assert runtime["firearm_repair_actions_remaining"] == 2
+    assert runtime["firearm_malfunctioned"] is True
+    peer_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-2"
+    )
+    assert "排障剩余 2 次行动" not in peer_page.text
+    assert "射击（手枪） 40" not in peer_page.text
+
+    unchanged = _get_snapshot(client, session_id)
+    duplicate = client.post(
+        f"/app/sessions/{session_id}/keeper/combat/npc-firearm/repair",
+        data={
+            "operator_id": KEEPER_ID,
+            "npc_id": NPC_ID,
+            "expected_state_version": current_version,
+            "repair_confirmed": "true",
+        },
+    )
+    assert duplicate.status_code == 409
+    assert _get_snapshot(client, session_id) == unchanged
+
+
+def test_npc_firearm_repair_failures_do_not_mutate_session(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(client)
+    current_version = _reveal_and_start_combat(client, session_id)
+    before = _get_snapshot(client, session_id)
+    service = client.app.state.session_service
+
+    with pytest.raises(PermissionError):
+        service.repair_keeper_npc_firearm(
+            session_id,
+            KeeperNpcFirearmRepairRequest(
+                operator_id="not-the-keeper",
+                npc_id=NPC_ID,
+                expected_state_version=current_version,
+                repair_confirmed=True,
+            ),
+        )
+    with pytest.raises(ValueError, match="明确确认"):
+        service.repair_keeper_npc_firearm(
+            session_id,
+            KeeperNpcFirearmRepairRequest(
+                operator_id=KEEPER_ID,
+                npc_id=NPC_ID,
+                expected_state_version=current_version,
+                repair_confirmed=False,
+            ),
+        )
+    with pytest.raises(ConflictError, match="当前没有故障"):
+        service.repair_keeper_npc_firearm(
+            session_id,
+            KeeperNpcFirearmRepairRequest(
+                operator_id=KEEPER_ID,
+                npc_id=NPC_ID,
+                expected_state_version=current_version,
+                repair_confirmed=True,
+            ),
+        )
+    assert _get_snapshot(client, session_id) == before
+
+    with pytest.raises(ValueError, match="repair progress requires a malfunction"):
+        NpcRuntimeState(
+            npc_id=NPC_ID,
+            firearm_repair_actions_remaining=1,
+        )

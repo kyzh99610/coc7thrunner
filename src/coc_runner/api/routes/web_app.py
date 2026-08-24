@@ -249,6 +249,7 @@ from coc_runner.domain.models import (
     KeeperNpcStateRequest,
     KeeperNpcAttackDeclarationRequest,
     KeeperNpcFirearmReloadRequest,
+    KeeperNpcFirearmRepairRequest,
     KeeperCombatNpcDistanceRequest,
     KeeperNpcSocialResolutionRequest,
     KeeperPromptStatus,
@@ -15403,7 +15404,15 @@ def _render_keeper_combat_controls(
                     f" · 备用 {runtime.get('firearm_reserve_ammo', '—')}"
                 )
                 if runtime.get("firearm_malfunctioned"):
-                    firearm_status = f"故障 · {firearm_status}"
+                    repair_remaining = runtime.get(
+                        "firearm_repair_actions_remaining"
+                    )
+                    repair_status = (
+                        f"故障 · 排障剩余 {repair_remaining} 次行动"
+                        if repair_remaining is not None
+                        else "故障 · 尚未开始排障"
+                    )
+                    firearm_status = f"{repair_status} · {firearm_status}"
                 detail += (
                     f" · {firearm_profile.get('name') or 'NPC 枪械'} · {firearm_status}"
                 )
@@ -15488,11 +15497,15 @@ def _render_keeper_combat_controls(
         )
         firearm_form = ""
         reload_form = ""
+        repair_form = ""
         if isinstance(current_firearm, dict):
             loaded_ammo = int(current_runtime.get("firearm_loaded_ammo") or 0)
             reserve_ammo = int(current_runtime.get("firearm_reserve_ammo") or 0)
             magazine_capacity = int(current_firearm.get("magazine_capacity") or 0)
             malfunctioned = bool(current_runtime.get("firearm_malfunctioned"))
+            repair_remaining = current_runtime.get(
+                "firearm_repair_actions_remaining"
+            )
             distance = (combat_context.get("npc_distance_feet") or {}).get(
                 current_actor_id
             )
@@ -15539,8 +15552,33 @@ def _render_keeper_combat_controls(
                     <button class="button-button ghost" type="submit">用完整行动装填 NPC 枪械</button>
                   </form>
                 """
+            if malfunctioned:
+                repair_copy = (
+                    f"排障进行中 · 还需 {repair_remaining} 个完整行动"
+                    if repair_remaining is not None
+                    else (
+                        f"使用 {current_firearm.get('skill_name') or '射击技能'} "
+                        f"{current_firearm.get('skill_value') or '—'} 尝试开始排障；"
+                        "成功后按 1d6 行动轮完成"
+                    )
+                )
+                repair_button = (
+                    "继续排除 NPC 枪械故障"
+                    if repair_remaining is not None
+                    else "尝试排除 NPC 枪械故障"
+                )
+                repair_form = f"""
+                  <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-firearm/repair">
+                    <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                    <input type="hidden" name="npc_id" value="{escape(current_actor_id, quote=True)}" />
+                    <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                    <p><strong>{escape(firearm_name)}</strong> · {escape(repair_copy)}</p>
+                    <label class="checkbox-row"><input type="checkbox" name="repair_confirmed" value="true" required /> Keeper 确认由 {escape(current_actor_name)} 用本回合完整行动排除故障</label>
+                    <button class="button-button ghost" type="submit">{escape(repair_button)}</button>
+                  </form>
+                """
         npc_action_controls = (
-            f"<h4>NPC 本回合行动</h4>{melee_form}{firearm_form}{reload_form}"
+            f"<h4>NPC 本回合行动</h4>{melee_form}{firearm_form}{reload_form}{repair_form}"
         )
     elif current_actor_kind == CombatActorKind.NPC.value:
         npc_action_controls = '<p class="meta-line">该 NPC 本回合行动已经结算，可以推进顺序。</p>'
@@ -24988,6 +25026,58 @@ async def web_app_keeper_npc_firearm_reload(
             notice=response.message,
             action_result={
                 "kind": "npc_firearm_reload",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/combat/npc-firearm/repair",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_npc_firearm_repair(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.repair_keeper_npc_firearm(
+            session_id,
+            KeeperNpcFirearmRepairRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                npc_id=_normalize_form_text(form.get("npc_id")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+                repair_confirmed=(
+                    _normalize_form_text(form.get("repair_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "npc_firearm_repair",
                 "payload": response.model_dump(mode="json"),
             },
         )

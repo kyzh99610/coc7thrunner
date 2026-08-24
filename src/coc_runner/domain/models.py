@@ -3381,6 +3381,33 @@ class KeeperNpcFirearmReloadResponse(BaseModel):
     combat_context: CombatContext
 
 
+class KeeperNpcFirearmRepairRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    npc_id: str = Field(min_length=1, max_length=120)
+    expected_state_version: int = Field(ge=1)
+    repair_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperNpcFirearmRepairResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    npc_id: str
+    npc_name: str
+    weapon_id: str
+    weapon_name: str
+    skill_name: str
+    skill_target_value: int = Field(ge=1, le=99)
+    skill_roll: D100Roll | None = None
+    skill_succeeded: bool | None = None
+    repair_actions_required: int | None = Field(default=None, ge=1, le=6)
+    repair_actions_remaining: int | None = Field(default=None, ge=1, le=5)
+    malfunction_cleared: bool = False
+    combat_context: CombatContext
+
+
 class InvestigatorNpcDefenseRequest(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     defense_mode: AttackDefenseMode
