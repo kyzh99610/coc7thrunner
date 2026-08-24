@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import json
 import re
+import zipfile
 import zlib
 from copy import deepcopy
 from dataclasses import dataclass
@@ -10,8 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 from xml.etree import ElementTree as ET
-import zipfile
 
+from coc_runner.domain.models import CharacterWeaponProfile
 from knowledge.schemas import (
     CharacterSheetExtraction,
     ImportFieldProvenance,
@@ -912,6 +913,12 @@ class KnowledgeIngestor:
                 source_workbook=source_path.name,
             )
         )
+        weapons, ambiguous_weapon_fields, weapon_provenance = (
+            KnowledgeIngestor._extract_integrated_workbook_weapons(
+                main_sheet,
+                source_workbook=source_path.name,
+            )
+        )
         note_fields = KnowledgeIngestor._extract_integrated_workbook_notes(
             main_sheet=main_sheet,
             summary_sheet=summary_sheet,
@@ -934,6 +941,7 @@ class KnowledgeIngestor:
         )
 
         ambiguous_fields = list(ambiguous_skill_fields)
+        ambiguous_fields.extend(ambiguous_weapon_fields)
         ambiguous_fields.extend(occupation_ambiguities)
         ambiguous_fields.extend(
             KnowledgeIngestor._collect_formula_without_cached_ambiguities(
@@ -1087,6 +1095,7 @@ class KnowledgeIngestor:
             ),
         }
         field_provenance.update(skill_provenance)
+        field_provenance.update(weapon_provenance)
         if summary_sheet is not None and note_fields["background_traits"] is not None:
             field_provenance["background_traits"] = ImportFieldProvenance(
                 source_workbook=source_path.name,
@@ -1132,6 +1141,7 @@ class KnowledgeIngestor:
             core_stats=core_stats,
             derived_stats=normalized_derived_stats,
             skills=skills,
+            weapons=weapons,
             starting_inventory=starting_inventory,
             background_traits=note_fields["background_traits"],
             secrets=note_fields["secrets"],
@@ -1482,6 +1492,117 @@ class KnowledgeIngestor:
                     source_anchor=f"{base_ref}/{score_ref}",
                 )
         return skills, list(dict.fromkeys(ambiguous_fields)), field_provenance
+
+    @staticmethod
+    def _extract_integrated_workbook_weapons(
+        main_sheet: XlsxSheetSnapshot,
+        *,
+        source_workbook: str,
+    ) -> tuple[
+        list[CharacterWeaponProfile],
+        list[str],
+        dict[str, ImportFieldProvenance],
+    ]:
+        weapons: list[CharacterWeaponProfile] = []
+        ambiguous_fields: list[str] = []
+        field_provenance: dict[str, ImportFieldProvenance] = {}
+        for row_index in range(54, 57):
+            name = KnowledgeIngestor._sheet_optional_text(
+                main_sheet,
+                f"B{row_index}",
+            )
+            if name is None or name in {"0", "#N/A"}:
+                continue
+            raw_values = {
+                "skill_name": KnowledgeIngestor._sheet_optional_text(
+                    main_sheet,
+                    f"M{row_index}",
+                ),
+                "card_skill_value": KnowledgeIngestor._sheet_optional_text(
+                    main_sheet,
+                    f"Q{row_index}",
+                ),
+                "damage_expression": KnowledgeIngestor._sheet_optional_text(
+                    main_sheet,
+                    f"W{row_index}",
+                ),
+                "base_range_yards": KnowledgeIngestor._sheet_optional_text(
+                    main_sheet,
+                    f"AA{row_index}",
+                ),
+                "impaling": KnowledgeIngestor._sheet_optional_text(
+                    main_sheet,
+                    f"AC{row_index}",
+                ),
+                "attacks_per_round": KnowledgeIngestor._sheet_optional_text(
+                    main_sheet,
+                    f"AE{row_index}",
+                ),
+                "magazine_capacity": KnowledgeIngestor._sheet_optional_text(
+                    main_sheet,
+                    f"AG{row_index}",
+                ),
+                "malfunction_threshold": KnowledgeIngestor._sheet_optional_text(
+                    main_sheet,
+                    f"AJ{row_index}",
+                ),
+            }
+            try:
+                skill_name = str(raw_values["skill_name"] or "").strip()
+                damage_expression = str(
+                    raw_values["damage_expression"] or ""
+                ).replace(" ", "")
+                attacks_per_round = str(
+                    raw_values["attacks_per_round"] or ""
+                ).strip()
+                weapon = CharacterWeaponProfile(
+                    weapon_id=f"weapon-sheet-row-{row_index}",
+                    name=name,
+                    skill_name=skill_name,
+                    card_skill_value=KnowledgeIngestor._required_positive_int_from_text(
+                        raw_values["card_skill_value"],
+                    ),
+                    damage_expression=damage_expression,
+                    base_range_yards=KnowledgeIngestor._required_positive_int_from_text(
+                        raw_values["base_range_yards"],
+                    ),
+                    impaling=KnowledgeIngestor._weapon_impaling_value(
+                        raw_values["impaling"]
+                    ),
+                    attacks_per_round=attacks_per_round,
+                    magazine_capacity=KnowledgeIngestor._required_positive_int_from_text(
+                        raw_values["magazine_capacity"],
+                    ),
+                    malfunction_threshold=KnowledgeIngestor._required_positive_int_from_text(
+                        raw_values["malfunction_threshold"],
+                    ),
+                    starting_reserve_ammo=0,
+                    source_anchor=f"人物卡!B{row_index}:AJ{row_index}",
+                )
+            except (TypeError, ValueError):
+                ambiguous_fields.append(
+                    f"weapon_row_unsupported:人物卡!B{row_index}:AJ{row_index}"
+                )
+                continue
+            weapons.append(weapon)
+            field_provenance[f"weapons.{weapon.weapon_id}"] = ImportFieldProvenance(
+                source_workbook=source_workbook,
+                source_sheet=main_sheet.name,
+                source_anchor=f"B{row_index}:AJ{row_index}",
+            )
+        return weapons, ambiguous_fields, field_provenance
+
+    @staticmethod
+    def _required_positive_int_from_text(value: object) -> int:
+        match = re.search(r"\d+", str(value or ""))
+        if match is None or int(match.group()) <= 0:
+            raise ValueError("weapon field must contain a positive integer")
+        return int(match.group())
+
+    @staticmethod
+    def _weapon_impaling_value(value: object) -> bool:
+        normalized = str(value or "").strip().casefold()
+        return normalized in {"√", "✓", "是", "yes", "true", "1"}
 
     @staticmethod
     def _normalize_integrated_skill_name(

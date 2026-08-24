@@ -266,6 +266,45 @@ def roll_damage_expression(
     return max(0, total)
 
 
+def maximum_damage_expression(
+    expression: str,
+    *,
+    db_expression: str | None = None,
+) -> int:
+    """Return the deterministic maximum for the supported damage grammar."""
+
+    normalized = expression.replace(" ", "").lower()
+    if not normalized:
+        raise ValueError("damage expression must not be empty")
+    total = 0
+    current_index = 0
+    for match in _DAMAGE_TERM_PATTERN.finditer(normalized):
+        if match.start() != current_index:
+            raise ValueError(f"unsupported damage expression: {expression}")
+        sign_token, term = match.groups()
+        sign = -1 if sign_token == "-" else 1
+        if term == "db":
+            if db_expression is None:
+                raise ValueError(
+                    "damage expression references db without a resolved damage bonus"
+                )
+            term_value = maximum_damage_expression(db_expression)
+        elif "d" in term:
+            count_text, sides_text = term.split("d", maxsplit=1)
+            count = int(count_text)
+            sides = int(sides_text)
+            if count <= 0 or sides <= 0:
+                raise ValueError("damage dice counts and sides must be positive")
+            term_value = count * sides
+        else:
+            term_value = int(term)
+        total += sign * term_value
+        current_index = match.end()
+    if current_index != len(normalized):
+        raise ValueError(f"unsupported damage expression: {expression}")
+    return max(0, total)
+
+
 def _evaluate_damage_expression(
     expression: str,
     *,

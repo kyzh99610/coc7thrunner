@@ -25,11 +25,16 @@ from coc_runner.domain.chase import (
 from coc_runner.domain.combat import (
     COC7_COMBAT_RULE_REFERENCE,
     COC7_COMBAT_SHEET_REFERENCE,
+    COC7_FIREARM_RULE_REFERENCE,
     CombatActorKind,
     CombatEndReason,
     CombatStatus,
     NpcCombatStatus,
+    firearm_outcome_meets_required_level,
+    firearm_roll_malfunctions,
+    resolve_firearm_attack_parameters,
     resolve_investigator_combat_skill_value,
+    resolve_investigator_firearm_skill_value,
 )
 from coc_runner.domain.character_state_adjustment import (
     CHARACTER_STATE_ADJUSTMENT_HOUSE_RULE_REFERENCE,
@@ -54,6 +59,7 @@ from coc_runner.domain.dice import (
     evaluate_opposed_rolls,
     evaluate_wound_aftermath,
     evaluate_ranged_attack_resolution,
+    maximum_damage_expression,
     roll_hit_location,
     roll_d100,
     roll_damage_expression,
@@ -116,6 +122,7 @@ from coc_runner.domain.models import (
     BeatCondition,
     BehaviorPrecedent,
     CharacterAttributes,
+    CharacterWeaponProfile,
     CharacterStatEffect,
     ChaseActionRecord,
     ChaseContext,
@@ -168,6 +175,10 @@ from coc_runner.domain.models import (
     InvestigatorNpcDefenseResponse,
     InvestigatorNpcMeleeAttackRequest,
     InvestigatorNpcMeleeAttackResponse,
+    InvestigatorNpcFirearmAttackRequest,
+    InvestigatorNpcFirearmAttackResponse,
+    InvestigatorFirearmReloadRequest,
+    InvestigatorFirearmReloadResponse,
     InvestigatorLuckSpendRequest,
     InvestigatorLuckSpendResponse,
     InvestigatorLuckRecoveryRequest,
@@ -224,6 +235,8 @@ from coc_runner.domain.models import (
     KeeperNpcStateResponse,
     KeeperNpcAttackDeclarationRequest,
     KeeperNpcAttackDeclarationResponse,
+    KeeperCombatNpcDistanceRequest,
+    KeeperCombatNpcDistanceResponse,
     KeeperNpcSocialResolutionRequest,
     KeeperNpcSocialResolutionResponse,
     KeeperSceneTransitionRequest,
@@ -316,6 +329,7 @@ from coc_runner.domain.models import (
     SceneTransitionEffect,
     SessionEvent,
     SessionCharacterState,
+    SessionWeaponState,
     SessionInvestigatorFinancialState,
     SessionCheckpoint,
     SessionCheckpointExportPayload,
@@ -594,6 +608,7 @@ class SessionService:
         "participant.character.age",
         "participant.character.attributes",
         "participant.character.skills",
+        "participant.character.weapons",
         "participant.character.starting_luck",
         "participant.character.notes",
         "participant.imported_character_source_id",
@@ -610,6 +625,7 @@ class SessionService:
         "character_state.current_luck",
         "character_state.financial_state",
         "character_state.inventory",
+        "character_state.weapon_states",
         "character_state.status_effects",
         "character_state.temporary_conditions",
         "character_state.clue_ids",
@@ -6726,6 +6742,7 @@ class SessionService:
                 round_number=1,
                 started_at=current_time,
                 selected_npc_ids=selected_npc_ids,
+                npc_distance_feet=request.npc_distance_feet,
             )
             session.audit_log.append(
                 AuditLogEntry(
@@ -6737,6 +6754,7 @@ class SessionService:
                         "combat_action": "start",
                         "current_actor_id": session.combat_context.current_actor_id,
                         "selected_npc_ids": selected_npc_ids,
+                        "npc_distance_feet": dict(request.npc_distance_feet),
                         "rules_reference": COC7_COMBAT_RULE_REFERENCE,
                         "character_sheet_reference": COC7_COMBAT_SHEET_REFERENCE,
                     },
@@ -6865,6 +6883,7 @@ class SessionService:
                 round_number=round_number,
                 started_at=current_context.started_at,
                 selected_npc_ids=current_context.selected_npc_ids,
+                npc_distance_feet=current_context.npc_distance_feet,
             )
             session.audit_log.append(
                 AuditLogEntry(
@@ -7795,6 +7814,419 @@ class SessionService:
             final_damage=final_damage,
             target_condition_label=condition_label,
             target_defeated=npc_runtime.combat_status == NpcCombatStatus.DEFEATED,
+        )
+
+    def set_keeper_combat_npc_distance(
+        self,
+        session_id: str,
+        request: KeeperCombatNpcDistanceRequest,
+    ) -> KeeperCombatNpcDistanceResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="combat_distance_operator_not_authorized",
+                message="只有本局 Keeper 可以确认战斗距离。",
+                scope="combat_distance_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以更新战斗距离。")
+        self._require_no_active_development_phase(session, effective_language)
+        if not request.distance_confirmed:
+            raise ValueError("Keeper 必须明确确认这次战斗距离更新。")
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        if request.npc_id not in combat.selected_npc_ids:
+            raise ValueError("目标 NPC 不在当前战斗顺序中。")
+        npc, _profile, npc_runtime = self._require_combat_npc(
+            session,
+            request.npc_id,
+        )
+        if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+
+        current_time = datetime.now(timezone.utc)
+        combat.npc_distance_feet[request.npc_id] = request.distance_feet
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=f"Keeper 确认 {npc.name} 当前距离为 {request.distance_feet} 英尺。",
+                structured_payload={
+                    "control_type": "keeper_combat_npc_distance",
+                    "npc_id": npc.npc_id,
+                    "distance_feet": request.distance_feet,
+                    "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+                },
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "set_npc_distance",
+                    "distance_feet": request.distance_feet,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_combat_npc_distance_updated",
+            language=effective_language,
+        )
+        return KeeperCombatNpcDistanceResponse(
+            message=f"已确认 {npc.name} 的战斗距离。",
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            npc_id=npc.npc_id,
+            distance_feet=request.distance_feet,
+            combat_context=combat,
+        )
+
+    def perform_investigator_npc_firearm_attack(
+        self,
+        session_id: str,
+        request: InvestigatorNpcFirearmAttackRequest,
+    ) -> InvestigatorNpcFirearmAttackResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以执行战斗行动。")
+        self._require_no_active_development_phase(session, effective_language)
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        current_entry = self._require_current_combat_entry(
+            combat,
+            actor_id=request.actor_id,
+            actor_kind=CombatActorKind.INVESTIGATOR,
+        )
+        if combat.current_turn_action_recorded:
+            raise ConflictError("当前行动位已经完成；请等待 Keeper 推进战斗顺序。")
+        if combat.pending_npc_attack is not None:
+            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+        if request.target_npc_id not in combat.selected_npc_ids:
+            raise ValueError("目标 NPC 不在当前战斗顺序中。")
+        distance_feet = combat.npc_distance_feet.get(request.target_npc_id)
+        if distance_feet is None:
+            raise ValueError("Keeper 尚未确认目标 NPC 的当前距离。")
+
+        attacker = self._get_participant(
+            session,
+            current_entry.actor_id,
+            language=effective_language,
+        )
+        if attacker.kind != ParticipantKind.HUMAN:
+            raise PermissionError("这条受监督战斗路径只接受人类调查员的明确行动。")
+        attacker_state = session.character_states.get(attacker.actor_id)
+        weapon, weapon_state = self._require_character_weapon(
+            attacker,
+            attacker_state,
+            request.weapon_id,
+        )
+        if weapon_state.malfunctioned:
+            raise ConflictError("该武器已经故障，必须由 Keeper 按具体武器规则处理。")
+        if weapon_state.loaded_ammo <= 0:
+            raise ConflictError("该武器当前没有已装填弹药。")
+        npc, profile, npc_runtime = self._require_combat_npc(
+            session,
+            request.target_npc_id,
+        )
+        if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+
+        skill_value = resolve_investigator_firearm_skill_value(
+            skill_name=weapon.skill_name,
+            skills=self._current_skill_scores(attacker, attacker_state),
+            card_skill_value=weapon.card_skill_value,
+        )
+        attack_parameters = resolve_firearm_attack_parameters(
+            distance_feet=distance_feet,
+            base_range_yards=weapon.base_range_yards,
+            dexterity=attacker.character.attributes.dexterity,
+        )
+        dice_result = self._execute_dice_check(
+            session_id=session.session_id,
+            actor_id=attacker.actor_id,
+            check_kind=DiceCheckKind.ATTACK_RANGED,
+            label=weapon.skill_name,
+            target_value=skill_value,
+            language=effective_language,
+            bonus_dice=attack_parameters.bonus_dice,
+        )
+        malfunctioned = firearm_roll_malfunctions(
+            roll_total=dice_result.roll.total,
+            malfunction_threshold=weapon.malfunction_threshold,
+        )
+        success = (
+            not malfunctioned
+            and firearm_outcome_meets_required_level(
+                dice_result.roll.outcome,
+                attack_parameters.required_outcome,
+            )
+        )
+        final_damage = 0
+        damage_expression: str | None = None
+        if success:
+            damage_expression = weapon.damage_expression
+            if dice_result.roll.outcome in {
+                RollOutcome.CRITICAL_SUCCESS,
+                RollOutcome.EXTREME_SUCCESS,
+            }:
+                raw_damage = maximum_damage_expression(weapon.damage_expression)
+                if weapon.impaling:
+                    raw_damage += roll_damage_expression(weapon.damage_expression)
+            else:
+                raw_damage = roll_damage_expression(weapon.damage_expression)
+            final_damage = max(0, raw_damage - profile.armor_value)
+            self._apply_npc_combat_damage(npc_runtime, final_damage)
+
+        current_time = datetime.now(timezone.utc)
+        weapon_state.loaded_ammo -= 1
+        weapon_state.malfunctioned = malfunctioned
+        weapon_state.last_updated_at = current_time
+        combat.current_turn_action_recorded = True
+        condition_label = self._npc_combat_condition_label(npc_runtime.combat_status)
+        result_label = "命中" if success else "未命中"
+        if malfunctioned:
+            result_label = "武器故障，未命中"
+        event_text = (
+            f"{attacker.display_name} 使用 {weapon.name} 向 {npc.name} 单发射击："
+            f"{result_label}"
+        )
+        if final_damage:
+            event_text += f"，造成 {final_damage} 点伤害（{condition_label}）"
+        event_text += f"；弹仓剩余 {weapon_state.loaded_ammo} 发。"
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=attacker.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload={
+                    "control_type": "investigator_npc_firearm_attack",
+                    "target_npc_id": npc.npc_id,
+                    "weapon_id": weapon.weapon_id,
+                    "distance_feet": distance_feet,
+                    "range_band": attack_parameters.range_band.value,
+                    "required_outcome": attack_parameters.required_outcome.value,
+                    "success": success,
+                    "malfunctioned": malfunctioned,
+                    "final_damage": final_damage,
+                    "target_condition": npc_runtime.combat_status.value,
+                    "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+                },
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=attacker.actor_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "investigator_npc_firearm_attack",
+                    "weapon_id": weapon.weapon_id,
+                    "range_band": attack_parameters.range_band.value,
+                    "success": success,
+                    "malfunctioned": malfunctioned,
+                    "final_damage": final_damage,
+                    "target_condition": npc_runtime.combat_status.value,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_npc_firearm_attack",
+            language=effective_language,
+        )
+        return InvestigatorNpcFirearmAttackResponse(
+            message=event_text,
+            session_id=session.session_id,
+            viewer_id=attacker.actor_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            target_npc_id=npc.npc_id,
+            target_npc_name=npc.name,
+            weapon_id=weapon.weapon_id,
+            weapon_name=weapon.name,
+            skill_name=weapon.skill_name,
+            skill_value=skill_value,
+            distance_feet=distance_feet,
+            range_band=attack_parameters.range_band,
+            required_outcome=attack_parameters.required_outcome,
+            roll=dice_result.roll,
+            success=success,
+            malfunctioned=malfunctioned,
+            ammo_remaining=weapon_state.loaded_ammo,
+            damage_expression=damage_expression,
+            final_damage=final_damage,
+            target_condition_label=condition_label,
+            target_defeated=npc_runtime.combat_status == NpcCombatStatus.DEFEATED,
+        )
+
+    def reload_investigator_firearm(
+        self,
+        session_id: str,
+        request: InvestigatorFirearmReloadRequest,
+    ) -> InvestigatorFirearmReloadResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以执行战斗行动。")
+        self._require_no_active_development_phase(session, effective_language)
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        current_entry = self._require_current_combat_entry(
+            combat,
+            actor_id=request.actor_id,
+            actor_kind=CombatActorKind.INVESTIGATOR,
+        )
+        if combat.current_turn_action_recorded:
+            raise ConflictError("当前行动位已经完成；请等待 Keeper 推进战斗顺序。")
+        if combat.pending_npc_attack is not None:
+            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+        participant = self._get_participant(
+            session,
+            current_entry.actor_id,
+            language=effective_language,
+        )
+        if participant.kind != ParticipantKind.HUMAN:
+            raise PermissionError("这条受监督战斗路径只接受人类调查员的明确行动。")
+        character_state = session.character_states.get(participant.actor_id)
+        weapon, weapon_state = self._require_character_weapon(
+            participant,
+            character_state,
+            request.weapon_id,
+        )
+        if weapon_state.malfunctioned:
+            raise ConflictError("故障武器不能通过装填恢复；必须由 Keeper 按具体武器规则处理。")
+        available_space = weapon.magazine_capacity - weapon_state.loaded_ammo
+        rounds_loaded = min(available_space, weapon_state.reserve_ammo)
+        if rounds_loaded <= 0:
+            raise ConflictError("该武器无需装填，或人物卡没有登记可用备用弹药。")
+
+        current_time = datetime.now(timezone.utc)
+        weapon_state.loaded_ammo += rounds_loaded
+        weapon_state.reserve_ammo -= rounds_loaded
+        weapon_state.last_updated_at = current_time
+        combat.current_turn_action_recorded = True
+        event_text = (
+            f"{participant.display_name} 用一个完整行动为 {weapon.name} 装填 "
+            f"{rounds_loaded} 发；弹仓 {weapon_state.loaded_ammo}/{weapon.magazine_capacity}，"
+            f"备用 {weapon_state.reserve_ammo} 发。"
+        )
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=participant.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload={
+                    "control_type": "investigator_firearm_reload",
+                    "weapon_id": weapon.weapon_id,
+                    "rounds_loaded": rounds_loaded,
+                    "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+                },
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=participant.actor_id,
+                subject_id=weapon.weapon_id,
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "investigator_firearm_reload",
+                    "rounds_loaded": rounds_loaded,
+                    "loaded_ammo": weapon_state.loaded_ammo,
+                    "reserve_ammo": weapon_state.reserve_ammo,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_firearm_reloaded",
+            language=effective_language,
+        )
+        return InvestigatorFirearmReloadResponse(
+            message=event_text,
+            session_id=session.session_id,
+            viewer_id=participant.actor_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            weapon_id=weapon.weapon_id,
+            weapon_name=weapon.name,
+            rounds_loaded=rounds_loaded,
+            loaded_ammo=weapon_state.loaded_ammo,
+            reserve_ammo=weapon_state.reserve_ammo,
         )
 
     def declare_keeper_npc_attack(
@@ -16627,6 +17059,7 @@ class SessionService:
         round_number: int,
         started_at: datetime,
         selected_npc_ids: list[str] | None = None,
+        npc_distance_feet: dict[str, int] | None = None,
     ) -> CombatContext:
         if not turn_order:
             raise ValueError("combat turn order must not be empty")
@@ -16637,6 +17070,7 @@ class SessionService:
         return CombatContext(
             participant_actor_ids=[entry.actor_id for entry in turn_order],
             selected_npc_ids=list(selected_npc_ids or []),
+            npc_distance_feet=dict(npc_distance_feet or {}),
             turn_order=turn_order,
             current_turn_index=normalized_index,
             round_number=round_number,
@@ -16731,6 +17165,31 @@ class SessionService:
             skills=scores,
             dexterity=participant.character.attributes.dexterity,
         )
+
+    @staticmethod
+    def _require_character_weapon(
+        participant: SessionParticipant,
+        character_state: SessionCharacterState | None,
+        weapon_id: str,
+    ) -> tuple[CharacterWeaponProfile, SessionWeaponState]:
+        weapon = next(
+            (
+                item
+                for item in participant.character.weapons
+                if item.weapon_id == weapon_id
+            ),
+            None,
+        )
+        if weapon is None:
+            raise ValueError("人物卡上没有登记这件武器。")
+        if character_state is None:
+            raise ValueError("调查员战斗状态尚未初始化。")
+        weapon_state = character_state.weapon_states.get(weapon.weapon_id)
+        if weapon_state is None:
+            raise ValueError("这件武器没有可用的会话弹药状态。")
+        if weapon_state.loaded_ammo > weapon.magazine_capacity:
+            raise ValueError("武器弹药状态超过人物卡装弹量，必须由 Keeper 复核。")
+        return weapon, weapon_state
 
     @staticmethod
     def _apply_npc_combat_damage(
@@ -20325,6 +20784,10 @@ class SessionService:
                     participant,
                     current_time=current_time,
                 ),
+                weapon_states=self._build_initial_weapon_states(
+                    participant,
+                    current_time=current_time,
+                ),
                 last_updated_at=current_time,
             )
             session.character_states[actor_id] = character_state
@@ -20449,6 +20912,7 @@ class SessionService:
                         "character_state.current_luck",
                         "character_state.financial_state",
                         "character_state.inventory",
+                        "character_state.weapon_states",
                         "character_state.private_notes",
                         "character_state.secret_state_refs",
                     ]
@@ -20460,6 +20924,13 @@ class SessionService:
             return character_state, report
 
         imported_attributes = CharacterAttributes.model_validate(extraction.core_stats)
+        imported_weapons, weapons_applied, conflicting_weapon_ids = (
+            self._resolve_imported_weapon_profiles(
+                current_weapons=participant.character.weapons,
+                imported_weapons=extraction.weapons,
+                sync_policy=sync_policy,
+            )
+        )
         participant.display_name = extraction.investigator_name
         participant.imported_character_source_id = source.source_id
         participant.character = participant.character.model_copy(
@@ -20473,6 +20944,7 @@ class SessionService:
                     if extraction.skills
                     else dict(participant.character.skills)
                 ),
+                "weapons": imported_weapons,
                 "starting_luck": self._resolve_imported_luck_value(
                     extraction.derived_stats.get("luck"),
                     participant.character.starting_luck,
@@ -20498,6 +20970,15 @@ class SessionService:
                 "character_state.import_manual_review_required",
             ]
         )
+        if weapons_applied:
+            report.applied_fields.append("participant.character.weapons")
+        else:
+            report.skipped_fields.append("participant.character.weapons")
+        if conflicting_weapon_ids:
+            report.warnings.append(
+                "合并导入保留了会话中已有的同 ID 武器配置，避免覆盖当前弹药状态："
+                + "、".join(conflicting_weapon_ids)
+            )
         character_state.core_stat_baseline = dict(extraction.core_stats)
         character_state.skill_baseline = dict(extraction.skills)
         character_state.import_source_id = source.source_id
@@ -20578,11 +21059,16 @@ class SessionService:
             CharacterImportSyncPolicy.FORCE_REPLACE,
         }:
             character_state.inventory = list(extraction.starting_inventory)
+            character_state.weapon_states = self._build_initial_weapon_states(
+                participant,
+                current_time=current_time,
+            )
             character_state.private_notes = imported_private_notes
             character_state.secret_state_refs = imported_secret_refs
             report.applied_fields.extend(
                 [
                     "character_state.inventory",
+                    "character_state.weapon_states",
                     "character_state.private_notes",
                     "character_state.secret_state_refs",
                 ]
@@ -20593,6 +21079,11 @@ class SessionService:
                 add_items=list(extraction.starting_inventory),
                 remove_items=[],
             )
+            for weapon_id, weapon_state in self._build_initial_weapon_states(
+                participant,
+                current_time=current_time,
+            ).items():
+                character_state.weapon_states.setdefault(weapon_id, weapon_state)
             self._apply_unique_list_delta(
                 character_state.private_notes,
                 add_items=imported_private_notes,
@@ -20606,6 +21097,7 @@ class SessionService:
             report.applied_fields.extend(
                 [
                     "character_state.inventory",
+                    "character_state.weapon_states",
                     "character_state.private_notes",
                     "character_state.secret_state_refs",
                 ]
@@ -20614,6 +21106,7 @@ class SessionService:
             report.skipped_fields.extend(
                 [
                     "character_state.inventory",
+                    "character_state.weapon_states",
                     "character_state.private_notes",
                     "character_state.secret_state_refs",
                 ]
@@ -20632,6 +21125,35 @@ class SessionService:
         character_state.last_import_sync_report = report
         character_state.last_updated_at = current_time
         return character_state, report
+
+    @staticmethod
+    def _resolve_imported_weapon_profiles(
+        *,
+        current_weapons: list[CharacterWeaponProfile],
+        imported_weapons: list[CharacterWeaponProfile],
+        sync_policy: CharacterImportSyncPolicy,
+    ) -> tuple[list[CharacterWeaponProfile], bool, list[str]]:
+        if sync_policy in {
+            CharacterImportSyncPolicy.INITIALIZE_IF_MISSING,
+            CharacterImportSyncPolicy.FORCE_REPLACE,
+        }:
+            return list(imported_weapons), True, []
+        if sync_policy == CharacterImportSyncPolicy.REFRESH_STATIC_FIELDS_ONLY:
+            return list(current_weapons), False, []
+
+        merged = list(current_weapons)
+        current_by_id = {weapon.weapon_id: weapon for weapon in current_weapons}
+        conflicting_weapon_ids: list[str] = []
+        applied = False
+        for weapon in imported_weapons:
+            current = current_by_id.get(weapon.weapon_id)
+            if current is None:
+                merged.append(weapon)
+                current_by_id[weapon.weapon_id] = weapon
+                applied = True
+            elif current != weapon:
+                conflicting_weapon_ids.append(weapon.weapon_id)
+        return merged, applied, conflicting_weapon_ids
 
     @staticmethod
     def _anchor_magic_point_recovery_to_current_world_time(
@@ -20898,6 +21420,10 @@ class SessionService:
                 current_sanity=participant.character.starting_sanity,
                 current_luck=participant.character.starting_luck,
                 financial_state=cls._build_initial_financial_state(
+                    participant,
+                    current_time=current_time,
+                ),
+                weapon_states=cls._build_initial_weapon_states(
                     participant,
                     current_time=current_time,
                 ),
@@ -21559,6 +22085,7 @@ class SessionService:
             "beat_reason_fail_forward_non_blocking": "核心线索触发失手前进，避免单点卡死",
             "unsupported_review_decision": "不支持的审核决定：{decision}",
         }
+
         en_messages = {
             "opening_scene_title": "Opening",
             "session_created": "Session created",
@@ -22057,3 +22584,20 @@ class SessionService:
         }
         catalog = zh_messages if language == LanguagePreference.ZH_CN else en_messages
         return catalog[key].format(**values)
+
+    @staticmethod
+    def _build_initial_weapon_states(
+        participant: SessionParticipant,
+        *,
+        current_time: datetime,
+    ) -> dict[str, SessionWeaponState]:
+        return {
+            weapon.weapon_id: SessionWeaponState(
+                weapon_id=weapon.weapon_id,
+                loaded_ammo=weapon.magazine_capacity,
+                reserve_ammo=weapon.starting_reserve_ammo,
+                malfunctioned=False,
+                last_updated_at=current_time,
+            )
+            for weapon in participant.character.weapons
+        }

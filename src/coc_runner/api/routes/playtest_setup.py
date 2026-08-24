@@ -75,6 +75,22 @@ def _playtest_investigator_profiles() -> list[dict[str, Any]]:
                 "急救": 40,
                 "信用评级": 20,
             },
+            "weapons": [
+                {
+                    "weapon_id": "quickstart-32-revolver",
+                    "name": ".32 左轮手枪",
+                    "skill_name": "射击（手枪）",
+                    "card_skill_value": 20,
+                    "damage_expression": "1d8",
+                    "base_range_yards": 15,
+                    "impaling": True,
+                    "attacks_per_round": "1(3)",
+                    "magazine_capacity": 6,
+                    "malfunction_threshold": 100,
+                    "starting_reserve_ammo": 6,
+                    "source_anchor": "COC七版规则空白卡.xlsx 武器列表 .32左轮手枪",
+                }
+            ],
         },
         {
             "profile_id": "archive_researcher",
@@ -354,6 +370,7 @@ def _build_playtest_setup_character(
         "language_preference": "zh-CN",
         "attributes": dict(profile["attributes"]),
         "skills": dict(profile["skills"]),
+        "weapons": [dict(weapon) for weapon in profile.get("weapons", [])],
         "starting_luck": starting_luck,
         "notes": (
             f"本地快速人物卡预设：{profile['label']}。"

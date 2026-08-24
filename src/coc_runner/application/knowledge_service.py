@@ -362,6 +362,16 @@ class KnowledgeService:
         if any(field.startswith("summary_sheet:") for field in ambiguous_fields):
             warnings.append("未检测到简化卡摘要页，本次导入仅依据人物卡主表。")
 
+        unsupported_weapon_rows = [
+            field
+            for field in ambiguous_fields
+            if field.startswith("weapon_row_unsupported:")
+        ]
+        if unsupported_weapon_rows:
+            warnings.append(
+                "检测到无法安全解释的武器栏；该行不会进入战斗系统，请由 Keeper 对照人物卡复核。"
+            )
+
         if extraction.template_profile == self.ingestor.INTEGRATED_CHARACTER_WORKBOOK_PROFILE:
             warnings.append("简化卡与辅助表当前仅作补充参考，仍需 KP 人工复核关键字段。")
 
@@ -423,6 +433,7 @@ class KnowledgeService:
             "core_stats",
             "derived_stats",
             "skills",
+            "weapons",
             "starting_inventory",
             "background_traits",
             "secrets",

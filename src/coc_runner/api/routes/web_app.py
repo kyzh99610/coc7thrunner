@@ -85,6 +85,7 @@ from coc_runner.application.investigator_creation import (
     format_manual_skill_allocation_lines,
     parse_manual_inventory_lines,
     parse_manual_skill_allocation_lines,
+    parse_manual_weapon_lines,
 )
 from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.local_llm_service import (
@@ -112,11 +113,14 @@ from coc_runner.application.session_service import SessionService
 from coc_runner.domain.combat import (
     COC7_COMBAT_RULE_REFERENCE,
     COC7_COMBAT_SHEET_REFERENCE,
+    COC7_FIREARM_RULE_REFERENCE,
+    COC7_FIREARM_SHEET_REFERENCE,
     CombatActorKind,
     CombatEndReason,
     CombatStatus,
     NpcCombatStatus,
     resolve_investigator_combat_skill_value,
+    resolve_investigator_firearm_skill_value,
 )
 from coc_runner.domain.character_state_adjustment import (
     CHARACTER_STATE_ADJUSTMENT_HOUSE_RULE_REFERENCE,
@@ -209,7 +213,9 @@ from coc_runner.domain.models import (
     InvestigatorFirstAidRequest,
     InvestigatorMeleeAttackRequest,
     InvestigatorNpcDefenseRequest,
+    InvestigatorNpcFirearmAttackRequest,
     InvestigatorNpcMeleeAttackRequest,
+    InvestigatorFirearmReloadRequest,
     InvestigatorLuckSpendRequest,
     InvestigatorLuckRecoveryRequest,
     InvestigatorPushCheckRequest,
@@ -238,6 +244,7 @@ from coc_runner.domain.models import (
     KeeperGroupSkillCheckResolutionRequest,
     KeeperNpcStateRequest,
     KeeperNpcAttackDeclarationRequest,
+    KeeperCombatNpcDistanceRequest,
     KeeperNpcSocialResolutionRequest,
     KeeperPromptStatus,
     KeeperMagicPointRecoveryRequest,
@@ -8749,6 +8756,7 @@ _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "occupation_credit_rating_maximum",
     "skills_text",
     "inventory_text",
+    "weapons_text",
     "personal_description",
     "ideology_and_beliefs",
     "significant_people",
@@ -8766,6 +8774,11 @@ _MANUAL_INVESTIGATOR_PRESET_INVENTORY: dict[str, list[str]] = {
     "archive_researcher": ["档案手套", "放大镜", "笔记本"],
     "field_medic": ["急救包", "听诊器", "绷带"],
     "mechanic_driver": ["便携工具包", "手电筒", "折叠绳"],
+}
+_MANUAL_INVESTIGATOR_PRESET_WEAPONS: dict[str, str] = {
+    "field_investigator": (
+        ".32 左轮手枪 | 射击（手枪） | 20 | 1d8 | 15 | 是 | 1(3) | 6 | 100 | 6"
+    ),
 }
 _MANUAL_INVESTIGATOR_PRESET_POINT_FORMULAS: dict[
     str,
@@ -8896,6 +8909,7 @@ def _default_manual_investigator_form_values(
         "inventory_text": "\n".join(
             _MANUAL_INVESTIGATOR_PRESET_INVENTORY.get(preset_id, [])
         ),
+        "weapons_text": _MANUAL_INVESTIGATOR_PRESET_WEAPONS.get(preset_id, ""),
         "personal_description": "",
         "ideology_and_beliefs": "",
         "significant_people": "",
@@ -9037,6 +9051,9 @@ def _build_manual_investigator_draft_from_form(
         starting_inventory=parse_manual_inventory_lines(
             str(values.get("inventory_text") or "")
         ),
+        weapons=parse_manual_weapon_lines(
+            str(values.get("weapons_text") or "")
+        ),
         personal_description=str(values.get("personal_description") or ""),
         ideology_and_beliefs=str(values.get("ideology_and_beliefs") or ""),
         significant_people=str(values.get("significant_people") or ""),
@@ -9085,6 +9102,16 @@ def _render_manual_investigator_preview(
         )
         for item in preview.skill_allocations
     )
+    weapon_items = "".join(
+        (
+            f"<li>{escape(weapon.name)} · {escape(weapon.skill_name)} "
+            f"{weapon.card_skill_value} · {escape(weapon.damage_expression)} · "
+            f"射程 {weapon.base_range_yards} 码 · 装弹 {weapon.magazine_capacity} · "
+            f"故障 {weapon.malfunction_threshold} · 备用弹药 "
+            f"{weapon.starting_reserve_ammo}</li>"
+        )
+        for weapon in preview.character.weapons
+    ) or "<li>未登记武器；战斗中不会出现人物卡驱动的射击按钮。</li>"
     budget = preview.skill_point_budget
     budget_status_label = {
         SkillPointBudgetStatus.WITHIN_BUDGET: "预算内",
@@ -9239,11 +9266,17 @@ def _render_manual_investigator_preview(
             <p>{background_html}</p>
             <ul class="meta-list">
               <li>开局装备：{escape(str(preview.inventory_count))} 项</li>
+              <li>已复核武器：{escape(str(preview.weapon_count))} 项</li>
               <li>调查员私有备注：{'已填写' if preview.player_private_notes_present else '未填写'}</li>
               <li>Keeper-only 秘密：{'已填写' if preview.keeper_secret_present else '未填写'}</li>
             </ul>
           </article>
         </div>
+        <article class="list-card">
+          <h3>武器栏（人物卡驱动）</h3>
+          <ul class="meta-list">{weapon_items}</ul>
+          <p class="helper">技能值、伤害、射程、装弹量与故障值会进入受监督战斗；行动时不能手填或覆盖。</p>
+        </article>
       </section>
     """
 
@@ -9411,6 +9444,10 @@ def _render_manual_investigator_creation_page(
               <label>开局装备（每行一项）
                 <textarea name="inventory_text" rows="6" maxlength="2400">{escape(str(values.get('inventory_text') or ''))}</textarea>
               </label>
+              <label>武器栏（每行一项，使用竖线分隔）
+                <textarea name="weapons_text" rows="6" maxlength="4000">{escape(str(values.get('weapons_text') or ''))}</textarea>
+              </label>
+              <p class="helper">顺序与空白人物卡一致：名称 | 技能 | 成功率 | 伤害 | 射程（码） | 贯穿（是/否） | 每轮 | 装弹量 | 故障值 | 备用弹药。示例：.32 左轮手枪 | 射击（手枪） | 20 | 1d8 | 15 | 是 | 1(3) | 6 | 100 | 6。系统当前只执行单发；备用弹药必须明确登记。</p>
             </fieldset>
             <fieldset>
               <legend>背景</legend>
@@ -9459,7 +9496,7 @@ def _render_manual_investigator_creation_page(
                   <li>技能点参考：{escape(MANUAL_INVESTIGATOR_SKILL_POINT_RULE_REFERENCE)}</li>
                   <li>财务参考：{escape(MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE)}</li>
                   <li>字段模板：{escape(MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE)}</li>
-                  <li>空白卡对应列：初始 + 职业 + 兴趣 = 最终技能值；卡面剩余点数用于交叉核对。</li>
+                  <li>空白卡对应列：初始 + 职业 + 兴趣 = 最终技能值；武器栏对应名称、技能、成功率、伤害、射程、贯穿、次数、装弹量与故障值。</li>
                   <li>顺序：属性 → 职业与技能 → 背景 → Keeper 复核。</li>
                   <li>保存后只会写入当前项目配置的本地 DB；不会调用 provider。</li>
                 </ul>
@@ -13900,6 +13937,17 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
             title="战斗流程已更新",
             lines=lines,
         )
+    if kind == "combat_npc_distance":
+        return _render_feedback_panel(
+            title="战斗距离已由 Keeper 确认",
+            lines=[
+                str(payload.get("message") or ""),
+                f"NPC：{payload.get('npc_id') or '—'}",
+                f"距离：{payload.get('distance_feet')} 英尺",
+                f"state_version：{payload.get('state_version') or '—'}",
+                "射程难度将由人物卡武器射程和规则自动计算，调查员不能手填。",
+            ],
+        )
     if kind == "npc_attack_declaration":
         pending = payload.get("pending_attack") or {}
         return _render_feedback_panel(
@@ -15288,6 +15336,11 @@ def _render_keeper_combat_controls(
               </label>
               {'<p class="meta-line">当前没有已公开、在场且具备战斗资料的 NPC。可先在“NPC 状态与在场”中登记。</p>' if not combat_npc_candidates else ''}
               <label>
+                所选 NPC 当前距离（英尺）
+                <input type="number" name="npc_distance_feet" min="0" max="12000" value="30" />
+              </label>
+              <p class="helper">距离由 Keeper 确认并进入公开战斗上下文；未选择 NPC 时忽略。</p>
+              <label>
                 起始行动者（可选）
                 <select name="starting_actor_id">
                   <option value="">按默认顺序开始</option>
@@ -15323,10 +15376,12 @@ def _render_keeper_combat_controls(
         detail = f"DEX {item.get('dexterity') or '—'}"
         if actor_kind == CombatActorKind.NPC.value:
             runtime = npc_runtime_by_id.get(actor_id) or {}
+            distance = (combat_context.get("npc_distance_feet") or {}).get(actor_id)
             detail += (
                 f" · HP {runtime.get('current_hit_points', '—')}/"
                 f"{runtime.get('max_hit_points', '—')} · "
                 f"{_npc_combat_status_label(runtime.get('combat_status'))}"
+                f" · 距离 {distance if distance is not None else '待确认'} 英尺"
             )
         turn_cards.append(
             '<li>'
@@ -15336,6 +15391,26 @@ def _render_keeper_combat_controls(
             "</li>"
         )
     pending_attack = combat_context.get("pending_npc_attack") or {}
+    scenario_npc_by_id = {
+        str(npc.get("npc_id") or ""): npc
+        for npc in (snapshot.get("scenario") or {}).get("npcs") or []
+        if isinstance(npc, dict)
+    }
+    distance_controls = "".join(
+        f"""
+        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-distance">
+          <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+          <input type="hidden" name="npc_id" value="{escape(str(npc_id), quote=True)}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+          <label>{escape(str((scenario_npc_by_id.get(str(npc_id)) or {}).get('name') or npc_id))} 当前距离（英尺）
+            <input type="number" name="distance_feet" min="0" max="12000" value="{escape(str((combat_context.get('npc_distance_feet') or {}).get(str(npc_id), 30)), quote=True)}" required />
+          </label>
+          <label class="checkbox-row"><input type="checkbox" name="distance_confirmed" value="true" required /> Keeper 确认当前公开距离</label>
+          <button class="button-button ghost" type="submit">更新战斗距离</button>
+        </form>
+        """
+        for npc_id in combat_context.get("selected_npc_ids") or []
+    )
     action_recorded = bool(combat_context.get("current_turn_action_recorded"))
     target_options = "".join(
         f'<option value="{escape(actor_id, quote=True)}">{escape(str(participant.get("display_name") or actor_id))}</option>'
@@ -15412,6 +15487,7 @@ def _render_keeper_combat_controls(
         <p>当前行动者：{escape(current_actor_name)}</p>
         <p class="helper">规则锚点：{escape(COC7_COMBAT_RULE_REFERENCE)}；人物卡锚点：{escape(COC7_COMBAT_SHEET_REFERENCE)}。精确 NPC HP 与战斗资料仅在 Keeper 视图显示。</p>
         <ul class="meta-list">{''.join(turn_cards)}</ul>
+        {distance_controls}
         {npc_action_controls}
         {advance_controls}
         {end_controls}
@@ -17299,6 +17375,33 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 "目标的精确 HP 与战斗数值只在 Keeper 视图中显示。",
             ],
         )
+    if kind == "npc_firearm_attack":
+        return _render_feedback_panel(
+            title="本回合单发射击已结算",
+            lines=[
+                str(payload.get("message") or ""),
+                f"目标：{payload.get('target_npc_name') or '—'}",
+                f"武器：{payload.get('weapon_name') or '—'}",
+                f"人物卡技能：{payload.get('skill_name') or '射击'} {payload.get('skill_value') or '—'}",
+                f"距离：{payload.get('distance_feet')} 英尺 · 射程档：{payload.get('range_band') or '—'}",
+                f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
+                f"要求：{_roll_outcome_label(payload.get('required_outcome'))} · 命中：{_bool_label(payload.get('success'))}",
+                f"伤害：{payload.get('final_damage') or 0} · 弹仓剩余：{payload.get('ammo_remaining')}",
+                f"故障：{_bool_label(payload.get('malfunctioned'))} · 目标状态：{payload.get('target_condition_label') or '—'}",
+                "目标的精确 HP 与战斗数值只在 Keeper 视图中显示。",
+            ],
+        )
+    if kind == "firearm_reload":
+        return _render_feedback_panel(
+            title="本回合装填已记录",
+            lines=[
+                str(payload.get("message") or ""),
+                f"武器：{payload.get('weapon_name') or '—'}",
+                f"本次装填：{payload.get('rounds_loaded') or 0} 发",
+                f"弹仓：{payload.get('loaded_ammo') or 0} 发 · 备用：{payload.get('reserve_ammo') or 0} 发",
+                "装填已消耗当前行动；没有自动补充未登记弹药。",
+            ],
+        )
     if kind == "npc_defense":
         defender_roll = payload.get("defender_roll") or {}
         return _render_feedback_panel(
@@ -18042,7 +18145,9 @@ def _render_investigator_supervised_combat_controls(
     rules_copy = (
         f'<p class="helper">规则锚点：{escape(str(combat.get("rules_reference") or COC7_COMBAT_RULE_REFERENCE))}；'
         f'人物卡锚点：{escape(str(combat.get("character_sheet_reference") or COC7_COMBAT_SHEET_REFERENCE))}。'
-        "技能值、HP 与伤害加值来自人物卡或 Keeper 复核的 NPC 资料，不接受玩家手填数值。</p>"
+        "技能值、HP 与伤害加值来自人物卡或 Keeper 复核的 NPC 资料，不接受玩家手填数值。"
+        f" 枪械规则：{escape(COC7_FIREARM_RULE_REFERENCE)}；"
+        f"武器栏：{escape(COC7_FIREARM_SHEET_REFERENCE)}。</p>"
     )
     if session_status == SessionStatus.COMPLETED.value:
         return rules_copy + '<p class="empty">本局已结束，当前页面只保留战斗记录。</p>'
@@ -18075,6 +18180,12 @@ def _render_investigator_supervised_combat_controls(
         skills=skills,
         dexterity=dexterity,
     )
+    weapons = [
+        weapon
+        for weapon in (participant.get("character") or {}).get("weapons") or []
+        if isinstance(weapon, dict)
+    ]
+    weapon_states = own_character_state.get("weapon_states") or {}
     pending = combat.get("pending_npc_attack") or {}
     if pending and str(pending.get("target_actor_id") or "") == viewer_id:
         action_html = f"""
@@ -18111,6 +18222,88 @@ def _render_investigator_supervised_combat_controls(
                 and npc.get("present_in_scene")
                 and str(npc.get("combat_status") or "") != NpcCombatStatus.DEFEATED.value
             )
+            ranged_target_options = "".join(
+                f'<option value="{escape(npc_id, quote=True)}">'
+                f'{escape(str(npc.get("name") or npc_id))} · '
+                f'{escape(str((combat.get("npc_distance_feet") or {}).get(npc_id)))} 英尺'
+                f'</option>'
+                for npc_id in combat.get("selected_npc_ids") or []
+                if (npc := canonical_npcs.get(str(npc_id)))
+                and npc.get("present_in_scene")
+                and str(npc.get("combat_status") or "") != NpcCombatStatus.DEFEATED.value
+                and str(npc_id) in (combat.get("npc_distance_feet") or {})
+            )
+            available_weapon_options: list[str] = []
+            weapon_status_items: list[str] = []
+            reload_controls: list[str] = []
+            for weapon in weapons:
+                weapon_id = str(weapon.get("weapon_id") or "")
+                runtime = weapon_states.get(weapon_id) or {}
+                loaded_ammo = int(runtime.get("loaded_ammo") or 0)
+                reserve_ammo = int(runtime.get("reserve_ammo") or 0)
+                capacity = int(weapon.get("magazine_capacity") or 0)
+                malfunctioned = bool(runtime.get("malfunctioned"))
+                try:
+                    firearm_skill_value = resolve_investigator_firearm_skill_value(
+                        skill_name=str(weapon.get("skill_name") or ""),
+                        skills=skills,
+                        card_skill_value=int(weapon.get("card_skill_value") or 0),
+                    )
+                except ValueError:
+                    firearm_skill_value = 0
+                status_label = (
+                    "故障，等待 Keeper 处理"
+                    if malfunctioned
+                    else f"弹仓 {loaded_ammo}/{capacity} · 备用 {reserve_ammo}"
+                )
+                weapon_status_items.append(
+                    f"<li>{escape(str(weapon.get('name') or weapon_id))} · "
+                    f"{escape(str(weapon.get('skill_name') or '射击'))} {firearm_skill_value or '待复核'} · "
+                    f"{escape(str(weapon.get('damage_expression') or '—'))} · "
+                    f"{escape(status_label)}</li>"
+                )
+                if weapon_id and firearm_skill_value and loaded_ammo > 0 and not malfunctioned:
+                    available_weapon_options.append(
+                        f'<option value="{escape(weapon_id, quote=True)}">'
+                        f'{escape(str(weapon.get("name") or weapon_id))} · '
+                        f'{escape(str(weapon.get("skill_name") or "射击"))} {firearm_skill_value} · '
+                        f'{loaded_ammo}/{capacity} 发</option>'
+                    )
+                if (
+                    weapon_id
+                    and not malfunctioned
+                    and loaded_ammo < capacity
+                    and reserve_ammo > 0
+                ):
+                    reload_controls.append(
+                        f"""
+                        <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/firearm-reload">
+                          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                          <input type="hidden" name="weapon_id" value="{escape(weapon_id, quote=True)}" />
+                          <button class="button-button ghost" type="submit">用本回合装填 {escape(str(weapon.get('name') or weapon_id))}</button>
+                        </form>
+                        """
+                    )
+            firearm_controls = ""
+            if weapons:
+                firearm_controls = f"""
+                  <div class="feedback-panel">
+                    <h4>人物卡武器</h4>
+                    <ul class="meta-list">{''.join(weapon_status_items)}</ul>
+                    <p class="helper">目标距离由 Keeper 确认；本层只执行单发射击。射程难度、贯穿极难伤害、弹药与故障值由规则和人物卡自动处理。</p>
+                  </div>
+                  {
+                    f'''<form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-firearm-attack">
+                      <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                      <label>射击目标<select name="target_npc_id" required>{ranged_target_options}</select></label>
+                      <label>已登记武器<select name="weapon_id" required>{''.join(available_weapon_options)}</select></label>
+                      <button class="button-button" type="submit">用本回合单发射击</button>
+                    </form>'''
+                    if ranged_target_options and available_weapon_options
+                    else '<p class="empty">当前没有同时满足“Keeper 已确认距离、武器可用且弹仓有弹”的射击组合。</p>'
+                  }
+                  {''.join(reload_controls)}
+                """
             action_html = (
                 f"""
                 <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-melee-attack">
@@ -18120,9 +18313,13 @@ def _render_investigator_supervised_combat_controls(
                   <p class="helper">目标使用其 Keeper 复核资料中的闪避值；命中后系统按人物卡 STR/SIZ 自动计算伤害加值。</p>
                   <button class="button-button secondary" type="submit">发起本回合近战攻击</button>
                 </form>
+                {firearm_controls}
                 """
                 if target_options
-                else '<p class="empty">当前战斗顺序中没有仍可战斗且对你可见的 NPC 目标。</p>'
+                else (
+                    '<p class="empty">当前战斗顺序中没有仍可战斗且对你可见的 NPC 目标。</p>'
+                    + firearm_controls
+                )
             )
     elif current_actor_kind == CombatActorKind.NPC.value:
         action_html = '<p class="empty">当前是 NPC 行动位；等待 Keeper 声明攻击或推进顺序。</p>'
@@ -24427,12 +24624,18 @@ async def web_app_keeper_combat_start(
             expected_state_version=form.get("expected_state_version"),
         )
         npc_actor_id = _normalize_form_text(form.get("npc_actor_id"))
+        raw_npc_distance = _normalize_form_text(form.get("npc_distance_feet"))
         response = service.start_combat_context(
             session_id,
             StartCombatContextRequest(
                 operator_id=_normalize_form_text(form.get("operator_id")) or "",
                 starting_actor_id=_normalize_form_text(form.get("starting_actor_id")),
                 npc_actor_ids=[npc_actor_id] if npc_actor_id else [],
+                npc_distance_feet=(
+                    {npc_actor_id: int(raw_npc_distance)}
+                    if npc_actor_id and raw_npc_distance is not None
+                    else {}
+                ),
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
                 ),
@@ -24444,6 +24647,61 @@ async def web_app_keeper_combat_start(
             local_llm_service=local_llm_service,
             notice=response.message,
             action_result={"kind": "combat_start", "payload": response.model_dump(mode="json")},
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/combat/npc-distance",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_combat_npc_distance(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.set_keeper_combat_npc_distance(
+            session_id,
+            KeeperCombatNpcDistanceRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                npc_id=_normalize_form_text(form.get("npc_id")) or "",
+                distance_feet=int(
+                    _normalize_form_text(form.get("distance_feet")) or "-1"
+                ),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+                distance_confirmed=(
+                    _normalize_form_text(form.get("distance_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "combat_npc_distance",
+                "payload": response.model_dump(mode="json"),
+            },
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
@@ -26077,6 +26335,105 @@ async def web_app_investigator_npc_melee_attack(
             notice=response.message,
             action_result={
                 "kind": "npc_melee_attack",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/npc-firearm-attack",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_npc_firearm_attack(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.perform_investigator_npc_firearm_attack(
+            session_id,
+            InvestigatorNpcFirearmAttackRequest(
+                actor_id=viewer_id,
+                target_npc_id=_normalize_form_text(form.get("target_npc_id")) or "",
+                weapon_id=_normalize_form_text(form.get("weapon_id")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "npc_firearm_attack",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/firearm-reload",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_firearm_reload(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.reload_investigator_firearm(
+            session_id,
+            InvestigatorFirearmReloadRequest(
+                actor_id=viewer_id,
+                weapon_id=_normalize_form_text(form.get("weapon_id")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "firearm_reload",
                 "payload": response.model_dump(mode="json"),
             },
         )

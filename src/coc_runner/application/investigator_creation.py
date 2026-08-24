@@ -28,6 +28,7 @@ from coc_runner.domain.dice import compute_damage_bonus_expression
 from coc_runner.domain.models import (
     Character,
     CharacterAttributes,
+    CharacterWeaponProfile,
     LanguagePreference,
     VisibilityScope,
 )
@@ -92,6 +93,7 @@ class ManualInvestigatorDraft(BaseModel):
         max_length=600,
     )
     starting_inventory: list[str] = Field(default_factory=list, max_length=30)
+    weapons: list[CharacterWeaponProfile] = Field(default_factory=list, max_length=12)
     personal_description: str | None = Field(default=None, max_length=600)
     ideology_and_beliefs: str | None = Field(default=None, max_length=600)
     significant_people: str | None = Field(default=None, max_length=600)
@@ -216,6 +218,7 @@ class ManualInvestigatorPreview(BaseModel):
     financial_profile: InvestigatorFinancialProfile | None = None
     skill_count: int = Field(ge=3)
     inventory_count: int = Field(ge=0)
+    weapon_count: int = Field(default=0, ge=0)
     public_background: str | None = None
     player_private_notes_present: bool = False
     keeper_secret_present: bool = False
@@ -408,6 +411,119 @@ def parse_manual_inventory_lines(raw_value: str) -> list[str]:
     return inventory
 
 
+def parse_manual_weapon_lines(raw_value: str) -> list[CharacterWeaponProfile]:
+    """Parse reviewed weapon rows in the same order as the repository blank card."""
+
+    weapons: list[CharacterWeaponProfile] = []
+    for line_number, raw_line in enumerate(raw_value.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = [part.strip() for part in line.split("|")]
+        if len(parts) not in {9, 10}:
+            raise ValueError(
+                _creation_error(
+                    "manual_character_weapon_line_invalid",
+                    (
+                        f"武器第 {line_number} 行必须按空白卡顺序填写 9 或 10 列："
+                        "名称 | 技能 | 成功率 | 伤害 | 射程 | 贯穿 | 每轮 | 装弹量 | 故障值"
+                        " | 备用弹药。"
+                    ),
+                    line_number=line_number,
+                )
+            )
+        (
+            name,
+            skill_name,
+            skill_value_text,
+            damage_expression,
+            range_text,
+            impaling_text,
+            attacks_per_round,
+            capacity_text,
+            malfunction_text,
+            *reserve_parts,
+        ) = parts
+        numeric_values = (
+            skill_value_text,
+            range_text,
+            capacity_text,
+            malfunction_text,
+            reserve_parts[0] if reserve_parts else "0",
+        )
+        if not name or not skill_name or not all(value.isdigit() for value in numeric_values):
+            raise ValueError(
+                _creation_error(
+                    "manual_character_weapon_line_invalid",
+                    f"武器第 {line_number} 行缺少名称、技能或整数规则字段。",
+                    line_number=line_number,
+                )
+            )
+        normalized_impaling = impaling_text.casefold()
+        if normalized_impaling not in {"是", "否", "yes", "no", "true", "false", "1", "0"}:
+            raise ValueError(
+                _creation_error(
+                    "manual_character_weapon_impaling_invalid",
+                    f"武器第 {line_number} 行的贯穿字段必须填写“是”或“否”。",
+                    line_number=line_number,
+                )
+            )
+        try:
+            weapons.append(
+                CharacterWeaponProfile(
+                    weapon_id=f"manual-weapon-{line_number}",
+                    name=name,
+                    skill_name=skill_name,
+                    card_skill_value=int(skill_value_text),
+                    damage_expression=damage_expression,
+                    base_range_yards=int(range_text),
+                    impaling=normalized_impaling in {"是", "yes", "true", "1"},
+                    attacks_per_round=attacks_per_round,
+                    magazine_capacity=int(capacity_text),
+                    malfunction_threshold=int(malfunction_text),
+                    starting_reserve_ammo=int(reserve_parts[0]) if reserve_parts else 0,
+                    source_anchor=f"manual_weapon_line_{line_number}",
+                )
+            )
+        except ValueError as exc:
+            raise ValueError(
+                _creation_error(
+                    "manual_character_weapon_rule_invalid",
+                    f"武器第 {line_number} 行不符合人物卡武器字段约束。",
+                    line_number=line_number,
+                )
+            ) from exc
+    if len(weapons) > 12:
+        raise ValueError(
+            _creation_error(
+                "manual_character_weapons_too_many",
+                "人物卡最多保存 12 项武器。",
+                weapon_count=len(weapons),
+            )
+        )
+    return weapons
+
+
+def format_manual_weapon_lines(weapons: list[CharacterWeaponProfile]) -> str:
+    return "\n".join(
+        " | ".join(
+            (
+                weapon.name,
+                weapon.skill_name,
+                str(weapon.card_skill_value),
+                weapon.damage_expression,
+                str(weapon.base_range_yards),
+                "是" if weapon.impaling else "否",
+                weapon.attacks_per_round,
+                str(weapon.magazine_capacity),
+                str(weapon.malfunction_threshold),
+                str(weapon.starting_reserve_ammo),
+            )
+        )
+        for weapon in weapons
+    )
+
+
 def compose_manual_public_background(draft: ManualInvestigatorDraft) -> str | None:
     sections = (
         ("个人描述", draft.personal_description),
@@ -478,6 +594,7 @@ def build_manual_investigator_preview(
         language_preference=draft.language_preference,
         attributes=draft.attributes,
         skills=dict(draft.skills),
+        weapons=list(draft.weapons),
         starting_luck=draft.starting_luck,
         notes=public_background,
     )
@@ -503,6 +620,7 @@ def build_manual_investigator_preview(
         financial_profile=financial_profile,
         skill_count=len(draft.skills),
         inventory_count=len(draft.starting_inventory),
+        weapon_count=len(draft.weapons),
         public_background=public_background,
         player_private_notes_present=bool(draft.player_private_notes),
         keeper_secret_present=bool(draft.keeper_secret),
@@ -591,6 +709,10 @@ def build_manual_investigator_source(
             **provenance_base,
             source_anchor="starting_inventory",
         ),
+        "weapons": ImportFieldProvenance(
+            **provenance_base,
+            source_anchor="weapons",
+        ),
         "derived_stats.hp": ImportFieldProvenance(
             **provenance_base,
             source_anchor="attributes.constitution+attributes.size",
@@ -631,6 +753,7 @@ def build_manual_investigator_source(
         core_stats=draft.attributes.model_dump(mode="json"),
         derived_stats=dict(preview.derived_stats),
         skills=dict(draft.skills),
+        weapons=list(draft.weapons),
         starting_inventory=list(draft.starting_inventory),
         background_traits=public_background,
         secrets=draft.keeper_secret,
@@ -718,6 +841,7 @@ def build_manual_investigator_source(
                 ensure_ascii=False,
                 separators=(",", ":"),
             ),
+            "weapon_count": str(len(draft.weapons)),
         },
         field_provenance=provenance,
         extraction_confidence=1.0,
@@ -730,6 +854,7 @@ def build_manual_investigator_source(
         "core_stats",
         "derived_stats",
         "skills",
+        "weapons",
     ]
     for field_name in (
         "player_name",

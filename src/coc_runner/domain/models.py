@@ -26,6 +26,7 @@ from coc_runner.domain.combat import (
     CombatActorKind,
     CombatEndReason,
     CombatStatus,
+    FirearmRangeBand,
     NpcCombatStatus,
 )
 from coc_runner.domain.clue_discovery import ClueDiscoveryOutcomeKind
@@ -288,6 +289,42 @@ class CharacterAttributes(BaseModel):
     education: int = Field(ge=1, le=99)
 
 
+class CharacterWeaponProfile(BaseModel):
+    weapon_id: str = Field(
+        default_factory=lambda: f"weapon-{uuid4().hex}",
+        min_length=1,
+        max_length=120,
+        pattern=r"^[A-Za-z0-9._:-]+$",
+    )
+    name: str = Field(min_length=1, max_length=120)
+    skill_name: str = Field(min_length=1, max_length=80)
+    card_skill_value: int = Field(ge=1, le=100)
+    damage_expression: str = Field(
+        min_length=1,
+        max_length=40,
+        pattern=r"^(?:\d+[dD]\d+|\d+)(?:[+-](?:\d+[dD]\d+|\d+))*$",
+    )
+    base_range_yards: int = Field(ge=1, le=5000)
+    impaling: bool = False
+    attacks_per_round: str = Field(default="1", min_length=1, max_length=20)
+    magazine_capacity: int = Field(ge=1, le=500)
+    malfunction_threshold: int = Field(ge=1, le=100)
+    starting_reserve_ammo: int = Field(default=0, ge=0, le=5000)
+    source_anchor: str | None = Field(default=None, max_length=160)
+
+    @field_validator("name", "skill_name", "attacks_per_round", "source_anchor", mode="before")
+    @classmethod
+    def normalize_weapon_text(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        return value.strip()
+
+    @field_validator("damage_expression", mode="before")
+    @classmethod
+    def normalize_weapon_damage_expression(cls, value: object) -> object:
+        return value.strip().lower() if isinstance(value, str) else value
+
+
 class Character(BaseModel):
     id: str = Field(default_factory=lambda: f"character-{uuid4().hex}")
     name: str = Field(min_length=1, max_length=80)
@@ -296,6 +333,11 @@ class Character(BaseModel):
     language_preference: LanguagePreference = LanguagePreference.ZH_CN
     attributes: CharacterAttributes
     skills: dict[str, int] = Field(default_factory=dict)
+    weapons: list[CharacterWeaponProfile] = Field(
+        default_factory=list,
+        max_length=12,
+        exclude_if=lambda value: not value,
+    )
     starting_luck: int = Field(default=50, ge=0, le=99)
     notes: str | None = None
 
@@ -308,6 +350,17 @@ class Character(BaseModel):
             if not 0 <= score <= 100:
                 raise ValueError("skill scores must be between 0 and 100")
         return skills
+
+    @field_validator("weapons")
+    @classmethod
+    def validate_weapons(
+        cls,
+        weapons: list[CharacterWeaponProfile],
+    ) -> list[CharacterWeaponProfile]:
+        weapon_ids = [weapon.weapon_id for weapon in weapons]
+        if len(weapon_ids) != len(set(weapon_ids)):
+            raise ValueError("character weapon ids must be unique")
+        return weapons
 
     @computed_field(return_type=int)
     @property
@@ -1218,6 +1271,10 @@ class SessionCharacterState(BaseModel):
     core_stat_baseline: dict[str, int] = Field(default_factory=dict)
     skill_baseline: dict[str, int] = Field(default_factory=dict)
     inventory: list[str] = Field(default_factory=list)
+    weapon_states: dict[str, "SessionWeaponState"] = Field(
+        default_factory=dict,
+        exclude_if=lambda value: not value,
+    )
     status_effects: list[str] = Field(default_factory=list)
     temporary_conditions: list[str] = Field(default_factory=list)
     heavy_wound_active: bool = False
@@ -1248,6 +1305,27 @@ class SessionCharacterState(BaseModel):
     skill_development_marks: list[SkillDevelopmentMark] = Field(default_factory=list, max_length=100)
     skill_development_history: list[SkillDevelopmentRecord] = Field(default_factory=list, max_length=100)
     luck_recovery_history: list[LuckRecoveryRecord] = Field(default_factory=list, max_length=50)
+    last_updated_at: datetime = Field(default_factory=utc_now)
+
+    @field_validator("weapon_states")
+    @classmethod
+    def validate_weapon_state_keys(
+        cls,
+        weapon_states: dict[str, "SessionWeaponState"],
+    ) -> dict[str, "SessionWeaponState"]:
+        if any(
+            weapon_id != weapon_state.weapon_id
+            for weapon_id, weapon_state in weapon_states.items()
+        ):
+            raise ValueError("weapon state keys must match their weapon ids")
+        return weapon_states
+
+
+class SessionWeaponState(BaseModel):
+    weapon_id: str = Field(min_length=1, max_length=120)
+    loaded_ammo: int = Field(ge=0, le=500)
+    reserve_ammo: int = Field(default=0, ge=0, le=5000)
+    malfunctioned: bool = False
     last_updated_at: datetime = Field(default_factory=utc_now)
 
 
@@ -1281,6 +1359,10 @@ class CombatTurnEntry(BaseModel):
 class CombatContext(BaseModel):
     participant_actor_ids: list[str] = Field(default_factory=list)
     selected_npc_ids: list[str] = Field(default_factory=list)
+    npc_distance_feet: dict[str, int] = Field(
+        default_factory=dict,
+        exclude_if=lambda value: not value,
+    )
     turn_order: list[CombatTurnEntry] = Field(default_factory=list)
     current_turn_index: int = Field(default=0, ge=0)
     round_number: int = Field(default=1, ge=1)
@@ -1302,6 +1384,16 @@ class CombatContext(BaseModel):
 
     @model_validator(mode="after")
     def validate_combat_context(self) -> "CombatContext":
+        if any(
+            npc_id not in self.selected_npc_ids
+            for npc_id in self.npc_distance_feet
+        ):
+            raise ValueError("combat npc distances must reference selected npc ids")
+        if any(
+            not 0 <= distance <= 12000
+            for distance in self.npc_distance_feet.values()
+        ):
+            raise ValueError("combat npc distances must be between 0 and 12000 feet")
         resolution_values = (
             self.end_reason,
             self.resolved_at,
@@ -2993,6 +3085,7 @@ class StartCombatContextRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     starting_actor_id: str | None = Field(default=None, min_length=1, max_length=80)
     npc_actor_ids: list[str] = Field(default_factory=list, max_length=8)
+    npc_distance_feet: dict[str, int] = Field(default_factory=dict, max_length=8)
     expected_state_version: int | None = Field(default=None, ge=1)
     language_preference: LanguagePreference | None = None
 
@@ -3004,6 +3097,17 @@ class StartCombatContextRequest(BaseModel):
         if len(normalized) != len(set(normalized)):
             raise ValueError("combat npc actor ids must be unique")
         self.npc_actor_ids = normalized
+        normalized_distances = {
+            str(npc_id).strip(): int(distance)
+            for npc_id, distance in self.npc_distance_feet.items()
+        }
+        if any(not npc_id for npc_id in normalized_distances):
+            raise ValueError("combat npc distance ids must not be blank")
+        if any(npc_id not in normalized for npc_id in normalized_distances):
+            raise ValueError("combat npc distances must reference selected npc ids")
+        if any(not 0 <= distance <= 12000 for distance in normalized_distances.values()):
+            raise ValueError("combat npc distances must be between 0 and 12000 feet")
+        self.npc_distance_feet = normalized_distances
         return self
 
 
@@ -3012,6 +3116,25 @@ class StartCombatContextResponse(BaseModel):
     session_id: str
     state_version: int
     language_preference: LanguagePreference
+    combat_context: CombatContext
+
+
+class KeeperCombatNpcDistanceRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    npc_id: str = Field(min_length=1, max_length=120)
+    distance_feet: int = Field(ge=0, le=12000)
+    expected_state_version: int = Field(ge=1)
+    distance_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperCombatNpcDistanceResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    npc_id: str
+    distance_feet: int = Field(ge=0, le=12000)
     combat_context: CombatContext
 
 
@@ -3043,6 +3166,59 @@ class InvestigatorNpcMeleeAttackResponse(BaseModel):
     final_damage: int = Field(default=0, ge=0)
     target_condition_label: str
     target_defeated: bool = False
+
+
+class InvestigatorNpcFirearmAttackRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    target_npc_id: str = Field(min_length=1, max_length=120)
+    weapon_id: str = Field(min_length=1, max_length=120)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorNpcFirearmAttackResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    target_npc_id: str
+    target_npc_name: str
+    weapon_id: str
+    weapon_name: str
+    skill_name: str
+    skill_value: int = Field(ge=1, le=100)
+    distance_feet: int = Field(ge=0, le=12000)
+    range_band: FirearmRangeBand
+    required_outcome: RollOutcome
+    roll: D100Roll
+    success: bool
+    malfunctioned: bool = False
+    ammo_remaining: int = Field(ge=0, le=500)
+    damage_expression: str | None = None
+    final_damage: int = Field(default=0, ge=0)
+    target_condition_label: str
+    target_defeated: bool = False
+
+
+class InvestigatorFirearmReloadRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    weapon_id: str = Field(min_length=1, max_length=120)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorFirearmReloadResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    weapon_id: str
+    weapon_name: str
+    rounds_loaded: int = Field(ge=1, le=500)
+    loaded_ammo: int = Field(ge=1, le=500)
+    reserve_ammo: int = Field(ge=0, le=5000)
 
 
 class KeeperNpcAttackDeclarationRequest(BaseModel):

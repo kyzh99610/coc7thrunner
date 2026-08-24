@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from coc_runner.compat import StrEnum
+from coc_runner.domain.dice import RollOutcome
 
 
 COC7_COMBAT_RULE_REFERENCE = (
@@ -10,6 +12,14 @@ COC7_COMBAT_RULE_REFERENCE = (
 )
 COC7_COMBAT_SHEET_REFERENCE = (
     "COC七版规则空白卡.xlsx（人物卡、技能注释、武器列表、战斗轮可选规则）"
+)
+COC7_FIREARM_RULE_REFERENCE = (
+    "COC7th核心规则书v1.2.1 PDF p96-102"
+    "（远程攻击、近距离、射程难度、装填、贯穿与故障）"
+)
+COC7_FIREARM_SHEET_REFERENCE = (
+    "COC七版规则空白卡.xlsx 人物卡!B54:AJ56"
+    "（名称、技能、成功率、伤害、射程、贯穿、每轮、装弹量、故障值）"
 )
 
 
@@ -36,6 +46,20 @@ class CombatEndReason(StrEnum):
     DEESCALATED = "deescalated"
 
 
+class FirearmRangeBand(StrEnum):
+    POINT_BLANK = "point_blank"
+    BASE = "base"
+    LONG = "long"
+    EXTREME = "extreme"
+
+
+@dataclass(frozen=True, slots=True)
+class FirearmAttackParameters:
+    range_band: FirearmRangeBand
+    required_outcome: RollOutcome
+    bonus_dice: int = 0
+
+
 def resolve_investigator_combat_skill_value(
     *,
     skill_name: str,
@@ -59,3 +83,123 @@ def resolve_investigator_combat_skill_value(
     if skill_name == "闪避":
         return max(1, int(dexterity) // 2)
     raise ValueError(f"人物卡上没有可用的{skill_name}技能值。")
+
+
+def resolve_investigator_firearm_skill_value(
+    *,
+    skill_name: str,
+    skills: Mapping[str, int],
+    card_skill_value: int,
+) -> int:
+    """Resolve a firearm skill from current card skills, then the reviewed weapon row."""
+
+    requested_family = _firearm_skill_family(skill_name)
+    for candidate_name, candidate_value in skills.items():
+        if _firearm_skill_family(candidate_name) == requested_family:
+            value = int(candidate_value)
+            if value > 0:
+                return value
+    if 1 <= int(card_skill_value) <= 100:
+        return int(card_skill_value)
+    raise ValueError(f"人物卡武器栏没有可用的{skill_name}技能值。")
+
+
+def resolve_firearm_attack_parameters(
+    *,
+    distance_feet: int,
+    base_range_yards: int,
+    dexterity: int,
+) -> FirearmAttackParameters:
+    """Resolve the CoC 7e range band without accepting player-selected difficulty."""
+
+    if distance_feet < 0:
+        raise ValueError("target distance must not be negative")
+    if base_range_yards <= 0:
+        raise ValueError("firearm base range must be positive")
+    if not 1 <= dexterity <= 99:
+        raise ValueError("dexterity must be between 1 and 99")
+
+    base_range_feet = base_range_yards * 3
+    # The rulebook expresses point-blank range as DEX / 5 yards; compare in
+    # integer feet without rounding away a partial yard.
+    if distance_feet * 5 <= dexterity * 3:
+        return FirearmAttackParameters(
+            range_band=FirearmRangeBand.POINT_BLANK,
+            required_outcome=RollOutcome.SUCCESS,
+            bonus_dice=1,
+        )
+    if distance_feet <= base_range_feet:
+        return FirearmAttackParameters(
+            range_band=FirearmRangeBand.BASE,
+            required_outcome=RollOutcome.SUCCESS,
+        )
+    if distance_feet <= base_range_feet * 2:
+        return FirearmAttackParameters(
+            range_band=FirearmRangeBand.LONG,
+            required_outcome=RollOutcome.HARD_SUCCESS,
+        )
+    if distance_feet <= base_range_feet * 4:
+        return FirearmAttackParameters(
+            range_band=FirearmRangeBand.EXTREME,
+            required_outcome=RollOutcome.EXTREME_SUCCESS,
+        )
+    raise ValueError("目标超出该武器四倍基础射程。")
+
+
+def firearm_outcome_meets_required_level(
+    outcome: RollOutcome,
+    required_outcome: RollOutcome,
+) -> bool:
+    outcome_rank = {
+        RollOutcome.CRITICAL_SUCCESS: 4,
+        RollOutcome.EXTREME_SUCCESS: 3,
+        RollOutcome.HARD_SUCCESS: 2,
+        RollOutcome.SUCCESS: 1,
+        RollOutcome.FAILURE: 0,
+        RollOutcome.FUMBLE: 0,
+    }[outcome]
+    required_rank = {
+        RollOutcome.SUCCESS: 1,
+        RollOutcome.HARD_SUCCESS: 2,
+        RollOutcome.EXTREME_SUCCESS: 3,
+    }.get(required_outcome)
+    if required_rank is None:
+        raise ValueError("unsupported firearm difficulty outcome")
+    return outcome_rank >= required_rank
+
+
+def firearm_roll_malfunctions(*, roll_total: int, malfunction_threshold: int) -> bool:
+    if not 1 <= roll_total <= 100:
+        raise ValueError("firearm roll must be between 1 and 100")
+    if not 1 <= malfunction_threshold <= 100:
+        raise ValueError("malfunction threshold must be between 1 and 100")
+    return roll_total >= malfunction_threshold
+
+
+def _firearm_skill_family(skill_name: str) -> str:
+    normalized = (
+        skill_name.casefold()
+        .replace("射击", "")
+        .replace("（", "")
+        .replace("）", "")
+        .replace("(", "")
+        .replace(")", "")
+        .replace("／", "/")
+        .replace(" ", "")
+        .strip()
+    )
+    if "手枪" in normalized:
+        return "handgun"
+    if "步枪" in normalized or "霰弹枪" in normalized:
+        return "rifle_shotgun"
+    if "冲锋枪" in normalized:
+        return "submachine_gun"
+    if "机枪" in normalized:
+        return "machine_gun"
+    if "重武器" in normalized:
+        return "heavy_weapons"
+    if "弓" in normalized:
+        return "bow"
+    if "火焰喷射器" in normalized:
+        return "flamethrower"
+    return normalized
