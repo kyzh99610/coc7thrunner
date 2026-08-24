@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -15,7 +16,7 @@ COC7_COMBAT_SHEET_REFERENCE = (
 )
 COC7_FIREARM_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1 PDF p96-102"
-    "（远程攻击、近距离、射程难度、装填、贯穿与故障）"
+    "（远程攻击、近距离、瞄准、多发射击、射程难度、装填、贯穿与故障）"
 )
 COC7_FIREARM_SHEET_REFERENCE = (
     "COC七版规则空白卡.xlsx 人物卡!B54:AJ56"
@@ -58,6 +59,12 @@ class FirearmAttackParameters:
     range_band: FirearmRangeBand
     required_outcome: RollOutcome
     bonus_dice: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class FirearmDiceModifiers:
+    bonus_dice: int = 0
+    penalty_dice: int = 0
 
 
 def resolve_investigator_combat_skill_value(
@@ -174,6 +181,44 @@ def firearm_roll_malfunctions(*, roll_total: int, malfunction_threshold: int) ->
     if not 1 <= malfunction_threshold <= 100:
         raise ValueError("malfunction threshold must be between 1 and 100")
     return roll_total >= malfunction_threshold
+
+
+def resolve_firearm_max_shots_per_round(attacks_per_round: str) -> int:
+    """Resolve at most three discrete shots; automatic-fire rates stay unsupported."""
+
+    normalized = (
+        str(attacks_per_round)
+        .strip()
+        .replace("（", "(")
+        .replace("）", ")")
+        .replace(" ", "")
+    )
+    match = re.fullmatch(r"(?P<normal>\d+)(?:\((?P<rapid>\d+)\))?", normalized)
+    if match is None:
+        return 1
+    normal = int(match.group("normal"))
+    rapid_text = match.group("rapid")
+    rapid = int(rapid_text) if rapid_text is not None else normal
+    resolved = max(normal, rapid)
+    return resolved if 1 <= resolved <= 3 else 1
+
+
+def resolve_firearm_dice_modifiers(
+    *,
+    range_bonus_dice: int,
+    aimed: bool,
+    multiple_shots: bool,
+) -> FirearmDiceModifiers:
+    """Combine rule-backed firearm modifiers into at most two net dice."""
+
+    if range_bonus_dice < 0:
+        raise ValueError("range bonus dice must not be negative")
+    net_modifier = range_bonus_dice + int(aimed) - int(multiple_shots)
+    net_modifier = max(-2, min(2, net_modifier))
+    return FirearmDiceModifiers(
+        bonus_dice=max(0, net_modifier),
+        penalty_dice=max(0, -net_modifier),
+    )
 
 
 def _firearm_skill_family(skill_name: str) -> str:

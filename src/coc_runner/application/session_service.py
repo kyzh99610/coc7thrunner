@@ -29,10 +29,13 @@ from coc_runner.domain.combat import (
     CombatActorKind,
     CombatEndReason,
     CombatStatus,
+    FirearmDiceModifiers,
     NpcCombatStatus,
     firearm_outcome_meets_required_level,
     firearm_roll_malfunctions,
     resolve_firearm_attack_parameters,
+    resolve_firearm_dice_modifiers,
+    resolve_firearm_max_shots_per_round,
     resolve_investigator_combat_skill_value,
     resolve_investigator_firearm_skill_value,
 )
@@ -177,6 +180,9 @@ from coc_runner.domain.models import (
     InvestigatorNpcMeleeAttackResponse,
     InvestigatorNpcFirearmAttackRequest,
     InvestigatorNpcFirearmAttackResponse,
+    FirearmShotResolution,
+    InvestigatorFirearmAimRequest,
+    InvestigatorFirearmAimResponse,
     InvestigatorFirearmReloadRequest,
     InvestigatorFirearmReloadResponse,
     InvestigatorLuckSpendRequest,
@@ -6736,6 +6742,8 @@ class SessionService:
                 if request.expected_state_version is not None
                 else session.state_version
             )
+            for character_state in session.character_states.values():
+                self._clear_character_firearm_aim(character_state)
             session.combat_context = self._build_combat_context_state(
                 turn_order=turn_order,
                 current_turn_index=current_turn_index,
@@ -7014,6 +7022,8 @@ class SessionService:
                 language=effective_language,
             )
             current_time = datetime.now(timezone.utc)
+            for character_state in session.character_states.values():
+                self._clear_character_firearm_aim(character_state)
             combat.status = CombatStatus.RESOLVED
             combat.end_reason = request.end_reason
             combat.resolved_at = current_time
@@ -7706,6 +7716,7 @@ class SessionService:
             attacker_state,
             attack_label,
         )
+        self._clear_character_firearm_aim(attacker_state)
         defense_label = "闪避"
         defense_target_value = profile.dodge
         dice_result = self._execute_dice_check(
@@ -7913,6 +7924,129 @@ class SessionService:
             combat_context=combat,
         )
 
+    def aim_investigator_firearm(
+        self,
+        session_id: str,
+        request: InvestigatorFirearmAimRequest,
+    ) -> InvestigatorFirearmAimResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以执行战斗行动。")
+        self._require_no_active_development_phase(session, effective_language)
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        current_entry = self._require_current_combat_entry(
+            combat,
+            actor_id=request.actor_id,
+            actor_kind=CombatActorKind.INVESTIGATOR,
+        )
+        if combat.current_turn_action_recorded:
+            raise ConflictError("当前行动位已经完成；请等待 Keeper 推进战斗顺序。")
+        if combat.pending_npc_attack is not None:
+            raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
+        if request.target_npc_id not in combat.selected_npc_ids:
+            raise ValueError("目标 NPC 不在当前战斗顺序中。")
+        if request.target_npc_id not in combat.npc_distance_feet:
+            raise ValueError("Keeper 尚未确认目标 NPC 的当前距离。")
+
+        participant = self._get_participant(
+            session,
+            current_entry.actor_id,
+            language=effective_language,
+        )
+        if participant.kind != ParticipantKind.HUMAN:
+            raise PermissionError("这条受监督战斗路径只接受人类调查员的明确行动。")
+        character_state = session.character_states.get(participant.actor_id)
+        weapon, weapon_state = self._require_character_weapon(
+            participant,
+            character_state,
+            request.weapon_id,
+        )
+        if weapon_state.malfunctioned:
+            raise ConflictError("故障武器不能用于瞄准；必须由 Keeper 按具体武器规则处理。")
+        if weapon_state.loaded_ammo <= 0:
+            raise ConflictError("该武器当前没有已装填弹药。")
+        npc, _profile, npc_runtime = self._require_combat_npc(
+            session,
+            request.target_npc_id,
+        )
+        if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+        if weapon_state.aimed_target_npc_id == npc.npc_id:
+            raise ConflictError("该武器已经瞄准这个目标；下一行动可射击或改做其他行动。")
+
+        current_time = datetime.now(timezone.utc)
+        self._clear_character_firearm_aim(character_state)
+        weapon_state.aimed_target_npc_id = npc.npc_id
+        weapon_state.last_updated_at = current_time
+        combat.current_turn_action_recorded = True
+        event_text = (
+            f"{participant.display_name} 用一个完整行动以 {weapon.name} 瞄准 {npc.name}；"
+            "若下一次以同一武器射击同一目标，第一枪获得 1 个奖励骰。"
+        )
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=participant.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload={
+                    "control_type": "investigator_firearm_aim",
+                    "target_npc_id": npc.npc_id,
+                    "weapon_id": weapon.weapon_id,
+                    "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+                },
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=participant.actor_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "investigator_firearm_aim",
+                    "weapon_id": weapon.weapon_id,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_firearm_aimed",
+            language=effective_language,
+        )
+        return InvestigatorFirearmAimResponse(
+            message=event_text,
+            session_id=session.session_id,
+            viewer_id=participant.actor_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            target_npc_id=npc.npc_id,
+            target_npc_name=npc.name,
+            weapon_id=weapon.weapon_id,
+            weapon_name=weapon.name,
+        )
+
     def perform_investigator_npc_firearm_attack(
         self,
         session_id: str,
@@ -7967,6 +8101,13 @@ class SessionService:
             raise ConflictError("该武器已经故障，必须由 Keeper 按具体武器规则处理。")
         if weapon_state.loaded_ammo <= 0:
             raise ConflictError("该武器当前没有已装填弹药。")
+        max_shots = resolve_firearm_max_shots_per_round(weapon.attacks_per_round)
+        if request.shot_count > max_shots:
+            raise ValueError(
+                f"人物卡每轮栏只允许这件武器最多射击 {max_shots} 发。"
+            )
+        if request.shot_count > weapon_state.loaded_ammo:
+            raise ConflictError("弹仓内没有足够弹药完成所选射击次数。")
         npc, profile, npc_runtime = self._require_combat_npc(
             session,
             request.target_npc_id,
@@ -7984,57 +8125,92 @@ class SessionService:
             base_range_yards=weapon.base_range_yards,
             dexterity=attacker.character.attributes.dexterity,
         )
-        dice_result = self._execute_dice_check(
-            session_id=session.session_id,
-            actor_id=attacker.actor_id,
-            check_kind=DiceCheckKind.ATTACK_RANGED,
-            label=weapon.skill_name,
-            target_value=skill_value,
-            language=effective_language,
-            bonus_dice=attack_parameters.bonus_dice,
-        )
-        malfunctioned = firearm_roll_malfunctions(
-            roll_total=dice_result.roll.total,
-            malfunction_threshold=weapon.malfunction_threshold,
-        )
-        success = (
-            not malfunctioned
-            and firearm_outcome_meets_required_level(
-                dice_result.roll.outcome,
-                attack_parameters.required_outcome,
-            )
-        )
-        final_damage = 0
-        damage_expression: str | None = None
-        if success:
-            damage_expression = weapon.damage_expression
-            if dice_result.roll.outcome in {
-                RollOutcome.CRITICAL_SUCCESS,
-                RollOutcome.EXTREME_SUCCESS,
-            }:
-                raw_damage = maximum_damage_expression(weapon.damage_expression)
-                if weapon.impaling:
-                    raw_damage += roll_damage_expression(weapon.damage_expression)
-            else:
-                raw_damage = roll_damage_expression(weapon.damage_expression)
-            final_damage = max(0, raw_damage - profile.armor_value)
-            self._apply_npc_combat_damage(npc_runtime, final_damage)
-
         current_time = datetime.now(timezone.utc)
-        weapon_state.loaded_ammo -= 1
+        aim_bonus_used = weapon_state.aimed_target_npc_id == npc.npc_id
+        self._clear_character_firearm_aim(attacker_state)
+        shot_results: list[FirearmShotResolution] = []
+        final_damage = 0
+        hit_count = 0
+        for shot_number in range(1, request.shot_count + 1):
+            modifiers: FirearmDiceModifiers = resolve_firearm_dice_modifiers(
+                range_bonus_dice=attack_parameters.bonus_dice,
+                aimed=aim_bonus_used and shot_number == 1,
+                multiple_shots=request.shot_count > 1,
+            )
+            dice_result = self._execute_dice_check(
+                session_id=session.session_id,
+                actor_id=attacker.actor_id,
+                check_kind=DiceCheckKind.ATTACK_RANGED,
+                label=weapon.skill_name,
+                target_value=skill_value,
+                language=effective_language,
+                bonus_dice=modifiers.bonus_dice,
+                penalty_dice=modifiers.penalty_dice,
+            )
+            weapon_state.loaded_ammo -= 1
+            shot_malfunctioned = firearm_roll_malfunctions(
+                roll_total=dice_result.roll.total,
+                malfunction_threshold=weapon.malfunction_threshold,
+            )
+            shot_success = (
+                not shot_malfunctioned
+                and firearm_outcome_meets_required_level(
+                    dice_result.roll.outcome,
+                    attack_parameters.required_outcome,
+                )
+            )
+            shot_damage = 0
+            if shot_success:
+                if dice_result.roll.outcome in {
+                    RollOutcome.CRITICAL_SUCCESS,
+                    RollOutcome.EXTREME_SUCCESS,
+                }:
+                    raw_damage = maximum_damage_expression(weapon.damage_expression)
+                    if weapon.impaling:
+                        raw_damage += roll_damage_expression(weapon.damage_expression)
+                else:
+                    raw_damage = roll_damage_expression(weapon.damage_expression)
+                shot_damage = max(0, raw_damage - profile.armor_value)
+                self._apply_npc_combat_damage(npc_runtime, shot_damage)
+                hit_count += 1
+                final_damage += shot_damage
+            shot_results.append(
+                FirearmShotResolution(
+                    shot_number=shot_number,
+                    roll=dice_result.roll,
+                    success=shot_success,
+                    malfunctioned=shot_malfunctioned,
+                    final_damage=shot_damage,
+                )
+            )
+            if shot_malfunctioned or npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+                break
+
+        success = hit_count > 0
+        malfunctioned = any(shot.malfunctioned for shot in shot_results)
         weapon_state.malfunctioned = malfunctioned
         weapon_state.last_updated_at = current_time
         combat.current_turn_action_recorded = True
         condition_label = self._npc_combat_condition_label(npc_runtime.combat_status)
-        result_label = "命中" if success else "未命中"
+        shots_fired = len(shot_results)
+        action_label = (
+            "单发射击"
+            if request.shot_count == 1
+            else f"连续射击（请求 {request.shot_count} 发，实际 {shots_fired} 发）"
+        )
+        result_label = f"{hit_count} 发命中" if request.shot_count > 1 else (
+            "命中" if success else "未命中"
+        )
         if malfunctioned:
-            result_label = "武器故障，未命中"
+            result_label += "，武器故障"
         event_text = (
-            f"{attacker.display_name} 使用 {weapon.name} 向 {npc.name} 单发射击："
+            f"{attacker.display_name} 使用 {weapon.name} 向 {npc.name} {action_label}："
             f"{result_label}"
         )
         if final_damage:
             event_text += f"，造成 {final_damage} 点伤害（{condition_label}）"
+        if aim_bonus_used:
+            event_text += "；首枪使用瞄准奖励"
         event_text += f"；弹仓剩余 {weapon_state.loaded_ammo} 发。"
         session.timeline.append(
             SessionEvent(
@@ -8051,6 +8227,21 @@ class SessionService:
                     "distance_feet": distance_feet,
                     "range_band": attack_parameters.range_band.value,
                     "required_outcome": attack_parameters.required_outcome.value,
+                    "shots_requested": request.shot_count,
+                    "shots_fired": shots_fired,
+                    "hit_count": hit_count,
+                    "aim_bonus_used": aim_bonus_used,
+                    "multiple_shot_penalty_applied": request.shot_count > 1,
+                    "shot_results": [
+                        {
+                            "shot_number": shot.shot_number,
+                            "roll_total": shot.roll.total,
+                            "success": shot.success,
+                            "malfunctioned": shot.malfunctioned,
+                            "final_damage": shot.final_damage,
+                        }
+                        for shot in shot_results
+                    ],
                     "success": success,
                     "malfunctioned": malfunctioned,
                     "final_damage": final_damage,
@@ -8072,6 +8263,11 @@ class SessionService:
                     "combat_action": "investigator_npc_firearm_attack",
                     "weapon_id": weapon.weapon_id,
                     "range_band": attack_parameters.range_band.value,
+                    "shots_requested": request.shot_count,
+                    "shots_fired": shots_fired,
+                    "hit_count": hit_count,
+                    "aim_bonus_used": aim_bonus_used,
+                    "multiple_shot_penalty_applied": request.shot_count > 1,
                     "success": success,
                     "malfunctioned": malfunctioned,
                     "final_damage": final_damage,
@@ -8103,11 +8299,16 @@ class SessionService:
             distance_feet=distance_feet,
             range_band=attack_parameters.range_band,
             required_outcome=attack_parameters.required_outcome,
-            roll=dice_result.roll,
+            roll=shot_results[0].roll,
+            shots_requested=request.shot_count,
+            shots_fired=shots_fired,
+            shot_results=shot_results,
+            aim_bonus_used=aim_bonus_used,
+            multiple_shot_penalty_applied=request.shot_count > 1,
             success=success,
             malfunctioned=malfunctioned,
             ammo_remaining=weapon_state.loaded_ammo,
-            damage_expression=damage_expression,
+            damage_expression=weapon.damage_expression if success else None,
             final_damage=final_damage,
             target_condition_label=condition_label,
             target_defeated=npc_runtime.combat_status == NpcCombatStatus.DEFEATED,
@@ -8165,6 +8366,7 @@ class SessionService:
             raise ConflictError("该武器无需装填，或人物卡没有登记可用备用弹药。")
 
         current_time = datetime.now(timezone.utc)
+        self._clear_character_firearm_aim(character_state)
         weapon_state.loaded_ammo += rounds_loaded
         weapon_state.reserve_ammo -= rounds_loaded
         weapon_state.last_updated_at = current_time
@@ -17190,6 +17392,15 @@ class SessionService:
         if weapon_state.loaded_ammo > weapon.magazine_capacity:
             raise ValueError("武器弹药状态超过人物卡装弹量，必须由 Keeper 复核。")
         return weapon, weapon_state
+
+    @staticmethod
+    def _clear_character_firearm_aim(
+        character_state: SessionCharacterState | None,
+    ) -> None:
+        if character_state is None:
+            return
+        for weapon_state in character_state.weapon_states.values():
+            weapon_state.aimed_target_npc_id = None
 
     @staticmethod
     def _apply_npc_combat_damage(

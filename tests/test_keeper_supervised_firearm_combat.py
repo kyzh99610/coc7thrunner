@@ -18,6 +18,8 @@ from coc_runner.domain.combat import (
     firearm_outcome_meets_required_level,
     firearm_roll_malfunctions,
     resolve_firearm_attack_parameters,
+    resolve_firearm_dice_modifiers,
+    resolve_firearm_max_shots_per_round,
     resolve_investigator_firearm_skill_value,
 )
 from coc_runner.domain.dice import (
@@ -31,8 +33,11 @@ from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
     CharacterImportSyncPolicy,
     CharacterWeaponProfile,
+    EndCombatContextRequest,
+    InvestigatorFirearmAimRequest,
     InvestigatorFirearmReloadRequest,
     InvestigatorNpcFirearmAttackRequest,
+    InvestigatorNpcMeleeAttackRequest,
     KeeperCombatNpcDistanceRequest,
     KeeperNpcStateRequest,
     SessionCharacterState,
@@ -49,7 +54,13 @@ NPC_ID = "npc.firearm-target"
 WEAPON_ID = "weapon.test-32-revolver"
 
 
-def _weapon(*, capacity: int = 6, reserve: int = 6, malfunction: int = 100) -> dict:
+def _weapon(
+    *,
+    capacity: int = 6,
+    reserve: int = 6,
+    malfunction: int = 100,
+    attacks_per_round: str = "1(3)",
+) -> dict:
     return {
         "weapon_id": WEAPON_ID,
         "name": ".32 左轮手枪",
@@ -58,7 +69,7 @@ def _weapon(*, capacity: int = 6, reserve: int = 6, malfunction: int = 100) -> d
         "damage_expression": "1d8",
         "base_range_yards": 15,
         "impaling": True,
-        "attacks_per_round": "1(3)",
+        "attacks_per_round": attacks_per_round,
         "magazine_capacity": capacity,
         "malfunction_threshold": malfunction,
         "starting_reserve_ammo": reserve,
@@ -107,6 +118,7 @@ def _start_session(
     capacity: int = 6,
     reserve: int = 6,
     malfunction: int = 100,
+    attacks_per_round: str = "1(3)",
     participant_count: int = 1,
 ) -> tuple[str, int]:
     participants = []
@@ -122,6 +134,7 @@ def _start_session(
                     capacity=capacity,
                     reserve=reserve,
                     malfunction=malfunction,
+                    attacks_per_round=attacks_per_round,
                 )
             ]
         participants.append(participant)
@@ -225,7 +238,10 @@ def _advance_back_to_investigator(client: TestClient, session_id: str) -> int:
 def test_firearm_rules_are_anchored_to_rulebook_and_blank_card() -> None:
     assert "PDF p96-102" in COC7_FIREARM_RULE_REFERENCE
     assert "远程攻击" in COC7_FIREARM_RULE_REFERENCE
+    assert "瞄准" in COC7_FIREARM_RULE_REFERENCE
+    assert "多发射击" in COC7_FIREARM_RULE_REFERENCE
     assert "B54:AJ56" in COC7_FIREARM_SHEET_REFERENCE
+    assert "每轮" in COC7_FIREARM_SHEET_REFERENCE
     assert "故障值" in COC7_FIREARM_SHEET_REFERENCE
 
 
@@ -288,6 +304,58 @@ def test_firearm_skill_maximum_damage_and_malfunction_rules() -> None:
     assert maximum_damage_expression("1d8+2") == 10
     assert firearm_roll_malfunctions(roll_total=100, malfunction_threshold=100)
     assert not firearm_roll_malfunctions(roll_total=99, malfunction_threshold=100)
+
+
+@pytest.mark.parametrize(
+    ("card_value", "expected"),
+    [
+        ("1", 1),
+        ("2", 2),
+        ("1(3)", 3),
+        ("1（3）", 3),
+        (" 1 ( 3 ) ", 3),
+        ("1(30)", 1),
+        ("20", 1),
+        ("1/自动", 1),
+        ("全自动", 1),
+        ("", 1),
+    ],
+)
+def test_blank_card_attacks_per_round_resolves_only_discrete_shots(
+    card_value: str,
+    expected: int,
+) -> None:
+    assert resolve_firearm_max_shots_per_round(card_value) == expected
+
+
+def test_aim_and_multiple_shot_modifiers_net_and_cap_deterministically() -> None:
+    assert resolve_firearm_dice_modifiers(
+        range_bonus_dice=1,
+        aimed=True,
+        multiple_shots=True,
+    ).bonus_dice == 1
+    assert resolve_firearm_dice_modifiers(
+        range_bonus_dice=0,
+        aimed=False,
+        multiple_shots=True,
+    ).penalty_dice == 1
+    assert resolve_firearm_dice_modifiers(
+        range_bonus_dice=0,
+        aimed=True,
+        multiple_shots=False,
+    ).bonus_dice == 1
+    capped = resolve_firearm_dice_modifiers(
+        range_bonus_dice=2,
+        aimed=True,
+        multiple_shots=False,
+    )
+    assert (capped.bonus_dice, capped.penalty_dice) == (2, 0)
+    with pytest.raises(ValueError, match="range bonus"):
+        resolve_firearm_dice_modifiers(
+            range_bonus_dice=-1,
+            aimed=False,
+            multiple_shots=False,
+        )
 
 
 def test_character_import_weapon_merge_preserves_runtime_compatible_profiles() -> None:
@@ -446,6 +514,208 @@ def test_keeper_distance_and_card_backed_single_shot_mutate_once(
     assert _get_snapshot(client, session_id) == after
 
 
+def test_full_action_aim_persists_until_next_matching_shot_then_is_consumed(
+    client: TestClient,
+) -> None:
+    session_id, version = _start_session(client, distance_feet=40)
+    service = client.app.state.session_service
+
+    aimed = service.aim_investigator_firearm(
+        session_id,
+        InvestigatorFirearmAimRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            expected_state_version=version,
+        ),
+    )
+    aimed_snapshot = _get_snapshot(client, session_id)
+    assert aimed.weapon_name == ".32 左轮手枪"
+    assert aimed_snapshot["combat_context"]["current_turn_action_recorded"] is True
+    assert aimed_snapshot["character_states"]["investigator-1"]["weapon_states"][
+        WEAPON_ID
+    ]["aimed_target_npc_id"] == NPC_ID
+
+    next_version = _advance_back_to_investigator(client, session_id)
+    _use_rolls(client, 50)
+    fired = service.perform_investigator_npc_firearm_attack(
+        session_id,
+        InvestigatorNpcFirearmAttackRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            expected_state_version=next_version,
+        ),
+    )
+
+    assert fired.aim_bonus_used is True
+    assert fired.shots_requested == 1
+    assert fired.shots_fired == 1
+    assert fired.shot_results[0].roll.bonus_dice == 1
+    assert fired.shot_results[0].roll.penalty_dice == 0
+    weapon_state = _get_snapshot(client, session_id)["character_states"][
+        "investigator-1"
+    ]["weapon_states"][WEAPON_ID]
+    assert weapon_state.get("aimed_target_npc_id") is None
+
+
+def test_aimed_three_shot_attack_resolves_each_shot_and_card_ammo_once(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_id, version = _start_session(client, distance_feet=40)
+    service = client.app.state.session_service
+    aimed = service.aim_investigator_firearm(
+        session_id,
+        InvestigatorFirearmAimRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            expected_state_version=version,
+        ),
+    )
+    next_version = _advance_back_to_investigator(client, session_id)
+    assert next_version > aimed.state_version
+    _use_rolls(client, 30, 40, 80)
+    monkeypatch.setattr(
+        session_service_module,
+        "roll_damage_expression",
+        lambda expression, *, db_expression=None, seed=None: 1,
+    )
+
+    response = service.perform_investigator_npc_firearm_attack(
+        session_id,
+        InvestigatorNpcFirearmAttackRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            shot_count=3,
+            expected_state_version=next_version,
+        ),
+    )
+
+    assert response.shots_requested == 3
+    assert response.shots_fired == 3
+    assert response.multiple_shot_penalty_applied is True
+    assert response.aim_bonus_used is True
+    assert [shot.success for shot in response.shot_results] == [True, True, False]
+    assert [
+        (shot.roll.bonus_dice, shot.roll.penalty_dice)
+        for shot in response.shot_results
+    ] == [(0, 0), (0, 1), (0, 1)]
+    assert response.final_damage == 2
+    assert response.ammo_remaining == 3
+    after = _get_snapshot(client, session_id)
+    assert after["canonical_state"]["npc_runtime"][NPC_ID]["current_hit_points"] == 12
+    public_payload = after["timeline"][-1]["structured_payload"]
+    assert public_payload["shots_fired"] == 3
+    assert "current_hit_points" not in str(public_payload)
+
+
+def test_multiple_shots_stop_on_malfunction_and_consume_only_attempted_rounds(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_id, version = _start_session(
+        client,
+        distance_feet=40,
+        malfunction=96,
+    )
+    _use_rolls(client, 30, 96, 20)
+    monkeypatch.setattr(
+        session_service_module,
+        "roll_damage_expression",
+        lambda expression, *, db_expression=None, seed=None: 1,
+    )
+
+    response = client.app.state.session_service.perform_investigator_npc_firearm_attack(
+        session_id,
+        InvestigatorNpcFirearmAttackRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            shot_count=3,
+            expected_state_version=version,
+        ),
+    )
+
+    assert response.shots_fired == 2
+    assert [shot.malfunctioned for shot in response.shot_results] == [False, True]
+    assert response.malfunctioned is True
+    assert response.ammo_remaining == 4
+    weapon_state = _get_snapshot(client, session_id)["character_states"][
+        "investigator-1"
+    ]["weapon_states"][WEAPON_ID]
+    assert weapon_state["malfunctioned"] is True
+
+
+def test_multiple_shots_stop_when_target_is_defeated(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_id, version = _start_session(client, distance_feet=40)
+    _use_rolls(client, 30, 40, 50)
+    monkeypatch.setattr(
+        session_service_module,
+        "roll_damage_expression",
+        lambda expression, *, db_expression=None, seed=None: 20,
+    )
+
+    response = client.app.state.session_service.perform_investigator_npc_firearm_attack(
+        session_id,
+        InvestigatorNpcFirearmAttackRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            shot_count=3,
+            expected_state_version=version,
+        ),
+    )
+
+    assert response.target_defeated is True
+    assert response.shots_fired == 1
+    assert response.ammo_remaining == 5
+    assert len(response.shot_results) == 1
+
+
+def test_shot_count_over_card_rate_or_loaded_ammo_fails_without_mutation(
+    client: TestClient,
+) -> None:
+    rate_session_id, rate_version = _start_session(
+        client,
+        attacks_per_round="1",
+    )
+    service = client.app.state.session_service
+    rate_before = _get_snapshot(client, rate_session_id)
+    with pytest.raises(ValueError, match="最多射击 1 发"):
+        service.perform_investigator_npc_firearm_attack(
+            rate_session_id,
+            InvestigatorNpcFirearmAttackRequest(
+                actor_id="investigator-1",
+                target_npc_id=NPC_ID,
+                weapon_id=WEAPON_ID,
+                shot_count=2,
+                expected_state_version=rate_version,
+            ),
+        )
+    assert _get_snapshot(client, rate_session_id) == rate_before
+
+    ammo_session_id, ammo_version = _start_session(client, capacity=2)
+    ammo_before = _get_snapshot(client, ammo_session_id)
+    with pytest.raises(ConflictError, match="足够弹药"):
+        service.perform_investigator_npc_firearm_attack(
+            ammo_session_id,
+            InvestigatorNpcFirearmAttackRequest(
+                actor_id="investigator-1",
+                target_npc_id=NPC_ID,
+                weapon_id=WEAPON_ID,
+                shot_count=3,
+                expected_state_version=ammo_version,
+            ),
+        )
+    assert _get_snapshot(client, ammo_session_id) == ammo_before
+
+
 def test_long_range_regular_success_misses_but_consumes_one_round(
     client: TestClient,
 ) -> None:
@@ -573,6 +843,94 @@ def test_reload_consumes_only_registered_reserve_and_the_current_action(
     ] is True
 
 
+def test_reload_melee_and_combat_end_clear_stored_firearm_aim(
+    client: TestClient,
+) -> None:
+    session_id, version = _start_session(client, distance_feet=40)
+    service = client.app.state.session_service
+    _use_rolls(client, 90)
+    fired = service.perform_investigator_npc_firearm_attack(
+        session_id,
+        InvestigatorNpcFirearmAttackRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            expected_state_version=version,
+        ),
+    )
+    next_version = _advance_back_to_investigator(client, session_id)
+    aimed = service.aim_investigator_firearm(
+        session_id,
+        InvestigatorFirearmAimRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            expected_state_version=next_version,
+        ),
+    )
+    next_version = _advance_back_to_investigator(client, session_id)
+    reloaded = service.reload_investigator_firearm(
+        session_id,
+        InvestigatorFirearmReloadRequest(
+            actor_id="investigator-1",
+            weapon_id=WEAPON_ID,
+            expected_state_version=next_version,
+        ),
+    )
+    assert reloaded.state_version > aimed.state_version > fired.state_version
+    assert _get_snapshot(client, session_id)["character_states"]["investigator-1"][
+        "weapon_states"
+    ][WEAPON_ID].get("aimed_target_npc_id") is None
+
+    next_version = _advance_back_to_investigator(client, session_id)
+    aimed_again = service.aim_investigator_firearm(
+        session_id,
+        InvestigatorFirearmAimRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            expected_state_version=next_version,
+        ),
+    )
+    next_version = _advance_back_to_investigator(client, session_id)
+    _use_rolls(client, 30, 90)
+    melee = service.perform_investigator_npc_melee_attack(
+        session_id,
+        InvestigatorNpcMeleeAttackRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            expected_state_version=next_version,
+        ),
+    )
+    assert melee.state_version > aimed_again.state_version
+    assert _get_snapshot(client, session_id)["character_states"]["investigator-1"][
+        "weapon_states"
+    ][WEAPON_ID].get("aimed_target_npc_id") is None
+
+    next_version = _advance_back_to_investigator(client, session_id)
+    final_aim = service.aim_investigator_firearm(
+        session_id,
+        InvestigatorFirearmAimRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            expected_state_version=next_version,
+        ),
+    )
+    ended = service.end_combat_context(
+        session_id,
+        EndCombatContextRequest(
+            operator_id=KEEPER_ID,
+            end_reason="deescalated",
+            expected_state_version=final_aim.state_version,
+        ),
+    )
+    assert ended.combat_context.status.value == "resolved"
+    assert _get_snapshot(client, session_id)["character_states"]["investigator-1"][
+        "weapon_states"
+    ][WEAPON_ID].get("aimed_target_npc_id") is None
+
+
 def test_missing_distance_wrong_actor_and_unknown_weapon_are_fail_closed(
     client: TestClient,
 ) -> None:
@@ -588,6 +946,16 @@ def test_missing_distance_wrong_actor_and_unknown_weapon_are_fail_closed(
         service.perform_investigator_npc_firearm_attack(
             session_id,
             InvestigatorNpcFirearmAttackRequest(
+                actor_id="investigator-1",
+                target_npc_id=NPC_ID,
+                weapon_id=WEAPON_ID,
+                expected_state_version=version,
+            ),
+        )
+    with pytest.raises(ValueError, match="距离"):
+        service.aim_investigator_firearm(
+            session_id,
+            InvestigatorFirearmAimRequest(
                 actor_id="investigator-1",
                 target_npc_id=NPC_ID,
                 weapon_id=WEAPON_ID,
@@ -617,6 +985,16 @@ def test_missing_distance_wrong_actor_and_unknown_weapon_are_fail_closed(
         ),
     )
     after_distance = _get_snapshot(client, session_id)
+    with pytest.raises(PermissionError):
+        service.aim_investigator_firearm(
+            session_id,
+            InvestigatorFirearmAimRequest(
+                actor_id="investigator-2",
+                target_npc_id=NPC_ID,
+                weapon_id=WEAPON_ID,
+                expected_state_version=distance.state_version,
+            ),
+        )
     with pytest.raises(ValueError, match="没有登记"):
         service.perform_investigator_npc_firearm_attack(
             session_id,
@@ -631,8 +1009,17 @@ def test_missing_distance_wrong_actor_and_unknown_weapon_are_fail_closed(
 
 
 def test_weapon_runtime_is_visible_only_to_owner_and_keeper(client: TestClient) -> None:
-    session_id, _ = _start_session(client, participant_count=2)
+    session_id, version = _start_session(client, participant_count=2)
     service = client.app.state.session_service
+    service.aim_investigator_firearm(
+        session_id,
+        InvestigatorFirearmAimRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            expected_state_version=version,
+        ),
+    )
     owner = service.get_session_view(
         session_id,
         viewer_id="investigator-1",
@@ -650,11 +1037,18 @@ def test_weapon_runtime_is_visible_only_to_owner_and_keeper(client: TestClient) 
     ).model_dump(mode="json")
 
     assert owner["own_character_state"]["weapon_states"][WEAPON_ID]["loaded_ammo"] == 6
+    assert owner["own_character_state"]["weapon_states"][WEAPON_ID][
+        "aimed_target_npc_id"
+    ] == NPC_ID
     assert peer["own_character_state"].get("weapon_states") is None
     assert "loaded_ammo" not in str(peer)
+    assert "aimed_target_npc_id" not in str(peer)
     assert keeper["visible_character_states_by_actor"]["investigator-1"][
         "weapon_states"
     ][WEAPON_ID]["loaded_ammo"] == 6
+    assert keeper["visible_character_states_by_actor"]["investigator-1"][
+        "weapon_states"
+    ][WEAPON_ID]["aimed_target_npc_id"] == NPC_ID
     assert "KEEPER-ONLY-FIREARM-HP" not in str(owner)
     assert "KEEPER-ONLY-FIREARM-HP" not in str(peer)
 
@@ -691,7 +1085,10 @@ def test_modern_combat_forms_show_card_weapon_without_editable_rule_values(
     assert COC7_FIREARM_RULE_REFERENCE in player_page.text
     assert COC7_FIREARM_SHEET_REFERENCE in player_page.text
     assert "/npc-firearm-attack" in player_page.text
+    assert "/firearm-aim" in player_page.text
     assert 'name="weapon_id"' in player_page.text
+    assert 'name="shot_count"' in player_page.text
+    assert "每轮栏 1(3)（最多 3 发）" in player_page.text
     assert 'name="attack_target_value"' not in player_page.text
     assert 'name="damage_expression"' not in player_page.text
     assert 'name="base_range_yards"' not in player_page.text
@@ -708,12 +1105,40 @@ def test_modern_combat_forms_show_card_weapon_without_editable_rule_values(
         data={
             "target_npc_id": NPC_ID,
             "weapon_id": WEAPON_ID,
+            "shot_count": "1",
             "expected_state_version": str(version + 1),
             "attack_target_value": "99",
             "damage_expression": "99d99",
         },
     )
     assert fired.status_code == 200, fired.text
-    assert "本回合单发射击已结算" in fired.text
+    assert "本回合射击已结算" in fired.text
+    assert "射击：请求 1 发 · 实际 1 发" in fired.text
     assert "人物卡技能：射击（手枪） 70" in fired.text
     assert "99d99" not in fired.text
+
+
+def test_modern_aim_form_records_only_card_weapon_and_public_target(
+    client: TestClient,
+) -> None:
+    session_id, version = _start_session(client, distance_feet=40)
+    aimed = client.post(
+        f"/app/sessions/{session_id}/investigator/investigator-1/firearm-aim",
+        data={
+            "target_npc_id": NPC_ID,
+            "weapon_id": WEAPON_ID,
+            "expected_state_version": str(version),
+            "attack_target_value": "99",
+            "aim_bonus_dice": "20",
+        },
+    )
+
+    assert aimed.status_code == 200, aimed.text
+    assert "本回合瞄准已记录" in aimed.text
+    assert ".32 左轮手枪" in aimed.text
+    assert "1 个奖励骰" in aimed.text
+    assert "aim_bonus_dice" not in aimed.text
+    weapon_state = _get_snapshot(client, session_id)["character_states"][
+        "investigator-1"
+    ]["weapon_states"][WEAPON_ID]
+    assert weapon_state["aimed_target_npc_id"] == NPC_ID

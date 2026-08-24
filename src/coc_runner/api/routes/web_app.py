@@ -119,6 +119,7 @@ from coc_runner.domain.combat import (
     CombatEndReason,
     CombatStatus,
     NpcCombatStatus,
+    resolve_firearm_max_shots_per_round,
     resolve_investigator_combat_skill_value,
     resolve_investigator_firearm_skill_value,
 )
@@ -210,6 +211,7 @@ from coc_runner.domain.models import (
     InvestigatorClueShareRequest,
     InvestigatorView,
     InvestigatorDamageResolutionRequest,
+    InvestigatorFirearmAimRequest,
     InvestigatorFirstAidRequest,
     InvestigatorMeleeAttackRequest,
     InvestigatorNpcDefenseRequest,
@@ -17376,8 +17378,19 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
             ],
         )
     if kind == "npc_firearm_attack":
+        shot_lines = [
+            (
+                f"第 {shot.get('shot_number') or '—'} 发："
+                f"{(shot.get('roll') or {}).get('total') or '—'} / "
+                f"{_roll_outcome_label((shot.get('roll') or {}).get('outcome'))} · "
+                f"命中 {_bool_label(shot.get('success'))} · "
+                f"伤害 {shot.get('final_damage') or 0} · "
+                f"故障 {_bool_label(shot.get('malfunctioned'))}"
+            )
+            for shot in payload.get("shot_results") or []
+        ]
         return _render_feedback_panel(
-            title="本回合单发射击已结算",
+            title="本回合射击已结算",
             lines=[
                 str(payload.get("message") or ""),
                 f"目标：{payload.get('target_npc_name') or '—'}",
@@ -17386,9 +17399,22 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"距离：{payload.get('distance_feet')} 英尺 · 射程档：{payload.get('range_band') or '—'}",
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
                 f"要求：{_roll_outcome_label(payload.get('required_outcome'))} · 命中：{_bool_label(payload.get('success'))}",
+                f"射击：请求 {payload.get('shots_requested') or 1} 发 · 实际 {payload.get('shots_fired') or 1} 发",
+                f"瞄准奖励：{_bool_label(payload.get('aim_bonus_used'))} · 多发惩罚骰：{_bool_label(payload.get('multiple_shot_penalty_applied'))}",
+                *shot_lines,
                 f"伤害：{payload.get('final_damage') or 0} · 弹仓剩余：{payload.get('ammo_remaining')}",
                 f"故障：{_bool_label(payload.get('malfunctioned'))} · 目标状态：{payload.get('target_condition_label') or '—'}",
                 "目标的精确 HP 与战斗数值只在 Keeper 视图中显示。",
+            ],
+        )
+    if kind == "firearm_aim":
+        return _render_feedback_panel(
+            title="本回合瞄准已记录",
+            lines=[
+                str(payload.get("message") or ""),
+                f"目标：{payload.get('target_npc_name') or '—'}",
+                f"武器：{payload.get('weapon_name') or '—'}",
+                "瞄准消耗完整行动；下一次以同一武器射击同一目标时，仅首枪获得 1 个奖励骰。",
             ],
         )
     if kind == "firearm_reload":
@@ -18233,7 +18259,8 @@ def _render_investigator_supervised_combat_controls(
                 and str(npc.get("combat_status") or "") != NpcCombatStatus.DEFEATED.value
                 and str(npc_id) in (combat.get("npc_distance_feet") or {})
             )
-            available_weapon_options: list[str] = []
+            firearm_attack_controls: list[str] = []
+            aim_controls: list[str] = []
             weapon_status_items: list[str] = []
             reload_controls: list[str] = []
             for weapon in weapons:
@@ -18243,6 +18270,10 @@ def _render_investigator_supervised_combat_controls(
                 reserve_ammo = int(runtime.get("reserve_ammo") or 0)
                 capacity = int(weapon.get("magazine_capacity") or 0)
                 malfunctioned = bool(runtime.get("malfunctioned"))
+                attacks_per_round = str(weapon.get("attacks_per_round") or "1")
+                max_shots = resolve_firearm_max_shots_per_round(attacks_per_round)
+                aimed_target_id = str(runtime.get("aimed_target_npc_id") or "")
+                aimed_target = canonical_npcs.get(aimed_target_id)
                 try:
                     firearm_skill_value = resolve_investigator_firearm_skill_value(
                         skill_name=str(weapon.get("skill_name") or ""),
@@ -18256,18 +18287,44 @@ def _render_investigator_supervised_combat_controls(
                     if malfunctioned
                     else f"弹仓 {loaded_ammo}/{capacity} · 备用 {reserve_ammo}"
                 )
+                if aimed_target is not None:
+                    status_label += f" · 已瞄准 {aimed_target.get('name') or aimed_target_id}"
                 weapon_status_items.append(
                     f"<li>{escape(str(weapon.get('name') or weapon_id))} · "
                     f"{escape(str(weapon.get('skill_name') or '射击'))} {firearm_skill_value or '待复核'} · "
                     f"{escape(str(weapon.get('damage_expression') or '—'))} · "
+                    f"每轮栏 {escape(attacks_per_round)}（最多 {max_shots} 发） · "
                     f"{escape(status_label)}</li>"
                 )
-                if weapon_id and firearm_skill_value and loaded_ammo > 0 and not malfunctioned:
-                    available_weapon_options.append(
-                        f'<option value="{escape(weapon_id, quote=True)}">'
-                        f'{escape(str(weapon.get("name") or weapon_id))} · '
-                        f'{escape(str(weapon.get("skill_name") or "射击"))} {firearm_skill_value} · '
-                        f'{loaded_ammo}/{capacity} 发</option>'
+                if (
+                    weapon_id
+                    and firearm_skill_value
+                    and loaded_ammo > 0
+                    and not malfunctioned
+                    and ranged_target_options
+                ):
+                    shot_options = "".join(
+                        f'<option value="{shot_count}">{shot_count} 发</option>'
+                        for shot_count in range(1, min(max_shots, loaded_ammo) + 1)
+                    )
+                    weapon_name = escape(str(weapon.get("name") or weapon_id))
+                    firearm_attack_controls.append(
+                        f'''<form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-firearm-attack">
+                          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                          <input type="hidden" name="weapon_id" value="{escape(weapon_id, quote=True)}" />
+                          <p><strong>{weapon_name}</strong> · 人物卡射击值 {firearm_skill_value} · 弹仓 {loaded_ammo}/{capacity}</p>
+                          <label>射击目标<select name="target_npc_id" required>{ranged_target_options}</select></label>
+                          <label>本回合射击次数<select name="shot_count" required>{shot_options}</select></label>
+                          <button class="button-button" type="submit">执行人物卡允许的射击</button>
+                        </form>'''
+                    )
+                    aim_controls.append(
+                        f'''<form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/firearm-aim">
+                          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                          <input type="hidden" name="weapon_id" value="{escape(weapon_id, quote=True)}" />
+                          <label>用 {weapon_name} 瞄准<select name="target_npc_id" required>{ranged_target_options}</select></label>
+                          <button class="button-button ghost" type="submit">用本回合瞄准</button>
+                        </form>'''
                     )
                 if (
                     weapon_id
@@ -18290,16 +18347,11 @@ def _render_investigator_supervised_combat_controls(
                   <div class="feedback-panel">
                     <h4>人物卡武器</h4>
                     <ul class="meta-list">{''.join(weapon_status_items)}</ul>
-                    <p class="helper">目标距离由 Keeper 确认；本层只执行单发射击。射程难度、贯穿极难伤害、弹药与故障值由规则和人物卡自动处理。</p>
+                    <p class="helper">目标距离由 Keeper 确认。瞄准消耗完整行动，只强化下一次同武器同目标射击的首枪；多发射击逐发掷骰并承受惩罚骰。自动武器模式尚未实现。射程难度、贯穿极难伤害、弹药、每轮次数与故障值均由规则和人物卡自动处理。</p>
                   </div>
                   {
-                    f'''<form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-firearm-attack">
-                      <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                      <label>射击目标<select name="target_npc_id" required>{ranged_target_options}</select></label>
-                      <label>已登记武器<select name="weapon_id" required>{''.join(available_weapon_options)}</select></label>
-                      <button class="button-button" type="submit">用本回合单发射击</button>
-                    </form>'''
-                    if ranged_target_options and available_weapon_options
+                    ''.join(firearm_attack_controls + aim_controls)
+                    if firearm_attack_controls
                     else '<p class="empty">当前没有同时满足“Keeper 已确认距离、武器可用且弹仓有弹”的射击组合。</p>'
                   }
                   {''.join(reload_controls)}
@@ -26349,6 +26401,56 @@ async def web_app_investigator_npc_melee_attack(
 
 
 @router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/firearm-aim",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_firearm_aim(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.aim_investigator_firearm(
+            session_id,
+            InvestigatorFirearmAimRequest(
+                actor_id=viewer_id,
+                target_npc_id=_normalize_form_text(form.get("target_npc_id")) or "",
+                weapon_id=_normalize_form_text(form.get("weapon_id")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "firearm_aim",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
     "/sessions/{session_id}/investigator/{viewer_id}/npc-firearm-attack",
     response_class=HTMLResponse,
 )
@@ -26372,6 +26474,7 @@ async def web_app_investigator_npc_firearm_attack(
                 actor_id=viewer_id,
                 target_npc_id=_normalize_form_text(form.get("target_npc_id")) or "",
                 weapon_id=_normalize_form_text(form.get("weapon_id")) or "",
+                shot_count=int(_normalize_form_text(form.get("shot_count")) or "1"),
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
                 )

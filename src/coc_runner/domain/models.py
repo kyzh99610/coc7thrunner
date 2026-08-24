@@ -1326,6 +1326,12 @@ class SessionWeaponState(BaseModel):
     loaded_ammo: int = Field(ge=0, le=500)
     reserve_ammo: int = Field(default=0, ge=0, le=5000)
     malfunctioned: bool = False
+    aimed_target_npc_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+        exclude_if=lambda value: value is None,
+    )
     last_updated_at: datetime = Field(default_factory=utc_now)
 
 
@@ -3172,8 +3178,17 @@ class InvestigatorNpcFirearmAttackRequest(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     target_npc_id: str = Field(min_length=1, max_length=120)
     weapon_id: str = Field(min_length=1, max_length=120)
+    shot_count: int = Field(default=1, ge=1, le=20)
     expected_state_version: int = Field(ge=1)
     language_preference: LanguagePreference | None = None
+
+
+class FirearmShotResolution(BaseModel):
+    shot_number: int = Field(ge=1, le=20)
+    roll: D100Roll
+    success: bool
+    malfunctioned: bool = False
+    final_damage: int = Field(default=0, ge=0)
 
 
 class InvestigatorNpcFirearmAttackResponse(BaseModel):
@@ -3192,6 +3207,11 @@ class InvestigatorNpcFirearmAttackResponse(BaseModel):
     range_band: FirearmRangeBand
     required_outcome: RollOutcome
     roll: D100Roll
+    shots_requested: int = Field(ge=1, le=20)
+    shots_fired: int = Field(ge=1, le=20)
+    shot_results: list[FirearmShotResolution] = Field(min_length=1, max_length=20)
+    aim_bonus_used: bool = False
+    multiple_shot_penalty_applied: bool = False
     success: bool
     malfunctioned: bool = False
     ammo_remaining: int = Field(ge=0, le=500)
@@ -3199,6 +3219,26 @@ class InvestigatorNpcFirearmAttackResponse(BaseModel):
     final_damage: int = Field(default=0, ge=0)
     target_condition_label: str
     target_defeated: bool = False
+
+
+class InvestigatorFirearmAimRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    target_npc_id: str = Field(min_length=1, max_length=120)
+    weapon_id: str = Field(min_length=1, max_length=120)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorFirearmAimResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    target_npc_id: str
+    target_npc_name: str
+    weapon_id: str
+    weapon_name: str
 
 
 class InvestigatorFirearmReloadRequest(BaseModel):
