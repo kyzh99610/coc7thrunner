@@ -1444,8 +1444,9 @@ class CombatTurnEntry(BaseModel):
 class CombatContext(BaseModel):
     participant_actor_ids: list[str] = Field(default_factory=list)
     selected_npc_ids: list[str] = Field(default_factory=list)
-    npc_distance_feet: dict[str, int] = Field(
+    participant_npc_distance_feet: dict[str, dict[str, int]] = Field(
         default_factory=dict,
+        max_length=8,
         exclude_if=lambda value: not value,
     )
     turn_order: list[CombatTurnEntry] = Field(default_factory=list)
@@ -1471,18 +1472,56 @@ class CombatContext(BaseModel):
     resolved_at: datetime | None = None
     resolved_by_operator_id: str | None = Field(default=None, max_length=80)
 
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_legacy_npc_distances(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        legacy = value.get("npc_distance_feet")
+        current = value.get("participant_npc_distance_feet")
+        if legacy and current:
+            raise ValueError("combat context cannot contain both distance schemas")
+        migrated = dict(value)
+        if legacy:
+            selected_npc_ids = {
+                str(npc_id) for npc_id in migrated.get("selected_npc_ids") or []
+            }
+            participant_ids = [
+                str(actor_id)
+                for actor_id in migrated.get("participant_actor_ids") or []
+                if str(actor_id) not in selected_npc_ids
+            ]
+            migrated["participant_npc_distance_feet"] = {
+                actor_id: dict(legacy) for actor_id in participant_ids
+            }
+        migrated.pop("npc_distance_feet", None)
+        return migrated
+
     @model_validator(mode="after")
     def validate_combat_context(self) -> "CombatContext":
         if any(
-            npc_id not in self.selected_npc_ids
-            for npc_id in self.npc_distance_feet
+            actor_id not in self.participant_actor_ids
+            or actor_id in self.selected_npc_ids
+            for actor_id in self.participant_npc_distance_feet
         ):
-            raise ValueError("combat npc distances must reference selected npc ids")
+            raise ValueError("combat distances must reference combat participants")
+        if any(
+            len(npc_distances) > 8
+            for npc_distances in self.participant_npc_distance_feet.values()
+        ):
+            raise ValueError("combat participant distances cannot exceed eight NPCs")
+        if any(
+            npc_id not in self.selected_npc_ids
+            for npc_distances in self.participant_npc_distance_feet.values()
+            for npc_id in npc_distances
+        ):
+            raise ValueError("combat distances must reference selected npc ids")
         if any(
             not 0 <= distance <= 12000
-            for distance in self.npc_distance_feet.values()
+            for npc_distances in self.participant_npc_distance_feet.values()
+            for distance in npc_distances.values()
         ):
-            raise ValueError("combat npc distances must be between 0 and 12000 feet")
+            raise ValueError("combat distances must be between 0 and 12000 feet")
         if any(
             actor_id not in self.participant_actor_ids
             for actor_id in self.forfeited_action_counts
@@ -3184,7 +3223,15 @@ class StartCombatContextRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     starting_actor_id: str | None = Field(default=None, min_length=1, max_length=80)
     npc_actor_ids: list[str] = Field(default_factory=list, max_length=8)
-    npc_distance_feet: dict[str, int] = Field(default_factory=dict, max_length=8)
+    participant_npc_distance_feet: dict[str, dict[str, int]] = Field(
+        default_factory=dict,
+        max_length=8,
+    )
+    npc_distance_feet: dict[str, int] = Field(
+        default_factory=dict,
+        max_length=8,
+        exclude=True,
+    )
     expected_state_version: int | None = Field(default=None, ge=1)
     language_preference: LanguagePreference | None = None
 
@@ -3207,6 +3254,35 @@ class StartCombatContextRequest(BaseModel):
         if any(not 0 <= distance <= 12000 for distance in normalized_distances.values()):
             raise ValueError("combat npc distances must be between 0 and 12000 feet")
         self.npc_distance_feet = normalized_distances
+        normalized_pair_distances = {
+            str(actor_id).strip(): {
+                str(npc_id).strip(): int(distance)
+                for npc_id, distance in npc_distances.items()
+            }
+            for actor_id, npc_distances in self.participant_npc_distance_feet.items()
+        }
+        if self.npc_distance_feet and normalized_pair_distances:
+            raise ValueError("combat start cannot contain both distance schemas")
+        if any(not actor_id for actor_id in normalized_pair_distances):
+            raise ValueError("combat distance participant ids must not be blank")
+        if any(
+            len(npc_distances) > 8
+            for npc_distances in normalized_pair_distances.values()
+        ):
+            raise ValueError("combat participant distances cannot exceed eight NPCs")
+        if any(
+            not npc_id or npc_id not in normalized
+            for npc_distances in normalized_pair_distances.values()
+            for npc_id in npc_distances
+        ):
+            raise ValueError("combat distances must reference selected npc ids")
+        if any(
+            not 0 <= distance <= 12000
+            for npc_distances in normalized_pair_distances.values()
+            for distance in npc_distances.values()
+        ):
+            raise ValueError("combat distances must be between 0 and 12000 feet")
+        self.participant_npc_distance_feet = normalized_pair_distances
         return self
 
 
@@ -3220,6 +3296,7 @@ class StartCombatContextResponse(BaseModel):
 
 class KeeperCombatNpcDistanceRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
+    participant_actor_id: str = Field(min_length=1, max_length=80)
     npc_id: str = Field(min_length=1, max_length=120)
     distance_feet: int = Field(ge=0, le=12000)
     expected_state_version: int = Field(ge=1)
@@ -3232,8 +3309,11 @@ class KeeperCombatNpcDistanceResponse(BaseModel):
     session_id: str
     state_version: int
     language_preference: LanguagePreference
+    participant_actor_id: str
+    participant_actor_name: str
     npc_id: str
     distance_feet: int = Field(ge=0, le=12000)
+    aim_cleared: bool = False
     combat_context: CombatContext
 
 

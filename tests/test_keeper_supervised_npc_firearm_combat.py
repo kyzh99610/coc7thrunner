@@ -19,9 +19,11 @@ from coc_runner.domain.dice import D100Roll, evaluate_d100_roll
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
+    CombatContext,
     EndCombatContextRequest,
     InvestigatorNpcDefenseRequest,
     InvestigatorNpcFirearmResponseRequest,
+    KeeperCombatNpcDistanceRequest,
     KeeperNpcAttackDeclarationRequest,
     KeeperNpcFirearmAimRequest,
     KeeperNpcFirearmReloadRequest,
@@ -127,6 +129,7 @@ def _reveal_and_start_combat(
     session_id: str,
     *,
     distance_feet: int = 40,
+    participant_npc_distance_feet: dict[str, dict[str, int]] | None = None,
 ) -> int:
     service = client.app.state.session_service
     version = _get_snapshot(client, session_id)["state_version"]
@@ -148,7 +151,14 @@ def _reveal_and_start_combat(
         StartCombatContextRequest(
             operator_id=KEEPER_ID,
             npc_actor_ids=[NPC_ID],
-            npc_distance_feet={NPC_ID: distance_feet},
+            participant_npc_distance_feet=(
+                participant_npc_distance_feet or {}
+            ),
+            npc_distance_feet=(
+                {}
+                if participant_npc_distance_feet is not None
+                else {NPC_ID: distance_feet}
+            ),
             starting_actor_id=NPC_ID,
             expected_state_version=revealed.state_version,
         ),
@@ -1858,3 +1868,201 @@ def test_npc_firearm_repair_failures_do_not_mutate_session(
             npc_id=NPC_ID,
             firearm_repair_actions_remaining=1,
         )
+
+
+def test_legacy_combat_distance_snapshot_migrates_to_each_investigator() -> None:
+    context = CombatContext.model_validate(
+        {
+            "participant_actor_ids": ["investigator-1", "investigator-2", NPC_ID],
+            "selected_npc_ids": [NPC_ID],
+            "npc_distance_feet": {NPC_ID: 40},
+        }
+    )
+
+    assert context.participant_npc_distance_feet == {
+        "investigator-1": {NPC_ID: 40},
+        "investigator-2": {NPC_ID: 40},
+    }
+    serialized = context.model_dump(mode="json")
+    assert "npc_distance_feet" not in serialized
+    assert serialized["participant_npc_distance_feet"] == {
+        "investigator-1": {NPC_ID: 40},
+        "investigator-2": {NPC_ID: 40},
+    }
+
+
+def test_keeper_tracks_each_investigator_npc_distance_independently(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(client)
+    version = _reveal_and_start_combat(client, session_id)
+    service = client.app.state.session_service
+    started = _get_snapshot(client, session_id)
+
+    assert "npc_distance_feet" not in started["combat_context"]
+    assert started["combat_context"]["participant_npc_distance_feet"] == {
+        "investigator-1": {NPC_ID: 40},
+        "investigator-2": {NPC_ID: 40},
+    }
+
+    first = service.set_keeper_combat_npc_distance(
+        session_id,
+        KeeperCombatNpcDistanceRequest(
+            operator_id=KEEPER_ID,
+            participant_actor_id="investigator-1",
+            npc_id=NPC_ID,
+            distance_feet=15,
+            expected_state_version=version,
+            distance_confirmed=True,
+        ),
+    )
+    second = service.set_keeper_combat_npc_distance(
+        session_id,
+        KeeperCombatNpcDistanceRequest(
+            operator_id=KEEPER_ID,
+            participant_actor_id="investigator-2",
+            npc_id=NPC_ID,
+            distance_feet=80,
+            expected_state_version=first.state_version,
+            distance_confirmed=True,
+        ),
+    )
+
+    snapshot = _get_snapshot(client, session_id)
+    assert snapshot["combat_context"]["participant_npc_distance_feet"] == {
+        "investigator-1": {NPC_ID: 15},
+        "investigator-2": {NPC_ID: 80},
+    }
+    keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
+    assert keeper_page.status_code == 200
+    assert "调查员甲 ↔ 顾九 当前距离" in keeper_page.text
+    assert "调查员乙 ↔ 顾九 当前距离" in keeper_page.text
+    assert keeper_page.text.count('name="participant_actor_id"') == 2
+    assert "调查员甲 15 英尺" in keeper_page.text
+    assert "调查员乙 80 英尺" in keeper_page.text
+
+    declared = service.declare_keeper_npc_attack(
+        session_id,
+        KeeperNpcAttackDeclarationRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            target_actor_id="investigator-2",
+            attack_mode=NpcAttackMode.FIREARM,
+            expected_state_version=second.state_version,
+            declaration_confirmed=True,
+        ),
+    )
+    assert declared.pending_attack.target_actor_id == "investigator-2"
+    assert declared.pending_attack.distance_feet == 80
+
+
+def test_npc_aim_requires_target_distance_and_position_change_clears_only_related_aim(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(client)
+    version = _reveal_and_start_combat(
+        client,
+        session_id,
+        participant_npc_distance_feet={"investigator-1": {NPC_ID: 40}},
+    )
+    service = client.app.state.session_service
+    before = _get_snapshot(client, session_id)
+
+    with pytest.raises(ValueError, match="距离"):
+        service.aim_keeper_npc_firearm(
+            session_id,
+            KeeperNpcFirearmAimRequest(
+                operator_id=KEEPER_ID,
+                npc_id=NPC_ID,
+                target_actor_id="investigator-2",
+                expected_state_version=version,
+                aim_confirmed=True,
+            ),
+        )
+    assert _get_snapshot(client, session_id) == before
+
+    target_two_distance = service.set_keeper_combat_npc_distance(
+        session_id,
+        KeeperCombatNpcDistanceRequest(
+            operator_id=KEEPER_ID,
+            participant_actor_id="investigator-2",
+            npc_id=NPC_ID,
+            distance_feet=70,
+            expected_state_version=version,
+            distance_confirmed=True,
+        ),
+    )
+    aimed_version = _aim_firearm(
+        client,
+        session_id,
+        target_actor_id="investigator-2",
+    )
+    assert aimed_version == target_two_distance.state_version + 1
+
+    unrelated_move = service.set_keeper_combat_npc_distance(
+        session_id,
+        KeeperCombatNpcDistanceRequest(
+            operator_id=KEEPER_ID,
+            participant_actor_id="investigator-1",
+            npc_id=NPC_ID,
+            distance_feet=20,
+            expected_state_version=aimed_version,
+            distance_confirmed=True,
+        ),
+    )
+    assert unrelated_move.aim_cleared is False
+    after_unrelated = _get_snapshot(client, session_id)
+    assert (
+        after_unrelated["canonical_state"]["npc_runtime"][NPC_ID][
+            "firearm_aimed_target_actor_id"
+        ]
+        == "investigator-2"
+    )
+
+    related_move = service.set_keeper_combat_npc_distance(
+        session_id,
+        KeeperCombatNpcDistanceRequest(
+            operator_id=KEEPER_ID,
+            participant_actor_id="investigator-2",
+            npc_id=NPC_ID,
+            distance_feet=75,
+            expected_state_version=unrelated_move.state_version,
+            distance_confirmed=True,
+        ),
+    )
+    assert related_move.aim_cleared is True
+    after_related = _get_snapshot(client, session_id)
+    assert (
+        after_related["canonical_state"]["npc_runtime"][NPC_ID].get(
+            "firearm_aimed_target_actor_id"
+        )
+        is None
+    )
+
+
+def test_pending_npc_attack_blocks_distance_change_without_mutation(
+    client: TestClient,
+) -> None:
+    session_id = _start_active_session(client)
+    _reveal_and_start_combat(client, session_id)
+    pending_version = _declare_firearm_attack(
+        client,
+        session_id,
+        target_actor_id="investigator-2",
+    )
+    service = client.app.state.session_service
+    before = _get_snapshot(client, session_id)
+
+    with pytest.raises(ConflictError, match="等待调查员回应"):
+        service.set_keeper_combat_npc_distance(
+            session_id,
+            KeeperCombatNpcDistanceRequest(
+                operator_id=KEEPER_ID,
+                participant_actor_id="investigator-2",
+                npc_id=NPC_ID,
+                distance_feet=10,
+                expected_state_version=pending_version,
+                distance_confirmed=True,
+            ),
+        )
+    assert _get_snapshot(client, session_id) == before

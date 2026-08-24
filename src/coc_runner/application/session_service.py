@@ -6744,6 +6744,14 @@ class SessionService:
                     for index, entry in enumerate(turn_order)
                     if entry.actor_id == request.starting_actor_id
                 )
+            participant_npc_distances = self._resolve_initial_combat_distances(
+                turn_order=turn_order,
+                selected_npc_ids=selected_npc_ids,
+                participant_npc_distance_feet=(
+                    request.participant_npc_distance_feet
+                ),
+                legacy_npc_distance_feet=request.npc_distance_feet,
+            )
             expected_version = (
                 self._resolve_mutation_expected_version(
                     session,
@@ -6763,7 +6771,7 @@ class SessionService:
                 round_number=1,
                 started_at=current_time,
                 selected_npc_ids=selected_npc_ids,
-                npc_distance_feet=request.npc_distance_feet,
+                participant_npc_distance_feet=participant_npc_distances,
             )
             session.audit_log.append(
                 AuditLogEntry(
@@ -6775,7 +6783,12 @@ class SessionService:
                         "combat_action": "start",
                         "current_actor_id": session.combat_context.current_actor_id,
                         "selected_npc_ids": selected_npc_ids,
-                        "npc_distance_feet": dict(request.npc_distance_feet),
+                        "participant_npc_distance_feet": {
+                            actor_id: dict(npc_distances)
+                            for actor_id, npc_distances in (
+                                participant_npc_distances.items()
+                            )
+                        },
                         "rules_reference": COC7_COMBAT_RULE_REFERENCE,
                         "character_sheet_reference": COC7_COMBAT_SHEET_REFERENCE,
                     },
@@ -6909,7 +6922,9 @@ class SessionService:
                 round_number=round_number,
                 started_at=current_context.started_at,
                 selected_npc_ids=current_context.selected_npc_ids,
-                npc_distance_feet=current_context.npc_distance_feet,
+                participant_npc_distance_feet=(
+                    current_context.participant_npc_distance_feet
+                ),
                 forfeited_action_counts=forfeited_action_counts,
             )
             if skipped_actor_ids:
@@ -7918,8 +7933,20 @@ class SessionService:
             language=effective_language,
         )
         combat = self._require_active_combat_context(session)
+        if combat.pending_npc_attack is not None:
+            raise ConflictError("当前仍有 NPC 攻击等待调查员回应，不能改变相对距离。")
         if request.npc_id not in combat.selected_npc_ids:
             raise ValueError("目标 NPC 不在当前战斗顺序中。")
+        if (
+            request.participant_actor_id not in combat.participant_actor_ids
+            or request.participant_actor_id in combat.selected_npc_ids
+        ):
+            raise ValueError("目标调查员不在当前战斗顺序中。")
+        participant = self._get_participant(
+            session,
+            request.participant_actor_id,
+            language=effective_language,
+        )
         npc, _profile, npc_runtime = self._require_combat_npc(
             session,
             request.npc_id,
@@ -7928,7 +7955,31 @@ class SessionService:
             raise ConflictError(f"{npc.name} 已失去战斗能力。")
 
         current_time = datetime.now(timezone.utc)
-        combat.npc_distance_feet[request.npc_id] = request.distance_feet
+        participant_distances = combat.participant_npc_distance_feet.setdefault(
+            participant.actor_id,
+            {},
+        )
+        previous_distance = participant_distances.get(npc.npc_id)
+        distance_changed = previous_distance != request.distance_feet
+        participant_distances[npc.npc_id] = request.distance_feet
+        aim_cleared = False
+        if distance_changed:
+            if npc_runtime.firearm_aimed_target_actor_id == participant.actor_id:
+                self._clear_npc_firearm_aim(npc_runtime)
+                aim_cleared = True
+            participant_state = session.character_states.get(participant.actor_id)
+            if participant_state is not None and any(
+                weapon_state.aimed_target_npc_id == npc.npc_id
+                for weapon_state in participant_state.weapon_states.values()
+            ):
+                self._clear_character_firearm_aim(participant_state)
+                aim_cleared = True
+        event_text = (
+            f"Keeper 确认 {participant.display_name} 与 {npc.name} 的当前距离为 "
+            f"{request.distance_feet} 英尺。"
+        )
+        if aim_cleared:
+            event_text += " 因相对位置改变，双方相关枪械瞄准已清除。"
         session.timeline.append(
             SessionEvent(
                 event_type=EventType.MANUAL_ACTION,
@@ -7936,11 +7987,13 @@ class SessionService:
                 actor_type=ActorType.KEEPER,
                 visibility_scope=VisibilityScope.PUBLIC,
                 visible_to=[],
-                text=f"Keeper 确认 {npc.name} 当前距离为 {request.distance_feet} 英尺。",
+                text=event_text,
                 structured_payload={
                     "control_type": "keeper_combat_npc_distance",
+                    "participant_actor_id": participant.actor_id,
                     "npc_id": npc.npc_id,
                     "distance_feet": request.distance_feet,
+                    "aim_cleared": aim_cleared,
                     "rules_reference": COC7_FIREARM_RULE_REFERENCE,
                 },
                 is_authoritative=True,
@@ -7956,7 +8009,11 @@ class SessionService:
                 session_version=expected_version + 1,
                 details={
                     "combat_action": "set_npc_distance",
+                    "participant_actor_id": participant.actor_id,
+                    "npc_id": npc.npc_id,
                     "distance_feet": request.distance_feet,
+                    "previous_distance_feet": previous_distance,
+                    "aim_cleared": aim_cleared,
                 },
                 created_at=current_time,
             )
@@ -7970,12 +8027,15 @@ class SessionService:
             language=effective_language,
         )
         return KeeperCombatNpcDistanceResponse(
-            message=f"已确认 {npc.name} 的战斗距离。",
+            message=f"已确认 {participant.display_name} 与 {npc.name} 的战斗距离。",
             session_id=session.session_id,
             state_version=session.state_version,
             language_preference=effective_language,
+            participant_actor_id=participant.actor_id,
+            participant_actor_name=participant.display_name,
             npc_id=npc.npc_id,
             distance_feet=request.distance_feet,
+            aim_cleared=aim_cleared,
             combat_context=combat,
         )
 
@@ -8012,7 +8072,11 @@ class SessionService:
             raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
         if request.target_npc_id not in combat.selected_npc_ids:
             raise ValueError("目标 NPC 不在当前战斗顺序中。")
-        if request.target_npc_id not in combat.npc_distance_feet:
+        if self._combat_distance_feet(
+            combat,
+            participant_actor_id=current_entry.actor_id,
+            npc_id=request.target_npc_id,
+        ) is None:
             raise ValueError("Keeper 尚未确认目标 NPC 的当前距离。")
 
         participant = self._get_participant(
@@ -8135,7 +8199,11 @@ class SessionService:
             raise ConflictError("当前仍有 NPC 攻击等待调查员回应。")
         if request.target_npc_id not in combat.selected_npc_ids:
             raise ValueError("目标 NPC 不在当前战斗顺序中。")
-        distance_feet = combat.npc_distance_feet.get(request.target_npc_id)
+        distance_feet = self._combat_distance_feet(
+            combat,
+            participant_actor_id=current_entry.actor_id,
+            npc_id=request.target_npc_id,
+        )
         if distance_feet is None:
             raise ValueError("Keeper 尚未确认目标 NPC 的当前距离。")
 
@@ -8533,6 +8601,18 @@ class SessionService:
         npc, profile, npc_runtime = self._require_combat_npc(session, request.npc_id)
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
             raise ConflictError(f"{npc.name} 已失去战斗能力。")
+        target = self._get_participant(
+            session,
+            request.target_actor_id,
+            language=effective_language,
+        )
+        if target.kind != ParticipantKind.HUMAN:
+            raise ValueError("NPC 攻击必须指向可亲自回应的人类调查员。")
+        if (
+            target.actor_id not in combat.participant_actor_ids
+            or target.actor_id in combat.selected_npc_ids
+        ):
+            raise ValueError("目标调查员不在当前战斗顺序中。")
         firearm_profile: ScenarioNpcFirearmProfile | None = None
         weapon_id: str | None = None
         distance_feet: int | None = None
@@ -8557,7 +8637,11 @@ class SessionService:
                 )
             if request.shot_count > npc_runtime.firearm_loaded_ammo:
                 raise ConflictError("弹仓内没有足够弹药完成所选 NPC 射击次数。")
-            distance_feet = combat.npc_distance_feet.get(npc.npc_id)
+            distance_feet = self._combat_distance_feet(
+                combat,
+                participant_actor_id=target.actor_id,
+                npc_id=npc.npc_id,
+            )
             if distance_feet is None:
                 raise ValueError("Keeper 尚未确认该 NPC 与调查员的当前距离。")
             resolve_firearm_attack_parameters(
@@ -8569,15 +8653,6 @@ class SessionService:
             attack_label = firearm_profile.name
         elif request.shot_count != 1:
             raise ValueError("NPC 近战攻击不能声明枪械射击发数。")
-        target = self._get_participant(
-            session,
-            request.target_actor_id,
-            language=effective_language,
-        )
-        if target.kind != ParticipantKind.HUMAN:
-            raise ValueError("NPC 攻击必须指向可亲自回应的人类调查员。")
-        if target.actor_id not in combat.participant_actor_ids:
-            raise ValueError("目标调查员不在当前战斗顺序中。")
         target_state = self._ensure_character_state(
             session,
             actor_id=target.actor_id,
@@ -8753,8 +8828,6 @@ class SessionService:
             raise ValueError("NPC 枪械弹药状态尚未初始化。")
         if npc_runtime.firearm_loaded_ammo <= 0:
             raise ConflictError("没有装填弹药的 NPC 枪械不能用于瞄准。")
-        if request.npc_id not in combat.npc_distance_feet:
-            raise ValueError("Keeper 尚未确认该 NPC 与调查员的当前距离。")
         target = self._get_participant(
             session,
             request.target_actor_id,
@@ -8762,8 +8835,17 @@ class SessionService:
         )
         if target.kind != ParticipantKind.HUMAN:
             raise ValueError("NPC 枪械瞄准必须指向可亲自回应的人类调查员。")
-        if target.actor_id not in combat.participant_actor_ids:
+        if (
+            target.actor_id not in combat.participant_actor_ids
+            or target.actor_id in combat.selected_npc_ids
+        ):
             raise ValueError("目标调查员不在当前战斗顺序中。")
+        if self._combat_distance_feet(
+            combat,
+            participant_actor_id=target.actor_id,
+            npc_id=npc.npc_id,
+        ) is None:
+            raise ValueError("Keeper 尚未确认该 NPC 与调查员的当前距离。")
         target_state = self._ensure_character_state(
             session,
             actor_id=target.actor_id,
@@ -18229,7 +18311,7 @@ class SessionService:
         round_number: int,
         started_at: datetime,
         selected_npc_ids: list[str] | None = None,
-        npc_distance_feet: dict[str, int] | None = None,
+        participant_npc_distance_feet: dict[str, dict[str, int]] | None = None,
         forfeited_action_counts: dict[str, int] | None = None,
     ) -> CombatContext:
         if not turn_order:
@@ -18241,7 +18323,12 @@ class SessionService:
         return CombatContext(
             participant_actor_ids=[entry.actor_id for entry in turn_order],
             selected_npc_ids=list(selected_npc_ids or []),
-            npc_distance_feet=dict(npc_distance_feet or {}),
+            participant_npc_distance_feet={
+                actor_id: dict(npc_distances)
+                for actor_id, npc_distances in (
+                    participant_npc_distance_feet or {}
+                ).items()
+            },
             turn_order=turn_order,
             current_turn_index=normalized_index,
             round_number=round_number,
@@ -18252,6 +18339,53 @@ class SessionService:
             forfeited_action_counts=dict(forfeited_action_counts or {}),
             started_at=started_at,
         )
+
+    @staticmethod
+    def _resolve_initial_combat_distances(
+        *,
+        turn_order: list[CombatTurnEntry],
+        selected_npc_ids: list[str],
+        participant_npc_distance_feet: dict[str, dict[str, int]],
+        legacy_npc_distance_feet: dict[str, int],
+    ) -> dict[str, dict[str, int]]:
+        investigator_ids = {
+            entry.actor_id
+            for entry in turn_order
+            if entry.actor_kind == CombatActorKind.INVESTIGATOR
+        }
+        if participant_npc_distance_feet:
+            if any(
+                actor_id not in investigator_ids
+                for actor_id in participant_npc_distance_feet
+            ):
+                raise ValueError(
+                    "combat distances must reference investigator turn entries"
+                )
+            return {
+                actor_id: dict(npc_distances)
+                for actor_id, npc_distances in participant_npc_distance_feet.items()
+            }
+        return {
+            actor_id: {
+                npc_id: distance
+                for npc_id, distance in legacy_npc_distance_feet.items()
+                if npc_id in selected_npc_ids
+            }
+            for actor_id in investigator_ids
+            if legacy_npc_distance_feet
+        }
+
+    @staticmethod
+    def _combat_distance_feet(
+        combat: CombatContext,
+        *,
+        participant_actor_id: str,
+        npc_id: str,
+    ) -> int | None:
+        return combat.participant_npc_distance_feet.get(
+            participant_actor_id,
+            {},
+        ).get(npc_id)
 
     @staticmethod
     def _next_combat_turn_position(

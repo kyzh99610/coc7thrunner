@@ -978,6 +978,7 @@ def test_missing_distance_wrong_actor_and_unknown_weapon_are_fail_closed(
         session_id,
         KeeperCombatNpcDistanceRequest(
             operator_id=KEEPER_ID,
+            participant_actor_id="investigator-1",
             npc_id=NPC_ID,
             distance_feet=30,
             expected_state_version=version,
@@ -1006,6 +1007,116 @@ def test_missing_distance_wrong_actor_and_unknown_weapon_are_fail_closed(
             ),
         )
     assert _get_snapshot(client, session_id) == after_distance
+
+
+def test_investigator_firearm_uses_only_own_npc_distance(
+    client: TestClient,
+) -> None:
+    session_id, version = _start_session(
+        client,
+        distance_feet=None,
+        participant_count=2,
+    )
+    service = client.app.state.session_service
+    other_distance = service.set_keeper_combat_npc_distance(
+        session_id,
+        KeeperCombatNpcDistanceRequest(
+            operator_id=KEEPER_ID,
+            participant_actor_id="investigator-2",
+            npc_id=NPC_ID,
+            distance_feet=30,
+            expected_state_version=version,
+            distance_confirmed=True,
+        ),
+    )
+    before = _get_snapshot(client, session_id)
+
+    with pytest.raises(ValueError, match="距离"):
+        service.perform_investigator_npc_firearm_attack(
+            session_id,
+            InvestigatorNpcFirearmAttackRequest(
+                actor_id="investigator-1",
+                target_npc_id=NPC_ID,
+                weapon_id=WEAPON_ID,
+                expected_state_version=other_distance.state_version,
+            ),
+        )
+    with pytest.raises(ValueError, match="距离"):
+        service.aim_investigator_firearm(
+            session_id,
+            InvestigatorFirearmAimRequest(
+                actor_id="investigator-1",
+                target_npc_id=NPC_ID,
+                weapon_id=WEAPON_ID,
+                expected_state_version=other_distance.state_version,
+            ),
+        )
+    assert _get_snapshot(client, session_id) == before
+    player_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert player_page.status_code == 200
+    assert "当前没有同时满足“Keeper 已确认距离" in player_page.text
+
+    own_distance = service.set_keeper_combat_npc_distance(
+        session_id,
+        KeeperCombatNpcDistanceRequest(
+            operator_id=KEEPER_ID,
+            participant_actor_id="investigator-1",
+            npc_id=NPC_ID,
+            distance_feet=25,
+            expected_state_version=other_distance.state_version,
+            distance_confirmed=True,
+        ),
+    )
+    player_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert player_page.status_code == 200
+    assert "持械嫌疑人 · 25 英尺" in player_page.text
+    aimed = service.aim_investigator_firearm(
+        session_id,
+        InvestigatorFirearmAimRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            expected_state_version=own_distance.state_version,
+        ),
+    )
+    assert aimed.target_npc_id == NPC_ID
+    unrelated_move = service.set_keeper_combat_npc_distance(
+        session_id,
+        KeeperCombatNpcDistanceRequest(
+            operator_id=KEEPER_ID,
+            participant_actor_id="investigator-2",
+            npc_id=NPC_ID,
+            distance_feet=35,
+            expected_state_version=aimed.state_version,
+            distance_confirmed=True,
+        ),
+    )
+    assert unrelated_move.aim_cleared is False
+    after_unrelated = _get_snapshot(client, session_id)
+    assert after_unrelated["character_states"]["investigator-1"]["weapon_states"][
+        WEAPON_ID
+    ]["aimed_target_npc_id"] == NPC_ID
+
+    related_move = service.set_keeper_combat_npc_distance(
+        session_id,
+        KeeperCombatNpcDistanceRequest(
+            operator_id=KEEPER_ID,
+            participant_actor_id="investigator-1",
+            npc_id=NPC_ID,
+            distance_feet=26,
+            expected_state_version=unrelated_move.state_version,
+            distance_confirmed=True,
+        ),
+    )
+    assert related_move.aim_cleared is True
+    after_related = _get_snapshot(client, session_id)
+    assert after_related["character_states"]["investigator-1"]["weapon_states"][
+        WEAPON_ID
+    ].get("aimed_target_npc_id") is None
 
 
 def test_weapon_runtime_is_visible_only_to_owner_and_keeper(client: TestClient) -> None:
@@ -1067,6 +1178,7 @@ def test_modern_combat_forms_show_card_weapon_without_editable_rule_values(
         f"/app/sessions/{session_id}/keeper/combat/npc-distance",
         data={
             "operator_id": KEEPER_ID,
+            "participant_actor_id": "investigator-1",
             "npc_id": NPC_ID,
             "distance_feet": "30",
             "expected_state_version": str(version),

@@ -279,6 +279,7 @@ from coc_runner.domain.models import (
     KeeperWoundRecoveryRequest,
     KeeperWoundResolutionRequest,
     OpenDevelopmentPhaseRequest,
+    ParticipantKind,
     PlayerActionRequest,
     ReviewDraftRequest,
     SessionState,
@@ -15248,6 +15249,36 @@ def _active_combat_actor_id(combat_context: Mapping[str, Any]) -> str | None:
     return actor_id or None
 
 
+def _combat_participant_npc_distance(
+    combat_context: Mapping[str, Any],
+    *,
+    participant_actor_id: str,
+    npc_id: str,
+) -> int | None:
+    pair_distances = combat_context.get("participant_npc_distance_feet") or {}
+    participant_distances = (
+        pair_distances.get(participant_actor_id) or {}
+        if isinstance(pair_distances, Mapping)
+        else {}
+    )
+    raw_distance = (
+        participant_distances.get(npc_id)
+        if isinstance(participant_distances, Mapping)
+        else None
+    )
+    if raw_distance is None:
+        legacy_distances = combat_context.get("npc_distance_feet") or {}
+        raw_distance = (
+            legacy_distances.get(npc_id)
+            if isinstance(legacy_distances, Mapping)
+            else None
+        )
+    try:
+        return int(raw_distance) if raw_distance is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _combat_context_display_label(
     combat_context: Mapping[str, Any],
     *,
@@ -15361,7 +15392,7 @@ def _render_keeper_combat_controls(
                 所选 NPC 当前距离（英尺）
                 <input type="number" name="npc_distance_feet" min="0" max="12000" value="30" />
               </label>
-              <p class="helper">距离由 Keeper 确认并进入公开战斗上下文；未选择 NPC 时忽略。</p>
+              <p class="helper">这个初始距离会应用到本次行动顺序中的每位调查员；开战后可按“调查员 ↔ NPC”逐对修正。未选择 NPC 时忽略。</p>
               <label>
                 起始行动者（可选）
                 <select name="starting_actor_id">
@@ -15375,6 +15406,20 @@ def _render_keeper_combat_controls(
         """
     turn_order = [
         item for item in combat_context.get("turn_order") or [] if isinstance(item, dict)
+    ]
+    investigator_turn_entries = [
+        item
+        for item in turn_order
+        if str(item.get("actor_kind") or CombatActorKind.INVESTIGATOR.value)
+        == CombatActorKind.INVESTIGATOR.value
+        and str(item.get("actor_id") or "") in participant_by_id
+        and str(
+            (
+                participant_by_id.get(str(item.get("actor_id") or "")) or {}
+            ).get("kind")
+            or ""
+        )
+        == ParticipantKind.HUMAN.value
     ]
     current_actor_id = str(combat_context.get("current_actor_id") or "")
     current_entry = next(
@@ -15398,12 +15443,32 @@ def _render_keeper_combat_controls(
         detail = f"DEX {item.get('dexterity') or '—'}"
         if actor_kind == CombatActorKind.NPC.value:
             runtime = npc_runtime_by_id.get(actor_id) or {}
-            distance = (combat_context.get("npc_distance_feet") or {}).get(actor_id)
+            distance_labels: list[str] = []
+            for participant_entry in investigator_turn_entries:
+                participant_actor_id = str(
+                    participant_entry.get("actor_id") or ""
+                )
+                participant_name = str(
+                    participant_entry.get("display_name")
+                    or (
+                        participant_by_id.get(participant_actor_id) or {}
+                    ).get("display_name")
+                    or participant_actor_id
+                )
+                distance = _combat_participant_npc_distance(
+                    combat_context,
+                    participant_actor_id=participant_actor_id,
+                    npc_id=actor_id,
+                )
+                distance_labels.append(
+                    f"{participant_name} "
+                    f"{distance if distance is not None else '待确认'} 英尺"
+                )
             detail += (
                 f" · HP {runtime.get('current_hit_points', '—')}/"
                 f"{runtime.get('max_hit_points', '—')} · "
                 f"{_npc_combat_status_label(runtime.get('combat_status'))}"
-                f" · 距离 {distance if distance is not None else '待确认'} 英尺"
+                f" · 相对距离 {' / '.join(distance_labels) if distance_labels else '待确认'}"
             )
             firearm_profile = (
                 (scenario_npc_by_id.get(actor_id) or {}).get("combat_profile") or {}
@@ -15454,29 +15519,62 @@ def _render_keeper_combat_controls(
             "</li>"
         )
     pending_attack = combat_context.get("pending_npc_attack") or {}
-    distance_controls = "".join(
-        f"""
-        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-distance">
-          <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
-          <input type="hidden" name="npc_id" value="{escape(str(npc_id), quote=True)}" />
-          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-          <label>{escape(str((scenario_npc_by_id.get(str(npc_id)) or {}).get('name') or npc_id))} 当前距离（英尺）
-            <input type="number" name="distance_feet" min="0" max="12000" value="{escape(str((combat_context.get('npc_distance_feet') or {}).get(str(npc_id), 30)), quote=True)}" required />
-          </label>
-          <label class="checkbox-row"><input type="checkbox" name="distance_confirmed" value="true" required /> Keeper 确认当前公开距离</label>
-          <button class="button-button ghost" type="submit">更新战斗距离</button>
-        </form>
-        """
-        for npc_id in combat_context.get("selected_npc_ids") or []
-    )
+    distance_control_items: list[str] = []
+    if pending_attack:
+        distance_control_items.append(
+            '<p class="empty">NPC 攻击等待回应期间不能改变相对距离；请先由目标调查员结算。</p>'
+        )
+    else:
+        for npc_id_value in combat_context.get("selected_npc_ids") or []:
+            npc_id = str(npc_id_value)
+            npc_name = str(
+                (scenario_npc_by_id.get(npc_id) or {}).get("name") or npc_id
+            )
+            for participant_entry in investigator_turn_entries:
+                participant_actor_id = str(
+                    participant_entry.get("actor_id") or ""
+                )
+                participant_name = str(
+                    participant_entry.get("display_name")
+                    or (
+                        participant_by_id.get(participant_actor_id) or {}
+                    ).get("display_name")
+                    or participant_actor_id
+                )
+                distance = _combat_participant_npc_distance(
+                    combat_context,
+                    participant_actor_id=participant_actor_id,
+                    npc_id=npc_id,
+                )
+                distance_control_items.append(
+                    f"""
+                    <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-distance">
+                      <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                      <input type="hidden" name="participant_actor_id" value="{escape(participant_actor_id, quote=True)}" />
+                      <input type="hidden" name="npc_id" value="{escape(npc_id, quote=True)}" />
+                      <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                      <label>{escape(participant_name)} ↔ {escape(npc_name)} 当前距离（英尺）
+                        <input type="number" name="distance_feet" min="0" max="12000" value="{escape(str(distance if distance is not None else 30), quote=True)}" required />
+                      </label>
+                      <label class="checkbox-row"><input type="checkbox" name="distance_confirmed" value="true" required /> Keeper 确认这一对行动者的公开相对距离</label>
+                      <button class="button-button ghost" type="submit">更新战斗距离（这一组）</button>
+                    </form>
+                    """
+                )
+    distance_controls = "".join(distance_control_items)
     action_recorded = bool(combat_context.get("current_turn_action_recorded"))
-    target_options = "".join(
-        f'<option value="{escape(actor_id, quote=True)}">{escape(str(participant.get("display_name") or actor_id))}</option>'
+    turn_actor_ids = {str(item.get("actor_id") or "") for item in turn_order}
+    eligible_target_entries = [
+        (actor_id, participant)
         for actor_id, participant in participant_by_id.items()
-        if actor_id in {str(item.get("actor_id") or "") for item in turn_order}
-        and str(participant.get("kind") or "") == "human"
+        if actor_id in turn_actor_ids
+        and str(participant.get("kind") or "") == ParticipantKind.HUMAN.value
         and not (snapshot.get("character_states") or {}).get(actor_id, {}).get("is_unconscious")
         and not (snapshot.get("character_states") or {}).get(actor_id, {}).get("death_confirmed")
+    ]
+    target_options = "".join(
+        f'<option value="{escape(actor_id, quote=True)}">{escape(str(participant.get("display_name") or actor_id))}</option>'
+        for actor_id, participant in eligible_target_entries
     )
     if pending_attack:
         pending_is_firearm = (
@@ -15511,17 +15609,31 @@ def _render_keeper_combat_controls(
         )
         current_firearm = current_npc_profile.get("firearm_profile")
         current_runtime = npc_runtime_by_id.get(current_actor_id) or {}
+        firearm_target_options = "".join(
+            f'<option value="{escape(actor_id, quote=True)}">'
+            f'{escape(str(participant.get("display_name") or actor_id))} · '
+            f'{escape(str(distance))} 英尺</option>'
+            for actor_id, participant in eligible_target_entries
+            if (
+                distance := _combat_participant_npc_distance(
+                    combat_context,
+                    participant_actor_id=actor_id,
+                    npc_id=current_actor_id,
+                )
+            )
+            is not None
+        )
         shared_attack_fields = f"""
               <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
               <input type="hidden" name="npc_id" value="{escape(current_actor_id, quote=True)}" />
               <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-              <label>攻击目标<select name="target_actor_id" required>{target_options}</select></label>
         """
         melee_form = (
             f"""
             <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
               {shared_attack_fields}
               <input type="hidden" name="attack_mode" value="melee" />
+              <label>攻击目标<select name="target_actor_id" required>{target_options}</select></label>
               <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认由 {escape(current_actor_name)} 发起本回合近战攻击</label>
               <button class="button-button secondary" type="submit">声明 NPC 攻击并等待目标选择防御</button>
             </form>
@@ -15541,9 +15653,6 @@ def _render_keeper_combat_controls(
             repair_remaining = current_runtime.get(
                 "firearm_repair_actions_remaining"
             )
-            distance = (combat_context.get("npc_distance_feet") or {}).get(
-                current_actor_id
-            )
             firearm_name = str(current_firearm.get("name") or "NPC 枪械")
             attacks_per_round = str(
                 current_firearm.get("attacks_per_round") or "1"
@@ -15559,8 +15668,7 @@ def _render_keeper_combat_controls(
             if (
                 loaded_ammo > 0
                 and not malfunctioned
-                and distance is not None
-                and target_options
+                and firearm_target_options
             ):
                 aimed_target_id = str(
                     current_runtime.get("firearm_aimed_target_actor_id") or ""
@@ -15582,7 +15690,7 @@ def _render_keeper_combat_controls(
                     <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
                     <input type="hidden" name="npc_id" value="{escape(current_actor_id, quote=True)}" />
                     <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                    <label>瞄准目标<select name="target_actor_id" required>{target_options}</select></label>
+                    <label>瞄准目标与相对距离<select name="target_actor_id" required>{firearm_target_options}</select></label>
                     {aimed_status}
                     <p class="helper">瞄准消耗完整行动；下一次以同一 NPC 枪械射击同一目标时，仅首枪获得 1 个奖励骰。</p>
                     <label class="checkbox-row"><input type="checkbox" name="aim_confirmed" value="true" required /> Keeper 确认由 {escape(current_actor_name)} 用本回合完整行动瞄准</label>
@@ -15593,20 +15701,21 @@ def _render_keeper_combat_controls(
                   <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
                     {shared_attack_fields}
                     <input type="hidden" name="attack_mode" value="firearm" />
-                    <p><strong>{escape(firearm_name)}</strong> · 每轮 {escape(attacks_per_round)} · 当前距离 {escape(str(distance))} 英尺 · 装填 {loaded_ammo}/{magazine_capacity} · 备用 {reserve_ammo}</p>
+                    <p><strong>{escape(firearm_name)}</strong> · 每轮 {escape(attacks_per_round)} · 装填 {loaded_ammo}/{magazine_capacity} · 备用 {reserve_ammo}</p>
+                    <label>射击目标与相对距离<select name="target_actor_id" required>{firearm_target_options}</select></label>
                     <label>本回合射击发数<select name="shot_count" required>{shot_options}</select></label>
                     <p class="helper">选择多于 1 发时，每一发都承受多发射击惩罚骰；自动火力不在此控件支持范围。</p>
                     <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认使用剧本复核的枪械资料与所选发数射击</label>
                     <button class="button-button" type="submit">声明 NPC 枪击并等待目标决定是否卧倒</button>
                   </form>
                 """
-            elif malfunctioned or loaded_ammo <= 0 or distance is None:
+            elif malfunctioned or loaded_ammo <= 0 or not firearm_target_options:
                 unavailable_reason = (
                     "枪械已故障"
                     if malfunctioned
                     else "没有装填弹药"
                     if loaded_ammo <= 0
-                    else "Keeper 尚未确认距离"
+                    else "Keeper 尚未为任何可回应调查员确认相对距离"
                 )
                 firearm_form = (
                     f'<p class="empty">{escape(firearm_name)} 当前不可射击：'
@@ -18523,13 +18632,20 @@ def _render_investigator_supervised_combat_controls(
             ranged_target_options = "".join(
                 f'<option value="{escape(npc_id, quote=True)}">'
                 f'{escape(str(npc.get("name") or npc_id))} · '
-                f'{escape(str((combat.get("npc_distance_feet") or {}).get(npc_id)))} 英尺'
+                f'{escape(str(distance))} 英尺'
                 f'</option>'
                 for npc_id in combat.get("selected_npc_ids") or []
                 if (npc := canonical_npcs.get(str(npc_id)))
                 and npc.get("present_in_scene")
                 and str(npc.get("combat_status") or "") != NpcCombatStatus.DEFEATED.value
-                and str(npc_id) in (combat.get("npc_distance_feet") or {})
+                and (
+                    distance := _combat_participant_npc_distance(
+                        combat,
+                        participant_actor_id=viewer_id,
+                        npc_id=str(npc_id),
+                    )
+                )
+                is not None
             )
             firearm_attack_controls: list[str] = []
             aim_controls: list[str] = []
@@ -25016,6 +25132,9 @@ async def web_app_keeper_combat_npc_distance(
             session_id,
             KeeperCombatNpcDistanceRequest(
                 operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                participant_actor_id=(
+                    _normalize_form_text(form.get("participant_actor_id")) or ""
+                ),
                 npc_id=_normalize_form_text(form.get("npc_id")) or "",
                 distance_feet=int(
                     _normalize_form_text(form.get("distance_feet")) or "-1"
