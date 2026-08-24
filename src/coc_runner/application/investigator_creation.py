@@ -25,6 +25,10 @@ from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
 )
 from coc_runner.domain.dice import compute_damage_bonus_expression
+from coc_runner.domain.firearm_profiles import (
+    format_firearm_damage_profile,
+    parse_firearm_damage_profile,
+)
 from coc_runner.domain.models import (
     Character,
     CharacterAttributes,
@@ -446,7 +450,6 @@ def parse_manual_weapon_lines(raw_value: str) -> list[CharacterWeaponProfile]:
         ) = parts
         numeric_values = (
             skill_value_text,
-            range_text,
             capacity_text,
             malfunction_text,
             reserve_parts[0] if reserve_parts else "0",
@@ -469,14 +472,19 @@ def parse_manual_weapon_lines(raw_value: str) -> list[CharacterWeaponProfile]:
                 )
             )
         try:
+            damage_profile = parse_firearm_damage_profile(
+                damage_notation=damage_expression,
+                range_notation=range_text,
+            )
             weapons.append(
                 CharacterWeaponProfile(
                     weapon_id=f"manual-weapon-{line_number}",
                     name=name,
                     skill_name=skill_name,
                     card_skill_value=int(skill_value_text),
-                    damage_expression=damage_expression,
-                    base_range_yards=int(range_text),
+                    damage_expression=damage_profile.damage_expression,
+                    base_range_yards=damage_profile.base_range_yards,
+                    range_damage_bands=list(damage_profile.range_damage_bands),
                     impaling=normalized_impaling in {"是", "yes", "true", "1"},
                     attacks_per_round=attacks_per_round,
                     magazine_capacity=int(capacity_text),
@@ -505,23 +513,30 @@ def parse_manual_weapon_lines(raw_value: str) -> list[CharacterWeaponProfile]:
 
 
 def format_manual_weapon_lines(weapons: list[CharacterWeaponProfile]) -> str:
-    return "\n".join(
-        " | ".join(
-            (
-                weapon.name,
-                weapon.skill_name,
-                str(weapon.card_skill_value),
-                weapon.damage_expression,
-                str(weapon.base_range_yards),
-                "是" if weapon.impaling else "否",
-                weapon.attacks_per_round,
-                str(weapon.magazine_capacity),
-                str(weapon.malfunction_threshold),
-                str(weapon.starting_reserve_ammo),
+    rows: list[str] = []
+    for weapon in weapons:
+        damage_notation, range_notation = format_firearm_damage_profile(
+            damage_expression=weapon.damage_expression,
+            base_range_yards=weapon.base_range_yards,
+            range_damage_bands=weapon.range_damage_bands,
+        )
+        rows.append(
+            " | ".join(
+                (
+                    weapon.name,
+                    weapon.skill_name,
+                    str(weapon.card_skill_value),
+                    damage_notation,
+                    range_notation,
+                    "是" if weapon.impaling else "否",
+                    weapon.attacks_per_round,
+                    str(weapon.magazine_capacity),
+                    str(weapon.malfunction_threshold),
+                    str(weapon.starting_reserve_ammo),
+                )
             )
         )
-        for weapon in weapons
-    )
+    return "\n".join(rows)
 
 
 def compose_manual_public_background(draft: ManualInvestigatorDraft) -> str | None:

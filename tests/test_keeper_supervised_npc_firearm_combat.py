@@ -48,6 +48,7 @@ def _scenario(
     *,
     starting_loaded_ammo: int = 6,
     starting_reserve_ammo: int = 12,
+    firearm_profile: dict | None = None,
 ) -> dict:
     return make_scenario(
         start_scene_id=SCENE_ID,
@@ -76,7 +77,7 @@ def _scenario(
                     "dodge": 27,
                     "attack_label": "枪托挥击",
                     "damage_expression": "1d3+db",
-                    "firearm_profile": {
+                    "firearm_profile": firearm_profile or {
                         "weapon_id": WEAPON_ID,
                         "name": "旧式 .32 左轮手枪",
                         "skill_name": "射击（手枪）",
@@ -378,6 +379,123 @@ def test_keeper_declares_card_backed_firearm_and_public_views_remain_safe(
     ).json()
     assert "firearm_loaded_ammo" not in str(player_state)
     assert NPC_SECRET not in str(player_state)
+
+
+def test_npc_shotgun_uses_each_investigator_distance_damage_band(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shotgun = {
+        "weapon_id": WEAPON_ID,
+        "name": "12 号霰弹枪（泵动）",
+        "skill_name": "射击（步枪/霰弹枪）",
+        "skill_value": 40,
+        "damage_expression": "4d6",
+        "base_range_yards": 10,
+        "range_damage_bands": [
+            {"maximum_range_yards": 10, "damage_expression": "4d6"},
+            {"maximum_range_yards": 20, "damage_expression": "2d6"},
+            {"maximum_range_yards": 50, "damage_expression": "1d6"},
+        ],
+        "impaling": False,
+        "attacks_per_round": "1",
+        "magazine_capacity": 5,
+        "starting_loaded_ammo": 5,
+        "starting_reserve_ammo": 5,
+        "malfunction_threshold": 100,
+        "source_anchor": "COC七版规则空白卡.xlsx 武器列表!B60:I60",
+    }
+    session_id = _start_active_session(
+        client,
+        scenario=_scenario(firearm_profile=shotgun),
+    )
+    _reveal_and_start_combat(
+        client,
+        session_id,
+        participant_npc_distance_feet={
+            "investigator-1": {NPC_ID: 30},
+            "investigator-2": {NPC_ID: 150},
+        },
+    )
+    keeper_page = client.get(f"/app/sessions/{session_id}/keeper")
+    assert keeper_page.status_code == 200
+    assert "伤害 4d6/2d6/1d6" in keeper_page.text
+    assert "射程 10/20/50 码" in keeper_page.text
+    damage_calls: list[tuple[str, str]] = []
+
+    def roll_damage(
+        expression: str,
+        *,
+        db_expression: str | None = None,
+        seed: int | None = None,
+    ) -> int:
+        assert db_expression is None
+        assert seed is None
+        damage_calls.append(("roll", expression))
+        return 1
+
+    def maximum_damage(expression: str, *, db_expression: str | None = None) -> int:
+        assert db_expression is None
+        damage_calls.append(("maximum", expression))
+        return 1
+
+    monkeypatch.setattr(session_service_module, "roll_damage_expression", roll_damage)
+    monkeypatch.setattr(session_service_module, "maximum_damage_expression", maximum_damage)
+
+    near_pending_version = _declare_firearm_attack(
+        client,
+        session_id,
+        target_actor_id="investigator-1",
+    )
+    _use_rolls(client, 30)
+    near = client.app.state.session_service.resolve_investigator_npc_firearm_response(
+        session_id,
+        InvestigatorNpcFirearmResponseRequest(
+            actor_id="investigator-1",
+            response_mode=FirearmDefenseChoice.DO_NOT_DIVE,
+            expected_state_version=near_pending_version,
+        ),
+    )
+
+    assert near.damage_expression == "4d6"
+    assert near.damage_range_maximum_yards == 10
+    assert near.final_damage == 1
+    next_npc_version = _advance_to_next_npc_turn(
+        client,
+        session_id,
+        near.state_version,
+    )
+    far_pending = client.app.state.session_service.declare_keeper_npc_attack(
+        session_id,
+        KeeperNpcAttackDeclarationRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            target_actor_id="investigator-2",
+            attack_mode=NpcAttackMode.FIREARM,
+            shot_count=1,
+            expected_state_version=next_npc_version,
+            declaration_confirmed=True,
+        ),
+    )
+    _use_rolls(client, 1)
+    far = client.app.state.session_service.resolve_investigator_npc_firearm_response(
+        session_id,
+        InvestigatorNpcFirearmResponseRequest(
+            actor_id="investigator-2",
+            response_mode=FirearmDefenseChoice.DO_NOT_DIVE,
+            expected_state_version=far_pending.state_version,
+        ),
+    )
+
+    assert far.damage_expression == "1d6"
+    assert far.damage_range_maximum_yards == 50
+    assert far.final_damage == 1
+    assert damage_calls == [("roll", "4d6"), ("maximum", "1d6")]
+    event = _get_snapshot(client, session_id)["timeline"][-1]
+    assert event["structured_payload"]["damage_expression"] == "1d6"
+    assert event["structured_payload"]["damage_range_maximum_yards"] == 50
+    assert "按 50 码档结算 1d6 伤害" in event["text"]
+    assert NPC_SECRET not in str(event)
 
 
 def test_keeper_declares_card_bounded_multiple_shots_and_target_sees_count(

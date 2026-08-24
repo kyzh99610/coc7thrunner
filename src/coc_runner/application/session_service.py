@@ -8247,6 +8247,10 @@ class SessionService:
             distance_feet=distance_feet,
             base_range_yards=weapon.base_range_yards,
             dexterity=attacker.character.attributes.dexterity,
+            range_damage_bands=weapon.range_damage_bands,
+        )
+        selected_damage_expression = (
+            attack_parameters.damage_expression or weapon.damage_expression
         )
         current_time = datetime.now(timezone.utc)
         aim_bonus_used = weapon_state.aimed_target_npc_id == npc.npc_id
@@ -8288,11 +8292,11 @@ class SessionService:
                     RollOutcome.CRITICAL_SUCCESS,
                     RollOutcome.EXTREME_SUCCESS,
                 }:
-                    raw_damage = maximum_damage_expression(weapon.damage_expression)
+                    raw_damage = maximum_damage_expression(selected_damage_expression)
                     if weapon.impaling:
-                        raw_damage += roll_damage_expression(weapon.damage_expression)
+                        raw_damage += roll_damage_expression(selected_damage_expression)
                 else:
-                    raw_damage = roll_damage_expression(weapon.damage_expression)
+                    raw_damage = roll_damage_expression(selected_damage_expression)
                 shot_damage = max(0, raw_damage - profile.armor_value)
                 self._apply_npc_combat_damage(npc_runtime, shot_damage)
                 hit_count += 1
@@ -8334,6 +8338,11 @@ class SessionService:
             event_text += f"，造成 {final_damage} 点伤害（{condition_label}）"
         if aim_bonus_used:
             event_text += "；首枪使用瞄准奖励"
+        if attack_parameters.damage_range_maximum_yards is not None:
+            event_text += (
+                f"；按 {attack_parameters.damage_range_maximum_yards} 码档"
+                f"结算 {selected_damage_expression} 伤害"
+            )
         event_text += f"；弹仓剩余 {weapon_state.loaded_ammo} 发。"
         session.timeline.append(
             SessionEvent(
@@ -8350,6 +8359,10 @@ class SessionService:
                     "distance_feet": distance_feet,
                     "range_band": attack_parameters.range_band.value,
                     "required_outcome": attack_parameters.required_outcome.value,
+                    "damage_expression": selected_damage_expression,
+                    "damage_range_maximum_yards": (
+                        attack_parameters.damage_range_maximum_yards
+                    ),
                     "shots_requested": request.shot_count,
                     "shots_fired": shots_fired,
                     "hit_count": hit_count,
@@ -8386,6 +8399,10 @@ class SessionService:
                     "combat_action": "investigator_npc_firearm_attack",
                     "weapon_id": weapon.weapon_id,
                     "range_band": attack_parameters.range_band.value,
+                    "damage_expression": selected_damage_expression,
+                    "damage_range_maximum_yards": (
+                        attack_parameters.damage_range_maximum_yards
+                    ),
                     "shots_requested": request.shot_count,
                     "shots_fired": shots_fired,
                     "hit_count": hit_count,
@@ -8431,7 +8448,10 @@ class SessionService:
             success=success,
             malfunctioned=malfunctioned,
             ammo_remaining=weapon_state.loaded_ammo,
-            damage_expression=weapon.damage_expression if success else None,
+            damage_expression=selected_damage_expression if success else None,
+            damage_range_maximum_yards=(
+                attack_parameters.damage_range_maximum_yards
+            ),
             final_damage=final_damage,
             target_condition_label=condition_label,
             target_defeated=npc_runtime.combat_status == NpcCombatStatus.DEFEATED,
@@ -8648,6 +8668,7 @@ class SessionService:
                 distance_feet=distance_feet,
                 base_range_yards=firearm_profile.base_range_yards,
                 dexterity=profile.dexterity,
+                range_damage_bands=firearm_profile.range_damage_bands,
             )
             weapon_id = firearm_profile.weapon_id
             attack_label = firearm_profile.name
@@ -9581,6 +9602,10 @@ class SessionService:
             distance_feet=pending.distance_feet,
             base_range_yards=firearm.base_range_yards,
             dexterity=profile.dexterity,
+            range_damage_bands=firearm.range_damage_bands,
+        )
+        selected_damage_expression = (
+            attack_parameters.damage_expression or firearm.damage_expression
         )
         current_time = datetime.now(timezone.utc)
         shot_results: list[FirearmShotResolution] = []
@@ -9626,14 +9651,14 @@ class SessionService:
                     RollOutcome.EXTREME_SUCCESS,
                 }:
                     shot_damage = maximum_damage_expression(
-                        firearm.damage_expression
+                        selected_damage_expression
                     )
                     if firearm.impaling:
                         shot_damage += roll_damage_expression(
-                            firearm.damage_expression
+                            selected_damage_expression
                         )
                 else:
-                    shot_damage = roll_damage_expression(firearm.damage_expression)
+                    shot_damage = roll_damage_expression(selected_damage_expression)
                 shot_hp_before = defender_state.current_hit_points
                 shot_hp_after = max(0, shot_hp_before - shot_damage)
                 wound = evaluate_wound_aftermath(
@@ -9753,6 +9778,11 @@ class SessionService:
             event_text += f"，造成 {final_damage} 点伤害（{target_condition_label}）"
         if pending.aim_bonus_applies:
             event_text += "；首枪使用瞄准奖励"
+        if attack_parameters.damage_range_maximum_yards is not None:
+            event_text += (
+                f"；按 {attack_parameters.damage_range_maximum_yards} 码档"
+                f"结算 {selected_damage_expression} 伤害"
+            )
         if dive_attempted:
             event_text += "；其下一次攻击或行动将被跳过"
         event_text += "。"
@@ -9767,6 +9797,10 @@ class SessionService:
             "distance_feet": pending.distance_feet,
             "range_band": attack_parameters.range_band.value,
             "required_outcome": attack_parameters.required_outcome.value,
+            "damage_expression": selected_damage_expression,
+            "damage_range_maximum_yards": (
+                attack_parameters.damage_range_maximum_yards
+            ),
             "shots_requested": pending.shot_count,
             "shots_fired": shots_fired,
             "hit_count": hit_count,
@@ -9852,6 +9886,10 @@ class SessionService:
             multiple_shot_penalty_applied=pending.shot_count > 1,
             success=success,
             malfunctioned=malfunctioned,
+            damage_expression=selected_damage_expression if success else None,
+            damage_range_maximum_yards=(
+                attack_parameters.damage_range_maximum_yards
+            ),
             final_damage=final_damage,
             hp_before=hp_before,
             hp_after=hp_after,

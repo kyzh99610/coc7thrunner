@@ -156,6 +156,10 @@ from coc_runner.domain.development import (
     cthulhu_mythos_skill_value,
 )
 from coc_runner.domain.errors import ConflictError
+from coc_runner.domain.firearm_profiles import (
+    FirearmDamageBand,
+    format_firearm_damage_profile,
+)
 from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
     COC7_INVESTIGATOR_SHEET_REFERENCE,
@@ -199,6 +203,7 @@ from coc_runner.domain.models import (
     AuditActionType,
     ClearSanAftermathRequest,
     CharacterAttributes,
+    CharacterWeaponProfile,
     CloseDevelopmentPhaseRequest,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
@@ -9076,6 +9081,40 @@ def _build_manual_investigator_draft_from_form(
     )
 
 
+def _format_firearm_display_notation(
+    *,
+    damage_expression: str,
+    base_range_yards: int,
+    range_damage_bands: list[FirearmDamageBand | Mapping[str, Any]],
+) -> tuple[str, str]:
+    bands = [
+        band
+        if isinstance(band, FirearmDamageBand)
+        else FirearmDamageBand.model_validate(band)
+        for band in range_damage_bands
+    ]
+    return format_firearm_damage_profile(
+        damage_expression=damage_expression,
+        base_range_yards=base_range_yards,
+        range_damage_bands=bands,
+    )
+
+
+def _render_manual_weapon_preview_item(weapon: CharacterWeaponProfile) -> str:
+    damage_notation, range_notation = _format_firearm_display_notation(
+        damage_expression=weapon.damage_expression,
+        base_range_yards=weapon.base_range_yards,
+        range_damage_bands=list(weapon.range_damage_bands),
+    )
+    return (
+        f"<li>{escape(weapon.name)} · {escape(weapon.skill_name)} "
+        f"{weapon.card_skill_value} · {escape(damage_notation)} · "
+        f"射程 {escape(range_notation)} 码 · 装弹 {weapon.magazine_capacity} · "
+        f"故障 {weapon.malfunction_threshold} · 备用弹药 "
+        f"{weapon.starting_reserve_ammo}</li>"
+    )
+
+
 def _render_manual_investigator_preview(
     preview: ManualInvestigatorPreview,
 ) -> str:
@@ -9111,13 +9150,7 @@ def _render_manual_investigator_preview(
         for item in preview.skill_allocations
     )
     weapon_items = "".join(
-        (
-            f"<li>{escape(weapon.name)} · {escape(weapon.skill_name)} "
-            f"{weapon.card_skill_value} · {escape(weapon.damage_expression)} · "
-            f"射程 {weapon.base_range_yards} 码 · 装弹 {weapon.magazine_capacity} · "
-            f"故障 {weapon.malfunction_threshold} · 备用弹药 "
-            f"{weapon.starting_reserve_ammo}</li>"
-        )
+        _render_manual_weapon_preview_item(weapon)
         for weapon in preview.character.weapons
     ) or "<li>未登记武器；战斗中不会出现人物卡驱动的射击按钮。</li>"
     budget = preview.skill_point_budget
@@ -9455,7 +9488,7 @@ def _render_manual_investigator_creation_page(
               <label>武器栏（每行一项，使用竖线分隔）
                 <textarea name="weapons_text" rows="6" maxlength="4000">{escape(str(values.get('weapons_text') or ''))}</textarea>
               </label>
-              <p class="helper">顺序与空白人物卡一致：名称 | 技能 | 成功率 | 伤害 | 射程（码） | 贯穿（是/否） | 每轮 | 装弹量 | 故障值 | 备用弹药。示例：.32 左轮手枪 | 射击（手枪） | 20 | 1d8 | 15 | 是 | 1(3) | 6 | 100 | 6。系统当前只执行单发；备用弹药必须明确登记。</p>
+              <p class="helper">顺序与空白人物卡一致：名称 | 技能 | 成功率 | 伤害 | 射程（码） | 贯穿（是/否） | 每轮 | 装弹量 | 故障值 | 备用弹药。普通示例：.32 左轮手枪 | 射击（手枪） | 20 | 1d8 | 15 | 是 | 1(3) | 6 | 100 | 6。霰弹枪可按卡面填写配对分段，例如：12 号霰弹枪（泵动） | 射击（步枪/霰弹枪） | 25 | 4d6/2d6/1d6 | 10/20/50 | 否 | 1 | 5 | 100 | 10。系统支持每轮栏中的最多三次离散射击；自动武器模式尚未实现，备用弹药必须明确登记。</p>
             </fieldset>
             <fieldset>
               <legend>背景</legend>
@@ -15654,6 +15687,19 @@ def _render_keeper_combat_controls(
                 "firearm_repair_actions_remaining"
             )
             firearm_name = str(current_firearm.get("name") or "NPC 枪械")
+            firearm_damage_notation, firearm_range_notation = (
+                _format_firearm_display_notation(
+                    damage_expression=str(
+                        current_firearm.get("damage_expression") or ""
+                    ),
+                    base_range_yards=int(
+                        current_firearm.get("base_range_yards") or 0
+                    ),
+                    range_damage_bands=list(
+                        current_firearm.get("range_damage_bands") or []
+                    ),
+                )
+            )
             attacks_per_round = str(
                 current_firearm.get("attacks_per_round") or "1"
             )
@@ -15701,7 +15747,7 @@ def _render_keeper_combat_controls(
                   <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
                     {shared_attack_fields}
                     <input type="hidden" name="attack_mode" value="firearm" />
-                    <p><strong>{escape(firearm_name)}</strong> · 每轮 {escape(attacks_per_round)} · 装填 {loaded_ammo}/{magazine_capacity} · 备用 {reserve_ammo}</p>
+                    <p><strong>{escape(firearm_name)}</strong> · 伤害 {escape(firearm_damage_notation)} · 射程 {escape(firearm_range_notation)} 码 · 每轮 {escape(attacks_per_round)} · 装填 {loaded_ammo}/{magazine_capacity} · 备用 {reserve_ammo}</p>
                     <label>射击目标与相对距离<select name="target_actor_id" required>{firearm_target_options}</select></label>
                     <label>本回合射击发数<select name="shot_count" required>{shot_options}</select></label>
                     <p class="helper">选择多于 1 发时，每一发都承受多发射击惩罚骰；自动火力不在此控件支持范围。</p>
@@ -18660,6 +18706,13 @@ def _render_investigator_supervised_combat_controls(
                 malfunctioned = bool(runtime.get("malfunctioned"))
                 attacks_per_round = str(weapon.get("attacks_per_round") or "1")
                 max_shots = resolve_firearm_max_shots_per_round(attacks_per_round)
+                damage_notation, range_notation = _format_firearm_display_notation(
+                    damage_expression=str(weapon.get("damage_expression") or ""),
+                    base_range_yards=int(weapon.get("base_range_yards") or 0),
+                    range_damage_bands=list(
+                        weapon.get("range_damage_bands") or []
+                    ),
+                )
                 aimed_target_id = str(runtime.get("aimed_target_npc_id") or "")
                 aimed_target = canonical_npcs.get(aimed_target_id)
                 try:
@@ -18680,7 +18733,7 @@ def _render_investigator_supervised_combat_controls(
                 weapon_status_items.append(
                     f"<li>{escape(str(weapon.get('name') or weapon_id))} · "
                     f"{escape(str(weapon.get('skill_name') or '射击'))} {firearm_skill_value or '待复核'} · "
-                    f"{escape(str(weapon.get('damage_expression') or '—'))} · "
+                    f"伤害 {escape(damage_notation)} · 射程 {escape(range_notation)} 码 · "
                     f"每轮栏 {escape(attacks_per_round)}（最多 {max_shots} 发） · "
                     f"{escape(status_label)}</li>"
                 )
@@ -18735,7 +18788,7 @@ def _render_investigator_supervised_combat_controls(
                   <div class="feedback-panel">
                     <h4>人物卡武器</h4>
                     <ul class="meta-list">{''.join(weapon_status_items)}</ul>
-                    <p class="helper">目标距离由 Keeper 确认。瞄准消耗完整行动，只强化下一次同武器同目标射击的首枪；多发射击逐发掷骰并承受惩罚骰。自动武器模式尚未实现。射程难度、贯穿极难伤害、弹药、每轮次数与故障值均由规则和人物卡自动处理。</p>
+                    <p class="helper">目标距离由 Keeper 确认。瞄准消耗完整行动，只强化下一次同武器同目标射击的首枪；多发射击逐发掷骰并承受惩罚骰。霰弹枪按人物卡的配对射程档自动选择伤害；自动武器模式尚未实现。射程难度、贯穿极难伤害、弹药、每轮次数与故障值均由规则和人物卡自动处理。</p>
                   </div>
                   {
                     ''.join(firearm_attack_controls + aim_controls)

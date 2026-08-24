@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Protocol
 from xml.etree import ElementTree as ET
 
+from coc_runner.domain.firearm_profiles import parse_firearm_damage_profile
 from coc_runner.domain.models import CharacterWeaponProfile
 from knowledge.schemas import (
     CharacterSheetExtraction,
@@ -1549,9 +1550,14 @@ class KnowledgeIngestor:
             }
             try:
                 skill_name = str(raw_values["skill_name"] or "").strip()
-                damage_expression = str(
+                damage_notation = str(
                     raw_values["damage_expression"] or ""
                 ).replace(" ", "")
+                range_notation = str(raw_values["base_range_yards"] or "").strip()
+                damage_profile = parse_firearm_damage_profile(
+                    damage_notation=damage_notation,
+                    range_notation=range_notation,
+                )
                 attacks_per_round = str(
                     raw_values["attacks_per_round"] or ""
                 ).strip()
@@ -1562,10 +1568,9 @@ class KnowledgeIngestor:
                     card_skill_value=KnowledgeIngestor._required_positive_int_from_text(
                         raw_values["card_skill_value"],
                     ),
-                    damage_expression=damage_expression,
-                    base_range_yards=KnowledgeIngestor._required_positive_int_from_text(
-                        raw_values["base_range_yards"],
-                    ),
+                    damage_expression=damage_profile.damage_expression,
+                    base_range_yards=damage_profile.base_range_yards,
+                    range_damage_bands=list(damage_profile.range_damage_bands),
                     impaling=KnowledgeIngestor._weapon_impaling_value(
                         raw_values["impaling"]
                     ),

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from coc_runner.compat import StrEnum
 from coc_runner.domain.dice import RollOutcome
+from coc_runner.domain.firearm_profiles import FirearmDamageBand
 
 
 COC7_COMBAT_RULE_REFERENCE = (
@@ -16,11 +17,12 @@ COC7_COMBAT_SHEET_REFERENCE = (
 )
 COC7_FIREARM_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1 PDF p96-102"
-    "（远程攻击、近距离、瞄准、多发射击、射程难度、装填、贯穿与故障）"
+    "（远程攻击、近距离、瞄准、多发射击、射程难度、霰弹枪、装填、贯穿与故障）"
 )
 COC7_FIREARM_SHEET_REFERENCE = (
     "COC七版规则空白卡.xlsx 人物卡!B54:AJ56"
-    "（名称、技能、成功率、伤害、射程、贯穿、每轮、装弹量、故障值）"
+    "（名称、技能、成功率、伤害、射程、贯穿、每轮、装弹量、故障值）；"
+    "武器列表!B58:I66（霰弹枪分段伤害与射程）"
 )
 
 
@@ -69,6 +71,8 @@ class FirearmAttackParameters:
     range_band: FirearmRangeBand
     required_outcome: RollOutcome
     bonus_dice: int = 0
+    damage_expression: str | None = None
+    damage_range_maximum_yards: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,8 +130,9 @@ def resolve_firearm_attack_parameters(
     distance_feet: int,
     base_range_yards: int,
     dexterity: int,
+    range_damage_bands: Sequence[FirearmDamageBand] = (),
 ) -> FirearmAttackParameters:
-    """Resolve the CoC 7e range band without accepting player-selected difficulty."""
+    """Resolve range difficulty and any card-backed range-dependent damage."""
 
     if distance_feet < 0:
         raise ValueError("target distance must not be negative")
@@ -135,6 +140,14 @@ def resolve_firearm_attack_parameters(
         raise ValueError("firearm base range must be positive")
     if not 1 <= dexterity <= 99:
         raise ValueError("dexterity must be between 1 and 99")
+
+    if range_damage_bands:
+        return _resolve_range_dependent_firearm_parameters(
+            distance_feet=distance_feet,
+            base_range_yards=base_range_yards,
+            dexterity=dexterity,
+            range_damage_bands=range_damage_bands,
+        )
 
     base_range_feet = base_range_yards * 3
     # The rulebook expresses point-blank range as DEX / 5 yards; compare in
@@ -161,6 +174,54 @@ def resolve_firearm_attack_parameters(
             required_outcome=RollOutcome.EXTREME_SUCCESS,
         )
     raise ValueError("目标超出该武器四倍基础射程。")
+
+
+def _resolve_range_dependent_firearm_parameters(
+    *,
+    distance_feet: int,
+    base_range_yards: int,
+    dexterity: int,
+    range_damage_bands: Sequence[FirearmDamageBand],
+) -> FirearmAttackParameters:
+    if len(range_damage_bands) not in {2, 3}:
+        raise ValueError("分段伤害枪械必须有两段或三段射程。")
+    ranges = [band.maximum_range_yards for band in range_damage_bands]
+    if ranges[0] != base_range_yards:
+        raise ValueError("分段伤害枪械的首段射程必须等于基础射程。")
+    if any(current >= following for current, following in zip(ranges, ranges[1:])):
+        raise ValueError("分段伤害枪械的射程必须严格递增。")
+
+    selected_index = next(
+        (
+            index
+            for index, band in enumerate(range_damage_bands)
+            if distance_feet <= band.maximum_range_yards * 3
+        ),
+        None,
+    )
+    if selected_index is None:
+        raise ValueError("目标超出该武器分段表的最大射程。")
+
+    selected_band = range_damage_bands[selected_index]
+    if selected_index == 0 and distance_feet * 5 <= dexterity * 3:
+        return FirearmAttackParameters(
+            range_band=FirearmRangeBand.POINT_BLANK,
+            required_outcome=RollOutcome.SUCCESS,
+            bonus_dice=1,
+            damage_expression=selected_band.damage_expression,
+            damage_range_maximum_yards=selected_band.maximum_range_yards,
+        )
+    range_band, required_outcome = (
+        (FirearmRangeBand.BASE, RollOutcome.SUCCESS),
+        (FirearmRangeBand.LONG, RollOutcome.HARD_SUCCESS),
+        (FirearmRangeBand.EXTREME, RollOutcome.EXTREME_SUCCESS),
+    )[selected_index]
+    return FirearmAttackParameters(
+        range_band=range_band,
+        required_outcome=required_outcome,
+        damage_expression=selected_band.damage_expression,
+        damage_range_maximum_yards=selected_band.maximum_range_yards,
+    )
 
 
 def firearm_outcome_meets_required_level(

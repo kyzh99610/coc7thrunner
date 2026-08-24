@@ -120,6 +120,7 @@ def _start_session(
     malfunction: int = 100,
     attacks_per_round: str = "1(3)",
     participant_count: int = 1,
+    weapon_payload: dict | None = None,
 ) -> tuple[str, int]:
     participants = []
     for index in range(1, participant_count + 1):
@@ -128,15 +129,14 @@ def _start_session(
             f"调查员{index}",
         )
         if index == 1:
-            participant["character"]["skills"]["射击（手枪）"] = 70
-            participant["character"]["weapons"] = [
-                _weapon(
-                    capacity=capacity,
-                    reserve=reserve,
-                    malfunction=malfunction,
-                    attacks_per_round=attacks_per_round,
-                )
-            ]
+            selected_weapon = weapon_payload or _weapon(
+                capacity=capacity,
+                reserve=reserve,
+                malfunction=malfunction,
+                attacks_per_round=attacks_per_round,
+            )
+            participant["character"]["skills"][selected_weapon["skill_name"]] = 70
+            participant["character"]["weapons"] = [selected_weapon]
         participants.append(participant)
     started = client.post(
         "/sessions/start",
@@ -240,7 +240,9 @@ def test_firearm_rules_are_anchored_to_rulebook_and_blank_card() -> None:
     assert "远程攻击" in COC7_FIREARM_RULE_REFERENCE
     assert "瞄准" in COC7_FIREARM_RULE_REFERENCE
     assert "多发射击" in COC7_FIREARM_RULE_REFERENCE
+    assert "霰弹枪" in COC7_FIREARM_RULE_REFERENCE
     assert "B54:AJ56" in COC7_FIREARM_SHEET_REFERENCE
+    assert "武器列表!B58:I66" in COC7_FIREARM_SHEET_REFERENCE
     assert "每轮" in COC7_FIREARM_SHEET_REFERENCE
     assert "故障值" in COC7_FIREARM_SHEET_REFERENCE
 
@@ -404,6 +406,29 @@ def test_manual_weapon_rows_follow_blank_card_order_and_reject_bad_rules() -> No
         parse_manual_weapon_lines("伪造武器 | 射击（手枪） | 99 | 任意伤害")
 
 
+def test_manual_shotgun_row_round_trips_blank_card_damage_and_range_bands() -> None:
+    raw = (
+        "12 号霰弹枪（泵动） | 射击（步枪/霰弹枪） | 25 | "
+        "4D6/2D6/1D6 | 10/20/50 | 否 | 1 | 5 | 100 | 10"
+    )
+
+    weapons = parse_manual_weapon_lines(raw)
+
+    assert len(weapons) == 1
+    assert weapons[0].damage_expression == "4d6"
+    assert weapons[0].base_range_yards == 10
+    assert [
+        (band.maximum_range_yards, band.damage_expression)
+        for band in weapons[0].range_damage_bands
+    ] == [(10, "4d6"), (20, "2d6"), (50, "1d6")]
+    assert format_manual_weapon_lines(weapons) == raw.replace("D", "d")
+    with pytest.raises(ValueError):
+        parse_manual_weapon_lines(
+            "坏霰弹枪 | 射击（步枪/霰弹枪） | 25 | "
+            "4d6/2d6 | 10/20/50 | 否 | 1 | 5 | 100 | 10"
+        )
+
+
 def test_xlsx_weapon_row_extracts_structured_profile_and_provenance() -> None:
     sheet = XlsxSheetSnapshot(
         name="人物卡",
@@ -445,6 +470,41 @@ def test_xlsx_weapon_row_extracts_structured_profile_and_provenance() -> None:
         source_anchor="人物卡!B54:AJ54",
     )
     assert provenance["weapons.weapon-sheet-row-54"].source_anchor == "B54:AJ54"
+
+
+def test_xlsx_shotgun_row_extracts_range_dependent_damage_profile() -> None:
+    sheet = XlsxSheetSnapshot(
+        name="人物卡",
+        merged_ranges=[],
+        cells={
+            "B55": XlsxCellSnapshot("12 号霰弹枪（泵动）"),
+            "M55": XlsxCellSnapshot("射击（步枪/霰弹枪）"),
+            "Q55": XlsxCellSnapshot("25"),
+            "W55": XlsxCellSnapshot("4D6/2D6/1D6"),
+            "AA55": XlsxCellSnapshot("10/20/50"),
+            "AC55": XlsxCellSnapshot("×"),
+            "AE55": XlsxCellSnapshot("1"),
+            "AG55": XlsxCellSnapshot("5"),
+            "AJ55": XlsxCellSnapshot("100"),
+        },
+    )
+
+    weapons, ambiguities, provenance = (
+        KnowledgeIngestor._extract_integrated_workbook_weapons(
+            sheet,
+            source_workbook="COC七版规则空白卡.xlsx",
+        )
+    )
+
+    assert ambiguities == []
+    assert len(weapons) == 1
+    assert weapons[0].damage_expression == "4d6"
+    assert weapons[0].base_range_yards == 10
+    assert [
+        (band.maximum_range_yards, band.damage_expression)
+        for band in weapons[0].range_damage_bands
+    ] == [(10, "4d6"), (20, "2d6"), (50, "1d6")]
+    assert provenance["weapons.weapon-sheet-row-55"].source_anchor == "B55:AJ55"
 
 
 def test_weapon_runtime_schema_rejects_mismatched_state_key() -> None:
@@ -512,6 +572,110 @@ def test_keeper_distance_and_card_backed_single_shot_mutate_once(
             ),
         )
     assert _get_snapshot(client, session_id) == after
+
+
+def test_investigator_shotgun_uses_target_distance_damage_band(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shotgun = {
+        **_weapon(capacity=5, reserve=10, attacks_per_round="1"),
+        "name": "12 号霰弹枪（泵动）",
+        "skill_name": "射击（步枪/霰弹枪）",
+        "damage_expression": "4d6",
+        "base_range_yards": 10,
+        "range_damage_bands": [
+            {"maximum_range_yards": 10, "damage_expression": "4d6"},
+            {"maximum_range_yards": 20, "damage_expression": "2d6"},
+            {"maximum_range_yards": 50, "damage_expression": "1d6"},
+        ],
+        "impaling": False,
+    }
+    rolled_expressions: list[str] = []
+
+    def roll_damage(
+        expression: str,
+        *,
+        db_expression: str | None = None,
+        seed: int | None = None,
+    ) -> int:
+        assert db_expression is None
+        assert seed is None
+        rolled_expressions.append(expression)
+        return 5
+
+    monkeypatch.setattr(session_service_module, "roll_damage_expression", roll_damage)
+    session_id, version = _start_session(
+        client,
+        distance_feet=60,
+        weapon_payload=shotgun,
+    )
+    player_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert player_page.status_code == 200
+    assert "伤害 4d6/2d6/1d6" in player_page.text
+    assert "射程 10/20/50 码" in player_page.text
+    assert "霰弹枪按人物卡的配对射程档自动选择伤害" in player_page.text
+    _use_rolls(client, 30)
+
+    response = client.app.state.session_service.perform_investigator_npc_firearm_attack(
+        session_id,
+        InvestigatorNpcFirearmAttackRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=WEAPON_ID,
+            expected_state_version=version,
+        ),
+    )
+
+    assert response.range_band == FirearmRangeBand.LONG
+    assert response.required_outcome == RollOutcome.HARD_SUCCESS
+    assert response.damage_expression == "2d6"
+    assert response.damage_range_maximum_yards == 20
+    assert response.final_damage == 5
+    assert rolled_expressions == ["2d6"]
+    event = _get_snapshot(client, session_id)["timeline"][-1]
+    assert event["structured_payload"]["damage_expression"] == "2d6"
+    assert event["structured_payload"]["damage_range_maximum_yards"] == 20
+    assert "按 20 码档结算 2d6 伤害" in event["text"]
+
+
+def test_shotgun_beyond_card_maximum_range_fails_without_mutation(
+    client: TestClient,
+) -> None:
+    shotgun = {
+        **_weapon(capacity=5, reserve=10, attacks_per_round="1"),
+        "name": "12 号霰弹枪（泵动）",
+        "skill_name": "射击（步枪/霰弹枪）",
+        "damage_expression": "4d6",
+        "base_range_yards": 10,
+        "range_damage_bands": [
+            {"maximum_range_yards": 10, "damage_expression": "4d6"},
+            {"maximum_range_yards": 20, "damage_expression": "2d6"},
+            {"maximum_range_yards": 50, "damage_expression": "1d6"},
+        ],
+        "impaling": False,
+    }
+    session_id, version = _start_session(
+        client,
+        distance_feet=151,
+        weapon_payload=shotgun,
+    )
+    before = _get_snapshot(client, session_id)
+
+    with pytest.raises(ValueError, match="分段表"):
+        client.app.state.session_service.perform_investigator_npc_firearm_attack(
+            session_id,
+            InvestigatorNpcFirearmAttackRequest(
+                actor_id="investigator-1",
+                target_npc_id=NPC_ID,
+                weapon_id=WEAPON_ID,
+                expected_state_version=version,
+            ),
+        )
+
+    assert _get_snapshot(client, session_id) == before
 
 
 def test_full_action_aim_persists_until_next_matching_shot_then_is_consumed(

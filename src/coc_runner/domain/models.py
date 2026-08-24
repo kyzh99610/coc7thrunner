@@ -40,6 +40,11 @@ from coc_runner.domain.dice import (
     OpposedCheckResolution,
     RollOutcome,
 )
+from coc_runner.domain.firearm_profiles import (
+    FIREARM_DAMAGE_EXPRESSION_PATTERN,
+    FirearmDamageBand,
+    validate_firearm_damage_bands,
+)
 from coc_runner.domain.recovery import RecoveryRestQuality, WoundRecoveryTrack
 from coc_runner.domain.investigator_finances import (
     InvestigatorFinancialEra,
@@ -304,9 +309,14 @@ class CharacterWeaponProfile(BaseModel):
     damage_expression: str = Field(
         min_length=1,
         max_length=40,
-        pattern=r"^(?:\d+[dD]\d+|\d+)(?:[+-](?:\d+[dD]\d+|\d+))*$",
+        pattern=FIREARM_DAMAGE_EXPRESSION_PATTERN,
     )
     base_range_yards: int = Field(ge=1, le=5000)
+    range_damage_bands: list[FirearmDamageBand] = Field(
+        default_factory=list,
+        max_length=3,
+        exclude_if=lambda value: not value,
+    )
     impaling: bool = False
     attacks_per_round: str = Field(default="1", min_length=1, max_length=20)
     magazine_capacity: int = Field(ge=1, le=500)
@@ -325,6 +335,15 @@ class CharacterWeaponProfile(BaseModel):
     @classmethod
     def normalize_weapon_damage_expression(cls, value: object) -> object:
         return value.strip().lower() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_range_damage_profile(self) -> "CharacterWeaponProfile":
+        validate_firearm_damage_bands(
+            damage_expression=self.damage_expression,
+            base_range_yards=self.base_range_yards,
+            range_damage_bands=self.range_damage_bands,
+        )
+        return self
 
 
 class Character(BaseModel):
@@ -845,9 +864,14 @@ class ScenarioNpcFirearmProfile(BaseModel):
     damage_expression: str = Field(
         min_length=1,
         max_length=40,
-        pattern=r"^(?:\d+[dD]\d+|\d+)(?:[+-](?:\d+[dD]\d+|\d+))*$",
+        pattern=FIREARM_DAMAGE_EXPRESSION_PATTERN,
     )
     base_range_yards: int = Field(ge=1, le=5000)
+    range_damage_bands: list[FirearmDamageBand] = Field(
+        default_factory=list,
+        max_length=3,
+        exclude_if=lambda value: not value,
+    )
     impaling: bool = False
     attacks_per_round: str = Field(default="1", min_length=1, max_length=20)
     magazine_capacity: int = Field(ge=1, le=500)
@@ -873,9 +897,14 @@ class ScenarioNpcFirearmProfile(BaseModel):
         return value.strip().lower() if isinstance(value, str) else value
 
     @model_validator(mode="after")
-    def validate_loaded_ammo(self) -> "ScenarioNpcFirearmProfile":
+    def validate_firearm_profile(self) -> "ScenarioNpcFirearmProfile":
         if self.starting_loaded_ammo > self.magazine_capacity:
             raise ValueError("NPC firearm loaded ammo cannot exceed magazine capacity")
+        validate_firearm_damage_bands(
+            damage_expression=self.damage_expression,
+            base_range_yards=self.base_range_yards,
+            range_damage_bands=self.range_damage_bands,
+        )
         return self
 
 
@@ -3389,6 +3418,7 @@ class InvestigatorNpcFirearmAttackResponse(BaseModel):
     malfunctioned: bool = False
     ammo_remaining: int = Field(ge=0, le=500)
     damage_expression: str | None = None
+    damage_range_maximum_yards: int | None = Field(default=None, ge=1, le=5000)
     final_damage: int = Field(default=0, ge=0)
     target_condition_label: str
     target_defeated: bool = False
@@ -3596,6 +3626,8 @@ class InvestigatorNpcFirearmResponse(BaseModel):
     multiple_shot_penalty_applied: bool = False
     success: bool
     malfunctioned: bool = False
+    damage_expression: str | None = None
+    damage_range_maximum_yards: int | None = Field(default=None, ge=1, le=5000)
     final_damage: int = Field(default=0, ge=0)
     hp_before: int | None = Field(default=None, ge=0)
     hp_after: int | None = Field(default=None, ge=0)

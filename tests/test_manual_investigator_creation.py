@@ -516,6 +516,10 @@ def test_manual_investigator_page_exposes_rules_template_and_four_editable_start
     assert "第三章" in html
     assert "COC七版规则空白卡.xlsx" in html
     assert "属性 → 职业与技能 → 背景 → Keeper 复核" in html
+    assert "4d6/2d6/1d6" in html
+    assert "10/20/50" in html
+    assert "最多三次离散射击" in html
+    assert "系统当前只执行单发" not in html
     for label in (
         "现场调查员",
         "档案研究员",
@@ -538,6 +542,26 @@ def test_manual_investigator_page_exposes_rules_template_and_four_editable_start
         "Keeper 明确覆盖技能规则",
     ):
         assert label in html
+
+
+def test_manual_investigator_preview_displays_shotgun_damage_and_range_bands(
+    client: TestClient,
+) -> None:
+    values = _form(creation_request_id="7" * 32)
+    values["weapons_text"] = (
+        "12 号霰弹枪（泵动） | 射击（步枪/霰弹枪） | 25 | "
+        "4d6/2d6/1d6 | 10/20/50 | 否 | 1 | 5 | 100 | 10"
+    )
+
+    response = client.post(
+        "/app/investigators/new",
+        data={**values, "intent": "preview"},
+    )
+
+    assert response.status_code == 200
+    assert "12 号霰弹枪（泵动）" in response.text
+    assert "4d6/2d6/1d6" in response.text
+    assert "射程 10/20/50 码" in response.text
 
 
 def test_preview_is_escaped_and_does_not_write_knowledge_source(
