@@ -26,20 +26,26 @@ from coc_runner.domain.combat import (
     COC7_COMBAT_RULE_REFERENCE,
     COC7_COMBAT_SHEET_REFERENCE,
     COC7_FIREARM_RULE_REFERENCE,
+    COC7_MELEE_WEAPON_RULE_REFERENCE,
+    COC7_MELEE_WEAPON_SHEET_REFERENCE,
     CombatActorKind,
     CombatEndReason,
     CombatStatus,
     FirearmDefenseChoice,
     FirearmDiceModifiers,
+    MeleeDamageBonusMode,
     NpcAttackMode,
     NpcCombatStatus,
     firearm_outcome_meets_required_level,
     firearm_roll_malfunctions,
+    compose_melee_damage_expression,
+    melee_impaling_extra_damage_expression,
     resolve_firearm_attack_parameters,
     resolve_firearm_dice_modifiers,
     resolve_firearm_max_shots_per_round,
     resolve_investigator_combat_skill_value,
     resolve_investigator_firearm_skill_value,
+    resolve_investigator_melee_weapon_skill_value,
 )
 from coc_runner.domain.character_state_adjustment import (
     CHARACTER_STATE_ADJUSTMENT_HOUSE_RULE_REFERENCE,
@@ -127,6 +133,7 @@ from coc_runner.domain.models import (
     BeatCondition,
     BehaviorPrecedent,
     CharacterAttributes,
+    CharacterMeleeWeaponProfile,
     CharacterWeaponProfile,
     CharacterStatEffect,
     ChaseActionRecord,
@@ -626,6 +633,7 @@ class SessionService:
         "participant.character.attributes",
         "participant.character.skills",
         "participant.character.weapons",
+        "participant.character.melee_weapons",
         "participant.character.starting_luck",
         "participant.character.notes",
         "participant.imported_character_source_id",
@@ -7780,12 +7788,40 @@ class SessionService:
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
             raise ConflictError(f"{npc.name} 已失去战斗能力。")
         attacker_state = session.character_states.get(attacker.actor_id)
-        attack_label = "格斗（斗殴）"
-        attack_target_value = self._require_character_combat_skill(
-            attacker,
-            attacker_state,
-            attack_label,
-        )
+        selected_weapon: CharacterMeleeWeaponProfile | None = None
+        if request.weapon_id is not None:
+            selected_weapon = next(
+                (
+                    weapon
+                    for weapon in attacker.character.melee_weapons
+                    if weapon.weapon_id == request.weapon_id
+                ),
+                None,
+            )
+            if selected_weapon is None:
+                raise ValueError("所选近战武器不属于当前调查员的人物卡。")
+        if selected_weapon is None:
+            weapon_name = "徒手"
+            attack_label = "格斗（斗殴）"
+            attack_target_value = self._require_character_combat_skill(
+                attacker,
+                attacker_state,
+                attack_label,
+            )
+            base_damage_expression = "1d3"
+            damage_bonus_mode = MeleeDamageBonusMode.FULL
+            impaling = False
+        else:
+            weapon_name = selected_weapon.name
+            attack_label = selected_weapon.skill_name
+            attack_target_value = resolve_investigator_melee_weapon_skill_value(
+                skill_name=selected_weapon.skill_name,
+                skills=self._current_skill_scores(attacker, attacker_state),
+                card_skill_value=selected_weapon.card_skill_value,
+            )
+            base_damage_expression = selected_weapon.damage_expression
+            damage_bonus_mode = selected_weapon.damage_bonus_mode
+            impaling = selected_weapon.impaling
         self._clear_character_firearm_aim(attacker_state)
         defense_label = "闪避"
         defense_target_value = profile.dodge
@@ -7809,22 +7845,45 @@ class SessionService:
 
         final_damage = 0
         damage_expression: str | None = None
+        extreme_damage_applied = False
+        impaling_extra_damage_applied = False
         if attack_resolution == AttackResolution.HIT:
-            damage_expression = "1d3+db"
-            raw_damage = roll_damage_expression(
-                damage_expression,
-                db_expression=compute_damage_bonus_expression(
-                    strength=attacker.character.attributes.strength,
-                    size=attacker.character.attributes.size,
-                ),
+            damage_expression = compose_melee_damage_expression(
+                damage_expression=base_damage_expression,
+                damage_bonus_mode=damage_bonus_mode,
             )
+            damage_bonus_expression = compute_damage_bonus_expression(
+                strength=attacker.character.attributes.strength,
+                size=attacker.character.attributes.size,
+            )
+            extreme_damage_applied = dice_result.roll.outcome in {
+                RollOutcome.CRITICAL_SUCCESS,
+                RollOutcome.EXTREME_SUCCESS,
+            }
+            if extreme_damage_applied:
+                raw_damage = maximum_damage_expression(
+                    damage_expression,
+                    db_expression=damage_bonus_expression,
+                )
+                if impaling:
+                    raw_damage += roll_damage_expression(
+                        melee_impaling_extra_damage_expression(
+                            base_damage_expression
+                        )
+                    )
+                    impaling_extra_damage_applied = True
+            else:
+                raw_damage = roll_damage_expression(
+                    damage_expression,
+                    db_expression=damage_bonus_expression,
+                )
             final_damage = max(0, raw_damage - profile.armor_value)
             self._apply_npc_combat_damage(npc_runtime, final_damage)
         condition_label = self._npc_combat_condition_label(npc_runtime.combat_status)
         combat.current_turn_action_recorded = True
         current_time = datetime.now(timezone.utc)
         event_text = (
-            f"{attacker.display_name} 向 {npc.name} 发起近战攻击："
+            f"{attacker.display_name} 使用 {weapon_name} 向 {npc.name} 发起近战攻击："
             f"{self._attack_resolution_public_label(attack_resolution)}"
         )
         if final_damage:
@@ -7841,10 +7900,19 @@ class SessionService:
                 structured_payload={
                     "control_type": "investigator_npc_melee_attack",
                     "target_npc_id": npc.npc_id,
+                    "weapon_id": selected_weapon.weapon_id if selected_weapon else None,
+                    "weapon_name": weapon_name,
+                    "attack_label": attack_label,
                     "attack_resolution": attack_resolution.value,
+                    "damage_expression": damage_expression,
+                    "damage_bonus_mode": damage_bonus_mode.value,
+                    "impaling": impaling,
+                    "extreme_damage_applied": extreme_damage_applied,
+                    "impaling_extra_damage_applied": impaling_extra_damage_applied,
                     "final_damage": final_damage,
                     "target_condition": npc_runtime.combat_status.value,
-                    "rules_reference": COC7_COMBAT_RULE_REFERENCE,
+                    "rules_reference": COC7_MELEE_WEAPON_RULE_REFERENCE,
+                    "character_sheet_reference": COC7_MELEE_WEAPON_SHEET_REFERENCE,
                 },
                 is_authoritative=True,
                 language_preference=effective_language,
@@ -7859,7 +7927,14 @@ class SessionService:
                 session_version=expected_version + 1,
                 details={
                     "combat_action": "investigator_npc_melee_attack",
+                    "weapon_id": selected_weapon.weapon_id if selected_weapon else None,
+                    "weapon_name": weapon_name,
                     "attack_resolution": attack_resolution.value,
+                    "damage_expression": damage_expression,
+                    "damage_bonus_mode": damage_bonus_mode.value,
+                    "impaling": impaling,
+                    "extreme_damage_applied": extreme_damage_applied,
+                    "impaling_extra_damage_applied": impaling_extra_damage_applied,
                     "final_damage": final_damage,
                     "target_condition": npc_runtime.combat_status.value,
                 },
@@ -7882,6 +7957,8 @@ class SessionService:
             language_preference=effective_language,
             target_npc_id=npc.npc_id,
             target_npc_name=npc.name,
+            weapon_id=selected_weapon.weapon_id if selected_weapon else None,
+            weapon_name=weapon_name,
             attack_label=attack_label,
             attack_target_value=attack_target_value,
             defense_mode=AttackDefenseMode.DODGE,
@@ -7892,6 +7969,10 @@ class SessionService:
             attack_resolution=attack_resolution,
             success=attack_resolution == AttackResolution.HIT,
             damage_expression=damage_expression,
+            damage_bonus_mode=damage_bonus_mode,
+            impaling=impaling,
+            extreme_damage_applied=extreme_damage_applied,
+            impaling_extra_damage_applied=impaling_extra_damage_applied,
             final_damage=final_damage,
             target_condition_label=condition_label,
             target_defeated=npc_runtime.combat_status == NpcCombatStatus.DEFEATED,
@@ -22304,6 +22385,15 @@ class SessionService:
                 sync_policy=sync_policy,
             )
         )
+        (
+            imported_melee_weapons,
+            melee_weapons_applied,
+            conflicting_melee_weapon_ids,
+        ) = self._resolve_imported_melee_weapon_profiles(
+            current_weapons=participant.character.melee_weapons,
+            imported_weapons=extraction.melee_weapons,
+            sync_policy=sync_policy,
+        )
         participant.display_name = extraction.investigator_name
         participant.imported_character_source_id = source.source_id
         participant.character = participant.character.model_copy(
@@ -22318,6 +22408,7 @@ class SessionService:
                     else dict(participant.character.skills)
                 ),
                 "weapons": imported_weapons,
+                "melee_weapons": imported_melee_weapons,
                 "starting_luck": self._resolve_imported_luck_value(
                     extraction.derived_stats.get("luck"),
                     participant.character.starting_luck,
@@ -22347,10 +22438,19 @@ class SessionService:
             report.applied_fields.append("participant.character.weapons")
         else:
             report.skipped_fields.append("participant.character.weapons")
+        if melee_weapons_applied:
+            report.applied_fields.append("participant.character.melee_weapons")
+        else:
+            report.skipped_fields.append("participant.character.melee_weapons")
         if conflicting_weapon_ids:
             report.warnings.append(
                 "合并导入保留了会话中已有的同 ID 武器配置，避免覆盖当前弹药状态："
                 + "、".join(conflicting_weapon_ids)
+            )
+        if conflicting_melee_weapon_ids:
+            report.warnings.append(
+                "合并导入保留了会话中已有的同 ID 近战武器配置："
+                + "、".join(conflicting_melee_weapon_ids)
             )
         character_state.core_stat_baseline = dict(extraction.core_stats)
         character_state.skill_baseline = dict(extraction.skills)
@@ -22506,6 +22606,35 @@ class SessionService:
         imported_weapons: list[CharacterWeaponProfile],
         sync_policy: CharacterImportSyncPolicy,
     ) -> tuple[list[CharacterWeaponProfile], bool, list[str]]:
+        if sync_policy in {
+            CharacterImportSyncPolicy.INITIALIZE_IF_MISSING,
+            CharacterImportSyncPolicy.FORCE_REPLACE,
+        }:
+            return list(imported_weapons), True, []
+        if sync_policy == CharacterImportSyncPolicy.REFRESH_STATIC_FIELDS_ONLY:
+            return list(current_weapons), False, []
+
+        merged = list(current_weapons)
+        current_by_id = {weapon.weapon_id: weapon for weapon in current_weapons}
+        conflicting_weapon_ids: list[str] = []
+        applied = False
+        for weapon in imported_weapons:
+            current = current_by_id.get(weapon.weapon_id)
+            if current is None:
+                merged.append(weapon)
+                current_by_id[weapon.weapon_id] = weapon
+                applied = True
+            elif current != weapon:
+                conflicting_weapon_ids.append(weapon.weapon_id)
+        return merged, applied, conflicting_weapon_ids
+
+    @staticmethod
+    def _resolve_imported_melee_weapon_profiles(
+        *,
+        current_weapons: list[CharacterMeleeWeaponProfile],
+        imported_weapons: list[CharacterMeleeWeaponProfile],
+        sync_policy: CharacterImportSyncPolicy,
+    ) -> tuple[list[CharacterMeleeWeaponProfile], bool, list[str]]:
         if sync_policy in {
             CharacterImportSyncPolicy.INITIALIZE_IF_MISSING,
             CharacterImportSyncPolicy.FORCE_REPLACE,

@@ -434,6 +434,7 @@ class KnowledgeService:
             "derived_stats",
             "skills",
             "weapons",
+            "melee_weapons",
             "starting_inventory",
             "background_traits",
             "secrets",

@@ -25,6 +25,10 @@ from coc_runner.domain.investigator_finances import (
     COC7_INVESTIGATOR_FINANCIAL_RULE_REFERENCE,
 )
 from coc_runner.domain.dice import compute_damage_bonus_expression
+from coc_runner.domain.combat import (
+    format_melee_damage_profile,
+    parse_melee_damage_profile,
+)
 from coc_runner.domain.firearm_profiles import (
     format_firearm_damage_profile,
     parse_firearm_damage_profile,
@@ -32,6 +36,7 @@ from coc_runner.domain.firearm_profiles import (
 from coc_runner.domain.models import (
     Character,
     CharacterAttributes,
+    CharacterMeleeWeaponProfile,
     CharacterWeaponProfile,
     LanguagePreference,
     VisibilityScope,
@@ -98,6 +103,10 @@ class ManualInvestigatorDraft(BaseModel):
     )
     starting_inventory: list[str] = Field(default_factory=list, max_length=30)
     weapons: list[CharacterWeaponProfile] = Field(default_factory=list, max_length=12)
+    melee_weapons: list[CharacterMeleeWeaponProfile] = Field(
+        default_factory=list,
+        max_length=12,
+    )
     personal_description: str | None = Field(default=None, max_length=600)
     ideology_and_beliefs: str | None = Field(default=None, max_length=600)
     significant_people: str | None = Field(default=None, max_length=600)
@@ -223,6 +232,7 @@ class ManualInvestigatorPreview(BaseModel):
     skill_count: int = Field(ge=3)
     inventory_count: int = Field(ge=0)
     weapon_count: int = Field(default=0, ge=0)
+    melee_weapon_count: int = Field(default=0, ge=0)
     public_background: str | None = None
     player_private_notes_present: bool = False
     keeper_secret_present: bool = False
@@ -539,6 +549,111 @@ def format_manual_weapon_lines(weapons: list[CharacterWeaponProfile]) -> str:
     return "\n".join(rows)
 
 
+def parse_manual_melee_weapon_lines(
+    raw_value: str,
+) -> list[CharacterMeleeWeaponProfile]:
+    """Parse reviewed melee rows using the blank-card public fields."""
+
+    weapons: list[CharacterMeleeWeaponProfile] = []
+    for line_number, raw_line in enumerate(raw_value.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = [part.strip() for part in line.split("|")]
+        if len(parts) != 5:
+            raise ValueError(
+                _creation_error(
+                    "manual_character_melee_weapon_line_invalid",
+                    (
+                        f"近战武器第 {line_number} 行必须填写 5 列："
+                        "名称 | 技能 | 成功率 | 伤害 | 贯穿。"
+                    ),
+                    line_number=line_number,
+                )
+            )
+        name, skill_name, skill_value_text, damage_notation, impaling_text = parts
+        if not name or not skill_name or not skill_value_text.isdigit():
+            raise ValueError(
+                _creation_error(
+                    "manual_character_melee_weapon_line_invalid",
+                    f"近战武器第 {line_number} 行缺少名称、技能或整数成功率。",
+                    line_number=line_number,
+                )
+            )
+        normalized_impaling = impaling_text.casefold()
+        if normalized_impaling not in {
+            "是",
+            "否",
+            "yes",
+            "no",
+            "true",
+            "false",
+            "1",
+            "0",
+        }:
+            raise ValueError(
+                _creation_error(
+                    "manual_character_melee_weapon_impaling_invalid",
+                    f"近战武器第 {line_number} 行的贯穿字段必须填写“是”或“否”。",
+                    line_number=line_number,
+                )
+            )
+        try:
+            damage_profile = parse_melee_damage_profile(damage_notation)
+            weapons.append(
+                CharacterMeleeWeaponProfile(
+                    weapon_id=f"manual-melee-weapon-{line_number}",
+                    name=name,
+                    skill_name=skill_name,
+                    card_skill_value=int(skill_value_text),
+                    damage_expression=damage_profile.damage_expression,
+                    damage_bonus_mode=damage_profile.damage_bonus_mode,
+                    impaling=normalized_impaling in {"是", "yes", "true", "1"},
+                    source_anchor=f"manual_melee_weapon_line_{line_number}",
+                )
+            )
+        except ValueError as exc:
+            raise ValueError(
+                _creation_error(
+                    "manual_character_melee_weapon_rule_invalid",
+                    (
+                        f"近战武器第 {line_number} 行含有未实现的伤害语义；"
+                        "当前只接受普通伤害骰、常数、DB 或半DB。"
+                    ),
+                    line_number=line_number,
+                )
+            ) from exc
+    if len(weapons) > 12:
+        raise ValueError(
+            _creation_error(
+                "manual_character_melee_weapons_too_many",
+                "人物卡最多保存 12 项近战武器。",
+                weapon_count=len(weapons),
+            )
+        )
+    return weapons
+
+
+def format_manual_melee_weapon_lines(
+    weapons: list[CharacterMeleeWeaponProfile],
+) -> str:
+    return "\n".join(
+        " | ".join(
+            (
+                weapon.name,
+                weapon.skill_name,
+                str(weapon.card_skill_value),
+                format_melee_damage_profile(
+                    damage_expression=weapon.damage_expression,
+                    damage_bonus_mode=weapon.damage_bonus_mode,
+                ),
+                "是" if weapon.impaling else "否",
+            )
+        )
+        for weapon in weapons
+    )
+
+
 def compose_manual_public_background(draft: ManualInvestigatorDraft) -> str | None:
     sections = (
         ("个人描述", draft.personal_description),
@@ -610,6 +725,7 @@ def build_manual_investigator_preview(
         attributes=draft.attributes,
         skills=dict(draft.skills),
         weapons=list(draft.weapons),
+        melee_weapons=list(draft.melee_weapons),
         starting_luck=draft.starting_luck,
         notes=public_background,
     )
@@ -636,6 +752,7 @@ def build_manual_investigator_preview(
         skill_count=len(draft.skills),
         inventory_count=len(draft.starting_inventory),
         weapon_count=len(draft.weapons),
+        melee_weapon_count=len(draft.melee_weapons),
         public_background=public_background,
         player_private_notes_present=bool(draft.player_private_notes),
         keeper_secret_present=bool(draft.keeper_secret),
@@ -728,6 +845,10 @@ def build_manual_investigator_source(
             **provenance_base,
             source_anchor="weapons",
         ),
+        "melee_weapons": ImportFieldProvenance(
+            **provenance_base,
+            source_anchor="melee_weapons",
+        ),
         "derived_stats.hp": ImportFieldProvenance(
             **provenance_base,
             source_anchor="attributes.constitution+attributes.size",
@@ -769,6 +890,7 @@ def build_manual_investigator_source(
         derived_stats=dict(preview.derived_stats),
         skills=dict(draft.skills),
         weapons=list(draft.weapons),
+        melee_weapons=list(draft.melee_weapons),
         starting_inventory=list(draft.starting_inventory),
         background_traits=public_background,
         secrets=draft.keeper_secret,
@@ -857,6 +979,7 @@ def build_manual_investigator_source(
                 separators=(",", ":"),
             ),
             "weapon_count": str(len(draft.weapons)),
+            "melee_weapon_count": str(len(draft.melee_weapons)),
         },
         field_provenance=provenance,
         extraction_confidence=1.0,
@@ -870,6 +993,7 @@ def build_manual_investigator_source(
         "derived_stats",
         "skills",
         "weapons",
+        "melee_weapons",
     ]
     for field_name in (
         "player_name",

@@ -12,8 +12,9 @@ from pathlib import Path
 from typing import Protocol
 from xml.etree import ElementTree as ET
 
+from coc_runner.domain.combat import parse_melee_damage_profile
 from coc_runner.domain.firearm_profiles import parse_firearm_damage_profile
-from coc_runner.domain.models import CharacterWeaponProfile
+from coc_runner.domain.models import CharacterMeleeWeaponProfile, CharacterWeaponProfile
 from knowledge.schemas import (
     CharacterSheetExtraction,
     ImportFieldProvenance,
@@ -920,6 +921,12 @@ class KnowledgeIngestor:
                 source_workbook=source_path.name,
             )
         )
+        melee_weapons, ambiguous_melee_weapon_fields, melee_weapon_provenance = (
+            KnowledgeIngestor._extract_integrated_workbook_melee_weapons(
+                main_sheet,
+                source_workbook=source_path.name,
+            )
+        )
         note_fields = KnowledgeIngestor._extract_integrated_workbook_notes(
             main_sheet=main_sheet,
             summary_sheet=summary_sheet,
@@ -943,6 +950,7 @@ class KnowledgeIngestor:
 
         ambiguous_fields = list(ambiguous_skill_fields)
         ambiguous_fields.extend(ambiguous_weapon_fields)
+        ambiguous_fields.extend(ambiguous_melee_weapon_fields)
         ambiguous_fields.extend(occupation_ambiguities)
         ambiguous_fields.extend(
             KnowledgeIngestor._collect_formula_without_cached_ambiguities(
@@ -1097,6 +1105,7 @@ class KnowledgeIngestor:
         }
         field_provenance.update(skill_provenance)
         field_provenance.update(weapon_provenance)
+        field_provenance.update(melee_weapon_provenance)
         if summary_sheet is not None and note_fields["background_traits"] is not None:
             field_provenance["background_traits"] = ImportFieldProvenance(
                 source_workbook=source_path.name,
@@ -1143,6 +1152,7 @@ class KnowledgeIngestor:
             derived_stats=normalized_derived_stats,
             skills=skills,
             weapons=weapons,
+            melee_weapons=melee_weapons,
             starting_inventory=starting_inventory,
             background_traits=note_fields["background_traits"],
             secrets=note_fields["secrets"],
@@ -1585,9 +1595,13 @@ class KnowledgeIngestor:
                     source_anchor=f"人物卡!B{row_index}:AJ{row_index}",
                 )
             except (TypeError, ValueError):
-                ambiguous_fields.append(
-                    f"weapon_row_unsupported:人物卡!B{row_index}:AJ{row_index}"
-                )
+                if not KnowledgeIngestor._is_integrated_melee_weapon_row(
+                    damage_notation=str(raw_values["damage_expression"] or ""),
+                    range_notation=str(raw_values["base_range_yards"] or ""),
+                ):
+                    ambiguous_fields.append(
+                        f"weapon_row_unsupported:人物卡!B{row_index}:AJ{row_index}"
+                    )
                 continue
             weapons.append(weapon)
             field_provenance[f"weapons.{weapon.weapon_id}"] = ImportFieldProvenance(
@@ -1596,6 +1610,98 @@ class KnowledgeIngestor:
                 source_anchor=f"B{row_index}:AJ{row_index}",
             )
         return weapons, ambiguous_fields, field_provenance
+
+    @staticmethod
+    def _extract_integrated_workbook_melee_weapons(
+        main_sheet: XlsxSheetSnapshot,
+        *,
+        source_workbook: str,
+    ) -> tuple[
+        list[CharacterMeleeWeaponProfile],
+        list[str],
+        dict[str, ImportFieldProvenance],
+    ]:
+        weapons: list[CharacterMeleeWeaponProfile] = []
+        ambiguous_fields: list[str] = []
+        field_provenance: dict[str, ImportFieldProvenance] = {}
+        for row_index in range(54, 57):
+            name = KnowledgeIngestor._sheet_optional_text(main_sheet, f"B{row_index}")
+            if name is None or name in {"0", "#N/A"}:
+                continue
+            skill_name = KnowledgeIngestor._sheet_optional_text(
+                main_sheet,
+                f"M{row_index}",
+            )
+            skill_value = KnowledgeIngestor._sheet_optional_text(
+                main_sheet,
+                f"Q{row_index}",
+            )
+            damage_notation = KnowledgeIngestor._sheet_optional_text(
+                main_sheet,
+                f"W{row_index}",
+            )
+            range_notation = KnowledgeIngestor._sheet_optional_text(
+                main_sheet,
+                f"AA{row_index}",
+            )
+            if not KnowledgeIngestor._is_integrated_melee_weapon_row(
+                damage_notation=str(damage_notation or ""),
+                range_notation=str(range_notation or ""),
+            ):
+                continue
+            try:
+                damage_profile = parse_melee_damage_profile(
+                    str(damage_notation or "")
+                )
+                weapon = CharacterMeleeWeaponProfile(
+                    weapon_id=f"melee-weapon-sheet-row-{row_index}",
+                    name=name,
+                    skill_name=str(skill_name or "").strip(),
+                    card_skill_value=KnowledgeIngestor._required_positive_int_from_text(
+                        skill_value,
+                    ),
+                    damage_expression=damage_profile.damage_expression,
+                    damage_bonus_mode=damage_profile.damage_bonus_mode,
+                    impaling=KnowledgeIngestor._weapon_impaling_value(
+                        KnowledgeIngestor._sheet_optional_text(
+                            main_sheet,
+                            f"AC{row_index}",
+                        )
+                    ),
+                    source_anchor=f"人物卡!B{row_index}:AJ{row_index}",
+                )
+            except (TypeError, ValueError):
+                ambiguous_fields.append(
+                    f"melee_weapon_row_unsupported:人物卡!B{row_index}:AJ{row_index}"
+                )
+                continue
+            weapons.append(weapon)
+            field_provenance[
+                f"melee_weapons.{weapon.weapon_id}"
+            ] = ImportFieldProvenance(
+                source_workbook=source_workbook,
+                source_sheet=main_sheet.name,
+                source_anchor=f"B{row_index}:AJ{row_index}",
+            )
+        return weapons, ambiguous_fields, field_provenance
+
+    @staticmethod
+    def _is_integrated_melee_weapon_row(
+        *,
+        damage_notation: str,
+        range_notation: str,
+    ) -> bool:
+        normalized_range = re.sub(r"\s+", "", range_notation).casefold()
+        if normalized_range in {"接触", "touch", "0"}:
+            return True
+        if "英尺" in normalized_range or normalized_range.endswith("feet"):
+            return True
+        normalized_damage = re.sub(r"\s+", "", damage_notation).casefold()
+        return not normalized_range and (
+            normalized_damage.endswith("+db")
+            or normalized_damage.endswith("+半db")
+            or normalized_damage.endswith("+1/2db")
+        )
 
     @staticmethod
     def _required_positive_int_from_text(value: object) -> int:

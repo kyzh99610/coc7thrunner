@@ -564,6 +564,54 @@ def test_manual_investigator_preview_displays_shotgun_damage_and_range_bands(
     assert "射程 10/20/50 码" in response.text
 
 
+def test_manual_investigator_melee_weapons_preview_and_save_structured_card_data(
+    client: TestClient,
+) -> None:
+    values = _form(creation_request_id="6" * 32, confirmed=True)
+    values["melee_weapons_text"] = (
+        "中型刀具 | 斗殴 | 25 | 1D4+2+DB | 是\n"
+        "长鞭 | 鞭子 | 5 | 1D3+半DB | 否"
+    )
+
+    preview_response = client.post(
+        "/app/investigators/new",
+        data={**values, "intent": "preview"},
+    )
+
+    assert preview_response.status_code == 200
+    assert "已复核近战武器：2 项" in preview_response.text
+    assert "中型刀具" in preview_response.text
+    assert "1d4+2+DB" in preview_response.text
+    assert "可贯穿" in preview_response.text
+    assert "长鞭" in preview_response.text
+    assert "1d3+半DB" in preview_response.text
+
+    save_response = client.post(
+        "/app/investigators/new",
+        data={**values, "intent": "save"},
+        follow_redirects=False,
+    )
+
+    assert save_response.status_code == 303, save_response.text
+    source_id = save_response.headers["location"].rsplit("/", maxsplit=1)[-1]
+    persisted = client.app.state.knowledge_service.get_source(source_id)
+    extraction = persisted.character_sheet_extraction
+    assert extraction is not None
+    assert [weapon.name for weapon in extraction.melee_weapons] == [
+        "中型刀具",
+        "长鞭",
+    ]
+    assert extraction.melee_weapons[0].damage_expression == "1d4+2"
+    assert extraction.melee_weapons[0].damage_bonus_mode.value == "full"
+    assert extraction.melee_weapons[0].impaling is True
+    assert extraction.melee_weapons[1].damage_bonus_mode.value == "half"
+    assert extraction.source_metadata["melee_weapon_count"] == "2"
+    assert extraction.field_provenance["melee_weapons"].source_anchor == (
+        "melee_weapons"
+    )
+    assert "melee_weapons" in persisted.character_sheet_review.reliably_extracted_fields
+
+
 def test_preview_is_escaped_and_does_not_write_knowledge_source(
     client: TestClient,
 ) -> None:

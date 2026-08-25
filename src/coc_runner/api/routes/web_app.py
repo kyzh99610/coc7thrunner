@@ -84,6 +84,7 @@ from coc_runner.application.investigator_creation import (
     build_manual_investigator_preview,
     format_manual_skill_allocation_lines,
     parse_manual_inventory_lines,
+    parse_manual_melee_weapon_lines,
     parse_manual_skill_allocation_lines,
     parse_manual_weapon_lines,
 )
@@ -115,14 +116,18 @@ from coc_runner.domain.combat import (
     COC7_COMBAT_SHEET_REFERENCE,
     COC7_FIREARM_RULE_REFERENCE,
     COC7_FIREARM_SHEET_REFERENCE,
+    COC7_MELEE_WEAPON_RULE_REFERENCE,
+    COC7_MELEE_WEAPON_SHEET_REFERENCE,
     CombatActorKind,
     CombatEndReason,
     CombatStatus,
     NpcAttackMode,
     NpcCombatStatus,
     resolve_firearm_max_shots_per_round,
+    format_melee_damage_profile,
     resolve_investigator_combat_skill_value,
     resolve_investigator_firearm_skill_value,
+    resolve_investigator_melee_weapon_skill_value,
 )
 from coc_runner.domain.character_state_adjustment import (
     CHARACTER_STATE_ADJUSTMENT_HOUSE_RULE_REFERENCE,
@@ -203,6 +208,7 @@ from coc_runner.domain.models import (
     AuditActionType,
     ClearSanAftermathRequest,
     CharacterAttributes,
+    CharacterMeleeWeaponProfile,
     CharacterWeaponProfile,
     CloseDevelopmentPhaseRequest,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
@@ -8770,6 +8776,7 @@ _MANUAL_INVESTIGATOR_TEXT_FIELDS: tuple[str, ...] = (
     "skills_text",
     "inventory_text",
     "weapons_text",
+    "melee_weapons_text",
     "personal_description",
     "ideology_and_beliefs",
     "significant_people",
@@ -8923,6 +8930,7 @@ def _default_manual_investigator_form_values(
             _MANUAL_INVESTIGATOR_PRESET_INVENTORY.get(preset_id, [])
         ),
         "weapons_text": _MANUAL_INVESTIGATOR_PRESET_WEAPONS.get(preset_id, ""),
+        "melee_weapons_text": "",
         "personal_description": "",
         "ideology_and_beliefs": "",
         "significant_people": "",
@@ -9067,6 +9075,9 @@ def _build_manual_investigator_draft_from_form(
         weapons=parse_manual_weapon_lines(
             str(values.get("weapons_text") or "")
         ),
+        melee_weapons=parse_manual_melee_weapon_lines(
+            str(values.get("melee_weapons_text") or "")
+        ),
         personal_description=str(values.get("personal_description") or ""),
         ideology_and_beliefs=str(values.get("ideology_and_beliefs") or ""),
         significant_people=str(values.get("significant_people") or ""),
@@ -9115,6 +9126,21 @@ def _render_manual_weapon_preview_item(weapon: CharacterWeaponProfile) -> str:
     )
 
 
+def _render_manual_melee_weapon_preview_item(
+    weapon: CharacterMeleeWeaponProfile,
+) -> str:
+    damage_notation = format_melee_damage_profile(
+        damage_expression=weapon.damage_expression,
+        damage_bonus_mode=weapon.damage_bonus_mode,
+    )
+    impaling_label = "可贯穿" if weapon.impaling else "不贯穿"
+    return (
+        f"<li>{escape(weapon.name)} · {escape(weapon.skill_name)} "
+        f"{weapon.card_skill_value} · {escape(damage_notation)} · "
+        f"{impaling_label}</li>"
+    )
+
+
 def _render_manual_investigator_preview(
     preview: ManualInvestigatorPreview,
 ) -> str:
@@ -9153,6 +9179,10 @@ def _render_manual_investigator_preview(
         _render_manual_weapon_preview_item(weapon)
         for weapon in preview.character.weapons
     ) or "<li>未登记武器；战斗中不会出现人物卡驱动的射击按钮。</li>"
+    melee_weapon_items = "".join(
+        _render_manual_melee_weapon_preview_item(weapon)
+        for weapon in preview.character.melee_weapons
+    ) or "<li>未登记近战武器；仍可使用徒手格斗。</li>"
     budget = preview.skill_point_budget
     budget_status_label = {
         SkillPointBudgetStatus.WITHIN_BUDGET: "预算内",
@@ -9308,6 +9338,7 @@ def _render_manual_investigator_preview(
             <ul class="meta-list">
               <li>开局装备：{escape(str(preview.inventory_count))} 项</li>
               <li>已复核武器：{escape(str(preview.weapon_count))} 项</li>
+              <li>已复核近战武器：{escape(str(preview.melee_weapon_count))} 项</li>
               <li>调查员私有备注：{'已填写' if preview.player_private_notes_present else '未填写'}</li>
               <li>Keeper-only 秘密：{'已填写' if preview.keeper_secret_present else '未填写'}</li>
             </ul>
@@ -9317,6 +9348,11 @@ def _render_manual_investigator_preview(
           <h3>武器栏（人物卡驱动）</h3>
           <ul class="meta-list">{weapon_items}</ul>
           <p class="helper">技能值、伤害、射程、装弹量与故障值会进入受监督战斗；行动时不能手填或覆盖。</p>
+        </article>
+        <article class="list-card">
+          <h3>近战武器栏（人物卡驱动）</h3>
+          <ul class="meta-list">{melee_weapon_items}</ul>
+          <p class="helper">技能、伤害骰、全/半 DB 与贯穿来自已复核人物卡；燃烧、眩晕等未建模特殊效果会拒绝保存。</p>
         </article>
       </section>
     """
@@ -9489,6 +9525,10 @@ def _render_manual_investigator_creation_page(
                 <textarea name="weapons_text" rows="6" maxlength="4000">{escape(str(values.get('weapons_text') or ''))}</textarea>
               </label>
               <p class="helper">顺序与空白人物卡一致：名称 | 技能 | 成功率 | 伤害 | 射程（码） | 贯穿（是/否） | 每轮 | 装弹量 | 故障值 | 备用弹药。普通示例：.32 左轮手枪 | 射击（手枪） | 20 | 1d8 | 15 | 是 | 1(3) | 6 | 100 | 6。霰弹枪可按卡面填写配对分段，例如：12 号霰弹枪（泵动） | 射击（步枪/霰弹枪） | 25 | 4d6/2d6/1d6 | 10/20/50 | 否 | 1 | 5 | 100 | 10。系统支持每轮栏中的最多三次离散射击；自动武器模式尚未实现，备用弹药必须明确登记。</p>
+              <label>近战武器栏（每行一项，使用竖线分隔）
+                <textarea name="melee_weapons_text" rows="6" maxlength="3000">{escape(str(values.get('melee_weapons_text') or ''))}</textarea>
+              </label>
+              <p class="helper">顺序：名称 | 技能 | 成功率 | 伤害 | 贯穿（是/否）。例如：中型刀具 | 斗殴 | 25 | 1d4+2+DB | 是；长鞭 | 鞭子 | 5 | 1d3+半DB | 否。极难成功会按规则取武器与伤害加值最大值；可贯穿武器再额外掷一次武器伤害骰。燃烧、眩晕等未建模特殊效果会 fail-closed，不能作为普通伤害保存。</p>
             </fieldset>
             <fieldset>
               <legend>背景</legend>
@@ -9538,6 +9578,8 @@ def _render_manual_investigator_creation_page(
                   <li>财务参考：{escape(MANUAL_INVESTIGATOR_FINANCIAL_RULE_REFERENCE)}</li>
                   <li>字段模板：{escape(MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE)}</li>
                   <li>空白卡对应列：初始 + 职业 + 兴趣 = 最终技能值；武器栏对应名称、技能、成功率、伤害、射程、贯穿、次数、装弹量与故障值。</li>
+                  <li>近战规则：{escape(COC7_MELEE_WEAPON_RULE_REFERENCE)}</li>
+                  <li>近战模板：{escape(COC7_MELEE_WEAPON_SHEET_REFERENCE)}</li>
                   <li>顺序：属性 → 职业与技能 → 背景 → Keeper 复核。</li>
                   <li>保存后只会写入当前项目配置的本地 DB；不会调用 provider。</li>
                 </ul>
@@ -17734,10 +17776,12 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
             lines=[
                 str(payload.get("message") or ""),
                 f"目标：{payload.get('target_npc_name') or '—'}",
+                f"武器：{payload.get('weapon_name') or '徒手'}",
                 f"人物卡攻击值：{payload.get('attack_label') or '格斗（斗殴）'} {payload.get('attack_target_value') or '—'}",
                 f"你的掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
                 f"目标防御掷骰：{defender_roll.get('total') or '—'} / {_roll_outcome_label(defender_roll.get('outcome'))}",
                 f"结果：{_attack_resolution_label(payload.get('attack_resolution'))}",
+                f"伤害公式：{payload.get('damage_expression') or '—'} · 极难伤害 {_bool_label(payload.get('extreme_damage_applied'))} · 贯穿追加 {_bool_label(payload.get('impaling_extra_damage_applied'))}",
                 f"伤害：{payload.get('final_damage') or 0} · 目标状态：{payload.get('target_condition_label') or '—'}",
                 "目标的精确 HP 与战斗数值只在 Keeper 视图中显示。",
             ],
@@ -18609,6 +18653,11 @@ def _render_investigator_supervised_combat_controls(
         for weapon in (participant.get("character") or {}).get("weapons") or []
         if isinstance(weapon, dict)
     ]
+    melee_weapons = [
+        weapon
+        for weapon in (participant.get("character") or {}).get("melee_weapons") or []
+        if isinstance(weapon, dict)
+    ]
     weapon_states = own_character_state.get("weapon_states") or {}
     pending = combat.get("pending_npc_attack") or {}
     if pending and str(pending.get("target_actor_id") or "") == viewer_id:
@@ -18692,6 +18741,44 @@ def _render_investigator_supervised_combat_controls(
                     )
                 )
                 is not None
+            )
+            melee_weapon_options = [
+                (
+                    "",
+                    f"徒手 · 格斗（斗殴） {brawl_value} · 1d3+DB",
+                )
+            ]
+            for melee_weapon in melee_weapons:
+                try:
+                    melee_profile = CharacterMeleeWeaponProfile.model_validate(
+                        melee_weapon
+                    )
+                    melee_skill_value = resolve_investigator_melee_weapon_skill_value(
+                        skill_name=melee_profile.skill_name,
+                        skills=skills,
+                        card_skill_value=melee_profile.card_skill_value,
+                    )
+                except ValueError:
+                    continue
+                melee_damage_notation = format_melee_damage_profile(
+                    damage_expression=melee_profile.damage_expression,
+                    damage_bonus_mode=melee_profile.damage_bonus_mode,
+                )
+                impaling_label = "可贯穿" if melee_profile.impaling else "不贯穿"
+                melee_weapon_options.append(
+                    (
+                        melee_profile.weapon_id,
+                        (
+                            f"{melee_profile.name} · {melee_profile.skill_name} "
+                            f"{melee_skill_value} · {melee_damage_notation} · "
+                            f"{impaling_label}"
+                        ),
+                    )
+                )
+            melee_weapon_option_html = "".join(
+                f'<option value="{escape(weapon_id, quote=True)}">'
+                f"{escape(label)}</option>"
+                for weapon_id, label in melee_weapon_options
             )
             firearm_attack_controls: list[str] = []
             aim_controls: list[str] = []
@@ -18801,9 +18888,9 @@ def _render_investigator_supervised_combat_controls(
                 f"""
                 <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-melee-attack">
                   <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                  <p><strong>你的攻击：</strong>格斗（斗殴） {escape(str(brawl_value))}</p>
+                  <label>攻击方式<select name="melee_weapon_id">{melee_weapon_option_html}</select></label>
                   <label>当前可攻击的 NPC<select name="target_npc_id" required>{target_options}</select></label>
-                  <p class="helper">目标使用其 Keeper 复核资料中的闪避值；命中后系统按人物卡 STR/SIZ 自动计算伤害加值。</p>
+                  <p class="helper">目标使用 Keeper 复核的闪避值；技能、伤害、全/半 DB 与贯穿只取自已复核人物卡。极难成功按规则自动结算，不能在表单中手填覆盖。</p>
                   <button class="button-button secondary" type="submit">发起本回合近战攻击</button>
                 </form>
                 {firearm_controls}
@@ -26996,6 +27083,7 @@ async def web_app_investigator_npc_melee_attack(
             InvestigatorNpcMeleeAttackRequest(
                 actor_id=viewer_id,
                 target_npc_id=_normalize_form_text(form.get("target_npc_id")) or "",
+                weapon_id=_normalize_form_text(form.get("melee_weapon_id")),
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
                 )

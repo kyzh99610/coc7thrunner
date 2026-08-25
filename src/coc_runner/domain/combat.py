@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from coc_runner.compat import StrEnum
-from coc_runner.domain.dice import RollOutcome
+from coc_runner.domain.dice import RollOutcome, maximum_damage_expression
 from coc_runner.domain.firearm_profiles import FirearmDamageBand
 
 
@@ -24,6 +24,26 @@ COC7_FIREARM_SHEET_REFERENCE = (
     "（名称、技能、成功率、伤害、射程、贯穿、每轮、装弹量、故障值）；"
     "武器列表!B58:I66（霰弹枪分段伤害与射程）"
 )
+COC7_MELEE_WEAPON_RULE_REFERENCE = (
+    "COC7th核心规则书v1.2.1 PDF p86-88"
+    "（使用武器格斗、伤害、极限伤害与贯穿伤害）"
+)
+COC7_MELEE_WEAPON_SHEET_REFERENCE = (
+    "COC七版规则空白卡.xlsx 人物卡!B54:AJ56；"
+    "武器列表!B3:J29（近战武器名称、技能、伤害、贯穿与伤害加值）"
+)
+
+
+class MeleeDamageBonusMode(StrEnum):
+    NONE = "none"
+    HALF = "half"
+    FULL = "full"
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedMeleeDamageProfile:
+    damage_expression: str
+    damage_bonus_mode: MeleeDamageBonusMode
 
 
 class CombatActorKind(StrEnum):
@@ -104,6 +124,112 @@ def resolve_investigator_combat_skill_value(
     if skill_name == "闪避":
         return max(1, int(dexterity) // 2)
     raise ValueError(f"人物卡上没有可用的{skill_name}技能值。")
+
+
+def resolve_investigator_melee_weapon_skill_value(
+    *,
+    skill_name: str,
+    skills: Mapping[str, int],
+    card_skill_value: int,
+) -> int:
+    """Resolve a reviewed melee row against current card skills."""
+
+    requested_family = _melee_skill_family(skill_name)
+    for candidate_name, candidate_value in skills.items():
+        if _melee_skill_family(candidate_name) == requested_family:
+            value = int(candidate_value)
+            if value > 0:
+                return value
+    if 1 <= int(card_skill_value) <= 100:
+        return int(card_skill_value)
+    raise ValueError(f"人物卡近战武器栏没有可用的{skill_name}技能值。")
+
+
+def parse_melee_damage_profile(damage_notation: str) -> ParsedMeleeDamageProfile:
+    """Parse the blank-card damage notation without executing special effects."""
+
+    normalized = re.sub(r"\s+", "", damage_notation).lower()
+    normalized = normalized.replace("１／２", "1/2").replace("半db", "halfdb")
+    normalized = normalized.replace("1/2db", "halfdb")
+    if normalized.endswith("+halfdb"):
+        damage_expression = normalized[: -len("+halfdb")]
+        damage_bonus_mode = MeleeDamageBonusMode.HALF
+    elif normalized.endswith("+db"):
+        damage_expression = normalized[: -len("+db")]
+        damage_bonus_mode = MeleeDamageBonusMode.FULL
+    else:
+        damage_expression = normalized
+        damage_bonus_mode = MeleeDamageBonusMode.NONE
+    if not re.fullmatch(
+        r"(?:\d+d\d+|\d+)(?:[+-](?:\d+d\d+|\d+))*",
+        damage_expression,
+    ):
+        raise ValueError("近战伤害只支持伤害骰、常数与末尾的 DB/半DB。")
+    try:
+        maximum_damage = maximum_damage_expression(damage_expression)
+    except ValueError as exc:
+        raise ValueError("近战武器的基础伤害必须能造成至少 1 点伤害。") from exc
+    if maximum_damage <= 0:
+        raise ValueError("近战武器的基础伤害必须能造成至少 1 点伤害。")
+    return ParsedMeleeDamageProfile(
+        damage_expression=damage_expression,
+        damage_bonus_mode=damage_bonus_mode,
+    )
+
+
+def format_melee_damage_profile(
+    *,
+    damage_expression: str,
+    damage_bonus_mode: MeleeDamageBonusMode,
+) -> str:
+    suffix = {
+        MeleeDamageBonusMode.NONE: "",
+        MeleeDamageBonusMode.HALF: "+半DB",
+        MeleeDamageBonusMode.FULL: "+DB",
+    }[damage_bonus_mode]
+    return f"{damage_expression}{suffix}"
+
+
+def compose_melee_damage_expression(
+    *,
+    damage_expression: str,
+    damage_bonus_mode: MeleeDamageBonusMode,
+) -> str:
+    suffix = {
+        MeleeDamageBonusMode.NONE: "",
+        MeleeDamageBonusMode.HALF: "+halfdb",
+        MeleeDamageBonusMode.FULL: "+db",
+    }[damage_bonus_mode]
+    return f"{damage_expression}{suffix}"
+
+
+def melee_impaling_extra_damage_expression(damage_expression: str) -> str:
+    """Return only the weapon dice rolled again after an impaling extreme hit."""
+
+    normalized = re.sub(r"\s+", "", damage_expression).lower()
+    dice_terms: list[str] = []
+    current_index = 0
+    for match in re.finditer(r"([+-]?)(\d+d\d+|\d+)", normalized):
+        if match.start() != current_index:
+            raise ValueError("近战武器伤害表达式无效。")
+        sign, term = match.groups()
+        if "d" in term:
+            dice_terms.append(f"{sign if dice_terms else sign.lstrip('+')}{term}")
+        current_index = match.end()
+    if current_index != len(normalized) or not dice_terms:
+        raise ValueError("可贯穿武器必须包含可额外投掷的武器伤害骰。")
+    expression = "".join(dice_terms)
+    if maximum_damage_expression(expression) <= 0:
+        raise ValueError("可贯穿武器的额外伤害骰必须能造成至少 1 点伤害。")
+    return expression
+
+
+def _melee_skill_family(skill_name: str) -> str:
+    normalized = re.sub(r"\s+", "", skill_name).casefold()
+    normalized = normalized.replace("（", "(").replace("）", ")")
+    if normalized.startswith("格斗(") and normalized.endswith(")"):
+        normalized = normalized[3:-1]
+    return normalized
 
 
 def resolve_investigator_firearm_skill_value(

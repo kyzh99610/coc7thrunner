@@ -6,7 +6,11 @@ from typing import ClassVar
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from coc_runner.compat import StrEnum
-from coc_runner.domain.models import CharacterWeaponProfile, VisibilityScope
+from coc_runner.domain.models import (
+    CharacterMeleeWeaponProfile,
+    CharacterWeaponProfile,
+    VisibilityScope,
+)
 
 
 def utc_now() -> datetime:
@@ -133,6 +137,11 @@ class CharacterSheetExtraction(BaseModel):
     derived_stats: dict[str, int | str] = Field(default_factory=dict)
     skills: dict[str, int] = Field(default_factory=dict)
     weapons: list[CharacterWeaponProfile] = Field(
+        default_factory=list,
+        max_length=12,
+        exclude_if=lambda value: not value,
+    )
+    melee_weapons: list[CharacterMeleeWeaponProfile] = Field(
         default_factory=list,
         max_length=12,
         exclude_if=lambda value: not value,

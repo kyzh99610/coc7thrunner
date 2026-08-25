@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any, Literal
 from uuid import uuid4
@@ -28,8 +29,10 @@ from coc_runner.domain.combat import (
     CombatStatus,
     FirearmDefenseChoice,
     FirearmRangeBand,
+    MeleeDamageBonusMode,
     NpcAttackMode,
     NpcCombatStatus,
+    melee_impaling_extra_damage_expression,
 )
 from coc_runner.domain.clue_discovery import ClueDiscoveryOutcomeKind
 from coc_runner.domain.dice import (
@@ -39,6 +42,7 @@ from coc_runner.domain.dice import (
     HitLocation,
     OpposedCheckResolution,
     RollOutcome,
+    maximum_damage_expression,
 )
 from coc_runner.domain.firearm_profiles import (
     FIREARM_DAMAGE_EXPRESSION_PATTERN,
@@ -346,6 +350,48 @@ class CharacterWeaponProfile(BaseModel):
         return self
 
 
+class CharacterMeleeWeaponProfile(BaseModel):
+    weapon_id: str = Field(
+        default_factory=lambda: f"melee-weapon-{uuid4().hex}",
+        min_length=1,
+        max_length=120,
+        pattern=r"^[A-Za-z0-9._:-]+$",
+    )
+    name: str = Field(min_length=1, max_length=120)
+    skill_name: str = Field(min_length=1, max_length=80)
+    card_skill_value: int = Field(ge=1, le=100)
+    damage_expression: str = Field(
+        min_length=1,
+        max_length=40,
+        pattern=FIREARM_DAMAGE_EXPRESSION_PATTERN,
+    )
+    damage_bonus_mode: MeleeDamageBonusMode = MeleeDamageBonusMode.NONE
+    impaling: bool = False
+    source_anchor: str | None = Field(default=None, max_length=160)
+
+    @field_validator("name", "skill_name", "source_anchor", mode="before")
+    @classmethod
+    def normalize_melee_weapon_text(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        return value.strip()
+
+    @field_validator("damage_expression", mode="before")
+    @classmethod
+    def normalize_melee_weapon_damage_expression(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        return re.sub(r"\s+", "", value).lower()
+
+    @model_validator(mode="after")
+    def validate_melee_weapon_damage(self) -> "CharacterMeleeWeaponProfile":
+        if maximum_damage_expression(self.damage_expression) <= 0:
+            raise ValueError("melee weapon damage must be positive")
+        if self.impaling:
+            melee_impaling_extra_damage_expression(self.damage_expression)
+        return self
+
+
 class Character(BaseModel):
     id: str = Field(default_factory=lambda: f"character-{uuid4().hex}")
     name: str = Field(min_length=1, max_length=80)
@@ -355,6 +401,11 @@ class Character(BaseModel):
     attributes: CharacterAttributes
     skills: dict[str, int] = Field(default_factory=dict)
     weapons: list[CharacterWeaponProfile] = Field(
+        default_factory=list,
+        max_length=12,
+        exclude_if=lambda value: not value,
+    )
+    melee_weapons: list[CharacterMeleeWeaponProfile] = Field(
         default_factory=list,
         max_length=12,
         exclude_if=lambda value: not value,
@@ -381,6 +432,17 @@ class Character(BaseModel):
         weapon_ids = [weapon.weapon_id for weapon in weapons]
         if len(weapon_ids) != len(set(weapon_ids)):
             raise ValueError("character weapon ids must be unique")
+        return weapons
+
+    @field_validator("melee_weapons")
+    @classmethod
+    def validate_melee_weapons(
+        cls,
+        weapons: list[CharacterMeleeWeaponProfile],
+    ) -> list[CharacterMeleeWeaponProfile]:
+        weapon_ids = [weapon.weapon_id for weapon in weapons]
+        if len(weapon_ids) != len(set(weapon_ids)):
+            raise ValueError("character melee weapon ids must be unique")
         return weapons
 
     @computed_field(return_type=int)
@@ -3349,6 +3411,7 @@ class KeeperCombatNpcDistanceResponse(BaseModel):
 class InvestigatorNpcMeleeAttackRequest(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     target_npc_id: str = Field(min_length=1, max_length=120)
+    weapon_id: str | None = Field(default=None, min_length=1, max_length=120)
     expected_state_version: int = Field(ge=1)
     language_preference: LanguagePreference | None = None
 
@@ -3361,6 +3424,8 @@ class InvestigatorNpcMeleeAttackResponse(BaseModel):
     language_preference: LanguagePreference
     target_npc_id: str
     target_npc_name: str
+    weapon_id: str | None = None
+    weapon_name: str
     attack_label: str
     attack_target_value: int = Field(ge=1)
     defense_mode: AttackDefenseMode
@@ -3371,6 +3436,10 @@ class InvestigatorNpcMeleeAttackResponse(BaseModel):
     attack_resolution: AttackResolution
     success: bool
     damage_expression: str | None = None
+    damage_bonus_mode: MeleeDamageBonusMode = MeleeDamageBonusMode.FULL
+    impaling: bool = False
+    extreme_damage_applied: bool = False
+    impaling_extra_damage_applied: bool = False
     final_damage: int = Field(default=0, ge=0)
     target_condition_label: str
     target_defeated: bool = False

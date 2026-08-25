@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 import re
+from math import floor
 
 from pydantic import BaseModel, Field
 
@@ -247,7 +248,7 @@ def compute_damage_bonus_expression(*, strength: int, size: int) -> str:
     return f"{extra_d6}d6"
 
 
-_DAMAGE_TERM_PATTERN = re.compile(r"([+-]?)(db|\d+d\d+|\d+)")
+_DAMAGE_TERM_PATTERN = re.compile(r"([+-]?)(halfdb|db|\d+d\d+|\d+)")
 
 
 def roll_damage_expression(
@@ -273,6 +274,22 @@ def maximum_damage_expression(
 ) -> int:
     """Return the deterministic maximum for the supported damage grammar."""
 
+    return max(
+        0,
+        _maximum_damage_expression(
+            expression,
+            db_expression=db_expression,
+            allow_db_term=True,
+        ),
+    )
+
+
+def _maximum_damage_expression(
+    expression: str,
+    *,
+    db_expression: str | None,
+    allow_db_term: bool,
+) -> int:
     normalized = expression.replace(" ", "").lower()
     if not normalized:
         raise ValueError("damage expression must not be empty")
@@ -283,12 +300,18 @@ def maximum_damage_expression(
             raise ValueError(f"unsupported damage expression: {expression}")
         sign_token, term = match.groups()
         sign = -1 if sign_token == "-" else 1
-        if term == "db":
-            if db_expression is None:
+        if term in {"db", "halfdb"}:
+            if not allow_db_term or db_expression is None:
                 raise ValueError(
                     "damage expression references db without a resolved damage bonus"
                 )
-            term_value = maximum_damage_expression(db_expression)
+            term_value = _maximum_damage_expression(
+                db_expression,
+                db_expression=None,
+                allow_db_term=False,
+            )
+            if term == "halfdb":
+                term_value = floor(term_value / 2)
         elif "d" in term:
             count_text, sides_text = term.split("d", maxsplit=1)
             count = int(count_text)
@@ -302,7 +325,7 @@ def maximum_damage_expression(
         current_index = match.end()
     if current_index != len(normalized):
         raise ValueError(f"unsupported damage expression: {expression}")
-    return max(0, total)
+    return total
 
 
 def _evaluate_damage_expression(
@@ -342,15 +365,16 @@ def _resolve_damage_term(
     rng: random.Random,
     allow_db_term: bool,
 ) -> int:
-    if term == "db":
+    if term in {"db", "halfdb"}:
         if not allow_db_term or db_expression is None:
             raise ValueError("damage expression references db without a resolved damage bonus")
-        return _evaluate_damage_expression(
+        value = _evaluate_damage_expression(
             db_expression,
             db_expression=None,
             rng=rng,
             allow_db_term=False,
         )
+        return floor(value / 2) if term == "halfdb" else value
     if "d" in term:
         count_text, sides_text = term.split("d", maxsplit=1)
         count = int(count_text)
