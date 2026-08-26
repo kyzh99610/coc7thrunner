@@ -1525,6 +1525,34 @@ class PendingNpcAttack(BaseModel):
         return self
 
 
+class PendingInvestigatorNpcMeleeAttack(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    actor_display_name: str = Field(min_length=1, max_length=80)
+    target_npc_id: str = Field(min_length=1, max_length=120)
+    target_npc_display_name: str = Field(min_length=1, max_length=80)
+    weapon_id: str | None = Field(default=None, min_length=1, max_length=120)
+    weapon_name: str = Field(min_length=1, max_length=120)
+    attack_label: str = Field(min_length=1, max_length=80)
+    attack_target_value: int = Field(ge=1, le=100)
+    base_damage_expression: str = Field(
+        min_length=1,
+        max_length=40,
+        pattern=FIREARM_DAMAGE_EXPRESSION_PATTERN,
+    )
+    damage_bonus_mode: MeleeDamageBonusMode = MeleeDamageBonusMode.FULL
+    impaling: bool = False
+    round_number: int = Field(ge=1)
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_pending_melee_damage(self) -> "PendingInvestigatorNpcMeleeAttack":
+        if maximum_damage_expression(self.base_damage_expression) <= 0:
+            raise ValueError("pending investigator melee damage must be positive")
+        if self.impaling:
+            melee_impaling_extra_damage_expression(self.base_damage_expression)
+        return self
+
+
 class CombatTurnEntry(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     display_name: str = Field(min_length=1, max_length=80)
@@ -1554,6 +1582,12 @@ class CombatContext(BaseModel):
     pending_npc_attack: PendingNpcAttack | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
+    )
+    pending_investigator_npc_melee_attack: PendingInvestigatorNpcMeleeAttack | None = (
+        Field(
+            default=None,
+            exclude_if=lambda value: value is None,
+        )
     )
     rules_reference: str = COC7_COMBAT_RULE_REFERENCE
     character_sheet_reference: str = COC7_COMBAT_SHEET_REFERENCE
@@ -1590,6 +1624,11 @@ class CombatContext(BaseModel):
 
     @model_validator(mode="after")
     def validate_combat_context(self) -> "CombatContext":
+        if (
+            self.pending_npc_attack is not None
+            and self.pending_investigator_npc_melee_attack is not None
+        ):
+            raise ValueError("combat cannot contain two pending attack responses")
         if any(
             actor_id not in self.participant_actor_ids
             or actor_id in self.selected_npc_ids
@@ -3416,12 +3455,32 @@ class InvestigatorNpcMeleeAttackRequest(BaseModel):
     language_preference: LanguagePreference | None = None
 
 
-class InvestigatorNpcMeleeAttackResponse(BaseModel):
+class InvestigatorNpcMeleeAttackDeclarationResponse(BaseModel):
     message: str
     session_id: str
     viewer_id: str
     state_version: int
     language_preference: LanguagePreference
+    pending_attack: PendingInvestigatorNpcMeleeAttack
+    combat_context: CombatContext
+
+
+class KeeperNpcMeleeDefenseRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    npc_id: str = Field(min_length=1, max_length=120)
+    defense_mode: AttackDefenseMode
+    expected_state_version: int = Field(ge=1)
+    response_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperNpcMeleeDefenseResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    attacker_actor_id: str
+    attacker_actor_name: str
     target_npc_id: str
     target_npc_name: str
     weapon_id: str | None = None
@@ -3435,14 +3494,20 @@ class InvestigatorNpcMeleeAttackResponse(BaseModel):
     defender_roll: D100Roll
     attack_resolution: AttackResolution
     success: bool
+    damage_target_id: str | None = None
+    damage_target_name: str | None = None
     damage_expression: str | None = None
     damage_bonus_mode: MeleeDamageBonusMode = MeleeDamageBonusMode.FULL
     impaling: bool = False
     extreme_damage_applied: bool = False
     impaling_extra_damage_applied: bool = False
     final_damage: int = Field(default=0, ge=0)
-    target_condition_label: str
+    hp_before: int | None = Field(default=None, ge=0)
+    hp_after: int | None = Field(default=None, ge=0)
+    target_condition_label: str | None = None
     target_defeated: bool = False
+    kp_follow_up_required: bool = False
+    combat_context: CombatContext
 
 
 class InvestigatorNpcFirearmAttackRequest(BaseModel):

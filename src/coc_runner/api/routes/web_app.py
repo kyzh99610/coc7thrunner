@@ -259,6 +259,7 @@ from coc_runner.domain.models import (
     KeeperGroupSkillCheckResolutionRequest,
     KeeperNpcStateRequest,
     KeeperNpcAttackDeclarationRequest,
+    KeeperNpcMeleeDefenseRequest,
     KeeperNpcFirearmAimRequest,
     KeeperNpcFirearmReloadRequest,
     KeeperNpcFirearmRepairRequest,
@@ -14042,6 +14043,24 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 "等待目标调查员本人选择闪避或反击；尚未结算伤害。",
             ],
         )
+    if kind == "npc_melee_defense":
+        roll = payload.get("roll") or {}
+        defender_roll = payload.get("defender_roll") or {}
+        return _render_feedback_panel(
+            title="NPC 近战防御已由 Keeper 结算",
+            lines=[
+                str(payload.get("message") or ""),
+                f"调查员：{payload.get('attacker_actor_name') or '—'}",
+                f"NPC：{payload.get('target_npc_name') or '—'}",
+                f"攻击：{payload.get('weapon_name') or '徒手'} · {payload.get('attack_label') or '格斗'} {payload.get('attack_target_value') or '—'}",
+                f"NPC 防御：{_defense_mode_label(payload.get('defense_mode'))} · {payload.get('defense_label') or '—'} {payload.get('defense_target_value') or '—'}",
+                f"攻击掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
+                f"防御掷骰：{defender_roll.get('total') or '—'} / {_roll_outcome_label(defender_roll.get('outcome'))}",
+                f"结果：{_attack_resolution_label(payload.get('attack_resolution'))}",
+                f"伤害：{payload.get('final_damage') or 0} · 承伤目标：{payload.get('damage_target_name') or '无'}",
+                "规则检定与伤害由系统确定性结算；Keeper 只选择 NPC 的公开防御意图。",
+            ],
+        )
     if kind == "npc_firearm_aim":
         return _render_feedback_panel(
             title="NPC 枪械瞄准已记录",
@@ -15593,7 +15612,11 @@ def _render_keeper_combat_controls(
             f" · {escape(detail)}"
             "</li>"
         )
-    pending_attack = combat_context.get("pending_npc_attack") or {}
+    pending_npc_attack = combat_context.get("pending_npc_attack") or {}
+    pending_investigator_attack = (
+        combat_context.get("pending_investigator_npc_melee_attack") or {}
+    )
+    pending_attack = pending_npc_attack or pending_investigator_attack
     distance_control_items: list[str] = []
     if pending_attack:
         distance_control_items.append(
@@ -15651,9 +15674,9 @@ def _render_keeper_combat_controls(
         f'<option value="{escape(actor_id, quote=True)}">{escape(str(participant.get("display_name") or actor_id))}</option>'
         for actor_id, participant in eligible_target_entries
     )
-    if pending_attack:
+    if pending_npc_attack:
         pending_is_firearm = (
-            str(pending_attack.get("attack_mode") or NpcAttackMode.MELEE.value)
+            str(pending_npc_attack.get("attack_mode") or NpcAttackMode.MELEE.value)
             == NpcAttackMode.FIREARM.value
         )
         response_copy = (
@@ -15661,7 +15684,7 @@ def _render_keeper_combat_controls(
             if pending_is_firearm
             else "只有被攻击者本人可以选择闪避或反击；在回应前不能推进或结束战斗。"
         )
-        pending_shot_count = int(pending_attack.get("shot_count") or 1)
+        pending_shot_count = int(pending_npc_attack.get("shot_count") or 1)
         pending_action_label = "近战攻击"
         if pending_is_firearm:
             pending_action_label = (
@@ -15669,14 +15692,47 @@ def _render_keeper_combat_controls(
                 if pending_shot_count == 1
                 else f"连续 {pending_shot_count} 发枪击"
             )
-            if pending_attack.get("aim_bonus_applies"):
+            if pending_npc_attack.get("aim_bonus_applies"):
                 pending_action_label += "（首枪已瞄准）"
         npc_action_controls = f"""
           <div class="feedback-panel">
             <h4>等待目标调查员回应</h4>
-            <p>{escape(str(pending_attack.get('npc_display_name') or current_actor_name))} 已向 {escape(str(pending_attack.get('target_display_name') or '目标调查员'))} 声明{escape(pending_action_label)}。</p>
+            <p>{escape(str(pending_npc_attack.get('npc_display_name') or current_actor_name))} 已向 {escape(str(pending_npc_attack.get('target_display_name') or '目标调查员'))} 声明{escape(pending_action_label)}。</p>
             <p class="helper">{escape(response_copy)}</p>
           </div>
+        """
+    elif pending_investigator_attack:
+        pending_target_npc_id = str(
+            pending_investigator_attack.get("target_npc_id") or ""
+        )
+        pending_target_profile = (
+            (scenario_npc_by_id.get(pending_target_npc_id) or {}).get(
+                "combat_profile"
+            )
+            or {}
+        )
+        pending_npc_name = str(
+            pending_investigator_attack.get("target_npc_display_name")
+            or pending_target_npc_id
+            or "目标 NPC"
+        )
+        npc_action_controls = f"""
+          <div class="feedback-panel">
+            <h4>等待 Keeper 选择 NPC 防御</h4>
+            <p>{escape(str(pending_investigator_attack.get('actor_display_name') or '调查员'))} 已声明使用 {escape(str(pending_investigator_attack.get('weapon_name') or '徒手'))} 攻击 {escape(pending_npc_name)}。</p>
+            <p class="helper">调查员没有替 NPC 选择防御，也尚未掷骰或结算伤害。请由 Keeper 明确选择闪避或反击；同成功等级时，闪避由 NPC 胜出，反击由攻击方胜出。</p>
+          </div>
+          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-melee-defense">
+            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+            <input type="hidden" name="npc_id" value="{escape(pending_target_npc_id, quote=True)}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <label class="checkbox-row"><input type="checkbox" name="response_confirmed" value="true" required /> Keeper 确认由 {escape(pending_npc_name)} 选择本次公开防御意图</label>
+            <div class="toolbar">
+              <button class="button-button secondary" type="submit" name="defense_mode" value="dodge">NPC 闪避（{escape(str(pending_target_profile.get('dodge') or '待复核'))}）</button>
+              <button class="button-button" type="submit" name="defense_mode" value="counterattack">NPC 反击（{escape(str(pending_target_profile.get('fighting_brawl') or '待复核'))}）</button>
+            </div>
+            <p class="helper">选择后系统才会一次性投掷攻击与防御，并按人物卡武器、NPC 战斗资料、极难/贯穿和护甲规则结算。</p>
+          </form>
         """
     elif current_actor_kind == CombatActorKind.NPC.value and not action_recorded:
         current_npc_profile = (
@@ -17769,21 +17825,17 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"结果：{_attack_resolution_label(payload.get('attack_resolution'))}",
             ],
         )
-    if kind == "npc_melee_attack":
-        defender_roll = payload.get("defender_roll") or {}
+    if kind == "npc_melee_attack_declaration":
+        pending = payload.get("pending_attack") or {}
         return _render_feedback_panel(
-            title="本回合近战攻击已结算",
+            title="近战攻击已声明",
             lines=[
                 str(payload.get("message") or ""),
-                f"目标：{payload.get('target_npc_name') or '—'}",
-                f"武器：{payload.get('weapon_name') or '徒手'}",
-                f"人物卡攻击值：{payload.get('attack_label') or '格斗（斗殴）'} {payload.get('attack_target_value') or '—'}",
-                f"你的掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
-                f"目标防御掷骰：{defender_roll.get('total') or '—'} / {_roll_outcome_label(defender_roll.get('outcome'))}",
-                f"结果：{_attack_resolution_label(payload.get('attack_resolution'))}",
-                f"伤害公式：{payload.get('damage_expression') or '—'} · 极难伤害 {_bool_label(payload.get('extreme_damage_applied'))} · 贯穿追加 {_bool_label(payload.get('impaling_extra_damage_applied'))}",
-                f"伤害：{payload.get('final_damage') or 0} · 目标状态：{payload.get('target_condition_label') or '—'}",
-                "目标的精确 HP 与战斗数值只在 Keeper 视图中显示。",
+                f"目标：{pending.get('target_npc_display_name') or '—'}",
+                f"武器：{pending.get('weapon_name') or '徒手'}",
+                f"人物卡攻击值：{pending.get('attack_label') or '格斗（斗殴）'} {pending.get('attack_target_value') or '—'}",
+                "尚未掷骰或结算伤害；等待 Keeper 为 NPC 选择闪避或反击。",
+                "NPC 的技能值与精确 HP 只在 Keeper 视图中显示。",
             ],
         )
     if kind == "npc_firearm_attack":
@@ -18660,6 +18712,9 @@ def _render_investigator_supervised_combat_controls(
     ]
     weapon_states = own_character_state.get("weapon_states") or {}
     pending = combat.get("pending_npc_attack") or {}
+    pending_investigator_attack = (
+        combat.get("pending_investigator_npc_melee_attack") or {}
+    )
     if pending and str(pending.get("target_actor_id") or "") == viewer_id:
         pending_mode = str(pending.get("attack_mode") or NpcAttackMode.MELEE.value)
         if pending_mode == NpcAttackMode.FIREARM.value:
@@ -18707,6 +18762,21 @@ def _render_investigator_supervised_combat_controls(
     elif pending:
         action_html = (
             '<p class="empty">NPC 攻击正在等待被攻击的调查员本人回应；其他角色不能代答。</p>'
+        )
+    elif (
+        pending_investigator_attack
+        and str(pending_investigator_attack.get("actor_id") or "") == viewer_id
+    ):
+        action_html = f"""
+          <div class="feedback-panel">
+            <h4>你的近战攻击正在等待 Keeper 回应</h4>
+            <p>你已声明使用 {escape(str(pending_investigator_attack.get('weapon_name') or '徒手'))} 攻击 {escape(str(pending_investigator_attack.get('target_npc_display_name') or '目标 NPC'))}。</p>
+            <p class="helper">尚未掷骰或结算伤害。NPC 的闪避/反击由 Keeper 选择；你不能替 NPC 作决定，也不能重复提交本回合攻击。</p>
+          </div>
+        """
+    elif pending_investigator_attack:
+        action_html = (
+            '<p class="empty">另一名调查员的近战攻击正在等待 Keeper 选择 NPC 防御；当前不能代替任何一方回应。</p>'
         )
     elif current_actor_id == viewer_id and current_actor_kind == CombatActorKind.INVESTIGATOR.value:
         if combat.get("current_turn_action_recorded"):
@@ -18890,8 +18960,8 @@ def _render_investigator_supervised_combat_controls(
                   <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
                   <label>攻击方式<select name="melee_weapon_id">{melee_weapon_option_html}</select></label>
                   <label>当前可攻击的 NPC<select name="target_npc_id" required>{target_options}</select></label>
-                  <p class="helper">目标使用 Keeper 复核的闪避值；技能、伤害、全/半 DB 与贯穿只取自已复核人物卡。极难成功按规则自动结算，不能在表单中手填覆盖。</p>
-                  <button class="button-button secondary" type="submit">发起本回合近战攻击</button>
+                  <p class="helper">提交后只记录你的攻击意图；Keeper 会为目标 NPC 选择闪避或反击，之后系统才按双方复核数值掷骰。技能、伤害、全/半 DB 与贯穿只取自已复核人物卡，不能手填覆盖。</p>
+                  <button class="button-button secondary" type="submit">声明本回合近战攻击</button>
                 </form>
                 {firearm_controls}
                 """
@@ -25369,6 +25439,59 @@ async def web_app_keeper_npc_attack_declare(
 
 
 @router.post(
+    "/sessions/{session_id}/keeper/combat/npc-melee-defense",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_npc_melee_defense(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.resolve_keeper_npc_melee_defense(
+            session_id,
+            KeeperNpcMeleeDefenseRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                npc_id=_normalize_form_text(form.get("npc_id")) or "",
+                defense_mode=_normalize_form_text(form.get("defense_mode")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+                response_confirmed=(
+                    _normalize_form_text(form.get("response_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "npc_melee_defense",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
     "/sessions/{session_id}/keeper/combat/npc-firearm/aim",
     response_class=HTMLResponse,
 )
@@ -27078,12 +27201,14 @@ async def web_app_investigator_npc_melee_attack(
             session=session,
             expected_state_version=form.get("expected_state_version"),
         )
-        response = service.perform_investigator_npc_melee_attack(
+        response = service.declare_investigator_npc_melee_attack(
             session_id,
             InvestigatorNpcMeleeAttackRequest(
                 actor_id=viewer_id,
                 target_npc_id=_normalize_form_text(form.get("target_npc_id")) or "",
-                weapon_id=_normalize_form_text(form.get("melee_weapon_id")),
+                weapon_id=(
+                    _normalize_form_text(form.get("melee_weapon_id")) or None
+                ),
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
                 )
@@ -27096,7 +27221,7 @@ async def web_app_investigator_npc_melee_attack(
             viewer_id=viewer_id,
             notice=response.message,
             action_result={
-                "kind": "npc_melee_attack",
+                "kind": "npc_melee_attack_declaration",
                 "payload": response.model_dump(mode="json"),
             },
         )

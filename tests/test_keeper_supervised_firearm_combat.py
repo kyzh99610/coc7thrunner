@@ -23,6 +23,7 @@ from coc_runner.domain.combat import (
     resolve_investigator_firearm_skill_value,
 )
 from coc_runner.domain.dice import (
+    AttackDefenseMode,
     D100Roll,
     RollOutcome,
     evaluate_d100_roll,
@@ -39,6 +40,7 @@ from coc_runner.domain.models import (
     InvestigatorNpcFirearmAttackRequest,
     InvestigatorNpcMeleeAttackRequest,
     KeeperCombatNpcDistanceRequest,
+    KeeperNpcMeleeDefenseRequest,
     KeeperNpcStateRequest,
     SessionCharacterState,
     SessionWeaponState,
@@ -1058,12 +1060,22 @@ def test_reload_melee_and_combat_end_clear_stored_firearm_aim(
     )
     next_version = _advance_back_to_investigator(client, session_id)
     _use_rolls(client, 30, 90)
-    melee = service.perform_investigator_npc_melee_attack(
+    melee_declaration = service.declare_investigator_npc_melee_attack(
         session_id,
         InvestigatorNpcMeleeAttackRequest(
             actor_id="investigator-1",
             target_npc_id=NPC_ID,
             expected_state_version=next_version,
+        ),
+    )
+    melee = service.resolve_keeper_npc_melee_defense(
+        session_id,
+        KeeperNpcMeleeDefenseRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            defense_mode=AttackDefenseMode.DODGE,
+            expected_state_version=melee_declaration.state_version,
+            response_confirmed=True,
         ),
     )
     assert melee.state_version > aimed_again.state_version

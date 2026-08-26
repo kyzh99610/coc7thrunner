@@ -18,6 +18,7 @@ from coc_runner.domain.combat import (
     resolve_investigator_melee_weapon_skill_value,
 )
 from coc_runner.domain.dice import (
+    AttackDefenseMode,
     D100Roll,
     RollOutcome,
     evaluate_d100_roll,
@@ -29,6 +30,7 @@ from coc_runner.domain.models import (
     CharacterAttributes,
     CharacterMeleeWeaponProfile,
     InvestigatorNpcMeleeAttackRequest,
+    KeeperNpcMeleeDefenseRequest,
     KeeperNpcStateRequest,
     StartCombatContextRequest,
 )
@@ -322,7 +324,7 @@ def test_card_melee_weapon_ui_and_extreme_impaling_damage_are_authoritative(
 
     before_invalid = _get_snapshot(client, session_id)
     with pytest.raises(ValueError, match="不属于"):
-        client.app.state.session_service.perform_investigator_npc_melee_attack(
+        client.app.state.session_service.declare_investigator_npc_melee_attack(
             session_id,
             InvestigatorNpcMeleeAttackRequest(
                 actor_id="investigator-1",
@@ -334,13 +336,41 @@ def test_card_melee_weapon_ui_and_extreme_impaling_damage_are_authoritative(
     assert _get_snapshot(client, session_id) == before_invalid
 
     _use_rolls(client, 5, 80)
-    response = client.app.state.session_service.perform_investigator_npc_melee_attack(
+    declaration = client.app.state.session_service.declare_investigator_npc_melee_attack(
         session_id,
         InvestigatorNpcMeleeAttackRequest(
             actor_id="investigator-1",
             target_npc_id=NPC_ID,
             weapon_id=MELEE_WEAPON_ID,
             expected_state_version=version,
+        ),
+    )
+
+    assert declaration.pending_attack.weapon_id == MELEE_WEAPON_ID
+    assert declaration.pending_attack.weapon_name == "中型刀具"
+    assert declaration.pending_attack.attack_label == "斗殴"
+    assert declaration.pending_attack.attack_target_value == 65
+    pending = _get_snapshot(client, session_id)
+    assert pending["canonical_state"]["npc_runtime"][NPC_ID]["current_hit_points"] == 14
+    assert pending["combat_context"]["current_turn_action_recorded"] is False
+    player_pending = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert "你的近战攻击正在等待 Keeper 回应" in player_pending.text
+    assert NPC_SECRET not in player_pending.text
+    keeper_pending = client.get(f"/app/sessions/{session_id}/keeper")
+    assert "等待 Keeper 选择 NPC 防御" in keeper_pending.text
+    assert 'name="defense_mode" value="dodge"' in keeper_pending.text
+    assert 'name="defense_mode" value="counterattack"' in keeper_pending.text
+
+    response = client.app.state.session_service.resolve_keeper_npc_melee_defense(
+        session_id,
+        KeeperNpcMeleeDefenseRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            defense_mode=AttackDefenseMode.DODGE,
+            expected_state_version=declaration.state_version,
+            response_confirmed=True,
         ),
     )
 

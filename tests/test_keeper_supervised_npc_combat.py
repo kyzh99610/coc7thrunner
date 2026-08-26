@@ -25,6 +25,7 @@ from coc_runner.domain.models import (
     InvestigatorNpcDefenseRequest,
     InvestigatorNpcMeleeAttackRequest,
     KeeperNpcAttackDeclarationRequest,
+    KeeperNpcMeleeDefenseRequest,
     KeeperNpcStateRequest,
     ScenarioNpcCombatProfile,
     StartCombatContextRequest,
@@ -302,12 +303,31 @@ def test_investigator_attack_uses_card_values_and_rejects_duplicate_or_stale_wri
         lambda expression, *, db_expression=None, seed=None: 5,
     )
 
-    response = client.app.state.session_service.perform_investigator_npc_melee_attack(
+    service = client.app.state.session_service
+    declaration = service.declare_investigator_npc_melee_attack(
         session_id,
         InvestigatorNpcMeleeAttackRequest(
             actor_id="investigator-1",
             target_npc_id=NPC_ID,
             expected_state_version=version,
+        ),
+    )
+
+    assert declaration.pending_attack.attack_target_value == 25
+    assert declaration.pending_attack.weapon_name == "徒手"
+    pending = _get_snapshot(client, session_id)
+    assert pending["canonical_state"]["npc_runtime"][NPC_ID]["current_hit_points"] == 12
+    assert pending["combat_context"]["current_turn_action_recorded"] is False
+    assert pending["combat_context"]["pending_investigator_npc_melee_attack"]
+
+    response = service.resolve_keeper_npc_melee_defense(
+        session_id,
+        KeeperNpcMeleeDefenseRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            defense_mode=AttackDefenseMode.DODGE,
+            expected_state_version=declaration.state_version,
+            response_confirmed=True,
         ),
     )
 
@@ -323,7 +343,7 @@ def test_investigator_attack_uses_card_values_and_rejects_duplicate_or_stale_wri
     assert after["combat_context"]["current_turn_action_recorded"] is True
 
     with pytest.raises(ConflictError):
-        client.app.state.session_service.perform_investigator_npc_melee_attack(
+        service.declare_investigator_npc_melee_attack(
             session_id,
             InvestigatorNpcMeleeAttackRequest(
                 actor_id="investigator-1",
@@ -333,7 +353,7 @@ def test_investigator_attack_uses_card_values_and_rejects_duplicate_or_stale_wri
         )
     current_version = after["state_version"]
     with pytest.raises(ConflictError, match="已经完成"):
-        client.app.state.session_service.perform_investigator_npc_melee_attack(
+        service.declare_investigator_npc_melee_attack(
             session_id,
             InvestigatorNpcMeleeAttackRequest(
                 actor_id="investigator-1",
@@ -414,12 +434,22 @@ def test_defeated_npc_is_skipped_when_keeper_advances_turn(
         lambda expression, *, db_expression=None, seed=None: 99,
     )
     service = client.app.state.session_service
-    attack = service.perform_investigator_npc_melee_attack(
+    declaration = service.declare_investigator_npc_melee_attack(
         session_id,
         InvestigatorNpcMeleeAttackRequest(
             actor_id="investigator-1",
             target_npc_id=NPC_ID,
             expected_state_version=version,
+        ),
+    )
+    attack = service.resolve_keeper_npc_melee_defense(
+        session_id,
+        KeeperNpcMeleeDefenseRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            defense_mode=AttackDefenseMode.DODGE,
+            expected_state_version=declaration.state_version,
+            response_confirmed=True,
         ),
     )
     assert attack.target_defeated is True
