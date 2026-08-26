@@ -5,7 +5,11 @@ from datetime import datetime
 from pydantic import BaseModel, Field, model_validator
 
 from coc_runner.compat import StrEnum
-from coc_runner.domain.combat import NpcCombatStatus
+from coc_runner.domain.combat import (
+    COC7_FIGHTING_MANEUVER_RULE_REFERENCE,
+    FightingManeuverEffect,
+    NpcCombatStatus,
+)
 
 
 class CanonicalSceneStatus(StrEnum):
@@ -610,6 +614,37 @@ class ClueRuntimeState(BaseModel):
     bound_scene_ids: list[str] = Field(default_factory=list)
 
 
+class NpcFightingManeuverEffectState(BaseModel):
+    effect_id: str = Field(min_length=1, max_length=120)
+    effect: FightingManeuverEffect
+    effect_label: str = Field(min_length=1, max_length=80)
+    source_actor_id: str = Field(min_length=1, max_length=80)
+    source_actor_name: str = Field(min_length=1, max_length=80)
+    subject_label: str | None = Field(default=None, min_length=1, max_length=80)
+    applied_round: int = Field(ge=1)
+    next_melee_penalty_dice_remaining: int = Field(
+        default=0,
+        ge=0,
+        le=1,
+        exclude_if=lambda value: value == 0,
+    )
+    rules_reference: str = COC7_FIGHTING_MANEUVER_RULE_REFERENCE
+    applied_at: datetime
+
+    @model_validator(mode="after")
+    def validate_effect_shape(self) -> "NpcFightingManeuverEffectState":
+        if self.effect == FightingManeuverEffect.DISARM and self.subject_label is None:
+            raise ValueError("a disarm effect requires a public subject label")
+        expected_penalty = int(
+            self.effect == FightingManeuverEffect.CREATE_DISADVANTAGE
+        )
+        if self.next_melee_penalty_dice_remaining != expected_penalty:
+            raise ValueError(
+                "only create_disadvantage carries one next-melee penalty die"
+            )
+        return self
+
+
 class NpcRuntimeState(BaseModel):
     npc_id: str
     known_to_investigators: bool = False
@@ -662,6 +697,11 @@ class NpcRuntimeState(BaseModel):
         max_length=80,
         exclude_if=lambda value: value is None,
     )
+    fighting_maneuver_effects: list[NpcFightingManeuverEffectState] = Field(
+        default_factory=list,
+        max_length=8,
+        exclude_if=lambda value: not value,
+    )
     visibility_scope: CanonicalVisibilityScope = CanonicalVisibilityScope.KP_ONLY
     visible_to: list[str] = Field(default_factory=list)
 
@@ -677,6 +717,9 @@ class NpcRuntimeState(BaseModel):
             and self.firearm_aimed_target_actor_id is not None
         ):
             raise ValueError("a malfunctioned NPC firearm cannot retain aim")
+        effect_ids = [effect.effect_id for effect in self.fighting_maneuver_effects]
+        if len(effect_ids) != len(set(effect_ids)):
+            raise ValueError("NPC fighting maneuver effect ids must be unique")
         return self
 
 
@@ -853,6 +896,10 @@ class CanonicalNpcProjection(BaseModel):
     combat_status: NpcCombatStatus | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
+    )
+    fighting_maneuver_effects: list[NpcFightingManeuverEffectState] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
     )
 
 

@@ -32,6 +32,14 @@ COC7_MELEE_WEAPON_SHEET_REFERENCE = (
     "COC七版规则空白卡.xlsx 人物卡!B54:AJ56；"
     "武器列表!B3:J29（近战武器名称、技能、伤害、贯穿与伤害加值）"
 )
+COC7_FIGHTING_MANEUVER_RULE_REFERENCE = (
+    "COC7th核心规则书v1.2.1 PDF p88-89"
+    "（战技、体格差惩罚骰、闪避与反击）"
+)
+COC7_FIGHTING_MANEUVER_SHEET_REFERENCE = (
+    "COC七版规则空白卡.xlsx 人物卡!AM55:AP55；"
+    "附表!N3:P10；武器列表!E215（体格与战技比较）"
+)
 
 
 class MeleeDamageBonusMode(StrEnum):
@@ -49,6 +57,29 @@ class ParsedMeleeDamageProfile:
 class CombatActorKind(StrEnum):
     INVESTIGATOR = "investigator"
     NPC = "npc"
+
+
+class FightingManeuverEffect(StrEnum):
+    RESTRAIN = "restrain"
+    DISARM = "disarm"
+    KNOCK_DOWN = "knock_down"
+    CREATE_DISADVANTAGE = "create_disadvantage"
+
+
+class FightingManeuverResolution(StrEnum):
+    MANEUVER_SUCCESS = "maneuver_success"
+    MANEUVER_FAILED = "maneuver_failed"
+    DODGE_SUCCESS = "dodge_success"
+    COUNTERATTACK_SUCCESS = "counterattack_success"
+
+
+@dataclass(frozen=True, slots=True)
+class CombatBuildComparison:
+    actor_build: int
+    target_build: int
+    build_difference: int
+    penalty_dice: int
+    maneuver_allowed: bool
 
 
 class NpcCombatStatus(StrEnum):
@@ -99,6 +130,63 @@ class FirearmAttackParameters:
 class FirearmDiceModifiers:
     bonus_dice: int = 0
     penalty_dice: int = 0
+
+
+def compute_combat_build(*, strength: int, size: int) -> int:
+    """Return CoC 7e Build from STR + SIZ using the card's reference table."""
+
+    if strength < 1 or size < 1:
+        raise ValueError("STR and SIZ must be positive")
+    total = strength + size
+    if total <= 64:
+        return -2
+    if total <= 84:
+        return -1
+    if total <= 124:
+        return 0
+    if total <= 164:
+        return 1
+    if total <= 204:
+        return 2
+    if total <= 284:
+        return 3
+    return 4 + ((total - 285) // 80)
+
+
+def compare_fighting_maneuver_builds(
+    *,
+    actor_strength: int,
+    actor_size: int,
+    target_strength: int,
+    target_size: int,
+) -> CombatBuildComparison:
+    """Resolve only the rulebook's Build modifier for a fighting maneuver."""
+
+    actor_build = compute_combat_build(
+        strength=actor_strength,
+        size=actor_size,
+    )
+    target_build = compute_combat_build(
+        strength=target_strength,
+        size=target_size,
+    )
+    build_difference = max(0, target_build - actor_build)
+    return CombatBuildComparison(
+        actor_build=actor_build,
+        target_build=target_build,
+        build_difference=build_difference,
+        penalty_dice=min(2, build_difference),
+        maneuver_allowed=build_difference < 3,
+    )
+
+
+def fighting_maneuver_effect_label(effect: FightingManeuverEffect) -> str:
+    return {
+        FightingManeuverEffect.RESTRAIN: "擒抱 / 控制",
+        FightingManeuverEffect.DISARM: "缴械",
+        FightingManeuverEffect.KNOCK_DOWN: "击倒",
+        FightingManeuverEffect.CREATE_DISADVANTAGE: "制造劣势",
+    }[effect]
 
 
 def resolve_investigator_combat_skill_value(

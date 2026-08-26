@@ -116,13 +116,19 @@ from coc_runner.domain.combat import (
     COC7_COMBAT_SHEET_REFERENCE,
     COC7_FIREARM_RULE_REFERENCE,
     COC7_FIREARM_SHEET_REFERENCE,
+    COC7_FIGHTING_MANEUVER_RULE_REFERENCE,
+    COC7_FIGHTING_MANEUVER_SHEET_REFERENCE,
     COC7_MELEE_WEAPON_RULE_REFERENCE,
     COC7_MELEE_WEAPON_SHEET_REFERENCE,
     CombatActorKind,
     CombatEndReason,
     CombatStatus,
+    FightingManeuverEffect,
     NpcAttackMode,
     NpcCombatStatus,
+    compare_fighting_maneuver_builds,
+    compute_combat_build,
+    fighting_maneuver_effect_label,
     resolve_firearm_max_shots_per_round,
     format_melee_damage_profile,
     resolve_investigator_combat_skill_value,
@@ -227,6 +233,7 @@ from coc_runner.domain.models import (
     InvestigatorFirstAidRequest,
     InvestigatorMeleeAttackRequest,
     InvestigatorNpcDefenseRequest,
+    InvestigatorNpcFightingManeuverRequest,
     InvestigatorNpcFirearmResponseRequest,
     InvestigatorNpcFirearmAttackRequest,
     InvestigatorNpcMeleeAttackRequest,
@@ -260,6 +267,8 @@ from coc_runner.domain.models import (
     KeeperNpcStateRequest,
     KeeperNpcAttackDeclarationRequest,
     KeeperNpcMeleeDefenseRequest,
+    KeeperNpcFightingManeuverDefenseRequest,
+    KeeperNpcFightingManeuverEffectClearRequest,
     KeeperNpcFirearmAimRequest,
     KeeperNpcFirearmReloadRequest,
     KeeperNpcFirearmRepairRequest,
@@ -14061,6 +14070,55 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 "规则检定与伤害由系统确定性结算；Keeper 只选择 NPC 的公开防御意图。",
             ],
         )
+    if kind == "npc_fighting_maneuver_defense":
+        roll = payload.get("roll") or {}
+        defender_roll = payload.get("defender_roll") or {}
+        applied_effect = payload.get("applied_effect") or {}
+        resolution_label = {
+            "maneuver_success": "战技成功",
+            "maneuver_failed": "战技未取得效果",
+            "dodge_success": "NPC 闪避成功",
+            "counterattack_success": "NPC 反击成功",
+        }.get(str(payload.get("maneuver_resolution") or ""), "待复核")
+        effect_line = (
+            f"已应用后果：{applied_effect.get('effect_label') or payload.get('effect_label') or '—'}"
+            if payload.get("effect_applied")
+            else "未应用战技后果"
+        )
+        damage_line = (
+            f"反击普通伤害：{payload.get('final_damage') or 0} · "
+            f"承伤目标：{payload.get('damage_target_name') or '无'}"
+            if payload.get("final_damage")
+            else "本次没有反击伤害"
+        )
+        return _render_feedback_panel(
+            title="调查员战技已由 Keeper 结算",
+            lines=[
+                str(payload.get("message") or ""),
+                f"调查员：{payload.get('attacker_actor_name') or '—'}",
+                f"NPC：{payload.get('target_npc_name') or '—'}",
+                f"公开意图：{payload.get('effect_label') or '—'}",
+                f"体格：{payload.get('actor_build')} 对 {payload.get('target_build')} · 惩罚骰 {payload.get('penalty_dice') or 0}",
+                f"攻击掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
+                f"NPC 防御：{_defense_mode_label(payload.get('defense_mode'))} · {defender_roll.get('total') or '—'} / {_roll_outcome_label(defender_roll.get('outcome'))}",
+                f"结果：{resolution_label}",
+                effect_line,
+                damage_line,
+                "战技体格差、对抗结果与反击普通伤害由系统确定性结算；后果仅在 Keeper 明确确认后应用。",
+            ],
+        )
+    if kind == "npc_fighting_maneuver_effect_clear":
+        removed_effect = payload.get("removed_effect") or {}
+        return _render_feedback_panel(
+            title="NPC 战技状态已由 Keeper 移除",
+            lines=[
+                str(payload.get("message") or ""),
+                f"NPC：{payload.get('npc_name') or '—'}",
+                f"已移除：{removed_effect.get('effect_label') or '—'}",
+                f"目标物件：{removed_effect.get('subject_label') or '不适用'}",
+                "没有自动推断持续时间；Keeper 已确认情境中的解除条件满足。",
+            ],
+        )
     if kind == "npc_firearm_aim":
         return _render_feedback_panel(
             title="NPC 枪械瞄准已记录",
@@ -15564,6 +15622,16 @@ def _render_keeper_combat_controls(
                 f"{_npc_combat_status_label(runtime.get('combat_status'))}"
                 f" · 相对距离 {' / '.join(distance_labels) if distance_labels else '待确认'}"
             )
+            maneuver_effects = [
+                effect
+                for effect in runtime.get("fighting_maneuver_effects") or []
+                if isinstance(effect, dict)
+            ]
+            if maneuver_effects:
+                detail += " · 战技状态 " + " / ".join(
+                    str(effect.get("effect_label") or effect.get("effect") or "未命名")
+                    for effect in maneuver_effects
+                )
             firearm_profile = (
                 (scenario_npc_by_id.get(actor_id) or {}).get("combat_profile") or {}
             ).get("firearm_profile")
@@ -15616,7 +15684,14 @@ def _render_keeper_combat_controls(
     pending_investigator_attack = (
         combat_context.get("pending_investigator_npc_melee_attack") or {}
     )
-    pending_attack = pending_npc_attack or pending_investigator_attack
+    pending_investigator_maneuver = (
+        combat_context.get("pending_investigator_npc_fighting_maneuver") or {}
+    )
+    pending_attack = (
+        pending_npc_attack
+        or pending_investigator_attack
+        or pending_investigator_maneuver
+    )
     distance_control_items: list[str] = []
     if pending_attack:
         distance_control_items.append(
@@ -15660,6 +15735,46 @@ def _render_keeper_combat_controls(
                     """
                 )
     distance_controls = "".join(distance_control_items)
+    maneuver_effect_controls: list[str] = []
+    for npc_id, runtime_value in npc_runtime_by_id.items():
+        runtime = runtime_value if isinstance(runtime_value, dict) else {}
+        npc_name = str((scenario_npc_by_id.get(str(npc_id)) or {}).get("name") or npc_id)
+        for effect_value in runtime.get("fighting_maneuver_effects") or []:
+            if not isinstance(effect_value, dict):
+                continue
+            effect_id = str(effect_value.get("effect_id") or "")
+            if not effect_id:
+                continue
+            effect_label = str(effect_value.get("effect_label") or "战技状态")
+            subject_label = str(effect_value.get("subject_label") or "")
+            penalty_copy = (
+                " · 下一次近战骰 1 个惩罚骰"
+                if int(effect_value.get("next_melee_penalty_dice_remaining") or 0)
+                else " · 持续到 Keeper 明确移除"
+            )
+            maneuver_effect_controls.append(
+                f"""
+                <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-fighting-maneuver-effect/clear" class="list-card form-stack">
+                  <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                  <input type="hidden" name="npc_id" value="{escape(str(npc_id), quote=True)}" />
+                  <input type="hidden" name="effect_id" value="{escape(effect_id, quote=True)}" />
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                  <h4>{escape(npc_name)} · {escape(effect_label)}</h4>
+                  <p>{'目标物件：' + escape(subject_label) if subject_label else '公开战技后果已记录'}{escape(penalty_copy)}</p>
+                  <label class="checkbox-row"><input type="checkbox" name="removal_confirmed" value="true" required /> Keeper 确认情境中的解除条件已经满足</label>
+                  <button class="button-button ghost" type="submit">明确移除这项战技状态</button>
+                </form>
+                """
+            )
+    maneuver_effect_controls_html = (
+        '<div class="feedback-panel"><h4>NPC 当前战技状态</h4>'
+        '<p class="helper">擒抱、缴械与击倒没有统一自动持续回合数；按规则由 Keeper 结合情境明确移除。制造劣势会在该 NPC 下一次近战骰后自动消费。</p></div>'
+        + '<div class="card-list">'
+        + "".join(maneuver_effect_controls)
+        + "</div>"
+        if maneuver_effect_controls
+        else ""
+    )
     action_recorded = bool(combat_context.get("current_turn_action_recorded"))
     turn_actor_ids = {str(item.get("actor_id") or "") for item in turn_order}
     eligible_target_entries = [
@@ -15732,6 +15847,49 @@ def _render_keeper_combat_controls(
               <button class="button-button" type="submit" name="defense_mode" value="counterattack">NPC 反击（{escape(str(pending_target_profile.get('fighting_brawl') or '待复核'))}）</button>
             </div>
             <p class="helper">选择后系统才会一次性投掷攻击与防御，并按人物卡武器、NPC 战斗资料、极难/贯穿和护甲规则结算。</p>
+          </form>
+        """
+    elif pending_investigator_maneuver:
+        pending_target_npc_id = str(
+            pending_investigator_maneuver.get("target_npc_id") or ""
+        )
+        pending_target_profile = (
+            (scenario_npc_by_id.get(pending_target_npc_id) or {}).get(
+                "combat_profile"
+            )
+            or {}
+        )
+        pending_npc_name = str(
+            pending_investigator_maneuver.get("target_npc_display_name")
+            or pending_target_npc_id
+            or "目标 NPC"
+        )
+        pending_target_build = compute_combat_build(
+            strength=int(pending_target_profile.get("strength") or 1),
+            size=int(pending_target_profile.get("size") or 1),
+        )
+        subject_copy = (
+            f" · 目标物件 {escape(str(pending_investigator_maneuver.get('subject_label')))}"
+            if pending_investigator_maneuver.get("subject_label")
+            else ""
+        )
+        npc_action_controls = f"""
+          <div class="feedback-panel">
+            <h4>等待 Keeper 选择 NPC 战技防御</h4>
+            <p>{escape(str(pending_investigator_maneuver.get('actor_display_name') or '调查员'))} 已对 {escape(pending_npc_name)} 声明战技：{escape(str(pending_investigator_maneuver.get('effect_label') or '未命名战技'))}{subject_copy}。</p>
+            <p>体格 {escape(str(pending_investigator_maneuver.get('actor_build')))} 对 {escape(str(pending_target_build))} · 攻击方自动承受 {escape(str(pending_investigator_maneuver.get('penalty_dice') or 0))} 个惩罚骰。</p>
+            <p class="helper">调查员只声明公开战技意图；现在由 Keeper 明确选择 NPC 闪避或反击。系统只自动裁定体格差与对抗骰，成功后的结构化后果由本次 Keeper 确认后写入。</p>
+          </div>
+          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-fighting-maneuver-defense">
+            <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+            <input type="hidden" name="npc_id" value="{escape(pending_target_npc_id, quote=True)}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <label class="checkbox-row"><input type="checkbox" name="response_confirmed" value="true" required /> Keeper 确认由 {escape(pending_npc_name)} 选择本次公开防御，并在战技成功时应用上方后果</label>
+            <div class="toolbar">
+              <button class="button-button secondary" type="submit" name="defense_mode" value="dodge">NPC 闪避（{escape(str(pending_target_profile.get('dodge') or '待复核'))}）</button>
+              <button class="button-button" type="submit" name="defense_mode" value="counterattack">NPC 反击（{escape(str(pending_target_profile.get('fighting_brawl') or '待复核'))}）</button>
+            </div>
+            <p class="helper">反击若胜出只掷普通伤害；反击不适用主动回合攻击的极难最大伤害。</p>
           </form>
         """
     elif current_actor_kind == CombatActorKind.NPC.value and not action_recorded:
@@ -15952,6 +16110,7 @@ def _render_keeper_combat_controls(
         <p>当前行动者：{escape(current_actor_name)}</p>
         <p class="helper">规则锚点：{escape(COC7_COMBAT_RULE_REFERENCE)}；枪械规则：{escape(COC7_FIREARM_RULE_REFERENCE)}；人物卡锚点：{escape(COC7_FIREARM_SHEET_REFERENCE)}。精确 NPC HP、枪械技能与剩余弹药仅在 Keeper 视图显示。</p>
         <ul class="meta-list">{''.join(turn_cards)}</ul>
+        {maneuver_effect_controls_html}
         {distance_controls}
         {npc_action_controls}
         {advance_controls}
@@ -17838,6 +17997,26 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 "NPC 的技能值与精确 HP 只在 Keeper 视图中显示。",
             ],
         )
+    if kind == "npc_fighting_maneuver_declaration":
+        pending = payload.get("pending_maneuver") or {}
+        subject_line = (
+            f"目标物件：{pending.get('subject_label')}"
+            if pending.get("subject_label")
+            else "目标物件：不适用"
+        )
+        return _render_feedback_panel(
+            title="战技已声明",
+            lines=[
+                str(payload.get("message") or ""),
+                f"目标：{pending.get('target_npc_display_name') or '—'}",
+                f"公开意图：{pending.get('effect_label') or '—'}",
+                subject_line,
+                f"你的人物卡体格：{pending.get('actor_build')}",
+                f"体格差惩罚骰：{pending.get('penalty_dice') or 0}",
+                "尚未掷骰或应用效果；等待 Keeper 为 NPC 选择闪避或反击。",
+                "NPC 的精确 STR、SIZ、体格、防御技能与 HP 不在调查员视图公开。",
+            ],
+        )
     if kind == "npc_firearm_attack":
         shot_lines = [
             (
@@ -18680,6 +18859,8 @@ def _render_investigator_supervised_combat_controls(
         "技能值、HP 与伤害加值来自人物卡或 Keeper 复核的 NPC 资料，不接受玩家手填数值。"
         f" 近战规则：{escape(COC7_MELEE_WEAPON_RULE_REFERENCE)}；"
         f"近战武器栏：{escape(COC7_MELEE_WEAPON_SHEET_REFERENCE)}。"
+        f" 战技规则：{escape(COC7_FIGHTING_MANEUVER_RULE_REFERENCE)}；"
+        f"体格栏：{escape(COC7_FIGHTING_MANEUVER_SHEET_REFERENCE)}。"
         f" 枪械规则：{escape(COC7_FIREARM_RULE_REFERENCE)}；"
         f"武器栏：{escape(COC7_FIREARM_SHEET_REFERENCE)}。</p>"
     )
@@ -18704,6 +18885,10 @@ def _render_investigator_supervised_combat_controls(
     skills = dict(_investigator_skill_options(participant, own_character_state))
     attributes = (participant.get("character") or {}).get("attributes") or {}
     dexterity = int(attributes.get("dexterity") or 1)
+    actor_build = compute_combat_build(
+        strength=int(attributes.get("strength") or 1),
+        size=int(attributes.get("size") or 1),
+    )
     brawl_value = resolve_investigator_combat_skill_value(
         skill_name="格斗（斗殴）",
         skills=skills,
@@ -18767,6 +18952,9 @@ def _render_investigator_supervised_combat_controls(
     pending_investigator_attack = (
         combat.get("pending_investigator_npc_melee_attack") or {}
     )
+    pending_investigator_maneuver = (
+        combat.get("pending_investigator_npc_fighting_maneuver") or {}
+    )
     if pending and str(pending.get("target_actor_id") or "") == viewer_id:
         pending_mode = str(pending.get("attack_mode") or NpcAttackMode.MELEE.value)
         if pending_mode == NpcAttackMode.FIREARM.value:
@@ -18815,7 +19003,7 @@ def _render_investigator_supervised_combat_controls(
                   <input type="hidden" name="defense_mode" value="counterattack" />
                   <h4>反击</h4>
                   <label>人物卡近战武器<select name="counterattack_weapon_id">{melee_weapon_option_html}</select></label>
-                  <p class="helper">技能、伤害、全/半 DB、极难伤害与贯穿只取自当前调查员的人物卡；留在“徒手”即使用格斗（斗殴）{escape(str(brawl_value))}。</p>
+                  <p class="helper">技能、普通伤害与全/半 DB 只取自当前调查员的人物卡；反击不适用主动回合攻击的极难最大伤害或贯穿。留在“徒手”即使用格斗（斗殴）{escape(str(brawl_value))}。</p>
                   <button class="button-button" type="submit">以所选人物卡武器反击</button>
                 </form>
               </div>
@@ -18839,6 +19027,27 @@ def _render_investigator_supervised_combat_controls(
     elif pending_investigator_attack:
         action_html = (
             '<p class="empty">另一名调查员的近战攻击正在等待 Keeper 选择 NPC 防御；当前不能代替任何一方回应。</p>'
+        )
+    elif (
+        pending_investigator_maneuver
+        and str(pending_investigator_maneuver.get("actor_id") or "") == viewer_id
+    ):
+        subject_copy = (
+            f" · 目标物件 {escape(str(pending_investigator_maneuver.get('subject_label')))}"
+            if pending_investigator_maneuver.get("subject_label")
+            else ""
+        )
+        action_html = f"""
+          <div class="feedback-panel">
+            <h4>你的战技正在等待 Keeper 回应</h4>
+            <p>你已对 {escape(str(pending_investigator_maneuver.get('target_npc_display_name') or '目标 NPC'))} 声明 {escape(str(pending_investigator_maneuver.get('effect_label') or '战技'))}{subject_copy}。</p>
+            <p>你的人物卡体格 {escape(str(pending_investigator_maneuver.get('actor_build')))} · 本次自动承受 {escape(str(pending_investigator_maneuver.get('penalty_dice') or 0))} 个体格差惩罚骰。</p>
+            <p class="helper">NPC 的精确 STR、SIZ、体格和防御技能不在调查员视图公开。尚未掷骰或应用效果；等待 Keeper 明确选择 NPC 闪避或反击。</p>
+          </div>
+        """
+    elif pending_investigator_maneuver:
+        action_html = (
+            '<p class="empty">另一名调查员的战技正在等待 Keeper 选择 NPC 防御；当前不能代替任何一方回应。</p>'
         )
     elif current_actor_id == viewer_id and current_actor_kind == CombatActorKind.INVESTIGATOR.value:
         if combat.get("current_turn_action_recorded"):
@@ -18986,6 +19195,23 @@ def _render_investigator_supervised_combat_controls(
                   <label>当前可攻击的 NPC<select name="target_npc_id" required>{target_options}</select></label>
                   <p class="helper">提交后只记录你的攻击意图；Keeper 会为目标 NPC 选择闪避或反击，之后系统才按双方复核数值掷骰。技能、伤害、全/半 DB 与贯穿只取自已复核人物卡，不能手填覆盖。</p>
                   <button class="button-button secondary" type="submit">声明本回合近战攻击</button>
+                </form>
+                <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-fighting-maneuver" class="list-card form-stack">
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                  <h4>声明战技</h4>
+                  <p>人物卡体格 {escape(str(actor_build))} · 格斗（斗殴） {escape(str(brawl_value))}</p>
+                  <label>战技目标<select name="target_npc_id" required>{target_options}</select></label>
+                  <label>公开后果
+                    <select name="effect" required>
+                      <option value="restrain">擒抱 / 控制</option>
+                      <option value="disarm">缴械</option>
+                      <option value="knock_down">击倒</option>
+                      <option value="create_disadvantage">制造劣势（NPC 下一次近战骰 1 个惩罚骰）</option>
+                    </select>
+                  </label>
+                  <label>缴械目标物件（仅选择缴械时填写）<input name="subject_label" maxlength="80" placeholder="例如：警棍" /></label>
+                  <p class="helper">系统按人物卡 STR+SIZ 自动计算体格：目标每高 1 点，战技增加 1 个惩罚骰；差 3 或以上会在掷骰前拒绝。提交后仍由 Keeper 选择 NPC 闪避或反击并确认后果。</p>
+                  <button class="button-button" type="submit">声明本回合战技</button>
                 </form>
                 {firearm_controls}
                 """
@@ -19811,6 +20037,33 @@ def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
             if npc.get("combat_capable")
             else ""
         )
+        maneuver_effects = [
+            effect
+            for effect in npc.get("fighting_maneuver_effects") or []
+            if isinstance(effect, dict)
+        ]
+        maneuver_condition = ""
+        if maneuver_effects:
+            effect_items = "".join(
+                "<li>"
+                f"{escape(str(effect.get('effect_label') or effect.get('effect') or '战技状态'))}"
+                + (
+                    f" · {escape(str(effect.get('subject_label')))}"
+                    if effect.get("subject_label")
+                    else ""
+                )
+                + (
+                    " · 下一次近战骰有 1 个惩罚骰"
+                    if int(effect.get("next_melee_penalty_dice_remaining") or 0)
+                    else " · 等待 Keeper 明确解除"
+                )
+                + "</li>"
+                for effect in maneuver_effects
+            )
+            maneuver_condition = (
+                '<p class="meta-line">公开战技状态：</p>'
+                f'<ul class="meta-list">{effect_items}</ul>'
+            )
         cards.append(
             f"""
             <article class="list-card investigator-known-npc-card">
@@ -19818,6 +20071,7 @@ def _render_investigator_known_npcs(view: dict[str, Any]) -> str:
               <p>{escape(role)}</p>
               <p class="meta-line">当前可感知态度：{escape(stance)}</p>
               {combat_condition}
+              {maneuver_condition}
             </article>
             """
         )
@@ -25516,6 +25770,112 @@ async def web_app_keeper_npc_melee_defense(
 
 
 @router.post(
+    "/sessions/{session_id}/keeper/combat/npc-fighting-maneuver-defense",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_npc_fighting_maneuver_defense(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.resolve_keeper_npc_fighting_maneuver_defense(
+            session_id,
+            KeeperNpcFightingManeuverDefenseRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                npc_id=_normalize_form_text(form.get("npc_id")) or "",
+                defense_mode=_normalize_form_text(form.get("defense_mode")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+                response_confirmed=(
+                    _normalize_form_text(form.get("response_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "npc_fighting_maneuver_defense",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/combat/npc-fighting-maneuver-effect/clear",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_npc_fighting_maneuver_effect_clear(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.clear_keeper_npc_fighting_maneuver_effect(
+            session_id,
+            KeeperNpcFightingManeuverEffectClearRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                npc_id=_normalize_form_text(form.get("npc_id")) or "",
+                effect_id=_normalize_form_text(form.get("effect_id")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+                removal_confirmed=(
+                    _normalize_form_text(form.get("removal_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "npc_fighting_maneuver_effect_clear",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
     "/sessions/{session_id}/keeper/combat/npc-firearm/aim",
     response_class=HTMLResponse,
 )
@@ -27246,6 +27606,63 @@ async def web_app_investigator_npc_melee_attack(
             notice=response.message,
             action_result={
                 "kind": "npc_melee_attack_declaration",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/npc-fighting-maneuver",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_npc_fighting_maneuver(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        effect = FightingManeuverEffect(
+            _normalize_form_text(form.get("effect")) or ""
+        )
+        subject_label = _normalize_form_text(form.get("subject_label")) or None
+        if effect != FightingManeuverEffect.DISARM:
+            subject_label = None
+        response = service.declare_investigator_npc_fighting_maneuver(
+            session_id,
+            InvestigatorNpcFightingManeuverRequest(
+                actor_id=viewer_id,
+                target_npc_id=_normalize_form_text(form.get("target_npc_id")) or "",
+                effect=effect,
+                subject_label=subject_label,
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "npc_fighting_maneuver_declaration",
                 "payload": response.model_dump(mode="json"),
             },
         )

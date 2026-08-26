@@ -2504,6 +2504,9 @@ class SessionProjectionService:
                         else None
                     ),
                     combat_status=runtime.combat_status,
+                    fighting_maneuver_effects=list(
+                        runtime.fighting_maneuver_effects
+                    ),
                 )
             )
 
