@@ -8074,20 +8074,11 @@ class SessionService:
                 strength=profile.strength,
                 size=profile.size,
             )
-            extreme_damage_applied = dice_result.opposed_roll.outcome in {
-                RollOutcome.CRITICAL_SUCCESS,
-                RollOutcome.EXTREME_SUCCESS,
-            }
-            raw_damage = (
-                maximum_damage_expression(
-                    damage_expression,
-                    db_expression=npc_damage_bonus_expression,
-                )
-                if extreme_damage_applied
-                else roll_damage_expression(
-                    damage_expression,
-                    db_expression=npc_damage_bonus_expression,
-                )
+            # Counterattacks are reactions, so even an extreme opposed roll uses
+            # ordinary damage rather than the active-turn extreme damage rule.
+            raw_damage = roll_damage_expression(
+                damage_expression,
+                db_expression=npc_damage_bonus_expression,
             )
             final_damage = raw_damage
             hp_before = attacker_state.current_hit_points
@@ -9823,27 +9814,12 @@ class SessionService:
                 strength=defender.character.attributes.strength,
                 size=defender.character.attributes.size,
             )
-            extreme_damage_applied = dice_result.opposed_roll.outcome in {
-                RollOutcome.CRITICAL_SUCCESS,
-                RollOutcome.EXTREME_SUCCESS,
-            }
-            if extreme_damage_applied:
-                raw_damage = maximum_damage_expression(
-                    damage_expression,
-                    db_expression=damage_bonus_expression,
-                )
-                if impaling:
-                    raw_damage += roll_damage_expression(
-                        melee_impaling_extra_damage_expression(
-                            base_damage_expression
-                        )
-                    )
-                    impaling_extra_damage_applied = True
-            else:
-                raw_damage = roll_damage_expression(
-                    damage_expression,
-                    db_expression=damage_bonus_expression,
-                )
+            # The rulebook reserves extreme/impaling damage for an attack made
+            # on the attacker's own turn; a counterattack always rolls normally.
+            raw_damage = roll_damage_expression(
+                damage_expression,
+                db_expression=damage_bonus_expression,
+            )
             final_damage = max(0, raw_damage - profile.armor_value)
             self._apply_npc_combat_damage(npc_runtime, final_damage)
             target_condition_label = self._npc_combat_condition_label(

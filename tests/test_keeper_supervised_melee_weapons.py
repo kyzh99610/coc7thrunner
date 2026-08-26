@@ -479,7 +479,7 @@ def test_card_melee_weapon_ui_and_extreme_impaling_damage_are_authoritative(
     assert "current_hit_points" not in projected_npc
 
 
-def test_npc_attack_counterattack_uses_only_target_card_weapon_and_live_skill(
+def test_npc_attack_counterattack_uses_card_weapon_without_extreme_damage(
     client: TestClient,
 ) -> None:
     session_id, _ = _start_session(
@@ -529,22 +529,22 @@ def test_npc_attack_counterattack_uses_only_target_card_weapon_and_live_skill(
     assert response.damage_expression == "1d1+1+db"
     assert response.damage_bonus_mode == MeleeDamageBonusMode.FULL
     assert response.impaling is True
-    assert response.extreme_damage_applied is True
-    assert response.impaling_extra_damage_applied is True
-    assert response.final_damage == 2
+    assert response.extreme_damage_applied is False
+    assert response.impaling_extra_damage_applied is False
+    assert response.final_damage == 1
 
     after = _get_snapshot(client, session_id)
     assert after["canonical_state"]["npc_runtime"][NPC_ID][
         "current_hit_points"
-    ] == 12
+    ] == 13
     public_event = after["timeline"][-1]
     public_payload = public_event["structured_payload"]
     assert public_payload["counterattack_weapon_id"] == MELEE_WEAPON_ID
     assert public_payload["counterattack_weapon_name"] == "中型刀具"
     assert public_payload["counterattack_damage_expression"] == "1d1+1+db"
     assert public_payload["damage_expression"] == "1d1+1+db"
-    assert public_payload["extreme_damage_applied"] is True
-    assert public_payload["impaling_extra_damage_applied"] is True
+    assert public_payload["extreme_damage_applied"] is False
+    assert public_payload["impaling_extra_damage_applied"] is False
     assert "hp_before" not in public_payload
     assert "hp_after" not in public_payload
     assert COC7_MELEE_WEAPON_RULE_REFERENCE in public_payload["rules_reference"]
@@ -561,6 +561,57 @@ def test_npc_attack_counterattack_uses_only_target_card_weapon_and_live_skill(
         for npc in investigator_state["canonical_projection"]["npcs"]
         if npc["npc_id"] == NPC_ID
     )
+
+
+def test_npc_extreme_counterattack_also_rolls_ordinary_damage(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_id, version = _start_session(client)
+    _use_rolls(client, 80, 5)
+    declaration = client.app.state.session_service.declare_investigator_npc_melee_attack(
+        session_id,
+        InvestigatorNpcMeleeAttackRequest(
+            actor_id="investigator-1",
+            target_npc_id=NPC_ID,
+            weapon_id=MELEE_WEAPON_ID,
+            expected_state_version=version,
+        ),
+    )
+    damage_calls: list[tuple[str, str | None]] = []
+
+    def fixed_damage(
+        expression: str,
+        *,
+        db_expression: str | None = None,
+        seed: int | None = None,
+    ) -> int:
+        damage_calls.append((expression, db_expression))
+        return 4
+
+    monkeypatch.setattr(
+        session_service_module,
+        "roll_damage_expression",
+        fixed_damage,
+    )
+
+    response = client.app.state.session_service.resolve_keeper_npc_melee_defense(
+        session_id,
+        KeeperNpcMeleeDefenseRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            defense_mode=AttackDefenseMode.COUNTERATTACK,
+            expected_state_version=declaration.state_version,
+            response_confirmed=True,
+        ),
+    )
+
+    assert response.attack_resolution == AttackResolution.COUNTERATTACK_SUCCESS
+    assert response.defender_roll.outcome == RollOutcome.EXTREME_SUCCESS
+    assert response.extreme_damage_applied is False
+    assert response.impaling_extra_damage_applied is False
+    assert response.final_damage == 4
+    assert damage_calls == [("1d6+db", "1d4")]
 
 
 def test_failed_weapon_counterattack_keeps_card_and_npc_damage_labels_separate(

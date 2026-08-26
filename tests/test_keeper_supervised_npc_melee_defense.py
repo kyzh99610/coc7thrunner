@@ -65,8 +65,9 @@ def test_legacy_combat_context_defaults_new_pending_attack_to_absent() -> None:
     )
 
 
-def test_keeper_selected_extreme_counterattack_damages_attacker(
+def test_keeper_selected_extreme_counterattack_rolls_ordinary_damage(
     client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session_id = _start_active_session(client)
     _reveal_npc(client, session_id)
@@ -81,6 +82,11 @@ def test_keeper_selected_extreme_counterattack_damages_attacker(
     assert pending["character_states"]["investigator-1"]["current_hit_points"] == 11
 
     _use_rolls(client, 80, 10)
+    monkeypatch.setattr(
+        session_service_module,
+        "roll_damage_expression",
+        lambda _expression, *, db_expression=None, seed=None: 6,
+    )
     response = client.app.state.session_service.resolve_keeper_npc_melee_defense(
         session_id,
         KeeperNpcMeleeDefenseRequest(
@@ -95,15 +101,15 @@ def test_keeper_selected_extreme_counterattack_damages_attacker(
     assert response.attack_resolution == AttackResolution.COUNTERATTACK_SUCCESS
     assert response.damage_target_id == "investigator-1"
     assert response.damage_expression == "1d3+db"
-    assert response.extreme_damage_applied is True
-    assert response.final_damage == 7
+    assert response.extreme_damage_applied is False
+    assert response.final_damage == 6
     assert response.hp_before == 11
-    assert response.hp_after == 4
+    assert response.hp_after == 5
     assert response.kp_follow_up_required is True
     after = _get_snapshot(client, session_id)
     assert after["combat_context"].get("pending_investigator_npc_melee_attack") is None
     assert after["combat_context"]["current_turn_action_recorded"] is True
-    assert after["character_states"]["investigator-1"]["current_hit_points"] == 4
+    assert after["character_states"]["investigator-1"]["current_hit_points"] == 5
     assert after["canonical_state"]["npc_runtime"][NPC_ID]["current_hit_points"] == 12
     public_event = after["timeline"][-1]
     assert public_event["structured_payload"]["defense_mode"] == "counterattack"
