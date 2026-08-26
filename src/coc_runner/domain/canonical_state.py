@@ -614,7 +614,7 @@ class ClueRuntimeState(BaseModel):
     bound_scene_ids: list[str] = Field(default_factory=list)
 
 
-class NpcFightingManeuverEffectState(BaseModel):
+class FightingManeuverEffectState(BaseModel):
     effect_id: str = Field(min_length=1, max_length=120)
     effect: FightingManeuverEffect
     effect_label: str = Field(min_length=1, max_length=80)
@@ -632,7 +632,7 @@ class NpcFightingManeuverEffectState(BaseModel):
     applied_at: datetime
 
     @model_validator(mode="after")
-    def validate_effect_shape(self) -> "NpcFightingManeuverEffectState":
+    def validate_effect_shape(self) -> "FightingManeuverEffectState":
         if self.effect == FightingManeuverEffect.DISARM and self.subject_label is None:
             raise ValueError("a disarm effect requires a public subject label")
         expected_penalty = int(
@@ -643,6 +643,9 @@ class NpcFightingManeuverEffectState(BaseModel):
                 "only create_disadvantage carries one next-melee penalty die"
             )
         return self
+
+
+NpcFightingManeuverEffectState = FightingManeuverEffectState
 
 
 class NpcRuntimeState(BaseModel):

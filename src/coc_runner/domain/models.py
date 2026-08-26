@@ -12,6 +12,7 @@ from coc_runner.domain.canonical_state import (
     CanonicalSceneGateStatus,
     CanonicalWorldProjection,
     CanonicalWorldState,
+    FightingManeuverEffectState,
     NpcFightingManeuverEffectState,
     NpcRuntimeState,
     WorldTimeState,
@@ -1423,6 +1424,11 @@ class SessionCharacterState(BaseModel):
     )
     status_effects: list[str] = Field(default_factory=list)
     temporary_conditions: list[str] = Field(default_factory=list)
+    fighting_maneuver_effects: list[FightingManeuverEffectState] = Field(
+        default_factory=list,
+        max_length=8,
+        exclude_if=lambda value: not value,
+    )
     heavy_wound_active: bool = False
     is_unconscious: bool = False
     is_dying: bool = False
@@ -1465,6 +1471,13 @@ class SessionCharacterState(BaseModel):
         ):
             raise ValueError("weapon state keys must match their weapon ids")
         return weapon_states
+
+    @model_validator(mode="after")
+    def validate_fighting_maneuver_effect_ids(self) -> "SessionCharacterState":
+        effect_ids = [effect.effect_id for effect in self.fighting_maneuver_effects]
+        if len(effect_ids) != len(set(effect_ids)):
+            raise ValueError("character fighting maneuver effect ids must be unique")
+        return self
 
 
 class SessionWeaponState(BaseModel):
@@ -1525,6 +1538,30 @@ class PendingNpcAttack(BaseModel):
             or self.aim_bonus_applies
         ):
             raise ValueError("pending NPC melee attacks cannot contain firearm fields")
+        return self
+
+
+class PendingNpcFightingManeuver(BaseModel):
+    npc_id: str = Field(min_length=1, max_length=120)
+    npc_display_name: str = Field(min_length=1, max_length=80)
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    target_display_name: str = Field(min_length=1, max_length=80)
+    effect: FightingManeuverEffect
+    effect_label: str = Field(min_length=1, max_length=80)
+    subject_label: str | None = Field(default=None, min_length=1, max_length=80)
+    attack_label: str = Field(min_length=1, max_length=80)
+    penalty_dice: int = Field(ge=0, le=2)
+    declared_by_operator_id: str = Field(min_length=1, max_length=80)
+    round_number: int = Field(ge=1)
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_maneuver_subject(self) -> "PendingNpcFightingManeuver":
+        if self.effect == FightingManeuverEffect.DISARM:
+            if self.subject_label is None:
+                raise ValueError("NPC 缴械战技必须注明公开目标物件。")
+        elif self.subject_label is not None:
+            raise ValueError("只有缴械战技可以携带目标物件。")
         return self
 
 
@@ -1616,6 +1653,10 @@ class CombatContext(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
+    pending_npc_fighting_maneuver: PendingNpcFightingManeuver | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
     pending_investigator_npc_melee_attack: PendingInvestigatorNpcMeleeAttack | None = (
         Field(
             default=None,
@@ -1667,6 +1708,7 @@ class CombatContext(BaseModel):
             pending is not None
             for pending in (
                 self.pending_npc_attack,
+                self.pending_npc_fighting_maneuver,
                 self.pending_investigator_npc_melee_attack,
                 self.pending_investigator_npc_fighting_maneuver,
             )
@@ -3569,6 +3611,7 @@ class KeeperNpcFightingManeuverDefenseResponse(BaseModel):
     target_build: int
     build_difference: int = Field(ge=0)
     penalty_dice: int = Field(ge=0, le=2)
+    attack_penalty_dice: int = Field(default=0, ge=0, le=2)
     defense_mode: AttackDefenseMode
     defense_label: str
     defense_target_value: int = Field(ge=1)
@@ -3606,6 +3649,26 @@ class KeeperNpcFightingManeuverEffectClearResponse(BaseModel):
     npc_name: str
     removed_effect: NpcFightingManeuverEffectState
     npc_state: NpcRuntimeState
+
+
+class KeeperInvestigatorFightingManeuverEffectClearRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    actor_id: str = Field(min_length=1, max_length=80)
+    effect_id: str = Field(min_length=1, max_length=120)
+    expected_state_version: int = Field(ge=1)
+    removal_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperInvestigatorFightingManeuverEffectClearResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    actor_id: str
+    actor_name: str
+    removed_effect: FightingManeuverEffectState
+    character_state: SessionCharacterState
 
 
 class KeeperNpcMeleeDefenseRequest(BaseModel):
@@ -3761,6 +3824,40 @@ class KeeperNpcAttackDeclarationResponse(BaseModel):
     combat_context: CombatContext
 
 
+class KeeperNpcFightingManeuverDeclarationRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    npc_id: str = Field(min_length=1, max_length=120)
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    effect: FightingManeuverEffect
+    subject_label: str | None = Field(default=None, min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    declaration_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("subject_label", mode="before")
+    @classmethod
+    def normalize_subject_label(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_subject_shape(self) -> "KeeperNpcFightingManeuverDeclarationRequest":
+        if self.effect == FightingManeuverEffect.DISARM:
+            if self.subject_label is None:
+                raise ValueError("NPC 缴械战技必须注明要打落的公开物件。")
+        elif self.subject_label is not None:
+            raise ValueError("只有缴械战技可以填写目标物件。")
+        return self
+
+
+class KeeperNpcFightingManeuverDeclarationResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    pending_maneuver: PendingNpcFightingManeuver
+    combat_context: CombatContext
+
+
 class KeeperNpcFirearmReloadRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     npc_id: str = Field(min_length=1, max_length=120)
@@ -3885,6 +3982,69 @@ class InvestigatorNpcDefenseResponse(BaseModel):
     target_condition_label: str | None = None
     npc_defeated: bool = False
     kp_follow_up_required: bool = False
+
+
+class InvestigatorNpcFightingManeuverDefenseRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    defense_mode: AttackDefenseMode
+    counterattack_weapon_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+    )
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def validate_counterattack_weapon(
+        self,
+    ) -> "InvestigatorNpcFightingManeuverDefenseRequest":
+        if (
+            self.defense_mode == AttackDefenseMode.DODGE
+            and self.counterattack_weapon_id is not None
+        ):
+            raise ValueError("闪避不能同时选择反击武器。")
+        return self
+
+
+class InvestigatorNpcFightingManeuverDefenseResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    npc_id: str
+    npc_name: str
+    target_actor_id: str
+    target_actor_name: str
+    effect: FightingManeuverEffect
+    effect_label: str
+    subject_label: str | None = None
+    attack_label: str
+    attack_target_value: int = Field(ge=1)
+    npc_build: int
+    target_build: int
+    build_difference: int = Field(ge=0)
+    build_penalty_dice: int = Field(ge=0, le=2)
+    attack_penalty_dice: int = Field(ge=0, le=2)
+    defense_mode: AttackDefenseMode
+    defense_label: str
+    defense_target_value: int = Field(ge=1)
+    counterattack_weapon_id: str | None = None
+    counterattack_weapon_name: str | None = None
+    counterattack_damage_expression: str | None = None
+    roll: D100Roll
+    defender_roll: D100Roll
+    maneuver_resolution: FightingManeuverResolution
+    effect_applied: bool = False
+    applied_effect: FightingManeuverEffectState | None = None
+    damage_target_id: str | None = None
+    damage_target_name: str | None = None
+    damage_expression: str | None = None
+    final_damage: int = Field(default=0, ge=0)
+    target_condition_label: str | None = None
+    target_defeated: bool = False
+    combat_context: CombatContext
 
 
 class InvestigatorNpcFirearmResponseRequest(BaseModel):
