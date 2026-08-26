@@ -17924,12 +17924,24 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         )
     if kind == "npc_defense":
         defender_roll = payload.get("defender_roll") or {}
+        counterattack_lines: list[str] = []
+        if payload.get("defense_mode") == "counterattack":
+            counterattack_lines = [
+                f"反击武器：{payload.get('counterattack_weapon_name') or '徒手'}",
+                (
+                    f"人物卡反击伤害：{payload.get('counterattack_damage_expression') or '—'} · "
+                    f"DB 模式：{payload.get('damage_bonus_mode') or '—'} · "
+                    f"极难伤害：{_bool_label(payload.get('extreme_damage_applied'))} · "
+                    f"贯穿追加：{_bool_label(payload.get('impaling_extra_damage_applied'))}"
+                ),
+            ]
         return _render_feedback_panel(
             title="NPC 攻击回应已结算",
             lines=[
                 str(payload.get("message") or ""),
                 f"NPC：{payload.get('npc_name') or '—'}",
                 f"你的选择：{_defense_mode_label(payload.get('defense_mode'))} / {payload.get('defense_target_value') or '—'}",
+                *counterattack_lines,
                 f"NPC 攻击掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
                 f"你的防御掷骰：{defender_roll.get('total') or '—'} / {_roll_outcome_label(defender_roll.get('outcome'))}",
                 f"结果：{_attack_resolution_label(payload.get('attack_resolution'))}",
@@ -18666,6 +18678,8 @@ def _render_investigator_supervised_combat_controls(
         f'<p class="helper">规则锚点：{escape(str(combat.get("rules_reference") or COC7_COMBAT_RULE_REFERENCE))}；'
         f'人物卡锚点：{escape(str(combat.get("character_sheet_reference") or COC7_COMBAT_SHEET_REFERENCE))}。'
         "技能值、HP 与伤害加值来自人物卡或 Keeper 复核的 NPC 资料，不接受玩家手填数值。"
+        f" 近战规则：{escape(COC7_MELEE_WEAPON_RULE_REFERENCE)}；"
+        f"近战武器栏：{escape(COC7_MELEE_WEAPON_SHEET_REFERENCE)}。"
         f" 枪械规则：{escape(COC7_FIREARM_RULE_REFERENCE)}；"
         f"武器栏：{escape(COC7_FIREARM_SHEET_REFERENCE)}。</p>"
     )
@@ -18710,6 +18724,44 @@ def _render_investigator_supervised_combat_controls(
         for weapon in (participant.get("character") or {}).get("melee_weapons") or []
         if isinstance(weapon, dict)
     ]
+    melee_weapon_options = [
+        (
+            "",
+            f"徒手 · 格斗（斗殴） {brawl_value} · 1d3+DB",
+        )
+    ]
+    for melee_weapon in melee_weapons:
+        try:
+            melee_profile = CharacterMeleeWeaponProfile.model_validate(
+                melee_weapon
+            )
+            melee_skill_value = resolve_investigator_melee_weapon_skill_value(
+                skill_name=melee_profile.skill_name,
+                skills=skills,
+                card_skill_value=melee_profile.card_skill_value,
+            )
+        except ValueError:
+            continue
+        melee_damage_notation = format_melee_damage_profile(
+            damage_expression=melee_profile.damage_expression,
+            damage_bonus_mode=melee_profile.damage_bonus_mode,
+        )
+        impaling_label = "可贯穿" if melee_profile.impaling else "不贯穿"
+        melee_weapon_options.append(
+            (
+                melee_profile.weapon_id,
+                (
+                    f"{melee_profile.name} · {melee_profile.skill_name} "
+                    f"{melee_skill_value} · {melee_damage_notation} · "
+                    f"{impaling_label}"
+                ),
+            )
+        )
+    melee_weapon_option_html = "".join(
+        f'<option value="{escape(weapon_id, quote=True)}">'
+        f"{escape(label)}</option>"
+        for weapon_id, label in melee_weapon_options
+    )
     weapon_states = own_character_state.get("weapon_states") or {}
     pending = combat.get("pending_npc_attack") or {}
     pending_investigator_attack = (
@@ -18750,14 +18802,24 @@ def _render_investigator_supervised_combat_controls(
                 <h4>{escape(str(pending.get('npc_display_name') or 'NPC'))} 正在攻击你</h4>
                 <p>攻击方式：{escape(str(pending.get('attack_label') or '格斗'))}。现在由你本人选择防御方式。</p>
               </div>
-              <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-defense">
-                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                <div class="toolbar">
-                  <button class="button-button secondary" type="submit" name="defense_mode" value="dodge">闪避（{escape(str(dodge_value))}）</button>
-                  <button class="button-button" type="submit" name="defense_mode" value="counterattack">反击：格斗（斗殴）（{escape(str(brawl_value))}）</button>
-                </div>
-                <p class="helper">同成功等级时，闪避由防守方胜出；反击则由攻击方胜出。提交后本次选择不可重复。</p>
-              </form>
+              <div class="card-list">
+                <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-defense" class="list-card form-stack">
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                  <input type="hidden" name="defense_mode" value="dodge" />
+                  <h4>闪避</h4>
+                  <p>使用人物卡闪避值 {escape(str(dodge_value))}；不携带反击武器。</p>
+                  <button class="button-button secondary" type="submit">闪避（{escape(str(dodge_value))}）</button>
+                </form>
+                <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-defense" class="list-card form-stack">
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                  <input type="hidden" name="defense_mode" value="counterattack" />
+                  <h4>反击</h4>
+                  <label>人物卡近战武器<select name="counterattack_weapon_id">{melee_weapon_option_html}</select></label>
+                  <p class="helper">技能、伤害、全/半 DB、极难伤害与贯穿只取自当前调查员的人物卡；留在“徒手”即使用格斗（斗殴）{escape(str(brawl_value))}。</p>
+                  <button class="button-button" type="submit">以所选人物卡武器反击</button>
+                </form>
+              </div>
+              <p class="helper">同成功等级时，闪避由防守方胜出；反击则由攻击方胜出。提交后本次选择不可重复。</p>
             """
     elif pending:
         action_html = (
@@ -18811,44 +18873,6 @@ def _render_investigator_supervised_combat_controls(
                     )
                 )
                 is not None
-            )
-            melee_weapon_options = [
-                (
-                    "",
-                    f"徒手 · 格斗（斗殴） {brawl_value} · 1d3+DB",
-                )
-            ]
-            for melee_weapon in melee_weapons:
-                try:
-                    melee_profile = CharacterMeleeWeaponProfile.model_validate(
-                        melee_weapon
-                    )
-                    melee_skill_value = resolve_investigator_melee_weapon_skill_value(
-                        skill_name=melee_profile.skill_name,
-                        skills=skills,
-                        card_skill_value=melee_profile.card_skill_value,
-                    )
-                except ValueError:
-                    continue
-                melee_damage_notation = format_melee_damage_profile(
-                    damage_expression=melee_profile.damage_expression,
-                    damage_bonus_mode=melee_profile.damage_bonus_mode,
-                )
-                impaling_label = "可贯穿" if melee_profile.impaling else "不贯穿"
-                melee_weapon_options.append(
-                    (
-                        melee_profile.weapon_id,
-                        (
-                            f"{melee_profile.name} · {melee_profile.skill_name} "
-                            f"{melee_skill_value} · {melee_damage_notation} · "
-                            f"{impaling_label}"
-                        ),
-                    )
-                )
-            melee_weapon_option_html = "".join(
-                f'<option value="{escape(weapon_id, quote=True)}">'
-                f"{escape(label)}</option>"
-                for weapon_id, label in melee_weapon_options
             )
             firearm_attack_controls: list[str] = []
             aim_controls: list[str] = []
@@ -27408,6 +27432,10 @@ async def web_app_investigator_npc_defense(
             InvestigatorNpcDefenseRequest(
                 actor_id=viewer_id,
                 defense_mode=_normalize_form_text(form.get("defense_mode")) or "",
+                counterattack_weapon_id=(
+                    _normalize_form_text(form.get("counterattack_weapon_id"))
+                    or None
+                ),
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
                 )

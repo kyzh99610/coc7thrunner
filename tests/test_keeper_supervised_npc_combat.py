@@ -507,7 +507,9 @@ def test_counterattack_damages_npc_and_modern_web_forms_keep_values_fixed(
     assert player_page.status_code == 200
     assert "现在由你本人选择防御方式" in player_page.text
     assert "闪避（32）" in player_page.text
-    assert "反击：格斗（斗殴）（25）" in player_page.text
+    assert 'name="counterattack_weapon_id"' in player_page.text
+    assert "徒手 · 格斗（斗殴） 25 · 1d3+DB" in player_page.text
+    assert "以所选人物卡武器反击" in player_page.text
     assert 'name="attack_target_value"' not in player_page.text
     assert 'name="defense_target_value"' not in player_page.text
     assert 'name="damage_expression"' not in player_page.text

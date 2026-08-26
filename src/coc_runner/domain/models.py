@@ -3694,8 +3694,22 @@ class KeeperNpcFirearmRepairResponse(BaseModel):
 class InvestigatorNpcDefenseRequest(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     defense_mode: AttackDefenseMode
+    counterattack_weapon_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+    )
     expected_state_version: int = Field(ge=1)
     language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def validate_counterattack_weapon(self) -> "InvestigatorNpcDefenseRequest":
+        if (
+            self.defense_mode == AttackDefenseMode.DODGE
+            and self.counterattack_weapon_id is not None
+        ):
+            raise ValueError("闪避不能同时选择反击武器。")
+        return self
 
 
 class InvestigatorNpcDefenseResponse(BaseModel):
@@ -3709,12 +3723,19 @@ class InvestigatorNpcDefenseResponse(BaseModel):
     defense_mode: AttackDefenseMode
     defense_label: str
     defense_target_value: int = Field(ge=1)
+    counterattack_weapon_id: str | None = None
+    counterattack_weapon_name: str | None = None
+    counterattack_damage_expression: str | None = None
     roll: D100Roll
     defender_roll: D100Roll
     attack_resolution: AttackResolution
     damage_target_id: str | None = None
     damage_target_name: str | None = None
     damage_expression: str | None = None
+    damage_bonus_mode: MeleeDamageBonusMode | None = None
+    impaling: bool = False
+    extreme_damage_applied: bool = False
+    impaling_extra_damage_applied: bool = False
     final_damage: int = Field(default=0, ge=0)
     hp_before: int | None = Field(default=None, ge=0)
     hp_after: int | None = Field(default=None, ge=0)

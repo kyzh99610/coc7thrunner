@@ -9670,16 +9670,66 @@ class SessionService:
             session,
             pending.npc_id,
         )
-        defense_label = (
-            "闪避"
-            if request.defense_mode == AttackDefenseMode.DODGE
-            else "格斗（斗殴）"
-        )
-        defense_target_value = self._require_character_combat_skill(
-            defender,
-            defender_state,
-            defense_label,
-        )
+        selected_counterattack_weapon: CharacterMeleeWeaponProfile | None = None
+        counterattack_weapon_name: str | None = None
+        base_damage_expression: str | None = None
+        counterattack_damage_expression: str | None = None
+        damage_bonus_mode: MeleeDamageBonusMode | None = None
+        impaling = False
+        if request.defense_mode == AttackDefenseMode.DODGE:
+            defense_label = "闪避"
+            defense_target_value = self._require_character_combat_skill(
+                defender,
+                defender_state,
+                defense_label,
+            )
+        else:
+            if request.counterattack_weapon_id is not None:
+                selected_counterattack_weapon = next(
+                    (
+                        weapon
+                        for weapon in defender.character.melee_weapons
+                        if weapon.weapon_id == request.counterattack_weapon_id
+                    ),
+                    None,
+                )
+                if selected_counterattack_weapon is None:
+                    raise ValueError(
+                        "所选反击武器不属于当前调查员的人物卡。"
+                    )
+            if selected_counterattack_weapon is None:
+                counterattack_weapon_name = "徒手"
+                defense_label = "格斗（斗殴）"
+                defense_target_value = self._require_character_combat_skill(
+                    defender,
+                    defender_state,
+                    defense_label,
+                )
+                base_damage_expression = "1d3"
+                damage_bonus_mode = MeleeDamageBonusMode.FULL
+            else:
+                counterattack_weapon_name = selected_counterattack_weapon.name
+                defense_label = selected_counterattack_weapon.skill_name
+                defense_target_value = (
+                    resolve_investigator_melee_weapon_skill_value(
+                        skill_name=selected_counterattack_weapon.skill_name,
+                        skills=self._current_skill_scores(defender, defender_state),
+                        card_skill_value=(
+                            selected_counterattack_weapon.card_skill_value
+                        ),
+                    )
+                )
+                base_damage_expression = (
+                    selected_counterattack_weapon.damage_expression
+                )
+                damage_bonus_mode = (
+                    selected_counterattack_weapon.damage_bonus_mode
+                )
+                impaling = selected_counterattack_weapon.impaling
+            counterattack_damage_expression = compose_melee_damage_expression(
+                damage_expression=base_damage_expression,
+                damage_bonus_mode=damage_bonus_mode,
+            )
         dice_result = self._execute_dice_check(
             session_id=session.session_id,
             actor_id=npc.npc_id,
@@ -9707,6 +9757,8 @@ class SessionService:
         hp_after: int | None = None
         target_condition_label: str | None = None
         kp_follow_up_required = False
+        extreme_damage_applied = False
+        impaling_extra_damage_applied = False
         if attack_resolution == AttackResolution.HIT:
             damage_target_id = defender.actor_id
             damage_target_name = defender.display_name
@@ -9762,16 +9814,36 @@ class SessionService:
                     current_time=current_time,
                 )
         elif attack_resolution == AttackResolution.COUNTERATTACK_SUCCESS:
+            if base_damage_expression is None or damage_bonus_mode is None:
+                raise ValueError("调查员反击缺少人物卡伤害资料。")
             damage_target_id = npc.npc_id
             damage_target_name = npc.name
-            damage_expression = "1d3+db"
-            raw_damage = roll_damage_expression(
-                damage_expression,
-                db_expression=compute_damage_bonus_expression(
-                    strength=defender.character.attributes.strength,
-                    size=defender.character.attributes.size,
-                ),
+            damage_expression = counterattack_damage_expression
+            damage_bonus_expression = compute_damage_bonus_expression(
+                strength=defender.character.attributes.strength,
+                size=defender.character.attributes.size,
             )
+            extreme_damage_applied = dice_result.opposed_roll.outcome in {
+                RollOutcome.CRITICAL_SUCCESS,
+                RollOutcome.EXTREME_SUCCESS,
+            }
+            if extreme_damage_applied:
+                raw_damage = maximum_damage_expression(
+                    damage_expression,
+                    db_expression=damage_bonus_expression,
+                )
+                if impaling:
+                    raw_damage += roll_damage_expression(
+                        melee_impaling_extra_damage_expression(
+                            base_damage_expression
+                        )
+                    )
+                    impaling_extra_damage_applied = True
+            else:
+                raw_damage = roll_damage_expression(
+                    damage_expression,
+                    db_expression=damage_bonus_expression,
+                )
             final_damage = max(0, raw_damage - profile.armor_value)
             self._apply_npc_combat_damage(npc_runtime, final_damage)
             target_condition_label = self._npc_combat_condition_label(
@@ -9781,8 +9853,13 @@ class SessionService:
         combat.pending_npc_attack = None
         combat.current_turn_action_recorded = True
         resolution_label = self._attack_resolution_public_label(attack_resolution)
+        response_choice_label = (
+            "选择闪避"
+            if request.defense_mode == AttackDefenseMode.DODGE
+            else f"以{counterattack_weapon_name}反击"
+        )
         event_text = (
-            f"{defender.display_name} 以{defense_label}回应 {npc.name} 的攻击："
+            f"{defender.display_name} {response_choice_label}，回应 {npc.name} 的攻击："
             f"{resolution_label}"
         )
         if final_damage and damage_target_name:
@@ -9803,15 +9880,46 @@ class SessionService:
                     "npc_id": npc.npc_id,
                     "target_actor_id": defender.actor_id,
                     "defense_mode": request.defense_mode.value,
+                    "defense_label": defense_label,
+                    "defense_target_value": defense_target_value,
+                    "counterattack_weapon_id": (
+                        selected_counterattack_weapon.weapon_id
+                        if selected_counterattack_weapon is not None
+                        else None
+                    ),
+                    "counterattack_weapon_name": counterattack_weapon_name,
+                    "counterattack_damage_expression": (
+                        counterattack_damage_expression
+                    ),
                     "attack_resolution": attack_resolution.value,
                     "damage_target_id": damage_target_id,
+                    "damage_expression": damage_expression,
+                    "damage_bonus_mode": (
+                        damage_bonus_mode.value
+                        if damage_bonus_mode is not None
+                        else None
+                    ),
+                    "impaling": impaling,
+                    "extreme_damage_applied": extreme_damage_applied,
+                    "impaling_extra_damage_applied": (
+                        impaling_extra_damage_applied
+                    ),
                     "final_damage": final_damage,
                     "target_condition": (
                         npc_runtime.combat_status.value
                         if damage_target_id == npc.npc_id
                         else target_condition_label
                     ),
-                    "rules_reference": COC7_COMBAT_RULE_REFERENCE,
+                    "rules_reference": (
+                        COC7_MELEE_WEAPON_RULE_REFERENCE
+                        if request.defense_mode == AttackDefenseMode.COUNTERATTACK
+                        else COC7_COMBAT_RULE_REFERENCE
+                    ),
+                    "character_sheet_reference": (
+                        COC7_MELEE_WEAPON_SHEET_REFERENCE
+                        if request.defense_mode == AttackDefenseMode.COUNTERATTACK
+                        else COC7_COMBAT_SHEET_REFERENCE
+                    ),
                 },
                 is_authoritative=True,
                 language_preference=effective_language,
@@ -9827,8 +9935,30 @@ class SessionService:
                 details={
                     "combat_action": "investigator_npc_defense",
                     "defense_mode": request.defense_mode.value,
+                    "defense_label": defense_label,
+                    "defense_target_value": defense_target_value,
+                    "counterattack_weapon_id": (
+                        selected_counterattack_weapon.weapon_id
+                        if selected_counterattack_weapon is not None
+                        else None
+                    ),
+                    "counterattack_weapon_name": counterattack_weapon_name,
+                    "counterattack_damage_expression": (
+                        counterattack_damage_expression
+                    ),
                     "attack_resolution": attack_resolution.value,
                     "damage_target_id": damage_target_id,
+                    "damage_expression": damage_expression,
+                    "damage_bonus_mode": (
+                        damage_bonus_mode.value
+                        if damage_bonus_mode is not None
+                        else None
+                    ),
+                    "impaling": impaling,
+                    "extreme_damage_applied": extreme_damage_applied,
+                    "impaling_extra_damage_applied": (
+                        impaling_extra_damage_applied
+                    ),
                     "final_damage": final_damage,
                 },
                 created_at=current_time,
@@ -9853,12 +9983,23 @@ class SessionService:
             defense_mode=request.defense_mode,
             defense_label=defense_label,
             defense_target_value=defense_target_value,
+            counterattack_weapon_id=(
+                selected_counterattack_weapon.weapon_id
+                if selected_counterattack_weapon is not None
+                else None
+            ),
+            counterattack_weapon_name=counterattack_weapon_name,
+            counterattack_damage_expression=counterattack_damage_expression,
             roll=dice_result.roll,
             defender_roll=dice_result.opposed_roll,
             attack_resolution=attack_resolution,
             damage_target_id=damage_target_id,
             damage_target_name=damage_target_name,
             damage_expression=damage_expression,
+            damage_bonus_mode=damage_bonus_mode,
+            impaling=impaling,
+            extreme_damage_applied=extreme_damage_applied,
+            impaling_extra_damage_applied=impaling_extra_damage_applied,
             final_damage=final_damage,
             hp_before=hp_before,
             hp_after=hp_after,

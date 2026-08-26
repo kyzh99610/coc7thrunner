@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+import coc_runner.application.session_service as session_service_module
 from coc_runner.application.dice_execution import LocalDiceExecutionBackend
 from coc_runner.application.investigator_creation import (
     format_manual_melee_weapon_lines,
@@ -19,17 +20,21 @@ from coc_runner.domain.combat import (
 )
 from coc_runner.domain.dice import (
     AttackDefenseMode,
+    AttackResolution,
     D100Roll,
     RollOutcome,
     evaluate_d100_roll,
     maximum_damage_expression,
     roll_damage_expression,
 )
+from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.models import (
     Character,
     CharacterAttributes,
     CharacterMeleeWeaponProfile,
+    InvestigatorNpcDefenseRequest,
     InvestigatorNpcMeleeAttackRequest,
+    KeeperNpcAttackDeclarationRequest,
     KeeperNpcMeleeDefenseRequest,
     KeeperNpcStateRequest,
     StartCombatContextRequest,
@@ -41,6 +46,9 @@ from tests.test_session_import import KEEPER_ID, _get_snapshot
 
 NPC_ID = "npc.melee-weapon-target"
 MELEE_WEAPON_ID = "melee-weapon.test-medium-knife"
+HALF_DB_WHIP_ID = "melee-weapon.test-half-db-whip"
+NO_DB_CHAINSAW_ID = "melee-weapon.test-no-db-chainsaw"
+SECOND_INVESTIGATOR_WEAPON_ID = "melee-weapon.test-other-investigator"
 NPC_SECRET = "KEEPER-ONLY-MELEE-WEAPON-SECRET"
 
 
@@ -79,9 +87,20 @@ def _scenario() -> dict:
     )
 
 
-def _start_session(client: TestClient) -> tuple[str, int]:
+def _start_session(
+    client: TestClient,
+    *,
+    starting_actor_id: str = "investigator-1",
+    include_second_participant: bool = False,
+    strong_damage_bonus: bool = False,
+) -> tuple[str, int]:
     participant = make_participant("investigator-1", "林舟")
     participant["character"]["skills"]["格斗（斗殴）"] = 65
+    participant["character"]["skills"]["鞭子"] = 45
+    participant["character"]["skills"]["电锯"] = 50
+    if strong_damage_bonus:
+        participant["character"]["attributes"]["strength"] = 80
+        participant["character"]["attributes"]["size"] = 80
     participant["character"]["melee_weapons"] = [
         {
             "weapon_id": MELEE_WEAPON_ID,
@@ -91,16 +110,53 @@ def _start_session(client: TestClient) -> tuple[str, int]:
             "damage_expression": "1d1+1",
             "damage_bonus_mode": "full",
             "impaling": True,
-            "source_anchor": "COC七版规则空白卡.xlsx 武器列表!B14:F14",
-        }
+            "source_anchor": "test-fixture:reviewed-medium-knife",
+        },
+        {
+            "weapon_id": HALF_DB_WHIP_ID,
+            "name": "长鞭",
+            "skill_name": "鞭子",
+            "card_skill_value": 5,
+            "damage_expression": "1d3",
+            "damage_bonus_mode": "half",
+            "impaling": False,
+            "source_anchor": "COC七版规则空白卡.xlsx 武器列表!B4:J4",
+        },
+        {
+            "weapon_id": NO_DB_CHAINSAW_ID,
+            "name": "电锯",
+            "skill_name": "电锯",
+            "card_skill_value": 10,
+            "damage_expression": "2d8",
+            "damage_bonus_mode": "none",
+            "impaling": True,
+            "source_anchor": "COC七版规则空白卡.xlsx 武器列表!B6:J6",
+        },
     ]
+    participants = [participant]
+    if include_second_participant:
+        other = make_participant("investigator-2", "顾岚")
+        other["character"]["skills"]["格斗（斗殴）"] = 75
+        other["character"]["melee_weapons"] = [
+            {
+                "weapon_id": SECOND_INVESTIGATOR_WEAPON_ID,
+                "name": "顾岚的手杖",
+                "skill_name": "斗殴",
+                "card_skill_value": 25,
+                "damage_expression": "1d1",
+                "damage_bonus_mode": "full",
+                "impaling": False,
+                "source_anchor": "test-fixture:other-investigator-card",
+            }
+        ]
+        participants.append(other)
     response = client.post(
         "/sessions/start",
         json={
             "keeper_name": "近战 Keeper",
             "keeper_id": KEEPER_ID,
             "scenario": _scenario(),
-            "participants": [participant],
+            "participants": participants,
         },
     )
     assert response.status_code == 201, response.text
@@ -129,7 +185,7 @@ def _start_session(client: TestClient) -> tuple[str, int]:
         StartCombatContextRequest(
             operator_id=KEEPER_ID,
             npc_actor_ids=[NPC_ID],
-            starting_actor_id="investigator-1",
+            starting_actor_id=starting_actor_id,
             expected_state_version=revealed.state_version,
         ),
     )
@@ -163,6 +219,21 @@ def _use_rolls(client: TestClient, *totals: int) -> None:
     client.app.state.session_service.dice_execution_backend = LocalDiceExecutionBackend(
         roller=roller
     )
+
+
+def _declare_npc_attack(client: TestClient, session_id: str) -> int:
+    version = _get_snapshot(client, session_id)["state_version"]
+    response = client.app.state.session_service.declare_keeper_npc_attack(
+        session_id,
+        KeeperNpcAttackDeclarationRequest(
+            operator_id=KEEPER_ID,
+            npc_id=NPC_ID,
+            target_actor_id="investigator-1",
+            expected_state_version=version,
+            declaration_confirmed=True,
+        ),
+    )
+    return response.state_version
 
 
 def test_blank_card_melee_damage_profiles_and_extreme_rules_are_structured() -> None:
@@ -406,6 +477,285 @@ def test_card_melee_weapon_ui_and_extreme_impaling_damage_are_authoritative(
         if npc["npc_id"] == NPC_ID
     )
     assert "current_hit_points" not in projected_npc
+
+
+def test_npc_attack_counterattack_uses_only_target_card_weapon_and_live_skill(
+    client: TestClient,
+) -> None:
+    session_id, _ = _start_session(
+        client,
+        starting_actor_id=NPC_ID,
+        include_second_participant=True,
+    )
+    pending_version = _declare_npc_attack(client, session_id)
+
+    player_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-1"
+    )
+    assert player_page.status_code == 200
+    assert 'name="counterattack_weapon_id"' in player_page.text
+    assert "中型刀具 · 斗殴 65 · 1d1+1+DB · 可贯穿" in player_page.text
+    assert "顾岚的手杖" not in player_page.text
+    assert 'name="attack_target_value"' not in player_page.text
+    assert 'name="defense_target_value"' not in player_page.text
+    assert 'name="damage_expression"' not in player_page.text
+    assert COC7_MELEE_WEAPON_RULE_REFERENCE in player_page.text
+    assert COC7_MELEE_WEAPON_SHEET_REFERENCE in player_page.text
+    assert NPC_SECRET not in player_page.text
+
+    other_page = client.get(
+        f"/app/sessions/{session_id}/investigator/investigator-2"
+    )
+    assert "其他角色不能代答" in other_page.text
+    assert 'name="counterattack_weapon_id"' not in other_page.text
+
+    _use_rolls(client, 80, 5)
+    response = client.app.state.session_service.resolve_investigator_npc_defense(
+        session_id,
+        InvestigatorNpcDefenseRequest(
+            actor_id="investigator-1",
+            defense_mode=AttackDefenseMode.COUNTERATTACK,
+            counterattack_weapon_id=MELEE_WEAPON_ID,
+            expected_state_version=pending_version,
+        ),
+    )
+
+    assert response.attack_resolution == AttackResolution.COUNTERATTACK_SUCCESS
+    assert response.counterattack_weapon_id == MELEE_WEAPON_ID
+    assert response.counterattack_weapon_name == "中型刀具"
+    assert response.defense_label == "斗殴"
+    assert response.defense_target_value == 65
+    assert response.counterattack_damage_expression == "1d1+1+db"
+    assert response.damage_expression == "1d1+1+db"
+    assert response.damage_bonus_mode == MeleeDamageBonusMode.FULL
+    assert response.impaling is True
+    assert response.extreme_damage_applied is True
+    assert response.impaling_extra_damage_applied is True
+    assert response.final_damage == 2
+
+    after = _get_snapshot(client, session_id)
+    assert after["canonical_state"]["npc_runtime"][NPC_ID][
+        "current_hit_points"
+    ] == 12
+    public_event = after["timeline"][-1]
+    public_payload = public_event["structured_payload"]
+    assert public_payload["counterattack_weapon_id"] == MELEE_WEAPON_ID
+    assert public_payload["counterattack_weapon_name"] == "中型刀具"
+    assert public_payload["counterattack_damage_expression"] == "1d1+1+db"
+    assert public_payload["damage_expression"] == "1d1+1+db"
+    assert public_payload["extreme_damage_applied"] is True
+    assert public_payload["impaling_extra_damage_applied"] is True
+    assert "hp_before" not in public_payload
+    assert "hp_after" not in public_payload
+    assert COC7_MELEE_WEAPON_RULE_REFERENCE in public_payload["rules_reference"]
+    assert COC7_MELEE_WEAPON_SHEET_REFERENCE in public_payload[
+        "character_sheet_reference"
+    ]
+    investigator_state = client.get(
+        f"/sessions/{session_id}/state",
+        params={"viewer_role": "investigator", "viewer_id": "investigator-1"},
+    ).json()
+    assert NPC_SECRET not in str(investigator_state)
+    assert "current_hit_points" not in next(
+        npc
+        for npc in investigator_state["canonical_projection"]["npcs"]
+        if npc["npc_id"] == NPC_ID
+    )
+
+
+def test_failed_weapon_counterattack_keeps_card_and_npc_damage_labels_separate(
+    client: TestClient,
+) -> None:
+    session_id, _ = _start_session(client, starting_actor_id=NPC_ID)
+    pending_version = _declare_npc_attack(client, session_id)
+    _use_rolls(client, 5, 80)
+
+    resolved = client.post(
+        f"/app/sessions/{session_id}/investigator/investigator-1/npc-defense",
+        data={
+            "defense_mode": "counterattack",
+            "counterattack_weapon_id": MELEE_WEAPON_ID,
+            "expected_state_version": pending_version,
+        },
+    )
+
+    assert resolved.status_code == 200, resolved.text
+    assert "反击武器：中型刀具" in resolved.text
+    assert "人物卡反击伤害：1d1+1+db" in resolved.text
+    assert "人物卡反击伤害：1d6+db" not in resolved.text
+    assert "蒙面看守 · HP" not in resolved.text
+    assert NPC_SECRET not in resolved.text
+
+    public_payload = _get_snapshot(client, session_id)["timeline"][-1][
+        "structured_payload"
+    ]
+    assert public_payload["attack_resolution"] == AttackResolution.HIT.value
+    assert public_payload["counterattack_damage_expression"] == "1d1+1+db"
+    assert public_payload["damage_expression"] == "1d6+db"
+
+
+@pytest.mark.parametrize(
+    (
+        "weapon_id",
+        "expected_expression",
+        "expected_mode",
+        "raw_damage",
+        "expected_damage",
+    ),
+    [
+        (
+            HALF_DB_WHIP_ID,
+            "1d3+halfdb",
+            MeleeDamageBonusMode.HALF,
+            4,
+            3,
+        ),
+        (
+            NO_DB_CHAINSAW_ID,
+            "2d8",
+            MeleeDamageBonusMode.NONE,
+            10,
+            9,
+        ),
+    ],
+)
+def test_counterattack_respects_half_or_no_damage_bonus_and_npc_armor(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    weapon_id: str,
+    expected_expression: str,
+    expected_mode: MeleeDamageBonusMode,
+    raw_damage: int,
+    expected_damage: int,
+) -> None:
+    session_id, _ = _start_session(
+        client,
+        starting_actor_id=NPC_ID,
+        strong_damage_bonus=True,
+    )
+    pending_version = _declare_npc_attack(client, session_id)
+    _use_rolls(client, 80, 20)
+    damage_calls: list[tuple[str, str | None]] = []
+
+    def fixed_damage(
+        expression: str,
+        *,
+        db_expression: str | None = None,
+        seed: int | None = None,
+    ) -> int:
+        damage_calls.append((expression, db_expression))
+        return raw_damage
+
+    monkeypatch.setattr(
+        session_service_module,
+        "roll_damage_expression",
+        fixed_damage,
+    )
+
+    response = client.app.state.session_service.resolve_investigator_npc_defense(
+        session_id,
+        InvestigatorNpcDefenseRequest(
+            actor_id="investigator-1",
+            defense_mode=AttackDefenseMode.COUNTERATTACK,
+            counterattack_weapon_id=weapon_id,
+            expected_state_version=pending_version,
+        ),
+    )
+
+    assert response.attack_resolution == AttackResolution.COUNTERATTACK_SUCCESS
+    assert response.counterattack_damage_expression == expected_expression
+    assert response.damage_expression == expected_expression
+    assert response.damage_bonus_mode == expected_mode
+    assert response.extreme_damage_applied is False
+    assert response.impaling_extra_damage_applied is False
+    assert response.final_damage == expected_damage
+    assert damage_calls == [(expected_expression, "1d4")]
+
+
+def test_counterattack_rejects_dodge_weapon_forgery_other_card_and_stale_write(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_id, _ = _start_session(
+        client,
+        starting_actor_id=NPC_ID,
+        include_second_participant=True,
+    )
+    pending_version = _declare_npc_attack(client, session_id)
+    pending_snapshot = _get_snapshot(client, session_id)
+
+    with pytest.raises(ValueError, match="闪避不能同时选择反击武器"):
+        InvestigatorNpcDefenseRequest(
+            actor_id="investigator-1",
+            defense_mode=AttackDefenseMode.DODGE,
+            counterattack_weapon_id=MELEE_WEAPON_ID,
+            expected_state_version=pending_version,
+        )
+    assert _get_snapshot(client, session_id) == pending_snapshot
+
+    service = client.app.state.session_service
+    for invalid_weapon_id in (
+        "melee-weapon.forged",
+        SECOND_INVESTIGATOR_WEAPON_ID,
+    ):
+        with pytest.raises(ValueError, match="不属于当前调查员"):
+            service.resolve_investigator_npc_defense(
+                session_id,
+                InvestigatorNpcDefenseRequest(
+                    actor_id="investigator-1",
+                    defense_mode=AttackDefenseMode.COUNTERATTACK,
+                    counterattack_weapon_id=invalid_weapon_id,
+                    expected_state_version=pending_version,
+                ),
+            )
+        assert _get_snapshot(client, session_id) == pending_snapshot
+
+    with pytest.raises(ConflictError):
+        service.resolve_investigator_npc_defense(
+            session_id,
+            InvestigatorNpcDefenseRequest(
+                actor_id="investigator-1",
+                defense_mode=AttackDefenseMode.COUNTERATTACK,
+                counterattack_weapon_id=MELEE_WEAPON_ID,
+                expected_state_version=pending_version - 1,
+            ),
+        )
+    assert _get_snapshot(client, session_id) == pending_snapshot
+
+    _use_rolls(client, 80, 20)
+    monkeypatch.setattr(
+        session_service_module,
+        "roll_damage_expression",
+        lambda expression, *, db_expression=None, seed=None: 4,
+    )
+    resolved = client.post(
+        f"/app/sessions/{session_id}/investigator/investigator-1/npc-defense",
+        data={
+            "defense_mode": "counterattack",
+            "counterattack_weapon_id": "",
+            "expected_state_version": pending_version,
+        },
+    )
+    assert resolved.status_code == 200, resolved.text
+    assert "反击武器：徒手" in resolved.text
+    assert "人物卡反击伤害：1d3+db" in resolved.text
+    assert "HP 14/14" not in resolved.text
+    assert NPC_SECRET not in resolved.text
+    after = _get_snapshot(client, session_id)
+    assert after["canonical_state"]["npc_runtime"][NPC_ID][
+        "current_hit_points"
+    ] == 11
+
+    duplicate = client.post(
+        f"/app/sessions/{session_id}/investigator/investigator-1/npc-defense",
+        data={
+            "defense_mode": "counterattack",
+            "counterattack_weapon_id": "",
+            "expected_state_version": pending_version,
+        },
+    )
+    assert duplicate.status_code == 409
+    assert _get_snapshot(client, session_id) == after
 
 
 def test_manual_creation_page_exposes_reviewed_melee_weapon_fields(
