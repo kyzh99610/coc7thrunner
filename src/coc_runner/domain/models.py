@@ -1682,12 +1682,49 @@ class CombatTurnEntry(BaseModel):
     actor_kind: CombatActorKind = CombatActorKind.INVESTIGATOR
 
 
+class CombatSweepTransitionFact(BaseModel):
+    shooter_actor_id: str = Field(min_length=1, max_length=120)
+    first_target_actor_id: str = Field(min_length=1, max_length=120)
+    second_target_actor_id: str = Field(min_length=1, max_length=120)
+    distance_feet: int = Field(ge=0, le=12000)
+    within_sweep_arc_confirmed: bool = True
+
+    @model_validator(mode="after")
+    def normalize_actor_pair(self) -> "CombatSweepTransitionFact":
+        if self.first_target_actor_id == self.second_target_actor_id:
+            raise ValueError("扫射转移事实必须引用两个不同目标。")
+        if self.shooter_actor_id in {
+            self.first_target_actor_id,
+            self.second_target_actor_id,
+        }:
+            raise ValueError("扫射射手不能同时作为目标。")
+        if not self.within_sweep_arc_confirmed:
+            raise ValueError("扫射转移事实必须由 Keeper 确认目标位于同一射界。")
+        self.first_target_actor_id, self.second_target_actor_id = sorted(
+            (self.first_target_actor_id, self.second_target_actor_id)
+        )
+        return self
+
+    @property
+    def fact_key(self) -> tuple[str, str, str]:
+        return (
+            self.shooter_actor_id,
+            self.first_target_actor_id,
+            self.second_target_actor_id,
+        )
+
+
 class CombatContext(BaseModel):
     participant_actor_ids: list[str] = Field(default_factory=list)
     selected_npc_ids: list[str] = Field(default_factory=list)
     participant_npc_distance_feet: dict[str, dict[str, int]] = Field(
         default_factory=dict,
         max_length=8,
+        exclude_if=lambda value: not value,
+    )
+    sweep_transition_facts: list[CombatSweepTransitionFact] = Field(
+        default_factory=list,
+        max_length=224,
         exclude_if=lambda value: not value,
     )
     turn_order: list[CombatTurnEntry] = Field(default_factory=list)
@@ -1790,6 +1827,32 @@ class CombatContext(BaseModel):
             for distance in npc_distances.values()
         ):
             raise ValueError("combat distances must be between 0 and 12000 feet")
+        participant_ids = set(self.participant_actor_ids)
+        if any(
+            fact.shooter_actor_id not in participant_ids
+            or fact.first_target_actor_id not in participant_ids
+            or fact.second_target_actor_id not in participant_ids
+            for fact in self.sweep_transition_facts
+        ):
+            raise ValueError("扫射转移事实必须引用当前战斗顺序中的行动者。")
+        selected_npc_ids = set(self.selected_npc_ids)
+        if any(
+            (fact.first_target_actor_id in selected_npc_ids)
+            != (fact.second_target_actor_id in selected_npc_ids)
+            for fact in self.sweep_transition_facts
+        ):
+            raise ValueError("扫射转移的两个目标必须同为调查员或同为 NPC。")
+        if any(
+            (fact.shooter_actor_id in selected_npc_ids)
+            == (fact.first_target_actor_id in selected_npc_ids)
+            for fact in self.sweep_transition_facts
+        ):
+            raise ValueError("扫射射手必须与两个目标处于战斗顺序的相对阵营。")
+        transition_keys = [
+            fact.fact_key for fact in self.sweep_transition_facts
+        ]
+        if len(transition_keys) != len(set(transition_keys)):
+            raise ValueError("同一射手与目标对只能保存一条扫射转移事实。")
         if any(
             actor_id not in self.participant_actor_ids
             for actor_id in self.forfeited_action_counts
@@ -3585,6 +3648,34 @@ class KeeperCombatNpcDistanceResponse(BaseModel):
     combat_context: CombatContext
 
 
+class KeeperCombatSweepTransitionRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    shooter_actor_id: str = Field(min_length=1, max_length=120)
+    first_target_actor_id: str = Field(min_length=1, max_length=120)
+    second_target_actor_id: str = Field(min_length=1, max_length=120)
+    distance_feet: int = Field(ge=0, le=12000)
+    expected_state_version: int = Field(ge=1)
+    distance_confirmed: bool = False
+    within_sweep_arc_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperCombatSweepTransitionResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    shooter_actor_id: str
+    shooter_actor_name: str
+    first_target_actor_id: str
+    first_target_actor_name: str
+    second_target_actor_id: str
+    second_target_actor_name: str
+    distance_feet: int = Field(ge=0, le=12000)
+    transition_rounds: int = Field(ge=0, le=4000)
+    combat_context: CombatContext
+
+
 class InvestigatorNpcMeleeAttackRequest(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     target_npc_id: str = Field(min_length=1, max_length=120)
@@ -3793,6 +3884,29 @@ class InvestigatorNpcAutomaticFireAttackRequest(BaseModel):
         return self
 
 
+class AutomaticFireSweepTargetAllocation(BaseModel):
+    target_npc_id: str = Field(min_length=1, max_length=120)
+    rounds_to_fire: int = Field(ge=3, le=500)
+
+
+class InvestigatorNpcAutomaticFireSweepRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    weapon_id: str = Field(min_length=1, max_length=120)
+    targets: list[AutomaticFireSweepTargetAllocation] = Field(
+        min_length=2,
+        max_length=8,
+    )
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def validate_unique_targets(self) -> "InvestigatorNpcAutomaticFireSweepRequest":
+        target_ids = [target.target_npc_id for target in self.targets]
+        if len(target_ids) != len(set(target_ids)):
+            raise ValueError("一次多目标扫射不能重复选择同一目标。")
+        return self
+
+
 class FirearmShotResolution(BaseModel):
     shot_number: int = Field(ge=1, le=20)
     roll: D100Roll
@@ -3882,6 +3996,56 @@ class InvestigatorNpcAutomaticFireAttackResponse(BaseModel):
     final_damage: int = Field(default=0, ge=0)
     target_condition_label: str
     target_defeated: bool = False
+
+
+class AutomaticFireSweepTargetResolution(BaseModel):
+    target_npc_id: str
+    target_npc_name: str
+    rounds_allocated: int = Field(ge=3, le=500)
+    transition_distance_feet_before: int = Field(default=0, ge=0, le=12000)
+    transition_rounds_before: int = Field(default=0, ge=0, le=4000)
+    rounds_fired: int = Field(default=0, ge=0, le=500)
+    volley_results: list[AutomaticFireVolleyResolution] = Field(
+        default_factory=list,
+        max_length=500,
+    )
+    distance_feet: int = Field(ge=0, le=12000)
+    range_band: FirearmRangeBand
+    base_required_outcome: RollOutcome
+    hit_count: int = Field(default=0, ge=0, le=500)
+    impaling_hit_count: int = Field(default=0, ge=0, le=500)
+    final_damage: int = Field(default=0, ge=0)
+    target_condition_label: str
+    target_defeated: bool = False
+    skipped_reason: str | None = Field(default=None, max_length=120)
+
+
+class InvestigatorNpcAutomaticFireSweepResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    weapon_id: str
+    weapon_name: str
+    skill_name: str
+    skill_value: int = Field(ge=1, le=100)
+    allocated_rounds: int = Field(ge=6, le=500)
+    planned_transition_rounds: int = Field(ge=0, le=500)
+    transition_rounds_wasted: int = Field(ge=0, le=500)
+    rounds_expended: int = Field(ge=1, le=500)
+    volley_capacity: int = Field(ge=3, le=10)
+    target_results: list[AutomaticFireSweepTargetResolution] = Field(
+        min_length=2,
+        max_length=8,
+    )
+    aim_bonus_used: bool = False
+    success: bool
+    malfunctioned: bool = False
+    hit_count: int = Field(default=0, ge=0, le=500)
+    impaling_hit_count: int = Field(default=0, ge=0, le=500)
+    ammo_remaining: int = Field(ge=0, le=500)
+    final_damage: int = Field(default=0, ge=0)
 
 
 class InvestigatorFirearmAimRequest(BaseModel):

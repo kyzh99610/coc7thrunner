@@ -813,7 +813,8 @@ def test_automatic_fire_web_forms_use_fixed_card_and_scenario_fields(
     assert 'max="30"' in player_page.text
     assert 'name="skill_value"' not in player_page.text
     assert 'name="damage_expression"' not in player_page.text
-    assert "跨目标扫射尚无目标间距离事实" in player_page.text
+    assert "多目标扫射只在 Keeper 已为该射手确认目标间距" in player_page.text
+    assert "不接受玩家自报规则事实" in player_page.text
     creation_page = client.get("/app/investigators/new")
     assert creation_page.status_code == 200
     assert "固定 2–3 发短点射以及“全自动”齐射" in creation_page.text

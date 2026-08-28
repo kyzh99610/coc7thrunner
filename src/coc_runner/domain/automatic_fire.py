@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Sequence
 
 from coc_runner.compat import StrEnum
 from coc_runner.domain.dice import RollOutcome
@@ -32,6 +33,30 @@ class FirearmRateProfile:
 class AutomaticFireVolleyPlan:
     volley_number: int
     bullets: int
+
+
+@dataclass(frozen=True, slots=True)
+class AutomaticFireSweepTargetPlan:
+    target_id: str
+    allocated_rounds: int
+    volleys: tuple[AutomaticFireVolleyPlan, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class AutomaticFireSweepTransition:
+    from_target_id: str
+    to_target_id: str
+    distance_feet: int
+    rounds_wasted: int
+
+
+@dataclass(frozen=True, slots=True)
+class AutomaticFireSweepPlan:
+    targets: tuple[AutomaticFireSweepTargetPlan, ...]
+    transitions: tuple[AutomaticFireSweepTransition, ...]
+    allocated_rounds: int
+    transition_rounds: int
+    total_rounds: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +216,92 @@ def automatic_fire_volley_capacity(skill_value: int) -> int:
     if not 1 <= skill_value <= 100:
         raise ValueError("automatic-fire skill must be between 1 and 100")
     return max(3, skill_value // 10)
+
+
+def automatic_fire_transition_rounds(distance_feet: int) -> int:
+    """Convert a Keeper-confirmed target separation to unaimed transition rounds.
+
+    The source rule spends one round per metre/yard while the muzzle moves between
+    targets. Combat position facts use whole feet, so any partial yard is rounded
+    up rather than silently understating ammunition expenditure.
+    """
+
+    if not 0 <= distance_feet <= 12000:
+        raise ValueError("目标间距必须在 0 到 12000 英尺之间。")
+    return (distance_feet + 2) // 3
+
+
+def build_automatic_fire_sweep_plan(
+    *,
+    target_allocations: Sequence[tuple[str, int]],
+    transition_distances_feet: Sequence[int],
+    skill_value: int,
+    rate_profile: FirearmRateProfile,
+) -> AutomaticFireSweepPlan:
+    """Build an ordered multi-target full-auto plan from explicit distance facts."""
+
+    normalized_targets = [
+        (str(target_id).strip(), int(rounds_to_fire))
+        for target_id, rounds_to_fire in target_allocations
+    ]
+    if not 2 <= len(normalized_targets) <= 8:
+        raise ValueError("多目标全自动扫射必须按顺序选择 2 到 8 个目标。")
+    if any(not target_id for target_id, _rounds in normalized_targets):
+        raise ValueError("扫射目标标识不能为空。")
+    target_ids = [target_id for target_id, _rounds in normalized_targets]
+    if len(target_ids) != len(set(target_ids)):
+        raise ValueError("一次多目标扫射不能重复选择同一目标。")
+    if len(transition_distances_feet) != len(normalized_targets) - 1:
+        raise ValueError("多目标扫射必须具备每组相邻目标间距事实。")
+
+    target_plans: list[AutomaticFireSweepTargetPlan] = []
+    next_volley_number = 1
+    for target_id, allocated_rounds in normalized_targets:
+        local_volleys = build_automatic_fire_volley_plan(
+            mode=FirearmFiringMode.FULL_AUTO,
+            rounds_to_fire=allocated_rounds,
+            skill_value=skill_value,
+            rate_profile=rate_profile,
+        )
+        global_volleys = tuple(
+            AutomaticFireVolleyPlan(
+                volley_number=next_volley_number + index,
+                bullets=volley.bullets,
+            )
+            for index, volley in enumerate(local_volleys)
+        )
+        next_volley_number += len(global_volleys)
+        target_plans.append(
+            AutomaticFireSweepTargetPlan(
+                target_id=target_id,
+                allocated_rounds=allocated_rounds,
+                volleys=global_volleys,
+            )
+        )
+
+    transitions = tuple(
+        AutomaticFireSweepTransition(
+            from_target_id=target_ids[index],
+            to_target_id=target_ids[index + 1],
+            distance_feet=int(distance_feet),
+            rounds_wasted=automatic_fire_transition_rounds(int(distance_feet)),
+        )
+        for index, distance_feet in enumerate(transition_distances_feet)
+    )
+    allocated_rounds = sum(
+        target.allocated_rounds for target in target_plans
+    )
+    transition_rounds = sum(item.rounds_wasted for item in transitions)
+    total_rounds = allocated_rounds + transition_rounds
+    if total_rounds > 500:
+        raise ValueError("多目标扫射的齐射与转移总耗弹不能超过 500 发。")
+    return AutomaticFireSweepPlan(
+        targets=tuple(target_plans),
+        transitions=transitions,
+        allocated_rounds=allocated_rounds,
+        transition_rounds=transition_rounds,
+        total_rounds=total_rounds,
+    )
 
 
 def build_automatic_fire_volley_plan(

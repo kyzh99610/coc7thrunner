@@ -57,7 +57,9 @@ from coc_runner.domain.combat import (
 )
 from coc_runner.domain.automatic_fire import (
     FirearmFiringMode,
+    automatic_fire_transition_rounds,
     automatic_fire_volley_capacity,
+    build_automatic_fire_sweep_plan,
     build_automatic_fire_volley_plan,
     parse_firearm_rate_profile,
     resolve_automatic_fire_skill_name,
@@ -158,6 +160,7 @@ from coc_runner.domain.models import (
     ChaseContext,
     ChasePursuerState,
     CombatContext,
+    CombatSweepTransitionFact,
     CombatTurnEntry,
     CombinedSkillCheckSkillResult,
     CombinedSkillDevelopmentMarkResult,
@@ -215,8 +218,11 @@ from coc_runner.domain.models import (
     InvestigatorNpcMeleeAttackRequest,
     InvestigatorNpcAutomaticFireAttackRequest,
     InvestigatorNpcAutomaticFireAttackResponse,
+    InvestigatorNpcAutomaticFireSweepRequest,
+    InvestigatorNpcAutomaticFireSweepResponse,
     InvestigatorNpcFirearmAttackRequest,
     InvestigatorNpcFirearmAttackResponse,
+    AutomaticFireSweepTargetResolution,
     AutomaticFireVolleyResolution,
     FirearmShotResolution,
     InvestigatorFirearmAimRequest,
@@ -297,6 +303,8 @@ from coc_runner.domain.models import (
     KeeperNpcFirearmRepairResponse,
     KeeperCombatNpcDistanceRequest,
     KeeperCombatNpcDistanceResponse,
+    KeeperCombatSweepTransitionRequest,
+    KeeperCombatSweepTransitionResponse,
     KeeperNpcSocialResolutionRequest,
     KeeperNpcSocialResolutionResponse,
     KeeperSceneTransitionRequest,
@@ -6992,6 +7000,7 @@ class SessionService:
                 participant_npc_distance_feet=(
                     current_context.participant_npc_distance_feet
                 ),
+                sweep_transition_facts=current_context.sweep_transition_facts,
                 forfeited_action_counts=forfeited_action_counts,
             )
             if skipped_actor_ids:
@@ -9236,6 +9245,229 @@ class SessionService:
             combat_context=combat,
         )
 
+    def set_keeper_combat_sweep_transition(
+        self,
+        session_id: str,
+        request: KeeperCombatSweepTransitionRequest,
+    ) -> KeeperCombatSweepTransitionResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="combat_sweep_transition_operator_not_authorized",
+                message="只有本局 Keeper 可以确认扫射射界与目标间距。",
+                scope="combat_sweep_transition_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以更新扫射目标间距。")
+        self._require_no_active_development_phase(session, effective_language)
+        if not request.distance_confirmed:
+            raise ValueError("Keeper 必须明确确认这次目标间距更新。")
+        if not request.within_sweep_arc_confirmed:
+            raise ValueError("Keeper 必须确认两个目标位于该射手的同一 60° 射界。")
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        if any(
+            pending is not None
+            for pending in (
+                combat.pending_npc_attack,
+                combat.pending_npc_fighting_maneuver,
+                combat.pending_investigator_npc_melee_attack,
+                combat.pending_investigator_npc_fighting_maneuver,
+            )
+        ):
+            raise ConflictError("战斗行动等待回应期间不能改变扫射转移事实。")
+
+        first_target_actor_id, second_target_actor_id = sorted(
+            (request.first_target_actor_id, request.second_target_actor_id)
+        )
+        shooter_actor_id = request.shooter_actor_id
+        if first_target_actor_id == second_target_actor_id:
+            raise ValueError("扫射转移事实必须引用两个不同目标。")
+        if shooter_actor_id in {first_target_actor_id, second_target_actor_id}:
+            raise ValueError("扫射射手不能同时作为目标。")
+        participant_ids = set(combat.participant_actor_ids)
+        if any(
+            actor_id not in participant_ids
+            for actor_id in (
+                shooter_actor_id,
+                first_target_actor_id,
+                second_target_actor_id,
+            )
+        ):
+            raise ValueError("扫射转移事实必须引用当前战斗顺序中的行动者。")
+        selected_npc_ids = set(combat.selected_npc_ids)
+        shooter_is_npc = shooter_actor_id in selected_npc_ids
+        first_target_is_npc = first_target_actor_id in selected_npc_ids
+        second_target_is_npc = second_target_actor_id in selected_npc_ids
+        if first_target_is_npc != second_target_is_npc:
+            raise ValueError("扫射转移的两个目标必须同为调查员或同为 NPC。")
+        if shooter_is_npc == first_target_is_npc:
+            raise ValueError("扫射射手必须与两个目标处于战斗顺序的相对阵营。")
+
+        if shooter_is_npc:
+            shooter_npc, _profile, shooter_runtime = self._require_combat_npc(
+                session,
+                shooter_actor_id,
+            )
+            if shooter_runtime.combat_status == NpcCombatStatus.DEFEATED:
+                raise ConflictError(f"{shooter_npc.name} 已失去战斗能力。")
+            shooter_actor_name = shooter_npc.name
+            first_target = self._get_participant(
+                session,
+                first_target_actor_id,
+                language=effective_language,
+            )
+            second_target = self._get_participant(
+                session,
+                second_target_actor_id,
+                language=effective_language,
+            )
+            first_target_actor_name = first_target.display_name
+            second_target_actor_name = second_target.display_name
+        else:
+            shooter = self._get_participant(
+                session,
+                shooter_actor_id,
+                language=effective_language,
+            )
+            shooter_actor_name = shooter.display_name
+            first_npc, _first_profile, first_runtime = self._require_combat_npc(
+                session,
+                first_target_actor_id,
+            )
+            second_npc, _second_profile, second_runtime = self._require_combat_npc(
+                session,
+                second_target_actor_id,
+            )
+            if first_runtime.combat_status == NpcCombatStatus.DEFEATED:
+                raise ConflictError(f"{first_npc.name} 已失去战斗能力。")
+            if second_runtime.combat_status == NpcCombatStatus.DEFEATED:
+                raise ConflictError(f"{second_npc.name} 已失去战斗能力。")
+            first_target_actor_name = first_npc.name
+            second_target_actor_name = second_npc.name
+
+        current_time = datetime.now(timezone.utc)
+        fact_key = (
+            shooter_actor_id,
+            first_target_actor_id,
+            second_target_actor_id,
+        )
+        previous_distance = self._combat_sweep_transition_feet(
+            combat,
+            shooter_actor_id=shooter_actor_id,
+            first_target_actor_id=first_target_actor_id,
+            second_target_actor_id=second_target_actor_id,
+        )
+        replacement = CombatSweepTransitionFact(
+            shooter_actor_id=shooter_actor_id,
+            first_target_actor_id=first_target_actor_id,
+            second_target_actor_id=second_target_actor_id,
+            distance_feet=request.distance_feet,
+            within_sweep_arc_confirmed=True,
+        )
+        combat.sweep_transition_facts = [
+            existing
+            for existing in combat.sweep_transition_facts
+            if existing.fact_key != fact_key
+        ]
+        combat.sweep_transition_facts.append(replacement)
+        combat.sweep_transition_facts.sort(key=lambda item: item.fact_key)
+        transition_rounds = automatic_fire_transition_rounds(request.distance_feet)
+        event_text = (
+            f"Keeper 确认以 {shooter_actor_name} 为射手时，"
+            f"{first_target_actor_name} 与 {second_target_actor_name} 位于同一 60° 射界，"
+            f"目标间距 {request.distance_feet} 英尺；转移枪口浪费 "
+            f"{transition_rounds} 发弹药。"
+        )
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload={
+                    "control_type": "keeper_combat_sweep_transition",
+                    "shooter_actor_id": shooter_actor_id,
+                    "first_target_actor_id": first_target_actor_id,
+                    "second_target_actor_id": second_target_actor_id,
+                    "distance_feet": request.distance_feet,
+                    "transition_rounds": transition_rounds,
+                    "within_sweep_arc_confirmed": True,
+                    "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+                },
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=(
+                    f"{shooter_actor_id}|{first_target_actor_id}|"
+                    f"{second_target_actor_id}"
+                ),
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "set_sweep_transition",
+                    "shooter_actor_id": shooter_actor_id,
+                    "first_target_actor_id": first_target_actor_id,
+                    "second_target_actor_id": second_target_actor_id,
+                    "distance_feet": request.distance_feet,
+                    "previous_distance_feet": previous_distance,
+                    "transition_rounds": transition_rounds,
+                    "within_sweep_arc_confirmed": True,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_combat_sweep_transition_updated",
+            language=effective_language,
+        )
+        return KeeperCombatSweepTransitionResponse(
+            message=(
+                f"已确认 {shooter_actor_name} 对 {first_target_actor_name}、"
+                f"{second_target_actor_name} 的扫射转移事实。"
+            ),
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            shooter_actor_id=shooter_actor_id,
+            shooter_actor_name=shooter_actor_name,
+            first_target_actor_id=first_target_actor_id,
+            first_target_actor_name=first_target_actor_name,
+            second_target_actor_id=second_target_actor_id,
+            second_target_actor_name=second_target_actor_name,
+            distance_feet=request.distance_feet,
+            transition_rounds=transition_rounds,
+            combat_context=combat,
+        )
+
     def aim_investigator_firearm(
         self,
         session_id: str,
@@ -9996,6 +10228,453 @@ class SessionService:
             final_damage=final_damage,
             target_condition_label=condition_label,
             target_defeated=npc_runtime.combat_status == NpcCombatStatus.DEFEATED,
+        )
+
+    def perform_investigator_npc_automatic_fire_sweep(
+        self,
+        session_id: str,
+        request: InvestigatorNpcAutomaticFireSweepRequest,
+    ) -> InvestigatorNpcAutomaticFireSweepResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以执行多目标全自动扫射。")
+        self._require_no_active_development_phase(session, effective_language)
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        combat = self._require_active_combat_context(session)
+        current_entry = self._require_current_combat_entry(
+            combat,
+            actor_id=request.actor_id,
+            actor_kind=CombatActorKind.INVESTIGATOR,
+        )
+        if combat.current_turn_action_recorded:
+            raise ConflictError("当前行动位已经完成；请等待 Keeper 推进战斗顺序。")
+        if any(
+            pending is not None
+            for pending in (
+                combat.pending_npc_attack,
+                combat.pending_npc_fighting_maneuver,
+                combat.pending_investigator_npc_melee_attack,
+                combat.pending_investigator_npc_fighting_maneuver,
+            )
+        ):
+            raise ConflictError("当前仍有战斗行动等待回应，不能执行多目标扫射。")
+
+        attacker = self._get_participant(
+            session,
+            current_entry.actor_id,
+            language=effective_language,
+        )
+        if attacker.kind != ParticipantKind.HUMAN:
+            raise PermissionError("多目标扫射只接受人类调查员本人的明确行动。")
+        attacker_state = session.character_states.get(attacker.actor_id)
+        weapon, weapon_state = self._require_character_weapon(
+            attacker,
+            attacker_state,
+            request.weapon_id,
+        )
+        if weapon_state.malfunctioned:
+            raise ConflictError("该武器已经故障，必须由 Keeper 按具体武器规则处理。")
+
+        automatic_skill_name = resolve_automatic_fire_skill_name(
+            card_skill_name=weapon.skill_name,
+            mode=FirearmFiringMode.FULL_AUTO,
+        )
+        skill_value = resolve_investigator_firearm_skill_value(
+            skill_name=automatic_skill_name,
+            skills=self._current_skill_scores(attacker, attacker_state),
+            card_skill_value=(
+                weapon.card_skill_value
+                if automatic_skill_name == weapon.skill_name
+                else None
+            ),
+        )
+        rate_profile = parse_firearm_rate_profile(weapon.attacks_per_round)
+        target_ids = [target.target_npc_id for target in request.targets]
+        if any(target_id not in combat.selected_npc_ids for target_id in target_ids):
+            raise ValueError("扫射目标必须全部位于当前战斗顺序中。")
+
+        transition_distances: list[int] = []
+        for first_target_id, second_target_id in zip(
+            target_ids,
+            target_ids[1:],
+        ):
+            distance = self._combat_sweep_transition_feet(
+                combat,
+                shooter_actor_id=attacker.actor_id,
+                first_target_actor_id=first_target_id,
+                second_target_actor_id=second_target_id,
+            )
+            if distance is None:
+                raise ValueError(
+                    "Keeper 尚未确认相邻扫射目标的目标间距与同一 60° 射界。"
+                )
+            transition_distances.append(distance)
+        sweep_plan = build_automatic_fire_sweep_plan(
+            target_allocations=[
+                (target.target_npc_id, target.rounds_to_fire)
+                for target in request.targets
+            ],
+            transition_distances_feet=transition_distances,
+            skill_value=skill_value,
+            rate_profile=rate_profile,
+        )
+        if sweep_plan.total_rounds > weapon_state.loaded_ammo:
+            raise ConflictError(
+                "弹仓内没有足够弹药完成所有齐射与转移枪口耗弹。"
+            )
+
+        prepared_targets: dict[str, dict[str, Any]] = {}
+        for target_plan in sweep_plan.targets:
+            distance_feet = self._combat_distance_feet(
+                combat,
+                participant_actor_id=attacker.actor_id,
+                npc_id=target_plan.target_id,
+            )
+            if distance_feet is None:
+                raise ValueError("Keeper 尚未确认某个扫射目标与射手的当前距离。")
+            npc, profile, npc_runtime = self._require_combat_npc(
+                session,
+                target_plan.target_id,
+            )
+            if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+                raise ConflictError(f"{npc.name} 已失去战斗能力。")
+            attack_parameters = resolve_firearm_attack_parameters(
+                distance_feet=distance_feet,
+                base_range_yards=weapon.base_range_yards,
+                dexterity=attacker.character.attributes.dexterity,
+                range_damage_bands=weapon.range_damage_bands,
+            )
+            prepared_targets[target_plan.target_id] = {
+                "npc": npc,
+                "profile": profile,
+                "runtime": npc_runtime,
+                "distance_feet": distance_feet,
+                "attack_parameters": attack_parameters,
+                "damage_expression": (
+                    attack_parameters.damage_expression
+                    or weapon.damage_expression
+                ),
+            }
+
+        current_time = datetime.now(timezone.utc)
+        first_target_id = sweep_plan.targets[0].target_id
+        aim_bonus_used = weapon_state.aimed_target_npc_id == first_target_id
+        self._clear_character_firearm_aim(attacker_state)
+        target_results: list[AutomaticFireSweepTargetResolution] = []
+        transition_rounds_wasted = 0
+        rounds_fired = 0
+        total_hit_count = 0
+        total_impaling_hit_count = 0
+        total_damage = 0
+        malfunctioned = False
+
+        for target_index, target_plan in enumerate(sweep_plan.targets):
+            prepared = prepared_targets[target_plan.target_id]
+            npc = prepared["npc"]
+            profile = prepared["profile"]
+            npc_runtime = prepared["runtime"]
+            attack_parameters = prepared["attack_parameters"]
+            damage_expression = prepared["damage_expression"]
+            transition_distance_before = 0
+            transition_rounds_before = 0
+            if target_index > 0:
+                transition = sweep_plan.transitions[target_index - 1]
+                transition_distance_before = transition.distance_feet
+                if not malfunctioned:
+                    transition_rounds_before = transition.rounds_wasted
+                    weapon_state.loaded_ammo -= transition_rounds_before
+                    transition_rounds_wasted += transition_rounds_before
+
+            target_volley_results: list[AutomaticFireVolleyResolution] = []
+            target_rounds_fired = 0
+            target_hit_count = 0
+            target_impaling_hit_count = 0
+            target_damage = 0
+            skipped_reason: str | None = None
+            if malfunctioned:
+                skipped_reason = "武器在前一目标处故障，未继续扫射。"
+            else:
+                for volley in target_plan.volleys:
+                    volley_parameters = resolve_automatic_fire_volley_parameters(
+                        volley_number=volley.volley_number,
+                        base_required_outcome=attack_parameters.required_outcome,
+                        range_bonus_dice=attack_parameters.bonus_dice,
+                        aimed=aim_bonus_used,
+                    )
+                    weapon_state.loaded_ammo -= volley.bullets
+                    target_rounds_fired += volley.bullets
+                    rounds_fired += volley.bullets
+                    if volley_parameters.impossible:
+                        target_volley_results.append(
+                            AutomaticFireVolleyResolution(
+                                volley_number=volley.volley_number,
+                                bullets_fired=volley.bullets,
+                                penalty_dice=volley_parameters.penalty_dice,
+                                difficulty_increases=(
+                                    volley_parameters.difficulty_increases
+                                ),
+                                impossible=True,
+                            )
+                        )
+                        continue
+
+                    attack_result = self._execute_dice_check(
+                        session_id=session.session_id,
+                        actor_id=attacker.actor_id,
+                        check_kind=DiceCheckKind.ATTACK_RANGED,
+                        label=(
+                            f"{automatic_skill_name}（第 {volley.volley_number} "
+                            f"阵齐射：{npc.name}）"
+                        ),
+                        target_value=skill_value,
+                        language=effective_language,
+                        bonus_dice=volley_parameters.bonus_dice,
+                        penalty_dice=volley_parameters.penalty_dice,
+                    )
+                    malfunctioned = firearm_roll_malfunctions(
+                        roll_total=attack_result.roll.total,
+                        malfunction_threshold=weapon.malfunction_threshold,
+                    )
+                    hit_profile = (
+                        resolve_automatic_fire_hit_profile(
+                            volley_bullets=volley.bullets,
+                            roll_outcome=attack_result.roll.outcome,
+                            required_outcome=volley_parameters.required_outcome,
+                        )
+                        if not malfunctioned
+                        else None
+                    )
+                    volley_hits = (
+                        hit_profile.bullets_hit if hit_profile is not None else 0
+                    )
+                    volley_impaling_hits = (
+                        hit_profile.impaling_bullets
+                        if hit_profile is not None and weapon.impaling
+                        else 0
+                    )
+                    volley_damage = 0
+                    for bullet_number in range(1, volley_hits + 1):
+                        if bullet_number <= volley_impaling_hits:
+                            raw_damage = maximum_damage_expression(
+                                damage_expression
+                            ) + roll_damage_expression(damage_expression)
+                        else:
+                            raw_damage = roll_damage_expression(damage_expression)
+                        bullet_damage = max(0, raw_damage - profile.armor_value)
+                        self._apply_npc_combat_damage(npc_runtime, bullet_damage)
+                        volley_damage += bullet_damage
+
+                    target_hit_count += volley_hits
+                    target_impaling_hit_count += volley_impaling_hits
+                    target_damage += volley_damage
+                    target_volley_results.append(
+                        AutomaticFireVolleyResolution(
+                            volley_number=volley.volley_number,
+                            bullets_fired=volley.bullets,
+                            roll=attack_result.roll,
+                            required_outcome=volley_parameters.required_outcome,
+                            bonus_dice=volley_parameters.bonus_dice,
+                            penalty_dice=volley_parameters.penalty_dice,
+                            difficulty_increases=(
+                                volley_parameters.difficulty_increases
+                            ),
+                            success=volley_hits > 0,
+                            malfunctioned=malfunctioned,
+                            bullets_hit=volley_hits,
+                            impaling_bullets=volley_impaling_hits,
+                            final_damage=volley_damage,
+                        )
+                    )
+                    if malfunctioned:
+                        break
+
+            condition_label = self._npc_combat_condition_label(
+                npc_runtime.combat_status
+            )
+            total_hit_count += target_hit_count
+            total_impaling_hit_count += target_impaling_hit_count
+            total_damage += target_damage
+            target_results.append(
+                AutomaticFireSweepTargetResolution(
+                    target_npc_id=npc.npc_id,
+                    target_npc_name=npc.name,
+                    rounds_allocated=target_plan.allocated_rounds,
+                    transition_distance_feet_before=transition_distance_before,
+                    transition_rounds_before=transition_rounds_before,
+                    rounds_fired=target_rounds_fired,
+                    volley_results=target_volley_results,
+                    distance_feet=prepared["distance_feet"],
+                    range_band=attack_parameters.range_band,
+                    base_required_outcome=attack_parameters.required_outcome,
+                    hit_count=target_hit_count,
+                    impaling_hit_count=target_impaling_hit_count,
+                    final_damage=target_damage,
+                    target_condition_label=condition_label,
+                    target_defeated=(
+                        npc_runtime.combat_status == NpcCombatStatus.DEFEATED
+                    ),
+                    skipped_reason=skipped_reason,
+                )
+            )
+
+        weapon_state.malfunctioned = malfunctioned
+        weapon_state.last_updated_at = current_time
+        combat.current_turn_action_recorded = True
+        rounds_expended = rounds_fired + transition_rounds_wasted
+        target_summary = "；".join(
+            f"{target.target_npc_name}：{target.hit_count} 发命中、"
+            f"{target.final_damage} 点伤害（{target.target_condition_label}）"
+            + (f"，{target.skipped_reason}" if target.skipped_reason else "")
+            for target in target_results
+        )
+        event_text = (
+            f"{attacker.display_name} 使用 {weapon.name} 依次扫射 "
+            f"{'、'.join(target.target_npc_name for target in target_results)}："
+            f"向目标分配 {sweep_plan.allocated_rounds} 发，转移枪口浪费 "
+            f"{transition_rounds_wasted} 发，实际总耗弹 {rounds_expended} 发；"
+            f"{target_summary}"
+        )
+        if malfunctioned:
+            event_text += "；武器在扫射中故障"
+        if aim_bonus_used:
+            event_text += "；第一目标的第一阵齐射使用瞄准奖励"
+        event_text += f"；弹仓剩余 {weapon_state.loaded_ammo} 发。"
+        public_target_results = [
+            {
+                "target_npc_id": target.target_npc_id,
+                "rounds_allocated": target.rounds_allocated,
+                "transition_distance_feet_before": (
+                    target.transition_distance_feet_before
+                ),
+                "transition_rounds_before": target.transition_rounds_before,
+                "rounds_fired": target.rounds_fired,
+                "distance_feet": target.distance_feet,
+                "range_band": target.range_band.value,
+                "base_required_outcome": target.base_required_outcome.value,
+                "hit_count": target.hit_count,
+                "impaling_hit_count": target.impaling_hit_count,
+                "final_damage": target.final_damage,
+                "target_condition_label": target.target_condition_label,
+                "target_defeated": target.target_defeated,
+                "skipped_reason": target.skipped_reason,
+                "volley_results": [
+                    {
+                        "volley_number": volley.volley_number,
+                        "bullets_fired": volley.bullets_fired,
+                        "required_outcome": (
+                            volley.required_outcome.value
+                            if volley.required_outcome is not None
+                            else None
+                        ),
+                        "bonus_dice": volley.bonus_dice,
+                        "penalty_dice": volley.penalty_dice,
+                        "difficulty_increases": volley.difficulty_increases,
+                        "impossible": volley.impossible,
+                        "success": volley.success,
+                        "malfunctioned": volley.malfunctioned,
+                        "bullets_hit": volley.bullets_hit,
+                        "impaling_bullets": volley.impaling_bullets,
+                        "final_damage": volley.final_damage,
+                    }
+                    for volley in target.volley_results
+                ],
+            }
+            for target in target_results
+        ]
+        public_payload = {
+            "control_type": "investigator_npc_automatic_fire_sweep",
+            "weapon_id": weapon.weapon_id,
+            "target_npc_ids": target_ids,
+            "allocated_rounds": sweep_plan.allocated_rounds,
+            "planned_transition_rounds": sweep_plan.transition_rounds,
+            "transition_rounds_wasted": transition_rounds_wasted,
+            "rounds_expended": rounds_expended,
+            "volley_capacity": automatic_fire_volley_capacity(skill_value),
+            "aim_bonus_used": aim_bonus_used,
+            "hit_count": total_hit_count,
+            "impaling_hit_count": total_impaling_hit_count,
+            "success": total_hit_count > 0,
+            "malfunctioned": malfunctioned,
+            "final_damage": total_damage,
+            "target_results": public_target_results,
+            "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+        }
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=attacker.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload=public_payload,
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=attacker.actor_id,
+                subject_id="|".join(target_ids),
+                session_version=expected_version + 1,
+                details={
+                    "combat_action": "investigator_npc_automatic_fire_sweep",
+                    **public_payload,
+                    "volley_roll_totals": [
+                        volley.roll.total
+                        for target in target_results
+                        for volley in target.volley_results
+                        if volley.roll is not None
+                    ],
+                    "ammo_remaining": weapon_state.loaded_ammo,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_npc_automatic_fire_sweep",
+            language=effective_language,
+        )
+        return InvestigatorNpcAutomaticFireSweepResponse(
+            message=event_text,
+            session_id=session.session_id,
+            viewer_id=attacker.actor_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            weapon_id=weapon.weapon_id,
+            weapon_name=weapon.name,
+            skill_name=automatic_skill_name,
+            skill_value=skill_value,
+            allocated_rounds=sweep_plan.allocated_rounds,
+            planned_transition_rounds=sweep_plan.transition_rounds,
+            transition_rounds_wasted=transition_rounds_wasted,
+            rounds_expended=rounds_expended,
+            volley_capacity=automatic_fire_volley_capacity(skill_value),
+            target_results=target_results,
+            aim_bonus_used=aim_bonus_used,
+            success=total_hit_count > 0,
+            malfunctioned=malfunctioned,
+            hit_count=total_hit_count,
+            impaling_hit_count=total_impaling_hit_count,
+            ammo_remaining=weapon_state.loaded_ammo,
+            final_damage=total_damage,
         )
 
     def reload_investigator_firearm(
@@ -21090,6 +21769,7 @@ class SessionService:
         started_at: datetime,
         selected_npc_ids: list[str] | None = None,
         participant_npc_distance_feet: dict[str, dict[str, int]] | None = None,
+        sweep_transition_facts: list[CombatSweepTransitionFact] | None = None,
         forfeited_action_counts: dict[str, int] | None = None,
     ) -> CombatContext:
         if not turn_order:
@@ -21107,6 +21787,10 @@ class SessionService:
                     participant_npc_distance_feet or {}
                 ).items()
             },
+            sweep_transition_facts=[
+                fact.model_copy(deep=True)
+                for fact in (sweep_transition_facts or [])
+            ],
             turn_order=turn_order,
             current_turn_index=normalized_index,
             round_number=round_number,
@@ -21164,6 +21848,31 @@ class SessionService:
             participant_actor_id,
             {},
         ).get(npc_id)
+
+    @staticmethod
+    def _combat_sweep_transition_feet(
+        combat: CombatContext,
+        *,
+        shooter_actor_id: str,
+        first_target_actor_id: str,
+        second_target_actor_id: str,
+    ) -> int | None:
+        first_target_actor_id, second_target_actor_id = sorted(
+            (first_target_actor_id, second_target_actor_id)
+        )
+        key = (
+            shooter_actor_id,
+            first_target_actor_id,
+            second_target_actor_id,
+        )
+        return next(
+            (
+                fact.distance_feet
+                for fact in combat.sweep_transition_facts
+                if fact.fact_key == key
+            ),
+            None,
+        )
 
     @staticmethod
     def _next_combat_turn_position(

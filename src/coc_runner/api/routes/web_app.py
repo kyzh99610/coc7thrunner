@@ -137,6 +137,7 @@ from coc_runner.domain.combat import (
 )
 from coc_runner.domain.automatic_fire import (
     FirearmFiringMode,
+    automatic_fire_transition_rounds,
     automatic_fire_volley_capacity,
     parse_firearm_rate_profile,
     resolve_automatic_fire_skill_name,
@@ -245,6 +246,8 @@ from coc_runner.domain.models import (
     InvestigatorNpcFirearmResponseRequest,
     InvestigatorNpcFirearmAttackRequest,
     InvestigatorNpcAutomaticFireAttackRequest,
+    AutomaticFireSweepTargetAllocation,
+    InvestigatorNpcAutomaticFireSweepRequest,
     InvestigatorNpcAutomaticFireResponseRequest,
     InvestigatorNpcMeleeAttackRequest,
     InvestigatorFirearmReloadRequest,
@@ -285,6 +288,7 @@ from coc_runner.domain.models import (
     KeeperNpcFirearmReloadRequest,
     KeeperNpcFirearmRepairRequest,
     KeeperCombatNpcDistanceRequest,
+    KeeperCombatSweepTransitionRequest,
     KeeperNpcSocialResolutionRequest,
     KeeperPromptStatus,
     KeeperMagicPointRecoveryRequest,
@@ -15474,6 +15478,34 @@ def _combat_participant_npc_distance(
         return None
 
 
+def _combat_sweep_transition_feet(
+    combat_context: Mapping[str, Any],
+    *,
+    shooter_actor_id: str,
+    first_target_actor_id: str,
+    second_target_actor_id: str,
+) -> int | None:
+    first_target_actor_id, second_target_actor_id = sorted(
+        (first_target_actor_id, second_target_actor_id)
+    )
+    for value in combat_context.get("sweep_transition_facts") or []:
+        if not isinstance(value, Mapping):
+            continue
+        if (
+            str(value.get("shooter_actor_id") or "") == shooter_actor_id
+            and str(value.get("first_target_actor_id") or "")
+            == first_target_actor_id
+            and str(value.get("second_target_actor_id") or "")
+            == second_target_actor_id
+            and value.get("within_sweep_arc_confirmed") is True
+        ):
+            try:
+                return int(value.get("distance_feet"))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
 def _combat_context_display_label(
     combat_context: Mapping[str, Any],
     *,
@@ -15781,7 +15813,115 @@ def _render_keeper_combat_controls(
                     </form>
                     """
                 )
-    distance_controls = "".join(distance_control_items)
+    sweep_transition_items: list[str] = []
+    if not pending_attack:
+        active_npc_entries = [
+            (
+                str(npc_id),
+                str((scenario_npc_by_id.get(str(npc_id)) or {}).get("name") or npc_id),
+            )
+            for npc_id in combat_context.get("selected_npc_ids") or []
+            if str(
+                (npc_runtime_by_id.get(str(npc_id)) or {}).get("combat_status")
+                or ""
+            )
+            != NpcCombatStatus.DEFEATED.value
+        ]
+        investigator_entries = [
+            (
+                str(entry.get("actor_id") or ""),
+                str(
+                    entry.get("display_name")
+                    or (
+                        participant_by_id.get(str(entry.get("actor_id") or ""))
+                        or {}
+                    ).get("display_name")
+                    or entry.get("actor_id")
+                ),
+            )
+            for entry in investigator_turn_entries
+            if str(entry.get("actor_id") or "")
+        ]
+
+        def append_sweep_transition_form(
+            *,
+            shooter_actor_id: str,
+            shooter_name: str,
+            first_target_actor_id: str,
+            first_target_name: str,
+            second_target_actor_id: str,
+            second_target_name: str,
+        ) -> None:
+            distance = _combat_sweep_transition_feet(
+                combat_context,
+                shooter_actor_id=shooter_actor_id,
+                first_target_actor_id=first_target_actor_id,
+                second_target_actor_id=second_target_actor_id,
+            )
+            display_distance = distance if distance is not None else 9
+            transition_rounds = automatic_fire_transition_rounds(display_distance)
+            sweep_transition_items.append(
+                f"""
+                <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/sweep-transition">
+                  <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                  <input type="hidden" name="shooter_actor_id" value="{escape(shooter_actor_id, quote=True)}" />
+                  <input type="hidden" name="first_target_actor_id" value="{escape(first_target_actor_id, quote=True)}" />
+                  <input type="hidden" name="second_target_actor_id" value="{escape(second_target_actor_id, quote=True)}" />
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                  <p><strong>射手 {escape(shooter_name)}</strong> · {escape(first_target_name)} ↔ {escape(second_target_name)}</p>
+                  <label>两个目标的实际间距（英尺）
+                    <input type="number" name="distance_feet" min="0" max="12000" value="{escape(str(display_distance), quote=True)}" required />
+                  </label>
+                  <p class="helper">当前值折算为转移枪口浪费 {transition_rounds} 发；每 3 英尺按 1 码，未满 1 码向上计。</p>
+                  <label class="checkbox-row"><input type="checkbox" name="distance_confirmed" value="true" required /> Keeper 确认这两个目标的公开实际间距</label>
+                  <label class="checkbox-row"><input type="checkbox" name="within_sweep_arc_confirmed" value="true" required /> Keeper 确认对该射手而言，两目标位于同一 60° 扫射射界</label>
+                  <button class="button-button ghost" type="submit">保存扫射转移事实</button>
+                </form>
+                """
+            )
+
+        for shooter_actor_id, shooter_name in investigator_entries:
+            for first_index, (first_target_id, first_target_name) in enumerate(
+                active_npc_entries
+            ):
+                for second_target_id, second_target_name in active_npc_entries[
+                    first_index + 1 :
+                ]:
+                    append_sweep_transition_form(
+                        shooter_actor_id=shooter_actor_id,
+                        shooter_name=shooter_name,
+                        first_target_actor_id=first_target_id,
+                        first_target_name=first_target_name,
+                        second_target_actor_id=second_target_id,
+                        second_target_name=second_target_name,
+                    )
+        for shooter_actor_id, shooter_name in active_npc_entries:
+            for first_index, (first_target_id, first_target_name) in enumerate(
+                investigator_entries
+            ):
+                for second_target_id, second_target_name in investigator_entries[
+                    first_index + 1 :
+                ]:
+                    append_sweep_transition_form(
+                        shooter_actor_id=shooter_actor_id,
+                        shooter_name=shooter_name,
+                        first_target_actor_id=first_target_id,
+                        first_target_name=first_target_name,
+                        second_target_actor_id=second_target_id,
+                        second_target_name=second_target_name,
+                    )
+    distance_controls = (
+        '<div class="feedback-panel"><h4>射手 ↔ NPC 当前距离</h4>'
+        '<p class="helper">射程与伤害档只使用 Keeper 逐对确认的公开距离。</p></div>'
+        + "".join(distance_control_items)
+        + (
+            '<div class="feedback-panel"><h4>目标间距 / 扫射转移耗弹</h4>'
+            '<p class="helper">该事实绑定具体射手、两个目标和 60° 射界；不能由调查员在攻击表单中自报或覆盖。</p></div>'
+            + "".join(sweep_transition_items)
+            if sweep_transition_items
+            else ""
+        )
+    )
     maneuver_effect_controls: list[str] = []
     for npc_id, runtime_value in npc_runtime_by_id.items():
         runtime = runtime_value if isinstance(runtime_value, dict) else {}
@@ -18272,6 +18412,46 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 "这次回应只使用你的人物卡与 Keeper 复核的 NPC 资料；反击不套用主动回合极难伤害。",
             ],
         )
+    if kind == "npc_automatic_fire_sweep":
+        target_lines: list[str] = []
+        for target in payload.get("target_results") or []:
+            if not isinstance(target, Mapping):
+                continue
+            target_lines.append(
+                f"{target.get('target_npc_name') or '目标'}：分配 "
+                f"{target.get('rounds_allocated') or 0} 发 / 实际 "
+                f"{target.get('rounds_fired') or 0} 发 · 命中 "
+                f"{target.get('hit_count') or 0} 发 · 伤害 "
+                f"{target.get('final_damage') or 0} · "
+                f"{target.get('target_condition_label') or '状态待确认'}"
+            )
+            if target.get("transition_rounds_before"):
+                target_lines.append(
+                    f"转向该目标：{target.get('transition_distance_feet_before')} "
+                    f"英尺，浪费 {target.get('transition_rounds_before')} 发"
+                )
+            for volley in target.get("volley_results") or []:
+                if not isinstance(volley, Mapping):
+                    continue
+                roll = volley.get("roll") or {}
+                target_lines.append(
+                    f"第 {volley.get('volley_number') or '—'} 阵："
+                    f"{volley.get('bullets_fired') or 0} 发 · 掷骰 "
+                    f"{roll.get('total') or '—'} · 命中 "
+                    f"{volley.get('bullets_hit') or 0} 发"
+                )
+        return _render_feedback_panel(
+            title="多目标全自动扫射已结算",
+            lines=[
+                str(payload.get("message") or ""),
+                f"武器：{payload.get('weapon_name') or '—'} · 人物卡技能 {payload.get('skill_name') or '射击'} {payload.get('skill_value') or '—'}",
+                f"目标分配：{payload.get('allocated_rounds') or 0} 发 · 转移浪费：{payload.get('transition_rounds_wasted') or 0} 发 · 实际总耗弹：{payload.get('rounds_expended') or 0} 发",
+                *target_lines,
+                f"合计命中：{payload.get('hit_count') or 0} 发 · 总伤害：{payload.get('final_damage') or 0} · 故障：{_bool_label(payload.get('malfunctioned'))}",
+                f"弹仓剩余：{payload.get('ammo_remaining')}",
+                "目标切换弹药不属于任何齐射；齐射惩罚按整个扫射顺序累计。精确 NPC HP 仍只在 Keeper 视图显示。",
+            ],
+        )
     if kind in {"npc_automatic_fire_attack", "npc_automatic_fire_response"}:
         volley_lines = []
         for volley in payload.get("volley_results") or []:
@@ -19481,23 +19661,30 @@ def _render_investigator_supervised_combat_controls(
                 and npc.get("present_in_scene")
                 and str(npc.get("combat_status") or "") != NpcCombatStatus.DEFEATED.value
             )
+            ranged_target_entries: list[tuple[str, dict[str, Any], int]] = []
+            for npc_id_value in combat.get("selected_npc_ids") or []:
+                npc_id = str(npc_id_value)
+                npc = canonical_npcs.get(npc_id)
+                if (
+                    npc is None
+                    or not npc.get("present_in_scene")
+                    or str(npc.get("combat_status") or "")
+                    == NpcCombatStatus.DEFEATED.value
+                ):
+                    continue
+                distance = _combat_participant_npc_distance(
+                    combat,
+                    participant_actor_id=viewer_id,
+                    npc_id=npc_id,
+                )
+                if distance is not None:
+                    ranged_target_entries.append((npc_id, npc, distance))
             ranged_target_options = "".join(
                 f'<option value="{escape(npc_id, quote=True)}">'
                 f'{escape(str(npc.get("name") or npc_id))} · '
                 f'{escape(str(distance))} 英尺'
                 f'</option>'
-                for npc_id in combat.get("selected_npc_ids") or []
-                if (npc := canonical_npcs.get(str(npc_id)))
-                and npc.get("present_in_scene")
-                and str(npc.get("combat_status") or "") != NpcCombatStatus.DEFEATED.value
-                and (
-                    distance := _combat_participant_npc_distance(
-                        combat,
-                        participant_actor_id=viewer_id,
-                        npc_id=str(npc_id),
-                    )
-                )
-                is not None
+                for npc_id, npc, distance in ranged_target_entries
             )
             firearm_attack_controls: list[str] = []
             aim_controls: list[str] = []
@@ -19642,10 +19829,54 @@ def _render_investigator_supervised_combat_controls(
                               <p><strong>{weapon_name}</strong> · 全自动 · {escape(full_auto_skill_name)} {full_auto_skill_value} · 每阵最多 {volley_capacity} 发 · 弹仓 {loaded_ammo}/{capacity}</p>
                               <label>全自动目标<select name="target_npc_id" required>{ranged_target_options}</select></label>
                               <label>声明发射弹数<input type="number" name="rounds_to_fire" min="3" max="{loaded_ammo}" value="{min(loaded_ammo, volley_capacity)}" required /></label>
-                              <p class="helper">系统按技能拆分齐射，每阵至少 3 发并累积惩罚；无法合法拆分的弹数会在掷骰前拒绝。超过 2 个惩罚骰后逐级提高命中难度。当前一次声明锁定一个目标。</p>
+                              <p class="helper">系统按技能拆分齐射，每阵至少 3 发并累积惩罚；无法合法拆分的弹数会在掷骰前拒绝。超过 2 个惩罚骰后逐级提高命中难度。此表单用于单一目标。</p>
                               <button class="button-button" type="submit">执行全自动射击</button>
                             </form>'''
                         )
+                        for first_index, first_entry in enumerate(
+                            ranged_target_entries
+                        ):
+                            for second_entry in ranged_target_entries[
+                                first_index + 1 :
+                            ]:
+                                pair_distance = _combat_sweep_transition_feet(
+                                    combat,
+                                    shooter_actor_id=viewer_id,
+                                    first_target_actor_id=first_entry[0],
+                                    second_target_actor_id=second_entry[0],
+                                )
+                                if pair_distance is None:
+                                    continue
+                                transition_rounds = automatic_fire_transition_rounds(
+                                    pair_distance
+                                )
+                                if loaded_ammo < transition_rounds + 6:
+                                    continue
+                                default_rounds = min(
+                                    volley_capacity,
+                                    (loaded_ammo - transition_rounds) // 2,
+                                )
+                                for first_target, second_target in (
+                                    (first_entry, second_entry),
+                                    (second_entry, first_entry),
+                                ):
+                                    first_id, first_npc, _first_distance = first_target
+                                    second_id, second_npc, _second_distance = second_target
+                                    firearm_attack_controls.append(
+                                        f'''<form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-automatic-fire-sweep" class="list-card form-stack">
+                                          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                                          <input type="hidden" name="weapon_id" value="{escape(weapon_id, quote=True)}" />
+                                          <input type="hidden" name="target_npc_id_1" value="{escape(first_id, quote=True)}" />
+                                          <input type="hidden" name="target_npc_id_2" value="{escape(second_id, quote=True)}" />
+                                          <h4>多目标全自动扫射</h4>
+                                          <p><strong>{weapon_name}</strong> · 顺序：{escape(str(first_npc.get('name') or first_id))} → {escape(str(second_npc.get('name') or second_id))}</p>
+                                          <p>目标间距 {pair_distance} 英尺 · 转移枪口浪费 {transition_rounds} 发 · 两目标已由 Keeper 确认为同一 60° 射界。</p>
+                                          <label>分配给第一个目标的弹数<input type="number" name="rounds_to_fire_1" min="3" max="{loaded_ammo}" value="{default_rounds}" required /></label>
+                                          <label>分配给第二个目标的弹数<input type="number" name="rounds_to_fire_2" min="3" max="{loaded_ammo}" value="{default_rounds}" required /></label>
+                                          <p class="helper">转移枪口会按 Keeper 已确认的目标间距耗弹；这部分子弹不属于任何齐射，也不参与攻击检定。齐射惩罚按整个扫射顺序累计。</p>
+                                          <button class="button-button" type="submit">按此顺序执行多目标扫射</button>
+                                        </form>'''
+                                    )
                     elif (
                         rate_profile.full_auto_supported
                         and loaded_ammo >= 3
@@ -19685,7 +19916,7 @@ def _render_investigator_supervised_combat_controls(
                   <div class="feedback-panel">
                     <h4>人物卡武器</h4>
                     <ul class="meta-list">{''.join(weapon_status_items)}</ul>
-                    <p class="helper">目标距离由 Keeper 确认。瞄准消耗完整行动，只强化下一次同武器同目标射击的首枪或第一阵齐射；半自动逐发掷骰，短点射/全自动按齐射结算。霰弹枪按人物卡的配对射程档自动选择伤害；射程难度、贯穿、弹药、每轮栏与故障值均由规则和人物卡自动处理。跨目标扫射尚无目标间距离事实，因此不会猜测执行。</p>
+                    <p class="helper">目标距离由 Keeper 确认。瞄准消耗完整行动，只强化下一次同武器同目标射击的首枪或第一阵齐射；半自动逐发掷骰，短点射/全自动按齐射结算。霰弹枪按人物卡的配对射程档自动选择伤害；射程难度、贯穿、弹药、每轮栏与故障值均由规则和人物卡自动处理。多目标扫射只在 Keeper 已为该射手确认目标间距与同一 60° 射界后显示，不接受玩家自报规则事实。</p>
                   </div>
                   {
                     ''.join(firearm_attack_controls + aim_controls)
@@ -26165,6 +26396,73 @@ async def web_app_keeper_combat_npc_distance(
 
 
 @router.post(
+    "/sessions/{session_id}/keeper/combat/sweep-transition",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_combat_sweep_transition(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.set_keeper_combat_sweep_transition(
+            session_id,
+            KeeperCombatSweepTransitionRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                shooter_actor_id=(
+                    _normalize_form_text(form.get("shooter_actor_id")) or ""
+                ),
+                first_target_actor_id=(
+                    _normalize_form_text(form.get("first_target_actor_id")) or ""
+                ),
+                second_target_actor_id=(
+                    _normalize_form_text(form.get("second_target_actor_id")) or ""
+                ),
+                distance_feet=int(
+                    _normalize_form_text(form.get("distance_feet")) or "-1"
+                ),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+                distance_confirmed=(
+                    _normalize_form_text(form.get("distance_confirmed")) == "true"
+                ),
+                within_sweep_arc_confirmed=(
+                    _normalize_form_text(form.get("within_sweep_arc_confirmed"))
+                    == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "combat_sweep_transition",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
     "/sessions/{session_id}/keeper/combat/npc-attack/declare",
     response_class=HTMLResponse,
 )
@@ -28449,6 +28747,72 @@ async def web_app_investigator_npc_automatic_fire(
             notice=response.message,
             action_result={
                 "kind": "npc_automatic_fire_attack",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/npc-automatic-fire-sweep",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_npc_automatic_fire_sweep(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        targets: list[AutomaticFireSweepTargetAllocation] = []
+        for index in range(1, 9):
+            target_npc_id = _normalize_form_text(
+                form.get(f"target_npc_id_{index}")
+            )
+            if target_npc_id is None:
+                continue
+            targets.append(
+                AutomaticFireSweepTargetAllocation(
+                    target_npc_id=target_npc_id,
+                    rounds_to_fire=int(
+                        _normalize_form_text(form.get(f"rounds_to_fire_{index}"))
+                        or "0"
+                    ),
+                )
+            )
+        response = service.perform_investigator_npc_automatic_fire_sweep(
+            session_id,
+            InvestigatorNpcAutomaticFireSweepRequest(
+                actor_id=viewer_id,
+                weapon_id=_normalize_form_text(form.get("weapon_id")) or "",
+                targets=targets,
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "npc_automatic_fire_sweep",
                 "payload": response.model_dump(mode="json"),
             },
         )
