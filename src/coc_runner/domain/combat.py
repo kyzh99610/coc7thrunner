@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from coc_runner.compat import StrEnum
+from coc_runner.domain.automatic_fire import parse_firearm_rate_profile
 from coc_runner.domain.dice import RollOutcome, maximum_damage_expression
 from coc_runner.domain.firearm_profiles import FirearmDamageBand
 
@@ -17,12 +18,14 @@ COC7_COMBAT_SHEET_REFERENCE = (
 )
 COC7_FIREARM_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1 PDF p96-102"
-    "（远程攻击、近距离、瞄准、多发射击、射程难度、霰弹枪、装填、贯穿与故障）"
+    "（远程攻击、近距离、瞄准、多发射击、自动射击齐射、射程难度、"
+    "霰弹枪、装填、贯穿与故障）"
 )
 COC7_FIREARM_SHEET_REFERENCE = (
-    "COC七版规则空白卡.xlsx 人物卡!B54:AJ56"
+    "COC七版规则空白卡.xlsx 人物卡!AN10（护甲）、B54:AJ56"
     "（名称、技能、成功率、伤害、射程、贯穿、每轮、装弹量、故障值）；"
-    "武器列表!B58:I66（霰弹枪分段伤害与射程）"
+    "武器列表!B58:I66（霰弹枪分段伤害与射程）；"
+    "武器列表!B67:N89（自动武器射速与技能说明）"
 )
 COC7_MELEE_WEAPON_RULE_REFERENCE = (
     "COC7th核心规则书v1.2.1 PDF p86-88"
@@ -324,7 +327,7 @@ def resolve_investigator_firearm_skill_value(
     *,
     skill_name: str,
     skills: Mapping[str, int],
-    card_skill_value: int,
+    card_skill_value: int | None,
 ) -> int:
     """Resolve a firearm skill from current card skills, then the reviewed weapon row."""
 
@@ -334,7 +337,7 @@ def resolve_investigator_firearm_skill_value(
             value = int(candidate_value)
             if value > 0:
                 return value
-    if 1 <= int(card_skill_value) <= 100:
+    if card_skill_value is not None and 1 <= int(card_skill_value) <= 100:
         return int(card_skill_value)
     raise ValueError(f"人物卡武器栏没有可用的{skill_name}技能值。")
 
@@ -451,6 +454,7 @@ def firearm_outcome_meets_required_level(
         RollOutcome.FUMBLE: 0,
     }[outcome]
     required_rank = {
+        RollOutcome.CRITICAL_SUCCESS: 4,
         RollOutcome.SUCCESS: 1,
         RollOutcome.HARD_SUCCESS: 2,
         RollOutcome.EXTREME_SUCCESS: 3,
@@ -469,23 +473,12 @@ def firearm_roll_malfunctions(*, roll_total: int, malfunction_threshold: int) ->
 
 
 def resolve_firearm_max_shots_per_round(attacks_per_round: str) -> int:
-    """Resolve at most three discrete shots; automatic-fire rates stay unsupported."""
+    """Resolve only the card's discrete-shot allowance; volleys use automatic_fire."""
 
-    normalized = (
-        str(attacks_per_round)
-        .strip()
-        .replace("（", "(")
-        .replace("）", ")")
-        .replace(" ", "")
+    return max(
+        1,
+        parse_firearm_rate_profile(attacks_per_round).maximum_discrete_shots,
     )
-    match = re.fullmatch(r"(?P<normal>\d+)(?:\((?P<rapid>\d+)\))?", normalized)
-    if match is None:
-        return 1
-    normal = int(match.group("normal"))
-    rapid_text = match.group("rapid")
-    rapid = int(rapid_text) if rapid_text is not None else normal
-    resolved = max(normal, rapid)
-    return resolved if 1 <= resolved <= 3 else 1
 
 
 def resolve_firearm_dice_modifiers(

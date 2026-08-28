@@ -245,6 +245,7 @@ def test_firearm_rules_are_anchored_to_rulebook_and_blank_card() -> None:
     assert "霰弹枪" in COC7_FIREARM_RULE_REFERENCE
     assert "B54:AJ56" in COC7_FIREARM_SHEET_REFERENCE
     assert "武器列表!B58:I66" in COC7_FIREARM_SHEET_REFERENCE
+    assert "武器列表!B67:N89" in COC7_FIREARM_SHEET_REFERENCE
     assert "每轮" in COC7_FIREARM_SHEET_REFERENCE
     assert "故障值" in COC7_FIREARM_SHEET_REFERENCE
 

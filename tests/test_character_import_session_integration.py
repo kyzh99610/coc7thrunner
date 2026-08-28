@@ -87,6 +87,10 @@ def test_start_session_initializes_character_state_from_imported_workbook(
     assert participant_summary["display_name"] == extraction["investigator_name"]
     assert participant_summary["character"]["name"] == extraction["investigator_name"]
     assert participant_summary["character"]["occupation"] == extraction["occupation"]
+    assert (
+        participant_summary["character"]["armor_value"]
+        == extraction["derived_stats"]["armor"]
+    )
     assert character_state["current_hit_points"] == extraction["derived_stats"]["hp"]
     assert character_state["current_magic_points"] == extraction["derived_stats"]["mp"]
     assert character_state["current_sanity"] == extraction["derived_stats"]["san"]
@@ -114,12 +118,19 @@ def test_start_session_initializes_character_state_from_imported_workbook(
     assert character_state["last_import_sync_report"]["manual_review_required"] is True
     assert character_state["last_import_sync_report"]["review_pending"] is True
     assert "participant.character.attributes" in character_state["last_import_sync_report"]["applied_fields"]
+    assert "participant.character.armor_value" in character_state["last_import_sync_report"]["applied_fields"]
     assert "participant.character.starting_luck" in character_state["last_import_sync_report"]["applied_fields"]
     assert "character_state.current_luck" in character_state["last_import_sync_report"]["applied_fields"]
     assert "character_state.status_effects" in character_state["last_import_sync_report"]["skipped_fields"]
     assert (
         character_state["last_import_sync_report"]["key_field_provenance"]["investigator_name"]["source_anchor"]
         == "E3"
+    )
+    assert (
+        character_state["last_import_sync_report"]["key_field_provenance"][
+            "derived_stats.armor"
+        ]["source_anchor"]
+        == "AN10"
     )
     assert any(
         (extraction["campaign_notes"] or "") in note

@@ -1102,6 +1102,11 @@ class KnowledgeIngestor:
                 source_sheet=main_sheet.name,
                 source_anchor="W10",
             ),
+            "derived_stats.armor": ImportFieldProvenance(
+                source_workbook=source_path.name,
+                source_sheet=main_sheet.name,
+                source_anchor="AN10",
+            ),
         }
         field_provenance.update(skill_provenance)
         field_provenance.update(weapon_provenance)

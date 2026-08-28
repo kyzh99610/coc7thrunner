@@ -403,6 +403,11 @@ def test_integrated_character_workbook_provenance_is_present_for_key_fields(
         "source_sheet": "人物卡",
         "source_anchor": "E10",
     }
+    assert provenance["derived_stats.armor"] == {
+        "source_workbook": "Bruce vain.xlsx",
+        "source_sheet": "人物卡",
+        "source_anchor": "AN10",
+    }
     assert provenance["derived_stats.luck"] == {
         "source_workbook": "Bruce vain.xlsx",
         "source_sheet": "人物卡",

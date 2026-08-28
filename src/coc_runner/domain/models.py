@@ -8,6 +8,10 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from coc_runner.compat import StrEnum
+from coc_runner.domain.automatic_fire import (
+    FirearmFiringMode,
+    resolve_reviewed_automatic_fire_skill,
+)
 from coc_runner.domain.canonical_state import (
     CanonicalSceneGateStatus,
     CanonicalWorldProjection,
@@ -413,6 +417,12 @@ class Character(BaseModel):
         default_factory=list,
         max_length=12,
         exclude_if=lambda value: not value,
+    )
+    armor_value: int = Field(
+        default=0,
+        ge=0,
+        le=99,
+        exclude_if=lambda value: value == 0,
     )
     starting_luck: int = Field(default=50, ge=0, le=99)
     notes: str | None = None
@@ -927,6 +937,18 @@ class ScenarioNpcFirearmProfile(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     skill_name: str = Field(default="射击（手枪）", min_length=1, max_length=80)
     skill_value: int = Field(ge=1, le=99)
+    full_auto_skill_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        exclude_if=lambda value: value is None,
+    )
+    full_auto_skill_value: int | None = Field(
+        default=None,
+        ge=1,
+        le=99,
+        exclude_if=lambda value: value is None,
+    )
     damage_expression: str = Field(
         min_length=1,
         max_length=40,
@@ -949,6 +971,7 @@ class ScenarioNpcFirearmProfile(BaseModel):
     @field_validator(
         "name",
         "skill_name",
+        "full_auto_skill_name",
         "attacks_per_round",
         "source_anchor",
         mode="before",
@@ -966,6 +989,18 @@ class ScenarioNpcFirearmProfile(BaseModel):
     def validate_firearm_profile(self) -> "ScenarioNpcFirearmProfile":
         if self.starting_loaded_ammo > self.magazine_capacity:
             raise ValueError("NPC firearm loaded ammo cannot exceed magazine capacity")
+        if (self.full_auto_skill_name is None) != (
+            self.full_auto_skill_value is None
+        ):
+            raise ValueError("NPC full-auto skill name and value must be reviewed together")
+        if self.full_auto_skill_name is not None:
+            resolve_reviewed_automatic_fire_skill(
+                card_skill_name=self.skill_name,
+                card_skill_value=self.skill_value,
+                mode=FirearmFiringMode.FULL_AUTO,
+                reviewed_full_auto_skill_name=self.full_auto_skill_name,
+                reviewed_full_auto_skill_value=self.full_auto_skill_value,
+            )
         validate_firearm_damage_bands(
             damage_expression=self.damage_expression,
             base_range_yards=self.base_range_yards,
@@ -1518,6 +1553,16 @@ class PendingNpcAttack(BaseModel):
         le=3,
         exclude_if=lambda value: value == 1,
     )
+    firing_mode: FirearmFiringMode = Field(
+        default=FirearmFiringMode.DISCRETE,
+        exclude_if=lambda value: value == FirearmFiringMode.DISCRETE,
+    )
+    automatic_rounds: int | None = Field(
+        default=None,
+        ge=1,
+        le=500,
+        exclude_if=lambda value: value is None,
+    )
     aim_bonus_applies: bool = Field(
         default=False,
         exclude_if=lambda value: not value,
@@ -1531,10 +1576,17 @@ class PendingNpcAttack(BaseModel):
         if self.attack_mode == NpcAttackMode.FIREARM:
             if self.weapon_id is None or self.distance_feet is None:
                 raise ValueError("pending NPC firearm attacks require weapon and distance")
+            if self.firing_mode == FirearmFiringMode.DISCRETE:
+                if self.automatic_rounds is not None:
+                    raise ValueError("discrete NPC firearm attacks cannot contain automatic rounds")
+            elif self.shot_count != 1 or self.automatic_rounds is None:
+                raise ValueError("automatic NPC firearm attacks require one declared volley plan")
         elif (
             self.weapon_id is not None
             or self.distance_feet is not None
             or self.shot_count != 1
+            or self.firing_mode != FirearmFiringMode.DISCRETE
+            or self.automatic_rounds is not None
             or self.aim_bonus_applies
         ):
             raise ValueError("pending NPC melee attacks cannot contain firearm fields")
@@ -3725,11 +3777,43 @@ class InvestigatorNpcFirearmAttackRequest(BaseModel):
     language_preference: LanguagePreference | None = None
 
 
+class InvestigatorNpcAutomaticFireAttackRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    target_npc_id: str = Field(min_length=1, max_length=120)
+    weapon_id: str = Field(min_length=1, max_length=120)
+    firing_mode: FirearmFiringMode
+    rounds_to_fire: int = Field(ge=1, le=500)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def validate_automatic_mode(self) -> "InvestigatorNpcAutomaticFireAttackRequest":
+        if self.firing_mode == FirearmFiringMode.DISCRETE:
+            raise ValueError("自动射击请求必须选择短点射或全自动模式。")
+        return self
+
+
 class FirearmShotResolution(BaseModel):
     shot_number: int = Field(ge=1, le=20)
     roll: D100Roll
     success: bool
     malfunctioned: bool = False
+    final_damage: int = Field(default=0, ge=0)
+
+
+class AutomaticFireVolleyResolution(BaseModel):
+    volley_number: int = Field(ge=1, le=500)
+    bullets_fired: int = Field(ge=1, le=500)
+    roll: D100Roll | None = None
+    required_outcome: RollOutcome | None = None
+    bonus_dice: int = Field(default=0, ge=0, le=2)
+    penalty_dice: int = Field(default=0, ge=0, le=2)
+    difficulty_increases: int = Field(default=0, ge=0)
+    impossible: bool = False
+    success: bool = False
+    malfunctioned: bool = False
+    bullets_hit: int = Field(default=0, ge=0, le=500)
+    impaling_bullets: int = Field(default=0, ge=0, le=500)
     final_damage: int = Field(default=0, ge=0)
 
 
@@ -3756,6 +3840,42 @@ class InvestigatorNpcFirearmAttackResponse(BaseModel):
     multiple_shot_penalty_applied: bool = False
     success: bool
     malfunctioned: bool = False
+    ammo_remaining: int = Field(ge=0, le=500)
+    damage_expression: str | None = None
+    damage_range_maximum_yards: int | None = Field(default=None, ge=1, le=5000)
+    final_damage: int = Field(default=0, ge=0)
+    target_condition_label: str
+    target_defeated: bool = False
+
+
+class InvestigatorNpcAutomaticFireAttackResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    target_npc_id: str
+    target_npc_name: str
+    weapon_id: str
+    weapon_name: str
+    skill_name: str
+    skill_value: int = Field(ge=1, le=100)
+    firing_mode: FirearmFiringMode
+    rounds_requested: int = Field(ge=1, le=500)
+    rounds_fired: int = Field(ge=1, le=500)
+    volley_capacity: int = Field(ge=3, le=10)
+    volley_results: list[AutomaticFireVolleyResolution] = Field(
+        min_length=1,
+        max_length=500,
+    )
+    distance_feet: int = Field(ge=0, le=12000)
+    range_band: FirearmRangeBand
+    base_required_outcome: RollOutcome
+    aim_bonus_used: bool = False
+    success: bool
+    malfunctioned: bool = False
+    hit_count: int = Field(default=0, ge=0, le=500)
+    impaling_hit_count: int = Field(default=0, ge=0, le=500)
     ammo_remaining: int = Field(ge=0, le=500)
     damage_expression: str | None = None
     damage_range_maximum_yards: int | None = Field(default=None, ge=1, le=5000)
@@ -3810,9 +3930,27 @@ class KeeperNpcAttackDeclarationRequest(BaseModel):
     target_actor_id: str = Field(min_length=1, max_length=80)
     attack_mode: NpcAttackMode = NpcAttackMode.MELEE
     shot_count: int = Field(default=1, ge=1, le=20)
+    firing_mode: FirearmFiringMode = FirearmFiringMode.DISCRETE
+    automatic_rounds: int | None = Field(default=None, ge=1, le=500)
     expected_state_version: int = Field(ge=1)
     declaration_confirmed: bool = False
     language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def validate_firearm_mode(self) -> "KeeperNpcAttackDeclarationRequest":
+        if self.attack_mode != NpcAttackMode.FIREARM:
+            if (
+                self.firing_mode != FirearmFiringMode.DISCRETE
+                or self.automatic_rounds is not None
+            ):
+                raise ValueError("NPC 近战攻击不能携带自动射击字段。")
+            return self
+        if self.firing_mode == FirearmFiringMode.DISCRETE:
+            if self.automatic_rounds is not None:
+                raise ValueError("NPC 单发/半自动攻击不能携带自动射击弹数。")
+        elif self.shot_count != 1 or self.automatic_rounds is None:
+            raise ValueError("NPC 自动射击必须声明短点射或全自动弹数。")
+        return self
 
 
 class KeeperNpcAttackDeclarationResponse(BaseModel):
@@ -4054,6 +4192,13 @@ class InvestigatorNpcFirearmResponseRequest(BaseModel):
     language_preference: LanguagePreference | None = None
 
 
+class InvestigatorNpcAutomaticFireResponseRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    response_mode: FirearmDefenseChoice
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
 class InvestigatorNpcFirearmResponse(BaseModel):
     message: str
     session_id: str
@@ -4084,6 +4229,58 @@ class InvestigatorNpcFirearmResponse(BaseModel):
     multiple_shot_penalty_applied: bool = False
     success: bool
     malfunctioned: bool = False
+    armor_value: int = Field(
+        default=0,
+        ge=0,
+        le=99,
+        exclude_if=lambda value: value == 0,
+    )
+    damage_expression: str | None = None
+    damage_range_maximum_yards: int | None = Field(default=None, ge=1, le=5000)
+    final_damage: int = Field(default=0, ge=0)
+    hp_before: int | None = Field(default=None, ge=0)
+    hp_after: int | None = Field(default=None, ge=0)
+    target_condition_label: str | None = None
+    kp_follow_up_required: bool = False
+
+
+class InvestigatorNpcAutomaticFireResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    npc_id: str
+    npc_name: str
+    weapon_id: str
+    weapon_name: str
+    response_mode: FirearmDefenseChoice
+    dodge_target_value: int | None = Field(default=None, ge=1)
+    dodge_roll: D100Roll | None = None
+    dive_for_cover_succeeded: bool = False
+    next_action_forfeited: bool = False
+    firing_mode: FirearmFiringMode
+    rounds_requested: int = Field(ge=1, le=500)
+    rounds_fired: int = Field(ge=1, le=500)
+    volley_capacity: int = Field(ge=3, le=10)
+    volley_results: list[AutomaticFireVolleyResolution] = Field(
+        min_length=1,
+        max_length=500,
+    )
+    distance_feet: int = Field(ge=0, le=12000)
+    range_band: FirearmRangeBand
+    base_required_outcome: RollOutcome
+    aim_bonus_used: bool = False
+    success: bool
+    malfunctioned: bool = False
+    armor_value: int = Field(
+        default=0,
+        ge=0,
+        le=99,
+        exclude_if=lambda value: value == 0,
+    )
+    hit_count: int = Field(default=0, ge=0, le=500)
+    impaling_hit_count: int = Field(default=0, ge=0, le=500)
     damage_expression: str | None = None
     damage_range_maximum_yards: int | None = Field(default=None, ge=1, le=5000)
     final_damage: int = Field(default=0, ge=0)

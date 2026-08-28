@@ -135,6 +135,13 @@ from coc_runner.domain.combat import (
     resolve_investigator_firearm_skill_value,
     resolve_investigator_melee_weapon_skill_value,
 )
+from coc_runner.domain.automatic_fire import (
+    FirearmFiringMode,
+    automatic_fire_volley_capacity,
+    parse_firearm_rate_profile,
+    resolve_automatic_fire_skill_name,
+    resolve_reviewed_automatic_fire_skill,
+)
 from coc_runner.domain.character_state_adjustment import (
     CHARACTER_STATE_ADJUSTMENT_HOUSE_RULE_REFERENCE,
     COC7_CHARACTER_STATE_RULE_REFERENCE,
@@ -237,6 +244,8 @@ from coc_runner.domain.models import (
     InvestigatorNpcFightingManeuverRequest,
     InvestigatorNpcFirearmResponseRequest,
     InvestigatorNpcFirearmAttackRequest,
+    InvestigatorNpcAutomaticFireAttackRequest,
+    InvestigatorNpcAutomaticFireResponseRequest,
     InvestigatorNpcMeleeAttackRequest,
     InvestigatorFirearmReloadRequest,
     InvestigatorLuckSpendRequest,
@@ -9537,7 +9546,7 @@ def _render_manual_investigator_creation_page(
               <label>武器栏（每行一项，使用竖线分隔）
                 <textarea name="weapons_text" rows="6" maxlength="4000">{escape(str(values.get('weapons_text') or ''))}</textarea>
               </label>
-              <p class="helper">顺序与空白人物卡一致：名称 | 技能 | 成功率 | 伤害 | 射程（码） | 贯穿（是/否） | 每轮 | 装弹量 | 故障值 | 备用弹药。普通示例：.32 左轮手枪 | 射击（手枪） | 20 | 1d8 | 15 | 是 | 1(3) | 6 | 100 | 6。霰弹枪可按卡面填写配对分段，例如：12 号霰弹枪（泵动） | 射击（步枪/霰弹枪） | 25 | 4d6/2d6/1d6 | 10/20/50 | 否 | 1 | 5 | 100 | 10。系统支持每轮栏中的最多三次离散射击；自动武器模式尚未实现，备用弹药必须明确登记。</p>
+              <p class="helper">顺序与空白人物卡一致：名称 | 技能 | 成功率 | 伤害 | 射程（码） | 贯穿（是/否） | 每轮 | 装弹量 | 故障值 | 备用弹药。普通示例：.32 左轮手枪 | 射击（手枪） | 20 | 1d8 | 15 | 是 | 1(3) | 6 | 100 | 6。霰弹枪可按卡面填写配对分段，例如：12 号霰弹枪（泵动） | 射击（步枪/霰弹枪） | 25 | 4d6/2d6/1d6 | 10/20/50 | 否 | 1 | 5 | 100 | 10。每轮栏支持最多三次离散射击、固定 2–3 发短点射以及“全自动”齐射；全自动使用冲锋枪或机枪技能，空白卡 AK-47 的单发使用步枪技能、全自动使用冲锋枪技能，缺少对应人物卡技能时会拒绝执行。备用弹药必须明确登记。</p>
               <label>近战武器栏（每行一项，使用竖线分隔）
                 <textarea name="melee_weapons_text" rows="6" maxlength="3000">{escape(str(values.get('melee_weapons_text') or ''))}</textarea>
               </label>
@@ -15882,13 +15891,26 @@ def _render_keeper_combat_controls(
         pending_shot_count = int(pending_npc_attack.get("shot_count") or 1)
         pending_action_label = "近战攻击"
         if pending_is_firearm:
-            pending_action_label = (
-                "单发枪击"
-                if pending_shot_count == 1
-                else f"连续 {pending_shot_count} 发枪击"
+            pending_firing_mode = str(
+                pending_npc_attack.get("firing_mode")
+                or FirearmFiringMode.DISCRETE.value
             )
+            if pending_firing_mode == FirearmFiringMode.BURST.value:
+                pending_action_label = (
+                    f"{pending_npc_attack.get('automatic_rounds')} 发短点射"
+                )
+            elif pending_firing_mode == FirearmFiringMode.FULL_AUTO.value:
+                pending_action_label = (
+                    f"{pending_npc_attack.get('automatic_rounds')} 发全自动射击"
+                )
+            else:
+                pending_action_label = (
+                    "单发枪击"
+                    if pending_shot_count == 1
+                    else f"连续 {pending_shot_count} 发枪击"
+                )
             if pending_npc_attack.get("aim_bonus_applies"):
-                pending_action_label += "（首枪已瞄准）"
+                pending_action_label += "（首枪/第一阵齐射已瞄准）"
         npc_action_controls = f"""
           <div class="feedback-panel">
             <h4>等待目标调查员回应</h4>
@@ -16081,8 +16103,29 @@ def _render_keeper_combat_controls(
             attacks_per_round = str(
                 current_firearm.get("attacks_per_round") or "1"
             )
+            rate_profile = parse_firearm_rate_profile(attacks_per_round)
+            firearm_skill_value = int(current_firearm.get("skill_value") or 1)
+            full_auto_skill = None
+            full_auto_skill_error = ""
+            if rate_profile.full_auto_supported:
+                try:
+                    full_auto_skill = resolve_reviewed_automatic_fire_skill(
+                        card_skill_name=str(
+                            current_firearm.get("skill_name") or ""
+                        ),
+                        card_skill_value=firearm_skill_value,
+                        mode=FirearmFiringMode.FULL_AUTO,
+                        reviewed_full_auto_skill_name=current_firearm.get(
+                            "full_auto_skill_name"
+                        ),
+                        reviewed_full_auto_skill_value=current_firearm.get(
+                            "full_auto_skill_value"
+                        ),
+                    )
+                except (TypeError, ValueError) as exc:
+                    full_auto_skill_error = str(exc)
             max_shots = min(
-                resolve_firearm_max_shots_per_round(attacks_per_round),
+                rate_profile.maximum_discrete_shots,
                 loaded_ammo,
             )
             shot_options = "".join(
@@ -16121,18 +16164,78 @@ def _render_keeper_combat_controls(
                     <button class="button-button ghost" type="submit">用完整行动瞄准 NPC 枪械</button>
                   </form>
                 """
-                firearm_form = f"""
-                  <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
-                    {shared_attack_fields}
-                    <input type="hidden" name="attack_mode" value="firearm" />
-                    <p><strong>{escape(firearm_name)}</strong> · 伤害 {escape(firearm_damage_notation)} · 射程 {escape(firearm_range_notation)} 码 · 每轮 {escape(attacks_per_round)} · 装填 {loaded_ammo}/{magazine_capacity} · 备用 {reserve_ammo}</p>
-                    <label>射击目标与相对距离<select name="target_actor_id" required>{firearm_target_options}</select></label>
-                    <label>本回合射击发数<select name="shot_count" required>{shot_options}</select></label>
-                    <p class="helper">选择多于 1 发时，每一发都承受多发射击惩罚骰；自动火力不在此控件支持范围。</p>
-                    <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认使用剧本复核的枪械资料与所选发数射击</label>
-                    <button class="button-button" type="submit">声明 NPC 枪击并等待目标决定是否卧倒</button>
-                  </form>
-                """
+                firearm_forms: list[str] = []
+                if max_shots > 0:
+                    firearm_forms.append(
+                        f"""
+                        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
+                          {shared_attack_fields}
+                          <input type="hidden" name="attack_mode" value="firearm" />
+                          <input type="hidden" name="firing_mode" value="discrete" />
+                          <p><strong>{escape(firearm_name)}</strong> · 伤害 {escape(firearm_damage_notation)} · 射程 {escape(firearm_range_notation)} 码 · 每轮 {escape(attacks_per_round)} · 装填 {loaded_ammo}/{magazine_capacity} · 备用 {reserve_ammo}</p>
+                          <label>射击目标与相对距离<select name="target_actor_id" required>{firearm_target_options}</select></label>
+                          <label>本回合单发次数<select name="shot_count" required>{shot_options}</select></label>
+                          <p class="helper">半自动多次单发会逐发掷骰，并对每一发应用多发射击惩罚骰。</p>
+                          <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认使用剧本复核的枪械资料与所选发数射击</label>
+                          <button class="button-button" type="submit">声明 NPC 枪击并等待目标决定是否卧倒</button>
+                        </form>
+                        """
+                    )
+                if (
+                    rate_profile.burst_size is not None
+                    and loaded_ammo >= rate_profile.burst_size
+                ):
+                    firearm_forms.append(
+                        f"""
+                        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
+                          {shared_attack_fields}
+                          <input type="hidden" name="attack_mode" value="firearm" />
+                          <input type="hidden" name="firing_mode" value="burst" />
+                          <input type="hidden" name="automatic_rounds" value="{rate_profile.burst_size}" />
+                          <input type="hidden" name="shot_count" value="1" />
+                          <p><strong>{escape(firearm_name)}</strong> · 固定 {rate_profile.burst_size} 发短点射 · 一阵齐射</p>
+                          <label>短点射目标<select name="target_actor_id" required>{firearm_target_options}</select></label>
+                          <p class="helper">一次攻击检定；普通命中按半数弹命中，极难命中按全数弹命中。护甲对每发分别生效。</p>
+                          <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认使用人物卡规定的固定短点射弹数</label>
+                          <button class="button-button" type="submit">声明 NPC {rate_profile.burst_size} 发短点射</button>
+                        </form>
+                        """
+                    )
+                if (
+                    rate_profile.full_auto_supported
+                    and loaded_ammo >= 3
+                    and full_auto_skill is not None
+                ):
+                    volley_capacity = automatic_fire_volley_capacity(
+                        full_auto_skill.skill_value
+                    )
+                    firearm_forms.append(
+                        f"""
+                        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-attack/declare">
+                          {shared_attack_fields}
+                          <input type="hidden" name="attack_mode" value="firearm" />
+                          <input type="hidden" name="firing_mode" value="full_auto" />
+                          <input type="hidden" name="shot_count" value="1" />
+                          <p><strong>{escape(firearm_name)}</strong> · 全自动 · {escape(full_auto_skill.skill_name)} {full_auto_skill.skill_value} · 每阵最多 {volley_capacity} 发</p>
+                          <label>全自动目标<select name="target_actor_id" required>{firearm_target_options}</select></label>
+                          <label>声明发射弹数<input type="number" name="automatic_rounds" min="3" max="{loaded_ammo}" value="{min(loaded_ammo, volley_capacity)}" required /></label>
+                          <p class="helper">系统按技能自动拆分齐射，每阵至少 3 发并累积惩罚；无法合法拆分的弹数会在掷骰前拒绝。超过 2 个惩罚骰后逐级提高命中难度。当前声明锁定一个目标，不猜测目标间扫射距离。</p>
+                          <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认弹数、单一目标与当前距离</label>
+                          <button class="button-button" type="submit">声明 NPC 全自动射击</button>
+                        </form>
+                        """
+                    )
+                elif (
+                    rate_profile.full_auto_supported
+                    and loaded_ammo >= 3
+                    and full_auto_skill_error
+                ):
+                    firearm_forms.append(
+                        '<p class="empty">全自动射击当前不可声明：'
+                        f'{escape(full_auto_skill_error)}'
+                        '</p>'
+                    )
+                firearm_form = "".join(firearm_forms)
             elif malfunctioned or loaded_ammo <= 0 or not firearm_target_options:
                 unavailable_reason = (
                     "枪械已故障"
@@ -18169,6 +18272,63 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 "这次回应只使用你的人物卡与 Keeper 复核的 NPC 资料；反击不套用主动回合极难伤害。",
             ],
         )
+    if kind in {"npc_automatic_fire_attack", "npc_automatic_fire_response"}:
+        volley_lines = []
+        for volley in payload.get("volley_results") or []:
+            roll = volley.get("roll") or {}
+            required = (
+                "不可能命中"
+                if volley.get("impossible")
+                else _roll_outcome_label(volley.get("required_outcome"))
+            )
+            volley_lines.append(
+                f"第 {volley.get('volley_number') or '—'} 阵："
+                f"{volley.get('bullets_fired') or 0} 发 · "
+                f"掷骰 {roll.get('total') or '—'} / "
+                f"{_roll_outcome_label(roll.get('outcome'))} · "
+                f"要求 {required} · 命中 {volley.get('bullets_hit') or 0} 发 · "
+                f"贯穿 {volley.get('impaling_bullets') or 0} 发 · "
+                f"伤害 {volley.get('final_damage') or 0}"
+            )
+        mode_label = {
+            "burst": "短点射",
+            "full_auto": "全自动",
+        }.get(str(payload.get("firing_mode") or ""), "自动射击")
+        common_lines = [
+            str(payload.get("message") or ""),
+            f"模式：{mode_label} · 声明 {payload.get('rounds_requested') or 0} 发 · 实际 {payload.get('rounds_fired') or 0} 发",
+            f"每阵上限：{payload.get('volley_capacity') or '—'} 发 · 命中 {payload.get('hit_count') or 0} 发 · 贯穿 {payload.get('impaling_hit_count') or 0} 发",
+            *volley_lines,
+            f"总伤害：{payload.get('final_damage') or 0} · 故障：{_bool_label(payload.get('malfunctioned'))}",
+        ]
+        if kind == "npc_automatic_fire_attack":
+            return _render_feedback_panel(
+                title="本回合自动射击已结算",
+                lines=[
+                    f"目标：{payload.get('target_npc_name') or '—'}",
+                    f"武器：{payload.get('weapon_name') or '—'} · 人物卡技能 {payload.get('skill_name') or '射击'} {payload.get('skill_value') or '—'}",
+                    *common_lines,
+                    f"弹仓剩余：{payload.get('ammo_remaining')} · 目标状态：{payload.get('target_condition_label') or '—'}",
+                    "每发伤害独立结算，NPC 护甲对每发分别生效；精确 NPC HP 只在 Keeper 视图显示。",
+                ],
+            )
+        response_label = {
+            "dive_for_cover": "卧倒寻找掩护",
+            "do_not_dive": "不卧倒",
+        }.get(str(payload.get("response_mode") or ""), "—")
+        hp_line = "你的 HP：未受到伤害"
+        if payload.get("hp_before") is not None:
+            hp_line = f"你的 HP：{payload.get('hp_before')} → {payload.get('hp_after')}"
+        return _render_feedback_panel(
+            title="本回合 NPC 自动射击已结算",
+            lines=[
+                f"你的选择：{response_label} · 卧倒掩护成功：{_bool_label(payload.get('dive_for_cover_succeeded'))}",
+                *common_lines,
+                f"人物卡护甲：{payload.get('armor_value') or 0}（每发独立扣除）",
+                hp_line,
+                "NPC 的精确技能值、弹药余量与 Keeper-only 资料不会在这里显示。",
+            ],
+        )
     if kind == "npc_firearm_attack":
         shot_lines = [
             (
@@ -18228,6 +18388,7 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"瞄准奖励：{_bool_label(payload.get('aim_bonus_used'))} · 多发惩罚骰：{_bool_label(payload.get('multiple_shot_penalty_applied'))} · 卧倒掩护成功：{_bool_label(payload.get('dive_for_cover_succeeded'))}",
                 *shot_lines,
                 f"总伤害：{payload.get('final_damage') or 0}",
+                f"人物卡护甲：{payload.get('armor_value') or 0}（每发独立扣除）",
                 hp_line,
                 "NPC 的精确技能值、弹药余量与 Keeper-only 资料不会在这里显示。",
             ],
@@ -19145,23 +19306,53 @@ def _render_investigator_supervised_combat_controls(
         pending_mode = str(pending.get("attack_mode") or NpcAttackMode.MELEE.value)
         if pending_mode == NpcAttackMode.FIREARM.value:
             pending_shot_count = int(pending.get("shot_count") or 1)
-            pending_shot_label = (
-                "单发"
-                if pending_shot_count == 1
-                else f"连续 {pending_shot_count} 发"
+            pending_firing_mode = str(
+                pending.get("firing_mode") or FirearmFiringMode.DISCRETE.value
             )
+            pending_is_automatic = (
+                pending_firing_mode != FirearmFiringMode.DISCRETE.value
+            )
+            if pending_firing_mode == FirearmFiringMode.BURST.value:
+                pending_shot_label = f"{pending.get('automatic_rounds')} 发短点射"
+            elif pending_firing_mode == FirearmFiringMode.FULL_AUTO.value:
+                pending_shot_label = f"{pending.get('automatic_rounds')} 发全自动射击"
+            else:
+                pending_shot_label = (
+                    "单发"
+                    if pending_shot_count == 1
+                    else f"连续 {pending_shot_count} 发"
+                )
             aim_copy = (
-                " 首枪会使用 NPC 上一行动建立的瞄准奖励。"
+                (
+                    " 第一阵齐射会使用 NPC 上一行动建立的瞄准奖励。"
+                    if pending_is_automatic
+                    else " 首枪会使用 NPC 上一行动建立的瞄准奖励。"
+                )
                 if pending.get("aim_bonus_applies")
                 else ""
+            )
+            response_path = (
+                "npc-automatic-fire-response"
+                if pending_is_automatic
+                else "npc-firearm-response"
+            )
+            resolution_copy = (
+                "系统会按 NPC 射击技能拆分齐射；第二阵起累积惩罚，命中弹逐发结算伤害。"
+                if pending_is_automatic
+                else "系统会逐发掷骰并结算伤害。"
+            )
+            cover_effect_copy = (
+                "成功会让每次齐射攻击检定增加 1 个惩罚骰"
+                if pending_is_automatic
+                else "成功会让每一发增加 1 个惩罚骰"
             )
             action_html = f"""
               <div class="feedback-panel">
                 <h4>{escape(str(pending.get('npc_display_name') or 'NPC'))} 正在向你开枪</h4>
                 <p>武器：{escape(str(pending.get('attack_label') or '枪械'))} · {escape(pending_shot_label)} · 距离 {escape(str(pending.get('distance_feet') if pending.get('distance_feet') is not None else '待确认'))} 英尺。</p>
-                <p class="helper">枪击不能用反击或普通闪避回应。你可以对整组射击卧倒寻找掩护：只检定一次闪避，成功会让每一发增加 1 个惩罚骰；无论成功与否，你的下一次攻击或行动都会被跳过。{escape(aim_copy)}</p>
+                <p class="helper">枪击不能用反击或普通闪避回应。你可以对整组射击卧倒寻找掩护：只检定一次闪避，{escape(cover_effect_copy)}；无论成功与否，你的下一次攻击或行动都会被跳过。{escape(resolution_copy)}{escape(aim_copy)}</p>
               </div>
-              <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-firearm-response">
+              <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/{response_path}">
                 <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
                 <div class="toolbar">
                   <button class="button-button" type="submit" name="response_mode" value="dive_for_cover">卧倒寻找掩护（闪避 {escape(str(dodge_value))}）</button>
@@ -19320,7 +19511,8 @@ def _render_investigator_supervised_combat_controls(
                 capacity = int(weapon.get("magazine_capacity") or 0)
                 malfunctioned = bool(runtime.get("malfunctioned"))
                 attacks_per_round = str(weapon.get("attacks_per_round") or "1")
-                max_shots = resolve_firearm_max_shots_per_round(attacks_per_round)
+                rate_profile = parse_firearm_rate_profile(attacks_per_round)
+                max_shots = rate_profile.maximum_discrete_shots
                 damage_notation, range_notation = _format_firearm_display_notation(
                     damage_expression=str(weapon.get("damage_expression") or ""),
                     base_range_yards=int(weapon.get("base_range_yards") or 0),
@@ -19338,6 +19530,29 @@ def _render_investigator_supervised_combat_controls(
                     )
                 except ValueError:
                     firearm_skill_value = 0
+                full_auto_skill_name = ""
+                full_auto_skill_value = 0
+                full_auto_skill_error = ""
+                if rate_profile.full_auto_supported:
+                    try:
+                        full_auto_skill_name = resolve_automatic_fire_skill_name(
+                            card_skill_name=str(weapon.get("skill_name") or ""),
+                            mode=FirearmFiringMode.FULL_AUTO,
+                        )
+                        full_auto_skill_value = (
+                            resolve_investigator_firearm_skill_value(
+                                skill_name=full_auto_skill_name,
+                                skills=skills,
+                                card_skill_value=(
+                                    int(weapon.get("card_skill_value") or 0)
+                                    if full_auto_skill_name
+                                    == str(weapon.get("skill_name") or "")
+                                    else None
+                                ),
+                            )
+                        )
+                    except ValueError as exc:
+                        full_auto_skill_error = str(exc)
                 status_label = (
                     "故障，等待 Keeper 处理"
                     if malfunctioned
@@ -19345,11 +19560,28 @@ def _render_investigator_supervised_combat_controls(
                 )
                 if aimed_target is not None:
                     status_label += f" · 已瞄准 {aimed_target.get('name') or aimed_target_id}"
+                firing_mode_labels: list[str] = []
+                if max_shots:
+                    firing_mode_labels.append(f"单发/半自动最多 {max_shots} 发")
+                if rate_profile.burst_size is not None:
+                    firing_mode_labels.append(f"固定 {rate_profile.burst_size} 发短点射")
+                if rate_profile.full_auto_supported:
+                    firing_mode_labels.append(
+                        f"全自动（{full_auto_skill_name} {full_auto_skill_value}）"
+                        if full_auto_skill_value
+                        else "全自动（对应技能待复核）"
+                    )
+                firing_mode_copy = " / ".join(firing_mode_labels) or "仅单发"
                 weapon_status_items.append(
                     f"<li>{escape(str(weapon.get('name') or weapon_id))} · "
                     f"{escape(str(weapon.get('skill_name') or '射击'))} {firearm_skill_value or '待复核'} · "
                     f"伤害 {escape(damage_notation)} · 射程 {escape(range_notation)} 码 · "
-                    f"每轮栏 {escape(attacks_per_round)}（最多 {max_shots} 发） · "
+                    + (
+                        f"每轮栏 {escape(attacks_per_round)}（最多 {max_shots} 发）"
+                        if max_shots
+                        else f"每轮栏 {escape(attacks_per_round)}"
+                    )
+                    + f" · 模式 {escape(firing_mode_copy)} · "
                     f"{escape(status_label)}</li>"
                 )
                 if (
@@ -19359,21 +19591,71 @@ def _render_investigator_supervised_combat_controls(
                     and not malfunctioned
                     and ranged_target_options
                 ):
-                    shot_options = "".join(
-                        f'<option value="{shot_count}">{shot_count} 发</option>'
-                        for shot_count in range(1, min(max_shots, loaded_ammo) + 1)
-                    )
                     weapon_name = escape(str(weapon.get("name") or weapon_id))
-                    firearm_attack_controls.append(
-                        f'''<form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-firearm-attack">
-                          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-                          <input type="hidden" name="weapon_id" value="{escape(weapon_id, quote=True)}" />
-                          <p><strong>{weapon_name}</strong> · 人物卡射击值 {firearm_skill_value} · 弹仓 {loaded_ammo}/{capacity}</p>
-                          <label>射击目标<select name="target_npc_id" required>{ranged_target_options}</select></label>
-                          <label>本回合射击次数<select name="shot_count" required>{shot_options}</select></label>
-                          <button class="button-button" type="submit">执行人物卡允许的射击</button>
-                        </form>'''
-                    )
+                    if max_shots > 0:
+                        shot_options = "".join(
+                            f'<option value="{shot_count}">{shot_count} 发</option>'
+                            for shot_count in range(
+                                1,
+                                min(max_shots, loaded_ammo) + 1,
+                            )
+                        )
+                        firearm_attack_controls.append(
+                            f'''<form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-firearm-attack">
+                              <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                              <input type="hidden" name="weapon_id" value="{escape(weapon_id, quote=True)}" />
+                              <p><strong>{weapon_name}</strong> · 人物卡射击值 {firearm_skill_value} · 弹仓 {loaded_ammo}/{capacity}</p>
+                              <label>射击目标<select name="target_npc_id" required>{ranged_target_options}</select></label>
+                              <label>本回合单发次数<select name="shot_count" required>{shot_options}</select></label>
+                              <button class="button-button" type="submit">执行单发/半自动射击</button>
+                            </form>'''
+                        )
+                    if (
+                        rate_profile.burst_size is not None
+                        and loaded_ammo >= rate_profile.burst_size
+                    ):
+                        firearm_attack_controls.append(
+                            f'''<form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-automatic-fire">
+                              <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                              <input type="hidden" name="weapon_id" value="{escape(weapon_id, quote=True)}" />
+                              <input type="hidden" name="firing_mode" value="burst" />
+                              <input type="hidden" name="rounds_to_fire" value="{rate_profile.burst_size}" />
+                              <p><strong>{weapon_name}</strong> · 固定 {rate_profile.burst_size} 发短点射 · 一阵齐射</p>
+                              <label>短点射目标<select name="target_npc_id" required>{ranged_target_options}</select></label>
+                              <p class="helper">普通命中按半数弹命中；极难命中按全数弹命中，人物卡允许贯穿时其中半数按贯穿结算。</p>
+                              <button class="button-button" type="submit">执行 {rate_profile.burst_size} 发短点射</button>
+                            </form>'''
+                        )
+                    if (
+                        rate_profile.full_auto_supported
+                        and loaded_ammo >= 3
+                        and full_auto_skill_value
+                    ):
+                        volley_capacity = automatic_fire_volley_capacity(
+                            full_auto_skill_value
+                        )
+                        firearm_attack_controls.append(
+                            f'''<form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-automatic-fire">
+                              <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                              <input type="hidden" name="weapon_id" value="{escape(weapon_id, quote=True)}" />
+                              <input type="hidden" name="firing_mode" value="full_auto" />
+                              <p><strong>{weapon_name}</strong> · 全自动 · {escape(full_auto_skill_name)} {full_auto_skill_value} · 每阵最多 {volley_capacity} 发 · 弹仓 {loaded_ammo}/{capacity}</p>
+                              <label>全自动目标<select name="target_npc_id" required>{ranged_target_options}</select></label>
+                              <label>声明发射弹数<input type="number" name="rounds_to_fire" min="3" max="{loaded_ammo}" value="{min(loaded_ammo, volley_capacity)}" required /></label>
+                              <p class="helper">系统按技能拆分齐射，每阵至少 3 发并累积惩罚；无法合法拆分的弹数会在掷骰前拒绝。超过 2 个惩罚骰后逐级提高命中难度。当前一次声明锁定一个目标。</p>
+                              <button class="button-button" type="submit">执行全自动射击</button>
+                            </form>'''
+                        )
+                    elif (
+                        rate_profile.full_auto_supported
+                        and loaded_ammo >= 3
+                        and full_auto_skill_error
+                    ):
+                        firearm_attack_controls.append(
+                            '<p class="empty">全自动射击当前不可执行：'
+                            f'{escape(full_auto_skill_error)}'
+                            '</p>'
+                        )
                     aim_controls.append(
                         f'''<form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/firearm-aim">
                           <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
@@ -19403,7 +19685,7 @@ def _render_investigator_supervised_combat_controls(
                   <div class="feedback-panel">
                     <h4>人物卡武器</h4>
                     <ul class="meta-list">{''.join(weapon_status_items)}</ul>
-                    <p class="helper">目标距离由 Keeper 确认。瞄准消耗完整行动，只强化下一次同武器同目标射击的首枪；多发射击逐发掷骰并承受惩罚骰。霰弹枪按人物卡的配对射程档自动选择伤害；自动武器模式尚未实现。射程难度、贯穿极难伤害、弹药、每轮次数与故障值均由规则和人物卡自动处理。</p>
+                    <p class="helper">目标距离由 Keeper 确认。瞄准消耗完整行动，只强化下一次同武器同目标射击的首枪或第一阵齐射；半自动逐发掷骰，短点射/全自动按齐射结算。霰弹枪按人物卡的配对射程档自动选择伤害；射程难度、贯穿、弹药、每轮栏与故障值均由规则和人物卡自动处理。跨目标扫射尚无目标间距离事实，因此不会猜测执行。</p>
                   </div>
                   {
                     ''.join(firearm_attack_controls + aim_controls)
@@ -25913,6 +26195,13 @@ async def web_app_keeper_npc_attack_declare(
                 shot_count=(
                     _parse_optional_state_version(form.get("shot_count")) or 1
                 ),
+                firing_mode=(
+                    _normalize_form_text(form.get("firing_mode"))
+                    or FirearmFiringMode.DISCRETE.value
+                ),
+                automatic_rounds=_parse_optional_state_version(
+                    form.get("automatic_rounds")
+                ),
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
                 )
@@ -28120,6 +28409,60 @@ async def web_app_investigator_npc_firearm_attack(
 
 
 @router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/npc-automatic-fire",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_npc_automatic_fire(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.perform_investigator_npc_automatic_fire(
+            session_id,
+            InvestigatorNpcAutomaticFireAttackRequest(
+                actor_id=viewer_id,
+                target_npc_id=_normalize_form_text(form.get("target_npc_id")) or "",
+                weapon_id=_normalize_form_text(form.get("weapon_id")) or "",
+                firing_mode=_normalize_form_text(form.get("firing_mode")) or "",
+                rounds_to_fire=int(
+                    _normalize_form_text(form.get("rounds_to_fire")) or "0"
+                ),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "npc_automatic_fire_attack",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
     "/sessions/{session_id}/investigator/{viewer_id}/firearm-reload",
     response_class=HTMLResponse,
 )
@@ -28310,6 +28653,55 @@ async def web_app_investigator_npc_firearm_response(
             notice=response.message,
             action_result={
                 "kind": "npc_firearm_response",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/npc-automatic-fire-response",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_npc_automatic_fire_response(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.resolve_investigator_npc_automatic_fire_response(
+            session_id,
+            InvestigatorNpcAutomaticFireResponseRequest(
+                actor_id=viewer_id,
+                response_mode=_normalize_form_text(form.get("response_mode")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "npc_automatic_fire_response",
                 "payload": response.model_dump(mode="json"),
             },
         )
