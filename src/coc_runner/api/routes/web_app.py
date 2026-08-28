@@ -123,6 +123,7 @@ from coc_runner.domain.combat import (
     CombatActorKind,
     CombatEndReason,
     CombatStatus,
+    FirearmDefenseChoice,
     FightingManeuverEffect,
     NpcAttackMode,
     NpcCombatStatus,
@@ -249,6 +250,7 @@ from coc_runner.domain.models import (
     AutomaticFireSweepTargetAllocation,
     InvestigatorNpcAutomaticFireSweepRequest,
     InvestigatorNpcAutomaticFireResponseRequest,
+    InvestigatorNpcAutomaticFireSweepResponseRequest,
     InvestigatorNpcMeleeAttackRequest,
     InvestigatorFirearmReloadRequest,
     InvestigatorLuckSpendRequest,
@@ -279,6 +281,8 @@ from coc_runner.domain.models import (
     KeeperGroupSkillCheckResolutionRequest,
     KeeperNpcStateRequest,
     KeeperNpcAttackDeclarationRequest,
+    KeeperNpcAutomaticFireSweepDeclarationRequest,
+    KeeperNpcAutomaticFireSweepTargetAllocation,
     KeeperNpcFightingManeuverDeclarationRequest,
     KeeperNpcMeleeDefenseRequest,
     KeeperNpcFightingManeuverDefenseRequest,
@@ -16019,45 +16023,80 @@ def _render_keeper_combat_controls(
         for actor_id, participant in eligible_target_entries
     )
     if pending_npc_attack:
-        pending_is_firearm = (
-            str(pending_npc_attack.get("attack_mode") or NpcAttackMode.MELEE.value)
-            == NpcAttackMode.FIREARM.value
-        )
-        response_copy = (
-            "只有被射击者本人可以选择是否卧倒寻找掩护；枪击不能用反击或普通闪避回应，回应前不能推进或结束战斗。"
-            if pending_is_firearm
-            else "只有被攻击者本人可以选择闪避或反击；在回应前不能推进或结束战斗。"
-        )
-        pending_shot_count = int(pending_npc_attack.get("shot_count") or 1)
-        pending_action_label = "近战攻击"
-        if pending_is_firearm:
-            pending_firing_mode = str(
-                pending_npc_attack.get("firing_mode")
-                or FirearmFiringMode.DISCRETE.value
+        pending_sweep_targets = [
+            target
+            for target in pending_npc_attack.get("sweep_targets") or []
+            if isinstance(target, dict)
+        ]
+        if pending_sweep_targets:
+            sweep_target_items = []
+            for index, target in enumerate(pending_sweep_targets, start=1):
+                response_status = (
+                    "已由本人回应"
+                    if target.get("response_mode") is not None
+                    else "等待本人回应"
+                )
+                transition_copy = (
+                    f" · 转移 {target.get('transition_distance_feet_before') or 0} "
+                    f"英尺 / 计划浪费 {target.get('transition_rounds_before') or 0} 发"
+                    if index > 1
+                    else " · 扫射首目标"
+                )
+                sweep_target_items.append(
+                    "<li>"
+                    f"{index}. {escape(str(target.get('target_display_name') or target.get('target_actor_id') or '目标调查员'))}"
+                    f" · 分配 {escape(str(target.get('rounds_allocated') or 0))} 发"
+                    f" · {escape(response_status)}{escape(transition_copy)}"
+                    "</li>"
+                )
+            npc_action_controls = f"""
+              <div class="feedback-panel">
+                <h4>等待多名目标分别回应 NPC 全自动扫射</h4>
+                <p>{escape(str(pending_npc_attack.get('npc_display_name') or current_actor_name))} 已声明按顺序扫射 {len(pending_sweep_targets)} 名调查员。</p>
+                <ul class="meta-list">{''.join(sweep_target_items)}</ul>
+                <p class="helper">每名目标只能为自己选择“卧倒寻找掩护”或“不卧倒”。所有目标回应完成前，不掷 NPC 攻击骰、不扣弹药、不结算任何 HP 或伤害；最后一名回应后才原子结算整段扫射。</p>
+              </div>
+            """
+        else:
+            pending_is_firearm = (
+                str(pending_npc_attack.get("attack_mode") or NpcAttackMode.MELEE.value)
+                == NpcAttackMode.FIREARM.value
             )
-            if pending_firing_mode == FirearmFiringMode.BURST.value:
-                pending_action_label = (
-                    f"{pending_npc_attack.get('automatic_rounds')} 发短点射"
+            response_copy = (
+                "只有被射击者本人可以选择是否卧倒寻找掩护；枪击不能用反击或普通闪避回应，回应前不能推进或结束战斗。"
+                if pending_is_firearm
+                else "只有被攻击者本人可以选择闪避或反击；在回应前不能推进或结束战斗。"
+            )
+            pending_shot_count = int(pending_npc_attack.get("shot_count") or 1)
+            pending_action_label = "近战攻击"
+            if pending_is_firearm:
+                pending_firing_mode = str(
+                    pending_npc_attack.get("firing_mode")
+                    or FirearmFiringMode.DISCRETE.value
                 )
-            elif pending_firing_mode == FirearmFiringMode.FULL_AUTO.value:
-                pending_action_label = (
-                    f"{pending_npc_attack.get('automatic_rounds')} 发全自动射击"
-                )
-            else:
-                pending_action_label = (
-                    "单发枪击"
-                    if pending_shot_count == 1
-                    else f"连续 {pending_shot_count} 发枪击"
-                )
-            if pending_npc_attack.get("aim_bonus_applies"):
-                pending_action_label += "（首枪/第一阵齐射已瞄准）"
-        npc_action_controls = f"""
-          <div class="feedback-panel">
-            <h4>等待目标调查员回应</h4>
-            <p>{escape(str(pending_npc_attack.get('npc_display_name') or current_actor_name))} 已向 {escape(str(pending_npc_attack.get('target_display_name') or '目标调查员'))} 声明{escape(pending_action_label)}。</p>
-            <p class="helper">{escape(response_copy)}</p>
-          </div>
-        """
+                if pending_firing_mode == FirearmFiringMode.BURST.value:
+                    pending_action_label = (
+                        f"{pending_npc_attack.get('automatic_rounds')} 发短点射"
+                    )
+                elif pending_firing_mode == FirearmFiringMode.FULL_AUTO.value:
+                    pending_action_label = (
+                        f"{pending_npc_attack.get('automatic_rounds')} 发全自动射击"
+                    )
+                else:
+                    pending_action_label = (
+                        "单发枪击"
+                        if pending_shot_count == 1
+                        else f"连续 {pending_shot_count} 发枪击"
+                    )
+                if pending_npc_attack.get("aim_bonus_applies"):
+                    pending_action_label += "（首枪/第一阵齐射已瞄准）"
+            npc_action_controls = f"""
+              <div class="feedback-panel">
+                <h4>等待目标调查员回应</h4>
+                <p>{escape(str(pending_npc_attack.get('npc_display_name') or current_actor_name))} 已向 {escape(str(pending_npc_attack.get('target_display_name') or '目标调查员'))} 声明{escape(pending_action_label)}。</p>
+                <p class="helper">{escape(response_copy)}</p>
+              </div>
+            """
     elif pending_npc_maneuver:
         subject_copy = (
             f" · 目标物件 {escape(str(pending_npc_maneuver.get('subject_label')))}"
@@ -16154,10 +16193,8 @@ def _render_keeper_combat_controls(
         )
         current_firearm = current_npc_profile.get("firearm_profile")
         current_runtime = npc_runtime_by_id.get(current_actor_id) or {}
-        firearm_target_options = "".join(
-            f'<option value="{escape(actor_id, quote=True)}">'
-            f'{escape(str(participant.get("display_name") or actor_id))} · '
-            f'{escape(str(distance))} 英尺</option>'
+        firearm_target_entries = [
+            (actor_id, participant, distance)
             for actor_id, participant in eligible_target_entries
             if (
                 distance := _combat_participant_npc_distance(
@@ -16167,6 +16204,12 @@ def _render_keeper_combat_controls(
                 )
             )
             is not None
+        ]
+        firearm_target_options = "".join(
+            f'<option value="{escape(actor_id, quote=True)}">'
+            f'{escape(str(participant.get("display_name") or actor_id))} · '
+            f'{escape(str(distance))} 英尺</option>'
+            for actor_id, participant, distance in firearm_target_entries
         )
         shared_attack_fields = f"""
               <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
@@ -16365,6 +16408,73 @@ def _render_keeper_combat_controls(
                         </form>
                         """
                     )
+                    if loaded_ammo >= 6 and len(firearm_target_entries) >= 2:
+                        default_sweep_rounds = max(
+                            3,
+                            min(volley_capacity, loaded_ammo // 2),
+                        )
+                        sweep_target_rows: list[str] = []
+                        for target_index in range(
+                            min(4, len(firearm_target_entries))
+                        ):
+                            target_number = target_index + 1
+                            target_required = target_index < 2
+                            blank_option = (
+                                ""
+                                if target_required
+                                else '<option value="" selected>不增加此目标</option>'
+                            )
+                            row_options = "".join(
+                                f'<option value="{escape(actor_id, quote=True)}"'
+                                + (
+                                    " selected"
+                                    if target_required
+                                    and entry_index == target_index
+                                    else ""
+                                )
+                                + ">"
+                                + escape(
+                                    f"{participant.get('display_name') or actor_id} · {distance} 英尺"
+                                )
+                                + "</option>"
+                                for entry_index, (
+                                    actor_id,
+                                    participant,
+                                    distance,
+                                ) in enumerate(firearm_target_entries)
+                            )
+                            required_attribute = " required" if target_required else ""
+                            required_label = "必选" if target_required else "可选"
+                            rounds_value_attribute = (
+                                f'value="{default_sweep_rounds}"'
+                                if target_required
+                                else f'placeholder="例如 {default_sweep_rounds}"'
+                            )
+                            sweep_target_rows.append(
+                                f"""
+                                <div class="list-card form-stack">
+                                  <label>扫射目标 {target_number}（{required_label}）
+                                    <select name="target_actor_id_{target_number}"{required_attribute}>{blank_option}{row_options}</select>
+                                  </label>
+                                  <label>分配弹数
+                                    <input type="number" name="rounds_to_fire_{target_number}" min="3" max="{loaded_ammo}" {rounds_value_attribute}{required_attribute} />
+                                  </label>
+                                </div>
+                                """
+                            )
+                        firearm_forms.append(
+                            f"""
+                            <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-automatic-fire-sweep/declare" class="form-stack">
+                              {shared_attack_fields}
+                              <h4>多目标全自动扫射</h4>
+                              <p><strong>{escape(firearm_name)}</strong> · {escape(full_auto_skill.skill_name)} {full_auto_skill.skill_value} · 每阵最多 {volley_capacity} 发 · 当前装填 {loaded_ammo}</p>
+                              <div class="card-list">{''.join(sweep_target_rows)}</div>
+                              <p class="helper">按目标顺序填写 2–4 人。距离、60° 射界和目标间转移耗弹只取 Keeper 已确认的战斗事实；所有目标分别回应后，系统才一次性掷攻击骰、扣弹和结算伤害。</p>
+                              <label class="checkbox-row"><input type="checkbox" name="declaration_confirmed" value="true" required /> Keeper 确认目标顺序、每人分配弹数，并已登记相邻目标的扫射转移事实</label>
+                              <button class="button-button" type="submit">声明 NPC 多目标全自动扫射</button>
+                            </form>
+                            """
+                        )
                 elif (
                     rate_profile.full_auto_supported
                     and loaded_ammo >= 3
@@ -18452,6 +18562,66 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 "目标切换弹药不属于任何齐射；齐射惩罚按整个扫射顺序累计。精确 NPC HP 仍只在 Keeper 视图显示。",
             ],
         )
+    if kind == "npc_automatic_fire_sweep_response":
+        response_label = {
+            "dive_for_cover": "卧倒寻找掩护",
+            "do_not_dive": "不卧倒",
+        }.get(str(payload.get("response_mode") or ""), "—")
+        if not payload.get("resolution_completed"):
+            return _render_feedback_panel(
+                title="你的扫射回应已记录",
+                lines=[
+                    str(payload.get("message") or ""),
+                    f"你的选择：{response_label}",
+                    f"卧倒掩护成功：{_bool_label(payload.get('dive_for_cover_succeeded'))}",
+                    f"仍等待 {payload.get('remaining_response_count') or 0} 名目标本人回应",
+                    "整段扫射尚未掷 NPC 攻击骰、扣弹或结算任何伤害。",
+                    "其他调查员的选择与闪避骰不会在你的等待视图公开。",
+                ],
+            )
+        target_lines: list[str] = []
+        for target in payload.get("target_results") or []:
+            if not isinstance(target, Mapping):
+                continue
+            target_response_label = {
+                "dive_for_cover": "卧倒寻找掩护",
+                "do_not_dive": "不卧倒",
+            }.get(str(target.get("response_mode") or ""), "—")
+            target_lines.append(
+                f"{target.get('target_display_name') or '目标'}：{target_response_label} · "
+                f"分配 {target.get('rounds_allocated') or 0} 发 / 实际 "
+                f"{target.get('rounds_fired') or 0} 发 · 命中 "
+                f"{target.get('hit_count') or 0} 发 · 伤害 "
+                f"{target.get('final_damage') or 0} · "
+                f"{target.get('target_condition_label') or '状态待确认'}"
+            )
+            if target.get("transition_rounds_before"):
+                target_lines.append(
+                    f"转向该目标：{target.get('transition_distance_feet_before') or 0} "
+                    f"英尺，浪费 {target.get('transition_rounds_before') or 0} 发"
+                )
+            for volley in target.get("volley_results") or []:
+                if not isinstance(volley, Mapping):
+                    continue
+                volley_roll = volley.get("roll") or {}
+                target_lines.append(
+                    f"第 {volley.get('volley_number') or '—'} 阵："
+                    f"{volley.get('bullets_fired') or 0} 发 · 惩罚骰 "
+                    f"{volley.get('penalty_dice') or 0} · 掷骰 "
+                    f"{volley_roll.get('total') or '—'} · 命中 "
+                    f"{volley.get('bullets_hit') or 0} 发"
+                )
+        return _render_feedback_panel(
+            title="NPC 多目标全自动扫射已原子结算",
+            lines=[
+                str(payload.get("message") or ""),
+                f"你最后提交的选择：{response_label}",
+                f"目标分配：{payload.get('allocated_rounds') or 0} 发 · 转移浪费：{payload.get('transition_rounds_wasted') or 0} 发 · 实际总耗弹：{payload.get('rounds_expended') or 0} 发",
+                *target_lines,
+                f"合计命中：{payload.get('hit_count') or 0} 发 · 故障：{_bool_label(payload.get('malfunctioned'))}",
+                "齐射编号与惩罚骰在全部目标间连续累计；精确 NPC 弹仓和其他调查员的 HP 不在此视图显示。",
+            ],
+        )
     if kind in {"npc_automatic_fire_attack", "npc_automatic_fire_response"}:
         volley_lines = []
         for volley in payload.get("volley_results") or []:
@@ -19482,7 +19652,62 @@ def _render_investigator_supervised_combat_controls(
     pending_investigator_maneuver = (
         combat.get("pending_investigator_npc_fighting_maneuver") or {}
     )
-    if pending and str(pending.get("target_actor_id") or "") == viewer_id:
+    pending_sweep_targets = [
+        target
+        for target in pending.get("sweep_targets") or []
+        if isinstance(target, dict)
+    ]
+    if pending and pending_sweep_targets:
+        own_sweep_target = next(
+            (
+                target
+                for target in pending_sweep_targets
+                if str(target.get("target_actor_id") or "") == viewer_id
+            ),
+            None,
+        )
+        if own_sweep_target is None:
+            action_html = (
+                '<p class="empty">NPC 多目标全自动扫射正在等待所有目标调查员本人分别回应；'
+                "你不在本次目标列表中，不能查看他人的选择或代答。</p>"
+            )
+        elif own_sweep_target.get("response_mode") is not None:
+            response_label = (
+                "卧倒寻找掩护"
+                if str(own_sweep_target.get("response_mode"))
+                == FirearmDefenseChoice.DIVE_FOR_COVER.value
+                else "不卧倒"
+            )
+            cover_copy = (
+                f" · 掩护检定{'成功' if own_sweep_target.get('dive_for_cover_succeeded') else '未成功'}"
+                if str(own_sweep_target.get("response_mode"))
+                == FirearmDefenseChoice.DIVE_FOR_COVER.value
+                else ""
+            )
+            action_html = f"""
+              <div class="feedback-panel">
+                <h4>你的扫射回应已记录</h4>
+                <p>你的选择：{escape(response_label)}{escape(cover_copy)}。</p>
+                <p class="helper">正在等待其他目标本人回应。整段扫射尚未掷 NPC 攻击骰、扣弹或结算任何伤害；你不能查看其他人的选择。</p>
+              </div>
+            """
+        else:
+            action_html = f"""
+              <div class="feedback-panel">
+                <h4>{escape(str(pending.get('npc_display_name') or 'NPC'))} 正在把全自动火力扫向你</h4>
+                <p>你是第 {pending_sweep_targets.index(own_sweep_target) + 1} 个目标 · 分配 {escape(str(own_sweep_target.get('rounds_allocated') or 0))} 发 · 距离 {escape(str(own_sweep_target.get('distance_feet') or 0))} 英尺。</p>
+                <p class="helper">你只能为自己选择一次。卧倒寻找掩护会使用人物卡闪避 {escape(str(dodge_value))}；无论成功与否，你的下一次行动都会被跳过。所有目标回应完成前，不会掷 NPC 攻击骰、扣弹或结算 HP。</p>
+              </div>
+              <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/npc-automatic-fire-sweep-response">
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                <div class="toolbar">
+                  <button class="button-button" type="submit" name="response_mode" value="dive_for_cover">卧倒寻找掩护（闪避 {escape(str(dodge_value))}）</button>
+                  <button class="button-button secondary" type="submit" name="response_mode" value="do_not_dive">不卧倒，等待整段扫射结算</button>
+                </div>
+                <p class="helper">页面不接受手填 NPC 技能、伤害、射程、弹药、转移耗弹或故障值。</p>
+              </form>
+            """
+    elif pending and str(pending.get("target_actor_id") or "") == viewer_id:
         pending_mode = str(pending.get("attack_mode") or NpcAttackMode.MELEE.value)
         if pending_mode == NpcAttackMode.FIREARM.value:
             pending_shot_count = int(pending.get("shot_count") or 1)
@@ -26530,6 +26755,78 @@ async def web_app_keeper_npc_attack_declare(
 
 
 @router.post(
+    "/sessions/{session_id}/keeper/combat/npc-automatic-fire-sweep/declare",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_npc_automatic_fire_sweep_declare(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        targets: list[KeeperNpcAutomaticFireSweepTargetAllocation] = []
+        for target_number in range(1, 5):
+            target_actor_id = _normalize_form_text(
+                form.get(f"target_actor_id_{target_number}")
+            )
+            if not target_actor_id:
+                continue
+            targets.append(
+                KeeperNpcAutomaticFireSweepTargetAllocation(
+                    target_actor_id=target_actor_id,
+                    rounds_to_fire=(
+                        _parse_optional_state_version(
+                            form.get(f"rounds_to_fire_{target_number}")
+                        )
+                        or 0
+                    ),
+                )
+            )
+        response = service.declare_keeper_npc_automatic_fire_sweep(
+            session_id,
+            KeeperNpcAutomaticFireSweepDeclarationRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                npc_id=_normalize_form_text(form.get("npc_id")) or "",
+                targets=targets,
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+                declaration_confirmed=(
+                    _normalize_form_text(form.get("declaration_confirmed"))
+                    == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "npc_automatic_fire_sweep_declaration",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
     "/sessions/{session_id}/keeper/combat/npc-fighting-maneuver/declare",
     response_class=HTMLResponse,
 )
@@ -29017,6 +29314,55 @@ async def web_app_investigator_npc_firearm_response(
             notice=response.message,
             action_result={
                 "kind": "npc_firearm_response",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/npc-automatic-fire-sweep-response",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_npc_automatic_fire_sweep_response(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.resolve_investigator_npc_automatic_fire_sweep_response(
+            session_id,
+            InvestigatorNpcAutomaticFireSweepResponseRequest(
+                actor_id=viewer_id,
+                response_mode=_normalize_form_text(form.get("response_mode")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                )
+                or 0,
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "npc_automatic_fire_sweep_response",
                 "payload": response.model_dump(mode="json"),
             },
         )

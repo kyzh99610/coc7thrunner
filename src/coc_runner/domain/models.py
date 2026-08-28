@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validat
 from coc_runner.compat import StrEnum
 from coc_runner.domain.automatic_fire import (
     FirearmFiringMode,
+    automatic_fire_transition_rounds,
     resolve_reviewed_automatic_fire_skill,
 )
 from coc_runner.domain.canonical_state import (
@@ -1538,6 +1539,69 @@ class PendingDamageContext(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class PendingNpcAutomaticFireSweepTarget(BaseModel):
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    target_display_name: str = Field(min_length=1, max_length=80)
+    distance_feet: int = Field(ge=0, le=12000)
+    rounds_allocated: int = Field(ge=3, le=500)
+    transition_distance_feet_before: int = Field(default=0, ge=0, le=12000)
+    transition_rounds_before: int = Field(default=0, ge=0, le=4000)
+    response_mode: FirearmDefenseChoice | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    dodge_target_value: int | None = Field(
+        default=None,
+        ge=1,
+        le=100,
+        exclude_if=lambda value: value is None,
+    )
+    dodge_roll: D100Roll | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    dive_for_cover_succeeded: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+    )
+    next_action_forfeited: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+    )
+    responded_at: datetime | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+
+    @model_validator(mode="after")
+    def validate_response_shape(self) -> "PendingNpcAutomaticFireSweepTarget":
+        if self.response_mode is None:
+            if (
+                self.dodge_target_value is not None
+                or self.dodge_roll is not None
+                or self.dive_for_cover_succeeded
+                or self.next_action_forfeited
+                or self.responded_at is not None
+            ):
+                raise ValueError("未回应的扫射目标不能包含卧倒结算字段。")
+            return self
+        if self.responded_at is None:
+            raise ValueError("已回应的扫射目标必须记录回应时间。")
+        if self.response_mode == FirearmDefenseChoice.DIVE_FOR_COVER:
+            if self.dodge_target_value is None or self.dodge_roll is None:
+                raise ValueError("卧倒寻找掩护必须记录人物卡闪避检定。")
+            if not self.next_action_forfeited:
+                raise ValueError("尝试卧倒后必须记录下一次行动被跳过。")
+        elif (
+            self.dodge_target_value is not None
+            or self.dodge_roll is not None
+            or self.dive_for_cover_succeeded
+            or self.next_action_forfeited
+        ):
+            raise ValueError("不卧倒的扫射回应不能包含闪避或行动跳过字段。")
+        return self
+
+
 class PendingNpcAttack(BaseModel):
     npc_id: str = Field(min_length=1, max_length=120)
     npc_display_name: str = Field(min_length=1, max_length=80)
@@ -1562,6 +1626,11 @@ class PendingNpcAttack(BaseModel):
         ge=1,
         le=500,
         exclude_if=lambda value: value is None,
+    )
+    sweep_targets: list[PendingNpcAutomaticFireSweepTarget] = Field(
+        default_factory=list,
+        max_length=4,
+        exclude_if=lambda value: not value,
     )
     aim_bonus_applies: bool = Field(
         default=False,
@@ -1588,8 +1657,44 @@ class PendingNpcAttack(BaseModel):
             or self.firing_mode != FirearmFiringMode.DISCRETE
             or self.automatic_rounds is not None
             or self.aim_bonus_applies
+            or self.sweep_targets
         ):
             raise ValueError("pending NPC melee attacks cannot contain firearm fields")
+        if self.sweep_targets:
+            if (
+                self.attack_mode != NpcAttackMode.FIREARM
+                or self.firing_mode != FirearmFiringMode.FULL_AUTO
+                or self.shot_count != 1
+                or self.automatic_rounds is None
+            ):
+                raise ValueError("NPC 多目标扫射只支持全自动枪械声明。")
+            if len(self.sweep_targets) < 2:
+                raise ValueError("NPC 多目标扫射至少需要两个目标。")
+            target_ids = [target.target_actor_id for target in self.sweep_targets]
+            if len(target_ids) != len(set(target_ids)):
+                raise ValueError("NPC 多目标扫射不能重复选择同一调查员。")
+            first_target = self.sweep_targets[0]
+            if (
+                self.target_actor_id != first_target.target_actor_id
+                or self.target_display_name != first_target.target_display_name
+                or self.distance_feet != first_target.distance_feet
+            ):
+                raise ValueError("NPC 多目标扫射兼容字段必须对应第一个目标。")
+            if (
+                first_target.transition_distance_feet_before != 0
+                or first_target.transition_rounds_before != 0
+            ):
+                raise ValueError("NPC 多目标扫射首目标不能包含转移耗弹。")
+            for target in self.sweep_targets[1:]:
+                expected_transition_rounds = automatic_fire_transition_rounds(
+                    target.transition_distance_feet_before
+                )
+                if target.transition_rounds_before != expected_transition_rounds:
+                    raise ValueError("NPC 多目标扫射转移耗弹必须由目标间距确定。")
+            if self.automatic_rounds != sum(
+                target.rounds_allocated for target in self.sweep_targets
+            ):
+                raise ValueError("NPC 多目标扫射声明弹数必须等于各目标分配总和。")
         return self
 
 
@@ -4126,6 +4231,41 @@ class KeeperNpcAttackDeclarationResponse(BaseModel):
     combat_context: CombatContext
 
 
+class KeeperNpcAutomaticFireSweepTargetAllocation(BaseModel):
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    rounds_to_fire: int = Field(ge=3, le=500)
+
+
+class KeeperNpcAutomaticFireSweepDeclarationRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    npc_id: str = Field(min_length=1, max_length=120)
+    targets: list[KeeperNpcAutomaticFireSweepTargetAllocation] = Field(
+        min_length=2,
+        max_length=4,
+    )
+    expected_state_version: int = Field(ge=1)
+    declaration_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def validate_unique_targets(
+        self,
+    ) -> "KeeperNpcAutomaticFireSweepDeclarationRequest":
+        target_ids = [target.target_actor_id for target in self.targets]
+        if len(target_ids) != len(set(target_ids)):
+            raise ValueError("一次 NPC 多目标扫射不能重复选择同一调查员。")
+        return self
+
+
+class KeeperNpcAutomaticFireSweepDeclarationResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    pending_attack: PendingNpcAttack
+    combat_context: CombatContext
+
+
 class KeeperNpcFightingManeuverDeclarationRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     npc_id: str = Field(min_length=1, max_length=120)
@@ -4363,6 +4503,13 @@ class InvestigatorNpcAutomaticFireResponseRequest(BaseModel):
     language_preference: LanguagePreference | None = None
 
 
+class InvestigatorNpcAutomaticFireSweepResponseRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    response_mode: FirearmDefenseChoice
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
 class InvestigatorNpcFirearmResponse(BaseModel):
     message: str
     session_id: str
@@ -4452,6 +4599,85 @@ class InvestigatorNpcAutomaticFireResponse(BaseModel):
     hp_after: int | None = Field(default=None, ge=0)
     target_condition_label: str | None = None
     kp_follow_up_required: bool = False
+
+
+class NpcAutomaticFireSweepTargetResolution(BaseModel):
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    target_display_name: str = Field(min_length=1, max_length=80)
+    response_mode: FirearmDefenseChoice
+    dive_for_cover_succeeded: bool = False
+    next_action_forfeited: bool = False
+    rounds_allocated: int = Field(ge=3, le=500)
+    transition_distance_feet_before: int = Field(default=0, ge=0, le=12000)
+    transition_rounds_before: int = Field(default=0, ge=0, le=4000)
+    rounds_fired: int = Field(default=0, ge=0, le=500)
+    volley_results: list[AutomaticFireVolleyResolution] = Field(
+        default_factory=list,
+        max_length=500,
+    )
+    distance_feet: int = Field(ge=0, le=12000)
+    range_band: FirearmRangeBand
+    base_required_outcome: RollOutcome
+    hit_count: int = Field(default=0, ge=0, le=500)
+    impaling_hit_count: int = Field(default=0, ge=0, le=500)
+    final_damage: int = Field(default=0, ge=0)
+    target_condition_label: str
+    kp_follow_up_required: bool = False
+    skipped_reason: str | None = Field(default=None, max_length=120)
+
+
+class InvestigatorNpcAutomaticFireSweepDefenseResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    npc_id: str
+    npc_name: str
+    weapon_id: str
+    weapon_name: str
+    response_mode: FirearmDefenseChoice
+    dodge_target_value: int | None = Field(default=None, ge=1, le=100)
+    dodge_roll: D100Roll | None = None
+    dive_for_cover_succeeded: bool = False
+    next_action_forfeited: bool = False
+    resolution_completed: bool = False
+    remaining_response_count: int = Field(ge=0, le=3)
+    allocated_rounds: int = Field(ge=6, le=500)
+    planned_transition_rounds: int = Field(ge=0, le=4000)
+    transition_rounds_wasted: int = Field(default=0, ge=0, le=4000)
+    rounds_expended: int = Field(default=0, ge=0, le=500)
+    volley_capacity: int = Field(ge=3, le=10)
+    target_results: list[NpcAutomaticFireSweepTargetResolution] = Field(
+        default_factory=list,
+        max_length=4,
+    )
+    aim_bonus_used: bool = False
+    success: bool = False
+    malfunctioned: bool = False
+    hit_count: int = Field(default=0, ge=0, le=500)
+    impaling_hit_count: int = Field(default=0, ge=0, le=500)
+    final_damage: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def validate_resolution_shape(
+        self,
+    ) -> "InvestigatorNpcAutomaticFireSweepDefenseResponse":
+        if self.resolution_completed:
+            if self.remaining_response_count != 0 or len(self.target_results) < 2:
+                raise ValueError("已完成的 NPC 多目标扫射必须包含全部目标结果。")
+        elif (
+            self.target_results
+            or self.transition_rounds_wasted
+            or self.rounds_expended
+            or self.hit_count
+            or self.impaling_hit_count
+            or self.final_damage
+            or self.success
+            or self.malfunctioned
+        ):
+            raise ValueError("等待其他目标回应时不能包含扫射结算结果。")
+        return self
 
 
 class AdvanceCombatTurnRequest(BaseModel):

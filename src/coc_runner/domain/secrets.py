@@ -3,6 +3,7 @@ from __future__ import annotations
 from coc_runner.domain.models import (
     BehaviorPrecedent,
     CharacterSecrets,
+    CombatContext,
     EventType,
     InvestigatorView,
     KeeperPromptStatus,
@@ -341,6 +342,43 @@ def _sanitize_event_for_investigator(
     return sanitized_event
 
 
+def _project_combat_context_for_viewer(
+    combat_context: CombatContext | None,
+    *,
+    viewer_id: str | None,
+    viewer_role: ViewerRole,
+) -> CombatContext | None:
+    if combat_context is None:
+        return None
+
+    projected = combat_context.model_copy(deep=True)
+    pending_attack = projected.pending_npc_attack
+    if (
+        viewer_role != ViewerRole.INVESTIGATOR
+        or viewer_id is None
+        or pending_attack is None
+        or not pending_attack.sweep_targets
+    ):
+        return projected
+
+    pending_attack.sweep_targets = [
+        target
+        if target.target_actor_id == viewer_id
+        else target.model_copy(
+            update={
+                "response_mode": None,
+                "dodge_target_value": None,
+                "dodge_roll": None,
+                "dive_for_cover_succeeded": False,
+                "next_action_forfeited": False,
+                "responded_at": None,
+            }
+        )
+        for target in pending_attack.sweep_targets
+    ]
+    return projected
+
+
 def filter_session_for_viewer(
     session: SessionState,
     *,
@@ -586,9 +624,11 @@ def filter_session_for_viewer(
         own_character_state=own_character_state,
         visible_private_state_by_actor=visible_private_state_by_actor,
         visible_character_states_by_actor=visible_character_states_by_actor,
-        combat_context=session.combat_context.model_copy(deep=True)
-        if session.combat_context is not None
-        else None,
+        combat_context=_project_combat_context_for_viewer(
+            session.combat_context,
+            viewer_id=viewer_id,
+            viewer_role=viewer_role,
+        ),
         chase_context=session.chase_context.model_copy(deep=True)
         if session.chase_context is not None
         else None,
