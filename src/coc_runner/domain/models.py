@@ -176,6 +176,11 @@ class ParticipantKind(StrEnum):
     AI = "ai"
 
 
+class ParticipantAttendanceStatus(StrEnum):
+    PRESENT = "present"
+    ABSENT = "absent"
+
+
 class ActorType(StrEnum):
     KEEPER = "keeper"
     INVESTIGATOR = "investigator"
@@ -1550,6 +1555,16 @@ class PendingNpcAutomaticFireSweepTarget(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
+    response_source: Literal["investigator", "keeper_absence_proxy"] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    proxy_operator_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        exclude_if=lambda value: value is None,
+    )
     dodge_target_value: int | None = Field(
         default=None,
         ge=1,
@@ -1577,7 +1592,9 @@ class PendingNpcAutomaticFireSweepTarget(BaseModel):
     def validate_response_shape(self) -> "PendingNpcAutomaticFireSweepTarget":
         if self.response_mode is None:
             if (
-                self.dodge_target_value is not None
+                self.response_source is not None
+                or self.proxy_operator_id is not None
+                or self.dodge_target_value is not None
                 or self.dodge_roll is not None
                 or self.dive_for_cover_succeeded
                 or self.next_action_forfeited
@@ -1585,6 +1602,15 @@ class PendingNpcAutomaticFireSweepTarget(BaseModel):
             ):
                 raise ValueError("未回应的扫射目标不能包含卧倒结算字段。")
             return self
+        if self.response_source is None:
+            # Older snapshots predate explicit response provenance; those
+            # responses could only have come from the target investigator.
+            self.response_source = "investigator"
+        if self.response_source == "keeper_absence_proxy":
+            if self.proxy_operator_id is None:
+                raise ValueError("Keeper 缺席代管回应必须记录 operator。")
+        elif self.proxy_operator_id is not None:
+            raise ValueError("调查员本人回应不能携带 Keeper 代管 operator。")
         if self.responded_at is None:
             raise ValueError("已回应的扫射目标必须记录回应时间。")
         if self.response_mode == FirearmDefenseChoice.DIVE_FOR_COVER:
@@ -2843,6 +2869,43 @@ class SessionParticipant(BaseModel):
     suggestion_hooks: list[SuggestionHookMaterial] = Field(default_factory=list)
 
 
+class ParticipantAttendanceState(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    status: ParticipantAttendanceStatus = ParticipantAttendanceStatus.PRESENT
+    keeper_npc_sweep_defense_proxy_enabled: bool = False
+    absence_reason: str | None = Field(default=None, min_length=1, max_length=240)
+    updated_by_operator_id: str = Field(min_length=1, max_length=80)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+    @field_validator("absence_reason", mode="before")
+    @classmethod
+    def normalize_absence_reason(cls, value: object) -> object:
+        if isinstance(value, str):
+            normalized = value.strip()
+            return normalized or None
+        return value
+
+    @model_validator(mode="after")
+    def validate_attendance_state(self) -> "ParticipantAttendanceState":
+        if self.status == ParticipantAttendanceStatus.ABSENT:
+            if self.absence_reason is None:
+                raise ValueError("缺席状态必须记录 Keeper 可见的原因。")
+            return self
+        if self.keeper_npc_sweep_defense_proxy_enabled:
+            raise ValueError("只有明确缺席的调查员可以开启 NPC 扫射防御代管。")
+        if self.absence_reason is not None:
+            raise ValueError("在场状态不能保留缺席原因。")
+        return self
+
+
+class ParticipantAttendanceView(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    status: ParticipantAttendanceStatus
+    keeper_npc_sweep_defense_proxy_enabled: bool = False
+    absence_reason: str | None = Field(default=None, min_length=1, max_length=240)
+    updated_at: datetime
+
+
 class SessionState(BaseModel):
     model_config = ConfigDict(use_enum_values=False)
 
@@ -2856,6 +2919,10 @@ class SessionState(BaseModel):
     scenario: ScenarioScaffold
     current_scene: SceneState
     participants: list[SessionParticipant]
+    participant_attendance: dict[str, ParticipantAttendanceState] = Field(
+        default_factory=dict,
+        max_length=4,
+    )
     timeline: list[SessionEvent] = Field(default_factory=list)
     draft_actions: list[DraftAction] = Field(default_factory=list)
     reviewed_actions: list[ReviewedAction] = Field(default_factory=list)
@@ -2891,6 +2958,11 @@ class SessionState(BaseModel):
     @model_validator(mode="after")
     def validate_participants(self) -> "SessionState":
         actor_ids = [participant.actor_id for participant in self.participants]
+        human_actor_ids = {
+            participant.actor_id
+            for participant in self.participants
+            if participant.kind == ParticipantKind.HUMAN
+        }
         if len(actor_ids) != len(set(actor_ids)):
             raise ValueError("participant actor_ids must be unique")
         human_count = sum(participant.kind == ParticipantKind.HUMAN for participant in self.participants)
@@ -2899,6 +2971,13 @@ class SessionState(BaseModel):
             raise ValueError("sessions require between 1 and 4 human investigators")
         if ai_count > 4:
             raise ValueError("sessions support at most 4 AI investigators")
+        if any(actor_id not in human_actor_ids for actor_id in self.participant_attendance):
+            raise ValueError("participant attendance can reference only human investigators")
+        if any(
+            actor_id != attendance.actor_id
+            for actor_id, attendance in self.participant_attendance.items()
+        ):
+            raise ValueError("participant attendance keys must match attendance actor_ids")
         return self
 
 
@@ -2920,6 +2999,9 @@ class InvestigatorView(BaseModel):
     scenario: ScenarioScaffold
     current_scene: SceneState
     participants: list[SessionParticipantSummary]
+    participant_attendance: dict[str, ParticipantAttendanceView] = Field(
+        default_factory=dict
+    )
     visible_events: list[SessionEvent]
     visible_draft_actions: list[DraftAction]
     visible_reviewed_actions: list[ReviewedAction]
@@ -4266,6 +4348,15 @@ class KeeperNpcAutomaticFireSweepDeclarationResponse(BaseModel):
     combat_context: CombatContext
 
 
+class KeeperNpcAutomaticFireSweepProxyResponseRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    target_actor_id: str = Field(min_length=1, max_length=80)
+    response_mode: FirearmDefenseChoice
+    expected_state_version: int = Field(ge=1)
+    absence_and_proxy_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+
 class KeeperNpcFightingManeuverDeclarationRequest(BaseModel):
     operator_id: str = Field(min_length=1, max_length=80)
     npc_id: str = Field(min_length=1, max_length=120)
@@ -4605,6 +4696,7 @@ class NpcAutomaticFireSweepTargetResolution(BaseModel):
     target_actor_id: str = Field(min_length=1, max_length=80)
     target_display_name: str = Field(min_length=1, max_length=80)
     response_mode: FirearmDefenseChoice
+    response_source: Literal["investigator", "keeper_absence_proxy"] = "investigator"
     dive_for_cover_succeeded: bool = False
     next_action_forfeited: bool = False
     rounds_allocated: int = Field(ge=3, le=500)
@@ -4637,6 +4729,7 @@ class InvestigatorNpcAutomaticFireSweepDefenseResponse(BaseModel):
     weapon_id: str
     weapon_name: str
     response_mode: FirearmDefenseChoice
+    response_source: Literal["investigator", "keeper_absence_proxy"] = "investigator"
     dodge_target_value: int | None = Field(default=None, ge=1, le=100)
     dodge_roll: D100Roll | None = None
     dive_for_cover_succeeded: bool = False
@@ -5738,6 +5831,44 @@ class UpdateSessionLifecycleRequest(BaseModel):
     target_status: SessionStatus
     expected_state_version: int | None = Field(default=None, ge=1)
     language_preference: LanguagePreference | None = None
+
+
+class KeeperParticipantAttendanceRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    actor_id: str = Field(min_length=1, max_length=80)
+    status: ParticipantAttendanceStatus
+    keeper_npc_sweep_defense_proxy_enabled: bool = False
+    absence_reason: str | None = Field(default=None, min_length=1, max_length=240)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("absence_reason", mode="before")
+    @classmethod
+    def normalize_absence_reason(cls, value: object) -> object:
+        if isinstance(value, str):
+            normalized = value.strip()
+            return normalized or None
+        return value
+
+    @model_validator(mode="after")
+    def validate_attendance_request(self) -> "KeeperParticipantAttendanceRequest":
+        if self.status == ParticipantAttendanceStatus.ABSENT:
+            if self.absence_reason is None:
+                raise ValueError("标记缺席时必须填写 Keeper 可见原因。")
+            return self
+        if self.keeper_npc_sweep_defense_proxy_enabled:
+            raise ValueError("在场调查员不能开启 NPC 扫射防御代管。")
+        if self.absence_reason is not None:
+            raise ValueError("标记在场时不能同时提交缺席原因。")
+        return self
+
+
+class KeeperParticipantAttendanceResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    attendance: ParticipantAttendanceState
 
 
 class KeeperLiveControlResponse(BaseModel):

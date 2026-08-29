@@ -289,6 +289,7 @@ from coc_runner.domain.models import (
     KeeperNpcAttackDeclarationResponse,
     KeeperNpcAutomaticFireSweepDeclarationRequest,
     KeeperNpcAutomaticFireSweepDeclarationResponse,
+    KeeperNpcAutomaticFireSweepProxyResponseRequest,
     KeeperNpcFightingManeuverDeclarationRequest,
     KeeperNpcFightingManeuverDeclarationResponse,
     KeeperNpcMeleeDefenseRequest,
@@ -318,6 +319,8 @@ from coc_runner.domain.models import (
     KeeperWorldTimeResponse,
     KeeperPurchaseRequest,
     KeeperPurchaseResponse,
+    KeeperParticipantAttendanceRequest,
+    KeeperParticipantAttendanceResponse,
     KeeperChaseDecision,
     KeeperChaseDecisionRequest,
     KeeperChaseDecisionResponse,
@@ -370,6 +373,8 @@ from coc_runner.domain.models import (
     CompletedObjectiveRecord,
     ObjectiveOrigin,
     ParticipantKind,
+    ParticipantAttendanceState,
+    ParticipantAttendanceStatus,
     PlayerActionRequest,
     PlayerActionResponse,
     ReviewDecision,
@@ -901,10 +906,11 @@ class SessionService:
             scenario,
             language=session_language,
         )
+        keeper_id = request.keeper_id or self.DEFAULT_KEEPER_ID
         try:
             session = SessionState(
                 **({"session_id": request.session_id} if request.session_id else {}),
-                keeper_id=request.keeper_id or self.DEFAULT_KEEPER_ID,
+                keeper_id=keeper_id,
                 keeper_name=request.keeper_name,
                 playtest_group=request.playtest_group,
                 language_preference=session_language,
@@ -912,6 +918,16 @@ class SessionService:
                 scenario=scenario,
                 current_scene=current_scene,
                 participants=request.participants,
+                participant_attendance={
+                    participant.actor_id: ParticipantAttendanceState(
+                        actor_id=participant.actor_id,
+                        status=ParticipantAttendanceStatus.PRESENT,
+                        updated_by_operator_id=keeper_id,
+                        updated_at=current_time,
+                    )
+                    for participant in request.participants
+                    if participant.kind == ParticipantKind.HUMAN
+                },
                 character_states=self._build_initial_character_states(
                     request.participants,
                     current_time=current_time,
@@ -13578,10 +13594,30 @@ class SessionService:
             kp_follow_up_required=kp_follow_up_required,
         )
 
+    def resolve_keeper_npc_automatic_fire_sweep_proxy_response(
+        self,
+        session_id: str,
+        request: KeeperNpcAutomaticFireSweepProxyResponseRequest,
+    ) -> InvestigatorNpcAutomaticFireSweepDefenseResponse:
+        return self.resolve_investigator_npc_automatic_fire_sweep_response(
+            session_id,
+            InvestigatorNpcAutomaticFireSweepResponseRequest(
+                actor_id=request.target_actor_id,
+                response_mode=request.response_mode,
+                expected_state_version=request.expected_state_version,
+                language_preference=request.language_preference,
+            ),
+            _keeper_proxy_operator_id=request.operator_id,
+            _absence_and_proxy_confirmed=request.absence_and_proxy_confirmed,
+        )
+
     def resolve_investigator_npc_automatic_fire_sweep_response(
         self,
         session_id: str,
         request: InvestigatorNpcAutomaticFireSweepResponseRequest,
+        *,
+        _keeper_proxy_operator_id: str | None = None,
+        _absence_and_proxy_confirmed: bool = False,
     ) -> InvestigatorNpcAutomaticFireSweepDefenseResponse:
         session = self._load_session(
             session_id,
@@ -13591,6 +13627,34 @@ class SessionService:
             request.language_preference,
             session.language_preference,
         )
+        if _keeper_proxy_operator_id is not None:
+            self._authorize_operator(
+                session,
+                operator_id=_keeper_proxy_operator_id,
+                language=effective_language,
+            )
+            if not _absence_and_proxy_confirmed:
+                raise ValueError(
+                    "Keeper 必须明确确认目标缺席且本次使用已授权的防御代管。"
+                )
+            attendance = session.participant_attendance.get(request.actor_id)
+            if (
+                attendance is None
+                or attendance.status != ParticipantAttendanceStatus.ABSENT
+                or not attendance.keeper_npc_sweep_defense_proxy_enabled
+            ):
+                raise PermissionError(
+                    "只有已明确标记缺席并开启 NPC 扫射防御代管的调查员可以由 Keeper 代答。"
+                )
+        else:
+            attendance = session.participant_attendance.get(request.actor_id)
+            if (
+                attendance is not None
+                and attendance.status == ParticipantAttendanceStatus.ABSENT
+            ):
+                raise PermissionError(
+                    "该调查员当前被标记为缺席；请由 Keeper 先恢复在场状态，或使用已明确授权的 NPC 扫射防御代管。"
+                )
         if session.status != SessionStatus.ACTIVE:
             raise ValueError("只有进行中的会话可以回应 NPC 多目标扫射。")
         expected_version = self._resolve_mutation_expected_version(
@@ -13702,7 +13766,20 @@ class SessionService:
             }
 
         current_time = datetime.now(timezone.utc)
+        response_source = (
+            "keeper_absence_proxy"
+            if _keeper_proxy_operator_id is not None
+            else "investigator"
+        )
+        response_actor_id = _keeper_proxy_operator_id or defender.actor_id
+        response_actor_type = (
+            ActorType.KEEPER
+            if _keeper_proxy_operator_id is not None
+            else ActorType.INVESTIGATOR
+        )
         target_entry.response_mode = request.response_mode
+        target_entry.response_source = response_source
+        target_entry.proxy_operator_id = _keeper_proxy_operator_id
         target_entry.dodge_target_value = dodge_target_value
         target_entry.dodge_roll = dodge_roll
         target_entry.dive_for_cover_succeeded = dive_succeeded
@@ -13721,15 +13798,23 @@ class SessionService:
             response_label += "成功" if dive_succeeded else "失败"
 
         if remaining_response_count:
-            private_text = (
-                f"{defender.display_name} 已为 {npc.name} 的多目标扫射提交“{response_label}”；"
-                f"仍等待 {remaining_response_count} 名目标本人回应。攻击骰、弹药与伤害尚未结算。"
-            )
+            if _keeper_proxy_operator_id is None:
+                private_text = (
+                    f"{defender.display_name} 已为 {npc.name} 的多目标扫射提交“{response_label}”；"
+                    f"仍等待 {remaining_response_count} 名目标回应。攻击骰、弹药与伤害尚未结算。"
+                )
+            else:
+                private_text = (
+                    f"Keeper 已在 {defender.display_name} 的缺席防御代管授权下，为 "
+                    f"{npc.name} 的多目标扫射选择“{response_label}”；仍等待 "
+                    f"{remaining_response_count} 名目标回应。攻击骰、弹药与伤害尚未结算。"
+                )
             private_payload = {
                 "control_type": "investigator_npc_automatic_fire_sweep_response_pending",
                 "npc_id": npc.npc_id,
                 "target_actor_id": defender.actor_id,
                 "response_mode": request.response_mode.value,
+                "response_source": response_source,
                 "dive_for_cover_succeeded": dive_succeeded,
                 "next_action_forfeited": dive_attempted,
                 "remaining_response_count": remaining_response_count,
@@ -13739,8 +13824,8 @@ class SessionService:
             session.timeline.append(
                 SessionEvent(
                     event_type=EventType.MANUAL_ACTION,
-                    actor_id=defender.actor_id,
-                    actor_type=ActorType.INVESTIGATOR,
+                    actor_id=response_actor_id,
+                    actor_type=response_actor_type,
                     visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
                     visible_to=[defender.actor_id],
                     text=private_text,
@@ -13753,7 +13838,7 @@ class SessionService:
             session.audit_log.append(
                 AuditLogEntry(
                     action=AuditActionType.KEEPER_LIVE_CONTROL,
-                    actor_id=defender.actor_id,
+                    actor_id=response_actor_id,
                     subject_id=npc.npc_id,
                     session_version=expected_version + 1,
                     details={
@@ -13775,7 +13860,11 @@ class SessionService:
             self._save_session(
                 session,
                 expected_version=expected_version,
-                reason="investigator_npc_automatic_fire_sweep_response_recorded",
+                reason=(
+                    "keeper_npc_automatic_fire_sweep_proxy_response_recorded"
+                    if _keeper_proxy_operator_id is not None
+                    else "investigator_npc_automatic_fire_sweep_response_recorded"
+                ),
                 language=effective_language,
             )
             return InvestigatorNpcAutomaticFireSweepDefenseResponse(
@@ -13789,6 +13878,7 @@ class SessionService:
                 weapon_id=firearm.weapon_id,
                 weapon_name=firearm.name,
                 response_mode=request.response_mode,
+                response_source=response_source,
                 dodge_target_value=dodge_target_value,
                 dodge_roll=dodge_roll,
                 dive_for_cover_succeeded=dive_succeeded,
@@ -14040,6 +14130,7 @@ class SessionService:
                     target_actor_id=target_participant.actor_id,
                     target_display_name=target_participant.display_name,
                     response_mode=pending_target.response_mode,
+                    response_source=pending_target.response_source,
                     dive_for_cover_succeeded=(
                         pending_target.dive_for_cover_succeeded
                     ),
@@ -14085,9 +14176,6 @@ class SessionService:
         public_target_results = [
             {
                 "target_actor_id": target.target_actor_id,
-                "response_mode": target.response_mode.value,
-                "dive_for_cover_succeeded": target.dive_for_cover_succeeded,
-                "next_action_forfeited": target.next_action_forfeited,
                 "rounds_allocated": target.rounds_allocated,
                 "transition_distance_feet_before": (
                     target.transition_distance_feet_before
@@ -14150,6 +14238,42 @@ class SessionService:
             "target_results": public_target_results,
             "rules_reference": COC7_FIREARM_RULE_REFERENCE,
         }
+        if _keeper_proxy_operator_id is None:
+            private_response_text = (
+                f"{defender.display_name} 已为 {npc.name} 的多目标扫射提交“{response_label}”；"
+                "所有目标回应完成，整段扫射已原子结算。"
+            )
+        else:
+            private_response_text = (
+                f"Keeper 已在 {defender.display_name} 的缺席防御代管授权下，为 "
+                f"{npc.name} 的多目标扫射选择“{response_label}”；整段扫射已原子结算。"
+            )
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=response_actor_id,
+                actor_type=response_actor_type,
+                visibility_scope=VisibilityScope.INVESTIGATOR_PRIVATE,
+                visible_to=[defender.actor_id],
+                text=private_response_text,
+                structured_payload={
+                    "control_type": (
+                        "investigator_npc_automatic_fire_sweep_response_receipt"
+                    ),
+                    "npc_id": npc.npc_id,
+                    "target_actor_id": defender.actor_id,
+                    "response_mode": request.response_mode.value,
+                    "response_source": response_source,
+                    "dive_for_cover_succeeded": dive_succeeded,
+                    "next_action_forfeited": dive_attempted,
+                    "attack_resolved": True,
+                    "rules_reference": COC7_FIREARM_RULE_REFERENCE,
+                },
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
         session.timeline.append(
             SessionEvent(
                 event_type=EventType.MANUAL_ACTION,
@@ -14167,7 +14291,7 @@ class SessionService:
         session.audit_log.append(
             AuditLogEntry(
                 action=AuditActionType.KEEPER_LIVE_CONTROL,
-                actor_id=request.actor_id,
+                actor_id=response_actor_id,
                 subject_id=npc.npc_id,
                 session_version=expected_version + 1,
                 details={
@@ -14186,6 +14310,19 @@ class SessionService:
                         for target in pending.sweep_targets
                         if target.dodge_roll is not None
                     },
+                    "target_response_records": [
+                        {
+                            "target_actor_id": target.target_actor_id,
+                            "response_mode": target.response_mode.value,
+                            "response_source": target.response_source,
+                            "proxy_operator_id": target.proxy_operator_id,
+                            "dive_for_cover_succeeded": (
+                                target.dive_for_cover_succeeded
+                            ),
+                            "next_action_forfeited": target.next_action_forfeited,
+                        }
+                        for target in pending.sweep_targets
+                    ],
                     "firearm_loaded_ammo": npc_runtime.firearm_loaded_ammo,
                 },
                 created_at=current_time,
@@ -14210,6 +14347,7 @@ class SessionService:
             weapon_id=firearm.weapon_id,
             weapon_name=firearm.name,
             response_mode=request.response_mode,
+            response_source=response_source,
             dodge_target_value=dodge_target_value,
             dodge_roll=dodge_roll,
             dive_for_cover_succeeded=dive_succeeded,
@@ -21945,6 +22083,113 @@ class SessionService:
             language_preference=effective_language,
             resolution=resolution,
             authoritative_event=authoritative_event,
+        )
+
+    def update_keeper_participant_attendance(
+        self,
+        session_id: str,
+        request: KeeperParticipantAttendanceRequest,
+    ) -> KeeperParticipantAttendanceResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+        )
+        if session.status == SessionStatus.COMPLETED:
+            raise ValueError("已完成的会话不能再修改调查员出席状态。")
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        participant = self._get_participant(
+            session,
+            request.actor_id,
+            language=effective_language,
+        )
+        if participant.kind != ParticipantKind.HUMAN:
+            raise ValueError("出席与临时代管设置只适用于真人调查员。")
+
+        current_time = datetime.now(timezone.utc)
+        attendance = ParticipantAttendanceState(
+            actor_id=participant.actor_id,
+            status=request.status,
+            keeper_npc_sweep_defense_proxy_enabled=(
+                request.keeper_npc_sweep_defense_proxy_enabled
+            ),
+            absence_reason=request.absence_reason,
+            updated_by_operator_id=request.operator_id,
+            updated_at=current_time,
+        )
+        session.participant_attendance[participant.actor_id] = attendance
+        proxy_label = (
+            "已开启"
+            if attendance.keeper_npc_sweep_defense_proxy_enabled
+            else "未开启"
+        )
+        if attendance.status == ParticipantAttendanceStatus.ABSENT:
+            event_text = (
+                f"Keeper 已将 {participant.display_name} 标记为暂时缺席；"
+                f"NPC 多目标扫射防御代管{proxy_label}。"
+            )
+        else:
+            event_text = f"Keeper 已将 {participant.display_name} 标记为在场；临时代管已关闭。"
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload={
+                    "control_type": "keeper_participant_attendance",
+                    "target_actor_id": participant.actor_id,
+                    "attendance_status": attendance.status.value,
+                    "keeper_npc_sweep_defense_proxy_enabled": (
+                        attendance.keeper_npc_sweep_defense_proxy_enabled
+                    ),
+                },
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        self._append_audit_log(
+            session,
+            action=AuditActionType.KEEPER_LIVE_CONTROL,
+            actor_id=request.operator_id,
+            subject_id=participant.actor_id,
+            current_time=current_time,
+            details={
+                "control_type": "keeper_participant_attendance",
+                "attendance_status": attendance.status.value,
+                "keeper_npc_sweep_defense_proxy_enabled": (
+                    attendance.keeper_npc_sweep_defense_proxy_enabled
+                ),
+                "absence_reason": attendance.absence_reason,
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_participant_attendance_updated",
+            language=effective_language,
+        )
+        return KeeperParticipantAttendanceResponse(
+            message=event_text,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            attendance=attendance,
         )
 
     def update_keeper_session_lifecycle(

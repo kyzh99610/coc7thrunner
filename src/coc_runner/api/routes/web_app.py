@@ -282,6 +282,7 @@ from coc_runner.domain.models import (
     KeeperNpcStateRequest,
     KeeperNpcAttackDeclarationRequest,
     KeeperNpcAutomaticFireSweepDeclarationRequest,
+    KeeperNpcAutomaticFireSweepProxyResponseRequest,
     KeeperNpcAutomaticFireSweepTargetAllocation,
     KeeperNpcFightingManeuverDeclarationRequest,
     KeeperNpcMeleeDefenseRequest,
@@ -301,6 +302,7 @@ from coc_runner.domain.models import (
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
     KeeperPurchaseRequest,
+    KeeperParticipantAttendanceRequest,
     INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
     INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE,
     KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE,
@@ -320,6 +322,7 @@ from coc_runner.domain.models import (
     KeeperWoundRecoveryRequest,
     KeeperWoundResolutionRequest,
     OpenDevelopmentPhaseRequest,
+    ParticipantAttendanceStatus,
     ParticipantKind,
     PlayerActionRequest,
     ReviewDraftRequest,
@@ -14680,6 +14683,87 @@ def _render_keeper_lifecycle_controls(*, session_id: str, snapshot: dict[str, An
     )
 
 
+def _render_keeper_participant_attendance_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    attendance_by_id = snapshot.get("participant_attendance") or {}
+    cards: list[str] = []
+    for participant in snapshot.get("participants") or []:
+        if (
+            not isinstance(participant, dict)
+            or str(participant.get("kind") or "") != ParticipantKind.HUMAN.value
+        ):
+            continue
+        actor_id = str(participant.get("actor_id") or "")
+        if not actor_id:
+            continue
+        display_name = str(participant.get("display_name") or actor_id)
+        attendance = attendance_by_id.get(actor_id) or {}
+        status = str(
+            attendance.get("status") or ParticipantAttendanceStatus.PRESENT.value
+        )
+        absent = status == ParticipantAttendanceStatus.ABSENT.value
+        proxy_enabled = bool(
+            attendance.get("keeper_npc_sweep_defense_proxy_enabled")
+        )
+        absence_reason = str(attendance.get("absence_reason") or "")
+        status_copy = "暂时缺席" if absent else "在场"
+        proxy_copy = (
+            "NPC 多目标扫射防御代管已开启"
+            if proxy_enabled
+            else "NPC 多目标扫射防御代管未开启"
+        )
+        mark_present_form = (
+            f"""
+            <form method="post" action="/app/sessions/{escape(session_id)}/keeper/participants/{escape(actor_id)}/attendance">
+              <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+              <input type="hidden" name="status" value="present" />
+              <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+              <button class="button-button secondary" type="submit">恢复为在场并关闭代管</button>
+            </form>
+            """
+            if absent
+            else ""
+        )
+        cards.append(
+            f"""
+            <article class="list-card">
+              <div class="list-head">
+                <h4>{escape(display_name)}</h4>
+                <span class="tag {'warn' if absent else ''}">{escape(status_copy)}</span>
+              </div>
+              <p>{escape(proxy_copy)}</p>
+              <p class="helper">缺席原因仅对 Keeper 和该调查员本人可见。代管权限只覆盖等待中的 NPC 多目标扫射“卧倒 / 不卧倒”防御回应。</p>
+              {mark_present_form}
+              <form method="post" action="/app/sessions/{escape(session_id)}/keeper/participants/{escape(actor_id)}/attendance" class="form-stack">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="status" value="absent" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                <label>Keeper 可见缺席原因
+                  <input type="text" name="absence_reason" maxlength="240" value="{escape(absence_reason, quote=True)}" placeholder="例如：临时断线，预计稍后返回" required />
+                </label>
+                <label class="checkbox-row"><input type="checkbox" name="keeper_npc_sweep_defense_proxy_enabled" value="true"{' checked' if proxy_enabled else ''} /> 允许 Keeper 仅代答 NPC 多目标扫射防御</label>
+                <button class="button-button ghost" type="submit">标记缺席并保存受限代管</button>
+              </form>
+            </article>
+            """
+        )
+    return f"""
+      <article id="keeper-participant-attendance" class="list-card keeper-attendance-control">
+        <div class="list-head">
+          <h3>调查员出席与临时防御代管</h3>
+          <span class="tag">Keeper 明确控制</span>
+        </div>
+        <p>只在真人调查员临时离席时使用。代管不能提交调查行动、检定、线索分享、AI 草稿或任何其他玩家决定。</p>
+        <div class="card-list keeper-attendance-grid">{''.join(cards) or '<p class="empty">当前没有真人调查员。</p>'}</div>
+      </article>
+    """
+
+
 def _render_keeper_purchase_controls(
     *,
     session_id: str,
@@ -16030,12 +16114,52 @@ def _render_keeper_combat_controls(
         ]
         if pending_sweep_targets:
             sweep_target_items = []
+            sweep_proxy_forms: list[str] = []
+            attendance_by_id = snapshot.get("participant_attendance") or {}
             for index, target in enumerate(pending_sweep_targets, start=1):
-                response_status = (
-                    "已由本人回应"
-                    if target.get("response_mode") is not None
-                    else "等待本人回应"
+                target_actor_id = str(target.get("target_actor_id") or "")
+                target_display_name = str(
+                    target.get("target_display_name")
+                    or target_actor_id
+                    or "目标调查员"
                 )
+                attendance = attendance_by_id.get(target_actor_id) or {}
+                absent_proxy_enabled = (
+                    str(attendance.get("status") or "")
+                    == ParticipantAttendanceStatus.ABSENT.value
+                    and bool(
+                        attendance.get(
+                            "keeper_npc_sweep_defense_proxy_enabled"
+                        )
+                    )
+                )
+                if target.get("response_mode") is not None:
+                    response_status = (
+                        "已由 Keeper 缺席防御代管回应"
+                        if target.get("response_source")
+                        == "keeper_absence_proxy"
+                        else "已由本人回应"
+                    )
+                elif absent_proxy_enabled:
+                    response_status = "等待 Keeper 缺席防御代管回应"
+                    sweep_proxy_forms.append(
+                        f"""
+                        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/combat/npc-automatic-fire-sweep/proxy-response" class="list-card form-stack">
+                          <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                          <input type="hidden" name="target_actor_id" value="{escape(target_actor_id, quote=True)}" />
+                          <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                          <h4>{escape(target_display_name)} · 缺席防御代管</h4>
+                          <p>本表单只能回应当前 NPC 多目标扫射，不能提交调查行动、检定、线索或其他玩家决定。</p>
+                          <label class="checkbox-row"><input type="checkbox" name="absence_and_proxy_confirmed" value="true" required /> Keeper 确认该调查员仍缺席，且已明确开启本次受限防御代管</label>
+                          <div class="toolbar">
+                            <button class="button-button" type="submit" name="response_mode" value="dive_for_cover">代管：卧倒寻找掩护</button>
+                            <button class="button-button secondary" type="submit" name="response_mode" value="do_not_dive">代管：不卧倒</button>
+                          </div>
+                        </form>
+                        """
+                    )
+                else:
+                    response_status = "等待本人回应"
                 transition_copy = (
                     f" · 转移 {target.get('transition_distance_feet_before') or 0} "
                     f"英尺 / 计划浪费 {target.get('transition_rounds_before') or 0} 发"
@@ -16044,7 +16168,7 @@ def _render_keeper_combat_controls(
                 )
                 sweep_target_items.append(
                     "<li>"
-                    f"{index}. {escape(str(target.get('target_display_name') or target.get('target_actor_id') or '目标调查员'))}"
+                    f"{index}. {escape(target_display_name)}"
                     f" · 分配 {escape(str(target.get('rounds_allocated') or 0))} 发"
                     f" · {escape(response_status)}{escape(transition_copy)}"
                     "</li>"
@@ -16054,8 +16178,9 @@ def _render_keeper_combat_controls(
                 <h4>等待多名目标分别回应 NPC 全自动扫射</h4>
                 <p>{escape(str(pending_npc_attack.get('npc_display_name') or current_actor_name))} 已声明按顺序扫射 {len(pending_sweep_targets)} 名调查员。</p>
                 <ul class="meta-list">{''.join(sweep_target_items)}</ul>
-                <p class="helper">每名目标只能为自己选择“卧倒寻找掩护”或“不卧倒”。所有目标回应完成前，不掷 NPC 攻击骰、不扣弹药、不结算任何 HP 或伤害；最后一名回应后才原子结算整段扫射。</p>
+                <p class="helper">默认由每名目标本人选择“卧倒寻找掩护”或“不卧倒”；只有明确缺席且已开启受限代管时，Keeper 才可代答。所有目标回应完成前，不掷 NPC 攻击骰、不扣弹药、不结算任何 HP 或伤害；最后一名回应后才原子结算整段扫射。</p>
               </div>
+              {''.join(sweep_proxy_forms)}
             """
         else:
             pending_is_firearm = (
@@ -17529,6 +17654,7 @@ def _render_keeper_workspace_page(
           <div class="surface-grid">
             {_render_keeper_scenario_resolution_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_group_skill_check_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
@@ -18586,9 +18712,12 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
             target_response_label = {
                 "dive_for_cover": "卧倒寻找掩护",
                 "do_not_dive": "不卧倒",
-            }.get(str(target.get("response_mode") or ""), "—")
+            }.get(str(target.get("response_mode") or ""))
+            target_response_copy = (
+                f"{target_response_label} · " if target_response_label else ""
+            )
             target_lines.append(
-                f"{target.get('target_display_name') or '目标'}：{target_response_label} · "
+                f"{target.get('target_display_name') or '目标'}：{target_response_copy}"
                 f"分配 {target.get('rounds_allocated') or 0} 发 / 实际 "
                 f"{target.get('rounds_fired') or 0} 发 · 命中 "
                 f"{target.get('hit_count') or 0} 发 · 伤害 "
@@ -19657,6 +19786,14 @@ def _render_investigator_supervised_combat_controls(
         for target in pending.get("sweep_targets") or []
         if isinstance(target, dict)
     ]
+    own_attendance = (view.get("participant_attendance") or {}).get(viewer_id) or {}
+    own_absent = (
+        str(own_attendance.get("status") or "")
+        == ParticipantAttendanceStatus.ABSENT.value
+    )
+    own_sweep_proxy_enabled = bool(
+        own_attendance.get("keeper_npc_sweep_defense_proxy_enabled")
+    )
     if pending and pending_sweep_targets:
         own_sweep_target = next(
             (
@@ -19684,11 +19821,38 @@ def _render_investigator_supervised_combat_controls(
                 == FirearmDefenseChoice.DIVE_FOR_COVER.value
                 else ""
             )
+            proxy_response = (
+                own_sweep_target.get("response_source") == "keeper_absence_proxy"
+            )
+            response_heading = (
+                "Keeper 已记录你的缺席防御代管回应"
+                if proxy_response
+                else "你的扫射回应已记录"
+            )
+            response_owner_copy = (
+                "Keeper 根据你已明确开启的缺席防御代管授权提交了这次选择。"
+                if proxy_response
+                else "这次选择由你本人提交。"
+            )
             action_html = f"""
               <div class="feedback-panel">
-                <h4>你的扫射回应已记录</h4>
+                <h4>{escape(response_heading)}</h4>
                 <p>你的选择：{escape(response_label)}{escape(cover_copy)}。</p>
+                <p>{escape(response_owner_copy)}</p>
                 <p class="helper">正在等待其他目标本人回应。整段扫射尚未掷 NPC 攻击骰、扣弹或结算任何伤害；你不能查看其他人的选择。</p>
+              </div>
+            """
+        elif own_absent:
+            waiting_copy = (
+                "Keeper 已获准仅代答本次 NPC 多目标扫射防御；等待 Keeper 明确确认并选择卧倒或不卧倒。"
+                if own_sweep_proxy_enabled
+                else "当前没有启用防御代管。请让 Keeper 先恢复你的在场状态，或显式开启这项受限代管。"
+            )
+            action_html = f"""
+              <div class="feedback-panel">
+                <h4>你当前被标记为缺席，不能本人提交扫射回应</h4>
+                <p>{escape(waiting_copy)}</p>
+                <p class="helper">任何代管都不能扩展到调查行动、检定、线索分享、AI 草稿或其他玩家决定。</p>
               </div>
             """
         else:
@@ -21210,6 +21374,41 @@ def _render_investigator_first_turn_human_surface(
     """
 
 
+def _render_investigator_attendance_status(
+    *,
+    viewer_id: str,
+    view: dict[str, Any],
+) -> str:
+    attendance = (view.get("participant_attendance") or {}).get(viewer_id) or {}
+    status = str(
+        attendance.get("status") or ParticipantAttendanceStatus.PRESENT.value
+    )
+    if status != ParticipantAttendanceStatus.ABSENT.value:
+        return """
+          <section class="feedback-panel">
+            <h2>你的出席状态：在场</h2>
+            <p>当前没有启用 Keeper 缺席防御代管。</p>
+          </section>
+        """
+    absence_reason = str(attendance.get("absence_reason") or "未填写公开原因")
+    proxy_enabled = bool(
+        attendance.get("keeper_npc_sweep_defense_proxy_enabled")
+    )
+    proxy_copy = (
+        "Keeper 可在你缺席时，仅代答等待中的 NPC 多目标扫射“卧倒 / 不卧倒”防御。"
+        if proxy_enabled
+        else "Keeper 未获得任何玩家行动代管权限。"
+    )
+    return f"""
+      <section class="feedback-panel">
+        <h2>你的出席状态：暂时缺席</h2>
+        <p>Keeper 记录的原因：{escape(absence_reason)}</p>
+        <p>{escape(proxy_copy)}</p>
+        <p class="helper">代管不能提交调查行动、检定、线索分享、AI 草稿或其他玩家决定。返回后请让 Keeper 先恢复你的在场状态。</p>
+      </section>
+    """
+
+
 def _render_investigator_workspace_page(
     *,
     session_id: str,
@@ -21343,6 +21542,7 @@ def _render_investigator_workspace_page(
             "</div>"
         )
         + completed_notice
+        + _render_investigator_attendance_status(viewer_id=viewer_id, view=view)
         + _render_public_scenario_resolution(view.get("scenario_resolution"))
         + _notice_block(notice)
         + _detail_block(detail)
@@ -25809,6 +26009,64 @@ async def web_app_keeper_lifecycle(
 
 
 @router.post(
+    "/sessions/{session_id}/keeper/participants/{actor_id}/attendance",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_participant_attendance(
+    session_id: str,
+    actor_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.update_keeper_participant_attendance(
+            session_id,
+            KeeperParticipantAttendanceRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                actor_id=actor_id,
+                status=_normalize_form_text(form.get("status")) or "",
+                keeper_npc_sweep_defense_proxy_enabled=(
+                    _normalize_form_text(
+                        form.get("keeper_npc_sweep_defense_proxy_enabled")
+                    )
+                    == "true"
+                ),
+                absence_reason=_normalize_form_text(form.get("absence_reason")),
+                expected_state_version=(
+                    _parse_optional_state_version(form.get("expected_state_version"))
+                    or 0
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "participant_attendance",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
     "/sessions/{session_id}/keeper/purchases",
     response_class=HTMLResponse,
 )
@@ -26813,6 +27071,64 @@ async def web_app_keeper_npc_automatic_fire_sweep_declare(
             notice=response.message,
             action_result={
                 "kind": "npc_automatic_fire_sweep_declaration",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/combat/npc-automatic-fire-sweep/proxy-response",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_npc_automatic_fire_sweep_proxy_response(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.resolve_keeper_npc_automatic_fire_sweep_proxy_response(
+            session_id,
+            KeeperNpcAutomaticFireSweepProxyResponseRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                target_actor_id=(
+                    _normalize_form_text(form.get("target_actor_id")) or ""
+                ),
+                response_mode=_normalize_form_text(form.get("response_mode")) or "",
+                expected_state_version=(
+                    _parse_optional_state_version(form.get("expected_state_version"))
+                    or 0
+                ),
+                absence_and_proxy_confirmed=(
+                    _normalize_form_text(
+                        form.get("absence_and_proxy_confirmed")
+                    )
+                    == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "npc_automatic_fire_sweep_proxy_response",
                 "payload": response.model_dump(mode="json"),
             },
         )
@@ -29356,6 +29672,20 @@ async def web_app_investigator_npc_automatic_fire_sweep_response(
                 or 0,
             ),
         )
+        response_payload = response.model_dump(mode="json")
+        for target in response_payload.get("target_results") or []:
+            if (
+                not isinstance(target, dict)
+                or str(target.get("target_actor_id") or "") == viewer_id
+            ):
+                continue
+            for private_field in (
+                "response_mode",
+                "response_source",
+                "dive_for_cover_succeeded",
+                "next_action_forfeited",
+            ):
+                target.pop(private_field, None)
         return _render_app_investigator_from_service(
             service=service,
             session_id=session_id,
@@ -29363,7 +29693,7 @@ async def web_app_investigator_npc_automatic_fire_sweep_response(
             notice=response.message,
             action_result={
                 "kind": "npc_automatic_fire_sweep_response",
-                "payload": response.model_dump(mode="json"),
+                "payload": response_payload,
             },
         )
     except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:

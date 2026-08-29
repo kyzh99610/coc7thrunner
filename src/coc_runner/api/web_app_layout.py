@@ -8635,6 +8635,12 @@ a {
 .keeper-inventory-control {
   grid-column: 1 / -1;
 }
+.keeper-attendance-control {
+  grid-column: 1 / -1;
+}
+.keeper-attendance-grid {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
 .keeper-inventory-grid {
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
 }

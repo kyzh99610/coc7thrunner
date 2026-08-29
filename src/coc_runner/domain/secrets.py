@@ -10,6 +10,9 @@ from coc_runner.domain.models import (
     KeeperPromptPriority,
     KeeperWorkflowSummary,
     KeeperWorkflowState,
+    ParticipantAttendanceState,
+    ParticipantAttendanceStatus,
+    ParticipantAttendanceView,
     QueuedKPPrompt,
     RuleGroundingSummary,
     SceneState,
@@ -367,6 +370,8 @@ def _project_combat_context_for_viewer(
         else target.model_copy(
             update={
                 "response_mode": None,
+                "response_source": None,
+                "proxy_operator_id": None,
                 "dodge_target_value": None,
                 "dodge_roll": None,
                 "dive_for_cover_succeeded": False,
@@ -482,6 +487,37 @@ def filter_session_for_viewer(
         )
         for participant in session.participants
     ]
+    participant_attendance: dict[str, ParticipantAttendanceView] = {}
+    human_actor_ids = {
+        participant.actor_id
+        for participant in session.participants
+        if participant.kind.value == "human"
+    }
+    for participant in session.participants:
+        if participant.actor_id not in human_actor_ids:
+            continue
+        attendance = session.participant_attendance.get(participant.actor_id)
+        if attendance is None:
+            attendance = ParticipantAttendanceState(
+                actor_id=participant.actor_id,
+                status=ParticipantAttendanceStatus.PRESENT,
+                updated_by_operator_id=session.keeper_id,
+                updated_at=session.created_at,
+            )
+        participant_attendance[participant.actor_id] = ParticipantAttendanceView(
+            actor_id=participant.actor_id,
+            status=attendance.status,
+            keeper_npc_sweep_defense_proxy_enabled=(
+                attendance.keeper_npc_sweep_defense_proxy_enabled
+            ),
+            absence_reason=(
+                attendance.absence_reason
+                if viewer_role == ViewerRole.KEEPER
+                or participant.actor_id == viewer_id
+                else None
+            ),
+            updated_at=attendance.updated_at,
+        )
 
     own_private_state = None
     own_character_state = None
@@ -616,6 +652,7 @@ def filter_session_for_viewer(
             viewer_role=viewer_role,
         ),
         participants=participant_summaries,
+        participant_attendance=participant_attendance,
         visible_events=visible_events,
         visible_draft_actions=visible_draft_actions,
         visible_reviewed_actions=visible_reviewed_actions,
