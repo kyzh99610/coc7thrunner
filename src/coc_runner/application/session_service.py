@@ -19,10 +19,23 @@ from coc_runner.domain.canonical_state import (
 )
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.chase import (
+    COC7_CHASE_RULE_REFERENCE,
+    COC7_CHASE_SHEET_REFERENCE,
+    ChaseActionType,
+    ChaseObstacleKind,
     ChaseOutcomeCandidate,
+    ChaseRulesProfile,
     ChaseStatus,
+    adjusted_chase_movement_rate,
+    allocate_pursuer_start_positions,
+    apply_chase_delay,
     apply_chase_gap_delta,
+    chase_action_point_budget,
+    chase_dex_tie_rank,
+    chase_outcome_meets_difficulty,
+    reset_chase_action_points,
     resolve_chase_gap_delta,
+    speed_check_movement_adjustment,
 )
 from coc_runner.domain.combat import (
     COC7_COMBAT_RULE_REFERENCE,
@@ -158,13 +171,20 @@ from coc_runner.domain.models import (
     CharacterStatEffect,
     ChaseActionRecord,
     ChaseContext,
+    ChaseDexTieBreakRecord,
+    ChaseMovementRecord,
+    ChaseObstacleState,
     ChasePursuerState,
+    ChaseQuarryMovementRecord,
+    ChaseSpeedCheckRecord,
     CombatContext,
     CombatSweepTransitionFact,
     CombatTurnEntry,
     CombinedSkillCheckSkillResult,
     CombinedSkillDevelopmentMarkResult,
     DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_CHASE_MOVEMENT_RECEIPT_ACTION_TYPE,
+    DETERMINISTIC_CHASE_SPEED_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_RECOVERY_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
@@ -585,6 +605,8 @@ _SERVER_MANAGED_PLAYER_ACTION_TYPES = frozenset(
         DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_SAN_CHECK_RECEIPT_ACTION_TYPE,
         DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE,
+        DETERMINISTIC_CHASE_SPEED_CHECK_RECEIPT_ACTION_TYPE,
+        DETERMINISTIC_CHASE_MOVEMENT_RECEIPT_ACTION_TYPE,
         INVESTIGATOR_PUSH_CHECK_REQUEST_ACTION_TYPE,
         INVESTIGATOR_CLUE_SHARE_REQUEST_ACTION_TYPE,
         KEEPER_CLUE_SHARE_APPROVAL_ACTION_TYPE,
@@ -6789,6 +6811,7 @@ class SessionService:
             ):
                 raise ConflictError(self._message("combat_context_already_active", effective_language))
             if session.chase_context is not None and session.chase_context.status in {
+                ChaseStatus.SETUP,
                 ChaseStatus.ACTIVE,
                 ChaseStatus.AWAITING_KEEPER_RESOLUTION,
             }:
@@ -7345,6 +7368,7 @@ class SessionService:
             ):
                 raise ValueError(self._message("chase_combat_active", effective_language))
             if session.chase_context is not None and session.chase_context.status in {
+                ChaseStatus.SETUP,
                 ChaseStatus.ACTIVE,
                 ChaseStatus.AWAITING_KEEPER_RESOLUTION,
             }:
@@ -7389,14 +7413,46 @@ class SessionService:
                         actor_id=actor_id,
                         display_name=participant.display_name,
                         movement_rate=participant.character.movement_rate,
+                        dexterity=participant.character.attributes.dexterity,
+                        constitution=participant.character.attributes.constitution,
+                        movement_actions_per_round=(
+                            0
+                            if request.rules_profile == ChaseRulesProfile.POSITIONED_COC7
+                            else 1
+                        ),
+                        movement_actions_remaining=(
+                            0
+                            if request.rules_profile == ChaseRulesProfile.POSITIONED_COC7
+                            else 1
+                        ),
                     )
                 )
 
             current_time = datetime.now(timezone.utc)
+            quarry_adjusted_movement_rate = adjusted_chase_movement_rate(
+                base_movement_rate=request.quarry_movement_rate,
+                speed_check_adjustment=request.quarry_speed_check_adjustment,
+            )
+            obstacles = (
+                [
+                    ChaseObstacleState(
+                        label=request.obstacle_label,
+                        kind=request.obstacle_kind,
+                        difficulty=request.difficulty,
+                    )
+                ]
+                if request.rules_profile == ChaseRulesProfile.POSITIONED_COC7
+                else []
+            )
             session.chase_context = ChaseContext(
+                rules_profile=request.rules_profile,
                 quarry_id=request.quarry_id,
                 quarry_name=quarry_name,
                 quarry_movement_rate=request.quarry_movement_rate,
+                quarry_adjusted_movement_rate=quarry_adjusted_movement_rate,
+                quarry_speed_check_adjustment=request.quarry_speed_check_adjustment,
+                quarry_dexterity=request.quarry_dexterity,
+                quarry_position=request.starting_lead,
                 pursuers=pursuers,
                 starting_lead=request.starting_lead,
                 current_gap=request.starting_lead,
@@ -7404,6 +7460,12 @@ class SessionService:
                 difficulty=request.difficulty,
                 obstacle_label=request.obstacle_label,
                 max_rounds=request.max_rounds,
+                obstacles=obstacles,
+                status=(
+                    ChaseStatus.SETUP
+                    if request.rules_profile == ChaseRulesProfile.POSITIONED_COC7
+                    else ChaseStatus.ACTIVE
+                ),
                 started_at=current_time,
             )
             self._append_audit_log(
@@ -7418,6 +7480,12 @@ class SessionService:
                     "pursuer_actor_ids": list(request.pursuer_actor_ids),
                     "starting_lead": request.starting_lead,
                     "escape_threshold": request.escape_threshold,
+                    "rules_profile": request.rules_profile.value,
+                    "quarry_speed_check_adjustment": (
+                        request.quarry_speed_check_adjustment
+                    ),
+                    "rule_reference": COC7_CHASE_RULE_REFERENCE,
+                    "character_sheet_reference": COC7_CHASE_SHEET_REFERENCE,
                 },
             )
             session.state_version += 1
@@ -7499,7 +7567,12 @@ class SessionService:
             chase = session.chase_context
             if chase is None:
                 raise ValueError(self._message("chase_missing", effective_language))
-            if chase.status != ChaseStatus.ACTIVE:
+            valid_statuses = (
+                {ChaseStatus.SETUP, ChaseStatus.ACTIVE}
+                if chase.rules_profile == ChaseRulesProfile.POSITIONED_COC7
+                else {ChaseStatus.ACTIVE}
+            )
+            if chase.status not in valid_statuses:
                 raise ValueError(self._message("chase_waiting_for_keeper", effective_language))
             pursuer = next(
                 (entry for entry in chase.pursuers if entry.actor_id == request.actor_id),
@@ -7507,7 +7580,10 @@ class SessionService:
             )
             if pursuer is None:
                 raise PermissionError(self._message("chase_actor_not_pursuer", effective_language))
-            if request.actor_id in chase.acted_actor_ids:
+            if (
+                chase.status == ChaseStatus.ACTIVE
+                and request.actor_id in chase.acted_actor_ids
+            ):
                 raise ConflictError(self._message("chase_actor_already_acted", effective_language))
 
             expected_version = self._resolve_mutation_expected_version(
@@ -7515,7 +7591,18 @@ class SessionService:
                 request.expected_state_version,
                 language=effective_language,
             )
-            normalized_skill_name = request.skill_name.strip()
+            if chase.rules_profile == ChaseRulesProfile.POSITIONED_COC7:
+                return self._perform_positioned_investigator_chase_action(
+                    session=session,
+                    participant=participant,
+                    pursuer=pursuer,
+                    chase=chase,
+                    request=request,
+                    expected_version=expected_version,
+                    language=effective_language,
+                )
+
+            normalized_skill_name = (request.skill_name or "").strip()
             character_state = session.character_states.get(request.actor_id)
             skill_scores = self._current_skill_scores(participant, character_state)
             if normalized_skill_name not in skill_scores:
@@ -7676,6 +7763,812 @@ class SessionService:
                 )
             ) from exc
 
+    def _perform_positioned_investigator_chase_action(
+        self,
+        *,
+        session: SessionState,
+        participant: SessionParticipant,
+        pursuer: ChasePursuerState,
+        chase: ChaseContext,
+        request: InvestigatorChaseActionRequest,
+        expected_version: int,
+        language: LanguagePreference,
+    ) -> InvestigatorChaseActionResponse:
+        if chase.status == ChaseStatus.SETUP:
+            return self._perform_positioned_chase_speed_check(
+                session=session,
+                participant=participant,
+                pursuer=pursuer,
+                chase=chase,
+                request=request,
+                expected_version=expected_version,
+                language=language,
+            )
+        if request.action_type not in {
+            ChaseActionType.MOVE,
+            ChaseActionType.END_TURN,
+        }:
+            raise ValueError(self._message("chase_move_action_required", language))
+        return self._perform_positioned_chase_movement(
+            session=session,
+            participant=participant,
+            pursuer=pursuer,
+            chase=chase,
+            request=request,
+            expected_version=expected_version,
+            language=language,
+        )
+
+    def _perform_positioned_chase_speed_check(
+        self,
+        *,
+        session: SessionState,
+        participant: SessionParticipant,
+        pursuer: ChasePursuerState,
+        chase: ChaseContext,
+        request: InvestigatorChaseActionRequest,
+        expected_version: int,
+        language: LanguagePreference,
+    ) -> InvestigatorChaseActionResponse:
+        if request.action_type != ChaseActionType.SPEED_CHECK:
+            raise ValueError(self._message("chase_speed_check_required", language))
+        if pursuer.speed_check_roll is not None:
+            raise ConflictError(self._message("chase_speed_check_already_recorded", language))
+
+        current_time = datetime.now(timezone.utc)
+        check_label = self._attribute_check_label("constitution")
+        target_value = pursuer.constitution
+        dice_result = self._execute_dice_check(
+            session_id=session.session_id,
+            actor_id=request.actor_id,
+            check_kind=DiceCheckKind.ATTRIBUTE,
+            label=check_label,
+            target_value=target_value,
+            language=language,
+        )
+        movement_adjustment = speed_check_movement_adjustment(
+            dice_result.roll.outcome
+        )
+        adjusted_movement_rate = adjusted_chase_movement_rate(
+            base_movement_rate=pursuer.movement_rate,
+            speed_check_adjustment=movement_adjustment,
+        )
+        gap_before_setup_transition = chase.current_gap
+        quarry_movement_count_before = len(chase.quarry_movement_history)
+        pursuer.speed_check_roll = dice_result.roll
+        pursuer.speed_check_adjustment = movement_adjustment
+        pursuer.adjusted_movement_rate = adjusted_movement_rate
+        if all(entry.speed_check_roll is not None for entry in chase.pursuers):
+            self._finalize_positioned_chase_setup(
+                chase,
+                session_id=session.session_id,
+                language=language,
+                current_time=current_time,
+            )
+        setup_completed = chase.status != ChaseStatus.SETUP
+        quarry_movement_triggered = (
+            len(chase.quarry_movement_history) > quarry_movement_count_before
+        )
+
+        authoritative_event, authoritative_action = (
+            self._record_investigator_rule_check_receipt(
+                session=session,
+                actor_id=request.actor_id,
+                check_kind=DiceCheckKind.ATTRIBUTE,
+                check_label=check_label,
+                target_value=target_value,
+                dice_result=dice_result,
+                source_player_action_id=None,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                language=language,
+                current_time=current_time,
+                receipt_action_type=DETERMINISTIC_CHASE_SPEED_CHECK_RECEIPT_ACTION_TYPE,
+                structured_action_updates={
+                    "chase_id": chase.chase_id,
+                    "rules_profile": chase.rules_profile.value,
+                    "base_movement_rate": pursuer.movement_rate,
+                    "speed_check_adjustment": movement_adjustment,
+                    "adjusted_movement_rate": adjusted_movement_rate,
+                    "qualified": pursuer.qualified,
+                    "chase_status": chase.status.value,
+                    "gap_before": gap_before_setup_transition,
+                    "gap_after": chase.current_gap,
+                    "quarry_movement_triggered": quarry_movement_triggered,
+                    "dexterity_tie_break_roll_count": len(
+                        chase.dexterity_tie_break_history
+                    ),
+                    "rule_reference": COC7_CHASE_RULE_REFERENCE,
+                    "character_sheet_reference": COC7_CHASE_SHEET_REFERENCE,
+                    "keeper_resolution_required": chase.outcome_candidate is not None,
+                },
+                receipt_text_override=(
+                    f"{participant.display_name}完成追逐速度检定："
+                    f"MOV {pursuer.movement_rate} → {adjusted_movement_rate}。"
+                    + (
+                        "全部速度检定已完成；位置、行动点与 DEX 顺序已经确定"
+                        + (
+                            "（同 DEX 已按对抗检定处理）。"
+                            if chase.dexterity_tie_break_history
+                            else "。"
+                        )
+                        if setup_completed
+                        else "位置与行动点仅在全部追逐者完成后确定。"
+                    )
+                    if language == LanguagePreference.ZH_CN
+                    else (
+                        f"{participant.display_name} completed the chase speed check: "
+                        f"MOV {pursuer.movement_rate} -> {adjusted_movement_rate}. "
+                        + (
+                            "All speed checks are complete; positions, action points, "
+                            "and DEX order are assigned"
+                            + (
+                                " using opposed checks for equal DEX."
+                                if chase.dexterity_tie_break_history
+                                else "."
+                            )
+                            if setup_completed
+                            else (
+                                "Positions and action points are assigned after every "
+                                "pursuer checks."
+                            )
+                        )
+                    )
+                ),
+            )
+        )
+        chase.speed_check_history.append(
+            ChaseSpeedCheckRecord(
+                receipt_action_id=authoritative_action.action_id,
+                actor_id=request.actor_id,
+                display_name=participant.display_name,
+                base_movement_rate=pursuer.movement_rate,
+                roll=dice_result.roll,
+                movement_adjustment=movement_adjustment,
+                adjusted_movement_rate=adjusted_movement_rate,
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_chase_speed_check",
+            language=language,
+        )
+        return InvestigatorChaseActionResponse(
+            message=self._message("chase_speed_check_recorded", language),
+            session_id=session.session_id,
+            viewer_id=request.actor_id,
+            state_version=session.state_version,
+            language_preference=language,
+            action_type=ChaseActionType.SPEED_CHECK,
+            skill_name=check_label,
+            skill_value=target_value,
+            roll=dice_result.roll,
+            effective_success=dice_result.success,
+            gap_before=gap_before_setup_transition,
+            gap_delta=chase.current_gap - gap_before_setup_transition,
+            gap_after=chase.current_gap,
+            position_before=pursuer.position,
+            position_after=pursuer.position,
+            movement_actions_remaining=pursuer.movement_actions_remaining,
+            chase_context=chase,
+            authoritative_event=authoritative_event,
+            authoritative_action=authoritative_action,
+        )
+
+    def _finalize_positioned_chase_setup(
+        self,
+        chase: ChaseContext,
+        *,
+        session_id: str,
+        language: LanguagePreference,
+        current_time: datetime,
+    ) -> None:
+        quarry_rate = int(chase.quarry_adjusted_movement_rate or chase.quarry_movement_rate)
+        for entry in chase.pursuers:
+            entry.qualified = int(entry.adjusted_movement_rate or entry.movement_rate) >= quarry_rate
+            if not entry.qualified:
+                entry.movement_actions_per_round = 0
+                entry.movement_actions_remaining = 0
+
+        qualified = [entry for entry in chase.pursuers if entry.qualified]
+        if not qualified:
+            chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
+            chase.outcome_candidate = ChaseOutcomeCandidate.ESCAPED
+            chase.outcome_reason = "speed_gap"
+            chase.turn_order_actor_ids = []
+            chase.current_turn_actor_id = None
+            return
+
+        positions = allocate_pursuer_start_positions(
+            {
+                entry.actor_id: int(
+                    entry.adjusted_movement_rate or entry.movement_rate
+                )
+                for entry in qualified
+            }
+        )
+        slowest_rate = min(
+            [quarry_rate]
+            + [
+                int(entry.adjusted_movement_rate or entry.movement_rate)
+                for entry in qualified
+            ]
+        )
+        chase.slowest_adjusted_movement_rate = slowest_rate
+        chase.quarry_movement_actions_per_round = chase_action_point_budget(
+            adjusted_movement_rate=quarry_rate,
+            slowest_adjusted_movement_rate=slowest_rate,
+        )
+        for entry in qualified:
+            entry.position = positions[entry.actor_id]
+            entry.movement_actions_per_round = chase_action_point_budget(
+                adjusted_movement_rate=int(
+                    entry.adjusted_movement_rate or entry.movement_rate
+                ),
+                slowest_adjusted_movement_rate=slowest_rate,
+            )
+            entry.movement_actions_remaining = entry.movement_actions_per_round
+        leading_position = max(entry.position for entry in qualified)
+        chase.quarry_position = leading_position + chase.starting_lead
+        chase.current_gap = chase.starting_lead
+        for obstacle in chase.obstacles:
+            obstacle.position = leading_position + 1
+        dexterity_by_actor_id = {
+            entry.actor_id: entry.dexterity for entry in qualified
+        }
+        dexterity_by_actor_id[chase.quarry_id] = chase.quarry_dexterity
+        display_name_by_actor_id = {
+            entry.actor_id: entry.display_name for entry in qualified
+        }
+        display_name_by_actor_id[chase.quarry_id] = chase.quarry_name
+        chase.turn_order_actor_ids = []
+        for dexterity in sorted(set(dexterity_by_actor_id.values()), reverse=True):
+            tied_actor_ids = sorted(
+                actor_id
+                for actor_id, actor_dexterity in dexterity_by_actor_id.items()
+                if actor_dexterity == dexterity
+            )
+            if len(tied_actor_ids) == 1:
+                chase.turn_order_actor_ids.extend(tied_actor_ids)
+                continue
+            chase.turn_order_actor_ids.extend(
+                self._resolve_positioned_chase_dex_tie(
+                    chase=chase,
+                    session_id=session_id,
+                    language=language,
+                    dexterity=dexterity,
+                    actor_ids=tied_actor_ids,
+                    display_name_by_actor_id=display_name_by_actor_id,
+                    current_time=current_time,
+                )
+            )
+        chase.acted_actor_ids = []
+        chase.current_turn_actor_id = None
+        chase.status = ChaseStatus.ACTIVE
+        self._advance_positioned_chase_turn(chase)
+
+    def _resolve_positioned_chase_dex_tie(
+        self,
+        *,
+        chase: ChaseContext,
+        session_id: str,
+        language: LanguagePreference,
+        dexterity: int,
+        actor_ids: list[str],
+        display_name_by_actor_id: dict[str, str],
+        current_time: datetime,
+    ) -> list[str]:
+        attempts_by_actor_id = {actor_id: 0 for actor_id in actor_ids}
+
+        def resolve_group(tied_actor_ids: list[str]) -> list[str]:
+            if len(tied_actor_ids) == 1:
+                return tied_actor_ids
+            rank_groups: dict[int, list[str]] = {}
+            for actor_id in sorted(tied_actor_ids):
+                attempts_by_actor_id[actor_id] += 1
+                attempt = attempts_by_actor_id[actor_id]
+                if attempt > 20:
+                    raise ValueError(
+                        self._message("chase_dex_tie_unresolved", language)
+                    )
+                dice_result = self._execute_dice_check(
+                    session_id=session_id,
+                    actor_id=actor_id,
+                    check_kind=DiceCheckKind.ATTRIBUTE,
+                    label=(
+                        "追逐 DEX 平手对抗"
+                        if language == LanguagePreference.ZH_CN
+                        else "Chase equal-DEX opposed check"
+                    ),
+                    target_value=dexterity,
+                    language=language,
+                )
+                chase.dexterity_tie_break_history.append(
+                    ChaseDexTieBreakRecord(
+                        actor_id=actor_id,
+                        display_name=display_name_by_actor_id[actor_id],
+                        dexterity=dexterity,
+                        attempt=attempt,
+                        roll=dice_result.roll,
+                        created_at=current_time,
+                    )
+                )
+                rank_groups.setdefault(
+                    chase_dex_tie_rank(dice_result.roll.outcome), []
+                ).append(actor_id)
+
+            ordered: list[str] = []
+            for rank in sorted(rank_groups, reverse=True):
+                ranked_actor_ids = rank_groups[rank]
+                ordered.extend(
+                    ranked_actor_ids
+                    if len(ranked_actor_ids) == 1
+                    else resolve_group(ranked_actor_ids)
+                )
+            return ordered
+
+        return resolve_group(actor_ids)
+
+    def _perform_positioned_chase_movement(
+        self,
+        *,
+        session: SessionState,
+        participant: SessionParticipant,
+        pursuer: ChasePursuerState,
+        chase: ChaseContext,
+        request: InvestigatorChaseActionRequest,
+        expected_version: int,
+        language: LanguagePreference,
+    ) -> InvestigatorChaseActionResponse:
+        if not pursuer.qualified:
+            raise PermissionError(self._message("chase_actor_not_qualified", language))
+        if chase.current_turn_actor_id != request.actor_id:
+            raise ConflictError(
+                self._message(
+                    "chase_not_actor_turn",
+                    language,
+                    actor_id=chase.current_turn_actor_id or "—",
+                )
+            )
+        ending_turn = request.action_type == ChaseActionType.END_TURN
+        requested_positions = request.positions_to_move
+        cautious_action_points = request.cautious_action_points
+        if requested_positions == 0 and cautious_action_points:
+            raise ValueError(self._message("chase_cautious_requires_obstacle", language))
+        if requested_positions + cautious_action_points > pursuer.movement_actions_remaining:
+            raise ValueError(self._message("chase_insufficient_actions", language))
+
+        uncleared_obstacles = sorted(
+            (
+                obstacle
+                for obstacle in chase.obstacles
+                if request.actor_id not in obstacle.cleared_by_actor_ids
+                and pursuer.position < obstacle.position <= pursuer.position + requested_positions
+            ),
+            key=lambda item: item.position,
+        )
+        if len(uncleared_obstacles) > 1:
+            raise ValueError(self._message("chase_one_obstacle_per_action", language))
+        obstacle = uncleared_obstacles[0] if uncleared_obstacles else None
+        if cautious_action_points and obstacle is None:
+            raise ValueError(self._message("chase_cautious_requires_obstacle", language))
+        if (
+            cautious_action_points
+            and obstacle is not None
+            and obstacle.kind != ChaseObstacleKind.HAZARD
+        ):
+            raise ValueError(self._message("chase_cautious_hazard_only", language))
+
+        normalized_skill_name: str | None = None
+        skill_value: int | None = None
+        dice_result: DiceExecutionResult | None = None
+        effective_success: bool | None = None
+        delay_actions = 0
+        barrier_blocked = False
+        if obstacle is not None:
+            normalized_skill_name = (request.skill_name or "").strip()
+            if not normalized_skill_name:
+                raise ValueError(self._message("chase_obstacle_skill_required", language))
+            character_state = session.character_states.get(request.actor_id)
+            skill_scores = self._current_skill_scores(participant, character_state)
+            if normalized_skill_name not in skill_scores:
+                raise ValueError(
+                    self._message(
+                        "skill_check_skill_not_found",
+                        language,
+                        skill_name=normalized_skill_name,
+                    )
+                )
+            skill_value = int(skill_scores[normalized_skill_name])
+            if skill_value < 1:
+                raise ValueError(self._message("chase_skill_unusable", language))
+            dice_result = self._execute_dice_check(
+                session_id=session.session_id,
+                actor_id=request.actor_id,
+                check_kind=DiceCheckKind.SKILL,
+                label=normalized_skill_name,
+                target_value=skill_value,
+                language=language,
+                bonus_dice=cautious_action_points,
+            )
+            effective_success = chase_outcome_meets_difficulty(
+                dice_result.roll.outcome,
+                obstacle.difficulty,
+            )
+            if not effective_success:
+                delay_actions = int(roll_damage_expression("1d3"))
+                barrier_blocked = obstacle.kind == ChaseObstacleKind.BARRIER
+
+        current_time = datetime.now(timezone.utc)
+        action_round = chase.round_number
+        gap_before = chase.current_gap
+        position_before = pursuer.position
+        movement_actions_before = pursuer.movement_actions_remaining
+        movement_actions_forfeited = 0
+        if ending_turn:
+            moved_positions = 0
+            movement_actions_spent = 0
+            movement_actions_forfeited = movement_actions_before
+            pursuer.movement_actions_remaining = 0
+        elif obstacle is None:
+            moved_positions = requested_positions
+            movement_actions_spent = requested_positions
+        else:
+            steps_to_obstacle = obstacle.position - position_before
+            movement_actions_spent = steps_to_obstacle + cautious_action_points
+            if effective_success:
+                moved_positions = requested_positions
+                movement_actions_spent = requested_positions + cautious_action_points
+            elif obstacle.kind == ChaseObstacleKind.HAZARD:
+                moved_positions = steps_to_obstacle
+            else:
+                moved_positions = steps_to_obstacle - 1
+
+        pursuer.position += moved_positions
+        if not ending_turn:
+            pursuer.movement_actions_remaining -= movement_actions_spent
+        if delay_actions and not ending_turn:
+            (
+                pursuer.movement_actions_remaining,
+                pursuer.delayed_movement_actions,
+            ) = apply_chase_delay(
+                movement_actions_remaining=pursuer.movement_actions_remaining,
+                delayed_movement_actions=pursuer.delayed_movement_actions,
+                delay=delay_actions,
+            )
+        if obstacle is not None and (
+            effective_success or obstacle.kind == ChaseObstacleKind.HAZARD
+        ):
+            obstacle.cleared_by_actor_ids.append(request.actor_id)
+
+        movement_actions_after_action = pursuer.movement_actions_remaining
+        turn_completed = ending_turn or movement_actions_after_action == 0
+        if turn_completed and request.actor_id not in chase.acted_actor_ids:
+            chase.acted_actor_ids.append(request.actor_id)
+        if pursuer.position >= chase.quarry_position:
+            if request.actor_id not in chase.acted_actor_ids:
+                chase.acted_actor_ids.append(request.actor_id)
+            chase.current_gap = 0
+            chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
+            chase.outcome_candidate = ChaseOutcomeCandidate.CAUGHT
+            chase.outcome_reason = "gap_threshold"
+            chase.current_turn_actor_id = None
+        else:
+            self._update_positioned_chase_gap(chase)
+            if turn_completed:
+                self._advance_positioned_chase_turn(chase)
+        gap_after = chase.current_gap
+
+        receipt_updates = {
+            "chase_id": chase.chase_id,
+            "chase_round": action_round,
+            "action_type": request.action_type.value,
+            "rules_profile": chase.rules_profile.value,
+            "position_before": position_before,
+            "position_after": pursuer.position,
+            "requested_positions": requested_positions,
+            "moved_positions": moved_positions,
+            "movement_actions_before": movement_actions_before,
+            "movement_actions_spent": movement_actions_spent,
+            "movement_actions_remaining": movement_actions_after_action,
+            "movement_actions_forfeited": movement_actions_forfeited,
+            "cautious_action_points": cautious_action_points,
+            "delay_actions": delay_actions,
+            "barrier_blocked": barrier_blocked,
+            "gap_before": gap_before,
+            "gap_after": gap_after,
+            "quarry_position": chase.quarry_position,
+            "outcome_candidate": (
+                chase.outcome_candidate.value
+                if chase.outcome_candidate is not None
+                else None
+            ),
+            "keeper_resolution_required": chase.outcome_candidate is not None,
+            "rule_reference": COC7_CHASE_RULE_REFERENCE,
+            "character_sheet_reference": COC7_CHASE_SHEET_REFERENCE,
+        }
+        if obstacle is not None:
+            receipt_updates.update(
+                {
+                    "obstacle_id": obstacle.obstacle_id,
+                    "obstacle_label": obstacle.label,
+                    "obstacle_kind": obstacle.kind.value,
+                    "difficulty": obstacle.difficulty.value,
+                    "effective_success": effective_success,
+                    "damage_review_required": not bool(effective_success),
+                }
+            )
+
+        if dice_result is not None and normalized_skill_name is not None and skill_value is not None:
+            authoritative_event, authoritative_action = (
+                self._record_investigator_rule_check_receipt(
+                    session=session,
+                    actor_id=request.actor_id,
+                    check_kind=DiceCheckKind.SKILL,
+                    check_label=normalized_skill_name,
+                    target_value=skill_value,
+                    dice_result=dice_result,
+                    source_player_action_id=None,
+                    visibility_scope=VisibilityScope.PUBLIC,
+                    visible_to=[],
+                    language=language,
+                    current_time=current_time,
+                    receipt_action_type=DETERMINISTIC_CHASE_MOVEMENT_RECEIPT_ACTION_TYPE,
+                    structured_action_updates=receipt_updates,
+                    development_check_succeeded=effective_success,
+                    receipt_text_override=self._positioned_chase_movement_text(
+                        participant=participant,
+                        moved_positions=moved_positions,
+                        obstacle=obstacle,
+                        effective_success=effective_success,
+                        barrier_blocked=barrier_blocked,
+                        language=language,
+                    ),
+                )
+            )
+        else:
+            authoritative_event, authoritative_action = (
+                self._record_positioned_chase_movement_receipt(
+                    session=session,
+                    participant=participant,
+                    structured_action=receipt_updates,
+                    moved_positions=moved_positions,
+                    language=language,
+                    current_time=current_time,
+                )
+            )
+
+        chase.movement_history.append(
+            ChaseMovementRecord(
+                receipt_action_id=authoritative_action.action_id,
+                actor_id=request.actor_id,
+                display_name=participant.display_name,
+                action_type=request.action_type,
+                round_number=int(receipt_updates["chase_round"]),
+                position_before=position_before,
+                position_after=pursuer.position,
+                requested_positions=requested_positions,
+                moved_positions=moved_positions,
+                movement_actions_before=movement_actions_before,
+                movement_actions_spent=movement_actions_spent,
+                movement_actions_remaining=movement_actions_after_action,
+                movement_actions_forfeited=movement_actions_forfeited,
+                cautious_action_points=cautious_action_points,
+                obstacle_id=obstacle.obstacle_id if obstacle is not None else None,
+                obstacle_kind=obstacle.kind if obstacle is not None else None,
+                skill_name=normalized_skill_name,
+                skill_value=skill_value,
+                roll=dice_result.roll if dice_result is not None else None,
+                effective_success=effective_success,
+                delay_actions=delay_actions,
+                barrier_blocked=barrier_blocked,
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_positioned_chase_movement",
+            language=language,
+        )
+        return InvestigatorChaseActionResponse(
+            message=self._message(
+                "chase_turn_ended" if ending_turn else "chase_movement_recorded",
+                language,
+            ),
+            session_id=session.session_id,
+            viewer_id=request.actor_id,
+            state_version=session.state_version,
+            language_preference=language,
+            action_type=request.action_type,
+            skill_name=normalized_skill_name,
+            skill_value=skill_value,
+            roll=dice_result.roll if dice_result is not None else None,
+            effective_success=effective_success,
+            gap_before=gap_before,
+            gap_delta=gap_after - gap_before,
+            gap_after=gap_after,
+            position_before=position_before,
+            position_after=pursuer.position,
+            movement_actions_spent=movement_actions_spent,
+            movement_actions_remaining=movement_actions_after_action,
+            movement_actions_forfeited=movement_actions_forfeited,
+            delay_actions=delay_actions,
+            barrier_blocked=barrier_blocked,
+            chase_context=chase,
+            authoritative_event=authoritative_event,
+            authoritative_action=authoritative_action,
+        )
+
+    @staticmethod
+    def _positioned_chase_movement_text(
+        *,
+        participant: SessionParticipant,
+        moved_positions: int,
+        obstacle: ChaseObstacleState,
+        effective_success: bool | None,
+        barrier_blocked: bool,
+        language: LanguagePreference,
+    ) -> str:
+        if language == LanguagePreference.ZH_CN:
+            result = "通过" if effective_success else "未通过"
+            blocked = "，仍被障碍阻挡" if barrier_blocked else ""
+            return (
+                f"{participant.display_name}尝试处理“{obstacle.label}”：{result}{blocked}；"
+                f"本次前进 {moved_positions} 处。确定性结果已记录，伤害叙事仍由 Keeper 裁定。"
+            )
+        result = "cleared" if effective_success else "failed"
+        blocked = " and remains blocked" if barrier_blocked else ""
+        return (
+            f"{participant.display_name} {result} {obstacle.label}{blocked}; "
+            f"moved {moved_positions} location(s). The deterministic result is recorded; "
+            "the Keeper still adjudicates any damage narrative."
+        )
+
+    def _record_positioned_chase_movement_receipt(
+        self,
+        *,
+        session: SessionState,
+        participant: SessionParticipant,
+        structured_action: dict[str, Any],
+        moved_positions: int,
+        language: LanguagePreference,
+        current_time: datetime,
+    ) -> tuple[SessionEvent, AuthoritativeAction]:
+        ending_turn = structured_action.get("action_type") == ChaseActionType.END_TURN.value
+        if ending_turn:
+            forfeited = int(structured_action.get("movement_actions_forfeited") or 0)
+            text = (
+                f"{participant.display_name}结束本轮追逐行动，放弃剩余 {forfeited} 个行动点。"
+                if language == LanguagePreference.ZH_CN
+                else (
+                    f"{participant.display_name} ended the chase turn and forfeited "
+                    f"{forfeited} remaining action point(s)."
+                )
+            )
+        else:
+            text = (
+                f"{participant.display_name}在追逐中前进 {moved_positions} 处；位置与行动点已记录。"
+                if language == LanguagePreference.ZH_CN
+                else (
+                    f"{participant.display_name} moved {moved_positions} location(s) in the chase; "
+                    "position and action points were recorded."
+                )
+            )
+        authoritative_action = self._build_authoritative_action(
+            source_type=AuthoritativeActionSource.HUMAN_PLAYER,
+            actor_id=participant.actor_id,
+            actor_type=ActorType.INVESTIGATOR,
+            visibility_scope=VisibilityScope.PUBLIC,
+            visible_to=[],
+            text=text,
+            structured_action={
+                "type": DETERMINISTIC_CHASE_MOVEMENT_RECEIPT_ACTION_TYPE,
+                "receipt_version": 1,
+                "deterministic_rule_receipt": True,
+                "narrative_consequence_applied": False,
+                **structured_action,
+            },
+            effects=ActionEffects(),
+            effect_contract_origin=EffectContractOrigin.EXPLICIT,
+            rules_grounding=None,
+            language_preference=language,
+            created_at=current_time,
+        )
+        authoritative_event = self._append_authoritative_fact(
+            session=session,
+            authoritative_action=authoritative_action,
+            event_type=EventType.PLAYER_ACTION,
+            current_time=current_time,
+        )
+        return authoritative_event, authoritative_action
+
+    @staticmethod
+    def _update_positioned_chase_gap(chase: ChaseContext) -> None:
+        qualified_positions = [
+            entry.position for entry in chase.pursuers if entry.qualified
+        ]
+        if not qualified_positions:
+            chase.current_gap = chase.escape_threshold
+            return
+        chase.current_gap = max(
+            0,
+            min(
+                chase.escape_threshold,
+                chase.quarry_position - max(qualified_positions),
+            ),
+        )
+
+    def _advance_positioned_chase_turn(self, chase: ChaseContext) -> None:
+        pursuer_by_actor_id = {
+            entry.actor_id: entry for entry in chase.pursuers if entry.qualified
+        }
+        chase.current_turn_actor_id = None
+        while chase.status == ChaseStatus.ACTIVE:
+            next_actor_id = next(
+                (
+                    actor_id
+                    for actor_id in chase.turn_order_actor_ids
+                    if actor_id not in chase.acted_actor_ids
+                    and (
+                        actor_id == chase.quarry_id
+                        or pursuer_by_actor_id[actor_id].movement_actions_remaining > 0
+                    )
+                ),
+                None,
+            )
+            if next_actor_id == chase.quarry_id:
+                position_before = chase.quarry_position
+                chase.quarry_position += chase.quarry_movement_actions_per_round
+                chase.acted_actor_ids.append(chase.quarry_id)
+                chase.quarry_movement_history.append(
+                    ChaseQuarryMovementRecord(
+                        round_number=chase.round_number,
+                        position_before=position_before,
+                        position_after=chase.quarry_position,
+                        movement_actions_spent=chase.quarry_movement_actions_per_round,
+                    )
+                )
+                self._update_positioned_chase_gap(chase)
+                if chase.current_gap >= chase.escape_threshold:
+                    chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
+                    chase.outcome_candidate = ChaseOutcomeCandidate.ESCAPED
+                    chase.outcome_reason = "gap_threshold"
+                    chase.current_turn_actor_id = None
+                    return
+                continue
+            if next_actor_id is not None:
+                chase.current_turn_actor_id = next_actor_id
+                return
+
+            if chase.round_number >= chase.max_rounds:
+                chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
+                chase.outcome_candidate = ChaseOutcomeCandidate.ESCAPED
+                chase.outcome_reason = "round_limit"
+                chase.current_turn_actor_id = None
+                return
+
+            chase.round_number += 1
+            chase.acted_actor_ids = []
+            for entry in chase.pursuers:
+                if not entry.qualified:
+                    continue
+                (
+                    entry.movement_actions_remaining,
+                    entry.delayed_movement_actions,
+                ) = reset_chase_action_points(
+                    movement_actions_per_round=entry.movement_actions_per_round,
+                    delayed_movement_actions=entry.delayed_movement_actions,
+                )
+                if entry.movement_actions_remaining == 0:
+                    chase.acted_actor_ids.append(entry.actor_id)
+
     def decide_chase_outcome(
         self,
         session_id: str,
@@ -7745,16 +8638,52 @@ class SessionService:
                     raise ValueError(self._message("chase_no_candidate", effective_language))
                 if chase.round_number >= 20:
                     raise ValueError(self._message("chase_max_rounds_reached", effective_language))
-                chase.status = ChaseStatus.ACTIVE
-                chase.outcome_candidate = None
-                chase.outcome_reason = None
-                chase.current_gap = max(
-                    1,
-                    min(chase.escape_threshold - 1, chase.current_gap),
-                )
-                chase.round_number += 1
-                chase.max_rounds = max(chase.max_rounds, chase.round_number)
-                chase.acted_actor_ids = []
+                if chase.rules_profile == ChaseRulesProfile.POSITIONED_COC7:
+                    if not any(entry.qualified for entry in chase.pursuers):
+                        raise ValueError(
+                            self._message("chase_speed_gap_cannot_continue", effective_language)
+                        )
+                    leading_position = max(
+                        entry.position for entry in chase.pursuers if entry.qualified
+                    )
+                    if chase.outcome_candidate == ChaseOutcomeCandidate.CAUGHT:
+                        chase.quarry_position = leading_position + 1
+                    else:
+                        chase.quarry_position = (
+                            leading_position + chase.escape_threshold - 1
+                        )
+                    chase.status = ChaseStatus.ACTIVE
+                    chase.outcome_candidate = None
+                    chase.outcome_reason = None
+                    chase.round_number += 1
+                    chase.max_rounds = max(chase.max_rounds, chase.round_number)
+                    chase.acted_actor_ids = []
+                    for entry in chase.pursuers:
+                        if not entry.qualified:
+                            continue
+                        (
+                            entry.movement_actions_remaining,
+                            entry.delayed_movement_actions,
+                        ) = reset_chase_action_points(
+                            movement_actions_per_round=entry.movement_actions_per_round,
+                            delayed_movement_actions=entry.delayed_movement_actions,
+                        )
+                        if entry.movement_actions_remaining == 0:
+                            chase.acted_actor_ids.append(entry.actor_id)
+                    self._update_positioned_chase_gap(chase)
+                    chase.current_turn_actor_id = None
+                    self._advance_positioned_chase_turn(chase)
+                else:
+                    chase.status = ChaseStatus.ACTIVE
+                    chase.outcome_candidate = None
+                    chase.outcome_reason = None
+                    chase.current_gap = max(
+                        1,
+                        min(chase.escape_threshold - 1, chase.current_gap),
+                    )
+                    chase.round_number += 1
+                    chase.max_rounds = max(chase.max_rounds, chase.round_number)
+                    chase.acted_actor_ids = []
             else:
                 if chase.status != ChaseStatus.AWAITING_KEEPER_RESOLUTION:
                     raise ValueError(self._message("chase_no_candidate", effective_language))
@@ -15265,6 +16194,7 @@ class SessionService:
                     self._message("keeper_wound_recovery_combat_active", effective_language)
                 )
             if session.chase_context is not None and session.chase_context.status in {
+                ChaseStatus.SETUP,
                 ChaseStatus.ACTIVE,
                 ChaseStatus.AWAITING_KEEPER_RESOLUTION,
             }:
@@ -15616,6 +16546,7 @@ class SessionService:
                     self._message("keeper_mp_recovery_combat_active", effective_language)
                 )
             if session.chase_context is not None and session.chase_context.status in {
+                ChaseStatus.SETUP,
                 ChaseStatus.ACTIVE,
                 ChaseStatus.AWAITING_KEEPER_RESOLUTION,
             }:
@@ -16096,6 +17027,7 @@ class SessionService:
         if session.combat_context is not None and session.combat_context.status == CombatStatus.ACTIVE:
             raise ValueError(self._message("keeper_world_time_combat_active", language))
         if session.chase_context is not None and session.chase_context.status in {
+            ChaseStatus.SETUP,
             ChaseStatus.ACTIVE,
             ChaseStatus.AWAITING_KEEPER_RESOLUTION,
         }:
@@ -16845,6 +17777,7 @@ class SessionService:
                 self._message("keeper_scene_transition_combat_active", language)
             )
         if session.chase_context is not None and session.chase_context.status in {
+            ChaseStatus.SETUP,
             ChaseStatus.ACTIVE,
             ChaseStatus.AWAITING_KEEPER_RESOLUTION,
         }:
@@ -16895,6 +17828,7 @@ class SessionService:
             if session.combat_context is not None and session.combat_context.status == CombatStatus.ACTIVE:
                 raise ValueError("development_phase_combat_active")
             if session.chase_context is not None and session.chase_context.status in {
+                ChaseStatus.SETUP,
                 ChaseStatus.ACTIVE,
                 ChaseStatus.AWAITING_KEEPER_RESOLUTION,
             }:
@@ -27834,6 +28768,9 @@ class SessionService:
             "combat_chase_active": "当前追逐尚未结束，不能同时建立战斗顺序。",
             "chase_started": "已建立 Keeper 监督的追逐",
             "chase_action_recorded": "追逐检定与距离变化已记录，叙事结果仍由 Keeper 确认",
+            "chase_speed_check_recorded": "追逐速度检定与调整 MOV 已记录",
+            "chase_movement_recorded": "追逐位置、行动点与障碍结果已记录",
+            "chase_turn_ended": "已结束本轮追逐行动并记录放弃的剩余行动点",
             "chase_decision_recorded": "Keeper 已记录追逐决定",
             "chase_session_completed": "本局已结束，当前页面不再建立追逐。",
             "chase_session_not_active": "只有进行中的会话才能建立或推进追逐。",
@@ -27848,11 +28785,23 @@ class SessionService:
             "chase_actor_not_pursuer": "当前调查员不是这场追逐的追逐者。",
             "chase_actor_already_acted": "当前调查员本轮已经完成追逐动作。",
             "chase_action_human_only": "追逐动作必须由真人调查员主动提交。",
+            "chase_speed_check_required": "位置式追逐尚在准备阶段，请先完成体质速度检定。",
+            "chase_speed_check_already_recorded": "当前调查员已经完成追逐速度检定。",
+            "chase_move_action_required": "追逐已经开始，请提交位置移动或结束本轮动作。",
+            "chase_actor_not_qualified": "当前调查员调整后的 MOV 低于目标，未进入位置式追逐。",
+            "chase_not_actor_turn": "当前轮到 {actor_id} 行动，请等待 DEX 顺序推进。",
+            "chase_cautious_requires_obstacle": "只有本次移动会遭遇险境或障碍时，才能花费行动点谨慎通过。",
+            "chase_cautious_hazard_only": "谨慎投入的奖励骰仅用于穿越险境；障碍必须先通过技能检定或被移除。",
+            "chase_insufficient_actions": "当前剩余行动点不足以完成所选移动与谨慎投入。",
+            "chase_one_obstacle_per_action": "一次位置移动最多处理一个险境或障碍，请缩短移动距离。",
+            "chase_obstacle_skill_required": "穿越当前险境或障碍必须选择一项可用技能。",
             "chase_skill_unusable": "该技能当前数值为 0，不能用于确定性追逐检定。",
             "chase_no_candidate": "当前没有需要 Keeper 裁定的追上或逃脱候选。",
             "chase_decision_mismatch": "Keeper 决定与当前确定性追逐候选不一致。",
             "chase_already_resolved": "这场追逐已经结束，不能重复决定。",
             "chase_max_rounds_reached": "追逐已达到 20 轮安全上限，不能继续延长。",
+            "chase_speed_gap_cannot_continue": "所有追逐者调整后的 MOV 都速度不足；只能确认逃脱或中止追逐。",
+            "chase_dex_tie_unresolved": "同 DEX 追逐参与者连续 20 次对抗仍未分出顺序；本次动作已回滚，请由 Keeper 重新尝试或手动裁定。",
             "chase_invalid": "追逐启动参数无效。",
             "chase_action_invalid": "追逐动作参数无效。",
             "chase_decision_invalid": "追逐决定参数无效。",
@@ -28331,6 +29280,9 @@ class SessionService:
             "combat_chase_active": "An unresolved chase is active, so combat order cannot start at the same time.",
             "chase_started": "Keeper-supervised chase initialized",
             "chase_action_recorded": "The chase check and gap change were recorded; Keeper still confirms the narrative outcome",
+            "chase_speed_check_recorded": "The chase speed check and adjusted MOV were recorded",
+            "chase_movement_recorded": "Chase position, action points, and obstacle outcome were recorded",
+            "chase_turn_ended": "Chase turn ended and forfeited action points recorded",
             "chase_decision_recorded": "Keeper chase decision recorded",
             "chase_session_completed": "This session is completed and no longer accepts a new chase.",
             "chase_session_not_active": "Only active sessions may start or advance a chase.",
@@ -28345,11 +29297,23 @@ class SessionService:
             "chase_actor_not_pursuer": "The current investigator is not a pursuer in this chase.",
             "chase_actor_already_acted": "The current investigator already completed a chase action this round.",
             "chase_action_human_only": "A chase action must be submitted by a human investigator.",
+            "chase_speed_check_required": "The positioned chase is still in setup; complete the CON speed check first.",
+            "chase_speed_check_already_recorded": "The current investigator already completed the chase speed check.",
+            "chase_move_action_required": "The chase is active; submit a positioned movement or end-turn action.",
+            "chase_actor_not_qualified": "The investigator's adjusted MOV is below the quarry and did not enter the positioned chase.",
+            "chase_not_actor_turn": "It is currently {actor_id}'s turn; wait for DEX order to advance.",
+            "chase_cautious_requires_obstacle": "Cautious action points may only be spent when this move reaches a hazard or barrier.",
+            "chase_cautious_hazard_only": "Cautious bonus dice apply only to hazards; a barrier must first be passed or removed.",
+            "chase_insufficient_actions": "The remaining action points cannot cover the selected movement and cautious approach.",
+            "chase_one_obstacle_per_action": "A positioned move may resolve at most one hazard or barrier; shorten the move.",
+            "chase_obstacle_skill_required": "Select an available skill to cross the current hazard or barrier.",
             "chase_skill_unusable": "This skill currently has value 0 and cannot be used for a deterministic chase check.",
             "chase_no_candidate": "There is no caught or escaped candidate awaiting Keeper adjudication.",
             "chase_decision_mismatch": "The Keeper decision does not match the current deterministic chase candidate.",
             "chase_already_resolved": "This chase is already resolved and cannot be decided again.",
             "chase_max_rounds_reached": "The chase reached the 20-round safety cap and cannot be extended.",
+            "chase_speed_gap_cannot_continue": "Every pursuer's adjusted MOV is too low; confirm escape or abort the chase.",
+            "chase_dex_tie_unresolved": "Equal-DEX chase participants remained tied after 20 opposed checks; the action was rolled back for Keeper retry or manual adjudication.",
             "chase_invalid": "Chase start request is invalid.",
             "chase_action_invalid": "Chase action request is invalid.",
             "chase_decision_invalid": "Chase decision request is invalid.",

@@ -23,8 +23,11 @@ from coc_runner.domain.canonical_state import (
     WorldTimeState,
 )
 from coc_runner.domain.chase import (
+    ChaseActionType,
     ChaseDifficulty,
+    ChaseObstacleKind,
     ChaseOutcomeCandidate,
+    ChaseRulesProfile,
     ChaseStatus,
     compute_movement_rate,
 )
@@ -108,6 +111,12 @@ DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE = (
 )
 DETERMINISTIC_CHASE_CHECK_RECEIPT_ACTION_TYPE = (
     "deterministic_chase_check_receipt"
+)
+DETERMINISTIC_CHASE_SPEED_CHECK_RECEIPT_ACTION_TYPE = (
+    "deterministic_chase_speed_check_receipt"
+)
+DETERMINISTIC_CHASE_MOVEMENT_RECEIPT_ACTION_TYPE = (
+    "deterministic_chase_movement_receipt"
 )
 DETERMINISTIC_SKILL_DEVELOPMENT_RECEIPT_ACTION_TYPE = (
     "deterministic_skill_development_receipt"
@@ -2014,6 +2023,156 @@ class ChasePursuerState(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
     display_name: str = Field(min_length=1, max_length=80)
     movement_rate: int = Field(ge=1, le=12)
+    dexterity: int = Field(default=50, ge=1, le=99)
+    constitution: int = Field(default=50, ge=1, le=99)
+    adjusted_movement_rate: int | None = Field(default=None, ge=1, le=12)
+    speed_check_adjustment: int | None = Field(default=None, ge=-1, le=1)
+    speed_check_roll: D100Roll | None = None
+    qualified: bool = True
+    position: int = Field(default=0, ge=0, le=1000)
+    movement_actions_per_round: int = Field(default=1, ge=0, le=12)
+    movement_actions_remaining: int = Field(default=1, ge=0, le=12)
+    delayed_movement_actions: int = Field(default=0, ge=0, le=20)
+
+    @model_validator(mode="after")
+    def default_adjusted_movement_rate(self) -> "ChasePursuerState":
+        if self.adjusted_movement_rate is None:
+            self.adjusted_movement_rate = self.movement_rate
+        if self.movement_actions_remaining > self.movement_actions_per_round:
+            raise ValueError("remaining chase actions cannot exceed the round budget")
+        if not self.qualified and self.movement_actions_remaining != 0:
+            raise ValueError("an unqualified chase participant cannot retain actions")
+        return self
+
+
+class ChaseObstacleState(BaseModel):
+    obstacle_id: str = Field(
+        default_factory=lambda: f"chase-obstacle-{uuid4().hex}",
+        min_length=1,
+        max_length=120,
+    )
+    label: str = Field(min_length=1, max_length=120)
+    kind: ChaseObstacleKind = ChaseObstacleKind.HAZARD
+    position: int = Field(default=0, ge=0, le=1000)
+    difficulty: ChaseDifficulty = ChaseDifficulty.REGULAR
+    cleared_by_actor_ids: list[str] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="after")
+    def validate_cleared_actor_ids(self) -> "ChaseObstacleState":
+        if len(self.cleared_by_actor_ids) != len(set(self.cleared_by_actor_ids)):
+            raise ValueError("chase obstacle cleared actor ids must be unique")
+        return self
+
+
+class ChaseSpeedCheckRecord(BaseModel):
+    receipt_action_id: str = Field(min_length=1, max_length=120)
+    actor_id: str = Field(min_length=1, max_length=80)
+    display_name: str = Field(min_length=1, max_length=80)
+    base_movement_rate: int = Field(ge=1, le=12)
+    roll: D100Roll
+    movement_adjustment: int = Field(ge=-1, le=1)
+    adjusted_movement_rate: int = Field(ge=1, le=12)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class ChaseDexTieBreakRecord(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=120)
+    display_name: str = Field(min_length=1, max_length=80)
+    dexterity: int = Field(ge=1, le=99)
+    attempt: int = Field(ge=1, le=20)
+    roll: D100Roll
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_dex_tie_break(self) -> "ChaseDexTieBreakRecord":
+        if self.roll.target != self.dexterity:
+            raise ValueError("chase DEX tie-break roll target must match DEX")
+        return self
+
+
+class ChaseQuarryMovementRecord(BaseModel):
+    round_number: int = Field(ge=1, le=100)
+    position_before: int = Field(ge=0, le=1000)
+    position_after: int = Field(ge=0, le=1000)
+    movement_actions_spent: int = Field(ge=1, le=12)
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_quarry_movement(self) -> "ChaseQuarryMovementRecord":
+        if self.position_after - self.position_before != self.movement_actions_spent:
+            raise ValueError("quarry position delta must match movement actions")
+        return self
+
+
+class ChaseMovementRecord(BaseModel):
+    receipt_action_id: str = Field(min_length=1, max_length=120)
+    actor_id: str = Field(min_length=1, max_length=80)
+    display_name: str = Field(min_length=1, max_length=80)
+    action_type: ChaseActionType = ChaseActionType.MOVE
+    round_number: int = Field(ge=1, le=100)
+    position_before: int = Field(ge=0, le=1000)
+    position_after: int = Field(ge=0, le=1000)
+    requested_positions: int = Field(ge=0, le=12)
+    moved_positions: int = Field(ge=0, le=12)
+    movement_actions_before: int = Field(ge=0, le=12)
+    movement_actions_spent: int = Field(ge=0, le=12)
+    movement_actions_remaining: int = Field(ge=0, le=12)
+    movement_actions_forfeited: int = Field(default=0, ge=0, le=12)
+    cautious_action_points: int = Field(ge=0, le=2)
+    obstacle_id: str | None = Field(default=None, max_length=120)
+    obstacle_kind: ChaseObstacleKind | None = None
+    skill_name: str | None = Field(default=None, max_length=80)
+    skill_value: int | None = Field(default=None, ge=0, le=100)
+    roll: D100Roll | None = None
+    effective_success: bool | None = None
+    delay_actions: int = Field(default=0, ge=0, le=3)
+    barrier_blocked: bool = False
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_movement_record(self) -> "ChaseMovementRecord":
+        if self.position_after - self.position_before != self.moved_positions:
+            raise ValueError("chase movement record position delta must match movement")
+        if self.movement_actions_spent > self.movement_actions_before:
+            raise ValueError("chase movement record cannot overspend actions")
+        if self.action_type == ChaseActionType.END_TURN:
+            if any(
+                (
+                    self.requested_positions,
+                    self.moved_positions,
+                    self.movement_actions_spent,
+                    self.movement_actions_remaining,
+                    self.cautious_action_points,
+                )
+            ):
+                raise ValueError("ending a chase turn cannot include movement")
+            if self.movement_actions_forfeited != self.movement_actions_before:
+                raise ValueError("ending a chase turn must forfeit all remaining actions")
+        elif self.movement_actions_forfeited != 0:
+            raise ValueError("chase movement cannot forfeit actions")
+        if self.obstacle_id is None and any(
+            value is not None
+            for value in (
+                self.obstacle_kind,
+                self.skill_name,
+                self.skill_value,
+                self.roll,
+                self.effective_success,
+            )
+        ):
+            raise ValueError("obstacle resolution metadata requires an obstacle")
+        if self.obstacle_id is not None and any(
+            value is None
+            for value in (
+                self.obstacle_kind,
+                self.skill_name,
+                self.skill_value,
+                self.roll,
+                self.effective_success,
+            )
+        ):
+            raise ValueError("obstacle resolution requires complete check metadata")
+        return self
 
 
 class ChaseActionRecord(BaseModel):
@@ -2033,10 +2192,16 @@ class ChaseActionRecord(BaseModel):
 
 
 class ChaseContext(BaseModel):
+    rules_profile: ChaseRulesProfile = ChaseRulesProfile.LEGACY_GAP
     chase_id: str = Field(default_factory=lambda: f"chase-{uuid4().hex}")
     quarry_id: str = Field(min_length=1, max_length=120)
     quarry_name: str = Field(min_length=1, max_length=80)
     quarry_movement_rate: int = Field(ge=1, le=12)
+    quarry_adjusted_movement_rate: int | None = Field(default=None, ge=1, le=12)
+    quarry_speed_check_adjustment: int = Field(default=0, ge=-1, le=1)
+    quarry_dexterity: int = Field(default=50, ge=1, le=99)
+    quarry_position: int = Field(default=0, ge=0, le=1000)
+    quarry_movement_actions_per_round: int = Field(default=1, ge=1, le=12)
     pursuers: list[ChasePursuerState] = Field(min_length=1, max_length=4)
     starting_lead: int = Field(ge=1, le=19)
     current_gap: int = Field(ge=0, le=20)
@@ -2047,25 +2212,52 @@ class ChaseContext(BaseModel):
     max_rounds: int = Field(default=6, ge=1, le=20)
     acted_actor_ids: list[str] = Field(default_factory=list)
     action_history: list[ChaseActionRecord] = Field(default_factory=list, max_length=100)
+    speed_check_history: list[ChaseSpeedCheckRecord] = Field(
+        default_factory=list,
+        max_length=4,
+    )
+    dexterity_tie_break_history: list[ChaseDexTieBreakRecord] = Field(
+        default_factory=list,
+        max_length=200,
+    )
+    quarry_movement_history: list[ChaseQuarryMovementRecord] = Field(
+        default_factory=list,
+        max_length=20,
+    )
+    movement_history: list[ChaseMovementRecord] = Field(
+        default_factory=list,
+        max_length=1000,
+    )
+    obstacles: list[ChaseObstacleState] = Field(default_factory=list, max_length=20)
+    slowest_adjusted_movement_rate: int | None = Field(default=None, ge=1, le=12)
+    turn_order_actor_ids: list[str] = Field(default_factory=list, max_length=5)
+    current_turn_actor_id: str | None = Field(default=None, max_length=80)
     status: ChaseStatus = ChaseStatus.ACTIVE
     outcome_candidate: ChaseOutcomeCandidate | None = None
-    outcome_reason: Literal["gap_threshold", "round_limit"] | None = None
+    outcome_reason: Literal["gap_threshold", "round_limit", "speed_gap"] | None = None
     started_at: datetime = Field(default_factory=utc_now)
     resolved_at: datetime | None = None
     resolved_by_operator_id: str | None = Field(default=None, max_length=80)
 
     @model_validator(mode="after")
     def validate_chase_context(self) -> "ChaseContext":
+        if self.quarry_adjusted_movement_rate is None:
+            self.quarry_adjusted_movement_rate = self.quarry_movement_rate
         actor_ids = [entry.actor_id for entry in self.pursuers]
         actor_id_set = set(actor_ids)
         if len(actor_ids) != len(actor_id_set):
             raise ValueError("chase pursuer actor_ids must be unique")
+        if self.quarry_id in actor_id_set:
+            raise ValueError("chase quarry cannot also be a pursuer")
         if self.starting_lead >= self.escape_threshold:
             raise ValueError("chase starting lead must be below the escape threshold")
         if len(self.acted_actor_ids) != len(set(self.acted_actor_ids)):
             raise ValueError("chase acted_actor_ids must be unique")
-        if any(actor_id not in actor_id_set for actor_id in self.acted_actor_ids):
-            raise ValueError("chase acted_actor_ids must reference pursuers")
+        allowed_turn_actor_ids = set(actor_id_set)
+        if self.rules_profile == ChaseRulesProfile.POSITIONED_COC7:
+            allowed_turn_actor_ids.add(self.quarry_id)
+        if any(actor_id not in allowed_turn_actor_ids for actor_id in self.acted_actor_ids):
+            raise ValueError("chase acted_actor_ids must reference chase participants")
         history_actor_ids = [entry.actor_id for entry in self.action_history]
         if any(actor_id not in actor_id_set for actor_id in history_actor_ids):
             raise ValueError("chase action history must reference pursuers")
@@ -2074,6 +2266,111 @@ class ChaseContext(BaseModel):
             raise ValueError("chase action history receipt ids must be unique")
         if any(entry.round_number > self.round_number for entry in self.action_history):
             raise ValueError("chase action history cannot reference a future round")
+        speed_actor_ids = [entry.actor_id for entry in self.speed_check_history]
+        if len(speed_actor_ids) != len(set(speed_actor_ids)):
+            raise ValueError("chase speed check actors must be unique")
+        if any(actor_id not in actor_id_set for actor_id in speed_actor_ids):
+            raise ValueError("chase speed checks must reference pursuers")
+        speed_receipt_ids = [
+            entry.receipt_action_id for entry in self.speed_check_history
+        ]
+        if len(speed_receipt_ids) != len(set(speed_receipt_ids)):
+            raise ValueError("chase speed check receipt ids must be unique")
+        participant_dexterity = {
+            entry.actor_id: entry.dexterity
+            for entry in self.pursuers
+            if entry.qualified
+        }
+        participant_dexterity[self.quarry_id] = self.quarry_dexterity
+        tie_record_keys = [
+            (entry.actor_id, entry.attempt)
+            for entry in self.dexterity_tie_break_history
+        ]
+        if len(tie_record_keys) != len(set(tie_record_keys)):
+            raise ValueError("chase DEX tie-break actor attempts must be unique")
+        if any(
+            entry.actor_id not in participant_dexterity
+            or participant_dexterity[entry.actor_id] != entry.dexterity
+            for entry in self.dexterity_tie_break_history
+        ):
+            raise ValueError("chase DEX tie-break history must match qualified participants")
+        for actor_id in {entry.actor_id for entry in self.dexterity_tie_break_history}:
+            attempts = sorted(
+                entry.attempt
+                for entry in self.dexterity_tie_break_history
+                if entry.actor_id == actor_id
+            )
+            if attempts != list(range(1, max(attempts) + 1)):
+                raise ValueError("chase DEX tie-break attempts must be contiguous")
+        if (
+            self.rules_profile != ChaseRulesProfile.POSITIONED_COC7
+            and self.dexterity_tie_break_history
+        ):
+            raise ValueError("legacy chase cannot contain DEX tie-break history")
+        movement_actor_ids = [entry.actor_id for entry in self.movement_history]
+        if any(actor_id not in actor_id_set for actor_id in movement_actor_ids):
+            raise ValueError("chase movement history must reference pursuers")
+        movement_receipt_ids = [
+            entry.receipt_action_id for entry in self.movement_history
+        ]
+        if len(movement_receipt_ids) != len(set(movement_receipt_ids)):
+            raise ValueError("chase movement receipt ids must be unique")
+        if any(entry.round_number > self.round_number for entry in self.movement_history):
+            raise ValueError("chase movement history cannot reference a future round")
+        if any(
+            entry.round_number > self.round_number
+            for entry in self.quarry_movement_history
+        ):
+            raise ValueError("quarry movement history cannot reference a future round")
+        quarry_movement_rounds = [
+            entry.round_number for entry in self.quarry_movement_history
+        ]
+        if quarry_movement_rounds != sorted(set(quarry_movement_rounds)):
+            raise ValueError("quarry movement history rounds must be unique and ordered")
+        if any(
+            entry.movement_actions_spent != self.quarry_movement_actions_per_round
+            for entry in self.quarry_movement_history
+        ):
+            raise ValueError("quarry movement history must use the quarry action budget")
+        obstacle_ids = [entry.obstacle_id for entry in self.obstacles]
+        if len(obstacle_ids) != len(set(obstacle_ids)):
+            raise ValueError("chase obstacle ids must be unique")
+        obstacle_cleared_actor_ids = {
+            actor_id
+            for obstacle in self.obstacles
+            for actor_id in obstacle.cleared_by_actor_ids
+        }
+        if not obstacle_cleared_actor_ids.issubset(actor_id_set):
+            raise ValueError("chase obstacle clearance must reference pursuers")
+        if len(self.turn_order_actor_ids) != len(set(self.turn_order_actor_ids)):
+            raise ValueError("chase turn order actor ids must be unique")
+        if any(
+            actor_id not in allowed_turn_actor_ids
+            for actor_id in self.turn_order_actor_ids
+        ):
+            raise ValueError("chase turn order must reference chase participants")
+        if (
+            self.current_turn_actor_id is not None
+            and self.current_turn_actor_id not in self.turn_order_actor_ids
+        ):
+            raise ValueError("current chase turn actor must be in the turn order")
+        if self.rules_profile == ChaseRulesProfile.POSITIONED_COC7:
+            qualified_ids = {
+                entry.actor_id for entry in self.pursuers if entry.qualified
+            }
+            positioned_turn_ids = qualified_ids | {self.quarry_id}
+            if self.status in {
+                ChaseStatus.ACTIVE,
+                ChaseStatus.AWAITING_KEEPER_RESOLUTION,
+                ChaseStatus.CAUGHT,
+                ChaseStatus.ESCAPED,
+            } and self.outcome_reason != "speed_gap":
+                if set(self.turn_order_actor_ids) != positioned_turn_ids:
+                    raise ValueError("positioned chase turn order must contain qualified participants")
+            if self.status == ChaseStatus.ACTIVE and self.current_turn_actor_id is None:
+                raise ValueError("active positioned chase requires a current turn actor")
+            if self.status == ChaseStatus.SETUP and self.current_turn_actor_id is not None:
+                raise ValueError("chase setup cannot have a current turn actor")
         if self.status == ChaseStatus.AWAITING_KEEPER_RESOLUTION:
             if self.outcome_candidate is None or self.outcome_reason is None:
                 raise ValueError("awaiting chase resolution requires an outcome candidate")
@@ -2094,7 +2391,7 @@ class ChaseContext(BaseModel):
             self.resolved_at is None or not self.resolved_by_operator_id
         ):
             raise ValueError("aborted chase requires a resolution time and operator")
-        if self.status == ChaseStatus.ACTIVE and any(
+        if self.status in {ChaseStatus.SETUP, ChaseStatus.ACTIVE} and any(
             value is not None
             for value in (
                 self.outcome_candidate,
@@ -2117,6 +2414,11 @@ class ChaseContext(BaseModel):
             or self.round_number < self.max_rounds
         ):
             raise ValueError("round-limit chase outcome must be an escaped candidate")
+        if self.outcome_reason == "speed_gap" and (
+            self.outcome_candidate != ChaseOutcomeCandidate.ESCAPED
+            or any(entry.qualified for entry in self.pursuers)
+        ):
+            raise ValueError("speed-gap chase outcome requires no qualified pursuers")
         return self
 
 
@@ -4807,11 +5109,15 @@ class StartChaseRequest(BaseModel):
     quarry_id: str = Field(min_length=1, max_length=120)
     quarry_movement_rate: int = Field(ge=1, le=12)
     pursuer_actor_ids: list[str] = Field(min_length=1, max_length=4)
-    starting_lead: int = Field(default=3, ge=1, le=19)
+    starting_lead: int = Field(default=2, ge=1, le=19)
     escape_threshold: int = Field(default=8, ge=2, le=20)
     difficulty: ChaseDifficulty = ChaseDifficulty.REGULAR
     obstacle_label: str = Field(default="穿越当前障碍", min_length=1, max_length=120)
     max_rounds: int = Field(default=6, ge=1, le=20)
+    rules_profile: ChaseRulesProfile = ChaseRulesProfile.LEGACY_GAP
+    quarry_dexterity: int = Field(default=50, ge=1, le=99)
+    quarry_speed_check_adjustment: int = Field(default=0, ge=-1, le=1)
+    obstacle_kind: ChaseObstacleKind = ChaseObstacleKind.HAZARD
     expected_state_version: int = Field(ge=1)
     language_preference: LanguagePreference | None = None
 
@@ -4840,9 +5146,32 @@ class StartChaseResponse(BaseModel):
 
 class InvestigatorChaseActionRequest(BaseModel):
     actor_id: str = Field(min_length=1, max_length=80)
-    skill_name: str = Field(min_length=1, max_length=80)
+    action_type: ChaseActionType = ChaseActionType.LEGACY_CHECK
+    skill_name: str | None = Field(default=None, max_length=80)
+    positions_to_move: int = Field(default=1, ge=0, le=12)
+    cautious_action_points: int = Field(default=0, ge=0, le=2)
     expected_state_version: int = Field(ge=1)
     language_preference: LanguagePreference | None = None
+
+    @model_validator(mode="after")
+    def validate_chase_action(self) -> "InvestigatorChaseActionRequest":
+        if self.skill_name is not None:
+            self.skill_name = self.skill_name.strip() or None
+        if self.action_type == ChaseActionType.LEGACY_CHECK and self.skill_name is None:
+            raise ValueError("legacy chase action requires a skill")
+        if self.action_type == ChaseActionType.SPEED_CHECK and (
+            self.positions_to_move != 1 or self.cautious_action_points != 0
+        ):
+            raise ValueError("speed check cannot include movement choices")
+        if self.action_type == ChaseActionType.MOVE and self.positions_to_move < 1:
+            raise ValueError("positioned chase movement must advance at least one position")
+        if self.action_type == ChaseActionType.END_TURN and (
+            self.positions_to_move != 0
+            or self.cautious_action_points != 0
+            or self.skill_name is not None
+        ):
+            raise ValueError("ending a chase turn cannot include movement choices")
+        return self
 
 
 class InvestigatorChaseActionResponse(BaseModel):
@@ -4851,13 +5180,21 @@ class InvestigatorChaseActionResponse(BaseModel):
     viewer_id: str
     state_version: int
     language_preference: LanguagePreference
-    skill_name: str
-    skill_value: int = Field(ge=0)
-    roll: D100Roll
-    effective_success: bool
+    action_type: ChaseActionType = ChaseActionType.LEGACY_CHECK
+    skill_name: str | None = None
+    skill_value: int | None = Field(default=None, ge=0)
+    roll: D100Roll | None = None
+    effective_success: bool | None = None
     gap_before: int = Field(ge=0, le=20)
-    gap_delta: int = Field(ge=-4, le=4)
+    gap_delta: int = Field(ge=-20, le=20)
     gap_after: int = Field(ge=0, le=20)
+    position_before: int | None = Field(default=None, ge=0, le=1000)
+    position_after: int | None = Field(default=None, ge=0, le=1000)
+    movement_actions_spent: int = Field(default=0, ge=0, le=12)
+    movement_actions_remaining: int | None = Field(default=None, ge=0, le=12)
+    movement_actions_forfeited: int = Field(default=0, ge=0, le=12)
+    delay_actions: int = Field(default=0, ge=0, le=3)
+    barrier_blocked: bool = False
     chase_context: ChaseContext
     authoritative_event: SessionEvent
     authoritative_action: AuthoritativeAction

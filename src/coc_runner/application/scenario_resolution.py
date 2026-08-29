@@ -38,6 +38,7 @@ def collect_scenario_resolution_runtime_blockers(
     ):
         blockers.append("active_combat")
     if session.chase_context is not None and session.chase_context.status in {
+        ChaseStatus.SETUP,
         ChaseStatus.ACTIVE,
         ChaseStatus.AWAITING_KEEPER_RESOLUTION,
     }:

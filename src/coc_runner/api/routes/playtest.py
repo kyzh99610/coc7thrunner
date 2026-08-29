@@ -2275,7 +2275,11 @@ def _render_keeper_wound_follow_up_panel(
     chase_context = session_snapshot.get("chase_context") or {}
     if combat_context.get("status") == "active":
         recovery_blocked_reason = "当前战斗尚未结束"
-    elif chase_context.get("status") in {"active", "awaiting_keeper_resolution"}:
+    elif chase_context.get("status") in {
+        "setup",
+        "active",
+        "awaiting_keeper_resolution",
+    }:
         recovery_blocked_reason = "当前追逐尚未结束"
     elif any(
         isinstance(candidate, dict) and candidate.get("pending_damage_context") is not None
@@ -2449,7 +2453,11 @@ def _render_keeper_world_time_panel(
     chase_context = session_snapshot.get("chase_context") or {}
     if combat_context.get("status") == "active":
         blocked_reason = "当前战斗尚未结束"
-    elif chase_context.get("status") in {"active", "awaiting_keeper_resolution"}:
+    elif chase_context.get("status") in {
+        "setup",
+        "active",
+        "awaiting_keeper_resolution",
+    }:
         blocked_reason = "当前追逐尚未结束"
     elif any(
         isinstance(candidate, dict) and candidate.get("pending_damage_context") is not None
@@ -2511,7 +2519,11 @@ def _render_keeper_scene_transition_panel(
     chase_context = session_snapshot.get("chase_context") or {}
     if combat_context.get("status") == "active":
         blocked_reason = "当前战斗尚未结束"
-    elif chase_context.get("status") in {"active", "awaiting_keeper_resolution"}:
+    elif chase_context.get("status") in {
+        "setup",
+        "active",
+        "awaiting_keeper_resolution",
+    }:
         blocked_reason = "当前追逐尚未结束"
     elif any(
         isinstance(candidate, dict) and candidate.get("pending_damage_context") is not None
@@ -2588,7 +2600,11 @@ def _render_keeper_magic_point_recovery_panel(
     chase_context = session_snapshot.get("chase_context") or {}
     if combat_context.get("status") == "active":
         blocked_reason = "当前战斗尚未结束"
-    elif chase_context.get("status") in {"active", "awaiting_keeper_resolution"}:
+    elif chase_context.get("status") in {
+        "setup",
+        "active",
+        "awaiting_keeper_resolution",
+    }:
         blocked_reason = "当前追逐尚未结束"
     elif any(
         isinstance(candidate, dict) and candidate.get("pending_damage_context") is not None

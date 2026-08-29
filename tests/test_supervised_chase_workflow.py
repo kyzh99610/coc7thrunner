@@ -414,8 +414,8 @@ def test_main_keeper_and_investigator_workspaces_complete_supervised_chase_flow(
     keeper_before = client.get(f"/app/sessions/{session_id}/keeper")
     assert keeper_before.status_code == 200
     assert "追逐流程" in keeper_before.text
-    assert "开始追逐" in keeper_before.text
-    assert "系统只计算 MOV、检定等级与距离" in keeper_before.text
+    assert "开始定位式追逐" in keeper_before.text
+    assert "系统确定性计算调整后 MOV、位置、行动点、DEX 顺序与障碍结果" in keeper_before.text
 
     start_response = client.post(
         f"/app/sessions/{session_id}/keeper/chase/start",

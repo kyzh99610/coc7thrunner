@@ -175,6 +175,13 @@ from coc_runner.domain.development import (
     COC7_DEVELOPMENT_RULE_REFERENCE,
     cthulhu_mythos_skill_value,
 )
+from coc_runner.domain.chase import (
+    COC7_CHASE_RULE_REFERENCE,
+    COC7_CHASE_SHEET_REFERENCE,
+    ChaseActionType,
+    ChaseObstacleKind,
+    ChaseRulesProfile,
+)
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.firearm_profiles import (
     FirearmDamageBand,
@@ -12378,7 +12385,11 @@ def _keeper_wound_recovery_blocker(snapshot: dict[str, Any]) -> str | None:
     if combat_context.get("status") == "active":
         return "当前战斗尚未结束"
     chase_context = snapshot.get("chase_context") or {}
-    if chase_context.get("status") in {"active", "awaiting_keeper_resolution"}:
+    if chase_context.get("status") in {
+        "setup",
+        "active",
+        "awaiting_keeper_resolution",
+    }:
         return "当前追逐尚未结束"
     if any(
         isinstance(state, dict) and state.get("pending_damage_context") is not None
@@ -14185,15 +14196,25 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
         )
     if kind in {"chase_start", "chase_decision"}:
         chase = payload.get("chase_context") or {}
+        rules_profile = str(chase.get("rules_profile") or ChaseRulesProfile.LEGACY_GAP.value)
+        lines = [
+            str(payload.get("message") or ""),
+            f"目标：{chase.get('quarry_name') or '—'}",
+            f"距离：{chase.get('current_gap')} / {chase.get('escape_threshold')}",
+            f"轮次：{chase.get('round_number') or '—'}",
+            f"状态：{chase.get('status') or '—'}",
+        ]
+        if rules_profile == ChaseRulesProfile.POSITIONED_COC7.value:
+            lines.extend(
+                [
+                    f"规则模式：{rules_profile}",
+                    f"目标位置：{chase.get('quarry_position')} / 调整后 MOV {chase.get('quarry_adjusted_movement_rate')}",
+                    f"当前行动者：{chase.get('current_turn_actor_id') or '等待速度检定'}",
+                ]
+            )
         return _render_feedback_panel(
             title="追逐流程已更新",
-            lines=[
-                str(payload.get("message") or ""),
-                f"目标：{chase.get('quarry_name') or '—'}",
-                f"距离：{chase.get('current_gap')} / {chase.get('escape_threshold')}",
-                f"轮次：{chase.get('round_number') or '—'}",
-                f"状态：{chase.get('status') or '—'}",
-            ],
+            lines=lines,
         )
     if kind == "wound_resolution":
         lines = [
@@ -16731,7 +16752,7 @@ def _render_keeper_chase_controls(
     session_status = str(snapshot.get("status") or SessionStatus.PLANNED.value)
     state_version = int(snapshot.get("state_version") or 0)
     operator_id = _keeper_operator_id(snapshot)
-    active_statuses = {"active", "awaiting_keeper_resolution"}
+    active_statuses = {"setup", "active", "awaiting_keeper_resolution"}
     chase_status = str(chase.get("status") or "")
 
     candidate_options: list[tuple[str, str]] = []
@@ -16771,11 +16792,26 @@ def _render_keeper_chase_controls(
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/start">
           <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
           <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+          <input type="hidden" name="rules_profile" value="{ChaseRulesProfile.POSITIONED_COC7.value}" />
           <label>追逐目标<select name="quarry_id">{option_html}</select></label>
           <label>目标 MOV<input name="quarry_movement_rate" type="number" min="1" max="12" value="7" required /></label>
-          <label>初始领先格<input name="starting_lead" type="number" min="1" max="19" value="3" required /></label>
+          <label>目标 DEX<input name="quarry_dexterity" type="number" min="1" max="99" value="50" required /></label>
+          <label>目标速度检定结果
+            <select name="quarry_speed_check_adjustment">
+              <option value="0">通常 / 困难成功：MOV 不变</option>
+              <option value="1">极难 / 大成功：MOV +1</option>
+              <option value="-1">失败 / 大失败：MOV -1</option>
+            </select>
+          </label>
+          <label>初始领先格<input name="starting_lead" type="number" min="1" max="19" value="2" required /></label>
           <label>逃脱边界<input name="escape_threshold" type="number" min="2" max="20" value="8" required /></label>
           <label>安全轮数上限<input name="max_rounds" type="number" min="1" max="20" value="6" required /></label>
+          <label>场地要素
+            <select name="obstacle_kind">
+              <option value="{ChaseObstacleKind.HAZARD.value}">险境：失败仍可越过，但损失 1D3 行动点</option>
+              <option value="{ChaseObstacleKind.BARRIER.value}">障碍：失败会停在前一格</option>
+            </select>
+          </label>
           <label>障碍难度
             <select name="difficulty">
               <option value="regular">普通</option>
@@ -16784,8 +16820,10 @@ def _render_keeper_chase_controls(
             </select>
           </label>
           <label>当前障碍<input name="obstacle_label" maxlength="120" value="穿越当前障碍" required /></label>
-          <p class="helper">所有真人调查员（目标本人除外）会成为追逐者；每人每轮必须亲自选择技能并掷骰。</p>
-          <button class="button-button secondary" type="submit">开始追逐</button>
+          <p class="helper">所有真人调查员（目标本人除外）先亲自进行 CON 速度检定；系统再按调整后 MOV 分配位置与行动点，并按 DEX 排序。默认领先 2 格，可由 Keeper 按开场距离调整。</p>
+          <p class="helper">追逐中的速度、险境与障碍检定不能孤注一掷；失败结果会进入公开回执，不提供重掷入口。</p>
+          <p class="helper">规则口径：{escape(COC7_CHASE_RULE_REFERENCE)}；人物字段：{escape(COC7_CHASE_SHEET_REFERENCE)}。</p>
+          <button class="button-button secondary" type="submit">开始定位式追逐</button>
         </form>
         """
         if not start_disabled_reason
@@ -16801,7 +16839,7 @@ def _render_keeper_chase_controls(
         return f"""
           <article id="keeper-chase-control" class="list-card">
             <div class="list-head"><h3>追逐流程</h3><span class="tag">Keeper supervised</span></div>
-            <p>系统只计算 MOV、检定等级与距离；追上或逃脱必须由 Keeper 最终确认。</p>
+            <p>系统确定性计算调整后 MOV、位置、行动点、DEX 顺序与障碍结果；追上、逃脱及任何伤害叙事仍由 Keeper 最终确认。</p>
             {previous_result}
             {start_form}
           </article>
@@ -16809,21 +16847,124 @@ def _render_keeper_chase_controls(
 
     pursuers = [item for item in chase.get("pursuers") or [] if isinstance(item, dict)]
     acted = {str(item) for item in chase.get("acted_actor_ids") or []}
-    pursuer_lines = "".join(
-        f'<li>{escape(str(item.get("display_name") or item.get("actor_id") or "调查员"))} '
-        f'（MOV {escape(str(item.get("movement_rate") or "—"))}）· '
-        f'{"本轮已行动" if str(item.get("actor_id") or "") in acted else "等待玩家行动"}</li>'
-        for item in pursuers
+    rules_profile = str(chase.get("rules_profile") or ChaseRulesProfile.LEGACY_GAP.value)
+    positioned = rules_profile == ChaseRulesProfile.POSITIONED_COC7.value
+    pursuer_line_items: list[str] = []
+    for item in pursuers:
+        actor_id = str(item.get("actor_id") or "")
+        display_name = escape(str(item.get("display_name") or actor_id or "调查员"))
+        if positioned:
+            speed_adjustment = item.get("speed_check_adjustment")
+            if speed_adjustment is None:
+                speed_label = "待 CON 速度检定"
+                qualification_label = "资格待定"
+            else:
+                speed_label = f"速度修正 {int(speed_adjustment):+d}"
+                qualification_label = "进入追逐" if item.get("qualified") else "速度不足，场外观察"
+            turn_label = (
+                "当前行动者"
+                if actor_id == str(chase.get("current_turn_actor_id") or "")
+                else "本轮已行动" if actor_id in acted else "等待行动"
+            )
+            pursuer_line_items.append(
+                f"<li>{display_name} · 基础 MOV {escape(str(item.get('movement_rate') or '—'))} "
+                f"→ 调整后 MOV {escape(str(item.get('adjusted_movement_rate') or '—'))} · "
+                f"位置 {escape(str(item.get('position') or 0))} · "
+                f"行动点 {escape(str(item.get('movement_actions_remaining') or 0))}/"
+                f"{escape(str(item.get('movement_actions_per_round') or 0))} · "
+                f"{escape(speed_label)} · {escape(qualification_label)} · {escape(turn_label)}</li>"
+            )
+        else:
+            pursuer_line_items.append(
+                f"<li>{display_name}（MOV {escape(str(item.get('movement_rate') or '—'))}）· "
+                f"{'本轮已行动' if actor_id in acted else '等待玩家行动'}</li>"
+            )
+    pursuer_lines = "".join(pursuer_line_items)
+
+    if positioned:
+        speed_checks = [
+            item
+            for item in chase.get("speed_check_history") or []
+            if isinstance(item, dict)
+        ]
+        movements = [
+            item
+            for item in chase.get("movement_history") or []
+            if isinstance(item, dict)
+        ]
+        quarry_movements = [
+            item
+            for item in chase.get("quarry_movement_history") or []
+            if isinstance(item, dict)
+        ]
+        speed_lines = "".join(
+            f'<li>速度检定 · {escape(str(item.get("display_name") or item.get("actor_id") or "调查员"))} · '
+            f'{escape(str((item.get("roll") or {}).get("total") or "—"))} · MOV '
+            f'{escape(str(item.get("base_movement_rate") or "—"))} → '
+            f'{escape(str(item.get("adjusted_movement_rate") or "—"))}</li>'
+            for item in speed_checks[-4:]
+        )
+        dex_tie_lines = "".join(
+            f'<li>DEX 平手对抗 · 第 {escape(str(item.get("attempt") or "—"))} 次 · '
+            f'{escape(str(item.get("display_name") or item.get("actor_id") or "参与者"))} · '
+            f'DEX {escape(str(item.get("dexterity") or "—"))} · '
+            f'{escape(str((item.get("roll") or {}).get("total") or "—"))}</li>'
+            for item in list(chase.get("dexterity_tie_break_history") or [])[-10:]
+            if isinstance(item, dict)
+        )
+        movement_line_items: list[str] = []
+        for item in movements[-6:]:
+            if item.get("action_type") == ChaseActionType.END_TURN.value:
+                detail = (
+                    "结束行动 · 放弃 "
+                    f"{escape(str(item.get('movement_actions_forfeited') or 0))} AP"
+                )
+            else:
+                detail = (
+                    f"位置 {escape(str(item.get('position_before') or 0))} → "
+                    f"{escape(str(item.get('position_after') or 0))} · 消耗 "
+                    f"{escape(str(item.get('movement_actions_spent') or 0))} AP"
+                )
+            movement_line_items.append(
+                f'<li>第 {escape(str(item.get("round_number") or "—"))} 轮 · '
+                f'{escape(str(item.get("display_name") or item.get("actor_id") or "调查员"))} · '
+                f"{detail}</li>"
+            )
+        movement_lines = "".join(movement_line_items)
+        quarry_movement_lines = "".join(
+            f'<li>第 {escape(str(item.get("round_number") or "—"))} 轮 · '
+            f'{escape(str(chase.get("quarry_name") or "追逐目标"))} · '
+            f'按 DEX 顺序自动前进 · 位置 {escape(str(item.get("position_before") or 0))} → '
+            f'{escape(str(item.get("position_after") or 0))} · 消耗 '
+            f'{escape(str(item.get("movement_actions_spent") or 0))} AP</li>'
+            for item in quarry_movements[-4:]
+        )
+        recent_actions = (
+            speed_lines + dex_tie_lines + movement_lines + quarry_movement_lines
+            or '<li class="empty">尚无追逐动作。</li>'
+        )
+    else:
+        recent_actions = "".join(
+            f'<li>第 {escape(str(item.get("round_number") or "—"))} 轮 · '
+            f'{escape(str(item.get("display_name") or item.get("actor_id") or "调查员"))} · '
+            f'{escape(str(item.get("skill_name") or "技能"))} '
+            f'{escape(str((item.get("roll") or {}).get("total") or "—"))} · '
+            f'距离 {escape(str(item.get("gap_before") or 0))} → {escape(str(item.get("gap_after") or 0))}</li>'
+            for item in list(chase.get("action_history") or [])[-4:]
+            if isinstance(item, dict)
+        ) or '<li class="empty">尚无追逐动作。</li>'
+
+    obstacle = next(
+        (item for item in chase.get("obstacles") or [] if isinstance(item, dict)),
+        None,
     )
-    recent_actions = "".join(
-        f'<li>第 {escape(str(item.get("round_number") or "—"))} 轮 · '
-        f'{escape(str(item.get("display_name") or item.get("actor_id") or "调查员"))} · '
-        f'{escape(str(item.get("skill_name") or "技能"))} '
-        f'{escape(str((item.get("roll") or {}).get("total") or "—"))} · '
-        f'距离 {escape(str(item.get("gap_before") or 0))} → {escape(str(item.get("gap_after") or 0))}</li>'
-        for item in list(chase.get("action_history") or [])[-4:]
-        if isinstance(item, dict)
-    ) or '<li class="empty">尚无追逐动作。</li>'
+    obstacle_summary = (
+        f"{obstacle.get('label') or '—'} · {obstacle.get('kind') or 'hazard'} · "
+        f"位置 {obstacle.get('position') if obstacle.get('position') is not None else '—'} · "
+        f"难度 {obstacle.get('difficulty') or 'regular'}"
+        if obstacle is not None
+        else f"{chase.get('obstacle_label') or '—'} · {chase.get('difficulty') or 'regular'}"
+    )
     decision_controls = ""
     if chase_status == "awaiting_keeper_resolution":
         candidate = str(chase.get("outcome_candidate") or "")
@@ -16853,12 +16994,19 @@ def _render_keeper_chase_controls(
           <span class="tag warn">第 {escape(str(chase.get('round_number') or 1))} 轮</span>
         </div>
         <ul class="meta-list">
-          <li>目标：{escape(str(chase.get('quarry_name') or '—'))}（MOV {escape(str(chase.get('quarry_movement_rate') or '—'))}）</li>
+          <li>规则模式：{escape(rules_profile)}</li>
+          <li>目标：{escape(str(chase.get('quarry_name') or '—'))}（基础 MOV {escape(str(chase.get('quarry_movement_rate') or '—'))} / 调整后 MOV {escape(str(chase.get('quarry_adjusted_movement_rate') or '—'))} / DEX {escape(str(chase.get('quarry_dexterity') or '—'))} / 位置 {escape(str(chase.get('quarry_position') or 0))}）</li>
           <li>当前距离：{escape(str(chase.get('current_gap') or 0))} / 逃脱边界 {escape(str(chase.get('escape_threshold') or '—'))}</li>
-          <li>障碍：{escape(str(chase.get('obstacle_label') or '—'))} / {escape(str(chase.get('difficulty') or 'regular'))}</li>
+          <li>场地要素：{escape(obstacle_summary)}</li>
+          <li>当前行动者：{escape(str(chase.get('current_turn_actor_id') or '等待全部 CON 速度检定'))}</li>
+          <li>DEX 顺序：{escape(' → '.join(str(actor_id) for actor_id in chase.get('turn_order_actor_ids') or []) or '待速度检定完成')}</li>
+          <li>DEX 平手对抗记录：{escape(str(len(chase.get('dexterity_tie_break_history') or [])))} 次掷骰</li>
           <li>状态：{escape(chase_status)}</li>
+          <li>规则来源：{escape(COC7_CHASE_RULE_REFERENCE)}</li>
+          <li>人物卡来源：{escape(COC7_CHASE_SHEET_REFERENCE)}</li>
         </ul>
         <ul class="meta-list">{pursuer_lines}</ul>
+        {('<p class="helper">定位式追逐中，目标按 DEX 顺序以本轮全部行动点向前移动；系统记录位置，但追上、逃脱与伤害叙事仍由 Keeper 确认。</p>' if positioned else '')}
         <details><summary>最近追逐动作</summary><ul class="meta-list">{recent_actions}</ul></details>
         {decision_controls}
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
@@ -16883,6 +17031,8 @@ def _render_investigator_chase_controls(
     if not chase:
         return ""
     chase_status = str(chase.get("status") or "")
+    rules_profile = str(chase.get("rules_profile") or ChaseRulesProfile.LEGACY_GAP.value)
+    positioned = rules_profile == ChaseRulesProfile.POSITIONED_COC7.value
     pursuer = next(
         (
             item
@@ -16897,8 +17047,90 @@ def _render_investigator_chase_controls(
         for skill_name, score in skill_options
         if score > 0
     )
+    obstacle = next(
+        (item for item in chase.get("obstacles") or [] if isinstance(item, dict)),
+        None,
+    )
     action_html = ""
-    if chase_status == "active" and pursuer is not None and not acted:
+    if positioned:
+        if chase_status == "setup":
+            if pursuer is None:
+                action_html = '<p class="empty">你不是这场追逐的追逐者，可以观察公开准备进度。</p>'
+            elif pursuer.get("speed_check_adjustment") is None:
+                action_html = f"""
+                  <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/action">
+                    <input type="hidden" name="expected_state_version" value="{escape(str(view.get('state_version') or 0))}" />
+                    <input type="hidden" name="action_type" value="{ChaseActionType.SPEED_CHECK.value}" />
+                    <button class="button-button secondary" type="submit">进行 CON 速度检定</button>
+                  </form>
+                  <p class="helper">极难或大成功使 MOV +1，失败或大失败使 MOV -1；完成后系统统一计算追逐资格、起始位置与行动点。</p>
+                """
+            else:
+                action_html = '<p class="empty">你的速度检定已记录，正在等待其他追逐者完成准备。</p>'
+        elif chase_status == "active":
+            if pursuer is None:
+                action_html = '<p class="empty">你不是这场追逐的追逐者，可以观察公开进展。</p>'
+            elif not pursuer.get("qualified"):
+                action_html = '<p class="empty">你的调整后 MOV 低于目标，未进入本次位置式追逐；你仍可观察公开进展。</p>'
+            elif str(chase.get("current_turn_actor_id") or "") != viewer_id:
+                action_html = f'<p class="empty">当前轮到 {escape(str(chase.get("current_turn_actor_id") or "其他追逐者"))}；行动按 DEX 顺序推进。</p>'
+            elif int(pursuer.get("movement_actions_remaining") or 0) < 1:
+                action_html = '<p class="empty">你本轮没有剩余行动点，正在等待下一轮。</p>'
+            elif session_status == SessionStatus.ACTIVE.value:
+                max_actions = int(pursuer.get("movement_actions_remaining") or 1)
+                cautious_option_html = '<option value="0">0：正常通过</option>'
+                if (
+                    obstacle is not None
+                    and obstacle.get("kind") == ChaseObstacleKind.HAZARD.value
+                    and viewer_id
+                    not in {
+                        str(actor_id)
+                        for actor_id in obstacle.get("cleared_by_actor_ids") or []
+                    }
+                    and int(pursuer.get("position") or 0)
+                    < int(obstacle.get("position") or 0)
+                    <= int(pursuer.get("position") or 0) + max_actions
+                ):
+                    max_cautious_actions = min(2, max(0, max_actions - 1))
+                    cautious_option_html += "".join(
+                        f'<option value="{action_points}">{action_points}：获得 '
+                        f'{action_points} 个奖励骰</option>'
+                        for action_points in range(1, max_cautious_actions + 1)
+                    )
+                optional_skill_options = (
+                    '<option value="">无：仅在不跨越场地要素时可用</option>'
+                    + skill_option_html
+                )
+                action_html = f"""
+                  <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/action">
+                    <input type="hidden" name="expected_state_version" value="{escape(str(view.get('state_version') or 0))}" />
+                    <input type="hidden" name="action_type" value="{ChaseActionType.MOVE.value}" />
+                    <label>前进位置数<input name="positions_to_move" type="number" min="1" max="{escape(str(max_actions))}" value="1" required /></label>
+                    <label>谨慎投入行动点
+                      <select name="cautious_action_points">
+                        {cautious_option_html}
+                      </select>
+                    </label>
+                    <label>障碍检定技能<select name="skill_name">{optional_skill_options}</select></label>
+                    <button class="button-button secondary" type="submit">提交位置移动</button>
+                  </form>
+                  <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/action">
+                    <input type="hidden" name="expected_state_version" value="{escape(str(view.get('state_version') or 0))}" />
+                    <input type="hidden" name="action_type" value="{ChaseActionType.END_TURN.value}" />
+                    <input type="hidden" name="positions_to_move" value="0" />
+                    <button class="button-button ghost" type="submit">结束本轮（放弃剩余 {escape(str(max_actions))} AP）</button>
+                  </form>
+                  <p class="helper">每前进一格消耗 1 行动点；只要仍有 AP，你可以继续移动。谨慎投入仅在本次会进入险境位置时有效。追逐检定不能孤注一掷；系统不会替你选技能，也不会自动应用伤害。</p>
+                """
+            else:
+                action_html = '<p class="empty">会话未处于进行中，不能提交追逐移动。</p>'
+        elif chase_status == "awaiting_keeper_resolution":
+            action_html = '<p class="empty">追逐已到达边界，等待 Keeper 确认、继续或中止。</p>'
+        elif chase_status in {"caught", "escaped", "aborted"}:
+            action_html = f'<p class="empty">追逐已结束：{escape(chase_status)}</p>'
+        else:
+            action_html = f'<p class="empty">追逐状态：{escape(chase_status or "unknown")}</p>'
+    elif chase_status == "active" and pursuer is not None and not acted:
         if session_status == SessionStatus.ACTIVE.value and skill_option_html:
             action_html = f"""
               <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/action">
@@ -16920,18 +17152,32 @@ def _render_investigator_chase_controls(
         action_html = '<p class="empty">你本轮已经行动，正在等待其他调查员或 Keeper。</p>'
     else:
         action_html = f'<p class="empty">追逐状态：{escape(chase_status or "unknown")}</p>'
+
+    if positioned and obstacle is not None:
+        obstacle_line = (
+            f"{obstacle.get('label') or '—'} · {obstacle.get('kind') or 'hazard'} · "
+            f"位置 {obstacle.get('position') if obstacle.get('position') is not None else '—'} · "
+            f"难度 {obstacle.get('difficulty') or 'regular'}"
+        )
+    else:
+        obstacle_line = (
+            f"{chase.get('obstacle_label') or '—'} · 难度 "
+            f"{chase.get('difficulty') or 'regular'}"
+        )
     return f"""
       <section id="investigator-chase-control" class="surface">
         <div class="surface-header">
-          <div><h2>追逐现场</h2><p>每名调查员独立行动；追上或逃脱由 Keeper 最终确认。</p></div>
+          <div><h2>追逐现场</h2><p>先做速度检定，再按 DEX 顺序使用行动点移动；追上、逃脱及伤害由 Keeper 最终确认。</p></div>
           <span class="tag warn">第 {escape(str(chase.get('round_number') or 1))} 轮</span>
         </div>
         <div class="metric-grid">
-          <article class="metric"><p class="metric-label">目标</p><strong>{escape(str(chase.get('quarry_name') or '—'))}</strong><span>MOV {escape(str(chase.get('quarry_movement_rate') or '—'))}</span></article>
+          <article class="metric"><p class="metric-label">目标</p><strong>{escape(str(chase.get('quarry_name') or '—'))}</strong><span>调整后 MOV {escape(str(chase.get('quarry_adjusted_movement_rate') or chase.get('quarry_movement_rate') or '—'))} · 位置 {escape(str(chase.get('quarry_position') or 0))}</span></article>
           <article class="metric"><p class="metric-label">当前距离</p><strong>{escape(str(chase.get('current_gap') or 0))}</strong><span>逃脱边界 {escape(str(chase.get('escape_threshold') or '—'))}</span></article>
-          <article class="metric"><p class="metric-label">你的 MOV</p><strong>{escape(str((pursuer or {}).get('movement_rate') or '—'))}</strong><span>{'追逐者' if pursuer else '观察者'}</span></article>
+          <article class="metric"><p class="metric-label">你的追逐状态</p><strong>位置 {escape(str((pursuer or {}).get('position') or 0))}</strong><span>调整后 MOV {escape(str((pursuer or {}).get('adjusted_movement_rate') or (pursuer or {}).get('movement_rate') or '—'))} · AP {escape(str((pursuer or {}).get('movement_actions_remaining') or 0))}/{escape(str((pursuer or {}).get('movement_actions_per_round') or 0))}</span></article>
         </div>
-        <p>当前障碍：{escape(str(chase.get('obstacle_label') or '—'))} · 难度 {escape(str(chase.get('difficulty') or 'regular'))}</p>
+        <p>场地要素：{escape(obstacle_line)}</p>
+        <p class="helper">规则模式：{escape(rules_profile)} · 当前行动者：{escape(str(chase.get('current_turn_actor_id') or '等待速度检定'))}</p>
+        <p class="helper">{escape(COC7_CHASE_RULE_REFERENCE)} · {escape(COC7_CHASE_SHEET_REFERENCE)}</p>
         {action_html}
       </section>
     """
@@ -18552,16 +18798,59 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
         )
     if kind == "chase_action":
         chase = payload.get("chase_context") or {}
-        return _render_feedback_panel(
-            title="本轮追逐检定",
-            lines=[
+        action_type = str(payload.get("action_type") or ChaseActionType.LEGACY_CHECK.value)
+        if action_type == ChaseActionType.SPEED_CHECK.value:
+            speed_pursuer = next(
+                (
+                    item
+                    for item in chase.get("pursuers") or []
+                    if isinstance(item, dict)
+                    and item.get("actor_id") == payload.get("viewer_id")
+                ),
+                {},
+            )
+            lines = [
+                str(payload.get("message") or ""),
+                f"CON 速度检定：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
+                f"基础 MOV → 调整后 MOV：{speed_pursuer.get('movement_rate') or '—'} → {speed_pursuer.get('adjusted_movement_rate') or '—'}",
+                f"追逐状态：{chase.get('status') or '—'}",
+                "速度检定只决定追逐资格、起始位置与行动点；不会自动结束追逐。",
+            ]
+            title = "追逐速度检定"
+        elif action_type == ChaseActionType.END_TURN.value:
+            lines = [
+                str(payload.get("message") or ""),
+                f"位置保持：{payload.get('position_after')}",
+                f"主动放弃行动点：{payload.get('movement_actions_forfeited') or 0}",
+                f"下一行动者：{chase.get('current_turn_actor_id') or '等待 Keeper 裁定'}",
+                f"追逐状态：{chase.get('status') or '—'}",
+            ]
+            title = "追逐回合已结束"
+        elif action_type == ChaseActionType.MOVE.value:
+            lines = [
+                str(payload.get("message") or ""),
+                f"位置：{payload.get('position_before')} → {payload.get('position_after')}",
+                f"行动点消耗：{payload.get('movement_actions_spent') or 0} / 剩余 {payload.get('movement_actions_remaining')}",
+                f"障碍检定：{payload.get('skill_name') or '未触发'} / {roll.get('total') or '—'}",
+                f"延迟行动点：{payload.get('delay_actions') or 0}",
+                f"仍被障碍阻挡：{_bool_label(payload.get('barrier_blocked'))}",
+                f"追逐状态：{chase.get('status') or '—'}",
+                "伤害叙事不会自动写入人物状态，仍由 Keeper 审阅裁定。",
+            ]
+            title = "追逐位置行动"
+        else:
+            lines = [
                 str(payload.get("message") or ""),
                 f"技能：{payload.get('skill_name') or '—'} / {payload.get('skill_value') or '—'}",
                 f"掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
                 f"符合当前难度：{_bool_label(payload.get('effective_success'))}",
                 f"距离：{payload.get('gap_before')} → {payload.get('gap_after')}",
                 f"追逐状态：{chase.get('status') or '—'}",
-            ],
+            ]
+            title = "本轮追逐检定"
+        return _render_feedback_panel(
+            title=title,
+            lines=lines,
         )
     if kind == "san_check":
         return _render_feedback_panel(
@@ -27694,6 +27983,18 @@ async def web_app_keeper_chase_start(
                 difficulty=_normalize_form_text(form.get("difficulty")) or "regular",
                 obstacle_label=_normalize_form_text(form.get("obstacle_label")) or "",
                 max_rounds=form.get("max_rounds") or "",
+                rules_profile=(
+                    _normalize_form_text(form.get("rules_profile"))
+                    or ChaseRulesProfile.LEGACY_GAP.value
+                ),
+                quarry_dexterity=form.get("quarry_dexterity") or 50,
+                quarry_speed_check_adjustment=(
+                    form.get("quarry_speed_check_adjustment") or 0
+                ),
+                obstacle_kind=(
+                    _normalize_form_text(form.get("obstacle_kind"))
+                    or ChaseObstacleKind.HAZARD.value
+                ),
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
                 ),
@@ -28488,7 +28789,13 @@ async def web_app_investigator_chase_action(
             session_id,
             InvestigatorChaseActionRequest(
                 actor_id=viewer_id,
-                skill_name=_normalize_form_text(form.get("skill_name")) or "",
+                action_type=(
+                    _normalize_form_text(form.get("action_type"))
+                    or ChaseActionType.LEGACY_CHECK.value
+                ),
+                skill_name=_normalize_form_text(form.get("skill_name")),
+                positions_to_move=form.get("positions_to_move") or 1,
+                cautious_action_points=form.get("cautious_action_points") or 0,
                 expected_state_version=_parse_optional_state_version(
                     form.get("expected_state_version")
                 ),

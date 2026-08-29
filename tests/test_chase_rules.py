@@ -5,10 +5,17 @@ import pytest
 from coc_runner.domain.chase import (
     ChaseDifficulty,
     ChaseOutcomeCandidate,
+    adjusted_chase_movement_rate,
+    allocate_pursuer_start_positions,
+    apply_chase_delay,
     apply_chase_gap_delta,
+    chase_action_point_budget,
+    chase_dex_tie_rank,
     chase_outcome_meets_difficulty,
     compute_movement_rate,
+    reset_chase_action_points,
     resolve_chase_gap_delta,
+    speed_check_movement_adjustment,
 )
 from coc_runner.domain.dice import RollOutcome
 from coc_runner.domain.models import ChaseContext
@@ -20,6 +27,67 @@ def test_movement_rate_uses_physical_comparison_and_age_without_randomness() -> 
     assert compute_movement_rate(strength=40, dexterity=45, size=60, age=25) == 6
     assert compute_movement_rate(strength=70, dexterity=75, size=55, age=40) == 7
     assert compute_movement_rate(strength=70, dexterity=75, size=55, age=80) == 3
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected_adjustment"),
+    [
+        (RollOutcome.CRITICAL_SUCCESS, 1),
+        (RollOutcome.EXTREME_SUCCESS, 1),
+        (RollOutcome.HARD_SUCCESS, 0),
+        (RollOutcome.SUCCESS, 0),
+        (RollOutcome.FAILURE, -1),
+        (RollOutcome.FUMBLE, -1),
+    ],
+)
+def test_speed_check_adjusts_movement_rate_within_rule_bounds(
+    outcome: RollOutcome,
+    expected_adjustment: int,
+) -> None:
+    adjustment = speed_check_movement_adjustment(outcome)
+
+    assert adjustment == expected_adjustment
+    assert adjusted_chase_movement_rate(
+        base_movement_rate=7,
+        speed_check_adjustment=adjustment,
+    ) == 7 + expected_adjustment
+
+
+def test_positioned_chase_allocates_locations_and_action_points_from_slowest_mov() -> None:
+    positions = allocate_pursuer_start_positions(
+        {"fast": 9, "steady": 7, "middle": 8}
+    )
+
+    assert positions == {"fast": 2, "steady": 0, "middle": 1}
+    assert chase_action_point_budget(
+        adjusted_movement_rate=9,
+        slowest_adjusted_movement_rate=7,
+    ) == 3
+    assert chase_action_point_budget(
+        adjusted_movement_rate=7,
+        slowest_adjusted_movement_rate=7,
+    ) == 1
+
+
+def test_chase_delay_spends_current_actions_then_carries_bounded_debt() -> None:
+    remaining, debt = apply_chase_delay(
+        movement_actions_remaining=1,
+        delayed_movement_actions=0,
+        delay=3,
+    )
+    assert (remaining, debt) == (0, 2)
+    assert reset_chase_action_points(
+        movement_actions_per_round=3,
+        delayed_movement_actions=debt,
+    ) == (1, 0)
+
+
+def test_equal_dex_opposed_rank_keeps_failed_checks_tied_for_reroll() -> None:
+    assert chase_dex_tie_rank(RollOutcome.CRITICAL_SUCCESS) == 4
+    assert chase_dex_tie_rank(RollOutcome.HARD_SUCCESS) == 2
+    assert chase_dex_tie_rank(RollOutcome.SUCCESS) == 1
+    assert chase_dex_tie_rank(RollOutcome.FAILURE) == 0
+    assert chase_dex_tie_rank(RollOutcome.FUMBLE) == 0
 
 
 @pytest.mark.parametrize(

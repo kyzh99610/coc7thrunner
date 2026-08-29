@@ -6,6 +6,32 @@ from coc_runner.compat import StrEnum
 from coc_runner.domain.dice import RollOutcome
 
 
+COC7_CHASE_RULE_REFERENCE = (
+    "COC7th核心规则书v1.2.1.pdf：第七章追逐（PDF p115-119）；"
+    "附录追逐规则摘要（PDF p364）"
+)
+COC7_CHASE_SHEET_REFERENCE = (
+    "COC七版规则空白卡.xlsx：人物卡 STR/DEX/SIZ/MOV/移动方式"
+)
+
+
+class ChaseRulesProfile(StrEnum):
+    LEGACY_GAP = "legacy_gap"
+    POSITIONED_COC7 = "positioned_coc7"
+
+
+class ChaseActionType(StrEnum):
+    LEGACY_CHECK = "legacy_check"
+    SPEED_CHECK = "speed_check"
+    MOVE = "move"
+    END_TURN = "end_turn"
+
+
+class ChaseObstacleKind(StrEnum):
+    HAZARD = "hazard"
+    BARRIER = "barrier"
+
+
 class ChaseDifficulty(StrEnum):
     REGULAR = "regular"
     HARD = "hard"
@@ -18,6 +44,7 @@ class ChaseOutcomeCandidate(StrEnum):
 
 
 class ChaseStatus(StrEnum):
+    SETUP = "setup"
     ACTIVE = "active"
     AWAITING_KEEPER_RESOLUTION = "awaiting_keeper_resolution"
     CAUGHT = "caught"
@@ -29,6 +56,102 @@ class ChaseStatus(StrEnum):
 class ChaseGapResolution:
     gap_delta: int
     effective_success: bool
+
+
+def speed_check_movement_adjustment(outcome: RollOutcome) -> int:
+    """Resolve the bounded MOV change from a chase speed check."""
+    if outcome in {RollOutcome.CRITICAL_SUCCESS, RollOutcome.EXTREME_SUCCESS}:
+        return 1
+    if outcome in {RollOutcome.FAILURE, RollOutcome.FUMBLE}:
+        return -1
+    return 0
+
+
+def chase_dex_tie_rank(outcome: RollOutcome) -> int:
+    """Rank equal-DEX opposed checks; failed checks remain tied and reroll."""
+    return {
+        RollOutcome.CRITICAL_SUCCESS: 4,
+        RollOutcome.EXTREME_SUCCESS: 3,
+        RollOutcome.HARD_SUCCESS: 2,
+        RollOutcome.SUCCESS: 1,
+        RollOutcome.FAILURE: 0,
+        RollOutcome.FUMBLE: 0,
+    }[outcome]
+
+
+def adjusted_chase_movement_rate(
+    *,
+    base_movement_rate: int,
+    speed_check_adjustment: int,
+) -> int:
+    if not 1 <= base_movement_rate <= 12:
+        raise ValueError("base movement rate must be between 1 and 12")
+    if speed_check_adjustment not in {-1, 0, 1}:
+        raise ValueError("speed check adjustment must be -1, 0, or 1")
+    return max(1, min(12, base_movement_rate + speed_check_adjustment))
+
+
+def chase_action_point_budget(
+    *,
+    adjusted_movement_rate: int,
+    slowest_adjusted_movement_rate: int,
+) -> int:
+    if not 1 <= adjusted_movement_rate <= 12:
+        raise ValueError("adjusted movement rate must be between 1 and 12")
+    if not 1 <= slowest_adjusted_movement_rate <= 12:
+        raise ValueError("slowest adjusted movement rate must be between 1 and 12")
+    if adjusted_movement_rate < slowest_adjusted_movement_rate:
+        raise ValueError("adjusted movement rate cannot be below the chase baseline")
+    return 1 + adjusted_movement_rate - slowest_adjusted_movement_rate
+
+
+def allocate_pursuer_start_positions(
+    adjusted_movement_rates: dict[str, int],
+) -> dict[str, int]:
+    if not adjusted_movement_rates:
+        raise ValueError("at least one pursuer movement rate is required")
+    if any(not actor_id.strip() for actor_id in adjusted_movement_rates):
+        raise ValueError("pursuer actor ids must not be blank")
+    if any(not 1 <= movement_rate <= 12 for movement_rate in adjusted_movement_rates.values()):
+        raise ValueError("pursuer adjusted movement rates must be between 1 and 12")
+    slowest_rate = min(adjusted_movement_rates.values())
+    return {
+        actor_id: movement_rate - slowest_rate
+        for actor_id, movement_rate in adjusted_movement_rates.items()
+    }
+
+
+def apply_chase_delay(
+    *,
+    movement_actions_remaining: int,
+    delayed_movement_actions: int,
+    delay: int,
+) -> tuple[int, int]:
+    if movement_actions_remaining < 0 or delayed_movement_actions < 0:
+        raise ValueError("movement action values must be non-negative")
+    if not 1 <= delay <= 3:
+        raise ValueError("chase delay must be between 1 and 3")
+    applied_now = min(movement_actions_remaining, delay)
+    return (
+        movement_actions_remaining - applied_now,
+        delayed_movement_actions + delay - applied_now,
+    )
+
+
+def reset_chase_action_points(
+    *,
+    movement_actions_per_round: int,
+    delayed_movement_actions: int,
+) -> tuple[int, int]:
+    if movement_actions_per_round < 1:
+        raise ValueError("movement actions per round must be positive")
+    if delayed_movement_actions < 0:
+        raise ValueError("delayed movement actions must be non-negative")
+    applied_delay = min(movement_actions_per_round, delayed_movement_actions)
+    return (
+        movement_actions_per_round - applied_delay,
+        delayed_movement_actions - applied_delay,
+    )
 
 
 def compute_movement_rate(
