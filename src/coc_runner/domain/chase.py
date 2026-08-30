@@ -20,6 +20,15 @@ COC7_CHASE_CONFLICT_RULE_REFERENCE = (
 COC7_CHASE_CONFLICT_SHEET_REFERENCE = (
     "COC七版规则空白卡.xlsx：人物卡 H34 斗殴、B51:AM52 武器栏"
 )
+COC7_CHASE_RANGED_RULE_REFERENCE = (
+    "COC7th核心规则书v1.2.1.pdf：第七章 7.4 Part4 Conflict，"
+    "追逐中的远程攻击（PDF p124）；停下射击消耗 1 点移动行动，"
+    "移动射击每次攻击额外 1 个惩罚骰，射程由 Keeper 判断"
+)
+COC7_CHASE_RANGED_SHEET_REFERENCE = (
+    "COC七版规则空白卡.xlsx：人物卡 H38/J38 火器技能，"
+    "B51:AM52 武器栏（技能、伤害、射程、每轮、装弹、故障）"
+)
 
 
 class ChaseRulesProfile(StrEnum):
@@ -37,6 +46,11 @@ class ChaseActionType(StrEnum):
     SPEED_CHECK = "speed_check"
     MOVE = "move"
     END_TURN = "end_turn"
+
+
+class ChaseFirearmMode(StrEnum):
+    STOP_AND_SHOOT = "stop_and_shoot"
+    SHOOT_WHILE_MOVING = "shoot_while_moving"
 
 
 class ChaseObstacleKind(StrEnum):

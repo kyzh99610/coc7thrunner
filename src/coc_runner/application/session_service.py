@@ -22,9 +22,12 @@ from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.chase import (
     COC7_CHASE_CONFLICT_RULE_REFERENCE,
     COC7_CHASE_CONFLICT_SHEET_REFERENCE,
+    COC7_CHASE_RANGED_RULE_REFERENCE,
+    COC7_CHASE_RANGED_SHEET_REFERENCE,
     COC7_CHASE_RULE_REFERENCE,
     COC7_CHASE_SHEET_REFERENCE,
     ChaseActionType,
+    ChaseFirearmMode,
     ChaseObstacleKind,
     ChaseOutcomeCandidate,
     ChaseQuarryKind,
@@ -176,6 +179,8 @@ from coc_runner.domain.models import (
     ChaseActionRecord,
     ChaseContext,
     ChaseDexTieBreakRecord,
+    ChaseFirearmConflictRecord,
+    ChaseFirearmShotRecord,
     ChaseMeleeConflictRecord,
     ChaseMovementRecord,
     ChaseObstacleState,
@@ -218,6 +223,8 @@ from coc_runner.domain.models import (
     InvestigatorDamageResolutionResponse,
     InvestigatorChaseActionRequest,
     InvestigatorChaseActionResponse,
+    InvestigatorChaseNpcFirearmAttackDeclarationResponse,
+    InvestigatorChaseNpcFirearmAttackRequest,
     InvestigatorChaseNpcMeleeAttackDeclarationResponse,
     InvestigatorChaseNpcMeleeAttackRequest,
     AdvanceCombatTurnRequest,
@@ -351,6 +358,8 @@ from coc_runner.domain.models import (
     KeeperChaseDecision,
     KeeperChaseDecisionRequest,
     KeeperChaseDecisionResponse,
+    KeeperChaseNpcFirearmResolutionRequest,
+    KeeperChaseNpcFirearmResolutionResponse,
     KeeperChaseNpcMeleeDefenseRequest,
     KeeperChaseNpcMeleeDefenseResponse,
     KeeperPushCheckDecision,
@@ -404,6 +413,7 @@ from coc_runner.domain.models import (
     ParticipantKind,
     ParticipantAttendanceState,
     ParticipantAttendanceStatus,
+    PendingInvestigatorChaseNpcFirearmAttack,
     PlayerActionRequest,
     PlayerActionResponse,
     ReviewDecision,
@@ -8668,6 +8678,10 @@ class SessionService:
                 raise ConflictError(
                     "当前仍有追逐近战攻击等待 Keeper 选择 NPC 防御，不能先结束或继续追逐。"
                 )
+            if chase.pending_investigator_npc_firearm_attack is not None:
+                raise ConflictError(
+                    "当前仍有追逐火器攻击等待 Keeper 确认射程，不能先结束或继续追逐。"
+                )
             current_time = datetime.now(timezone.utc)
             if request.decision == KeeperChaseDecision.ABORT:
                 chase.status = ChaseStatus.ABORTED
@@ -8676,6 +8690,8 @@ class SessionService:
             elif request.decision == KeeperChaseDecision.CONTINUE:
                 if chase.status != ChaseStatus.AWAITING_KEEPER_RESOLUTION:
                     raise ValueError(self._message("chase_no_candidate", effective_language))
+                if chase.outcome_reason == "quarry_incapacitated":
+                    raise ValueError("追逐目标已失去战斗能力，只能确认追上或中止追逐。")
                 if chase.round_number >= 20:
                     raise ValueError(self._message("chase_max_rounds_reached", effective_language))
                 if chase.rules_profile == ChaseRulesProfile.POSITIONED_COC7:
@@ -8803,6 +8819,556 @@ class SessionService:
                 )
             ) from exc
 
+    def declare_investigator_chase_npc_firearm_attack(
+        self,
+        session_id: str,
+        request: InvestigatorChaseNpcFirearmAttackRequest,
+    ) -> InvestigatorChaseNpcFirearmAttackDeclarationResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以声明追逐火器攻击。")
+        self._require_no_active_development_phase(session, effective_language)
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        chase = session.chase_context
+        if chase is None or chase.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
+            raise ValueError("只有定位式 COC7 追逐可以结算追逐中的远程攻击。")
+        if chase.status != ChaseStatus.ACTIVE:
+            raise ValueError("只有仍在进行的追逐可以声明远程攻击。")
+        if chase.quarry_kind != ChaseQuarryKind.NPC:
+            raise ValueError("调查员目标不能通过这条 NPC 追逐火器路径结算。")
+        if chase.current_turn_actor_id != request.actor_id:
+            raise ConflictError("只有当前 DEX 行动位的追逐者可以声明火器攻击。")
+        if chase.pending_investigator_npc_melee_attack is not None:
+            raise ConflictError("当前已有追逐近战攻击等待 Keeper 回应。")
+        if chase.pending_investigator_npc_firearm_attack is not None:
+            raise ConflictError("当前已有追逐火器攻击等待 Keeper 确认射程。")
+        if any(
+            entry.actor_id == request.actor_id
+            and entry.round_number == chase.round_number
+            for entry in (*chase.melee_conflict_history, *chase.firearm_conflict_history)
+        ):
+            raise ConflictError("每名追逐者每轮最多进行一次攻击。")
+
+        pursuer = next(
+            (entry for entry in chase.pursuers if entry.actor_id == request.actor_id),
+            None,
+        )
+        if pursuer is None or not pursuer.qualified:
+            raise PermissionError("只有进入追逐的合格追逐者可以声明火器攻击。")
+        if pursuer.movement_actions_remaining < 1:
+            raise ConflictError("本轮没有剩余行动点，不能声明追逐火器攻击。")
+        attacker = self._get_participant(
+            session,
+            request.actor_id,
+            language=effective_language,
+        )
+        if attacker.kind != ParticipantKind.HUMAN:
+            raise PermissionError("追逐火器攻击只接受人类调查员本人的明确行动。")
+        attacker_state = session.character_states.get(attacker.actor_id)
+        weapon, weapon_state = self._require_character_weapon(
+            attacker,
+            attacker_state,
+            request.weapon_id,
+        )
+        if weapon_state.malfunctioned:
+            raise ConflictError("该武器已经故障，必须由 Keeper 按具体武器规则处理。")
+        if weapon_state.loaded_ammo <= 0:
+            raise ConflictError("该武器当前没有已装填弹药。")
+        max_shots = resolve_firearm_max_shots_per_round(weapon.attacks_per_round)
+        if request.shot_count > max_shots:
+            raise ValueError(f"人物卡每轮栏只允许这件武器最多射击 {max_shots} 发。")
+        if request.shot_count > weapon_state.loaded_ammo:
+            raise ConflictError("弹仓内没有足够弹药完成所选射击次数。")
+        npc, _profile, npc_runtime = self._require_combat_npc(
+            session,
+            chase.quarry_id,
+        )
+        if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+
+        skill_value = resolve_investigator_firearm_skill_value(
+            skill_name=weapon.skill_name,
+            skills=self._current_skill_scores(attacker, attacker_state),
+            card_skill_value=weapon.card_skill_value,
+        )
+        movement_actions_before = pursuer.movement_actions_remaining
+        movement_actions_spent = (
+            1 if request.firing_mode == ChaseFirearmMode.STOP_AND_SHOOT else 0
+        )
+        pursuer.movement_actions_remaining -= movement_actions_spent
+        current_time = datetime.now(timezone.utc)
+        pending = PendingInvestigatorChaseNpcFirearmAttack(
+            actor_id=attacker.actor_id,
+            actor_display_name=attacker.display_name,
+            target_npc_id=npc.npc_id,
+            target_npc_display_name=npc.name,
+            weapon_id=weapon.weapon_id,
+            weapon_name=weapon.name,
+            skill_name=weapon.skill_name,
+            skill_value=skill_value,
+            shot_count=request.shot_count,
+            firing_mode=request.firing_mode,
+            round_number=chase.round_number,
+            movement_actions_before=movement_actions_before,
+            movement_actions_spent=movement_actions_spent,
+            movement_actions_remaining=pursuer.movement_actions_remaining,
+            created_at=current_time,
+        )
+        chase.pending_investigator_npc_firearm_attack = pending
+        mode_label = (
+            "停下射击（消耗 1 AP，本次不移动）"
+            if request.firing_mode == ChaseFirearmMode.STOP_AND_SHOOT
+            else "边追边射（不消耗 AP，每枪额外 1 个惩罚骰）"
+        )
+        event_text = (
+            f"{attacker.display_name} 在追逐中使用 {weapon.name} 向 {npc.name} "
+            f"声明{mode_label}，计划射击 {request.shot_count} 发；"
+            "等待 Keeper 判断并确认英尺距离后再掷骰与耗弹。"
+        )
+        public_payload = {
+            "control_type": "investigator_chase_npc_firearm_attack_declaration",
+            "chase_id": chase.chase_id,
+            "chase_round": chase.round_number,
+            "target_npc_id": npc.npc_id,
+            "weapon_id": weapon.weapon_id,
+            "weapon_name": weapon.name,
+            "skill_name": weapon.skill_name,
+            "skill_value": skill_value,
+            "shots_requested": request.shot_count,
+            "firing_mode": request.firing_mode.value,
+            "movement_actions_before": movement_actions_before,
+            "movement_actions_spent": movement_actions_spent,
+            "movement_actions_remaining": pursuer.movement_actions_remaining,
+            "chase_moving_penalty_applies": (
+                request.firing_mode == ChaseFirearmMode.SHOOT_WHILE_MOVING
+            ),
+            "awaiting_keeper_range_confirmation": True,
+            "dice_rolled": False,
+            "ammo_consumed": False,
+            "pushed_roll_allowed": False,
+            "rules_reference": COC7_CHASE_RANGED_RULE_REFERENCE,
+            "character_sheet_reference": COC7_CHASE_RANGED_SHEET_REFERENCE,
+        }
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=attacker.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload=public_payload,
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=attacker.actor_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "chase_action": "investigator_npc_firearm_attack_declared",
+                    **public_payload,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_chase_npc_firearm_attack_declared",
+            language=effective_language,
+        )
+        return InvestigatorChaseNpcFirearmAttackDeclarationResponse(
+            message=event_text,
+            session_id=session.session_id,
+            viewer_id=attacker.actor_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            movement_actions_spent=movement_actions_spent,
+            movement_actions_remaining=pursuer.movement_actions_remaining,
+            pending_attack=pending,
+            chase_context=chase,
+        )
+
+    def resolve_keeper_chase_npc_firearm_attack(
+        self,
+        session_id: str,
+        request: KeeperChaseNpcFirearmResolutionRequest,
+    ) -> KeeperChaseNpcFirearmResolutionResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="chase_npc_firearm_range_operator_not_authorized",
+                message="只有本局 Keeper 可以判断追逐射击距离。",
+                scope="chase_npc_firearm_range_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以结算追逐火器攻击。")
+        if not request.range_confirmed:
+            raise ValueError("Keeper 必须明确确认本次追逐射击的英尺距离。")
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        chase = session.chase_context
+        if chase is None or chase.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
+            raise ValueError("当前没有可结算的定位式追逐射击。")
+        pending = chase.pending_investigator_npc_firearm_attack
+        if pending is None:
+            raise ValueError("当前没有等待 Keeper 确认射程的追逐火器攻击。")
+        if pending.target_npc_id != request.npc_id or request.npc_id != chase.quarry_id:
+            raise ValueError("所选 NPC 不是当前追逐火器攻击的目标。")
+        if chase.status != ChaseStatus.ACTIVE or chase.current_turn_actor_id != pending.actor_id:
+            raise ConflictError("追逐射击声明已不再对应当前行动位。")
+        pursuer = next(
+            (entry for entry in chase.pursuers if entry.actor_id == pending.actor_id),
+            None,
+        )
+        if pursuer is None or not pursuer.qualified:
+            raise ConflictError("追逐射击声明者已不在合格追逐者中。")
+        if pursuer.movement_actions_remaining != pending.movement_actions_remaining:
+            raise ConflictError("追逐行动点已变化，不能结算旧的射击声明。")
+        attacker = self._get_participant(
+            session,
+            pending.actor_id,
+            language=effective_language,
+        )
+        if attacker.kind != ParticipantKind.HUMAN:
+            raise PermissionError("待结算射击必须来自明确行动的人类调查员。")
+        attacker_state = session.character_states.get(attacker.actor_id)
+        weapon, weapon_state = self._require_character_weapon(
+            attacker,
+            attacker_state,
+            pending.weapon_id,
+        )
+        if weapon.name != pending.weapon_name or weapon.skill_name != pending.skill_name:
+            raise ConflictError("人物卡武器资料已变化，不能结算旧的射击声明。")
+        if weapon_state.malfunctioned:
+            raise ConflictError("该武器已经故障，必须由 Keeper 按具体武器规则处理。")
+        if weapon_state.loaded_ammo < pending.shot_count:
+            raise ConflictError("弹仓内没有足够弹药完成已声明的射击次数。")
+        max_shots = resolve_firearm_max_shots_per_round(weapon.attacks_per_round)
+        if pending.shot_count > max_shots:
+            raise ValueError("待结算射击发数超过人物卡每轮上限。")
+        npc, profile, npc_runtime = self._require_combat_npc(
+            session,
+            pending.target_npc_id,
+        )
+        if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+        skill_value = resolve_investigator_firearm_skill_value(
+            skill_name=weapon.skill_name,
+            skills=self._current_skill_scores(attacker, attacker_state),
+            card_skill_value=weapon.card_skill_value,
+        )
+        if skill_value != pending.skill_value:
+            raise ConflictError("调查员火器技能已变化，不能结算旧的射击声明。")
+        attack_parameters = resolve_firearm_attack_parameters(
+            distance_feet=request.distance_feet,
+            base_range_yards=weapon.base_range_yards,
+            dexterity=attacker.character.attributes.dexterity,
+            range_damage_bands=weapon.range_damage_bands,
+        )
+        selected_damage_expression = (
+            attack_parameters.damage_expression or weapon.damage_expression
+        )
+        current_time = datetime.now(timezone.utc)
+        self._clear_character_firearm_aim(attacker_state)
+        moving_penalty_applied = (
+            pending.firing_mode == ChaseFirearmMode.SHOOT_WHILE_MOVING
+        )
+        shot_results: list[ChaseFirearmShotRecord] = []
+        final_damage = 0
+        hit_count = 0
+        for shot_number in range(1, pending.shot_count + 1):
+            modifiers = resolve_firearm_dice_modifiers(
+                range_bonus_dice=attack_parameters.bonus_dice,
+                aimed=False,
+                multiple_shots=pending.shot_count > 1,
+                chase_moving_penalty_dice=int(moving_penalty_applied),
+            )
+            dice_result = self._execute_dice_check(
+                session_id=session.session_id,
+                actor_id=attacker.actor_id,
+                check_kind=DiceCheckKind.ATTACK_RANGED,
+                label=weapon.skill_name,
+                target_value=skill_value,
+                language=effective_language,
+                bonus_dice=modifiers.bonus_dice,
+                penalty_dice=modifiers.penalty_dice,
+            )
+            weapon_state.loaded_ammo -= 1
+            shot_malfunctioned = firearm_roll_malfunctions(
+                roll_total=dice_result.roll.total,
+                malfunction_threshold=weapon.malfunction_threshold,
+            )
+            shot_success = (
+                not shot_malfunctioned
+                and firearm_outcome_meets_required_level(
+                    dice_result.roll.outcome,
+                    attack_parameters.required_outcome,
+                )
+            )
+            shot_damage = 0
+            if shot_success:
+                if dice_result.roll.outcome in {
+                    RollOutcome.CRITICAL_SUCCESS,
+                    RollOutcome.EXTREME_SUCCESS,
+                }:
+                    raw_damage = maximum_damage_expression(
+                        selected_damage_expression
+                    )
+                    if weapon.impaling:
+                        raw_damage += roll_damage_expression(
+                            selected_damage_expression
+                        )
+                else:
+                    raw_damage = roll_damage_expression(
+                        selected_damage_expression
+                    )
+                shot_damage = max(0, raw_damage - profile.armor_value)
+                self._apply_npc_combat_damage(npc_runtime, shot_damage)
+                hit_count += 1
+                final_damage += shot_damage
+            shot_results.append(
+                ChaseFirearmShotRecord(
+                    shot_number=shot_number,
+                    roll=dice_result.roll,
+                    success=shot_success,
+                    malfunctioned=shot_malfunctioned,
+                    final_damage=shot_damage,
+                )
+            )
+            if shot_malfunctioned or npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+                break
+
+        success = hit_count > 0
+        malfunctioned = any(shot.malfunctioned for shot in shot_results)
+        weapon_state.malfunctioned = malfunctioned
+        weapon_state.last_updated_at = current_time
+        condition_label = self._npc_combat_condition_label(npc_runtime.combat_status)
+        shots_fired = len(shot_results)
+        record = ChaseFirearmConflictRecord(
+            actor_id=attacker.actor_id,
+            actor_display_name=attacker.display_name,
+            target_npc_id=npc.npc_id,
+            target_npc_display_name=npc.name,
+            round_number=chase.round_number,
+            firing_mode=pending.firing_mode,
+            weapon_id=weapon.weapon_id,
+            weapon_name=weapon.name,
+            skill_name=weapon.skill_name,
+            skill_value=skill_value,
+            distance_feet=request.distance_feet,
+            range_band=attack_parameters.range_band,
+            required_outcome=attack_parameters.required_outcome,
+            shots_requested=pending.shot_count,
+            shots_fired=shots_fired,
+            shot_results=shot_results,
+            movement_actions_before=pending.movement_actions_before,
+            movement_actions_spent=pending.movement_actions_spent,
+            movement_actions_remaining=pursuer.movement_actions_remaining,
+            chase_moving_penalty_applied=moving_penalty_applied,
+            multiple_shot_penalty_applied=pending.shot_count > 1,
+            success=success,
+            malfunctioned=malfunctioned,
+            ammo_remaining=weapon_state.loaded_ammo,
+            damage_expression=selected_damage_expression if success else None,
+            damage_range_maximum_yards=(
+                attack_parameters.damage_range_maximum_yards
+            ),
+            final_damage=final_damage,
+            target_condition_label=condition_label,
+            target_defeated=npc_runtime.combat_status == NpcCombatStatus.DEFEATED,
+            created_at=current_time,
+        )
+        chase.firearm_conflict_history.append(record)
+        chase.pending_investigator_npc_firearm_attack = None
+        if record.target_defeated:
+            chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
+            chase.outcome_candidate = ChaseOutcomeCandidate.CAUGHT
+            chase.outcome_reason = "quarry_incapacitated"
+            chase.current_turn_actor_id = None
+            chase.contact_actor_id = None
+        elif pursuer.movement_actions_remaining == 0:
+            if attacker.actor_id not in chase.acted_actor_ids:
+                chase.acted_actor_ids.append(attacker.actor_id)
+            self._advance_positioned_chase_turn(chase)
+
+        mode_label = (
+            "停下射击"
+            if pending.firing_mode == ChaseFirearmMode.STOP_AND_SHOOT
+            else "边追边射"
+        )
+        result_label = (
+            f"{hit_count} 发命中"
+            if pending.shot_count > 1
+            else "命中" if success else "未命中"
+        )
+        if malfunctioned:
+            result_label += "，武器故障"
+        event_text = (
+            f"Keeper 确认 {attacker.display_name} 与 {npc.name} 相距 "
+            f"{request.distance_feet} 英尺；{mode_label}结算为{result_label}"
+        )
+        if final_damage:
+            event_text += f"，造成 {final_damage} 点伤害（{condition_label}）"
+        if moving_penalty_applied:
+            event_text += "；每枪已应用追逐移动惩罚骰"
+        event_text += f"；弹仓剩余 {weapon_state.loaded_ammo} 发。"
+        if record.target_defeated:
+            event_text += "目标失去战斗能力，追逐结果等待 Keeper 确认。"
+        public_payload = {
+            "control_type": "keeper_chase_npc_firearm_resolution",
+            "chase_id": chase.chase_id,
+            "chase_round": record.round_number,
+            "attacker_actor_id": attacker.actor_id,
+            "target_npc_id": npc.npc_id,
+            "firing_mode": pending.firing_mode.value,
+            "weapon_id": weapon.weapon_id,
+            "weapon_name": weapon.name,
+            "skill_name": weapon.skill_name,
+            "skill_value": skill_value,
+            "distance_feet": request.distance_feet,
+            "range_band": attack_parameters.range_band.value,
+            "required_outcome": attack_parameters.required_outcome.value,
+            "shots_requested": pending.shot_count,
+            "shots_fired": shots_fired,
+            "hit_count": hit_count,
+            "chase_moving_penalty_applied": moving_penalty_applied,
+            "multiple_shot_penalty_applied": pending.shot_count > 1,
+            "shot_results": [
+                {
+                    "shot_number": shot.shot_number,
+                    "roll_total": shot.roll.total,
+                    "bonus_dice": shot.roll.bonus_dice,
+                    "penalty_dice": shot.roll.penalty_dice,
+                    "success": shot.success,
+                    "malfunctioned": shot.malfunctioned,
+                    "final_damage": shot.final_damage,
+                }
+                for shot in shot_results
+            ],
+            "success": success,
+            "malfunctioned": malfunctioned,
+            "ammo_remaining": weapon_state.loaded_ammo,
+            "damage_expression": selected_damage_expression if success else None,
+            "damage_range_maximum_yards": (
+                attack_parameters.damage_range_maximum_yards
+            ),
+            "final_damage": final_damage,
+            "target_condition": npc_runtime.combat_status.value,
+            "target_defeated": record.target_defeated,
+            "movement_actions_spent": pending.movement_actions_spent,
+            "movement_actions_remaining": pursuer.movement_actions_remaining,
+            "keeper_chase_resolution_required": record.target_defeated,
+            "pushed_roll_allowed": False,
+            "rules_reference": COC7_CHASE_RANGED_RULE_REFERENCE,
+            "character_sheet_reference": COC7_CHASE_RANGED_SHEET_REFERENCE,
+        }
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload=public_payload,
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "chase_action": "keeper_npc_firearm_attack_resolved",
+                    **public_payload,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_chase_npc_firearm_attack_resolved",
+            language=effective_language,
+        )
+        return KeeperChaseNpcFirearmResolutionResponse(
+            message=event_text,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            attacker_actor_id=attacker.actor_id,
+            attacker_actor_name=attacker.display_name,
+            target_npc_id=npc.npc_id,
+            target_npc_name=npc.name,
+            firing_mode=pending.firing_mode,
+            weapon_id=weapon.weapon_id,
+            weapon_name=weapon.name,
+            skill_name=weapon.skill_name,
+            skill_value=skill_value,
+            distance_feet=request.distance_feet,
+            range_band=attack_parameters.range_band,
+            required_outcome=attack_parameters.required_outcome,
+            shots_requested=pending.shot_count,
+            shots_fired=shots_fired,
+            shot_results=shot_results,
+            movement_actions_spent=pending.movement_actions_spent,
+            movement_actions_remaining=pursuer.movement_actions_remaining,
+            chase_moving_penalty_applied=moving_penalty_applied,
+            multiple_shot_penalty_applied=pending.shot_count > 1,
+            success=success,
+            malfunctioned=malfunctioned,
+            ammo_remaining=weapon_state.loaded_ammo,
+            damage_expression=selected_damage_expression if success else None,
+            damage_range_maximum_yards=(
+                attack_parameters.damage_range_maximum_yards
+            ),
+            final_damage=final_damage,
+            target_condition_label=condition_label,
+            target_defeated=record.target_defeated,
+            chase_context=chase,
+        )
+
     def declare_investigator_chase_npc_melee_attack(
         self,
         session_id: str,
@@ -8839,12 +9405,14 @@ class SessionService:
             raise ValueError("调查员目标不能通过这条 NPC 追逐近战路径结算。")
         if chase.pending_investigator_npc_melee_attack is not None:
             raise ConflictError("当前已有追逐近战攻击等待 Keeper 选择 NPC 防御。")
+        if chase.pending_investigator_npc_firearm_attack is not None:
+            raise ConflictError("当前已有追逐火器攻击等待 Keeper 确认射程。")
         if any(
             entry.actor_id == request.actor_id
             and entry.round_number == chase.round_number
-            for entry in chase.melee_conflict_history
+            for entry in (*chase.melee_conflict_history, *chase.firearm_conflict_history)
         ):
-            raise ConflictError("每名追逐者每轮最多进行一次近战攻击。")
+            raise ConflictError("每名追逐者每轮最多进行一次攻击。")
 
         pursuer = next(
             (entry for entry in chase.pursuers if entry.actor_id == request.actor_id),

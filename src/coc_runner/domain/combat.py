@@ -487,6 +487,7 @@ def resolve_firearm_dice_modifiers(
     aimed: bool,
     multiple_shots: bool,
     cover_penalty_dice: int = 0,
+    chase_moving_penalty_dice: int = 0,
 ) -> FirearmDiceModifiers:
     """Combine rule-backed firearm modifiers into at most two net dice."""
 
@@ -494,11 +495,14 @@ def resolve_firearm_dice_modifiers(
         raise ValueError("range bonus dice must not be negative")
     if cover_penalty_dice not in {0, 1}:
         raise ValueError("cover penalty dice must be zero or one")
+    if chase_moving_penalty_dice not in {0, 1}:
+        raise ValueError("chase moving penalty dice must be zero or one")
     net_modifier = (
         range_bonus_dice
         + int(aimed)
         - int(multiple_shots)
         - cover_penalty_dice
+        - chase_moving_penalty_dice
     )
     net_modifier = max(-2, min(2, net_modifier))
     return FirearmDiceModifiers(

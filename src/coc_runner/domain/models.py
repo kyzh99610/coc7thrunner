@@ -25,6 +25,7 @@ from coc_runner.domain.canonical_state import (
 from coc_runner.domain.chase import (
     ChaseActionType,
     ChaseDifficulty,
+    ChaseFirearmMode,
     ChaseObstacleKind,
     ChaseOutcomeCandidate,
     ChaseQuarryKind,
@@ -2237,6 +2238,95 @@ class ChaseMeleeConflictRecord(BaseModel):
         return self
 
 
+class PendingInvestigatorChaseNpcFirearmAttack(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    actor_display_name: str = Field(min_length=1, max_length=80)
+    target_npc_id: str = Field(min_length=1, max_length=120)
+    target_npc_display_name: str = Field(min_length=1, max_length=80)
+    weapon_id: str = Field(min_length=1, max_length=120)
+    weapon_name: str = Field(min_length=1, max_length=120)
+    skill_name: str = Field(min_length=1, max_length=80)
+    skill_value: int = Field(ge=1, le=100)
+    shot_count: int = Field(ge=1, le=20)
+    firing_mode: ChaseFirearmMode
+    round_number: int = Field(ge=1, le=100)
+    movement_actions_before: int = Field(ge=1, le=12)
+    movement_actions_spent: int = Field(ge=0, le=1)
+    movement_actions_remaining: int = Field(ge=0, le=12)
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_chase_firearm_action_cost(
+        self,
+    ) -> "PendingInvestigatorChaseNpcFirearmAttack":
+        expected_spent = (
+            1 if self.firing_mode == ChaseFirearmMode.STOP_AND_SHOOT else 0
+        )
+        if self.movement_actions_spent != expected_spent:
+            raise ValueError("chase firearm action cost must match the firing mode")
+        if self.movement_actions_remaining != self.movement_actions_before - expected_spent:
+            raise ValueError("pending chase firearm action points are inconsistent")
+        return self
+
+
+class ChaseFirearmShotRecord(BaseModel):
+    shot_number: int = Field(ge=1, le=20)
+    roll: D100Roll
+    success: bool
+    malfunctioned: bool = False
+    final_damage: int = Field(default=0, ge=0)
+
+
+class ChaseFirearmConflictRecord(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    actor_display_name: str = Field(min_length=1, max_length=80)
+    target_npc_id: str = Field(min_length=1, max_length=120)
+    target_npc_display_name: str = Field(min_length=1, max_length=80)
+    round_number: int = Field(ge=1, le=100)
+    firing_mode: ChaseFirearmMode
+    weapon_id: str = Field(min_length=1, max_length=120)
+    weapon_name: str = Field(min_length=1, max_length=120)
+    skill_name: str = Field(min_length=1, max_length=80)
+    skill_value: int = Field(ge=1, le=100)
+    distance_feet: int = Field(ge=0, le=12000)
+    range_band: FirearmRangeBand
+    required_outcome: RollOutcome
+    shots_requested: int = Field(ge=1, le=20)
+    shots_fired: int = Field(ge=1, le=20)
+    shot_results: list[ChaseFirearmShotRecord] = Field(min_length=1, max_length=20)
+    movement_actions_before: int = Field(ge=1, le=12)
+    movement_actions_spent: int = Field(ge=0, le=1)
+    movement_actions_remaining: int = Field(ge=0, le=12)
+    chase_moving_penalty_applied: bool = False
+    multiple_shot_penalty_applied: bool = False
+    success: bool
+    malfunctioned: bool = False
+    ammo_remaining: int = Field(ge=0, le=500)
+    damage_expression: str | None = Field(default=None, max_length=40)
+    damage_range_maximum_yards: int | None = Field(default=None, ge=1, le=5000)
+    final_damage: int = Field(default=0, ge=0)
+    target_condition_label: str = Field(min_length=1, max_length=120)
+    target_defeated: bool = False
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_chase_firearm_record(self) -> "ChaseFirearmConflictRecord":
+        expected_spent = (
+            1 if self.firing_mode == ChaseFirearmMode.STOP_AND_SHOOT else 0
+        )
+        if self.movement_actions_spent != expected_spent:
+            raise ValueError("chase firearm record cost must match the firing mode")
+        if self.movement_actions_remaining != self.movement_actions_before - expected_spent:
+            raise ValueError("chase firearm record action points are inconsistent")
+        if self.chase_moving_penalty_applied != (
+            self.firing_mode == ChaseFirearmMode.SHOOT_WHILE_MOVING
+        ):
+            raise ValueError("chase firearm movement penalty must match the firing mode")
+        if self.shots_fired != len(self.shot_results):
+            raise ValueError("chase firearm shots_fired must match shot results")
+        return self
+
+
 class ChaseContext(BaseModel):
     rules_profile: ChaseRulesProfile = ChaseRulesProfile.LEGACY_GAP
     chase_id: str = Field(default_factory=lambda: f"chase-{uuid4().hex}")
@@ -2281,13 +2371,25 @@ class ChaseContext(BaseModel):
         default_factory=list,
         max_length=100,
     )
+    pending_investigator_npc_firearm_attack: (
+        PendingInvestigatorChaseNpcFirearmAttack | None
+    ) = None
+    firearm_conflict_history: list[ChaseFirearmConflictRecord] = Field(
+        default_factory=list,
+        max_length=100,
+    )
     obstacles: list[ChaseObstacleState] = Field(default_factory=list, max_length=20)
     slowest_adjusted_movement_rate: int | None = Field(default=None, ge=1, le=12)
     turn_order_actor_ids: list[str] = Field(default_factory=list, max_length=5)
     current_turn_actor_id: str | None = Field(default=None, max_length=80)
     status: ChaseStatus = ChaseStatus.ACTIVE
     outcome_candidate: ChaseOutcomeCandidate | None = None
-    outcome_reason: Literal["gap_threshold", "round_limit", "speed_gap"] | None = None
+    outcome_reason: Literal[
+        "gap_threshold",
+        "round_limit",
+        "speed_gap",
+        "quarry_incapacitated",
+    ] | None = None
     started_at: datetime = Field(default_factory=utc_now)
     resolved_at: datetime | None = None
     resolved_by_operator_id: str | None = Field(default=None, max_length=80)
@@ -2395,6 +2497,27 @@ class ChaseContext(BaseModel):
                 or self.outcome_reason != "gap_threshold"
             ):
                 raise ValueError("pending chase melee attack requires a caught candidate")
+        if (
+            self.pending_investigator_npc_melee_attack is not None
+            and self.pending_investigator_npc_firearm_attack is not None
+        ):
+            raise ValueError("chase cannot contain simultaneous melee and firearm attacks")
+        if self.pending_investigator_npc_firearm_attack is not None:
+            pending_firearm = self.pending_investigator_npc_firearm_attack
+            if self.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
+                raise ValueError("legacy chase cannot contain a pending firearm attack")
+            if self.quarry_kind != ChaseQuarryKind.NPC:
+                raise ValueError("chase firearm attack requires an NPC quarry")
+            if pending_firearm.actor_id not in actor_id_set:
+                raise ValueError("pending chase firearm attacker must be a pursuer")
+            if pending_firearm.target_npc_id != self.quarry_id:
+                raise ValueError("pending chase firearm target must be the quarry")
+            if pending_firearm.round_number != self.round_number:
+                raise ValueError("pending chase firearm attack must use the current round")
+            if self.status != ChaseStatus.ACTIVE:
+                raise ValueError("pending chase firearm attack requires an active chase")
+            if self.current_turn_actor_id != pending_firearm.actor_id:
+                raise ValueError("pending chase firearm attacker must retain the current turn")
         if self.melee_conflict_history:
             if self.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
                 raise ValueError("legacy chase cannot contain melee conflict history")
@@ -2412,6 +2535,38 @@ class ChaseContext(BaseModel):
             ]
             if len(history_keys) != len(set(history_keys)):
                 raise ValueError("a pursuer may record only one melee attack per chase round")
+        if self.firearm_conflict_history:
+            if self.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
+                raise ValueError("legacy chase cannot contain firearm conflict history")
+            if self.quarry_kind != ChaseQuarryKind.NPC:
+                raise ValueError("chase firearm history requires an NPC quarry")
+            if any(
+                entry.actor_id not in actor_id_set
+                for entry in self.firearm_conflict_history
+            ):
+                raise ValueError("chase firearm history must reference pursuers")
+            if any(
+                entry.target_npc_id != self.quarry_id
+                for entry in self.firearm_conflict_history
+            ):
+                raise ValueError("chase firearm history must target the quarry")
+            if any(
+                entry.round_number > self.round_number
+                for entry in self.firearm_conflict_history
+            ):
+                raise ValueError("chase firearm history cannot reference a future round")
+            firearm_history_keys = [
+                (entry.actor_id, entry.round_number)
+                for entry in self.firearm_conflict_history
+            ]
+            if len(firearm_history_keys) != len(set(firearm_history_keys)):
+                raise ValueError("a pursuer may record only one firearm attack per chase round")
+            melee_history_keys = {
+                (entry.actor_id, entry.round_number)
+                for entry in self.melee_conflict_history
+            }
+            if melee_history_keys.intersection(firearm_history_keys):
+                raise ValueError("a pursuer may make only one chase attack per round")
         quarry_movement_rounds = [
             entry.round_number for entry in self.quarry_movement_history
         ]
@@ -2509,6 +2664,15 @@ class ChaseContext(BaseModel):
             or any(entry.qualified for entry in self.pursuers)
         ):
             raise ValueError("speed-gap chase outcome requires no qualified pursuers")
+        if self.outcome_reason == "quarry_incapacitated" and (
+            self.outcome_candidate != ChaseOutcomeCandidate.CAUGHT
+            or self.quarry_kind != ChaseQuarryKind.NPC
+            or not self.firearm_conflict_history
+            or not self.firearm_conflict_history[-1].target_defeated
+        ):
+            raise ValueError(
+                "incapacitated quarry outcome requires a defeated NPC firearm record"
+            )
         return self
 
 
@@ -5306,6 +5470,71 @@ class InvestigatorChaseNpcMeleeAttackDeclarationResponse(BaseModel):
     movement_actions_spent: int = Field(default=1, ge=1, le=1)
     movement_actions_remaining: int = Field(ge=0, le=11)
     pending_attack: PendingInvestigatorNpcMeleeAttack
+    chase_context: ChaseContext
+
+
+class InvestigatorChaseNpcFirearmAttackRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    weapon_id: str = Field(min_length=1, max_length=120)
+    shot_count: int = Field(default=1, ge=1, le=20)
+    firing_mode: ChaseFirearmMode
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorChaseNpcFirearmAttackDeclarationResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    movement_actions_spent: int = Field(ge=0, le=1)
+    movement_actions_remaining: int = Field(ge=0, le=12)
+    pending_attack: PendingInvestigatorChaseNpcFirearmAttack
+    chase_context: ChaseContext
+
+
+class KeeperChaseNpcFirearmResolutionRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    npc_id: str = Field(min_length=1, max_length=120)
+    distance_feet: int = Field(ge=0, le=12000)
+    expected_state_version: int = Field(ge=1)
+    range_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperChaseNpcFirearmResolutionResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    attacker_actor_id: str
+    attacker_actor_name: str
+    target_npc_id: str
+    target_npc_name: str
+    firing_mode: ChaseFirearmMode
+    weapon_id: str
+    weapon_name: str
+    skill_name: str
+    skill_value: int = Field(ge=1, le=100)
+    distance_feet: int = Field(ge=0, le=12000)
+    range_band: FirearmRangeBand
+    required_outcome: RollOutcome
+    shots_requested: int = Field(ge=1, le=20)
+    shots_fired: int = Field(ge=1, le=20)
+    shot_results: list[ChaseFirearmShotRecord] = Field(min_length=1, max_length=20)
+    movement_actions_spent: int = Field(ge=0, le=1)
+    movement_actions_remaining: int = Field(ge=0, le=12)
+    chase_moving_penalty_applied: bool = False
+    multiple_shot_penalty_applied: bool = False
+    success: bool
+    malfunctioned: bool = False
+    ammo_remaining: int = Field(ge=0, le=500)
+    damage_expression: str | None = None
+    damage_range_maximum_yards: int | None = Field(default=None, ge=1, le=5000)
+    final_damage: int = Field(default=0, ge=0)
+    target_condition_label: str
+    target_defeated: bool = False
     chase_context: ChaseContext
 
 

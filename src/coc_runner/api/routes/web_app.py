@@ -178,9 +178,12 @@ from coc_runner.domain.development import (
 from coc_runner.domain.chase import (
     COC7_CHASE_CONFLICT_RULE_REFERENCE,
     COC7_CHASE_CONFLICT_SHEET_REFERENCE,
+    COC7_CHASE_RANGED_RULE_REFERENCE,
+    COC7_CHASE_RANGED_SHEET_REFERENCE,
     COC7_CHASE_RULE_REFERENCE,
     COC7_CHASE_SHEET_REFERENCE,
     ChaseActionType,
+    ChaseFirearmMode,
     ChaseObstacleKind,
     ChaseQuarryKind,
     ChaseRulesProfile,
@@ -245,6 +248,7 @@ from coc_runner.domain.models import (
     InvestigatorCombinedSkillCheckRequest,
     InvestigatorPromptedOpposedCheckRequest,
     InvestigatorChaseActionRequest,
+    InvestigatorChaseNpcFirearmAttackRequest,
     InvestigatorChaseNpcMeleeAttackRequest,
     InvestigatorClueShareRequest,
     InvestigatorView,
@@ -325,6 +329,7 @@ from coc_runner.domain.models import (
     KeeperClueShareDecisionRequest,
     KeeperChaseDecision,
     KeeperChaseDecisionRequest,
+    KeeperChaseNpcFirearmResolutionRequest,
     KeeperChaseNpcMeleeDefenseRequest,
     KeeperPushCheckAuthorizationCancelRequest,
     KeeperSanCheckPromptCancelRequest,
@@ -14146,6 +14151,26 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 "攻击已消耗 1 AP；规则检定和伤害由系统结算，追逐结局仍等待 Keeper 确认。",
             ],
         )
+    if kind == "chase_npc_firearm_resolution":
+        shot_results = [
+            item
+            for item in payload.get("shot_results") or []
+            if isinstance(item, dict)
+        ]
+        hit_count = sum(1 for item in shot_results if item.get("success"))
+        return _render_feedback_panel(
+            title="追逐火器已由 Keeper 确认射程并结算",
+            lines=[
+                str(payload.get("message") or ""),
+                f"调查员：{payload.get('attacker_actor_name') or '—'}",
+                f"追逐目标：{payload.get('target_npc_name') or '—'}",
+                f"武器：{payload.get('weapon_name') or '—'} · {payload.get('skill_name') or '射击'} {payload.get('skill_value') or '—'}",
+                f"Keeper 确认距离：{payload.get('distance_feet') if payload.get('distance_feet') is not None else '—'} 英尺 · 射程档 {payload.get('range_band') or '—'}",
+                f"射击：{payload.get('shots_fired') or 0} 发 · 命中 {hit_count} 发 · 伤害 {payload.get('final_damage') or 0}",
+                f"追逐移动惩罚骰：{'已应用' if payload.get('chase_moving_penalty_applied') else '未应用'} · 剩余 AP {payload.get('movement_actions_remaining') if payload.get('movement_actions_remaining') is not None else '—'}",
+                "射程由 Keeper 明确判断；掷骰、弹药、故障与伤害由系统按人物卡确定性结算。",
+            ],
+        )
     if kind == "npc_fighting_maneuver_defense":
         roll = payload.get("roll") or {}
         defender_roll = payload.get("defender_roll") or {}
@@ -16780,6 +16805,9 @@ def _render_keeper_chase_controls(
     pending_chase_melee = (
         chase.get("pending_investigator_npc_melee_attack") or {}
     )
+    pending_chase_firearm = (
+        chase.get("pending_investigator_npc_firearm_attack") or {}
+    )
 
     candidate_options: list[tuple[str, str]] = []
     for npc in (snapshot.get("scenario") or {}).get("npcs") or []:
@@ -16975,12 +17003,25 @@ def _render_keeper_chase_controls(
             for item in list(chase.get("melee_conflict_history") or [])[-4:]
             if isinstance(item, dict)
         )
+        firearm_conflict_lines = "".join(
+            f'<li>第 {escape(str(item.get("round_number") or "—"))} 轮 · '
+            f'{escape(str(item.get("actor_display_name") or item.get("actor_id") or "调查员"))} '
+            f'射击 {escape(str(item.get("target_npc_display_name") or item.get("target_npc_id") or "目标"))} · '
+            f'{escape(str(item.get("weapon_name") or "火器"))} · '
+            f'{escape(str(item.get("distance_feet") or 0))} 英尺 · '
+            f'{escape(str(item.get("shots_fired") or 0))} 发 / '
+            f'{escape(str(sum(1 for shot in item.get("shot_results") or [] if isinstance(shot, dict) and shot.get("success"))))} 发命中 · '
+            f'伤害 {escape(str(item.get("final_damage") or 0))}</li>'
+            for item in list(chase.get("firearm_conflict_history") or [])[-4:]
+            if isinstance(item, dict)
+        )
         recent_actions = (
             speed_lines
             + dex_tie_lines
             + movement_lines
             + quarry_movement_lines
             + melee_conflict_lines
+            + firearm_conflict_lines
             or '<li class="empty">尚无追逐动作。</li>'
         )
     else:
@@ -17006,7 +17047,51 @@ def _render_keeper_chase_controls(
         else f"{chase.get('obstacle_label') or '—'} · {chase.get('difficulty') or 'regular'}"
     )
     decision_controls = ""
-    if chase_status == "awaiting_keeper_resolution":
+    if pending_chase_firearm:
+        pending_npc_id = escape(
+            str(pending_chase_firearm.get("target_npc_id") or ""),
+            quote=True,
+        )
+        pending_actor_name = escape(
+            str(
+                pending_chase_firearm.get("actor_display_name")
+                or pending_chase_firearm.get("actor_id")
+                or "调查员"
+            )
+        )
+        pending_npc_name = escape(
+            str(
+                pending_chase_firearm.get("target_npc_display_name")
+                or pending_chase_firearm.get("target_npc_id")
+                or "目标 NPC"
+            )
+        )
+        pending_weapon_name = escape(
+            str(pending_chase_firearm.get("weapon_name") or "火器")
+        )
+        pending_mode = str(pending_chase_firearm.get("firing_mode") or "")
+        pending_mode_label = (
+            "停下射击（已消耗 1 AP）"
+            if pending_mode == ChaseFirearmMode.STOP_AND_SHOOT.value
+            else "边追边射（每枪额外 1 个惩罚骰）"
+        )
+        decision_controls = f"""
+          <div class="feedback-panel">
+            <h4>追逐火器等待 Keeper 确认射程</h4>
+            <p>{pending_actor_name} 已使用 {pending_weapon_name} 向 {pending_npc_name} 声明{escape(pending_mode_label)}，计划射击 {escape(str(pending_chase_firearm.get('shot_count') or 1))} 发。</p>
+            <p class="helper">尚未掷骰、耗弹或结算伤害。追逐位置不会自动换算成英尺；请按现场空间、视线与武器射程明确判断距离。</p>
+          </div>
+          <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/firearm-resolution">
+            <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+            <input type="hidden" name="npc_id" value="{pending_npc_id}" />
+            <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+            <input type="hidden" name="range_confirmed" value="true" />
+            <label>Keeper 判断距离（英尺）<input name="distance_feet" type="number" min="0" max="12000" value="30" required /></label>
+            <button class="button-button secondary" type="submit">确认距离并结算追逐射击</button>
+          </form>
+          <p class="helper">{escape(COC7_CHASE_RANGED_RULE_REFERENCE)} · {escape(COC7_CHASE_RANGED_SHEET_REFERENCE)}</p>
+        """
+    elif chase_status == "awaiting_keeper_resolution":
         if pending_chase_melee:
             pending_npc_id = escape(
                 str(pending_chase_melee.get("target_npc_id") or ""),
@@ -17076,9 +17161,14 @@ def _render_keeper_chase_controls(
                 </form>
               </div>
             """
-    abort_controls = (
-        '<p class="helper">先结算当前已声明的追逐近战攻击，之后才能确认、继续或中止追逐。</p>'
+    pending_resolution_notice = (
+        "先结算当前已声明的追逐近战攻击，之后才能确认、继续或中止追逐。"
         if pending_chase_melee
+        else "先结算当前已声明的追逐火器攻击，之后才能确认、继续或中止追逐。"
+    )
+    abort_controls = (
+        f'<p class="helper">{escape(pending_resolution_notice)}</p>'
+        if pending_chase_melee or pending_chase_firearm
         else f"""
         <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
           <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
@@ -17142,6 +17232,9 @@ def _render_investigator_chase_controls(
     pending_chase_melee = (
         chase.get("pending_investigator_npc_melee_attack") or {}
     )
+    pending_chase_firearm = (
+        chase.get("pending_investigator_npc_firearm_attack") or {}
+    )
     skill_option_html = "".join(
         f'<option value="{escape(skill_name)}">{escape(skill_name)}（{escape(str(score))}）</option>'
         for skill_name, score in skill_options
@@ -17152,6 +17245,7 @@ def _render_investigator_chase_controls(
         None,
     )
     chase_melee_weapon_options = ""
+    chase_firearm_weapon_options = ""
     if positioned:
         chase_skills = dict(skill_options)
         attributes = (participant.get("character") or {}).get("attributes") or {}
@@ -17190,6 +17284,42 @@ def _render_investigator_chase_controls(
             f'<option value="{escape(weapon_id, quote=True)}">{escape(label)}</option>'
             for weapon_id, label in chase_melee_options
         )
+        chase_firearm_options: list[tuple[str, str]] = []
+        own_weapon_states = (
+            (view.get("own_character_state") or {}).get("weapon_states") or {}
+        )
+        for weapon_item in (participant.get("character") or {}).get("weapons") or []:
+            if not isinstance(weapon_item, dict):
+                continue
+            try:
+                weapon = CharacterWeaponProfile.model_validate(weapon_item)
+                skill_value = resolve_investigator_firearm_skill_value(
+                    skill_name=weapon.skill_name,
+                    skills=chase_skills,
+                    card_skill_value=weapon.card_skill_value,
+                )
+                max_shots = resolve_firearm_max_shots_per_round(
+                    weapon.attacks_per_round
+                )
+            except ValueError:
+                continue
+            runtime = own_weapon_states.get(weapon.weapon_id) or {}
+            loaded_ammo = int(runtime.get("loaded_ammo") or 0)
+            if loaded_ammo < 1 or runtime.get("malfunctioned"):
+                continue
+            chase_firearm_options.append(
+                (
+                    weapon.weapon_id,
+                    (
+                        f"{weapon.name} · {weapon.skill_name} {skill_value} · "
+                        f"每轮至多 {max_shots} 发 · 弹仓 {loaded_ammo}"
+                    ),
+                )
+            )
+        chase_firearm_weapon_options = "".join(
+            f'<option value="{escape(weapon_id, quote=True)}">{escape(label)}</option>'
+            for weapon_id, label in chase_firearm_options
+        )
     action_html = ""
     if positioned:
         if chase_status == "setup":
@@ -17211,6 +17341,20 @@ def _render_investigator_chase_controls(
                 action_html = '<p class="empty">你不是这场追逐的追逐者，可以观察公开进展。</p>'
             elif not pursuer.get("qualified"):
                 action_html = '<p class="empty">你的调整后 MOV 低于目标，未进入本次位置式追逐；你仍可观察公开进展。</p>'
+            elif pending_chase_firearm:
+                if str(pending_chase_firearm.get("actor_id") or "") == viewer_id:
+                    spent = int(
+                        pending_chase_firearm.get("movement_actions_spent") or 0
+                    )
+                    action_html = f"""
+                      <div class="feedback-panel">
+                        <h4>你的追逐火器攻击正在等待 Keeper 确认射程</h4>
+                        <p>目标：{escape(str(pending_chase_firearm.get('target_npc_display_name') or chase.get('quarry_name') or '目标'))} · 武器：{escape(str(pending_chase_firearm.get('weapon_name') or '火器'))} · 计划 {escape(str(pending_chase_firearm.get('shot_count') or 1))} 发。</p>
+                        <p class="helper">已消耗 {escape(str(spent))} AP；尚未掷骰、耗弹或结算伤害。追逐位置不会自动换算成英尺，等待 Keeper 判断距离。</p>
+                      </div>
+                    """
+                else:
+                    action_html = '<p class="empty">另一名追逐者的火器攻击正在等待 Keeper 确认射程。</p>'
             elif str(chase.get("current_turn_actor_id") or "") != viewer_id:
                 action_html = f'<p class="empty">当前轮到 {escape(str(chase.get("current_turn_actor_id") or "其他追逐者"))}；行动按 DEX 顺序推进。</p>'
             elif int(pursuer.get("movement_actions_remaining") or 0) < 1:
@@ -17240,6 +17384,44 @@ def _render_investigator_chase_controls(
                     '<option value="">无：仅在不跨越场地要素时可用</option>'
                     + skill_option_html
                 )
+                current_round = int(chase.get("round_number") or 1)
+                already_attacked = any(
+                    isinstance(item, dict)
+                    and str(item.get("actor_id") or "") == viewer_id
+                    and int(item.get("round_number") or 0) == current_round
+                    for item in (
+                        list(chase.get("melee_conflict_history") or [])
+                        + list(chase.get("firearm_conflict_history") or [])
+                    )
+                )
+                firearm_action_html = ""
+                if (
+                    str(chase.get("quarry_kind") or ChaseQuarryKind.NPC.value)
+                    == ChaseQuarryKind.NPC.value
+                    and chase_firearm_weapon_options
+                    and not already_attacked
+                ):
+                    firearm_action_html = f"""
+                      <div class="feedback-panel">
+                        <h4>追逐中的远程攻击</h4>
+                        <p>先声明射击方式；Keeper 明确判断英尺距离后，系统才按人物卡射程、射速、弹药与故障值结算。</p>
+                      </div>
+                      <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/firearm-attack">
+                        <input type="hidden" name="expected_state_version" value="{escape(str(view.get('state_version') or 0))}" />
+                        <label>人物卡火器<select name="weapon_id" required>{chase_firearm_weapon_options}</select></label>
+                        <label>射击发数<input name="shot_count" type="number" min="1" max="20" value="1" required /></label>
+                        <label>射击方式
+                          <select name="firing_mode">
+                            <option value="{ChaseFirearmMode.STOP_AND_SHOOT.value}">停下射击：消耗 1 AP，本次不移动</option>
+                            <option value="{ChaseFirearmMode.SHOOT_WHILE_MOVING.value}">边追边射：不消耗 AP，每枪额外 1 个惩罚骰</option>
+                          </select>
+                        </label>
+                        <button class="button-button secondary" type="submit">声明追逐火器攻击</button>
+                      </form>
+                      <p class="helper">每名追逐者每轮最多一次攻击；声明阶段不掷骰、不耗弹。{escape(COC7_CHASE_RANGED_RULE_REFERENCE)} · {escape(COC7_CHASE_RANGED_SHEET_REFERENCE)}</p>
+                    """
+                elif already_attacked:
+                    firearm_action_html = '<p class="helper">你本轮已完成一次追逐攻击，不能再声明火器或近战攻击。</p>'
                 action_html = f"""
                   <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/action">
                     <input type="hidden" name="expected_state_version" value="{escape(str(view.get('state_version') or 0))}" />
@@ -17260,6 +17442,7 @@ def _render_investigator_chase_controls(
                     <button class="button-button ghost" type="submit">结束本轮（放弃剩余 {escape(str(max_actions))} AP）</button>
                   </form>
                   <p class="helper">每前进一格消耗 1 行动点；只要仍有 AP，你可以继续移动。谨慎投入仅在本次会进入险境位置时有效。追逐检定不能孤注一掷；系统不会替你选技能，也不会自动应用伤害。</p>
+                  {firearm_action_html}
                 """
             else:
                 action_html = '<p class="empty">会话未处于进行中，不能提交追逐移动。</p>'
@@ -17270,7 +17453,10 @@ def _render_investigator_chase_controls(
                 isinstance(item, dict)
                 and str(item.get("actor_id") or "") == viewer_id
                 and int(item.get("round_number") or 0) == current_round
-                for item in chase.get("melee_conflict_history") or []
+                for item in (
+                    list(chase.get("melee_conflict_history") or [])
+                    + list(chase.get("firearm_conflict_history") or [])
+                )
             )
             remaining_actions = int(
                 (pursuer or {}).get("movement_actions_remaining") or 0
@@ -17289,7 +17475,7 @@ def _render_investigator_chase_controls(
             elif contact_actor_id != viewer_id:
                 action_html = '<p class="empty">追逐已到达边界，等待 Keeper 确认、继续或中止。</p>'
             elif already_attacked:
-                action_html = '<p class="empty">你本轮已经完成一次追逐近战攻击；现在等待 Keeper 确认追上或继续追逐。</p>'
+                action_html = '<p class="empty">你本轮已经完成一次追逐攻击；现在等待 Keeper 确认追上或继续追逐。</p>'
             elif str(chase.get("quarry_kind") or ChaseQuarryKind.NPC.value) != ChaseQuarryKind.NPC.value:
                 action_html = '<p class="empty">你已追上另一名调查员；这条受监督动作只处理场景 NPC，等待 Keeper 决定后续。</p>'
             elif remaining_actions < 1:
@@ -19084,6 +19270,21 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"追逐 AP：已消耗 {payload.get('movement_actions_spent') or 1} / 剩余 {payload.get('movement_actions_remaining') if payload.get('movement_actions_remaining') is not None else '—'}",
                 "尚未掷骰或结算伤害；等待 Keeper 为 NPC 选择闪避或反击。",
                 "NPC 的技能值与精确 HP 只在 Keeper 视图中显示。",
+            ],
+        )
+    if kind == "chase_npc_firearm_attack_declaration":
+        pending = payload.get("pending_attack") or {}
+        return _render_feedback_panel(
+            title="追逐火器攻击已声明",
+            lines=[
+                str(payload.get("message") or ""),
+                f"目标：{pending.get('target_npc_display_name') or '—'}",
+                f"武器：{pending.get('weapon_name') or '—'}",
+                f"人物卡攻击值：{pending.get('skill_name') or '射击'} {pending.get('skill_value') or '—'}",
+                f"射击方式：{pending.get('firing_mode') or '—'} · 计划 {pending.get('shot_count') or 1} 发",
+                f"追逐 AP：已消耗 {payload.get('movement_actions_spent') or 0} / 剩余 {payload.get('movement_actions_remaining') if payload.get('movement_actions_remaining') is not None else '—'}",
+                "尚未掷骰、耗弹或结算伤害；等待 Keeper 明确判断英尺距离。",
+                "NPC 的精确 HP、护甲与 Keeper-only 资料不在调查员视图公开。",
             ],
         )
     if kind == "npc_fighting_maneuver_declaration":
@@ -28264,6 +28465,58 @@ async def web_app_keeper_chase_decision(
 
 
 @router.post(
+    "/sessions/{session_id}/keeper/chase/firearm-resolution",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_chase_firearm_resolution(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.resolve_keeper_chase_npc_firearm_attack(
+            session_id,
+            KeeperChaseNpcFirearmResolutionRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                npc_id=_normalize_form_text(form.get("npc_id")) or "",
+                distance_feet=form.get("distance_feet") or 0,
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+                range_confirmed=(
+                    _normalize_form_text(form.get("range_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "chase_npc_firearm_resolution",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
     "/sessions/{session_id}/keeper/chase/melee-defense",
     response_class=HTMLResponse,
 )
@@ -29059,6 +29312,59 @@ async def web_app_investigator_chase_action(
             notice=response.message,
             action_result={
                 "kind": "chase_action",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/chase/firearm-attack",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_chase_firearm_attack(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.declare_investigator_chase_npc_firearm_attack(
+            session_id,
+            InvestigatorChaseNpcFirearmAttackRequest(
+                actor_id=viewer_id,
+                weapon_id=_normalize_form_text(form.get("weapon_id")) or "",
+                shot_count=form.get("shot_count") or 1,
+                firing_mode=(
+                    _normalize_form_text(form.get("firing_mode"))
+                    or ChaseFirearmMode.STOP_AND_SHOOT.value
+                ),
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "chase_npc_firearm_attack_declaration",
                 "payload": response.model_dump(mode="json"),
             },
         )
