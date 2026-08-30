@@ -7,17 +7,29 @@ from coc_runner.domain.dice import RollOutcome
 
 
 COC7_CHASE_RULE_REFERENCE = (
-    "COC7th核心规则书v1.2.1.pdf：第七章追逐（PDF p115-119）；"
+    "COC7th核心规则书v1.2.1.pdf：第七章追逐（PDF p115-125）；"
     "附录追逐规则摘要（PDF p364）"
 )
 COC7_CHASE_SHEET_REFERENCE = (
     "COC七版规则空白卡.xlsx：人物卡 STR/DEX/SIZ/MOV/移动方式"
+)
+COC7_CHASE_CONFLICT_RULE_REFERENCE = (
+    "COC7th核心规则书v1.2.1.pdf：第七章 7.4 Part4 Conflict（PDF p120-121）；"
+    "同地点近战、攻击消耗 1 点移动行动、目标可选择闪避或反击"
+)
+COC7_CHASE_CONFLICT_SHEET_REFERENCE = (
+    "COC七版规则空白卡.xlsx：人物卡 H34 斗殴、B51:AM52 武器栏"
 )
 
 
 class ChaseRulesProfile(StrEnum):
     LEGACY_GAP = "legacy_gap"
     POSITIONED_COC7 = "positioned_coc7"
+
+
+class ChaseQuarryKind(StrEnum):
+    NPC = "npc"
+    INVESTIGATOR = "investigator"
 
 
 class ChaseActionType(StrEnum):

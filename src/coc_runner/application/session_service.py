@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from html import escape as html_escape
 from random import randint
@@ -19,11 +20,14 @@ from coc_runner.domain.canonical_state import (
 )
 from coc_runner.domain.errors import ConflictError
 from coc_runner.domain.chase import (
+    COC7_CHASE_CONFLICT_RULE_REFERENCE,
+    COC7_CHASE_CONFLICT_SHEET_REFERENCE,
     COC7_CHASE_RULE_REFERENCE,
     COC7_CHASE_SHEET_REFERENCE,
     ChaseActionType,
     ChaseObstacleKind,
     ChaseOutcomeCandidate,
+    ChaseQuarryKind,
     ChaseRulesProfile,
     ChaseStatus,
     adjusted_chase_movement_rate,
@@ -172,6 +176,7 @@ from coc_runner.domain.models import (
     ChaseActionRecord,
     ChaseContext,
     ChaseDexTieBreakRecord,
+    ChaseMeleeConflictRecord,
     ChaseMovementRecord,
     ChaseObstacleState,
     ChasePursuerState,
@@ -213,6 +218,8 @@ from coc_runner.domain.models import (
     InvestigatorDamageResolutionResponse,
     InvestigatorChaseActionRequest,
     InvestigatorChaseActionResponse,
+    InvestigatorChaseNpcMeleeAttackDeclarationResponse,
+    InvestigatorChaseNpcMeleeAttackRequest,
     AdvanceCombatTurnRequest,
     AdvanceCombatTurnResponse,
     InvestigatorAttributeCheckRequest,
@@ -344,6 +351,8 @@ from coc_runner.domain.models import (
     KeeperChaseDecision,
     KeeperChaseDecisionRequest,
     KeeperChaseDecisionResponse,
+    KeeperChaseNpcMeleeDefenseRequest,
+    KeeperChaseNpcMeleeDefenseResponse,
     KeeperPushCheckDecision,
     KeeperPushCheckDecisionRequest,
     KeeperPushCheckDecisionResponse,
@@ -635,6 +644,27 @@ def _roll_san_loss_value(expression: str) -> int:
     count = int(dice_count or "0")
     sides = int(dice_sides or "0")
     return sum(randint(1, sides) for _ in range(count))
+
+
+@dataclass(frozen=True, slots=True)
+class _InvestigatorNpcMeleeExchangeResult:
+    defense_label: str
+    defense_target_value: int
+    dice_result: DiceExecutionResult
+    attack_resolution: AttackResolution
+    damage_target_id: str | None
+    damage_target_name: str | None
+    damage_expression: str | None
+    final_damage: int
+    hp_before: int | None
+    hp_after: int | None
+    target_condition_label: str | None
+    kp_follow_up_required: bool
+    extreme_damage_applied: bool
+    impaling_extra_damage_applied: bool
+    npc_effect_penalty: int
+    attacker_effect_penalty: int
+
 
 class SessionService:
     DEFAULT_KEEPER_ID = "keeper-1"
@@ -7448,6 +7478,11 @@ class SessionService:
                 rules_profile=request.rules_profile,
                 quarry_id=request.quarry_id,
                 quarry_name=quarry_name,
+                quarry_kind=(
+                    ChaseQuarryKind.INVESTIGATOR
+                    if quarry_participant is not None
+                    else ChaseQuarryKind.NPC
+                ),
                 quarry_movement_rate=request.quarry_movement_rate,
                 quarry_adjusted_movement_rate=quarry_adjusted_movement_rate,
                 quarry_speed_check_adjustment=request.quarry_speed_check_adjustment,
@@ -8253,6 +8288,7 @@ class SessionService:
             if request.actor_id not in chase.acted_actor_ids:
                 chase.acted_actor_ids.append(request.actor_id)
             chase.current_gap = 0
+            chase.contact_actor_id = request.actor_id
             chase.status = ChaseStatus.AWAITING_KEEPER_RESOLUTION
             chase.outcome_candidate = ChaseOutcomeCandidate.CAUGHT
             chase.outcome_reason = "gap_threshold"
@@ -8628,6 +8664,10 @@ class SessionService:
                 request.expected_state_version,
                 language=effective_language,
             )
+            if chase.pending_investigator_npc_melee_attack is not None:
+                raise ConflictError(
+                    "当前仍有追逐近战攻击等待 Keeper 选择 NPC 防御，不能先结束或继续追逐。"
+                )
             current_time = datetime.now(timezone.utc)
             if request.decision == KeeperChaseDecision.ABORT:
                 chase.status = ChaseStatus.ABORTED
@@ -8655,6 +8695,7 @@ class SessionService:
                     chase.status = ChaseStatus.ACTIVE
                     chase.outcome_candidate = None
                     chase.outcome_reason = None
+                    chase.contact_actor_id = None
                     chase.round_number += 1
                     chase.max_rounds = max(chase.max_rounds, chase.round_number)
                     chase.acted_actor_ids = []
@@ -8762,6 +8803,400 @@ class SessionService:
                 )
             ) from exc
 
+    def declare_investigator_chase_npc_melee_attack(
+        self,
+        session_id: str,
+        request: InvestigatorChaseNpcMeleeAttackRequest,
+    ) -> InvestigatorChaseNpcMeleeAttackDeclarationResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以声明追逐近战攻击。")
+        self._require_no_active_development_phase(session, effective_language)
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        chase = session.chase_context
+        if chase is None or chase.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
+            raise ValueError("只有定位式 COC7 追逐可以结算同地点近战冲突。")
+        if (
+            chase.status != ChaseStatus.AWAITING_KEEPER_RESOLUTION
+            or chase.outcome_candidate != ChaseOutcomeCandidate.CAUGHT
+            or chase.outcome_reason != "gap_threshold"
+        ):
+            raise ValueError("只有形成追上候选后才能声明同地点近战攻击。")
+        if chase.contact_actor_id != request.actor_id:
+            raise PermissionError("只有本轮实际追上目标的调查员可以声明这次近战攻击。")
+        if chase.quarry_kind != ChaseQuarryKind.NPC:
+            raise ValueError("调查员目标不能通过这条 NPC 追逐近战路径结算。")
+        if chase.pending_investigator_npc_melee_attack is not None:
+            raise ConflictError("当前已有追逐近战攻击等待 Keeper 选择 NPC 防御。")
+        if any(
+            entry.actor_id == request.actor_id
+            and entry.round_number == chase.round_number
+            for entry in chase.melee_conflict_history
+        ):
+            raise ConflictError("每名追逐者每轮最多进行一次近战攻击。")
+
+        pursuer = next(
+            (entry for entry in chase.pursuers if entry.actor_id == request.actor_id),
+            None,
+        )
+        if pursuer is None or not pursuer.qualified:
+            raise PermissionError("只有进入追逐的合格追逐者可以声明近战攻击。")
+        if pursuer.movement_actions_remaining < 1:
+            raise ConflictError("追上目标后没有剩余行动点，不能再进行近战攻击。")
+        if pursuer.position < chase.quarry_position:
+            raise ConflictError("调查员与目标尚未处于同一追逐位置。")
+        attacker = self._get_participant(
+            session,
+            request.actor_id,
+            language=effective_language,
+        )
+        if attacker.kind != ParticipantKind.HUMAN:
+            raise PermissionError("追逐近战攻击只接受人类调查员本人的明确行动。")
+        npc, _profile, npc_runtime = self._require_combat_npc(
+            session,
+            chase.quarry_id,
+        )
+        if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+
+        current_time = datetime.now(timezone.utc)
+        pending = self._build_investigator_npc_melee_pending(
+            session=session,
+            attacker=attacker,
+            npc=npc,
+            weapon_id=request.weapon_id,
+            round_number=chase.round_number,
+            current_time=current_time,
+        )
+        movement_actions_before = pursuer.movement_actions_remaining
+        pursuer.movement_actions_remaining -= 1
+        chase.pending_investigator_npc_melee_attack = pending
+        event_text = (
+            f"{attacker.display_name} 在追逐中追上 {npc.name}，消耗 1 点移动行动并使用 "
+            f"{pending.weapon_name} 发起近战攻击；等待 Keeper 选择该 NPC 闪避或反击。"
+        )
+        public_payload = {
+            "control_type": "investigator_chase_npc_melee_attack_declaration",
+            "chase_id": chase.chase_id,
+            "chase_round": chase.round_number,
+            "same_location": True,
+            "position": chase.quarry_position,
+            "target_npc_id": npc.npc_id,
+            "weapon_id": pending.weapon_id,
+            "weapon_name": pending.weapon_name,
+            "attack_label": pending.attack_label,
+            "attack_target_value": pending.attack_target_value,
+            "base_damage_expression": pending.base_damage_expression,
+            "damage_bonus_mode": pending.damage_bonus_mode.value,
+            "impaling": pending.impaling,
+            "movement_actions_before": movement_actions_before,
+            "movement_actions_spent": 1,
+            "movement_actions_remaining": pursuer.movement_actions_remaining,
+            "awaiting_keeper_npc_defense": True,
+            "pushed_roll_allowed": False,
+            "rules_reference": COC7_CHASE_CONFLICT_RULE_REFERENCE,
+            "character_sheet_reference": COC7_CHASE_CONFLICT_SHEET_REFERENCE,
+        }
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=attacker.actor_id,
+                actor_type=ActorType.INVESTIGATOR,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload=public_payload,
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=attacker.actor_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "chase_action": "investigator_npc_melee_attack_declared",
+                    **public_payload,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="investigator_chase_npc_melee_attack_declared",
+            language=effective_language,
+        )
+        return InvestigatorChaseNpcMeleeAttackDeclarationResponse(
+            message=event_text,
+            session_id=session.session_id,
+            viewer_id=attacker.actor_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            movement_actions_spent=1,
+            movement_actions_remaining=pursuer.movement_actions_remaining,
+            pending_attack=pending,
+            chase_context=chase,
+        )
+
+    def resolve_keeper_chase_npc_melee_defense(
+        self,
+        session_id: str,
+        request: KeeperChaseNpcMeleeDefenseRequest,
+    ) -> KeeperChaseNpcMeleeDefenseResponse:
+        session = self._load_session(
+            session_id,
+            language=self._resolve_language(request.language_preference),
+        )
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="chase_npc_melee_defense_operator_not_authorized",
+                message="只有本局 Keeper 可以选择追逐目标的闪避或反击。",
+                scope="chase_npc_melee_defense_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        if session.status != SessionStatus.ACTIVE:
+            raise ValueError("只有进行中的会话可以结算追逐近战防御。")
+        if not request.response_confirmed:
+            raise ValueError("Keeper 必须明确确认这次追逐 NPC 防御选择。")
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        chase = session.chase_context
+        if chase is None or chase.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
+            raise ValueError("当前没有可结算的定位式追逐冲突。")
+        pending = chase.pending_investigator_npc_melee_attack
+        if pending is None:
+            raise ValueError("当前没有等待 Keeper 回应的追逐近战攻击。")
+        if pending.target_npc_id != request.npc_id or request.npc_id != chase.quarry_id:
+            raise ValueError("所选 NPC 不是当前追逐近战攻击的目标。")
+        attacker = self._get_participant(
+            session,
+            pending.actor_id,
+            language=effective_language,
+        )
+        if attacker.kind != ParticipantKind.HUMAN:
+            raise PermissionError("待结算攻击必须来自明确行动的人类调查员。")
+        attacker_state = self._ensure_character_state(
+            session,
+            actor_id=attacker.actor_id,
+            current_time=datetime.now(timezone.utc),
+            language=effective_language,
+        )
+        npc, profile, npc_runtime = self._require_combat_npc(
+            session,
+            pending.target_npc_id,
+        )
+        if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
+            raise ConflictError(f"{npc.name} 已失去战斗能力。")
+        pursuer = next(
+            (entry for entry in chase.pursuers if entry.actor_id == pending.actor_id),
+            None,
+        )
+        if pursuer is None or pursuer.position < chase.quarry_position:
+            raise ConflictError("追逐接触状态已失效，不能结算这次近战攻击。")
+
+        current_time = datetime.now(timezone.utc)
+        exchange = self._resolve_investigator_npc_melee_exchange(
+            session=session,
+            attacker=attacker,
+            attacker_state=attacker_state,
+            npc=npc,
+            profile=profile,
+            npc_runtime=npc_runtime,
+            pending=pending,
+            defense_mode=request.defense_mode,
+            language=effective_language,
+            current_time=current_time,
+        )
+        if exchange.dice_result.opposed_roll is None:
+            raise ValueError("追逐近战结算缺少 NPC 防御掷骰。")
+        chase.pending_investigator_npc_melee_attack = None
+        movement_actions_before = pursuer.movement_actions_remaining + 1
+        record = ChaseMeleeConflictRecord(
+            actor_id=attacker.actor_id,
+            actor_display_name=attacker.display_name,
+            target_npc_id=npc.npc_id,
+            target_npc_display_name=npc.name,
+            round_number=chase.round_number,
+            position=chase.quarry_position,
+            movement_actions_before=movement_actions_before,
+            movement_actions_spent=1,
+            movement_actions_remaining=pursuer.movement_actions_remaining,
+            weapon_id=pending.weapon_id,
+            weapon_name=pending.weapon_name,
+            attack_label=pending.attack_label,
+            attack_target_value=pending.attack_target_value,
+            defense_mode=request.defense_mode,
+            defense_label=exchange.defense_label,
+            roll=exchange.dice_result.roll,
+            defender_roll=exchange.dice_result.opposed_roll,
+            attack_resolution=exchange.attack_resolution,
+            damage_target_id=exchange.damage_target_id,
+            damage_target_name=exchange.damage_target_name,
+            damage_expression=exchange.damage_expression,
+            damage_bonus_mode=pending.damage_bonus_mode,
+            impaling=pending.impaling,
+            extreme_damage_applied=exchange.extreme_damage_applied,
+            impaling_extra_damage_applied=exchange.impaling_extra_damage_applied,
+            final_damage=exchange.final_damage,
+            hp_before=exchange.hp_before,
+            hp_after=exchange.hp_after,
+            target_condition_label=exchange.target_condition_label,
+            target_defeated=npc_runtime.combat_status == NpcCombatStatus.DEFEATED,
+            kp_follow_up_required=exchange.kp_follow_up_required,
+            created_at=current_time,
+        )
+        chase.melee_conflict_history.append(record)
+        resolution_label = self._attack_resolution_public_label(
+            exchange.attack_resolution
+        )
+        event_text = (
+            f"Keeper 令 {npc.name} 在追逐接触中以{exchange.defense_label}回应 "
+            f"{attacker.display_name} 的 {pending.weapon_name} 攻击：{resolution_label}"
+        )
+        if exchange.final_damage and exchange.damage_target_name:
+            event_text += (
+                f"；{exchange.damage_target_name} 承受 {exchange.final_damage} 点伤害"
+            )
+            if exchange.target_condition_label:
+                event_text += f"（{exchange.target_condition_label}）"
+        event_text += "。追逐结果仍等待 Keeper 确认。"
+        public_payload = {
+            "control_type": "keeper_chase_npc_melee_defense",
+            "chase_id": chase.chase_id,
+            "chase_round": chase.round_number,
+            "same_location": True,
+            "position": chase.quarry_position,
+            "attacker_actor_id": attacker.actor_id,
+            "target_npc_id": npc.npc_id,
+            "weapon_id": pending.weapon_id,
+            "weapon_name": pending.weapon_name,
+            "attack_label": pending.attack_label,
+            "defense_mode": request.defense_mode.value,
+            "defense_label": exchange.defense_label,
+            "attack_resolution": exchange.attack_resolution.value,
+            "damage_target_id": exchange.damage_target_id,
+            "damage_expression": exchange.damage_expression,
+            "damage_bonus_mode": pending.damage_bonus_mode.value,
+            "impaling": pending.impaling,
+            "extreme_damage_applied": exchange.extreme_damage_applied,
+            "impaling_extra_damage_applied": (
+                exchange.impaling_extra_damage_applied
+            ),
+            "final_damage": exchange.final_damage,
+            "target_condition": (
+                npc_runtime.combat_status.value
+                if exchange.damage_target_id == npc.npc_id
+                else exchange.target_condition_label
+            ),
+            "target_defeated": npc_runtime.combat_status
+            == NpcCombatStatus.DEFEATED,
+            "movement_actions_spent": 1,
+            "movement_actions_remaining": pursuer.movement_actions_remaining,
+            "keeper_chase_resolution_required": True,
+            "pushed_roll_allowed": False,
+            "rules_reference": COC7_CHASE_CONFLICT_RULE_REFERENCE,
+            "character_sheet_reference": COC7_CHASE_CONFLICT_SHEET_REFERENCE,
+        }
+        session.timeline.append(
+            SessionEvent(
+                event_type=EventType.MANUAL_ACTION,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.PUBLIC,
+                visible_to=[],
+                text=event_text,
+                structured_payload=public_payload,
+                is_authoritative=True,
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+        )
+        session.audit_log.append(
+            AuditLogEntry(
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=npc.npc_id,
+                session_version=expected_version + 1,
+                details={
+                    "chase_action": "keeper_npc_melee_defense_resolved",
+                    **public_payload,
+                },
+                created_at=current_time,
+            )
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_chase_npc_melee_defense_resolved",
+            language=effective_language,
+        )
+        return KeeperChaseNpcMeleeDefenseResponse(
+            message=event_text,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            attacker_actor_id=attacker.actor_id,
+            attacker_actor_name=attacker.display_name,
+            target_npc_id=npc.npc_id,
+            target_npc_name=npc.name,
+            weapon_id=pending.weapon_id,
+            weapon_name=pending.weapon_name,
+            attack_label=pending.attack_label,
+            attack_target_value=pending.attack_target_value,
+            defense_mode=request.defense_mode,
+            defense_label=exchange.defense_label,
+            defense_target_value=exchange.defense_target_value,
+            roll=exchange.dice_result.roll,
+            defender_roll=exchange.dice_result.opposed_roll,
+            attack_resolution=exchange.attack_resolution,
+            success=exchange.attack_resolution == AttackResolution.HIT,
+            damage_target_id=exchange.damage_target_id,
+            damage_target_name=exchange.damage_target_name,
+            damage_expression=exchange.damage_expression,
+            damage_bonus_mode=pending.damage_bonus_mode,
+            impaling=pending.impaling,
+            extreme_damage_applied=exchange.extreme_damage_applied,
+            impaling_extra_damage_applied=exchange.impaling_extra_damage_applied,
+            final_damage=exchange.final_damage,
+            hp_before=exchange.hp_before,
+            hp_after=exchange.hp_after,
+            target_condition_label=exchange.target_condition_label,
+            target_defeated=npc_runtime.combat_status == NpcCombatStatus.DEFEATED,
+            kp_follow_up_required=exchange.kp_follow_up_required,
+            chase_context=chase,
+        )
+
     def declare_investigator_npc_melee_attack(
         self,
         session_id: str,
@@ -8824,61 +9259,18 @@ class SessionService:
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
             raise ConflictError(f"{npc.name} 已失去战斗能力。")
-        attacker_state = session.character_states.get(attacker.actor_id)
-        selected_weapon: CharacterMeleeWeaponProfile | None = None
-        if request.weapon_id is not None:
-            selected_weapon = next(
-                (
-                    weapon
-                    for weapon in attacker.character.melee_weapons
-                    if weapon.weapon_id == request.weapon_id
-                ),
-                None,
-            )
-            if selected_weapon is None:
-                raise ValueError("所选近战武器不属于当前调查员的人物卡。")
-        if selected_weapon is None:
-            weapon_name = "徒手"
-            attack_label = "格斗（斗殴）"
-            attack_target_value = self._require_character_combat_skill(
-                attacker,
-                attacker_state,
-                attack_label,
-            )
-            base_damage_expression = "1d3"
-            damage_bonus_mode = MeleeDamageBonusMode.FULL
-            impaling = False
-        else:
-            weapon_name = selected_weapon.name
-            attack_label = selected_weapon.skill_name
-            attack_target_value = resolve_investigator_melee_weapon_skill_value(
-                skill_name=selected_weapon.skill_name,
-                skills=self._current_skill_scores(attacker, attacker_state),
-                card_skill_value=selected_weapon.card_skill_value,
-            )
-            base_damage_expression = selected_weapon.damage_expression
-            damage_bonus_mode = selected_weapon.damage_bonus_mode
-            impaling = selected_weapon.impaling
-        self._clear_character_firearm_aim(attacker_state)
         current_time = datetime.now(timezone.utc)
-        pending = PendingInvestigatorNpcMeleeAttack(
-            actor_id=attacker.actor_id,
-            actor_display_name=attacker.display_name,
-            target_npc_id=npc.npc_id,
-            target_npc_display_name=npc.name,
-            weapon_id=selected_weapon.weapon_id if selected_weapon else None,
-            weapon_name=weapon_name,
-            attack_label=attack_label,
-            attack_target_value=attack_target_value,
-            base_damage_expression=base_damage_expression,
-            damage_bonus_mode=damage_bonus_mode,
-            impaling=impaling,
+        pending = self._build_investigator_npc_melee_pending(
+            session=session,
+            attacker=attacker,
+            npc=npc,
+            weapon_id=request.weapon_id,
             round_number=combat.round_number,
-            created_at=current_time,
+            current_time=current_time,
         )
         combat.pending_investigator_npc_melee_attack = pending
         event_text = (
-            f"{attacker.display_name} 声明使用 {weapon_name} 向 {npc.name} 发起近战攻击；"
+            f"{attacker.display_name} 声明使用 {pending.weapon_name} 向 {npc.name} 发起近战攻击；"
             "等待 Keeper 选择该 NPC 闪避或反击。"
         )
         session.timeline.append(
@@ -8892,13 +9284,13 @@ class SessionService:
                 structured_payload={
                     "control_type": "investigator_npc_melee_attack_declaration",
                     "target_npc_id": npc.npc_id,
-                    "weapon_id": selected_weapon.weapon_id if selected_weapon else None,
-                    "weapon_name": weapon_name,
-                    "attack_label": attack_label,
-                    "attack_target_value": attack_target_value,
-                    "base_damage_expression": base_damage_expression,
-                    "damage_bonus_mode": damage_bonus_mode.value,
-                    "impaling": impaling,
+                    "weapon_id": pending.weapon_id,
+                    "weapon_name": pending.weapon_name,
+                    "attack_label": pending.attack_label,
+                    "attack_target_value": pending.attack_target_value,
+                    "base_damage_expression": pending.base_damage_expression,
+                    "damage_bonus_mode": pending.damage_bonus_mode.value,
+                    "impaling": pending.impaling,
                     "round_number": combat.round_number,
                     "awaiting_keeper_npc_defense": True,
                     "rules_reference": COC7_MELEE_WEAPON_RULE_REFERENCE,
@@ -8917,13 +9309,13 @@ class SessionService:
                 session_version=expected_version + 1,
                 details={
                     "combat_action": "investigator_npc_melee_attack_declared",
-                    "weapon_id": selected_weapon.weapon_id if selected_weapon else None,
-                    "weapon_name": weapon_name,
-                    "attack_label": attack_label,
-                    "attack_target_value": attack_target_value,
-                    "base_damage_expression": base_damage_expression,
-                    "damage_bonus_mode": damage_bonus_mode.value,
-                    "impaling": impaling,
+                    "weapon_id": pending.weapon_id,
+                    "weapon_name": pending.weapon_name,
+                    "attack_label": pending.attack_label,
+                    "attack_target_value": pending.attack_target_value,
+                    "base_damage_expression": pending.base_damage_expression,
+                    "damage_bonus_mode": pending.damage_bonus_mode.value,
+                    "impaling": pending.impaling,
                     "awaiting_keeper_npc_defense": True,
                 },
                 created_at=current_time,
@@ -9782,156 +10174,35 @@ class SessionService:
         )
         if npc_runtime.combat_status == NpcCombatStatus.DEFEATED:
             raise ConflictError(f"{npc.name} 已失去战斗能力。")
-        defense_label = (
-            "闪避"
-            if request.defense_mode == AttackDefenseMode.DODGE
-            else profile.attack_label
-        )
-        defense_target_value = (
-            profile.dodge
-            if request.defense_mode == AttackDefenseMode.DODGE
-            else profile.fighting_brawl
-        )
-        npc_effect_penalty = (
-            self._npc_next_melee_penalty_dice(npc_runtime)
-            if request.defense_mode == AttackDefenseMode.COUNTERATTACK
-            else 0
-        )
-        attacker_effect_penalty = self._character_next_melee_penalty_dice(
-            attacker_state
-        )
-        dice_result = self._execute_dice_check(
-            session_id=session.session_id,
-            actor_id=attacker.actor_id,
-            check_kind=DiceCheckKind.ATTACK_MELEE,
-            label=pending.attack_label,
-            target_value=pending.attack_target_value,
-            language=effective_language,
-            penalty_dice=attacker_effect_penalty,
-            opposed_label=defense_label,
-            opposed_target_value=defense_target_value,
-            opposed_penalty_dice=npc_effect_penalty,
-        )
-        if dice_result.opposed_roll is None:
-            raise ValueError("melee attack execution did not return an NPC defense roll")
-        if npc_effect_penalty:
-            self._consume_npc_next_melee_penalty(npc_runtime)
-        if attacker_effect_penalty:
-            self._consume_character_next_melee_penalty(attacker_state)
-        attack_resolution = evaluate_melee_attack_resolution(
-            actor_roll=dice_result.roll,
-            defender_roll=dice_result.opposed_roll,
-            defense_mode=request.defense_mode,
-        )
-
         current_time = datetime.now(timezone.utc)
-        damage_target_id: str | None = None
-        damage_target_name: str | None = None
-        damage_expression: str | None = None
-        final_damage = 0
-        hp_before: int | None = None
-        hp_after: int | None = None
-        target_condition_label: str | None = None
-        kp_follow_up_required = False
-        extreme_damage_applied = False
-        impaling_extra_damage_applied = False
-        if attack_resolution == AttackResolution.HIT:
-            damage_target_id = npc.npc_id
-            damage_target_name = npc.name
-            damage_expression = compose_melee_damage_expression(
-                damage_expression=pending.base_damage_expression,
-                damage_bonus_mode=pending.damage_bonus_mode,
-            )
-            damage_bonus_expression = compute_damage_bonus_expression(
-                strength=attacker.character.attributes.strength,
-                size=attacker.character.attributes.size,
-            )
-            extreme_damage_applied = dice_result.roll.outcome in {
-                RollOutcome.CRITICAL_SUCCESS,
-                RollOutcome.EXTREME_SUCCESS,
-            }
-            if extreme_damage_applied:
-                raw_damage = maximum_damage_expression(
-                    damage_expression,
-                    db_expression=damage_bonus_expression,
-                )
-                if pending.impaling:
-                    raw_damage += roll_damage_expression(
-                        melee_impaling_extra_damage_expression(
-                            pending.base_damage_expression
-                        )
-                    )
-                    impaling_extra_damage_applied = True
-            else:
-                raw_damage = roll_damage_expression(
-                    damage_expression,
-                    db_expression=damage_bonus_expression,
-                )
-            final_damage = max(0, raw_damage - profile.armor_value)
-            self._apply_npc_combat_damage(npc_runtime, final_damage)
-            target_condition_label = self._npc_combat_condition_label(
-                npc_runtime.combat_status
-            )
-        elif attack_resolution == AttackResolution.COUNTERATTACK_SUCCESS:
-            damage_target_id = attacker.actor_id
-            damage_target_name = attacker.display_name
-            damage_expression = profile.damage_expression
-            npc_damage_bonus_expression = compute_damage_bonus_expression(
-                strength=profile.strength,
-                size=profile.size,
-            )
-            # Counterattacks are reactions, so even an extreme opposed roll uses
-            # ordinary damage rather than the active-turn extreme damage rule.
-            raw_damage = roll_damage_expression(
-                damage_expression,
-                db_expression=npc_damage_bonus_expression,
-            )
-            final_damage = raw_damage
-            hp_before = attacker_state.current_hit_points
-            hp_after = max(0, hp_before - final_damage)
-            wound = evaluate_wound_aftermath(
-                final_damage=final_damage,
-                hp_after=hp_after,
-                max_hit_points=attacker.character.max_hit_points,
-            )
-            attacker_state.current_hit_points = hp_after
-            self._apply_humane_wound_state(
-                attacker_state,
-                heavy_wound=wound.heavy_wound,
-                unconscious=wound.unconscious,
-                dying=wound.dying,
-                stable=wound.stable,
-                rescue_window_open=wound.rescue_window_open,
-                death_confirmed=False,
-                current_time=current_time,
-            )
-            kp_follow_up_required = wound.kp_follow_up_required
-            target_condition_label = self._render_wound_state_label(attacker_state)
-            if wound.kp_follow_up_required:
-                _hit_location_roll, hit_location = roll_hit_location()
-                self._queue_heavy_wound_follow_up_prompt(
-                    session=session,
-                    pending_context=PendingDamageContext(
-                        source_actor_id=npc.npc_id,
-                        target_actor_id=attacker.actor_id,
-                        target_display_name=attacker.display_name,
-                        attack_mode="melee",
-                        attack_label=profile.attack_label,
-                        created_at=current_time,
-                    ),
-                    target_actor_name=attacker.display_name,
-                    target_actor_id=attacker.actor_id,
-                    hit_location_status=HitLocationStatus.ROLLED,
-                    hit_location=hit_location,
-                    final_damage=final_damage,
-                    hp_before=hp_before,
-                    hp_after=hp_after,
-                    threshold=max(1, (attacker.character.max_hit_points + 1) // 2),
-                    dying=wound.dying,
-                    current_time=current_time,
-                )
-
-        attacker_state.last_updated_at = current_time
+        exchange = self._resolve_investigator_npc_melee_exchange(
+            session=session,
+            attacker=attacker,
+            attacker_state=attacker_state,
+            npc=npc,
+            profile=profile,
+            npc_runtime=npc_runtime,
+            pending=pending,
+            defense_mode=request.defense_mode,
+            language=effective_language,
+            current_time=current_time,
+        )
+        defense_label = exchange.defense_label
+        defense_target_value = exchange.defense_target_value
+        dice_result = exchange.dice_result
+        attack_resolution = exchange.attack_resolution
+        damage_target_id = exchange.damage_target_id
+        damage_target_name = exchange.damage_target_name
+        damage_expression = exchange.damage_expression
+        final_damage = exchange.final_damage
+        hp_before = exchange.hp_before
+        hp_after = exchange.hp_after
+        target_condition_label = exchange.target_condition_label
+        kp_follow_up_required = exchange.kp_follow_up_required
+        extreme_damage_applied = exchange.extreme_damage_applied
+        impaling_extra_damage_applied = exchange.impaling_extra_damage_applied
+        npc_effect_penalty = exchange.npc_effect_penalty
+        attacker_effect_penalty = exchange.attacker_effect_penalty
         combat.pending_investigator_npc_melee_attack = None
         combat.current_turn_action_recorded = True
         resolution_label = self._attack_resolution_public_label(attack_resolution)
@@ -24067,6 +24338,246 @@ class SessionService:
             skill_name=skill_name,
             skills=scores,
             dexterity=participant.character.attributes.dexterity,
+        )
+
+    def _build_investigator_npc_melee_pending(
+        self,
+        *,
+        session: SessionState,
+        attacker: SessionParticipant,
+        npc: ScenarioNPC,
+        weapon_id: str | None,
+        round_number: int,
+        current_time: datetime,
+    ) -> PendingInvestigatorNpcMeleeAttack:
+        attacker_state = session.character_states.get(attacker.actor_id)
+        selected_weapon: CharacterMeleeWeaponProfile | None = None
+        if weapon_id is not None:
+            selected_weapon = next(
+                (
+                    weapon
+                    for weapon in attacker.character.melee_weapons
+                    if weapon.weapon_id == weapon_id
+                ),
+                None,
+            )
+            if selected_weapon is None:
+                raise ValueError("所选近战武器不属于当前调查员的人物卡。")
+        if selected_weapon is None:
+            weapon_name = "徒手"
+            attack_label = "格斗（斗殴）"
+            attack_target_value = self._require_character_combat_skill(
+                attacker,
+                attacker_state,
+                attack_label,
+            )
+            base_damage_expression = "1d3"
+            damage_bonus_mode = MeleeDamageBonusMode.FULL
+            impaling = False
+        else:
+            weapon_name = selected_weapon.name
+            attack_label = selected_weapon.skill_name
+            attack_target_value = resolve_investigator_melee_weapon_skill_value(
+                skill_name=selected_weapon.skill_name,
+                skills=self._current_skill_scores(attacker, attacker_state),
+                card_skill_value=selected_weapon.card_skill_value,
+            )
+            base_damage_expression = selected_weapon.damage_expression
+            damage_bonus_mode = selected_weapon.damage_bonus_mode
+            impaling = selected_weapon.impaling
+        self._clear_character_firearm_aim(attacker_state)
+        return PendingInvestigatorNpcMeleeAttack(
+            actor_id=attacker.actor_id,
+            actor_display_name=attacker.display_name,
+            target_npc_id=npc.npc_id,
+            target_npc_display_name=npc.name,
+            weapon_id=selected_weapon.weapon_id if selected_weapon else None,
+            weapon_name=weapon_name,
+            attack_label=attack_label,
+            attack_target_value=attack_target_value,
+            base_damage_expression=base_damage_expression,
+            damage_bonus_mode=damage_bonus_mode,
+            impaling=impaling,
+            round_number=round_number,
+            created_at=current_time,
+        )
+
+    def _resolve_investigator_npc_melee_exchange(
+        self,
+        *,
+        session: SessionState,
+        attacker: SessionParticipant,
+        attacker_state: SessionCharacterState,
+        npc: ScenarioNPC,
+        profile: ScenarioNpcCombatProfile,
+        npc_runtime: NpcRuntimeState,
+        pending: PendingInvestigatorNpcMeleeAttack,
+        defense_mode: AttackDefenseMode,
+        language: LanguagePreference,
+        current_time: datetime,
+    ) -> _InvestigatorNpcMeleeExchangeResult:
+        defense_label = (
+            "闪避" if defense_mode == AttackDefenseMode.DODGE else profile.attack_label
+        )
+        defense_target_value = (
+            profile.dodge
+            if defense_mode == AttackDefenseMode.DODGE
+            else profile.fighting_brawl
+        )
+        npc_effect_penalty = (
+            self._npc_next_melee_penalty_dice(npc_runtime)
+            if defense_mode == AttackDefenseMode.COUNTERATTACK
+            else 0
+        )
+        attacker_effect_penalty = self._character_next_melee_penalty_dice(
+            attacker_state
+        )
+        dice_result = self._execute_dice_check(
+            session_id=session.session_id,
+            actor_id=attacker.actor_id,
+            check_kind=DiceCheckKind.ATTACK_MELEE,
+            label=pending.attack_label,
+            target_value=pending.attack_target_value,
+            language=language,
+            penalty_dice=attacker_effect_penalty,
+            opposed_label=defense_label,
+            opposed_target_value=defense_target_value,
+            opposed_penalty_dice=npc_effect_penalty,
+        )
+        if dice_result.opposed_roll is None:
+            raise ValueError("melee attack execution did not return an NPC defense roll")
+        if npc_effect_penalty:
+            self._consume_npc_next_melee_penalty(npc_runtime)
+        if attacker_effect_penalty:
+            self._consume_character_next_melee_penalty(attacker_state)
+        attack_resolution = evaluate_melee_attack_resolution(
+            actor_roll=dice_result.roll,
+            defender_roll=dice_result.opposed_roll,
+            defense_mode=defense_mode,
+        )
+
+        damage_target_id: str | None = None
+        damage_target_name: str | None = None
+        damage_expression: str | None = None
+        final_damage = 0
+        hp_before: int | None = None
+        hp_after: int | None = None
+        target_condition_label: str | None = None
+        kp_follow_up_required = False
+        extreme_damage_applied = False
+        impaling_extra_damage_applied = False
+        if attack_resolution == AttackResolution.HIT:
+            damage_target_id = npc.npc_id
+            damage_target_name = npc.name
+            damage_expression = compose_melee_damage_expression(
+                damage_expression=pending.base_damage_expression,
+                damage_bonus_mode=pending.damage_bonus_mode,
+            )
+            damage_bonus_expression = compute_damage_bonus_expression(
+                strength=attacker.character.attributes.strength,
+                size=attacker.character.attributes.size,
+            )
+            extreme_damage_applied = dice_result.roll.outcome in {
+                RollOutcome.CRITICAL_SUCCESS,
+                RollOutcome.EXTREME_SUCCESS,
+            }
+            if extreme_damage_applied:
+                raw_damage = maximum_damage_expression(
+                    damage_expression,
+                    db_expression=damage_bonus_expression,
+                )
+                if pending.impaling:
+                    raw_damage += roll_damage_expression(
+                        melee_impaling_extra_damage_expression(
+                            pending.base_damage_expression
+                        )
+                    )
+                    impaling_extra_damage_applied = True
+            else:
+                raw_damage = roll_damage_expression(
+                    damage_expression,
+                    db_expression=damage_bonus_expression,
+                )
+            final_damage = max(0, raw_damage - profile.armor_value)
+            self._apply_npc_combat_damage(npc_runtime, final_damage)
+            target_condition_label = self._npc_combat_condition_label(
+                npc_runtime.combat_status
+            )
+        elif attack_resolution == AttackResolution.COUNTERATTACK_SUCCESS:
+            damage_target_id = attacker.actor_id
+            damage_target_name = attacker.display_name
+            damage_expression = profile.damage_expression
+            npc_damage_bonus_expression = compute_damage_bonus_expression(
+                strength=profile.strength,
+                size=profile.size,
+            )
+            raw_damage = roll_damage_expression(
+                damage_expression,
+                db_expression=npc_damage_bonus_expression,
+            )
+            final_damage = raw_damage
+            hp_before = attacker_state.current_hit_points
+            hp_after = max(0, hp_before - final_damage)
+            wound = evaluate_wound_aftermath(
+                final_damage=final_damage,
+                hp_after=hp_after,
+                max_hit_points=attacker.character.max_hit_points,
+            )
+            attacker_state.current_hit_points = hp_after
+            self._apply_humane_wound_state(
+                attacker_state,
+                heavy_wound=wound.heavy_wound,
+                unconscious=wound.unconscious,
+                dying=wound.dying,
+                stable=wound.stable,
+                rescue_window_open=wound.rescue_window_open,
+                death_confirmed=False,
+                current_time=current_time,
+            )
+            kp_follow_up_required = wound.kp_follow_up_required
+            target_condition_label = self._render_wound_state_label(attacker_state)
+            if wound.kp_follow_up_required:
+                _hit_location_roll, hit_location = roll_hit_location()
+                self._queue_heavy_wound_follow_up_prompt(
+                    session=session,
+                    pending_context=PendingDamageContext(
+                        source_actor_id=npc.npc_id,
+                        target_actor_id=attacker.actor_id,
+                        target_display_name=attacker.display_name,
+                        attack_mode="melee",
+                        attack_label=profile.attack_label,
+                        created_at=current_time,
+                    ),
+                    target_actor_name=attacker.display_name,
+                    target_actor_id=attacker.actor_id,
+                    hit_location_status=HitLocationStatus.ROLLED,
+                    hit_location=hit_location,
+                    final_damage=final_damage,
+                    hp_before=hp_before,
+                    hp_after=hp_after,
+                    threshold=max(1, (attacker.character.max_hit_points + 1) // 2),
+                    dying=wound.dying,
+                    current_time=current_time,
+                )
+
+        attacker_state.last_updated_at = current_time
+        return _InvestigatorNpcMeleeExchangeResult(
+            defense_label=defense_label,
+            defense_target_value=defense_target_value,
+            dice_result=dice_result,
+            attack_resolution=attack_resolution,
+            damage_target_id=damage_target_id,
+            damage_target_name=damage_target_name,
+            damage_expression=damage_expression,
+            final_damage=final_damage,
+            hp_before=hp_before,
+            hp_after=hp_after,
+            target_condition_label=target_condition_label,
+            kp_follow_up_required=kp_follow_up_required,
+            extreme_damage_applied=extreme_damage_applied,
+            impaling_extra_damage_applied=impaling_extra_damage_applied,
+            npc_effect_penalty=npc_effect_penalty,
+            attacker_effect_penalty=attacker_effect_penalty,
         )
 
     @staticmethod

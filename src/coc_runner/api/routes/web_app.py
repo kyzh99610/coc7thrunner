@@ -176,10 +176,13 @@ from coc_runner.domain.development import (
     cthulhu_mythos_skill_value,
 )
 from coc_runner.domain.chase import (
+    COC7_CHASE_CONFLICT_RULE_REFERENCE,
+    COC7_CHASE_CONFLICT_SHEET_REFERENCE,
     COC7_CHASE_RULE_REFERENCE,
     COC7_CHASE_SHEET_REFERENCE,
     ChaseActionType,
     ChaseObstacleKind,
+    ChaseQuarryKind,
     ChaseRulesProfile,
 )
 from coc_runner.domain.errors import ConflictError
@@ -242,6 +245,7 @@ from coc_runner.domain.models import (
     InvestigatorCombinedSkillCheckRequest,
     InvestigatorPromptedOpposedCheckRequest,
     InvestigatorChaseActionRequest,
+    InvestigatorChaseNpcMeleeAttackRequest,
     InvestigatorClueShareRequest,
     InvestigatorView,
     InvestigatorDamageResolutionRequest,
@@ -321,6 +325,7 @@ from coc_runner.domain.models import (
     KeeperClueShareDecisionRequest,
     KeeperChaseDecision,
     KeeperChaseDecisionRequest,
+    KeeperChaseNpcMeleeDefenseRequest,
     KeeperPushCheckAuthorizationCancelRequest,
     KeeperSanCheckPromptCancelRequest,
     KeeperSanCheckPromptRequest,
@@ -14123,6 +14128,24 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 "规则检定与伤害由系统确定性结算；Keeper 只选择 NPC 的公开防御意图。",
             ],
         )
+    if kind == "chase_npc_melee_defense":
+        roll = payload.get("roll") or {}
+        defender_roll = payload.get("defender_roll") or {}
+        return _render_feedback_panel(
+            title="追逐近战防御已由 Keeper 结算",
+            lines=[
+                str(payload.get("message") or ""),
+                f"调查员：{payload.get('attacker_actor_name') or '—'}",
+                f"追逐目标：{payload.get('target_npc_name') or '—'}",
+                f"攻击：{payload.get('weapon_name') or '徒手'} · {payload.get('attack_label') or '格斗'} {payload.get('attack_target_value') or '—'}",
+                f"NPC 防御：{_defense_mode_label(payload.get('defense_mode'))} · {payload.get('defense_label') or '—'} {payload.get('defense_target_value') or '—'}",
+                f"攻击掷骰：{roll.get('total') or '—'} / {_roll_outcome_label(roll.get('outcome'))}",
+                f"防御掷骰：{defender_roll.get('total') or '—'} / {_roll_outcome_label(defender_roll.get('outcome'))}",
+                f"结果：{_attack_resolution_label(payload.get('attack_resolution'))}",
+                f"伤害：{payload.get('final_damage') or 0} · 承伤目标：{payload.get('damage_target_name') or '无'}",
+                "攻击已消耗 1 AP；规则检定和伤害由系统结算，追逐结局仍等待 Keeper 确认。",
+            ],
+        )
     if kind == "npc_fighting_maneuver_defense":
         roll = payload.get("roll") or {}
         defender_roll = payload.get("defender_roll") or {}
@@ -16754,6 +16777,9 @@ def _render_keeper_chase_controls(
     operator_id = _keeper_operator_id(snapshot)
     active_statuses = {"setup", "active", "awaiting_keeper_resolution"}
     chase_status = str(chase.get("status") or "")
+    pending_chase_melee = (
+        chase.get("pending_investigator_npc_melee_attack") or {}
+    )
 
     candidate_options: list[tuple[str, str]] = []
     for npc in (snapshot.get("scenario") or {}).get("npcs") or []:
@@ -16939,8 +16965,22 @@ def _render_keeper_chase_controls(
             f'{escape(str(item.get("movement_actions_spent") or 0))} AP</li>'
             for item in quarry_movements[-4:]
         )
+        melee_conflict_lines = "".join(
+            f'<li>第 {escape(str(item.get("round_number") or "—"))} 轮 · '
+            f'{escape(str(item.get("actor_display_name") or item.get("actor_id") or "调查员"))} '
+            f'追上 {escape(str(item.get("target_npc_display_name") or item.get("target_npc_id") or "目标"))} · '
+            f'{escape(str(item.get("weapon_name") or "徒手"))} · '
+            f'{escape(_attack_resolution_label(item.get("attack_resolution")))} · '
+            f'伤害 {escape(str(item.get("final_damage") or 0))} · 消耗 1 AP</li>'
+            for item in list(chase.get("melee_conflict_history") or [])[-4:]
+            if isinstance(item, dict)
+        )
         recent_actions = (
-            speed_lines + dex_tie_lines + movement_lines + quarry_movement_lines
+            speed_lines
+            + dex_tie_lines
+            + movement_lines
+            + quarry_movement_lines
+            + melee_conflict_lines
             or '<li class="empty">尚无追逐动作。</li>'
         )
     else:
@@ -16967,26 +17007,87 @@ def _render_keeper_chase_controls(
     )
     decision_controls = ""
     if chase_status == "awaiting_keeper_resolution":
-        candidate = str(chase.get("outcome_candidate") or "")
-        confirm_value = "confirm_caught" if candidate == "caught" else "confirm_escaped"
-        confirm_label = "确认已经追上" if candidate == "caught" else "确认目标逃脱"
-        decision_controls = f"""
-          <p class="helper">确定性候选：<strong>{escape(candidate)}</strong>。系统不会自动结束追逐。</p>
-          <div class="toolbar">
-            <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
-              <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-              <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-              <input type="hidden" name="decision" value="{confirm_value}" />
-              <button class="button-button secondary" type="submit">{confirm_label}</button>
-            </form>
-            <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
-              <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-              <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-              <input type="hidden" name="decision" value="continue" />
-              <button class="button-button ghost" type="submit">继续追逐一轮</button>
-            </form>
-          </div>
+        if pending_chase_melee:
+            pending_npc_id = escape(
+                str(pending_chase_melee.get("target_npc_id") or ""),
+                quote=True,
+            )
+            pending_actor_name = escape(
+                str(
+                    pending_chase_melee.get("actor_display_name")
+                    or pending_chase_melee.get("actor_id")
+                    or "调查员"
+                )
+            )
+            pending_npc_name = escape(
+                str(
+                    pending_chase_melee.get("target_npc_display_name")
+                    or pending_chase_melee.get("target_npc_id")
+                    or "目标 NPC"
+                )
+            )
+            pending_weapon_name = escape(
+                str(pending_chase_melee.get("weapon_name") or "徒手")
+            )
+            decision_controls = f"""
+              <div class="feedback-panel">
+                <h4>追逐近战等待 NPC 防御</h4>
+                <p>{pending_actor_name} 已在同一位置使用 {pending_weapon_name} 攻击 {pending_npc_name}。</p>
+                <p class="helper">攻击已消耗 1 AP，但尚未掷骰或结算伤害。目标即使没有剩余追逐行动点，也始终可以闪避或反击。</p>
+              </div>
+              <div class="toolbar">
+                <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/melee-defense">
+                  <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                  <input type="hidden" name="npc_id" value="{pending_npc_id}" />
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                  <input type="hidden" name="defense_mode" value="dodge" />
+                  <input type="hidden" name="response_confirmed" value="true" />
+                  <button class="button-button secondary" type="submit">令 NPC 闪避</button>
+                </form>
+                <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/melee-defense">
+                  <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                  <input type="hidden" name="npc_id" value="{pending_npc_id}" />
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                  <input type="hidden" name="defense_mode" value="counterattack" />
+                  <input type="hidden" name="response_confirmed" value="true" />
+                  <button class="button-button" type="submit">令 NPC 反击</button>
+                </form>
+              </div>
+              <p class="helper">{escape(COC7_CHASE_CONFLICT_RULE_REFERENCE)} · {escape(COC7_CHASE_CONFLICT_SHEET_REFERENCE)}</p>
+            """
+        else:
+            candidate = str(chase.get("outcome_candidate") or "")
+            confirm_value = "confirm_caught" if candidate == "caught" else "confirm_escaped"
+            confirm_label = "确认已经追上" if candidate == "caught" else "确认目标逃脱"
+            decision_controls = f"""
+              <p class="helper">确定性候选：<strong>{escape(candidate)}</strong>。系统不会自动结束追逐。</p>
+              <div class="toolbar">
+                <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
+                  <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                  <input type="hidden" name="decision" value="{confirm_value}" />
+                  <button class="button-button secondary" type="submit">{confirm_label}</button>
+                </form>
+                <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
+                  <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                  <input type="hidden" name="decision" value="continue" />
+                  <button class="button-button ghost" type="submit">继续追逐一轮</button>
+                </form>
+              </div>
+            """
+    abort_controls = (
+        '<p class="helper">先结算当前已声明的追逐近战攻击，之后才能确认、继续或中止追逐。</p>'
+        if pending_chase_melee
+        else f"""
+        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
+          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+          <input type="hidden" name="decision" value="abort" />
+          <button class="button-button ghost" type="submit">Keeper 中止追逐</button>
+        </form>
         """
+    )
     return f"""
       <article id="keeper-chase-control" class="list-card">
         <div class="list-head">
@@ -17009,12 +17110,7 @@ def _render_keeper_chase_controls(
         {('<p class="helper">定位式追逐中，目标按 DEX 顺序以本轮全部行动点向前移动；系统记录位置，但追上、逃脱与伤害叙事仍由 Keeper 确认。</p>' if positioned else '')}
         <details><summary>最近追逐动作</summary><ul class="meta-list">{recent_actions}</ul></details>
         {decision_controls}
-        <form method="post" action="/app/sessions/{escape(session_id)}/keeper/chase/decision">
-          <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
-          <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
-          <input type="hidden" name="decision" value="abort" />
-          <button class="button-button ghost" type="submit">Keeper 中止追逐</button>
-        </form>
+        {abort_controls}
       </article>
     """
 
@@ -17024,6 +17120,7 @@ def _render_investigator_chase_controls(
     session_id: str,
     viewer_id: str,
     view: dict[str, Any],
+    participant: dict[str, Any],
     skill_options: list[tuple[str, int]],
     session_status: str,
 ) -> str:
@@ -17042,6 +17139,9 @@ def _render_investigator_chase_controls(
         None,
     )
     acted = viewer_id in {str(item) for item in chase.get("acted_actor_ids") or []}
+    pending_chase_melee = (
+        chase.get("pending_investigator_npc_melee_attack") or {}
+    )
     skill_option_html = "".join(
         f'<option value="{escape(skill_name)}">{escape(skill_name)}（{escape(str(score))}）</option>'
         for skill_name, score in skill_options
@@ -17051,6 +17151,45 @@ def _render_investigator_chase_controls(
         (item for item in chase.get("obstacles") or [] if isinstance(item, dict)),
         None,
     )
+    chase_melee_weapon_options = ""
+    if positioned:
+        chase_skills = dict(skill_options)
+        attributes = (participant.get("character") or {}).get("attributes") or {}
+        chase_brawl_value = resolve_investigator_combat_skill_value(
+            skill_name="格斗（斗殴）",
+            skills=chase_skills,
+            dexterity=int(attributes.get("dexterity") or 1),
+        )
+        chase_melee_options: list[tuple[str, str]] = [
+            ("", f"徒手 · 格斗（斗殴） {chase_brawl_value} · 1d3+DB")
+        ]
+        for weapon_item in (
+            (participant.get("character") or {}).get("melee_weapons") or []
+        ):
+            if not isinstance(weapon_item, dict):
+                continue
+            try:
+                weapon = CharacterMeleeWeaponProfile.model_validate(weapon_item)
+                skill_value = resolve_investigator_melee_weapon_skill_value(
+                    skill_name=weapon.skill_name,
+                    skills=chase_skills,
+                    card_skill_value=weapon.card_skill_value,
+                )
+            except ValueError:
+                continue
+            chase_melee_options.append(
+                (
+                    weapon.weapon_id,
+                    (
+                        f"{weapon.name} · {weapon.skill_name} {skill_value} · "
+                        f"{format_melee_damage_profile(damage_expression=weapon.damage_expression, damage_bonus_mode=weapon.damage_bonus_mode)}"
+                    ),
+                )
+            )
+        chase_melee_weapon_options = "".join(
+            f'<option value="{escape(weapon_id, quote=True)}">{escape(label)}</option>'
+            for weapon_id, label in chase_melee_options
+        )
     action_html = ""
     if positioned:
         if chase_status == "setup":
@@ -17125,7 +17264,52 @@ def _render_investigator_chase_controls(
             else:
                 action_html = '<p class="empty">会话未处于进行中，不能提交追逐移动。</p>'
         elif chase_status == "awaiting_keeper_resolution":
-            action_html = '<p class="empty">追逐已到达边界，等待 Keeper 确认、继续或中止。</p>'
+            contact_actor_id = str(chase.get("contact_actor_id") or "")
+            current_round = int(chase.get("round_number") or 1)
+            already_attacked = any(
+                isinstance(item, dict)
+                and str(item.get("actor_id") or "") == viewer_id
+                and int(item.get("round_number") or 0) == current_round
+                for item in chase.get("melee_conflict_history") or []
+            )
+            remaining_actions = int(
+                (pursuer or {}).get("movement_actions_remaining") or 0
+            )
+            if pending_chase_melee:
+                if str(pending_chase_melee.get("actor_id") or "") == viewer_id:
+                    action_html = f"""
+                      <div class="feedback-panel">
+                        <h4>你的追逐近战攻击正在等待 Keeper 回应</h4>
+                        <p>目标：{escape(str(pending_chase_melee.get('target_npc_display_name') or chase.get('quarry_name') or '目标'))} · 武器：{escape(str(pending_chase_melee.get('weapon_name') or '徒手'))}。</p>
+                        <p class="helper">1 AP 已消耗，但尚未掷骰或结算伤害。Keeper 将为 NPC 选择闪避或反击；目标的防御数值和精确 HP 不会在调查员视图公开。</p>
+                      </div>
+                    """
+                else:
+                    action_html = '<p class="empty">另一名追逐者的同地点近战攻击正在等待 Keeper 选择 NPC 防御。</p>'
+            elif contact_actor_id != viewer_id:
+                action_html = '<p class="empty">追逐已到达边界，等待 Keeper 确认、继续或中止。</p>'
+            elif already_attacked:
+                action_html = '<p class="empty">你本轮已经完成一次追逐近战攻击；现在等待 Keeper 确认追上或继续追逐。</p>'
+            elif str(chase.get("quarry_kind") or ChaseQuarryKind.NPC.value) != ChaseQuarryKind.NPC.value:
+                action_html = '<p class="empty">你已追上另一名调查员；这条受监督动作只处理场景 NPC，等待 Keeper 决定后续。</p>'
+            elif remaining_actions < 1:
+                action_html = '<p class="empty">你已追上目标，但本轮没有剩余 AP 进行攻击；等待 Keeper 处理追上候选。</p>'
+            elif session_status != SessionStatus.ACTIVE.value:
+                action_html = '<p class="empty">会话未处于进行中，不能声明追逐近战攻击。</p>'
+            else:
+                action_html = f"""
+                  <div class="feedback-panel">
+                    <h4>已与目标进入同一位置</h4>
+                    <p>你还剩 {escape(str(remaining_actions))} AP，可以消耗 1 AP 发起一次近战攻击；也可以不攻击，等待 Keeper 处理追上候选。</p>
+                  </div>
+                  <form method="post" action="/app/sessions/{escape(session_id)}/investigator/{escape(viewer_id)}/chase/melee-attack">
+                    <input type="hidden" name="expected_state_version" value="{escape(str(view.get('state_version') or 0))}" />
+                    <label>人物卡近战武器<select name="weapon_id">{chase_melee_weapon_options}</select></label>
+                    <p class="helper">攻击消耗 1 AP，每轮至多一次。技能、伤害、DB 与贯穿只取自人物卡；目标始终可以闪避或反击，追逐检定与攻击都不能孤注一掷。</p>
+                    <button class="button-button secondary" type="submit">消耗 1 AP 声明追逐近战攻击</button>
+                  </form>
+                  <p class="helper">{escape(COC7_CHASE_CONFLICT_RULE_REFERENCE)} · {escape(COC7_CHASE_CONFLICT_SHEET_REFERENCE)}</p>
+                """
         elif chase_status in {"caught", "escaped", "aborted"}:
             action_html = f'<p class="empty">追逐已结束：{escape(chase_status)}</p>'
         else:
@@ -18884,6 +19068,20 @@ def _render_investigator_operation_result(action_result: dict[str, Any] | None) 
                 f"目标：{pending.get('target_npc_display_name') or '—'}",
                 f"武器：{pending.get('weapon_name') or '徒手'}",
                 f"人物卡攻击值：{pending.get('attack_label') or '格斗（斗殴）'} {pending.get('attack_target_value') or '—'}",
+                "尚未掷骰或结算伤害；等待 Keeper 为 NPC 选择闪避或反击。",
+                "NPC 的技能值与精确 HP 只在 Keeper 视图中显示。",
+            ],
+        )
+    if kind == "chase_npc_melee_attack_declaration":
+        pending = payload.get("pending_attack") or {}
+        return _render_feedback_panel(
+            title="追逐近战攻击已声明",
+            lines=[
+                str(payload.get("message") or ""),
+                f"目标：{pending.get('target_npc_display_name') or '—'}",
+                f"武器：{pending.get('weapon_name') or '徒手'}",
+                f"人物卡攻击值：{pending.get('attack_label') or '格斗（斗殴）'} {pending.get('attack_target_value') or '—'}",
+                f"追逐 AP：已消耗 {payload.get('movement_actions_spent') or 1} / 剩余 {payload.get('movement_actions_remaining') if payload.get('movement_actions_remaining') is not None else '—'}",
                 "尚未掷骰或结算伤害；等待 Keeper 为 NPC 选择闪避或反击。",
                 "NPC 的技能值与精确 HP 只在 Keeper 视图中显示。",
             ],
@@ -21877,6 +22075,7 @@ def _render_investigator_workspace_page(
                 session_id=session_id,
                 viewer_id=viewer_id,
                 view=view,
+                participant=participant,
                 skill_options=skill_options,
                 session_status=session_status,
             )}
@@ -28064,6 +28263,58 @@ async def web_app_keeper_chase_decision(
         )
 
 
+@router.post(
+    "/sessions/{session_id}/keeper/chase/melee-defense",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_chase_melee_defense(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.resolve_keeper_chase_npc_melee_defense(
+            session_id,
+            KeeperChaseNpcMeleeDefenseRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                npc_id=_normalize_form_text(form.get("npc_id")) or "",
+                defense_mode=_normalize_form_text(form.get("defense_mode")) or "",
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+                response_confirmed=(
+                    _normalize_form_text(form.get("response_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "chase_npc_melee_defense",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
 @router.post("/sessions/{session_id}/keeper/wounds/{actor_id}/resolve", response_class=HTMLResponse)
 async def web_app_keeper_wound_resolution(
     session_id: str,
@@ -28808,6 +29059,54 @@ async def web_app_investigator_chase_action(
             notice=response.message,
             action_result={
                 "kind": "chase_action",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/investigator/{viewer_id}/chase/melee-attack",
+    response_class=HTMLResponse,
+)
+async def web_app_investigator_chase_melee_attack(
+    session_id: str,
+    viewer_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=session,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        response = service.declare_investigator_chase_npc_melee_attack(
+            session_id,
+            InvestigatorChaseNpcMeleeAttackRequest(
+                actor_id=viewer_id,
+                weapon_id=_normalize_form_text(form.get("weapon_id")) or None,
+                expected_state_version=_parse_optional_state_version(
+                    form.get("expected_state_version")
+                ),
+            ),
+        )
+        return _render_app_investigator_from_service(
+            service=service,
+            session_id=session_id,
+            viewer_id=viewer_id,
+            notice=response.message,
+            action_result={
+                "kind": "chase_npc_melee_attack_declaration",
                 "payload": response.model_dump(mode="json"),
             },
         )

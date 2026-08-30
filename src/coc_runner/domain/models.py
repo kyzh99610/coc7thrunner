@@ -27,6 +27,7 @@ from coc_runner.domain.chase import (
     ChaseDifficulty,
     ChaseObstacleKind,
     ChaseOutcomeCandidate,
+    ChaseQuarryKind,
     ChaseRulesProfile,
     ChaseStatus,
     compute_movement_rate,
@@ -2191,11 +2192,57 @@ class ChaseActionRecord(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
 
 
+class ChaseMeleeConflictRecord(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    actor_display_name: str = Field(min_length=1, max_length=80)
+    target_npc_id: str = Field(min_length=1, max_length=120)
+    target_npc_display_name: str = Field(min_length=1, max_length=80)
+    round_number: int = Field(ge=1, le=100)
+    position: int = Field(ge=0, le=1000)
+    movement_actions_before: int = Field(ge=1, le=12)
+    movement_actions_spent: int = Field(default=1, ge=1, le=1)
+    movement_actions_remaining: int = Field(ge=0, le=11)
+    weapon_id: str | None = Field(default=None, min_length=1, max_length=120)
+    weapon_name: str = Field(min_length=1, max_length=120)
+    attack_label: str = Field(min_length=1, max_length=80)
+    attack_target_value: int = Field(ge=1, le=100)
+    defense_mode: AttackDefenseMode
+    defense_label: str = Field(min_length=1, max_length=80)
+    roll: D100Roll
+    defender_roll: D100Roll
+    attack_resolution: AttackResolution
+    damage_target_id: str | None = Field(default=None, max_length=120)
+    damage_target_name: str | None = Field(default=None, max_length=80)
+    damage_expression: str | None = Field(default=None, max_length=40)
+    damage_bonus_mode: MeleeDamageBonusMode = MeleeDamageBonusMode.FULL
+    impaling: bool = False
+    extreme_damage_applied: bool = False
+    impaling_extra_damage_applied: bool = False
+    final_damage: int = Field(default=0, ge=0)
+    hp_before: int | None = Field(default=None, ge=0)
+    hp_after: int | None = Field(default=None, ge=0)
+    target_condition_label: str | None = Field(default=None, max_length=120)
+    target_defeated: bool = False
+    kp_follow_up_required: bool = False
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_chase_melee_action_cost(self) -> "ChaseMeleeConflictRecord":
+        if self.movement_actions_remaining != self.movement_actions_before - 1:
+            raise ValueError("chase melee attack must spend exactly one movement action")
+        if self.hp_before is None and self.hp_after is not None:
+            raise ValueError("chase melee hp_after requires hp_before")
+        if self.hp_before is not None and self.hp_after is None:
+            raise ValueError("chase melee hp_before requires hp_after")
+        return self
+
+
 class ChaseContext(BaseModel):
     rules_profile: ChaseRulesProfile = ChaseRulesProfile.LEGACY_GAP
     chase_id: str = Field(default_factory=lambda: f"chase-{uuid4().hex}")
     quarry_id: str = Field(min_length=1, max_length=120)
     quarry_name: str = Field(min_length=1, max_length=80)
+    quarry_kind: ChaseQuarryKind = ChaseQuarryKind.NPC
     quarry_movement_rate: int = Field(ge=1, le=12)
     quarry_adjusted_movement_rate: int | None = Field(default=None, ge=1, le=12)
     quarry_speed_check_adjustment: int = Field(default=0, ge=-1, le=1)
@@ -2227,6 +2274,12 @@ class ChaseContext(BaseModel):
     movement_history: list[ChaseMovementRecord] = Field(
         default_factory=list,
         max_length=1000,
+    )
+    contact_actor_id: str | None = Field(default=None, max_length=80)
+    pending_investigator_npc_melee_attack: PendingInvestigatorNpcMeleeAttack | None = None
+    melee_conflict_history: list[ChaseMeleeConflictRecord] = Field(
+        default_factory=list,
+        max_length=100,
     )
     obstacles: list[ChaseObstacleState] = Field(default_factory=list, max_length=20)
     slowest_adjusted_movement_rate: int | None = Field(default=None, ge=1, le=12)
@@ -2322,6 +2375,43 @@ class ChaseContext(BaseModel):
             for entry in self.quarry_movement_history
         ):
             raise ValueError("quarry movement history cannot reference a future round")
+        if self.contact_actor_id is not None and self.contact_actor_id not in actor_id_set:
+            raise ValueError("chase contact actor must reference a pursuer")
+        if self.pending_investigator_npc_melee_attack is not None:
+            pending = self.pending_investigator_npc_melee_attack
+            if self.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
+                raise ValueError("legacy chase cannot contain a pending melee conflict")
+            if self.quarry_kind != ChaseQuarryKind.NPC:
+                raise ValueError("chase melee conflict requires an NPC quarry")
+            if pending.actor_id != self.contact_actor_id:
+                raise ValueError("pending chase melee attacker must be the contact actor")
+            if pending.target_npc_id != self.quarry_id:
+                raise ValueError("pending chase melee target must be the quarry")
+            if pending.round_number != self.round_number:
+                raise ValueError("pending chase melee attack must use the current round")
+            if (
+                self.status != ChaseStatus.AWAITING_KEEPER_RESOLUTION
+                or self.outcome_candidate != ChaseOutcomeCandidate.CAUGHT
+                or self.outcome_reason != "gap_threshold"
+            ):
+                raise ValueError("pending chase melee attack requires a caught candidate")
+        if self.melee_conflict_history:
+            if self.rules_profile != ChaseRulesProfile.POSITIONED_COC7:
+                raise ValueError("legacy chase cannot contain melee conflict history")
+            if self.quarry_kind != ChaseQuarryKind.NPC:
+                raise ValueError("chase melee history requires an NPC quarry")
+            if any(entry.actor_id not in actor_id_set for entry in self.melee_conflict_history):
+                raise ValueError("chase melee history must reference pursuers")
+            if any(entry.target_npc_id != self.quarry_id for entry in self.melee_conflict_history):
+                raise ValueError("chase melee history must target the quarry")
+            if any(entry.round_number > self.round_number for entry in self.melee_conflict_history):
+                raise ValueError("chase melee history cannot reference a future round")
+            history_keys = [
+                (entry.actor_id, entry.round_number)
+                for entry in self.melee_conflict_history
+            ]
+            if len(history_keys) != len(set(history_keys)):
+                raise ValueError("a pursuer may record only one melee attack per chase round")
         quarry_movement_rounds = [
             entry.round_number for entry in self.quarry_movement_history
         ]
@@ -5198,6 +5288,70 @@ class InvestigatorChaseActionResponse(BaseModel):
     chase_context: ChaseContext
     authoritative_event: SessionEvent
     authoritative_action: AuthoritativeAction
+
+
+class InvestigatorChaseNpcMeleeAttackRequest(BaseModel):
+    actor_id: str = Field(min_length=1, max_length=80)
+    weapon_id: str | None = Field(default=None, min_length=1, max_length=120)
+    expected_state_version: int = Field(ge=1)
+    language_preference: LanguagePreference | None = None
+
+
+class InvestigatorChaseNpcMeleeAttackDeclarationResponse(BaseModel):
+    message: str
+    session_id: str
+    viewer_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    movement_actions_spent: int = Field(default=1, ge=1, le=1)
+    movement_actions_remaining: int = Field(ge=0, le=11)
+    pending_attack: PendingInvestigatorNpcMeleeAttack
+    chase_context: ChaseContext
+
+
+class KeeperChaseNpcMeleeDefenseRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    npc_id: str = Field(min_length=1, max_length=120)
+    defense_mode: AttackDefenseMode
+    expected_state_version: int = Field(ge=1)
+    response_confirmed: bool = False
+    language_preference: LanguagePreference | None = None
+
+
+class KeeperChaseNpcMeleeDefenseResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    attacker_actor_id: str
+    attacker_actor_name: str
+    target_npc_id: str
+    target_npc_name: str
+    weapon_id: str | None = None
+    weapon_name: str
+    attack_label: str
+    attack_target_value: int = Field(ge=1)
+    defense_mode: AttackDefenseMode
+    defense_label: str
+    defense_target_value: int = Field(ge=1)
+    roll: D100Roll
+    defender_roll: D100Roll
+    attack_resolution: AttackResolution
+    success: bool
+    damage_target_id: str | None = None
+    damage_target_name: str | None = None
+    damage_expression: str | None = None
+    damage_bonus_mode: MeleeDamageBonusMode = MeleeDamageBonusMode.FULL
+    impaling: bool = False
+    extreme_damage_applied: bool = False
+    impaling_extra_damage_applied: bool = False
+    final_damage: int = Field(default=0, ge=0)
+    hp_before: int | None = Field(default=None, ge=0)
+    hp_after: int | None = Field(default=None, ge=0)
+    target_condition_label: str | None = None
+    target_defeated: bool = False
+    kp_follow_up_required: bool = False
+    chase_context: ChaseContext
 
 
 class KeeperChaseDecision(StrEnum):
