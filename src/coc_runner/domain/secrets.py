@@ -673,6 +673,11 @@ def filter_session_for_viewer(
         scenario_resolution=build_public_scenario_resolution_view(
             session.scenario_resolution
         ),
+        continuity=(
+            session.continuity.model_copy(deep=True)
+            if session.continuity is not None
+            else None
+        ),
         behavior_memory_by_actor=behavior_memory_by_actor,
         progress_state=keeper_progress_state if viewer_role == ViewerRole.KEEPER else None,
         keeper_workflow=keeper_workflow,

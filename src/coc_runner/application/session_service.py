@@ -294,6 +294,8 @@ from coc_runner.domain.models import (
     KPDraftRequest,
     KeeperClueDiscoveryResolutionRequest,
     KeeperClueDiscoveryResolutionResponse,
+    KeeperFollowUpSessionRequest,
+    KeeperFollowUpSessionResponse,
     KeeperCharacterStateAdjustmentRequest,
     KeeperCharacterStateAdjustmentResponse,
     KeeperCharacterStateSnapshot,
@@ -589,6 +591,13 @@ from coc_runner.application.clue_share_workflow import (
 )
 from coc_runner.application.scenario_resolution import (
     collect_scenario_resolution_runtime_blockers,
+)
+from coc_runner.application.session_continuity import (
+    build_continuity_record,
+    build_follow_up_character_states,
+    build_follow_up_participants,
+    collect_follow_up_session_blockers,
+    deterministic_follow_up_session_id,
 )
 from coc_runner.domain.scenario_resolution import (
     KEEPER_SCENARIO_RESOLUTION_ACTION_TYPE,
@@ -1069,6 +1078,331 @@ class SessionService:
             session_id=session.session_id,
             state_version=session.state_version,
             language_preference=session_language,
+            keeper_view=keeper_view,
+        )
+
+    def start_follow_up_session(
+        self,
+        source_session_id: str,
+        request: KeeperFollowUpSessionRequest,
+    ) -> KeeperFollowUpSessionResponse:
+        error_language = self._resolve_language(request.language_preference)
+        source = self._load_session(source_session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            source.language_preference,
+        )
+        self._authorize_operator(
+            source,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="follow_up_session_operator_not_authorized",
+                message=self._message("operator_not_authorized", effective_language),
+                scope="follow_up_session_operator",
+                session_id=source.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        error_context = {
+            "session_id": source.session_id,
+            "operator_id": request.operator_id,
+            "expected_state_version": request.expected_state_version,
+            "target_scenario_id": request.scenario.scenario_id,
+        }
+        try:
+            if not request.carryover_confirmed:
+                raise ValueError("follow_up_session_carryover_unconfirmed")
+            self._resolve_mutation_expected_version(
+                source,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            blockers = collect_follow_up_session_blockers(source)
+            if blockers:
+                raise ConflictError(
+                    "follow-up session is blocked by unresolved source state: "
+                    + ", ".join(blockers)
+                )
+
+            scenario = request.scenario.model_copy(
+                deep=True,
+                update={
+                    "language_preference": (
+                        request.scenario.language_preference or effective_language
+                    )
+                },
+            )
+            direct_follow_ups = [
+                candidate
+                for candidate in self.repository.list_sessions()
+                if candidate.continuity is not None
+                and candidate.continuity.previous_session_id == source.session_id
+            ]
+            if len(direct_follow_ups) > 1:
+                raise ConflictError("follow_up_session_relation_is_ambiguous")
+            if direct_follow_ups:
+                existing_follow_up = direct_follow_ups[0]
+                if not self._follow_up_request_matches_existing_session(
+                    source=source,
+                    scenario=scenario,
+                    request=request,
+                    existing=existing_follow_up,
+                ):
+                    raise ConflictError("follow_up_session_already_exists")
+                return self._build_idempotent_follow_up_response(
+                    source=source,
+                    existing=existing_follow_up,
+                    language=effective_language,
+                )
+
+            follow_up_session_id = deterministic_follow_up_session_id(source)
+            existing = self.repository.get(follow_up_session_id)
+            if existing is not None:
+                if not self._follow_up_request_matches_existing_session(
+                    source=source,
+                    scenario=scenario,
+                    request=request,
+                    existing=existing,
+                ):
+                    raise ConflictError("follow_up_session_idempotency_key_conflict")
+                return self._build_idempotent_follow_up_response(
+                    source=source,
+                    existing=existing,
+                    language=effective_language,
+                )
+
+            current_time = datetime.now(timezone.utc)
+            participants = build_follow_up_participants(source)
+            carried_actor_ids = [participant.actor_id for participant in participants]
+            character_states = build_follow_up_character_states(
+                source,
+                current_time=current_time,
+            )
+            continuity = build_continuity_record(
+                source,
+                operator_id=request.operator_id,
+                carried_actor_ids=carried_actor_ids,
+                current_time=current_time,
+            )
+            current_scene = self._build_initial_scene_state(
+                scenario,
+                language=effective_language,
+            )
+            resolution = source.scenario_resolution
+            if resolution is None:
+                raise ValueError("scenario_resolution_missing")
+            event_text = (
+                f"连续团第 {continuity.sequence_number} 场已由 Keeper 确认："
+                f"调查员从《{source.scenario.title}》的“{resolution.conclusion_title}”"
+                f"进入《{scenario.title}》。长期人物状态已携带，旧场景临时状态已清空。"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    f"Keeper confirmed campaign session {continuity.sequence_number}: "
+                    f"the investigators continue from {source.scenario.title} "
+                    f"({resolution.conclusion_title}) into {scenario.title}. Persistent "
+                    "character-sheet state was carried and scenario-local state was reset."
+                )
+            )
+            session = SessionState(
+                session_id=follow_up_session_id,
+                keeper_id=source.keeper_id,
+                keeper_name=source.keeper_name,
+                playtest_group=source.playtest_group,
+                language_preference=effective_language,
+                allow_test_mode_self_review=source.allow_test_mode_self_review,
+                scenario=scenario,
+                current_scene=current_scene,
+                participants=participants,
+                participant_attendance={
+                    participant.actor_id: ParticipantAttendanceState(
+                        actor_id=participant.actor_id,
+                        status=ParticipantAttendanceStatus.PRESENT,
+                        updated_by_operator_id=request.operator_id,
+                        updated_at=current_time,
+                    )
+                    for participant in participants
+                },
+                character_states=character_states,
+                development_phase_history=[
+                    phase.model_copy(deep=True)
+                    for phase in source.development_phase_history
+                ],
+                continuity=continuity,
+                progress_state=self._build_initial_progress_state(
+                    scenario,
+                    current_time=current_time,
+                ),
+                timeline=[
+                    SessionEvent(
+                        event_type=EventType.SESSION_STARTED,
+                        actor_type=ActorType.SYSTEM,
+                        visibility_scope=VisibilityScope.PUBLIC,
+                        text=event_text,
+                        structured_payload={
+                            "type": "keeper_confirmed_follow_up_session",
+                            "campaign_id": continuity.campaign_id,
+                            "sequence_number": continuity.sequence_number,
+                            "previous_session_id": source.session_id,
+                            "previous_scenario_id": source.scenario.scenario_id,
+                            "previous_resolution_id": resolution.resolution_id,
+                            "scenario_id": scenario.scenario_id,
+                            "carried_actor_ids": carried_actor_ids,
+                            "carryover_policy": continuity.carryover_policy,
+                        },
+                        language_preference=effective_language,
+                        created_at=current_time,
+                    )
+                ],
+                audit_log=[
+                    AuditLogEntry(
+                        action=AuditActionType.KEEPER_LIVE_CONTROL,
+                        actor_id=request.operator_id,
+                        subject_id=source.session_id,
+                        session_version=1,
+                        details={
+                            "control_type": "follow_up_session_started",
+                            "campaign_id": continuity.campaign_id,
+                            "sequence_number": continuity.sequence_number,
+                            "previous_session_id": source.session_id,
+                            "previous_session_version": source.state_version,
+                            "target_scenario_id": scenario.scenario_id,
+                            "carried_actor_ids": carried_actor_ids,
+                            "carryover_policy": continuity.carryover_policy,
+                        },
+                        created_at=current_time,
+                    )
+                ],
+                created_at=current_time,
+                updated_at=current_time,
+            )
+            self._initialize_scenario_runtime_state(
+                session,
+                current_time=current_time,
+                language=effective_language,
+            )
+            self._sync_beat_statuses(session)
+            self.canonical_state_service.initialize_for_session(
+                session=session,
+                current_time=current_time,
+            )
+            try:
+                self.repository.create(
+                    session,
+                    reason="keeper_follow_up_session_started",
+                )
+            except ConflictError:
+                existing = self.repository.get(follow_up_session_id)
+                if existing is None or not self._follow_up_request_matches_existing_session(
+                    source=source,
+                    scenario=scenario,
+                    request=request,
+                    existing=existing,
+                ):
+                    raise
+                return self._build_idempotent_follow_up_response(
+                    source=source,
+                    existing=existing,
+                    language=effective_language,
+                )
+        except ValidationError as exc:
+            raise ValueError(
+                build_structured_error_detail(
+                    code="follow_up_session_invalid",
+                    message="连续团子场次未通过结构化校验。",
+                    scope="follow_up_session_payload",
+                    errors=shape_validation_error_items(
+                        exc.errors(include_input=False)
+                    ),
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="follow_up_session_conflict",
+                    message=str(exc),
+                    scope="follow_up_session_state",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="follow_up_session_invalid",
+                    message=str(exc),
+                    scope="follow_up_session_request",
+                    **error_context,
+                )
+            ) from exc
+
+        keeper_view = self._build_session_view(
+            session,
+            viewer_id=None,
+            viewer_role=ViewerRole.KEEPER,
+        )
+        return KeeperFollowUpSessionResponse(
+            message=(
+                f"连续团第 {continuity.sequence_number} 场已创建；请由 Keeper 明确开始新场次。"
+                if effective_language == LanguagePreference.ZH_CN
+                else (
+                    f"Campaign session {continuity.sequence_number} was created; "
+                    "the Keeper must explicitly start it."
+                )
+            ),
+            source_session_id=source.session_id,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            continuity=continuity,
+            keeper_view=keeper_view,
+        )
+
+    def _follow_up_request_matches_existing_session(
+        self,
+        *,
+        source: SessionState,
+        scenario: ScenarioScaffold,
+        request: KeeperFollowUpSessionRequest,
+        existing: SessionState,
+    ) -> bool:
+        continuity = existing.continuity
+        return (
+            continuity is not None
+            and existing.keeper_id == source.keeper_id
+            and continuity.previous_session_id == source.session_id
+            and continuity.previous_session_version == request.expected_state_version
+            and continuity.confirmed_by_operator_id == request.operator_id
+            and self._session_start_scenario_fingerprint(existing.scenario)
+            == self._session_start_scenario_fingerprint(scenario)
+        )
+
+    def _build_idempotent_follow_up_response(
+        self,
+        *,
+        source: SessionState,
+        existing: SessionState,
+        language: LanguagePreference,
+    ) -> KeeperFollowUpSessionResponse:
+        continuity = existing.continuity
+        if continuity is None:
+            raise ConflictError("follow_up_session_idempotency_key_conflict")
+        keeper_view = self._build_session_view(
+            existing,
+            viewer_id=None,
+            viewer_role=ViewerRole.KEEPER,
+        )
+        return KeeperFollowUpSessionResponse(
+            message=(
+                "该连续团子场次已存在；本次请求按幂等语义返回现有场次。"
+                if language == LanguagePreference.ZH_CN
+                else "The follow-up session already exists; the existing session was returned."
+            ),
+            source_session_id=source.session_id,
+            session_id=existing.session_id,
+            state_version=existing.state_version,
+            language_preference=language,
+            continuity=continuity,
             keeper_view=keeper_view,
         )
 

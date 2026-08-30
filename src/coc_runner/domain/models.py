@@ -3462,6 +3462,38 @@ class ParticipantAttendanceView(BaseModel):
     updated_at: datetime
 
 
+class SessionContinuityRecord(BaseModel):
+    campaign_id: str = Field(
+        min_length=10,
+        max_length=80,
+        pattern=r"^campaign-[A-Za-z0-9._-]+$",
+    )
+    sequence_number: int = Field(ge=2)
+    previous_session_id: str = Field(
+        min_length=9,
+        max_length=80,
+        pattern=r"^session-[A-Za-z0-9._-]+$",
+    )
+    previous_session_version: int = Field(ge=1)
+    previous_scenario_id: str = Field(min_length=1, max_length=120)
+    previous_scenario_title: str = Field(min_length=1, max_length=160)
+    previous_resolution_id: str = Field(min_length=1, max_length=120)
+    carried_actor_ids: list[str] = Field(min_length=1, max_length=4)
+    carryover_policy: str = Field(min_length=1, max_length=120)
+    carried_fields: list[str] = Field(min_length=1, max_length=32)
+    reset_fields: list[str] = Field(min_length=1, max_length=32)
+    confirmed_by_operator_id: str = Field(min_length=1, max_length=80)
+    rules_reference: str = Field(min_length=1, max_length=240)
+    character_sheet_reference: str = Field(min_length=1, max_length=240)
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_continuity_actor_ids(self) -> "SessionContinuityRecord":
+        if len(self.carried_actor_ids) != len(set(self.carried_actor_ids)):
+            raise ValueError("continuity carried_actor_ids must be unique")
+        return self
+
+
 class SessionState(BaseModel):
     model_config = ConfigDict(use_enum_values=False)
 
@@ -3492,6 +3524,10 @@ class SessionState(BaseModel):
         max_length=50,
     )
     scenario_resolution: ScenarioResolutionRecord | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    continuity: SessionContinuityRecord | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
     )
@@ -3573,6 +3609,10 @@ class InvestigatorView(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
+    continuity: SessionContinuityRecord | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
     behavior_memory_by_actor: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
     progress_state: ScenarioProgressState | None = None
     keeper_workflow: KeeperWorkflowState | None = None
@@ -3610,6 +3650,24 @@ class SessionStartResponse(BaseModel):
     session_id: str
     state_version: int
     language_preference: LanguagePreference
+    keeper_view: InvestigatorView
+
+
+class KeeperFollowUpSessionRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    language_preference: LanguagePreference | None = None
+    expected_state_version: int = Field(ge=1)
+    scenario: ScenarioScaffold
+    carryover_confirmed: bool
+
+
+class KeeperFollowUpSessionResponse(BaseModel):
+    message: str
+    source_session_id: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    continuity: SessionContinuityRecord
     keeper_view: InvestigatorView
 
 

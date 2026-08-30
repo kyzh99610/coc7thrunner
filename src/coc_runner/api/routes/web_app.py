@@ -110,6 +110,11 @@ from coc_runner.application.player_turn_resolution import (
 from coc_runner.application.scenario_resolution import (
     collect_scenario_resolution_runtime_blockers,
 )
+from coc_runner.application.session_continuity import (
+    FOLLOW_UP_CHARACTER_SHEET_REFERENCE,
+    FOLLOW_UP_RULE_REFERENCE,
+    collect_follow_up_session_blockers,
+)
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.combat import (
     COC7_COMBAT_RULE_REFERENCE,
@@ -288,6 +293,7 @@ from coc_runner.domain.models import (
     KeeperClueRevealRequest,
     KeeperCharacterStateAdjustmentRequest,
     KeeperInventoryAdjustmentRequest,
+    KeeperFollowUpSessionRequest,
     KeeperScenarioResolutionRequest,
     KeeperCombinedSkillCheckPromptCancelRequest,
     KeeperCombinedSkillCheckPromptRequest,
@@ -14552,6 +14558,37 @@ _SCENARIO_RESOLUTION_RUNTIME_BLOCKER_LABELS = {
     "active_keeper_prompt": "仍有 Keeper prompt 待处理",
 }
 
+_FOLLOW_UP_SESSION_BLOCKER_LABELS = {
+    "source_session_not_completed": "本局尚未由 Keeper 完成收束",
+    "scenario_resolution_missing": "缺少结构化结局记录",
+    "active_development_phase": "幕间成长仍在进行",
+    "active_combat": "战斗尚未结束",
+    "active_chase": "追逐尚未结束或仍待 Keeper 裁定",
+    "pending_draft": "仍有待审 AI 草稿",
+    "unresolved_player_turn": "仍有调查员行动等待 Keeper 裁定",
+    "pending_san_check": "仍有待执行的理智检定",
+    "pending_combined_skill_check": "仍有待执行的组合技能检定",
+    "pending_opposed_check": "仍有待执行的对抗检定",
+    "open_push_check": "仍有孤注一掷流程未关闭",
+    "pending_clue_share_request": "仍有线索分享请求待决定",
+    "active_keeper_prompt": "仍有 Keeper prompt 待处理",
+    "active_san_aftermath": "仍有已确认但未结束的理智后续",
+    "human_investigator_count_invalid": "连续团必须携带 1–4 名人类调查员",
+    "character_state_missing": "调查员缺少权威人物状态",
+    "investigator_death_confirmed": "调查员已确认死亡，不能被连续团静默复活",
+    "unresolved_wound_state": "调查员仍处于昏迷、濒死或短时可救状态",
+    "pending_damage": "调查员仍有待结算伤害",
+    "character_import_review_pending": "人物卡导入仍待人工审阅",
+    "unresolved_skill_development": "调查员仍有未处理的技能成长标记",
+    "active_san_aftermath_condition": "调查员仍有未结束的理智后续状态",
+}
+
+
+def _follow_up_session_blocker_label(code: str) -> str:
+    blocker, _, actor_id = code.partition(":")
+    label = _FOLLOW_UP_SESSION_BLOCKER_LABELS.get(blocker, blocker)
+    return f"{label}（{actor_id}）" if actor_id else label
+
 
 def _render_keeper_scenario_resolution_controls(
     *,
@@ -14708,6 +14745,117 @@ def _render_keeper_scenario_resolution_controls(
         <p>选择结局、核对公开尾声并显式确认。结局走向不会由 AI、倒计时或普通 lifecycle 自动决定。</p>
         {runtime_notice}
         <div class="card-list">{''.join(cards)}</div>
+      </article>
+    """
+
+
+def _render_keeper_follow_up_session_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+) -> str:
+    if snapshot.get("status") != SessionStatus.COMPLETED.value:
+        return ""
+    resolution = snapshot.get("scenario_resolution")
+    if not isinstance(resolution, dict):
+        return ""
+    try:
+        session = SessionState.model_validate(snapshot)
+    except ValidationError:
+        return """
+          <article id="keeper-follow-up-session" class="list-card">
+            <div class="list-head"><h3>创建下一场连续团</h3><span class="tag warn">状态不可解析</span></div>
+            <p>当前快照未通过连续团校验；系统没有提供创建操作。</p>
+          </article>
+        """
+
+    blockers = collect_follow_up_session_blockers(session)
+    blocker_html = "".join(
+        f"<li>{escape(_follow_up_session_blocker_label(code))}</li>"
+        for code in blockers
+    )
+    participants = [
+        participant
+        for participant in snapshot.get("participants") or []
+        if isinstance(participant, dict) and participant.get("kind") == ParticipantKind.HUMAN.value
+    ]
+    states = snapshot.get("character_states") or {}
+    roster_html = "".join(
+        f"""
+          <li>
+            <strong>{escape(str(participant.get('display_name') or participant.get('actor_id') or '调查员'))}</strong>
+            · HP {escape(str((states.get(str(participant.get('actor_id') or '')) or {}).get('current_hit_points', '—')))}
+            · SAN {escape(str((states.get(str(participant.get('actor_id') or '')) or {}).get('current_sanity', '—')))}
+            · MP {escape(str((states.get(str(participant.get('actor_id') or '')) or {}).get('current_magic_points', '—')))}
+            · Luck {escape(str((states.get(str(participant.get('actor_id') or '')) or {}).get('current_luck', '—')))}
+            · 物品 {escape(str(len((states.get(str(participant.get('actor_id') or '')) or {}).get('inventory') or [])))}
+          </li>
+        """
+        for participant in participants
+    )
+    current_scenario_id = str((snapshot.get("scenario") or {}).get("scenario_id") or "")
+    templates = _playtest_scenario_templates()
+    preferred_templates = [
+        template
+        for template in templates
+        if str((template["builder"]() or {}).get("scenario_id") or "")
+        != current_scenario_id
+    ] or templates
+    options_html = "".join(
+        f'<option value="{escape(str(template["template_id"]), quote=True)}">'
+        f'{escape(str(template["title"]))} · {escape(str(template["experience_hint"]))}'
+        "</option>"
+        for template in preferred_templates
+    )
+    continuity = snapshot.get("continuity") or {}
+    next_sequence = int(continuity.get("sequence_number") or 1) + 1
+    disabled = " disabled" if blockers else ""
+    readiness_html = (
+        f"""
+          <div class="callout warn">
+            <strong>暂不能创建下一场</strong>
+            <ul class="meta-list">{blocker_html}</ul>
+            <p>请先在当前已完成场次中处理这些项目；系统不会猜测性丢弃状态。</p>
+          </div>
+        """
+        if blockers
+        else (
+            '<div class="callout success"><strong>连续团状态已就绪</strong>'
+            '<p>父场次保持只读；子场次将原子创建为“计划中”，仍需 Keeper 明确开始。</p></div>'
+        )
+    )
+    return f"""
+      <article id="keeper-follow-up-session" class="list-card">
+        <div class="list-head">
+          <div>
+            <p class="eyebrow">跨场调查员连续性</p>
+            <h3>创建下一场连续团</h3>
+          </div>
+          <span class="tag">第 {escape(str(next_sequence))} 场</span>
+        </div>
+        <p>由 Keeper 明确选择下一剧本。人物卡长期状态继续沿用；旧剧本的线索、NPC、场景秘密、战斗与追逐上下文不会进入新场。</p>
+        {readiness_html}
+        <h4>将携带的调查员</h4>
+        <ul class="meta-list">{roster_html}</ul>
+        <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/follow-up">
+          <input type="hidden" name="operator_id" value="{escape(_keeper_operator_id(snapshot), quote=True)}" />
+          <input type="hidden" name="expected_state_version" value="{escape(str(snapshot.get('state_version') or 0), quote=True)}" />
+          <label>下一场剧本
+            <select name="scenario_template" required>{options_html}</select>
+          </label>
+          <label class="checkbox-row"><input type="checkbox" name="carryover_confirmed" value="true" required /> 我已核对人物当前 HP / MP / SAN / Luck、成长、财务、物品、武器与持续伤势，并确认创建下一场。</label>
+          <button class="button-button" type="submit"{disabled}>创建连续团子场次</button>
+        </form>
+        <details class="web-shell-advanced">
+          <summary>携带 / 重置边界与来源</summary>
+          <ul class="meta-list">
+            <li>携带：人物私密资料、当前四项资源、成长后技能、财务、物品、弹药、长期伤势与恢复历史。</li>
+            <li>重置：旧场线索归属、secret refs、瞄准目标、待处理检定/伤害、战斗/追逐、canonical world 与 AI behavior memory。</li>
+            <li>父场次：<code>{escape(session_id)}</code> · version {escape(str(snapshot.get('state_version') or 0))}</li>
+            <li>{escape(FOLLOW_UP_RULE_REFERENCE)}</li>
+            <li>{escape(FOLLOW_UP_CHARACTER_SHEET_REFERENCE)}</li>
+          </ul>
+        </details>
       </article>
     """
 
@@ -18269,6 +18417,7 @@ def _render_keeper_workspace_page(
           </div>
           <div class="surface-grid">
             {_render_keeper_scenario_resolution_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_follow_up_session_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot)}
@@ -26632,6 +26781,59 @@ async def web_app_keeper_scenario_resolution(
                 error=_demo_loop_error_code(exc),
                 fragment="keeper-scenario-resolution",
             )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/follow-up",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_follow_up_session(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        source, _, _, _ = service.get_keeper_workspace(session_id)
+        _guard_fog_harbor_demo_write(
+            request=request,
+            session=source,
+            expected_state_version=form.get("expected_state_version"),
+        )
+        template_id = _normalize_form_text(form.get("scenario_template")) or ""
+        template = _get_playtest_scenario_template(template_id)
+        if template is None:
+            raise ValueError("未知的下一场剧本模板；没有创建连续团子场次。")
+        response = service.start_follow_up_session(
+            session_id,
+            KeeperFollowUpSessionRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                scenario=template["builder"](),
+                carryover_confirmed=(
+                    _normalize_form_text(form.get("carryover_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=response.session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "follow_up_session_started",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
         return _render_app_keeper_from_service(
             service=service,
             session_id=session_id,
