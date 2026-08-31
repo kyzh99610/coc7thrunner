@@ -369,6 +369,7 @@ def build_campaign_world_memory(
     canonical_active_scene_id = canonical.active_scene_id if canonical is not None else None
     for scene in source_session.scenario.scenes:
         runtime = canonical.scene_runtime.get(scene.scene_id) if canonical is not None else None
+        location_state = source_session.location_states.get(scene.scene_id)
         was_current = bool(
             scene.scene_id == canonical_active_scene_id
             or scene.scene_id == source_session.current_scene.scene_id
@@ -395,6 +396,7 @@ def build_campaign_world_memory(
             or entry_count > 0
             or final_status.value
             in {"active", "completed", "failed", "suspended"}
+            or location_state is not None
         )
         if not meaningful:
             continue
@@ -426,6 +428,31 @@ def build_campaign_world_memory(
                     list(scene.runtime_notes),
                     item_limit=600,
                     count_limit=8,
+                ),
+                access_state=(
+                    location_state.access_state if location_state is not None else None
+                ),
+                keeper_condition=(
+                    _campaign_memory_excerpt(
+                        location_state.keeper_condition,
+                        limit=600,
+                    )
+                    if location_state is not None
+                    else None
+                ),
+                known_to_investigators=bool(
+                    location_state.known_to_investigators
+                    if location_state is not None
+                    else False
+                ),
+                public_summary=(
+                    _campaign_memory_excerpt(
+                        location_state.public_summary,
+                        limit=400,
+                    )
+                    if location_state is not None
+                    and location_state.public_summary is not None
+                    else None
                 ),
             )
         )

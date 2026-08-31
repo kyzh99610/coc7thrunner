@@ -134,6 +134,7 @@ def _has_no_state_effect(action: AuthoritativeAction) -> bool:
             effects.inventory_effects,
             effects.visibility_effects,
             effects.status_effects,
+            effects.location_state_effects,
             action.applied_effects,
             action.applied_beat_transitions,
         )

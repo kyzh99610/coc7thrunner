@@ -659,6 +659,7 @@ def _is_rebasable_round_declaration(action: AuthoritativeAction) -> bool:
             effects.inventory_effects,
             effects.visibility_effects,
             effects.status_effects,
+            effects.location_state_effects,
         )
     )
     return not (
@@ -684,6 +685,7 @@ def _is_rebasable_rule_check_receipt(action: AuthoritativeAction) -> bool:
             effects.inventory_effects,
             effects.visibility_effects,
             effects.status_effects,
+            effects.location_state_effects,
         )
     )
     return not (

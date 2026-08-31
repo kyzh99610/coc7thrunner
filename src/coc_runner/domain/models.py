@@ -72,6 +72,12 @@ from coc_runner.domain.investigator_finances import (
     InvestigatorLivingStandard,
     InvestigatorPurchaseResolutionKind,
 )
+from coc_runner.domain.location_state import (
+    LocationAccessState,
+    LocationStateEffect,
+    SessionLocationState,
+    VisibleLocationState,
+)
 from coc_runner.domain.inventory_adjustment import InventoryAdjustmentOperation
 from coc_runner.domain.group_skill_check import GroupSkillCheckResolutionMode
 from coc_runner.domain.combined_skill_check import CombinedSkillCheckResolutionMode
@@ -652,6 +658,10 @@ class ActionEffects(BaseModel):
     visibility_effects: list[VisibilityEffect] = Field(default_factory=list)
     status_effects: list[StatusEffect] = Field(default_factory=list)
     npc_state_effects: list[NpcStateEffect] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+    )
+    location_state_effects: list[LocationStateEffect] = Field(
         default_factory=list,
         exclude_if=lambda value: not value,
     )
@@ -1570,8 +1580,19 @@ class CampaignLocationMemory(BaseModel):
     flags: list[str] = Field(default_factory=list, max_length=16)
     keeper_notes: list[str] = Field(default_factory=list, max_length=8)
     runtime_notes: list[str] = Field(default_factory=list, max_length=8)
+    access_state: LocationAccessState | None = None
+    keeper_condition: str | None = Field(default=None, min_length=1, max_length=600)
+    known_to_investigators: bool = False
+    public_summary: str | None = Field(default=None, min_length=1, max_length=400)
 
-    @field_validator("title", "phase", "current_location_ref", mode="before")
+    @field_validator(
+        "title",
+        "phase",
+        "current_location_ref",
+        "keeper_condition",
+        "public_summary",
+        mode="before",
+    )
     @classmethod
     def normalize_text(cls, value: str | None) -> str | None:
         if value is None:
@@ -1585,6 +1606,29 @@ class CampaignLocationMemory(BaseModel):
         if len(normalized) != len(set(normalized)):
             raise ValueError("campaign location memory list values must be unique")
         return normalized
+
+    @model_validator(mode="after")
+    def validate_structured_location_state(self) -> "CampaignLocationMemory":
+        structured_values = (
+            self.access_state,
+            self.keeper_condition,
+            self.public_summary,
+        )
+        if not any(value is not None for value in structured_values):
+            if self.known_to_investigators:
+                raise ValueError(
+                    "legacy campaign location memory cannot be public without structured state"
+                )
+            return self
+        if self.access_state is None or self.keeper_condition is None:
+            raise ValueError(
+                "campaign location memory structured state requires access and Keeper condition"
+            )
+        if self.known_to_investigators != (self.public_summary is not None):
+            raise ValueError(
+                "public campaign location memory requires a public summary"
+            )
+        return self
 
 
 class CampaignUnresolvedThreadMemory(BaseModel):
@@ -3839,6 +3883,10 @@ class SessionState(BaseModel):
         default_factory=list,
         max_length=128,
     )
+    location_states: dict[str, SessionLocationState] = Field(
+        default_factory=dict,
+        max_length=64,
+    )
     progress_state: ScenarioProgressState = Field(default_factory=ScenarioProgressState)
     canonical_state: CanonicalWorldState | None = None
     behavior_memory: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
@@ -3887,6 +3935,16 @@ class SessionState(BaseModel):
             raise ValueError("campaign thread continuation prompt ids must be unique")
         return values
 
+    @field_validator("location_states")
+    @classmethod
+    def validate_location_states(
+        cls,
+        values: dict[str, SessionLocationState],
+    ) -> dict[str, SessionLocationState]:
+        if any(scene_id != state.scene_id for scene_id, state in values.items()):
+            raise ValueError("location state keys must match scene ids")
+        return values
+
     @model_validator(mode="after")
     def validate_participants(self) -> "SessionState":
         actor_ids = [participant.actor_id for participant in self.participants]
@@ -3910,6 +3968,23 @@ class SessionState(BaseModel):
             for actor_id, attendance in self.participant_attendance.items()
         ):
             raise ValueError("participant attendance keys must match attendance actor_ids")
+        scenario_scene_ids = {scene.scene_id for scene in self.scenario.scenes}
+        unknown_location_scene_ids = set(self.location_states) - scenario_scene_ids
+        if unknown_location_scene_ids:
+            raise ValueError(
+                "location states must reference current scenario scenes: "
+                + ", ".join(sorted(unknown_location_scene_ids))
+            )
+        scenario_scene_titles = {
+            scene.scene_id: " ".join(scene.title.split()).casefold()
+            for scene in self.scenario.scenes
+        }
+        if any(
+            " ".join(state.scene_title.split()).casefold()
+            != scenario_scene_titles[state.scene_id]
+            for state in self.location_states.values()
+        ):
+            raise ValueError("location state titles must match current scenario scenes")
         return self
 
 
@@ -3959,6 +4034,10 @@ class InvestigatorView(BaseModel):
     keeper_campaign_thread_continuations: list[CampaignThreadContinuationRecord] = Field(
         default_factory=list
     )
+    keeper_location_states: dict[str, SessionLocationState] = Field(
+        default_factory=dict,
+    )
+    visible_location_states: list[VisibleLocationState] = Field(default_factory=list)
     behavior_memory_by_actor: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
     progress_state: ScenarioProgressState | None = None
     keeper_workflow: KeeperWorkflowState | None = None
@@ -6889,6 +6968,58 @@ class KeeperNpcStateResponse(BaseModel):
     npc_id: str
     npc_name: str
     npc_state: NpcRuntimeState
+    authoritative_event: SessionEvent
+
+
+class KeeperLocationStateRequest(KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1)
+    access_state: LocationAccessState
+    keeper_condition: str = Field(min_length=1, max_length=600)
+    known_to_investigators: bool
+    public_summary: str | None = Field(default=None, min_length=1, max_length=400)
+    update_confirmed: bool
+    campaign_memory_source_session_id: str | None = Field(
+        default=None,
+        min_length=9,
+        max_length=80,
+        pattern=r"^session-[A-Za-z0-9._-]+$",
+    )
+    campaign_reentry_confirmed: bool = False
+
+    @field_validator("keeper_condition", "public_summary")
+    @classmethod
+    def normalize_keeper_location_state_text(
+        cls,
+        value: str | None,
+    ) -> str | None:
+        if value is None:
+            return None
+        normalized = " ".join(value.split())
+        if not normalized:
+            raise ValueError("location state text must not be blank")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_public_and_campaign_boundaries(self) -> "KeeperLocationStateRequest":
+        if self.known_to_investigators != (self.public_summary is not None):
+            raise ValueError(
+                "public location state requires a public summary, and hidden state forbids it"
+            )
+        if bool(self.campaign_memory_source_session_id) != self.campaign_reentry_confirmed:
+            raise ValueError(
+                "campaign location reentry requires both source memory and explicit confirmation"
+            )
+        return self
+
+
+class KeeperLocationStateResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    scene_id: str
+    scene_title: str
+    location_state: SessionLocationState
     authoritative_event: SessionEvent
 
 

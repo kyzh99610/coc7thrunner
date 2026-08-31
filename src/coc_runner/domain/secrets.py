@@ -23,6 +23,7 @@ from coc_runner.domain.models import (
     ViewerRole,
     VisibilityScope,
 )
+from coc_runner.domain.location_state import project_visible_location_state
 from coc_runner.domain.scenario_resolution import (
     build_public_scenario_resolution_view,
 )
@@ -608,6 +609,15 @@ def filter_session_for_viewer(
                 if actor_id == viewer_id
             ]
 
+    visible_location_states = [
+        projected
+        for state in sorted(
+            session.location_states.values(),
+            key=lambda item: (item.updated_at, item.scene_id),
+        )
+        if (projected := project_visible_location_state(state)) is not None
+    ]
+
     return InvestigatorView(
         session_id=session.session_id,
         session_status=session.status,
@@ -694,6 +704,15 @@ def filter_session_for_viewer(
             if viewer_role == ViewerRole.KEEPER
             else []
         ),
+        keeper_location_states=(
+            {
+                scene_id: state.model_copy(deep=True)
+                for scene_id, state in session.location_states.items()
+            }
+            if viewer_role == ViewerRole.KEEPER
+            else {}
+        ),
+        visible_location_states=visible_location_states,
         behavior_memory_by_actor=behavior_memory_by_actor,
         progress_state=keeper_progress_state if viewer_role == ViewerRole.KEEPER else None,
         keeper_workflow=keeper_workflow,

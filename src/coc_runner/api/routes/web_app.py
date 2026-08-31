@@ -235,6 +235,7 @@ from coc_runner.domain.npc_social import (
     NpcSocialOutcomeKind,
     classify_npc_social_skill,
 )
+from coc_runner.domain.location_state import LocationAccessState
 from coc_runner.domain.world_time import format_elapsed_minutes, format_world_time
 from coc_runner.domain.models import (
     AdvanceCombatTurnRequest,
@@ -301,6 +302,7 @@ from coc_runner.domain.models import (
     KeeperOpposedCheckPromptCancelRequest,
     KeeperOpposedCheckPromptRequest,
     KeeperGroupSkillCheckResolutionRequest,
+    KeeperLocationStateRequest,
     KeeperNpcStateRequest,
     KeeperNpcAttackDeclarationRequest,
     KeeperNpcAutomaticFireSweepDeclarationRequest,
@@ -13470,6 +13472,172 @@ def _render_keeper_npc_social_resolution_controls(
     """
 
 
+def _location_access_label(value: object) -> str:
+    return {
+        LocationAccessState.UNKNOWN.value: "尚未裁定",
+        LocationAccessState.OPEN.value: "可进入",
+        LocationAccessState.RESTRICTED.value: "受限",
+        LocationAccessState.CLOSED.value: "关闭",
+        LocationAccessState.DESTROYED.value: "已毁",
+    }.get(str(value or ""), str(value or "尚未裁定"))
+
+
+def _render_keeper_location_state_controls(
+    *,
+    session_id: str,
+    snapshot: dict[str, Any],
+) -> str:
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_status = str(snapshot.get("status") or "")
+    location_states = snapshot.get("location_states") or {}
+    history = [
+        item
+        for item in snapshot.get("campaign_world_memory_history") or []
+        if isinstance(item, dict)
+    ]
+    latest_memory_by_scene: dict[str, tuple[str, dict[str, Any]]] = {}
+    for campaign_memory in reversed(history):
+        source_session_id = str(campaign_memory.get("source_session_id") or "")
+        for memory in campaign_memory.get("location_memories") or []:
+            if not isinstance(memory, dict):
+                continue
+            source_scene_id = str(memory.get("source_scene_id") or "")
+            if source_scene_id and source_scene_id not in latest_memory_by_scene:
+                latest_memory_by_scene[source_scene_id] = (
+                    source_session_id,
+                    memory,
+                )
+
+    cards: list[str] = []
+    for scene in (snapshot.get("scenario") or {}).get("scenes") or []:
+        if not isinstance(scene, dict):
+            continue
+        scene_id = str(scene.get("scene_id") or "")
+        if not scene_id:
+            continue
+        scene_title = str(scene.get("title") or scene_id)
+        state = location_states.get(scene_id) or {}
+        access_state = str(state.get("access_state") or LocationAccessState.UNKNOWN.value)
+        keeper_condition = str(state.get("keeper_condition") or "")
+        public_summary = str(state.get("public_summary") or "")
+        known = bool(state.get("known_to_investigators"))
+        can_publish = bool(
+            scene.get("revealed")
+            and str(scene.get("visibility_scope") or "public") == "public"
+        )
+        access_options = "".join(
+            f'<option value="{escape(option.value, quote=True)}" '
+            f'{"selected" if option.value == access_state else ""}>'
+            f'{escape(_location_access_label(option.value))}</option>'
+            for option in LocationAccessState
+        )
+        if known:
+            known_control = """
+              <input type="hidden" name="known_to_investigators" value="true" />
+              <label class="checkbox-row"><input type="checkbox" checked disabled /> 已向调查员公开（公开后不可直接重新隐藏）</label>
+            """
+        elif can_publish:
+            known_control = """
+              <label class="checkbox-row"><input type="checkbox" name="known_to_investigators" value="true" /> 本次把地点状况告知调查员</label>
+            """
+        else:
+            known_control = (
+                '<p class="meta-line">该场景尚未公开 reveal；地点状况只能先保留在 Keeper 侧。</p>'
+            )
+
+        controls = '<p class="meta-line">只有进行中或已暂停的会话才能更新地点状况。</p>'
+        if session_status in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}:
+            controls = f"""
+              <form class="form-stack keeper-location-state-form" method="post" action="/app/sessions/{escape(session_id)}/keeper/locations/{escape(scene_id, quote=True)}/state">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                <label>可进入性
+                  <select name="access_state" required>{access_options}</select>
+                </label>
+                <label>Keeper 地点状况
+                  <textarea name="keeper_condition" maxlength="600" rows="3" placeholder="记录环境、封锁、损坏、监视或其他当前世界状况；不要在此修改人物卡。" required>{escape(keeper_condition)}</textarea>
+                </label>
+                {known_control}
+                <label>公开安全摘要（公开或更新已知地点时必填）
+                  <textarea name="public_summary" maxlength="400" rows="2" placeholder="只写调查员可以感知或已经获知的地点状况。" {'required' if known else ''}>{escape(public_summary)}</textarea>
+                </label>
+                <label class="checkbox-row"><input type="checkbox" name="update_confirmed" value="true" required /> Keeper 确认记录这项地点状况</label>
+                <button class="button-button secondary" type="submit">确认地点状况</button>
+              </form>
+            """
+
+        adoption = ""
+        archived = latest_memory_by_scene.get(scene_id)
+        if not state and archived is not None:
+            source_session_id, memory = archived
+            memory_title = str(memory.get("title") or "")
+            memory_condition = str(memory.get("keeper_condition") or "")
+            memory_access = str(memory.get("access_state") or "")
+            memory_known = bool(memory.get("known_to_investigators"))
+            memory_public_summary = str(memory.get("public_summary") or "")
+            structured = bool(memory_access and memory_condition)
+            identity_matches = " ".join(memory_title.split()).casefold() == " ".join(
+                scene_title.split()
+            ).casefold()
+            public_compatible = not memory_known or can_publish
+            if (
+                session_status in {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}
+                and structured
+                and identity_matches
+                and public_compatible
+            ):
+                public_fields = (
+                    '<input type="hidden" name="known_to_investigators" value="true" />'
+                    f'<input type="hidden" name="public_summary" value="{escape(memory_public_summary, quote=True)}" />'
+                    if memory_known
+                    else ""
+                )
+                adoption = f"""
+                  <div class="callout warning keeper-location-memory-adoption">
+                    <strong>最新前案地点状况</strong>
+                    <p>{escape(_location_access_label(memory_access))} · {escape(memory_condition)}</p>
+                    <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/locations/{escape(scene_id, quote=True)}/state">
+                      <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                      <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                      <input type="hidden" name="access_state" value="{escape(memory_access, quote=True)}" />
+                      <input type="hidden" name="keeper_condition" value="{escape(memory_condition, quote=True)}" />
+                      {public_fields}
+                      <input type="hidden" name="campaign_memory_source_session_id" value="{escape(source_session_id, quote=True)}" />
+                      <input type="hidden" name="update_confirmed" value="true" />
+                      <label class="checkbox-row"><input type="checkbox" name="campaign_reentry_confirmed" value="true" required /> 我确认只采用最新结构化地点状况；不复制旧备注、flags、进入次数或场景状态</label>
+                      <button class="button-button secondary" type="submit">采用最新前案地点状况</button>
+                    </form>
+                  </div>
+                """
+            elif not structured:
+                adoption = '<p class="meta-line">最新前案只有旧式到访摘要；请由 Keeper 手工裁定当前状况。</p>'
+
+        cards.append(
+            f"""
+            <article class="list-card keeper-location-state-card" data-scene-id="{escape(scene_id, quote=True)}">
+              <div class="list-head">
+                <h4>{escape(scene_title)}</h4>
+                <span class="tag {'success' if known else 'warn'}">{'调查员已知' if known else 'Keeper-only'}</span>
+              </div>
+              <p>当前可进入性：<strong>{escape(_location_access_label(access_state))}</strong></p>
+              <p class="meta-line">{'已记录本案地点状况。' if state else '本案尚未记录结构化地点状况。'}</p>
+              {controls}
+              {adoption}
+            </article>
+            """
+        )
+    return f"""
+      <article id="keeper-location-state-control" class="list-card">
+        <div class="list-head"><h3>地点状况与连续性</h3><span class="tag">Keeper 明确确认</span></div>
+        <p>记录地点当前是否开放、受限、关闭或毁坏，以及调查员可以知道的公开状况。结构化状态会进入下一场 Keeper 交接。</p>
+        <p class="helper">规则锚点：COC7th核心规则书v1.2.1.pdf 第 10 章由 Keeper 主持谜题并裁定世界状况；人物卡锚点：COC七版规则空白卡.xlsx。</p>
+        <p class="meta-line">不会自动切换或 reveal 场景，不会解锁 gate、公开线索、完成 objective、调用 AI，也不会修改人物卡中的 HP、SAN、MP、Luck、技能、状态、资产或随身物品。</p>
+        <div class="card-list">{''.join(cards) or '<p class="empty">当前模组没有登记地点。</p>'}</div>
+      </article>
+    """
+
+
 def _render_keeper_npc_state_controls(
     *,
     session_id: str,
@@ -14449,6 +14617,19 @@ def _render_keeper_operation_result(action_result: dict[str, Any] | None) -> str
                 f"当前场景在场：{_bool_label(npc_state.get('present_in_scene'))}",
                 f"state_version：{payload.get('state_version') or '—'}",
                 "这是 Keeper 明确确认的状态记录；没有调用 AI，也不替代社交技能检定或 Keeper 裁定。",
+            ],
+        )
+    if kind == "keeper_location_state":
+        location_state = payload.get("location_state") or {}
+        return _render_feedback_panel(
+            title="地点状况已由 Keeper 更新",
+            lines=[
+                str(payload.get("message") or ""),
+                f"地点：{payload.get('scene_title') or payload.get('scene_id') or '—'}",
+                f"可进入性：{_location_access_label(location_state.get('access_state'))}",
+                f"调查员已知：{_bool_label(location_state.get('known_to_investigators'))}",
+                f"state_version：{payload.get('state_version') or '—'}",
+                "这是 Keeper 明确确认的世界状况；没有切换或 reveal 场景，也没有修改人物卡。",
             ],
         )
     if kind == "keeper_npc_social":
@@ -18186,6 +18367,9 @@ def _render_keeper_campaign_world_memory(snapshot: dict[str, Any]) -> str:
                     *(location.get("runtime_notes") or []),
                 ]
             )
+            structured_condition = str(location.get("keeper_condition") or "")
+            public_summary = str(location.get("public_summary") or "")
+            access_state = str(location.get("access_state") or "")
             location_rows.append(
                 f"""
                 <li class="world-memory-row">
@@ -18193,6 +18377,8 @@ def _render_keeper_campaign_world_memory(snapshot: dict[str, Any]) -> str:
                   <span> · {escape(str(location.get('final_status') or 'unknown'))}</span>
                   <span> · 进入 {escape(str(location.get('entry_count') or 0))} 次</span>
                   {'<span class="tag">结案时所在</span>' if location.get('was_current') else ''}
+                  {f'<p class="meta-line">结构化状况：{escape(_location_access_label(access_state))} · {escape(structured_condition)}</p>' if structured_condition else ''}
+                  {f'<p class="meta-line">调查员公开摘要：{escape(public_summary)}</p>' if public_summary else ''}
                   {f'<details><summary>Keeper-only 地点备注</summary><ul class="meta-list">{note_rows}</ul></details>' if note_rows else ''}
                 </li>
                 """
@@ -18996,6 +19182,7 @@ def _render_keeper_workspace_page(
             {_render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
+            {_render_keeper_location_state_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_group_skill_check_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
             {_render_keeper_narration_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_clue_discovery_resolution_controls(session_id=session_id, snapshot=snapshot, push_check_workflow=push_check_workflow)}
@@ -22891,6 +23078,40 @@ def _render_investigator_attendance_status(
     """
 
 
+def _render_investigator_location_states(view: dict[str, Any]) -> str:
+    states = [
+        item
+        for item in view.get("visible_location_states") or []
+        if isinstance(item, dict)
+    ]
+    if not states:
+        return ""
+    cards = "".join(
+        f"""
+        <article class="list-card investigator-location-state" data-scene-id="{escape(str(state.get('scene_id') or ''), quote=True)}">
+          <div class="list-head">
+            <h3>{escape(str(state.get('scene_title') or '已知地点'))}</h3>
+            <span class="tag success">{escape(_location_access_label(state.get('access_state')))}</span>
+          </div>
+          <p>{escape(str(state.get('public_summary') or ''))}</p>
+        </article>
+        """
+        for state in states
+    )
+    return f"""
+      <section id="investigator-known-location-states" class="surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">公开世界状态</p>
+            <h2>已知地点状况</h2>
+            <p>这里只显示 Keeper 已明确公开的地点信息，不包含内部备注或前案来源。</p>
+          </div>
+        </div>
+        <div class="card-list">{cards}</div>
+      </section>
+    """
+
+
 def _render_investigator_workspace_page(
     *,
     session_id: str,
@@ -23034,6 +23255,7 @@ def _render_investigator_workspace_page(
             viewer_id=viewer_id,
             view=view,
         )
+        + _render_investigator_location_states(view)
         + f"""
         <section class="content-grid">
           <div class="card-list">
@@ -29997,6 +30219,73 @@ async def web_app_keeper_adjust_inventory(
             notice=response.message,
             action_result={
                 "kind": "keeper_inventory",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/locations/{scene_id}/state",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_update_location_state(
+    session_id: str,
+    scene_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.update_keeper_location_state(
+            session_id,
+            scene_id,
+            KeeperLocationStateRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                access_state=LocationAccessState(
+                    _normalize_form_text(form.get("access_state")) or ""
+                ),
+                keeper_condition=(
+                    _normalize_form_text(form.get("keeper_condition")) or ""
+                ),
+                known_to_investigators=(
+                    _normalize_form_text(form.get("known_to_investigators"))
+                    == "true"
+                ),
+                public_summary=(
+                    _normalize_form_text(form.get("public_summary")) or None
+                ),
+                update_confirmed=(
+                    _normalize_form_text(form.get("update_confirmed")) == "true"
+                ),
+                campaign_memory_source_session_id=(
+                    _normalize_form_text(
+                        form.get("campaign_memory_source_session_id")
+                    )
+                    or None
+                ),
+                campaign_reentry_confirmed=(
+                    _normalize_form_text(form.get("campaign_reentry_confirmed"))
+                    == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "keeper_location_state",
                 "payload": response.model_dump(mode="json"),
             },
         )

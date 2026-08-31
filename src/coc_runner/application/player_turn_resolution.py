@@ -292,6 +292,7 @@ def _is_rebasable_turn_record(action: AuthoritativeAction) -> bool:
             effects.financial_effects,
             effects.visibility_effects,
             effects.status_effects,
+            effects.location_state_effects,
         )
     )
     return not (

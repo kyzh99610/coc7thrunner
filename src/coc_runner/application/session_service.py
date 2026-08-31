@@ -143,6 +143,12 @@ from coc_runner.domain.inventory_adjustment import (
     InventoryAdjustmentValidationError,
     plan_inventory_adjustment,
 )
+from coc_runner.domain.location_state import (
+    LocationStateEffect,
+    LocationStateSource,
+    SessionLocationState,
+    build_session_location_state,
+)
 from coc_runner.domain.magic_point_recovery import (
     MAGIC_POINT_RECOVERY_RULE_REFERENCE,
     MAGIC_POINT_RECOVERY_SHEET_REFERENCE,
@@ -179,6 +185,7 @@ from coc_runner.domain.models import (
     BeatCondition,
     BehaviorPrecedent,
     CampaignNpcMemory,
+    CampaignLocationMemory,
     CampaignUnresolvedThreadMemory,
     CharacterAttributes,
     CharacterMeleeWeaponProfile,
@@ -329,6 +336,8 @@ from coc_runner.domain.models import (
     KeeperMagicPointRecoveryRequest,
     KeeperMagicPointRecoveryResponse,
     KeeperNarrationRequest,
+    KeeperLocationStateRequest,
+    KeeperLocationStateResponse,
     KeeperNpcStateRequest,
     KeeperNpcStateResponse,
     KeeperNpcAttackDeclarationRequest,
@@ -3076,22 +3085,34 @@ class SessionService:
         cls,
         session: SessionState,
     ) -> list[str]:
-        if not session.campaign_world_memory_history:
-            return []
-        latest = session.campaign_world_memory_history[-1]
         lines: list[str] = []
-        for npc in latest.npc_memories[:2]:
-            location = f" · {npc.final_scene_title}" if npc.final_scene_title else ""
-            lines.append(f"前案 NPC：{npc.name} · {npc.final_stance}{location}")
-        prioritized_threads = sorted(
-            latest.unresolved_threads,
-            key=lambda thread: thread.public_to_investigators,
+        current_locations = sorted(
+            session.location_states.values(),
+            key=lambda state: (state.updated_at, state.scene_id),
+            reverse=True,
         )
-        for thread in prioritized_threads[:2]:
-            lines.append(f"前案未解：{thread.text}")
-        if not lines and latest.location_memories:
-            location = latest.location_memories[-1]
-            lines.append(f"前案地点：{location.title} · {location.final_status.value}")
+        for location in current_locations[:2]:
+            lines.append(
+                "当前地点状况："
+                f"{location.scene_title} · {location.access_state.value} · "
+                f"{location.keeper_condition}"
+            )
+        if session.campaign_world_memory_history:
+            latest = session.campaign_world_memory_history[-1]
+            for npc in latest.npc_memories[:2]:
+                location = f" · {npc.final_scene_title}" if npc.final_scene_title else ""
+                lines.append(f"前案 NPC：{npc.name} · {npc.final_stance}{location}")
+            prioritized_threads = sorted(
+                latest.unresolved_threads,
+                key=lambda thread: thread.public_to_investigators,
+            )
+            for thread in prioritized_threads[:2]:
+                lines.append(f"前案未解：{thread.text}")
+            if not lines and latest.location_memories:
+                location = latest.location_memories[-1]
+                lines.append(
+                    f"前案地点：{location.title} · {location.final_status.value}"
+                )
         return [
             excerpt
             for line in lines[:3]
@@ -23434,6 +23455,386 @@ class SessionService:
             authoritative_event=authoritative_event,
         )
 
+    def _require_latest_campaign_location_memory(
+        self,
+        *,
+        session: SessionState,
+        source_session_id: str,
+        scene_id: str,
+        language: LanguagePreference,
+    ) -> CampaignLocationMemory:
+        latest_source_session_id: str | None = None
+        latest_memory: CampaignLocationMemory | None = None
+        for campaign_memory in reversed(session.campaign_world_memory_history):
+            location_memory = next(
+                (
+                    item
+                    for item in campaign_memory.location_memories
+                    if item.source_scene_id == scene_id
+                ),
+                None,
+            )
+            if location_memory is None:
+                continue
+            latest_source_session_id = campaign_memory.source_session_id
+            latest_memory = location_memory
+            break
+        if latest_memory is None:
+            raise ValueError(
+                self._message(
+                    "keeper_campaign_location_memory_missing",
+                    language,
+                    scene_id=scene_id,
+                )
+            )
+        if latest_source_session_id != source_session_id:
+            raise ValueError(
+                self._message(
+                    "keeper_campaign_location_memory_not_latest",
+                    language,
+                    scene_id=scene_id,
+                )
+            )
+        if (
+            latest_memory.access_state is None
+            or latest_memory.keeper_condition is None
+        ):
+            raise ValueError(
+                self._message(
+                    "keeper_campaign_location_memory_unstructured",
+                    language,
+                    scene_id=scene_id,
+                )
+            )
+        return latest_memory
+
+    def update_keeper_location_state(
+        self,
+        session_id: str,
+        scene_id: str,
+        request: KeeperLocationStateRequest,
+    ) -> KeeperLocationStateResponse:
+        session, effective_language, error_context = self._load_keeper_live_control_context(
+            session_id,
+            request,
+        )
+        error_context["scene_id"] = scene_id
+        error_context["expected_state_version"] = request.expected_state_version
+        error_context["campaign_memory_source_session_id"] = (
+            request.campaign_memory_source_session_id
+        )
+        campaign_memory: CampaignLocationMemory | None = None
+        try:
+            if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+                raise ValueError(
+                    self._message(
+                        "keeper_location_state_session_unavailable",
+                        effective_language,
+                    )
+                )
+            if not request.update_confirmed:
+                raise ValueError(
+                    self._message(
+                        "keeper_location_state_unconfirmed",
+                        effective_language,
+                    )
+                )
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            scene = next(
+                (item for item in session.scenario.scenes if item.scene_id == scene_id),
+                None,
+            )
+            if scene is None:
+                raise LookupError(
+                    self._message(
+                        "keeper_location_state_not_found",
+                        effective_language,
+                        scene_id=scene_id,
+                    )
+                )
+            current_state = session.location_states.get(scene_id)
+            if request.known_to_investigators and (
+                not scene.revealed
+                or scene.visibility_scope != VisibilityScope.PUBLIC
+            ):
+                raise ValueError(
+                    self._message(
+                        "keeper_location_state_public_scene_required",
+                        effective_language,
+                        title=scene.title,
+                    )
+                )
+            if (
+                current_state is not None
+                and current_state.known_to_investigators
+                and not request.known_to_investigators
+            ):
+                raise ValueError(
+                    self._message(
+                        "keeper_location_state_visibility_cannot_revoke",
+                        effective_language,
+                    )
+                )
+            if request.campaign_memory_source_session_id is not None:
+                campaign_memory = self._require_latest_campaign_location_memory(
+                    session=session,
+                    source_session_id=request.campaign_memory_source_session_id,
+                    scene_id=scene_id,
+                    language=effective_language,
+                )
+                if current_state is not None:
+                    raise ValueError(
+                        self._message(
+                            "keeper_campaign_location_already_tracked",
+                            effective_language,
+                            title=scene.title,
+                        )
+                    )
+                if " ".join(scene.title.split()).casefold() != " ".join(
+                    campaign_memory.title.split()
+                ).casefold():
+                    raise ValueError(
+                        self._message(
+                            "keeper_location_state_identity_conflict",
+                            effective_language,
+                            scene_id=scene_id,
+                        )
+                    )
+                if (
+                    request.access_state != campaign_memory.access_state
+                    or request.keeper_condition != campaign_memory.keeper_condition
+                    or request.known_to_investigators
+                    != campaign_memory.known_to_investigators
+                    or request.public_summary != campaign_memory.public_summary
+                ):
+                    raise ValueError(
+                        self._message(
+                            "keeper_campaign_location_payload_mismatch",
+                            effective_language,
+                            title=scene.title,
+                        )
+                    )
+            unchanged = bool(
+                current_state is not None
+                and current_state.access_state == request.access_state
+                and current_state.keeper_condition == request.keeper_condition
+                and current_state.known_to_investigators
+                == request.known_to_investigators
+                and current_state.public_summary == request.public_summary
+            )
+            if unchanged:
+                raise ValueError(
+                    self._message(
+                        "keeper_location_state_unchanged",
+                        effective_language,
+                        title=scene.title,
+                    )
+                )
+
+            current_time = datetime.now(timezone.utc)
+            campaign_reentry = campaign_memory is not None
+            message_key = (
+                "keeper_campaign_location_memory_adopted"
+                if campaign_reentry
+                else "keeper_location_state_recorded"
+            )
+            control_type = (
+                "adopt_campaign_location_memory"
+                if campaign_reentry
+                else "update_location_state"
+            )
+            location_effect = LocationStateEffect(
+                scene_id=scene.scene_id,
+                scene_title=scene.title,
+                access_state=request.access_state,
+                keeper_condition=request.keeper_condition,
+                known_to_investigators=request.known_to_investigators,
+                public_summary=request.public_summary,
+                source=(
+                    LocationStateSource.CAMPAIGN_MEMORY
+                    if campaign_reentry
+                    else LocationStateSource.MANUAL
+                ),
+                campaign_source_session_id=(
+                    request.campaign_memory_source_session_id
+                    if campaign_reentry
+                    else None
+                ),
+                updated_by_operator_id=request.operator_id,
+            )
+            event_text = self._message(
+                message_key,
+                effective_language,
+                title=scene.title,
+                access_state=request.access_state.value,
+            )
+            authoritative_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.KP_ONLY,
+                visible_to=[],
+                text=event_text,
+                structured_action={
+                    "type": "keeper_supervised_location_state_update",
+                    "control_type": control_type,
+                    "scene_id": scene.scene_id,
+                    "scene_title": scene.title,
+                    "access_state": request.access_state.value,
+                    "keeper_condition": request.keeper_condition,
+                    "known_to_investigators": request.known_to_investigators,
+                    "public_summary": request.public_summary,
+                    **(
+                        {
+                            "campaign_memory_source_session_id": (
+                                request.campaign_memory_source_session_id
+                            )
+                        }
+                        if campaign_reentry
+                        else {}
+                    ),
+                },
+                effects=ActionEffects(location_state_effects=[location_effect]),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                review_summary=(
+                    "Keeper explicitly adopted the latest structured location state; "
+                    "no archived notes, flags, entry count, scene transition, gate, "
+                    "objective, clue, or character-sheet value was copied."
+                    if campaign_reentry
+                    else (
+                        "Keeper explicitly recorded the current world condition for this "
+                        "location; no scene transition, reveal, gate, clue, objective, "
+                        "or character-sheet value changed."
+                    )
+                ),
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            authoritative_event = self._apply_authoritative_action(
+                session=session,
+                authoritative_action=authoritative_action,
+                event_type=EventType.MANUAL_ACTION,
+                language=effective_language,
+                current_time=current_time,
+            )
+            updated_state = session.location_states[scene.scene_id]
+            if request.known_to_investigators:
+                authoritative_event.visibility_scope = VisibilityScope.PUBLIC
+                authoritative_event.visible_to = []
+                authoritative_event.text = self._message(
+                    "keeper_location_state_public_event",
+                    effective_language,
+                    title=scene.title,
+                    note=request.public_summary,
+                )
+                authoritative_event.structured_payload = {
+                    "control_type": control_type,
+                    "scene_id": scene.scene_id,
+                    "scene_title": scene.title,
+                    "access_state": updated_state.access_state.value,
+                    "known_to_investigators": True,
+                    "public_summary": request.public_summary,
+                }
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=scene.scene_id,
+                current_time=current_time,
+                details={
+                    "control_type": control_type,
+                    "scene_id": scene.scene_id,
+                    "access_state": updated_state.access_state.value,
+                    "known_to_investigators": (
+                        updated_state.known_to_investigators
+                    ),
+                    "campaign_memory_source_session_id": (
+                        request.campaign_memory_source_session_id
+                    ),
+                },
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason=(
+                    "keeper_campaign_location_memory_adopted"
+                    if campaign_reentry
+                    else "keeper_location_state_updated"
+                ),
+                language=effective_language,
+            )
+        except LookupError as exc:
+            message = (
+                exc.args[0]
+                if exc.args and isinstance(exc.args[0], str)
+                else self._message(
+                    "keeper_location_state_not_found",
+                    effective_language,
+                    scene_id=scene_id,
+                )
+            )
+            raise LookupError(
+                build_session_action_error_detail(
+                    code="keeper_location_state_not_found",
+                    message=message,
+                    scope="keeper_location_state_target",
+                    **error_context,
+                )
+            ) from exc
+        except ConflictError as exc:
+            message = (
+                exc.args[0]
+                if exc.args and isinstance(exc.args[0], str)
+                else self._message("state_conflict", effective_language)
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="keeper_location_state_conflict",
+                    message=message,
+                    scope="keeper_location_state_version",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = (
+                exc.args[0]
+                if exc.args and isinstance(exc.args[0], str)
+                else self._message(
+                    "keeper_location_state_invalid",
+                    effective_language,
+                )
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="keeper_location_state_invalid",
+                    message=message,
+                    scope="keeper_location_state_request",
+                    **error_context,
+                )
+            ) from exc
+        return KeeperLocationStateResponse(
+            message=self._message(
+                message_key,
+                effective_language,
+                title=scene.title,
+                access_state=updated_state.access_state.value,
+            ),
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            scene_id=scene.scene_id,
+            scene_title=scene.title,
+            location_state=updated_state.model_copy(deep=True),
+            authoritative_event=authoritative_event,
+        )
+
     def _require_latest_campaign_npc_memory(
         self,
         *,
@@ -26934,6 +27335,7 @@ class SessionService:
                 effects.visibility_effects,
                 effects.status_effects,
                 effects.npc_state_effects,
+                effects.location_state_effects,
             )
         )
 
@@ -27529,6 +27931,7 @@ class SessionService:
         merged.visibility_effects.extend(extra_effects.visibility_effects)
         merged.status_effects.extend(extra_effects.status_effects)
         merged.npc_state_effects.extend(extra_effects.npc_state_effects)
+        merged.location_state_effects.extend(extra_effects.location_state_effects)
         return merged
 
     def _apply_authoritative_action(
@@ -27568,6 +27971,14 @@ class SessionService:
             }
         ):
             raise ValueError("npc_state_mutation_requires_keeper_supervised_control")
+        if authoritative_action.effects.location_state_effects and (
+            authoritative_action.source_type != AuthoritativeActionSource.MANUAL_OPERATOR
+            or authoritative_action.structured_action.get("type")
+            != "keeper_supervised_location_state_update"
+        ):
+            raise ValueError(
+                "location_state_mutation_requires_keeper_supervised_control"
+            )
         authoritative_action.effects = self._expand_effects_with_triggers(
             session=session,
             authoritative_action=authoritative_action,
@@ -27647,6 +28058,15 @@ class SessionService:
                     current_time=current_time,
                 )
             )
+        for effect in authoritative_action.effects.location_state_effects:
+            applied_effects.append(
+                self._apply_location_state_effect(
+                    session=session,
+                    effect=effect,
+                    language=language,
+                    current_time=current_time,
+                )
+            )
 
         authoritative_action.applied_effects = applied_effects
         authoritative_action.applied_beat_transitions = self._update_scenario_progress(
@@ -27703,6 +28123,7 @@ class SessionService:
                 effects.visibility_effects,
                 effects.status_effects,
                 effects.npc_state_effects,
+                effects.location_state_effects,
             )
         ):
             raise ValueError("authoritative facts cannot declare state effects")
@@ -29652,6 +30073,52 @@ class SessionService:
             ),
         )
 
+    def _apply_location_state_effect(
+        self,
+        *,
+        session: SessionState,
+        effect: LocationStateEffect,
+        language: LanguagePreference,
+        current_time: datetime,
+    ) -> AppliedEffectRecord:
+        scene = next(
+            (
+                item
+                for item in session.scenario.scenes
+                if item.scene_id == effect.scene_id
+            ),
+            None,
+        )
+        if scene is None:
+            raise LookupError(
+                self._message(
+                    "keeper_location_state_not_found",
+                    language,
+                    scene_id=effect.scene_id,
+                )
+            )
+        if " ".join(scene.title.split()).casefold() != effect.scene_title.casefold():
+            raise ValueError(
+                self._message(
+                    "keeper_location_state_identity_conflict",
+                    language,
+                    scene_id=effect.scene_id,
+                )
+            )
+        session.location_states[effect.scene_id] = build_session_location_state(
+            effect,
+            current_time=current_time,
+        )
+        return AppliedEffectRecord(
+            effect_type="location_state",
+            target_ref=effect.scene_id,
+            summary=self._message(
+                "execution_location_state_updated",
+                language,
+                title=scene.title,
+            ),
+        )
+
     def _ensure_character_state(
         self,
         session: SessionState,
@@ -30990,6 +31457,23 @@ class SessionService:
             "keeper_campaign_npc_already_present": "{name} 已在当前场景；请使用当前 NPC 状态控件裁定，不要重新套用前案基线。",
             "keeper_campaign_npc_payload_mismatch": "{name} 的回归采用参数与冻结归档不一致；请刷新页面后重试。",
             "keeper_campaign_npc_memory_adopted": "已采用 {name} 的最新前案基线：{stance}；NPC 不会自动出现在当前场景。",
+            "keeper_location_state_session_unavailable": "只有进行中或已暂停的会话才能记录地点状况。",
+            "keeper_location_state_unconfirmed": "必须由 Keeper 明确确认地点状况更新。",
+            "keeper_location_state_not_found": "当前模组中找不到地点：{scene_id}。",
+            "keeper_location_state_identity_conflict": "地点 {scene_id} 的标题与来源不一致；为避免合并不同地点，更新已阻止。",
+            "keeper_location_state_public_scene_required": "{title} 尚未作为公开场景揭示；不能用地点状况更新绕过场景 reveal。",
+            "keeper_location_state_visibility_cannot_revoke": "已公开的地点状况不能直接重新隐藏；如需撤回，请回滚到公开前版本。",
+            "keeper_location_state_unchanged": "{title} 的地点状况没有变化。",
+            "keeper_location_state_recorded": "已记录 {title} 的地点状况：{access_state}；没有切换场景或修改人物卡。",
+            "keeper_location_state_public_event": "Keeper 更新了地点“{title}”：{note}",
+            "keeper_location_state_invalid": "地点状况更新请求无效。",
+            "keeper_campaign_location_memory_missing": "前案交接中找不到地点：{scene_id}。",
+            "keeper_campaign_location_memory_not_latest": "只能采用 {scene_id} 最新一场前案交接中的地点状况。",
+            "keeper_campaign_location_memory_unstructured": "{scene_id} 的前案记录只有旧式到访摘要，没有可安全采用的结构化地点状况。",
+            "keeper_campaign_location_already_tracked": "{title} 已有本案地点状况；请使用当前地点控件编辑，不要重新套用前案基线。",
+            "keeper_campaign_location_payload_mismatch": "{title} 的采用参数与冻结的结构化地点状况不一致；请刷新页面后重试。",
+            "keeper_campaign_location_memory_adopted": "已采用 {title} 的最新前案地点状况：{access_state}；没有复制旧备注、进入次数或场景状态。",
+            "execution_location_state_updated": "已更新地点 {title} 的 Keeper 主持状况。",
             "keeper_campaign_thread_memory_missing": "前案交接中找不到未解事项：{objective_id}。",
             "keeper_campaign_thread_memory_not_latest": "只能续接 {objective_id} 最新一场前案交接中的记录。",
             "keeper_campaign_thread_session_unavailable": "只有进行中或已暂停的会话才能续接前案未解事项。",
@@ -31519,6 +32003,23 @@ class SessionService:
             "keeper_campaign_npc_already_present": "{name} is already present in the current scene; use the current NPC controls instead of reapplying an archived baseline.",
             "keeper_campaign_npc_payload_mismatch": "The reentry values for {name} no longer match the frozen archive; refresh and try again.",
             "keeper_campaign_npc_memory_adopted": "Adopted the latest archived baseline for {name}: {stance}; the NPC was not placed in the current scene.",
+            "keeper_location_state_session_unavailable": "Location conditions can only be recorded in active or paused sessions.",
+            "keeper_location_state_unconfirmed": "The Keeper must explicitly confirm the location-condition update.",
+            "keeper_location_state_not_found": "Location {scene_id} was not found in the current scenario.",
+            "keeper_location_state_identity_conflict": "The title for location {scene_id} conflicts with the selected source; merging different locations is blocked.",
+            "keeper_location_state_public_scene_required": "{title} has not been revealed as a public scene; a location update cannot bypass scene reveal.",
+            "keeper_location_state_visibility_cannot_revoke": "A published location condition cannot be hidden again directly; roll back to a version before publication.",
+            "keeper_location_state_unchanged": "The location condition for {title} is unchanged.",
+            "keeper_location_state_recorded": "Recorded the location condition for {title}: {access_state}; no scene transition or character-sheet value changed.",
+            "keeper_location_state_public_event": "The Keeper updated location {title}: {note}",
+            "keeper_location_state_invalid": "The location-condition update is invalid.",
+            "keeper_campaign_location_memory_missing": "No archived location memory was found for {scene_id}.",
+            "keeper_campaign_location_memory_not_latest": "Only the latest archived location condition for {scene_id} can be adopted.",
+            "keeper_campaign_location_memory_unstructured": "The archived entry for {scene_id} only has a legacy visit summary and no structured location condition that can be safely adopted.",
+            "keeper_campaign_location_already_tracked": "{title} already has a current-case location condition; edit it with the current controls instead of reapplying an archive.",
+            "keeper_campaign_location_payload_mismatch": "The adoption values for {title} no longer match the frozen structured location condition; refresh and try again.",
+            "keeper_campaign_location_memory_adopted": "Adopted the latest archived location condition for {title}: {access_state}; old notes, visit count, and scene status were not copied.",
+            "execution_location_state_updated": "Updated the Keeper-adjudicated condition for location {title}.",
             "keeper_campaign_thread_memory_missing": "No archived unresolved thread was found for {objective_id}.",
             "keeper_campaign_thread_memory_not_latest": "Only the latest archived record for {objective_id} can be continued.",
             "keeper_campaign_thread_session_unavailable": "Archived investigation threads can only be continued in active or paused sessions.",
