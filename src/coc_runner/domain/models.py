@@ -14,7 +14,10 @@ from coc_runner.domain.automatic_fire import (
     resolve_reviewed_automatic_fire_skill,
 )
 from coc_runner.domain.canonical_state import (
+    CanonicalObjectiveStatus,
+    CanonicalSceneStatus,
     CanonicalSceneGateStatus,
+    CanonicalVisibilityScope,
     CanonicalWorldProjection,
     CanonicalWorldState,
     FightingManeuverEffectState,
@@ -1496,6 +1499,171 @@ class InvestigatorCaseMemory(BaseModel):
         clue_keys = [(clue.title, clue.summary) for clue in self.known_clues]
         if len(clue_keys) != len(set(clue_keys)):
             raise ValueError("case memory known clues must be unique")
+        return self
+
+
+def _normalize_campaign_memory_text(value: str) -> str:
+    normalized = " ".join(value.split())
+    if not normalized:
+        raise ValueError("campaign world memory text must not be blank")
+    return normalized
+
+
+class CampaignNpcMemory(BaseModel):
+    source_npc_id: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=80)
+    role: str | None = Field(default=None, min_length=1, max_length=160)
+    final_stance: str = Field(min_length=1, max_length=120)
+    known_to_investigators: bool = False
+    present_in_scene: bool = False
+    final_scene_title: str | None = Field(default=None, min_length=1, max_length=120)
+    state_tags: list[str] = Field(default_factory=list, max_length=16)
+    combat_status: NpcCombatStatus | None = None
+    current_hit_points: int | None = Field(default=None, ge=0, le=99)
+    max_hit_points: int | None = Field(default=None, ge=1, le=99)
+    keeper_notes: list[str] = Field(default_factory=list, max_length=8)
+
+    @field_validator(
+        "name",
+        "role",
+        "final_stance",
+        "final_scene_title",
+        mode="before",
+    )
+    @classmethod
+    def normalize_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _normalize_campaign_memory_text(value)
+
+    @field_validator("state_tags", "keeper_notes")
+    @classmethod
+    def normalize_text_lists(cls, values: list[str]) -> list[str]:
+        normalized = [_normalize_campaign_memory_text(value) for value in values]
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("campaign NPC memory list values must be unique")
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_hit_points(self) -> "CampaignNpcMemory":
+        if (
+            self.current_hit_points is not None
+            and self.max_hit_points is not None
+            and self.current_hit_points > self.max_hit_points
+        ):
+            raise ValueError("campaign NPC current hit points cannot exceed maximum")
+        return self
+
+
+class CampaignLocationMemory(BaseModel):
+    source_scene_id: str = Field(min_length=1, max_length=120)
+    title: str = Field(min_length=1, max_length=120)
+    phase: str = Field(min_length=1, max_length=40)
+    final_status: CanonicalSceneStatus
+    entry_count: int = Field(default=0, ge=0)
+    was_revealed: bool = False
+    was_current: bool = False
+    current_location_ref: str | None = Field(default=None, min_length=1, max_length=160)
+    flags: list[str] = Field(default_factory=list, max_length=16)
+    keeper_notes: list[str] = Field(default_factory=list, max_length=8)
+    runtime_notes: list[str] = Field(default_factory=list, max_length=8)
+
+    @field_validator("title", "phase", "current_location_ref", mode="before")
+    @classmethod
+    def normalize_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _normalize_campaign_memory_text(value)
+
+    @field_validator("flags", "keeper_notes", "runtime_notes")
+    @classmethod
+    def normalize_text_lists(cls, values: list[str]) -> list[str]:
+        normalized = [_normalize_campaign_memory_text(value) for value in values]
+        if len(normalized) != len(set(normalized)):
+            raise ValueError("campaign location memory list values must be unique")
+        return normalized
+
+
+class CampaignUnresolvedThreadMemory(BaseModel):
+    source_objective_id: str = Field(min_length=1, max_length=160)
+    text: str = Field(min_length=1, max_length=600)
+    status: CanonicalObjectiveStatus
+    visibility_scope: CanonicalVisibilityScope
+    source_scene_title: str | None = Field(default=None, min_length=1, max_length=120)
+    source_beat_title: str | None = Field(default=None, min_length=1, max_length=120)
+    public_to_investigators: bool = False
+
+    @field_validator(
+        "text",
+        "source_scene_title",
+        "source_beat_title",
+        mode="before",
+    )
+    @classmethod
+    def normalize_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _normalize_campaign_memory_text(value)
+
+
+class CampaignWorldMemory(BaseModel):
+    source_session_id: str = Field(
+        min_length=9,
+        max_length=80,
+        pattern=r"^session-[A-Za-z0-9._-]+$",
+    )
+    campaign_sequence_number: int = Field(ge=1)
+    scenario_id: str = Field(min_length=1, max_length=120)
+    scenario_title: str = Field(min_length=1, max_length=160)
+    conclusion_title: str = Field(min_length=1, max_length=120)
+    outcome: ScenarioConclusionOutcome
+    final_scene_title: str = Field(min_length=1, max_length=120)
+    final_world_day: int = Field(default=1, ge=1)
+    final_minute_of_day: int = Field(default=0, ge=0, lt=1440)
+    elapsed_minutes_total: int = Field(default=0, ge=0)
+    npc_memories: list[CampaignNpcMemory] = Field(default_factory=list, max_length=64)
+    location_memories: list[CampaignLocationMemory] = Field(
+        default_factory=list,
+        max_length=64,
+    )
+    unresolved_threads: list[CampaignUnresolvedThreadMemory] = Field(
+        default_factory=list,
+        max_length=128,
+    )
+    public_follow_up_hook: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=600,
+    )
+    resolved_at: datetime
+    confirmed_by_operator_id: str = Field(min_length=1, max_length=80)
+    archived_at: datetime
+    archive_policy: str = Field(min_length=1, max_length=120)
+    rules_reference: str = Field(min_length=1, max_length=240)
+    character_sheet_reference: str = Field(min_length=1, max_length=240)
+
+    @field_validator(
+        "scenario_title",
+        "conclusion_title",
+        "final_scene_title",
+        "public_follow_up_hook",
+        mode="before",
+    )
+    @classmethod
+    def normalize_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _normalize_campaign_memory_text(value)
+
+    @model_validator(mode="after")
+    def validate_memory_keys(self) -> "CampaignWorldMemory":
+        key_groups = (
+            [item.source_npc_id for item in self.npc_memories],
+            [item.source_scene_id for item in self.location_memories],
+            [item.source_objective_id for item in self.unresolved_threads],
+        )
+        if any(len(keys) != len(set(keys)) for keys in key_groups):
+            raise ValueError("campaign world memory source keys must be unique")
         return self
 
 
@@ -3609,6 +3777,10 @@ class SessionState(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
+    campaign_world_memory_history: list[CampaignWorldMemory] = Field(
+        default_factory=list,
+        max_length=100,
+    )
     progress_state: ScenarioProgressState = Field(default_factory=ScenarioProgressState)
     canonical_state: CanonicalWorldState | None = None
     behavior_memory: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
@@ -3624,6 +3796,22 @@ class SessionState(BaseModel):
             return None
         normalized = value.strip()
         return normalized or None
+
+    @field_validator("campaign_world_memory_history")
+    @classmethod
+    def validate_campaign_world_memory_history(
+        cls,
+        values: list[CampaignWorldMemory],
+    ) -> list[CampaignWorldMemory]:
+        source_ids = [value.source_session_id for value in values]
+        sequence_numbers = [value.campaign_sequence_number for value in values]
+        if len(source_ids) != len(set(source_ids)):
+            raise ValueError("campaign world memory source sessions must be unique")
+        if len(sequence_numbers) != len(set(sequence_numbers)):
+            raise ValueError("campaign world memory sequence numbers must be unique")
+        if sequence_numbers != sorted(sequence_numbers):
+            raise ValueError("campaign world memory history must be sequence ordered")
+        return values
 
     @model_validator(mode="after")
     def validate_participants(self) -> "SessionState":
@@ -3690,6 +3878,9 @@ class InvestigatorView(BaseModel):
     continuity: SessionContinuityRecord | None = Field(
         default=None,
         exclude_if=lambda value: value is None,
+    )
+    keeper_campaign_world_memory_history: list[CampaignWorldMemory] = Field(
+        default_factory=list
     )
     behavior_memory_by_actor: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
     progress_state: ScenarioProgressState | None = None

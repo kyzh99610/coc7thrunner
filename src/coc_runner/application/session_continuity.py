@@ -9,8 +9,17 @@ from coc_runner.application.san_aftermath_workflow import (
 from coc_runner.application.scenario_resolution import (
     collect_scenario_resolution_runtime_blockers,
 )
+from coc_runner.domain.canonical_state import (
+    CanonicalObjectiveStatus,
+    CanonicalSceneStatus,
+    CanonicalVisibilityScope,
+)
 from coc_runner.domain.models import (
     ArchivedClueMemory,
+    CampaignLocationMemory,
+    CampaignNpcMemory,
+    CampaignUnresolvedThreadMemory,
+    CampaignWorldMemory,
     ClueProgressState,
     DevelopmentPhaseStatus,
     InvestigatorCaseMemory,
@@ -33,6 +42,15 @@ FOLLOW_UP_RULE_REFERENCE = (
 FOLLOW_UP_CHARACTER_SHEET_REFERENCE = (
     "COC七版规则空白卡.xlsx · HP / SAN / MP / Luck、技能增长、状态、资产、随身物品与武器栏"
 )
+CAMPAIGN_WORLD_MEMORY_ARCHIVE_POLICY = "keeper-confirmed-world-memory-archive-v1"
+CAMPAIGN_WORLD_MEMORY_RULE_REFERENCE = (
+    "COC7th核心规则书v1.2.1.pdf · 1.1 游戏概览与第十章主持游戏"
+    "（PDF p9-10 / 印刷页1-2；PDF p160+ / 印刷页152+）"
+)
+CAMPAIGN_WORLD_MEMORY_CHARACTER_SHEET_REFERENCE = (
+    "COC七版规则空白卡.xlsx · 人物卡/简化卡的调查员伙伴、现时间与状态栏；"
+    "世界交接与调查员卡长期状态分离"
+)
 FOLLOW_UP_CARRIED_FIELDS = (
     "participants.character_and_secrets",
     "character_state.hp_mp_san_luck",
@@ -42,6 +60,7 @@ FOLLOW_UP_CARRIED_FIELDS = (
     "character_state.persistent_status_and_wounds",
     "character_state.private_notes_and_import_provenance",
     "character_state.case_memory_history",
+    "session.campaign_world_memory_history",
     "session.development_phase_history",
 )
 FOLLOW_UP_RESET_FIELDS = (
@@ -226,6 +245,256 @@ def build_investigator_case_memory(
         public_follow_up_hook=resolution.public_follow_up_hook,
         known_clues=known_clues,
         resolved_at=resolution.resolved_at,
+    )
+
+
+def _campaign_memory_excerpt(value: str, *, limit: int) -> str:
+    normalized = " ".join(value.split())
+    if len(normalized) <= limit:
+        return normalized
+    return f"{normalized[: limit - 1].rstrip()}…"
+
+
+def _campaign_memory_texts(
+    values: list[str],
+    *,
+    item_limit: int,
+    count_limit: int,
+) -> list[str]:
+    archived: list[str] = []
+    for value in values:
+        normalized = _campaign_memory_excerpt(value, limit=item_limit)
+        if normalized and normalized not in archived:
+            archived.append(normalized)
+        if len(archived) >= count_limit:
+            break
+    return archived
+
+
+def build_campaign_world_memory(
+    source_session: SessionState,
+    *,
+    operator_id: str,
+    current_time: datetime,
+) -> CampaignWorldMemory:
+    resolution = source_session.scenario_resolution
+    if resolution is None:
+        raise ValueError("scenario_resolution_missing")
+
+    canonical = source_session.canonical_state
+    scene_by_id = {scene.scene_id: scene for scene in source_session.scenario.scenes}
+    beat_title_by_id = {
+        beat.beat_id: beat.title for beat in source_session.scenario.beats
+    }
+    npc_memories: list[CampaignNpcMemory] = []
+    for npc in source_session.scenario.npcs:
+        runtime = canonical.npc_runtime.get(npc.npc_id) if canonical is not None else None
+        final_stance = (
+            runtime.stance
+            if runtime is not None
+            else source_session.progress_state.npc_attitudes.get(
+                npc.npc_id,
+                npc.initial_attitude,
+            )
+        )
+        known_to_investigators = bool(
+            runtime.known_to_investigators
+            if runtime is not None
+            else npc.npc_id in source_session.progress_state.npc_attitudes
+        )
+        combat_changed = bool(
+            runtime is not None
+            and runtime.combat_capable
+            and (
+                runtime.current_hit_points != runtime.max_hit_points
+                or runtime.combat_status is not None
+                and runtime.combat_status.value != "ready"
+            )
+        )
+        meaningful = bool(
+            known_to_investigators
+            or runtime is not None
+            and (
+                runtime.present_in_scene
+                or runtime.active_scene_id is not None
+                or runtime.state_tags
+                or final_stance != npc.initial_attitude
+                or combat_changed
+            )
+            or runtime is None
+            and final_stance != npc.initial_attitude
+        )
+        if not meaningful:
+            continue
+        final_scene = (
+            scene_by_id.get(runtime.active_scene_id)
+            if runtime is not None and runtime.active_scene_id is not None
+            else None
+        )
+        npc_memories.append(
+            CampaignNpcMemory(
+                source_npc_id=npc.npc_id,
+                name=npc.name,
+                role=(
+                    _campaign_memory_excerpt(npc.role, limit=160)
+                    if npc.role
+                    else None
+                ),
+                final_stance=_campaign_memory_excerpt(final_stance, limit=120),
+                known_to_investigators=known_to_investigators,
+                present_in_scene=bool(runtime.present_in_scene if runtime else False),
+                final_scene_title=final_scene.title if final_scene is not None else None,
+                state_tags=_campaign_memory_texts(
+                    list(runtime.state_tags) if runtime is not None else [],
+                    item_limit=120,
+                    count_limit=16,
+                ),
+                combat_status=runtime.combat_status if runtime is not None else None,
+                current_hit_points=(
+                    runtime.current_hit_points if runtime is not None else None
+                ),
+                max_hit_points=(runtime.max_hit_points if runtime is not None else None),
+                keeper_notes=_campaign_memory_texts(
+                    list(npc.keeper_notes),
+                    item_limit=600,
+                    count_limit=8,
+                ),
+            )
+        )
+
+    location_memories: list[CampaignLocationMemory] = []
+    canonical_active_scene_id = canonical.active_scene_id if canonical is not None else None
+    for scene in source_session.scenario.scenes:
+        runtime = canonical.scene_runtime.get(scene.scene_id) if canonical is not None else None
+        was_current = bool(
+            scene.scene_id == canonical_active_scene_id
+            or scene.scene_id == source_session.current_scene.scene_id
+        )
+        if runtime is not None:
+            final_status = runtime.status
+            entry_count = runtime.entry_count
+            current_location_ref = runtime.current_location_ref
+            flags = list(runtime.flags)
+        else:
+            final_status = (
+                CanonicalSceneStatus.ACTIVE
+                if was_current
+                else CanonicalSceneStatus.AVAILABLE
+                if scene.revealed
+                else CanonicalSceneStatus.LOCKED
+            )
+            entry_count = int(was_current)
+            current_location_ref = None
+            flags = []
+        meaningful = bool(
+            was_current
+            or scene.revealed
+            or entry_count > 0
+            or final_status.value
+            in {"active", "completed", "failed", "suspended"}
+        )
+        if not meaningful:
+            continue
+        location_memories.append(
+            CampaignLocationMemory(
+                source_scene_id=scene.scene_id,
+                title=scene.title,
+                phase=scene.phase,
+                final_status=final_status,
+                entry_count=entry_count,
+                was_revealed=(scene.revealed or final_status.value != "locked"),
+                was_current=was_current,
+                current_location_ref=(
+                    _campaign_memory_excerpt(current_location_ref, limit=160)
+                    if current_location_ref
+                    else None
+                ),
+                flags=_campaign_memory_texts(
+                    flags,
+                    item_limit=120,
+                    count_limit=16,
+                ),
+                keeper_notes=_campaign_memory_texts(
+                    list(scene.keeper_notes),
+                    item_limit=600,
+                    count_limit=8,
+                ),
+                runtime_notes=_campaign_memory_texts(
+                    list(scene.runtime_notes),
+                    item_limit=600,
+                    count_limit=8,
+                ),
+            )
+        )
+
+    unresolved_threads: list[CampaignUnresolvedThreadMemory] = []
+    if canonical is not None:
+        objective_values = canonical.objective_runtime.values()
+    else:
+        objective_values = []
+    for objective in objective_values:
+        if objective.status.value in {"locked", "completed"}:
+            continue
+        source_scene = scene_by_id.get(objective.scene_id or "")
+        unresolved_threads.append(
+            CampaignUnresolvedThreadMemory(
+                source_objective_id=objective.objective_id,
+                text=_campaign_memory_excerpt(objective.text, limit=600),
+                status=objective.status,
+                visibility_scope=objective.visibility_scope,
+                source_scene_title=(source_scene.title if source_scene else None),
+                source_beat_title=beat_title_by_id.get(objective.beat_id or ""),
+                public_to_investigators=(objective.visibility_scope.value == "public"),
+            )
+        )
+    if canonical is None:
+        for objective in source_session.progress_state.active_scene_objectives:
+            if objective.resolved:
+                continue
+            source_scene = scene_by_id.get(objective.scene_id or "")
+            unresolved_threads.append(
+                CampaignUnresolvedThreadMemory(
+                    source_objective_id=objective.objective_id,
+                    text=_campaign_memory_excerpt(objective.text, limit=600),
+                    status=CanonicalObjectiveStatus.ACTIVE,
+                    visibility_scope=CanonicalVisibilityScope.KP_ONLY,
+                    source_scene_title=(source_scene.title if source_scene else None),
+                    source_beat_title=beat_title_by_id.get(objective.beat_id or ""),
+                    public_to_investigators=False,
+                )
+            )
+
+    world_time = canonical.world_time_state if canonical is not None else None
+    final_scene = scene_by_id.get(canonical_active_scene_id or "")
+    return CampaignWorldMemory(
+        source_session_id=source_session.session_id,
+        campaign_sequence_number=(
+            source_session.continuity.sequence_number
+            if source_session.continuity is not None
+            else 1
+        ),
+        scenario_id=source_session.scenario.scenario_id,
+        scenario_title=source_session.scenario.title,
+        conclusion_title=resolution.conclusion_title,
+        outcome=resolution.outcome,
+        final_scene_title=(
+            final_scene.title if final_scene is not None else source_session.current_scene.title
+        ),
+        final_world_day=(world_time.game_day if world_time is not None else 1),
+        final_minute_of_day=(world_time.minute_of_day if world_time is not None else 0),
+        elapsed_minutes_total=(
+            world_time.elapsed_minutes_total if world_time is not None else 0
+        ),
+        npc_memories=npc_memories,
+        location_memories=location_memories,
+        unresolved_threads=unresolved_threads,
+        public_follow_up_hook=resolution.public_follow_up_hook,
+        resolved_at=resolution.resolved_at,
+        confirmed_by_operator_id=operator_id,
+        archived_at=current_time,
+        archive_policy=CAMPAIGN_WORLD_MEMORY_ARCHIVE_POLICY,
+        rules_reference=CAMPAIGN_WORLD_MEMORY_RULE_REFERENCE,
+        character_sheet_reference=CAMPAIGN_WORLD_MEMORY_CHARACTER_SHEET_REFERENCE,
     )
 
 

@@ -18134,6 +18134,144 @@ def _render_keeper_campaign_memory(snapshot: dict[str, Any]) -> str:
     """
 
 
+def _render_keeper_campaign_world_memory(snapshot: dict[str, Any]) -> str:
+    history = [
+        memory
+        for memory in snapshot.get("campaign_world_memory_history") or []
+        if isinstance(memory, dict)
+    ]
+    if not history:
+        return ""
+
+    cards: list[str] = []
+    for memory in reversed(history[-5:]):
+        npc_rows: list[str] = []
+        for npc in memory.get("npc_memories") or []:
+            if not isinstance(npc, dict):
+                continue
+            role = str(npc.get("role") or "身份未记录")
+            location = str(npc.get("final_scene_title") or "最终地点未记录")
+            tags = [str(value) for value in npc.get("state_tags") or []]
+            hit_points = ""
+            if npc.get("current_hit_points") is not None:
+                hit_points = (
+                    f" · HP {escape(str(npc.get('current_hit_points')))}"
+                    f"/{escape(str(npc.get('max_hit_points') or '?'))}"
+                )
+            note_rows = "".join(
+                f"<li>{escape(str(note))}</li>"
+                for note in npc.get("keeper_notes") or []
+            )
+            npc_rows.append(
+                f"""
+                <li class="world-memory-row">
+                  <strong>{escape(str(npc.get('name') or '未命名 NPC'))}</strong>
+                  <span> · {escape(role)} · {escape(str(npc.get('final_stance') or 'neutral'))}</span>
+                  <span> · {escape(location)}{hit_points}</span>
+                  {f'<p class="meta-line">状态标签：{escape("、".join(tags))}</p>' if tags else ''}
+                  {f'<details><summary>Keeper-only 备注</summary><ul class="meta-list">{note_rows}</ul></details>' if note_rows else ''}
+                </li>
+                """
+            )
+
+        location_rows: list[str] = []
+        for location in memory.get("location_memories") or []:
+            if not isinstance(location, dict):
+                continue
+            note_rows = "".join(
+                f"<li>{escape(str(note))}</li>"
+                for note in [
+                    *(location.get("keeper_notes") or []),
+                    *(location.get("runtime_notes") or []),
+                ]
+            )
+            location_rows.append(
+                f"""
+                <li class="world-memory-row">
+                  <strong>{escape(str(location.get('title') or '未命名地点'))}</strong>
+                  <span> · {escape(str(location.get('final_status') or 'unknown'))}</span>
+                  <span> · 进入 {escape(str(location.get('entry_count') or 0))} 次</span>
+                  {'<span class="tag">结案时所在</span>' if location.get('was_current') else ''}
+                  {f'<details><summary>Keeper-only 地点备注</summary><ul class="meta-list">{note_rows}</ul></details>' if note_rows else ''}
+                </li>
+                """
+            )
+
+        thread_rows: list[str] = []
+        for thread in memory.get("unresolved_threads") or []:
+            if not isinstance(thread, dict):
+                continue
+            source_label = str(
+                thread.get("source_scene_title")
+                or thread.get("source_beat_title")
+                or "来源未标注"
+            )
+            thread_rows.append(
+                f"""
+                <li class="world-memory-row">
+                  <strong>{escape(str(thread.get('text') or '未命名未解事项'))}</strong>
+                  <span> · {escape(str(thread.get('status') or 'active'))}</span>
+                  <span> · {escape(source_label)}</span>
+                  <span class="tag {'success' if thread.get('public_to_investigators') else 'warn'}">
+                    {'调查员公开' if thread.get('public_to_investigators') else 'Keeper-only'}
+                  </span>
+                </li>
+                """
+            )
+
+        cards.append(
+            f"""
+            <article class="list-card keeper-world-memory-case">
+              <div class="list-head">
+                <div>
+                  <p class="eyebrow">第 {escape(str(memory.get('campaign_sequence_number') or '?'))} 场归档</p>
+                  <h3>{escape(str(memory.get('scenario_title') or '前案'))}</h3>
+                  <p>{escape(str(memory.get('conclusion_title') or 'Keeper 已收束'))}</p>
+                </div>
+                <span class="tag">{escape(str(memory.get('outcome') or 'resolved'))}</span>
+              </div>
+              <ul class="meta-list">
+                <li>结案地点：{escape(str(memory.get('final_scene_title') or '未记录'))}</li>
+                <li>世界时间：第 {escape(str(memory.get('final_world_day') or 1))} 日，
+                  累计 {escape(str(memory.get('elapsed_minutes_total') or 0))} 分钟</li>
+              </ul>
+              <h4>NPC 最终状态</h4>
+              <ul class="meta-list">{''.join(npc_rows) or '<li>没有归档到发生过变化的 NPC。</li>'}</ul>
+              <h4>到访地点状态</h4>
+              <ul class="meta-list">{''.join(location_rows) or '<li>没有归档到到访地点。</li>'}</ul>
+              <h4>未解事项</h4>
+              <ul class="meta-list">{''.join(thread_rows) or '<li>结案时没有仍处于可行动状态的目标。</li>'}</ul>
+              <details>
+                <summary>来源与归档边界</summary>
+                <ul class="meta-list">
+                  <li>{escape(str(memory.get('rules_reference') or ''))}</li>
+                  <li>{escape(str(memory.get('character_sheet_reference') or ''))}</li>
+                  <li>source session：<code>{escape(str(memory.get('source_session_id') or ''))}</code></li>
+                </ul>
+              </details>
+            </article>
+            """
+        )
+
+    return f"""
+      <section id="keeper-campaign-world-memory" class="surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Keeper-only world continuity</p>
+            <h2>前案世界交接</h2>
+            <p>归档前案中实际到访或发生变化的 NPC、地点与未解事项，帮助下一场保持世界连续性。</p>
+          </div>
+          <span class="tag warn">仅作 Keeper 参考</span>
+        </div>
+        <div class="card-list">{''.join(cards)}</div>
+        <div class="callout warning">
+          <strong>不会自动套用到当前案件</strong>
+          <p>这些是结案时冻结的只读交接摘要，不是当前 canonical truth；任何复现人物、地点或后果仍需 Keeper 在新场明确确认。</p>
+        </div>
+      </section>
+    """
+
+
 def _active_san_aftermath_payloads(
     actions: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -18441,6 +18579,7 @@ def _render_keeper_workspace_page(
             keeper_view=keeper_view,
         )
         + _render_keeper_campaign_memory(snapshot)
+        + _render_keeper_campaign_world_memory(snapshot)
         + (
             '<details class="surface collapsible-surface">'
             '<summary class="collapsible-summary"><div>'
@@ -24066,6 +24205,7 @@ def _render_app_recap_from_service(
     context_pack = service.build_keeper_context_pack_from_workspace(
         session=session,
         keeper_view=keeper_view,
+        include_campaign_world_memory=False,
     ).model_dump(mode="json")
     compressed_context = _build_keeper_compressed_context_payload(
         service=service,
@@ -31350,6 +31490,7 @@ async def web_app_recap_assistant(
     context_pack = service.build_keeper_context_pack_from_workspace(
         session=session,
         keeper_view=keeper_view,
+        include_campaign_world_memory=False,
     ).model_dump(mode="json")
     compressed_context = _build_keeper_compressed_context_payload(
         service=service,

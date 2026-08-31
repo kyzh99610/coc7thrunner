@@ -593,6 +593,7 @@ from coc_runner.application.scenario_resolution import (
     collect_scenario_resolution_runtime_blockers,
 )
 from coc_runner.application.session_continuity import (
+    build_campaign_world_memory,
     build_continuity_record,
     build_follow_up_character_states,
     build_follow_up_participants,
@@ -1185,6 +1186,11 @@ class SessionService:
                 carried_actor_ids=carried_actor_ids,
                 current_time=current_time,
             )
+            campaign_world_memory = build_campaign_world_memory(
+                source,
+                operator_id=request.operator_id,
+                current_time=current_time,
+            )
             current_scene = self._build_initial_scene_state(
                 scenario,
                 language=effective_language,
@@ -1229,6 +1235,13 @@ class SessionService:
                     for phase in source.development_phase_history
                 ],
                 continuity=continuity,
+                campaign_world_memory_history=[
+                    *(
+                        memory.model_copy(deep=True)
+                        for memory in source.campaign_world_memory_history
+                    ),
+                    campaign_world_memory,
+                ],
                 progress_state=self._build_initial_progress_state(
                     scenario,
                     current_time=current_time,
@@ -1249,6 +1262,15 @@ class SessionService:
                             "scenario_id": scenario.scenario_id,
                             "carried_actor_ids": carried_actor_ids,
                             "carryover_policy": continuity.carryover_policy,
+                            "archived_world_memory_counts": {
+                                "npcs": len(campaign_world_memory.npc_memories),
+                                "locations": len(
+                                    campaign_world_memory.location_memories
+                                ),
+                                "unresolved_threads": len(
+                                    campaign_world_memory.unresolved_threads
+                                ),
+                            },
                         },
                         language_preference=effective_language,
                         created_at=current_time,
@@ -1269,6 +1291,15 @@ class SessionService:
                             "target_scenario_id": scenario.scenario_id,
                             "carried_actor_ids": carried_actor_ids,
                             "carryover_policy": continuity.carryover_policy,
+                            "archived_world_memory_counts": {
+                                "npcs": len(campaign_world_memory.npc_memories),
+                                "locations": len(
+                                    campaign_world_memory.location_memories
+                                ),
+                                "unresolved_threads": len(
+                                    campaign_world_memory.unresolved_threads
+                                ),
+                            },
                         },
                         created_at=current_time,
                     )
@@ -1691,6 +1722,7 @@ class SessionService:
         *,
         narrative_work_note: str | None = None,
         language_preference: LanguagePreference | None = None,
+        include_campaign_world_memory: bool = True,
     ) -> KeeperContextPack:
         session, keeper_view, _, _ = self.get_keeper_workspace(
             session_id,
@@ -1700,6 +1732,7 @@ class SessionService:
             session=session,
             keeper_view=keeper_view,
             narrative_work_note=narrative_work_note,
+            include_campaign_world_memory=include_campaign_world_memory,
         )
 
     def build_keeper_context_pack_from_workspace(
@@ -1709,6 +1742,7 @@ class SessionService:
         keeper_view: InvestigatorView,
         narrative_work_note: str | None = None,
         runtime_assistance: dict[str, list[dict[str, Any]]] | None = None,
+        include_campaign_world_memory: bool = True,
     ) -> KeeperContextPack:
         workflow = keeper_view.keeper_workflow or KeeperWorkflowState()
         runtime_assistance = runtime_assistance or self.get_keeper_runtime_assistance(
@@ -1793,11 +1827,17 @@ class SessionService:
             session=session,
             participant_by_id=participant_by_id,
         )
+        campaign_memory_lines = (
+            self._collect_campaign_world_memory_lines(session)
+            if include_campaign_world_memory
+            else []
+        )
         open_threads = self._collect_context_pack_open_threads(
             objective_lines=objective_lines,
             prompt_lines=prompt_lines,
             combat_summary=combat_summary,
             knowledge_highlights=knowledge_highlights,
+            campaign_memory_lines=campaign_memory_lines,
         )
         normalized_narrative_note = self._context_pack_excerpt(
             narrative_work_note,
@@ -3002,9 +3042,11 @@ class SessionService:
         prompt_lines: list[str],
         combat_summary: KeeperContextPackCombatSummary,
         knowledge_highlights: list[str],
+        campaign_memory_lines: list[str] | None = None,
     ) -> list[str]:
         candidates: list[str] = []
         candidates.extend(f"目标：{item}" for item in objective_lines[:2])
+        candidates.extend((campaign_memory_lines or [])[:2])
         candidates.extend(f"提示：{item}" for item in prompt_lines[:2])
         if combat_summary.summary_line and (combat_summary.in_combat or combat_summary.wound_follow_up_count):
             candidates.append(combat_summary.summary_line)
@@ -3018,6 +3060,33 @@ class SessionService:
             if len(open_threads) >= 4:
                 break
         return open_threads
+
+    @classmethod
+    def _collect_campaign_world_memory_lines(
+        cls,
+        session: SessionState,
+    ) -> list[str]:
+        if not session.campaign_world_memory_history:
+            return []
+        latest = session.campaign_world_memory_history[-1]
+        lines: list[str] = []
+        for npc in latest.npc_memories[:2]:
+            location = f" · {npc.final_scene_title}" if npc.final_scene_title else ""
+            lines.append(f"前案 NPC：{npc.name} · {npc.final_stance}{location}")
+        prioritized_threads = sorted(
+            latest.unresolved_threads,
+            key=lambda thread: thread.public_to_investigators,
+        )
+        for thread in prioritized_threads[:2]:
+            lines.append(f"前案未解：{thread.text}")
+        if not lines and latest.location_memories:
+            location = latest.location_memories[-1]
+            lines.append(f"前案地点：{location.title} · {location.final_status.value}")
+        return [
+            excerpt
+            for line in lines[:3]
+            if (excerpt := cls._context_pack_excerpt(line, limit=112))
+        ]
 
     def _resolve_checkpoint_namespace_session_id(
         self,

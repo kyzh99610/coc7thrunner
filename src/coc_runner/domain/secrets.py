@@ -678,6 +678,14 @@ def filter_session_for_viewer(
             if session.continuity is not None
             else None
         ),
+        keeper_campaign_world_memory_history=(
+            [
+                memory.model_copy(deep=True)
+                for memory in session.campaign_world_memory_history
+            ]
+            if viewer_role == ViewerRole.KEEPER
+            else []
+        ),
         behavior_memory_by_actor=behavior_memory_by_actor,
         progress_state=keeper_progress_state if viewer_role == ViewerRole.KEEPER else None,
         keeper_workflow=keeper_workflow,
