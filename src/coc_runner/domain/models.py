@@ -6773,6 +6773,13 @@ class KeeperNpcStateRequest(KeeperLiveControlRequest):
     present_in_current_scene: bool
     public_note: str | None = Field(default=None, min_length=1, max_length=300)
     update_confirmed: bool
+    campaign_memory_source_session_id: str | None = Field(
+        default=None,
+        min_length=9,
+        max_length=80,
+        pattern=r"^session-[A-Za-z0-9._-]+$",
+    )
+    campaign_reentry_confirmed: bool = False
 
     @field_validator("stance", "public_note")
     @classmethod
@@ -6790,6 +6797,10 @@ class KeeperNpcStateRequest(KeeperLiveControlRequest):
             raise ValueError("public NPC state updates require a public-safe note")
         if not self.known_to_investigators and self.public_note is not None:
             raise ValueError("hidden NPC state updates cannot include a public note")
+        if bool(self.campaign_memory_source_session_id) != self.campaign_reentry_confirmed:
+            raise ValueError(
+                "campaign NPC reentry requires both source memory and explicit confirmation"
+            )
         return self
 
 

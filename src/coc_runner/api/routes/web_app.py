@@ -18272,6 +18272,180 @@ def _render_keeper_campaign_world_memory(snapshot: dict[str, Any]) -> str:
     """
 
 
+def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
+    history = [
+        memory
+        for memory in snapshot.get("campaign_world_memory_history") or []
+        if isinstance(memory, dict)
+    ]
+    scenario_npcs = {
+        str(npc.get("npc_id") or ""): npc
+        for npc in (snapshot.get("scenario") or {}).get("npcs") or []
+        if isinstance(npc, dict) and str(npc.get("npc_id") or "")
+    }
+    if not history or not scenario_npcs:
+        return ""
+
+    latest_memories: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for campaign_memory in reversed(history):
+        for npc_memory in campaign_memory.get("npc_memories") or []:
+            if not isinstance(npc_memory, dict):
+                continue
+            npc_id = str(npc_memory.get("source_npc_id") or "")
+            if npc_id in scenario_npcs and npc_id not in latest_memories:
+                latest_memories[npc_id] = (campaign_memory, npc_memory)
+    if not latest_memories:
+        return ""
+
+    session_id = str(snapshot.get("session_id") or "")
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_status = str(snapshot.get("status") or "")
+    active_statuses = {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}
+    runtime_by_id = (snapshot.get("canonical_state") or {}).get("npc_runtime") or {}
+    cards: list[str] = []
+
+    for npc_id, (campaign_memory, archived_npc) in latest_memories.items():
+        current_npc = scenario_npcs[npc_id]
+        runtime = runtime_by_id.get(npc_id) or {}
+        archived_name = str(archived_npc.get("name") or "未命名 NPC")
+        current_name = str(current_npc.get("name") or "未命名 NPC")
+        source_session_id = str(campaign_memory.get("source_session_id") or "")
+        archived_stance = str(archived_npc.get("final_stance") or "neutral")
+        archived_known = bool(archived_npc.get("known_to_investigators"))
+        current_hp = archived_npc.get("current_hit_points")
+        max_hp = archived_npc.get("max_hit_points")
+        combat_status = str(archived_npc.get("combat_status") or "")
+        combat_review_required = bool(
+            (current_hp is None) != (max_hp is None)
+            or (
+                current_hp is not None
+                and max_hp is not None
+                and current_hp != max_hp
+            )
+            or combat_status not in {"", "ready"}
+        )
+        identity_matches = (
+            " ".join(current_name.split()).casefold()
+            == " ".join(archived_name.split()).casefold()
+        )
+        already_present = bool(runtime.get("present_in_scene"))
+        visibility_conflict = bool(
+            runtime.get("known_to_investigators") and not archived_known
+        )
+        already_aligned = bool(
+            str(runtime.get("stance") or "neutral") == archived_stance
+            and bool(runtime.get("known_to_investigators")) == archived_known
+            and not already_present
+        )
+
+        action_html = ""
+        status_label = '<span class="tag success">可由 Keeper 采用</span>'
+        if not identity_matches:
+            status_label = '<span class="tag danger">身份冲突</span>'
+            action_html = (
+                '<div class="callout danger"><strong>已阻止一键采用</strong>'
+                f'<p>同一 NPC ID 在当前模组名为“{escape(current_name)}”，前案名为“{escape(archived_name)}”。'
+                "请先由 Keeper 人工确认是否为同一人物。</p></div>"
+            )
+        elif combat_review_required:
+            status_label = '<span class="tag danger">需战斗状态复核</span>'
+            action_html = (
+                '<div class="callout warning"><strong>不能直接采用</strong>'
+                "<p>前案包含受伤、失能或其他战斗遗留。请使用专用生命值/战斗状态控件逐项裁定，系统不会自动复活或清除伤势。</p></div>"
+            )
+        elif already_present:
+            status_label = '<span class="tag warn">当前已在场</span>'
+            action_html = (
+                '<div class="callout warning"><strong>无需重新套用</strong>'
+                "<p>该 NPC 已在当前场景中。请使用当前 NPC 状态控件继续裁定，避免覆盖本场已发生的变化。</p></div>"
+            )
+        elif visibility_conflict:
+            status_label = '<span class="tag warn">公开身份不可撤回</span>'
+            action_html = (
+                '<div class="callout warning"><strong>不能直接采用</strong>'
+                "<p>该 NPC 已在当前案件向调查员公开，不能用较早的隐藏归档把身份重新收回。请由 Keeper 保留当前可见性并手工裁定态度。</p></div>"
+            )
+        elif already_aligned:
+            status_label = '<span class="tag success">当前基线已一致</span>'
+            action_html = (
+                '<div class="callout success"><strong>无需写入</strong>'
+                "<p>当前案件的 NPC 基线已经与最新前案归档一致；系统不会制造一次无意义的 authoritative mutation。</p></div>"
+            )
+        elif session_status not in active_statuses:
+            status_label = '<span class="tag warn">等待会话开始</span>'
+            action_html = (
+                '<div class="callout warning"><strong>当前不可采用</strong>'
+                "<p>请先由 Keeper 开始或恢复会话。planned/completed 会话不会接受 NPC 状态写入。</p></div>"
+            )
+        else:
+            public_note_field = ""
+            if archived_known:
+                public_note_field = """
+                  <label>
+                    给调查员的公开说明
+                    <textarea name="public_note" maxlength="300" required
+                      placeholder="只写调查员此刻可知的回归信息；不要复制 Keeper-only 备注。"></textarea>
+                  </label>
+                """
+            else:
+                public_note_field = (
+                    '<p class="helper">该 NPC 在前案结案时仍未对调查员公开；采用后继续保持 Keeper-only，不能附带公开说明。</p>'
+                )
+            action_html = f"""
+              <form class="stack-form" method="post" action="/app/sessions/{escape(session_id)}/keeper/npcs/{escape(npc_id)}/state">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                <input type="hidden" name="stance" value="{escape(archived_stance, quote=True)}" />
+                <input type="hidden" name="known_to_investigators" value="{'true' if archived_known else 'false'}" />
+                <input type="hidden" name="present_in_current_scene" value="false" />
+                <input type="hidden" name="update_confirmed" value="true" />
+                <input type="hidden" name="campaign_memory_source_session_id" value="{escape(source_session_id, quote=True)}" />
+                {public_note_field}
+                <label class="checkline">
+                  <input type="checkbox" name="campaign_reentry_confirmed" value="true" required />
+                  我确认采用最新前案基线；这不会让 NPC 自动登场，也不会复制 Keeper-only 备注或战斗状态。
+                </label>
+                <button class="button-button" type="submit">采用最新前案基线</button>
+              </form>
+            """
+
+        cards.append(
+            f"""
+            <article class="list-card keeper-campaign-npc-reentry">
+              <div class="list-head">
+                <div>
+                  <p class="eyebrow">回归 NPC · {escape(str(campaign_memory.get('scenario_title') or '前案'))}</p>
+                  <h3>{escape(archived_name)}</h3>
+                </div>
+                {status_label}
+              </div>
+              <ul class="meta-list">
+                <li>最新前案态度：{escape(archived_stance)}</li>
+                <li>调查员可见性：{'已公开' if archived_known else 'Keeper-only'}</li>
+                <li>来源场次：<code>{escape(source_session_id)}</code></li>
+              </ul>
+              {action_html}
+            </article>
+            """
+        )
+
+    return f"""
+      <section id="keeper-campaign-npc-reentry" class="surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Keeper-supervised returning characters</p>
+            <h2>前案 NPC 回归</h2>
+            <p>仅对当前模组中同 ID、同姓名的 NPC 提供最新前案基线；是否采用以及何时登场始终由 Keeper 决定。</p>
+          </div>
+          <span class="tag warn">不会自动进入当前场景</span>
+        </div>
+        <div class="card-list">{''.join(cards)}</div>
+        <p class="helper">规则参考：核心规则书第 10 章由 Keeper 维护连续世界与角色裁定；人物卡长期状态与世界人物交接保持分离。</p>
+      </section>
+    """
+
+
 def _active_san_aftermath_payloads(
     actions: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -18580,6 +18754,7 @@ def _render_keeper_workspace_page(
         )
         + _render_keeper_campaign_memory(snapshot)
         + _render_keeper_campaign_world_memory(snapshot)
+        + _render_keeper_campaign_npc_reentry(snapshot)
         + (
             '<details class="surface collapsible-surface">'
             '<summary class="collapsible-summary"><div>'
@@ -29714,6 +29889,16 @@ async def web_app_keeper_update_npc_state(
                 public_note=_normalize_form_text(form.get("public_note")) or None,
                 update_confirmed=(
                     _normalize_form_text(form.get("update_confirmed")) == "true"
+                ),
+                campaign_memory_source_session_id=(
+                    _normalize_form_text(
+                        form.get("campaign_memory_source_session_id")
+                    )
+                    or None
+                ),
+                campaign_reentry_confirmed=(
+                    _normalize_form_text(form.get("campaign_reentry_confirmed"))
+                    == "true"
                 ),
             ),
         )

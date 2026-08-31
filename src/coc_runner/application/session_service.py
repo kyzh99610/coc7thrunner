@@ -172,6 +172,7 @@ from coc_runner.domain.models import (
     AuditLogEntry,
     BeatCondition,
     BehaviorPrecedent,
+    CampaignNpcMemory,
     CharacterAttributes,
     CharacterMeleeWeaponProfile,
     CharacterWeaponProfile,
@@ -23182,6 +23183,66 @@ class SessionService:
             authoritative_event=authoritative_event,
         )
 
+    def _require_latest_campaign_npc_memory(
+        self,
+        *,
+        session: SessionState,
+        source_session_id: str,
+        npc_id: str,
+        language: LanguagePreference,
+    ) -> CampaignNpcMemory:
+        latest_source_session_id: str | None = None
+        latest_memory: CampaignNpcMemory | None = None
+        for campaign_memory in reversed(session.campaign_world_memory_history):
+            npc_memory = next(
+                (
+                    item
+                    for item in campaign_memory.npc_memories
+                    if item.source_npc_id == npc_id
+                ),
+                None,
+            )
+            if npc_memory is None:
+                continue
+            latest_source_session_id = campaign_memory.source_session_id
+            latest_memory = npc_memory
+            break
+        if latest_memory is None:
+            raise ValueError(
+                self._message(
+                    "keeper_campaign_npc_memory_missing",
+                    language,
+                    npc_id=npc_id,
+                )
+            )
+        if latest_source_session_id != source_session_id:
+            raise ValueError(
+                self._message(
+                    "keeper_campaign_npc_memory_not_latest",
+                    language,
+                    npc_id=npc_id,
+                )
+            )
+        return latest_memory
+
+    @staticmethod
+    def _campaign_npc_memory_requires_manual_combat_review(
+        memory: CampaignNpcMemory,
+    ) -> bool:
+        hp_shape_incomplete = (memory.current_hit_points is None) != (
+            memory.max_hit_points is None
+        )
+        hp_changed = (
+            memory.current_hit_points is not None
+            and memory.max_hit_points is not None
+            and memory.current_hit_points != memory.max_hit_points
+        )
+        return bool(
+            hp_shape_incomplete
+            or hp_changed
+            or memory.combat_status not in {None, NpcCombatStatus.READY}
+        )
+
     def update_keeper_npc_state(
         self,
         session_id: str,
@@ -23194,6 +23255,10 @@ class SessionService:
         )
         error_context["npc_id"] = npc_id
         error_context["expected_state_version"] = request.expected_state_version
+        error_context["campaign_memory_source_session_id"] = (
+            request.campaign_memory_source_session_id
+        )
+        campaign_memory: CampaignNpcMemory | None = None
         try:
             if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
                 raise ValueError(
@@ -23224,6 +23289,54 @@ class SessionService:
                 raise LookupError(
                     self._message("keeper_npc_state_not_found", effective_language, npc_id=npc_id)
                 )
+            if request.campaign_memory_source_session_id is not None:
+                campaign_memory = self._require_latest_campaign_npc_memory(
+                    session=session,
+                    source_session_id=request.campaign_memory_source_session_id,
+                    npc_id=npc_id,
+                    language=effective_language,
+                )
+                if " ".join(npc.name.split()).casefold() != " ".join(
+                    campaign_memory.name.split()
+                ).casefold():
+                    raise ValueError(
+                        self._message(
+                            "keeper_campaign_npc_identity_conflict",
+                            effective_language,
+                            npc_id=npc_id,
+                        )
+                    )
+                if self._campaign_npc_memory_requires_manual_combat_review(
+                    campaign_memory
+                ):
+                    raise ValueError(
+                        self._message(
+                            "keeper_campaign_npc_combat_review_required",
+                            effective_language,
+                            name=npc.name,
+                        )
+                    )
+                if npc_runtime.present_in_scene:
+                    raise ValueError(
+                        self._message(
+                            "keeper_campaign_npc_already_present",
+                            effective_language,
+                            name=npc.name,
+                        )
+                    )
+                if (
+                    request.stance != campaign_memory.final_stance
+                    or request.known_to_investigators
+                    != campaign_memory.known_to_investigators
+                    or request.present_in_current_scene
+                ):
+                    raise ValueError(
+                        self._message(
+                            "keeper_campaign_npc_payload_mismatch",
+                            effective_language,
+                            name=npc.name,
+                        )
+                    )
             if npc_runtime.known_to_investigators and not request.known_to_investigators:
                 raise ValueError(
                     self._message("keeper_npc_state_visibility_cannot_revoke", effective_language)
@@ -23243,8 +23356,19 @@ class SessionService:
                     self._message("keeper_npc_state_unchanged", effective_language, name=npc.name)
                 )
 
+            campaign_reentry = campaign_memory is not None
+            message_key = (
+                "keeper_campaign_npc_memory_adopted"
+                if campaign_reentry
+                else "keeper_npc_state_recorded"
+            )
+            control_type = (
+                "adopt_campaign_npc_memory"
+                if campaign_reentry
+                else "update_npc_state"
+            )
             event_text = self._message(
-                "keeper_npc_state_recorded",
+                message_key,
                 effective_language,
                 name=npc.name,
                 stance=request.stance,
@@ -23258,13 +23382,22 @@ class SessionService:
                 text=event_text,
                 structured_action={
                     "type": "keeper_supervised_npc_state_update",
-                    "control_type": "update_npc_state",
+                    "control_type": control_type,
                     "npc_id": npc.npc_id,
                     "npc_name": npc.name,
                     "stance": request.stance,
                     "known_to_investigators": request.known_to_investigators,
                     "present_in_current_scene": request.present_in_current_scene,
                     "public_note": request.public_note,
+                    **(
+                        {
+                            "campaign_memory_source_session_id": (
+                                request.campaign_memory_source_session_id
+                            )
+                        }
+                        if request.campaign_memory_source_session_id is not None
+                        else {}
+                    ),
                 },
                 effects=ActionEffects(
                     npc_state_effects=[
@@ -23279,8 +23412,13 @@ class SessionService:
                 effect_contract_origin=EffectContractOrigin.EXPLICIT,
                 rules_grounding=None,
                 review_summary=(
-                    "Keeper explicitly confirmed this NPC runtime state; "
-                    "no AI draft or automatic social-rule outcome was used."
+                    "Keeper explicitly adopted the latest archived NPC baseline; "
+                    "the NPC was not automatically placed in the current scene."
+                    if campaign_reentry
+                    else (
+                        "Keeper explicitly confirmed this NPC runtime state; "
+                        "no AI draft or automatic social-rule outcome was used."
+                    )
                 ),
                 language_preference=effective_language,
                 created_at=current_time,
@@ -23303,7 +23441,7 @@ class SessionService:
                     note=request.public_note,
                 )
                 authoritative_event.structured_payload = {
-                    "control_type": "update_npc_state",
+                    "control_type": control_type,
                     "npc_id": npc.npc_id,
                     "npc_name": npc.name,
                     "npc_role": npc.role,
@@ -23312,6 +23450,15 @@ class SessionService:
                     "present_in_current_scene": updated_runtime.present_in_scene,
                     "active_scene_id": updated_runtime.active_scene_id,
                     "public_note": request.public_note,
+                    **(
+                        {
+                            "campaign_memory_source_session_id": (
+                                request.campaign_memory_source_session_id
+                            )
+                        }
+                        if request.campaign_memory_source_session_id is not None
+                        else {}
+                    ),
                 }
             self._append_audit_log(
                 session,
@@ -23320,12 +23467,21 @@ class SessionService:
                 subject_id=npc.npc_id,
                 current_time=current_time,
                 details={
-                    "control_type": "update_npc_state",
+                    "control_type": control_type,
                     "npc_id": npc.npc_id,
                     "stance": updated_runtime.stance,
                     "known_to_investigators": updated_runtime.known_to_investigators,
                     "present_in_scene": updated_runtime.present_in_scene,
                     "active_scene_id": updated_runtime.active_scene_id,
+                    **(
+                        {
+                            "campaign_memory_source_session_id": (
+                                request.campaign_memory_source_session_id
+                            )
+                        }
+                        if request.campaign_memory_source_session_id is not None
+                        else {}
+                    ),
                 },
             )
             session.state_version += 1
@@ -23333,7 +23489,11 @@ class SessionService:
             self._save_session(
                 session,
                 expected_version=expected_version,
-                reason="keeper_npc_state_updated",
+                reason=(
+                    "keeper_campaign_npc_memory_adopted"
+                    if campaign_reentry
+                    else "keeper_npc_state_updated"
+                ),
                 language=effective_language,
             )
         except LookupError as exc:
@@ -23378,7 +23538,7 @@ class SessionService:
             ) from exc
         return KeeperNpcStateResponse(
             message=self._message(
-                "keeper_npc_state_recorded",
+                message_key,
                 effective_language,
                 name=npc.name,
                 stance=updated_runtime.stance,
@@ -30572,6 +30732,13 @@ class SessionService:
             "keeper_npc_state_recorded": "已记录 {name} 的 NPC 状态：{stance}。",
             "keeper_npc_state_public_event": "{name}：{note}",
             "keeper_npc_state_invalid": "NPC 状态更新无效。",
+            "keeper_campaign_npc_memory_missing": "前案交接中找不到 NPC：{npc_id}。",
+            "keeper_campaign_npc_memory_not_latest": "只能采用 {npc_id} 最新一场前案交接中的状态。",
+            "keeper_campaign_npc_identity_conflict": "当前模组中的 {npc_id} 与前案姓名不一致；为避免把不同人物合并，不能一键采用。",
+            "keeper_campaign_npc_combat_review_required": "{name} 的前案记录包含受伤、失能或其他战斗遗留；请由 Keeper 使用专用状态流程逐项处理。",
+            "keeper_campaign_npc_already_present": "{name} 已在当前场景；请使用当前 NPC 状态控件裁定，不要重新套用前案基线。",
+            "keeper_campaign_npc_payload_mismatch": "{name} 的回归采用参数与冻结归档不一致；请刷新页面后重试。",
+            "keeper_campaign_npc_memory_adopted": "已采用 {name} 的最新前案基线：{stance}；NPC 不会自动出现在当前场景。",
             "keeper_npc_social_session_unavailable": "只有进行中或已暂停的会话才能裁定 NPC 互动。",
             "keeper_npc_social_unconfirmed": "请先明确确认这次 NPC 互动裁定。",
             "keeper_npc_social_already_resolved": "这条调查员声明已经完成 NPC 互动裁定，不能重复应用。",
@@ -31084,6 +31251,13 @@ class SessionService:
             "keeper_npc_state_recorded": "Recorded NPC state for {name}: {stance}.",
             "keeper_npc_state_public_event": "{name}: {note}",
             "keeper_npc_state_invalid": "The NPC state update is invalid.",
+            "keeper_campaign_npc_memory_missing": "No archived campaign memory was found for NPC {npc_id}.",
+            "keeper_campaign_npc_memory_not_latest": "Only the latest archived campaign state for NPC {npc_id} can be adopted.",
+            "keeper_campaign_npc_identity_conflict": "The current scenario name for NPC {npc_id} conflicts with the archived identity; one-click adoption is blocked.",
+            "keeper_campaign_npc_combat_review_required": "The archived state for {name} contains injury, incapacity, or another combat carryover; resolve it through dedicated Keeper controls.",
+            "keeper_campaign_npc_already_present": "{name} is already present in the current scene; use the current NPC controls instead of reapplying an archived baseline.",
+            "keeper_campaign_npc_payload_mismatch": "The reentry values for {name} no longer match the frozen archive; refresh and try again.",
+            "keeper_campaign_npc_memory_adopted": "Adopted the latest archived baseline for {name}: {stance}; the NPC was not placed in the current scene.",
             "keeper_npc_social_session_unavailable": "Only active or paused sessions accept NPC interaction rulings.",
             "keeper_npc_social_unconfirmed": "Explicitly confirm this NPC interaction ruling first.",
             "keeper_npc_social_already_resolved": "This investigator declaration already has an NPC interaction ruling and cannot be applied twice.",
