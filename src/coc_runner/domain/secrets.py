@@ -686,6 +686,14 @@ def filter_session_for_viewer(
             if viewer_role == ViewerRole.KEEPER
             else []
         ),
+        keeper_campaign_thread_continuations=(
+            [
+                continuation.model_copy(deep=True)
+                for continuation in session.campaign_thread_continuations
+            ]
+            if viewer_role == ViewerRole.KEEPER
+            else []
+        ),
         behavior_memory_by_actor=behavior_memory_by_actor,
         progress_state=keeper_progress_state if viewer_role == ViewerRole.KEEPER else None,
         keeper_workflow=keeper_workflow,

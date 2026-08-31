@@ -155,6 +155,12 @@ from coc_runner.domain.world_time import (
     resolve_world_time_advance,
     validate_world_time_position,
 )
+from coc_runner.application.campaign_thread_continuation import (
+    CAMPAIGN_THREAD_CONTINUATION_CHARACTER_SHEET_REFERENCE,
+    CAMPAIGN_THREAD_CONTINUATION_RULE_REFERENCE,
+    build_campaign_thread_continuation,
+    find_latest_campaign_thread_memory,
+)
 from coc_runner.domain.models import (
     ActiveSceneObjective,
     ActionEffects,
@@ -173,6 +179,7 @@ from coc_runner.domain.models import (
     BeatCondition,
     BehaviorPrecedent,
     CampaignNpcMemory,
+    CampaignUnresolvedThreadMemory,
     CharacterAttributes,
     CharacterMeleeWeaponProfile,
     CharacterWeaponProfile,
@@ -295,6 +302,8 @@ from coc_runner.domain.models import (
     KPDraftRequest,
     KeeperClueDiscoveryResolutionRequest,
     KeeperClueDiscoveryResolutionResponse,
+    KeeperCampaignThreadContinuationRequest,
+    KeeperCampaignThreadContinuationResponse,
     KeeperFollowUpSessionRequest,
     KeeperFollowUpSessionResponse,
     KeeperCharacterStateAdjustmentRequest,
@@ -23183,6 +23192,248 @@ class SessionService:
             authoritative_event=authoritative_event,
         )
 
+    def _require_latest_campaign_thread_memory(
+        self,
+        *,
+        session: SessionState,
+        source_session_id: str,
+        objective_id: str,
+        language: LanguagePreference,
+    ) -> CampaignUnresolvedThreadMemory:
+        latest = find_latest_campaign_thread_memory(
+            session.campaign_world_memory_history,
+            objective_id=objective_id,
+        )
+        if latest is None:
+            raise ValueError(
+                self._message(
+                    "keeper_campaign_thread_memory_missing",
+                    language,
+                    objective_id=objective_id,
+                )
+            )
+        latest_source_session_id, thread = latest
+        if latest_source_session_id != source_session_id:
+            raise ValueError(
+                self._message(
+                    "keeper_campaign_thread_memory_not_latest",
+                    language,
+                    objective_id=objective_id,
+                )
+            )
+        return thread
+
+    def continue_keeper_campaign_thread(
+        self,
+        session_id: str,
+        request: KeeperCampaignThreadContinuationRequest,
+    ) -> KeeperCampaignThreadContinuationResponse:
+        session, effective_language, error_context = self._load_keeper_live_control_context(
+            session_id,
+            request,
+        )
+        error_context["source_session_id"] = request.source_session_id
+        error_context["source_objective_id"] = request.source_objective_id
+        try:
+            if session.status not in {SessionStatus.ACTIVE, SessionStatus.PAUSED}:
+                raise ValueError(
+                    self._message(
+                        "keeper_campaign_thread_session_unavailable",
+                        effective_language,
+                    )
+                )
+            if not request.continuation_confirmed:
+                raise ValueError(
+                    self._message(
+                        "keeper_campaign_thread_unconfirmed",
+                        effective_language,
+                    )
+                )
+            expected_version = self._resolve_mutation_expected_version(
+                session,
+                request.expected_state_version,
+                language=effective_language,
+            )
+            thread = self._require_latest_campaign_thread_memory(
+                session=session,
+                source_session_id=request.source_session_id,
+                objective_id=request.source_objective_id,
+                language=effective_language,
+            )
+            if any(
+                continuation.source_session_id == request.source_session_id
+                and continuation.source_objective_id == request.source_objective_id
+                for continuation in session.campaign_thread_continuations
+            ):
+                raise ValueError(
+                    self._message(
+                        "keeper_campaign_thread_already_continued",
+                        effective_language,
+                    )
+                )
+            if thread.public_to_investigators and request.public_note is None:
+                raise ValueError(
+                    self._message(
+                        "keeper_campaign_thread_public_note_required",
+                        effective_language,
+                    )
+                )
+            if not thread.public_to_investigators and request.public_note is not None:
+                raise ValueError(
+                    self._message(
+                        "keeper_campaign_thread_private_note_forbidden",
+                        effective_language,
+                    )
+                )
+
+            current_time = datetime.now(timezone.utc)
+            event_text = self._message(
+                "keeper_campaign_thread_continued",
+                effective_language,
+            )
+            authoritative_action = self._build_authoritative_action(
+                source_type=AuthoritativeActionSource.MANUAL_OPERATOR,
+                actor_id=request.operator_id,
+                actor_type=ActorType.KEEPER,
+                visibility_scope=VisibilityScope.KP_ONLY,
+                visible_to=[],
+                text=event_text,
+                structured_action={
+                    "type": "keeper_supervised_campaign_thread_continuation",
+                    "control_type": "continue_campaign_thread",
+                    "campaign_memory_source_session_id": request.source_session_id,
+                    "campaign_memory_source_objective_id": request.source_objective_id,
+                    "archived_visibility_scope": thread.visibility_scope.value,
+                    "public_to_investigators": thread.public_to_investigators,
+                    "public_note": request.public_note,
+                    "rules_reference": CAMPAIGN_THREAD_CONTINUATION_RULE_REFERENCE,
+                    "character_sheet_reference": (
+                        CAMPAIGN_THREAD_CONTINUATION_CHARACTER_SHEET_REFERENCE
+                    ),
+                },
+                effects=ActionEffects(),
+                effect_contract_origin=EffectContractOrigin.EXPLICIT,
+                rules_grounding=None,
+                review_summary=(
+                    "Keeper explicitly continued the latest archived investigation "
+                    "thread as a workflow item; no scene, clue, gate, objective, or "
+                    "character-sheet state was changed."
+                ),
+                language_preference=effective_language,
+                created_at=current_time,
+            )
+            continuation, prompt = build_campaign_thread_continuation(
+                source_session_id=request.source_session_id,
+                thread=thread,
+                public_note=request.public_note,
+                operator_id=request.operator_id,
+                current_time=current_time,
+                source_action_id=authoritative_action.action_id,
+            )
+            authoritative_action.structured_action["prompt_id"] = prompt.prompt_id
+            authoritative_event = self._append_authoritative_fact(
+                session=session,
+                authoritative_action=authoritative_action,
+                event_type=EventType.MANUAL_ACTION,
+                current_time=current_time,
+            )
+            session.campaign_thread_continuations.append(continuation)
+            session.progress_state.queued_kp_prompts.append(prompt)
+            session.progress_state.last_updated_at = current_time
+            if thread.public_to_investigators:
+                authoritative_event.visibility_scope = VisibilityScope.PUBLIC
+                authoritative_event.visible_to = []
+                authoritative_event.text = self._message(
+                    "keeper_campaign_thread_public_event",
+                    effective_language,
+                    note=request.public_note,
+                )
+                authoritative_event.structured_payload = {
+                    "control_type": "continue_campaign_thread",
+                    "prompt_id": prompt.prompt_id,
+                    "public_note": request.public_note,
+                    "continuation_supervised_by_keeper": True,
+                    "scene_transitioned": False,
+                    "clue_revealed": False,
+                    "objective_completed": False,
+                }
+            self._append_audit_log(
+                session,
+                action=AuditActionType.KEEPER_LIVE_CONTROL,
+                actor_id=request.operator_id,
+                subject_id=continuation.continuation_id,
+                current_time=current_time,
+                details={
+                    "control_type": "continue_campaign_thread",
+                    "campaign_memory_source_session_id": request.source_session_id,
+                    "campaign_memory_source_objective_id": (
+                        request.source_objective_id
+                        if thread.public_to_investigators
+                        else None
+                    ),
+                    "prompt_id": prompt.prompt_id,
+                    "visibility_scope": thread.visibility_scope.value,
+                    "public_to_investigators": thread.public_to_investigators,
+                    "rules_reference": CAMPAIGN_THREAD_CONTINUATION_RULE_REFERENCE,
+                    "character_sheet_reference": (
+                        CAMPAIGN_THREAD_CONTINUATION_CHARACTER_SHEET_REFERENCE
+                    ),
+                    "canonical_state_mutated": False,
+                    "character_state_mutated": False,
+                },
+            )
+            session.state_version += 1
+            session.updated_at = current_time
+            self._save_session(
+                session,
+                expected_version=expected_version,
+                reason="keeper_campaign_thread_continued",
+                language=effective_language,
+            )
+        except ConflictError as exc:
+            message = (
+                exc.args[0]
+                if exc.args and isinstance(exc.args[0], str)
+                else self._message("state_conflict", effective_language)
+            )
+            raise ConflictError(
+                build_session_action_error_detail(
+                    code="keeper_campaign_thread_conflict",
+                    message=message,
+                    scope="keeper_campaign_thread_version",
+                    **error_context,
+                )
+            ) from exc
+        except ValueError as exc:
+            message = (
+                exc.args[0]
+                if exc.args and isinstance(exc.args[0], str)
+                else self._message(
+                    "keeper_campaign_thread_invalid",
+                    effective_language,
+                )
+            )
+            raise ValueError(
+                build_session_action_error_detail(
+                    code="keeper_campaign_thread_invalid",
+                    message=message,
+                    scope="keeper_campaign_thread_request",
+                    **error_context,
+                )
+            ) from exc
+        return KeeperCampaignThreadContinuationResponse(
+            message=self._message(
+                "keeper_campaign_thread_continued",
+                effective_language,
+            ),
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            continuation=continuation,
+            prompt=prompt,
+            authoritative_event=authoritative_event,
+        )
+
     def _require_latest_campaign_npc_memory(
         self,
         *,
@@ -30739,6 +30990,16 @@ class SessionService:
             "keeper_campaign_npc_already_present": "{name} 已在当前场景；请使用当前 NPC 状态控件裁定，不要重新套用前案基线。",
             "keeper_campaign_npc_payload_mismatch": "{name} 的回归采用参数与冻结归档不一致；请刷新页面后重试。",
             "keeper_campaign_npc_memory_adopted": "已采用 {name} 的最新前案基线：{stance}；NPC 不会自动出现在当前场景。",
+            "keeper_campaign_thread_memory_missing": "前案交接中找不到未解事项：{objective_id}。",
+            "keeper_campaign_thread_memory_not_latest": "只能续接 {objective_id} 最新一场前案交接中的记录。",
+            "keeper_campaign_thread_session_unavailable": "只有进行中或已暂停的会话才能续接前案未解事项。",
+            "keeper_campaign_thread_unconfirmed": "必须由 Keeper 明确确认把该未解事项加入本案追踪。",
+            "keeper_campaign_thread_already_continued": "该前案未解事项已在本案续接，不能重复创建追踪项。",
+            "keeper_campaign_thread_public_note_required": "公开未解事项续接时必须填写调查员可见的安全说明。",
+            "keeper_campaign_thread_private_note_forbidden": "Keeper-only 未解事项不能附带公开说明。",
+            "keeper_campaign_thread_continued": "已将最新前案未解事项续接为本案 Keeper 追踪项；没有切换场景、揭示线索或修改人物卡。",
+            "keeper_campaign_thread_public_event": "Keeper 确认本案继续追查一条前案线索：{note}",
+            "keeper_campaign_thread_invalid": "前案未解事项续接请求无效。",
             "keeper_npc_social_session_unavailable": "只有进行中或已暂停的会话才能裁定 NPC 互动。",
             "keeper_npc_social_unconfirmed": "请先明确确认这次 NPC 互动裁定。",
             "keeper_npc_social_already_resolved": "这条调查员声明已经完成 NPC 互动裁定，不能重复应用。",
@@ -31258,6 +31519,16 @@ class SessionService:
             "keeper_campaign_npc_already_present": "{name} is already present in the current scene; use the current NPC controls instead of reapplying an archived baseline.",
             "keeper_campaign_npc_payload_mismatch": "The reentry values for {name} no longer match the frozen archive; refresh and try again.",
             "keeper_campaign_npc_memory_adopted": "Adopted the latest archived baseline for {name}: {stance}; the NPC was not placed in the current scene.",
+            "keeper_campaign_thread_memory_missing": "No archived unresolved thread was found for {objective_id}.",
+            "keeper_campaign_thread_memory_not_latest": "Only the latest archived record for {objective_id} can be continued.",
+            "keeper_campaign_thread_session_unavailable": "Archived investigation threads can only be continued in active or paused sessions.",
+            "keeper_campaign_thread_unconfirmed": "The Keeper must explicitly confirm adding this archived thread to the current workflow.",
+            "keeper_campaign_thread_already_continued": "This archived thread is already tracked in the current session.",
+            "keeper_campaign_thread_public_note_required": "Continuing a public thread requires a public-safe investigator note.",
+            "keeper_campaign_thread_private_note_forbidden": "A Keeper-only thread cannot include a public note.",
+            "keeper_campaign_thread_continued": "Continued the latest archived investigation thread as a Keeper workflow item; no scene, clue, or character-sheet state changed.",
+            "keeper_campaign_thread_public_event": "The Keeper confirmed that this case continues an earlier lead: {note}",
+            "keeper_campaign_thread_invalid": "The campaign thread continuation request is invalid.",
             "keeper_npc_social_session_unavailable": "Only active or paused sessions accept NPC interaction rulings.",
             "keeper_npc_social_unconfirmed": "Explicitly confirm this NPC interaction ruling first.",
             "keeper_npc_social_already_resolved": "This investigator declaration already has an NPC interaction ruling and cannot be applied twice.",

@@ -6,6 +6,9 @@ from uuid import NAMESPACE_URL, uuid5
 from coc_runner.application.san_aftermath_workflow import (
     active_san_aftermath_resolutions,
 )
+from coc_runner.application.campaign_thread_continuation import (
+    campaign_thread_prompt_is_open,
+)
 from coc_runner.application.scenario_resolution import (
     collect_scenario_resolution_runtime_blockers,
 )
@@ -463,6 +466,32 @@ def build_campaign_world_memory(
                     public_to_investigators=False,
                 )
             )
+
+    archived_thread_ids = {
+        thread.source_objective_id for thread in unresolved_threads
+    }
+    prompt_by_id = {
+        prompt.prompt_id: prompt
+        for prompt in source_session.progress_state.queued_kp_prompts
+    }
+    for continuation in source_session.campaign_thread_continuations:
+        if continuation.source_objective_id in archived_thread_ids:
+            continue
+        prompt = prompt_by_id.get(continuation.prompt_id)
+        if prompt is None or not campaign_thread_prompt_is_open(prompt):
+            continue
+        unresolved_threads.append(
+            CampaignUnresolvedThreadMemory(
+                source_objective_id=continuation.source_objective_id,
+                text=continuation.thread_text,
+                status=CanonicalObjectiveStatus.ACTIVE,
+                visibility_scope=continuation.visibility_scope,
+                source_scene_title=continuation.source_scene_title,
+                source_beat_title=continuation.source_beat_title,
+                public_to_investigators=continuation.public_to_investigators,
+            )
+        )
+        archived_thread_ids.add(continuation.source_objective_id)
 
     world_time = canonical.world_time_state if canonical is not None else None
     final_scene = scene_by_id.get(canonical_active_scene_id or "")

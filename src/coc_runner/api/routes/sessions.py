@@ -48,6 +48,8 @@ from coc_runner.domain.models import (
     KeeperScenarioResolutionResponse,
     KeeperClueDiscoveryResolutionRequest,
     KeeperClueDiscoveryResolutionResponse,
+    KeeperCampaignThreadContinuationRequest,
+    KeeperCampaignThreadContinuationResponse,
     KeeperGroupSkillCheckResolutionRequest,
     KeeperGroupSkillCheckResolutionResponse,
     KeeperMagicPointRecoveryRequest,
@@ -929,6 +931,35 @@ def resolve_keeper_scenario(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=extract_error_detail(exc),
         ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/campaign-threads/continue",
+    response_model=KeeperCampaignThreadContinuationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def continue_keeper_campaign_thread(
+    session_id: str,
+    request: KeeperCampaignThreadContinuationRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperCampaignThreadContinuationResponse:
+    try:
+        return service.continue_keeper_campaign_thread(session_id, request)
     except PermissionError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

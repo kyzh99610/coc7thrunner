@@ -42,6 +42,7 @@ from coc_runner.domain.canonical_state import (
 )
 from coc_runner.domain.combat import NpcCombatStatus
 from coc_runner.domain.models import (
+    CAMPAIGN_THREAD_CONTINUATION_CATEGORY,
     ActiveSceneObjective,
     BeatConsequence,
     BeatCondition,
@@ -1666,7 +1667,12 @@ def build_npc_runtime_state(
 def build_threat_clock_state(progress_state: ScenarioProgressState) -> ThreatClockState:
     return ThreatClockState(
         pressure_level=len(
-            [prompt for prompt in progress_state.queued_kp_prompts if prompt.status.value in {"pending", "acknowledged"}]
+            [
+                prompt
+                for prompt in progress_state.queued_kp_prompts
+                if prompt.status.value in {"pending", "acknowledged"}
+                and prompt.category != CAMPAIGN_THREAD_CONTINUATION_CATEGORY
+            ]
         ),
         threat_level=len([objective for objective in progress_state.active_scene_objectives if not objective.resolved]),
         countdown_segments=max(

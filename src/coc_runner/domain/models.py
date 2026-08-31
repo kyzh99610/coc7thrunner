@@ -305,6 +305,9 @@ class KeeperPromptPriority(StrEnum):
     HIGH = "high"
 
 
+CAMPAIGN_THREAD_CONTINUATION_CATEGORY = "campaign_continuity"
+
+
 class ObjectiveOrigin(StrEnum):
     SCENE = "scene"
     BEAT_FALLBACK = "beat_fallback"
@@ -1604,6 +1607,57 @@ class CampaignUnresolvedThreadMemory(BaseModel):
         if value is None:
             return None
         return _normalize_campaign_memory_text(value)
+
+
+class CampaignThreadContinuationRecord(BaseModel):
+    continuation_id: str = Field(
+        default_factory=lambda: f"campaign-thread-continuation-{uuid4().hex}",
+        min_length=1,
+        max_length=96,
+    )
+    source_session_id: str = Field(
+        min_length=9,
+        max_length=80,
+        pattern=r"^session-[A-Za-z0-9._-]+$",
+    )
+    source_objective_id: str = Field(min_length=1, max_length=160)
+    prompt_id: str = Field(min_length=1, max_length=120)
+    thread_text: str = Field(min_length=1, max_length=600)
+    visibility_scope: CanonicalVisibilityScope
+    source_scene_title: str | None = Field(default=None, min_length=1, max_length=120)
+    source_beat_title: str | None = Field(default=None, min_length=1, max_length=120)
+    public_to_investigators: bool = False
+    public_note: str | None = Field(default=None, min_length=1, max_length=300)
+    adopted_by_operator_id: str = Field(min_length=1, max_length=80)
+    adopted_at: datetime = Field(default_factory=utc_now)
+    rules_reference: str = Field(min_length=1, max_length=240)
+    character_sheet_reference: str = Field(min_length=1, max_length=240)
+
+    @field_validator(
+        "thread_text",
+        "source_scene_title",
+        "source_beat_title",
+        "public_note",
+        mode="before",
+    )
+    @classmethod
+    def normalize_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _normalize_campaign_memory_text(value)
+
+    @model_validator(mode="after")
+    def validate_public_boundary(self) -> "CampaignThreadContinuationRecord":
+        expected_public = self.visibility_scope == CanonicalVisibilityScope.PUBLIC
+        if self.public_to_investigators != expected_public:
+            raise ValueError(
+                "campaign thread public flag must match its archived visibility"
+            )
+        if expected_public and self.public_note is None:
+            raise ValueError("public campaign thread continuation requires a public note")
+        if not expected_public and self.public_note is not None:
+            raise ValueError("private campaign thread continuation cannot include a public note")
+        return self
 
 
 class CampaignWorldMemory(BaseModel):
@@ -3781,6 +3835,10 @@ class SessionState(BaseModel):
         default_factory=list,
         max_length=100,
     )
+    campaign_thread_continuations: list[CampaignThreadContinuationRecord] = Field(
+        default_factory=list,
+        max_length=128,
+    )
     progress_state: ScenarioProgressState = Field(default_factory=ScenarioProgressState)
     canonical_state: CanonicalWorldState | None = None
     behavior_memory: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
@@ -3811,6 +3869,22 @@ class SessionState(BaseModel):
             raise ValueError("campaign world memory sequence numbers must be unique")
         if sequence_numbers != sorted(sequence_numbers):
             raise ValueError("campaign world memory history must be sequence ordered")
+        return values
+
+    @field_validator("campaign_thread_continuations")
+    @classmethod
+    def validate_campaign_thread_continuations(
+        cls,
+        values: list[CampaignThreadContinuationRecord],
+    ) -> list[CampaignThreadContinuationRecord]:
+        source_keys = [
+            (value.source_session_id, value.source_objective_id) for value in values
+        ]
+        prompt_ids = [value.prompt_id for value in values]
+        if len(source_keys) != len(set(source_keys)):
+            raise ValueError("campaign thread continuation sources must be unique")
+        if len(prompt_ids) != len(set(prompt_ids)):
+            raise ValueError("campaign thread continuation prompt ids must be unique")
         return values
 
     @model_validator(mode="after")
@@ -3880,6 +3954,9 @@ class InvestigatorView(BaseModel):
         exclude_if=lambda value: value is None,
     )
     keeper_campaign_world_memory_history: list[CampaignWorldMemory] = Field(
+        default_factory=list
+    )
+    keeper_campaign_thread_continuations: list[CampaignThreadContinuationRecord] = Field(
         default_factory=list
     )
     behavior_memory_by_actor: dict[str, list[BehaviorPrecedent]] = Field(default_factory=dict)
@@ -6812,6 +6889,38 @@ class KeeperNpcStateResponse(BaseModel):
     npc_id: str
     npc_name: str
     npc_state: NpcRuntimeState
+    authoritative_event: SessionEvent
+
+
+class KeeperCampaignThreadContinuationRequest(KeeperLiveControlRequest):
+    expected_state_version: int = Field(ge=1)
+    source_session_id: str = Field(
+        min_length=9,
+        max_length=80,
+        pattern=r"^session-[A-Za-z0-9._-]+$",
+    )
+    source_objective_id: str = Field(min_length=1, max_length=160)
+    public_note: str | None = Field(default=None, min_length=1, max_length=300)
+    continuation_confirmed: bool
+
+    @field_validator("source_objective_id", "public_note")
+    @classmethod
+    def normalize_campaign_thread_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = " ".join(value.split())
+        if not normalized:
+            raise ValueError("campaign thread continuation text must not be blank")
+        return normalized
+
+
+class KeeperCampaignThreadContinuationResponse(BaseModel):
+    message: str
+    session_id: str
+    state_version: int
+    language_preference: LanguagePreference
+    continuation: CampaignThreadContinuationRecord
+    prompt: QueuedKPPrompt
     authoritative_event: SessionEvent
 
 

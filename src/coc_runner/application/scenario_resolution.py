@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from coc_runner.application.campaign_thread_continuation import (
+    CAMPAIGN_THREAD_CONTINUATION_CATEGORY,
+)
 from coc_runner.application.clue_share_workflow import pending_clue_share_requests
 from coc_runner.application.combined_skill_check_workflow import (
     pending_combined_skill_check_prompts,
@@ -60,8 +63,15 @@ def collect_scenario_resolution_runtime_blockers(
         blockers.append("open_push_check")
     if pending_clue_share_requests(session.authoritative_actions):
         blockers.append("pending_clue_share_request")
+    continuation_prompt_ids = {
+        continuation.prompt_id for continuation in session.campaign_thread_continuations
+    }
     if any(
         prompt.status in {KeeperPromptStatus.PENDING, KeeperPromptStatus.ACKNOWLEDGED}
+        and not (
+            prompt.category == CAMPAIGN_THREAD_CONTINUATION_CATEGORY
+            and prompt.prompt_id in continuation_prompt_ids
+        )
         for prompt in session.progress_state.queued_kp_prompts
     ):
         blockers.append("active_keeper_prompt")

@@ -290,6 +290,7 @@ from coc_runner.domain.models import (
     KEEPER_SAN_AFTERMATH_CLEAR_ACTION_TYPE,
     KEEPER_SAN_AFTERMATH_RESOLUTION_ACTION_TYPE,
     KeeperClueDiscoveryResolutionRequest,
+    KeeperCampaignThreadContinuationRequest,
     KeeperClueRevealRequest,
     KeeperCharacterStateAdjustmentRequest,
     KeeperInventoryAdjustmentRequest,
@@ -18446,6 +18447,156 @@ def _render_keeper_campaign_npc_reentry(snapshot: dict[str, Any]) -> str:
     """
 
 
+def _render_keeper_campaign_thread_continuation(snapshot: dict[str, Any]) -> str:
+    history = [
+        memory
+        for memory in snapshot.get("campaign_world_memory_history") or []
+        if isinstance(memory, dict)
+    ]
+    if not history:
+        return ""
+
+    latest_memory = history[-1]
+    latest_threads: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for thread in latest_memory.get("unresolved_threads") or []:
+        if not isinstance(thread, dict):
+            continue
+        objective_id = str(thread.get("source_objective_id") or "")
+        if objective_id:
+            latest_threads[objective_id] = (latest_memory, thread)
+    if not latest_threads:
+        return ""
+
+    continuations = [
+        item
+        for item in snapshot.get("campaign_thread_continuations") or []
+        if isinstance(item, dict)
+    ]
+    prompts = {
+        str(prompt.get("prompt_id") or ""): prompt
+        for prompt in (snapshot.get("progress_state") or {}).get("queued_kp_prompts") or []
+        if isinstance(prompt, dict) and str(prompt.get("prompt_id") or "")
+    }
+    session_id = str(snapshot.get("session_id") or "")
+    operator_id = _keeper_operator_id(snapshot)
+    state_version = int(snapshot.get("state_version") or 0)
+    session_status = str(snapshot.get("status") or "")
+    active_statuses = {SessionStatus.ACTIVE.value, SessionStatus.PAUSED.value}
+    cards: list[str] = []
+
+    for objective_id, (campaign_memory, thread) in latest_threads.items():
+        source_session_id = str(campaign_memory.get("source_session_id") or "")
+        thread_text = str(thread.get("text") or "未命名未解事项")
+        is_public = bool(thread.get("public_to_investigators"))
+        source_scene_title = str(thread.get("source_scene_title") or "")
+        source_beat_title = str(thread.get("source_beat_title") or "")
+        existing = next(
+            (
+                item
+                for item in continuations
+                if str(item.get("source_session_id") or "") == source_session_id
+                and str(item.get("source_objective_id") or "") == objective_id
+            ),
+            None,
+        )
+
+        if existing is not None:
+            prompt_id = str(existing.get("prompt_id") or "")
+            prompt_status = str((prompts.get(prompt_id) or {}).get("status") or "missing")
+            status_copy = {
+                "pending": ("本案正在追踪", "success"),
+                "acknowledged": ("Keeper 已确认跟进", "success"),
+                "completed": ("本案已完成", "success"),
+                "dismissed": ("本案已放弃", "warn"),
+            }.get(prompt_status, ("追踪记录需复核", "danger"))
+            status_label = (
+                f'<span class="tag {status_copy[1]}">{status_copy[0]}</span>'
+            )
+            action_html = f"""
+              <div class="callout {'success' if prompt_status in {'pending', 'acknowledged', 'completed'} else 'warning'}">
+                <strong>已经过 Keeper 明确续接</strong>
+                <p>当前追踪状态：{escape(prompt_status)}；可在现有 Keeper prompt 控件中确认、完成或放弃，不会重复创建。</p>
+              </div>
+            """
+        elif session_status not in active_statuses:
+            status_label = '<span class="tag warn">等待会话开始</span>'
+            action_html = (
+                '<div class="callout warning"><strong>当前不可续接</strong>'
+                "<p>请先由 Keeper 开始或恢复会话。planned/completed 会话不会新增前案追踪项。</p></div>"
+            )
+        else:
+            status_label = '<span class="tag success">可由 Keeper 续接</span>'
+            public_note_field = ""
+            if is_public:
+                public_note_field = """
+                  <label>
+                    给调查员的公开说明
+                    <textarea name="public_note" maxlength="300" required
+                      placeholder="只写调查员可知的续查方向；不要复制 Keeper-only 备注。"></textarea>
+                  </label>
+                """
+            else:
+                public_note_field = (
+                    '<p class="helper">该事项在前案结案时仍为 Keeper-only；续接后只进入 Keeper workflow，不能附带公开说明。</p>'
+                )
+            action_html = f"""
+              <form class="stack-form" method="post" action="/app/sessions/{escape(session_id)}/keeper/campaign-threads/continue">
+                <input type="hidden" name="operator_id" value="{escape(operator_id, quote=True)}" />
+                <input type="hidden" name="expected_state_version" value="{escape(str(state_version), quote=True)}" />
+                <input type="hidden" name="source_session_id" value="{escape(source_session_id, quote=True)}" />
+                <input type="hidden" name="source_objective_id" value="{escape(objective_id, quote=True)}" />
+                {public_note_field}
+                <label class="checkline">
+                  <input type="checkbox" name="continuation_confirmed" value="true" required />
+                  我确认把最新前案未解事项加入本案 Keeper 追踪；这不会切换场景、解锁 gate、揭示线索、完成 objective 或修改人物卡。
+                </label>
+                <button class="button-button" type="submit">续接为本案追踪项</button>
+              </form>
+            """
+
+        source_details = [
+            f"来源场次：<code>{escape(source_session_id)}</code>",
+            f"调查员可见性：{'已公开' if is_public else 'Keeper-only'}",
+        ]
+        if source_scene_title:
+            source_details.append(f"前案场景：{escape(source_scene_title)}")
+        if source_beat_title:
+            source_details.append(f"前案节点：{escape(source_beat_title)}")
+        cards.append(
+            f"""
+            <article class="list-card keeper-campaign-thread-continuation">
+              <div class="list-head">
+                <div>
+                  <p class="eyebrow">前案未解 · {escape(str(campaign_memory.get('scenario_title') or '前案'))}</p>
+                  <h3>{escape(thread_text)}</h3>
+                </div>
+                {status_label}
+              </div>
+              <ul class="meta-list">{''.join(f'<li>{item}</li>' for item in source_details)}</ul>
+              {action_html}
+            </article>
+            """
+        )
+
+    return f"""
+      <section id="keeper-campaign-thread-continuation" class="surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Keeper-supervised open case threads</p>
+            <h2>前案未解事项续接</h2>
+            <p>把 Keeper 明确选择的最新前案问题加入当前 workflow；完成或放弃后不会继续滚入下一场。</p>
+          </div>
+          <span class="tag warn">不会自动推进模组</span>
+        </div>
+        <div class="card-list">{''.join(cards)}</div>
+        <div class="callout warning">
+          <strong>世界连续性与人物卡分离</strong>
+          <p>规则依据：<code>COC7th核心规则书v1.2.1.pdf</code> 第 10 章由 Keeper 主持谜题并作最终裁定；<code>COC七版规则空白卡.xlsx</code> 中 HP、SAN、MP、Luck、技能、状态、资产与随身物品不会被本操作修改。</p>
+        </div>
+      </section>
+    """
+
+
 def _active_san_aftermath_payloads(
     actions: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -18755,6 +18906,7 @@ def _render_keeper_workspace_page(
         + _render_keeper_campaign_memory(snapshot)
         + _render_keeper_campaign_world_memory(snapshot)
         + _render_keeper_campaign_npc_reentry(snapshot)
+        + _render_keeper_campaign_thread_continuation(snapshot)
         + (
             '<details class="surface collapsible-surface">'
             '<summary class="collapsible-summary"><div>'
@@ -29909,6 +30061,56 @@ async def web_app_keeper_update_npc_state(
             notice=response.message,
             action_result={
                 "kind": "keeper_npc_state",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/campaign-threads/continue",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_continue_campaign_thread(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.continue_keeper_campaign_thread(
+            session_id,
+            KeeperCampaignThreadContinuationRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                source_session_id=(
+                    _normalize_form_text(form.get("source_session_id")) or ""
+                ),
+                source_objective_id=(
+                    _normalize_form_text(form.get("source_objective_id")) or ""
+                ),
+                public_note=_normalize_form_text(form.get("public_note")) or None,
+                continuation_confirmed=(
+                    _normalize_form_text(form.get("continuation_confirmed"))
+                    == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "keeper_campaign_thread_continuation",
                 "payload": response.model_dump(mode="json"),
             },
         )
