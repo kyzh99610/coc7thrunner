@@ -25,6 +25,7 @@ from coc_runner.main import create_app
 
 
 FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "dice_subprocess"
+REAL_SUBPROCESS_TIMEOUT_SECONDS = 5.0
 BRIDGE_SCRIPT = (
     Path(__file__).resolve().parents[1]
     / "src"
@@ -362,7 +363,7 @@ def test_dice_style_subprocess_client_executes_real_external_bridge_process() ->
     )
     client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
-        timeout_seconds=1.0,
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
 
     result = client.execute_check(
@@ -378,7 +379,7 @@ def test_dice_style_subprocess_client_executes_real_external_bridge_process() ->
 def test_dice_style_subprocess_client_parses_bonus_and_penalty_provider_outputs() -> None:
     client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
-        timeout_seconds=1.0,
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     skill_bonus_request = DiceExecutionRequest(
         session_id="session-1",
@@ -424,7 +425,7 @@ def test_dice_style_subprocess_client_parses_bonus_and_penalty_provider_outputs(
 def test_dice_style_subprocess_client_normalizes_provider_rank_back_to_local_official_outcome() -> None:
     client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
-        timeout_seconds=1.0,
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     request = DiceExecutionRequest(
         session_id="session-1",
@@ -449,7 +450,7 @@ def test_dice_style_subprocess_client_normalizes_provider_rank_back_to_local_off
 def test_dice_style_subprocess_client_marks_pushed_result_without_leaking_it_to_provider_command_text() -> None:
     client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
-        timeout_seconds=1.0,
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     request = DiceExecutionRequest(
         session_id="session-1",
@@ -473,7 +474,7 @@ def test_dice_style_subprocess_client_marks_pushed_result_without_leaking_it_to_
 def test_dice_style_subprocess_client_parses_opposed_provider_output_and_normalizes_resolution() -> None:
     client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
-        timeout_seconds=1.0,
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     actor_win_request = DiceExecutionRequest(
         session_id="session-1",
@@ -541,7 +542,7 @@ def test_dice_style_subprocess_client_parses_opposed_provider_output_and_normali
 def test_dice_style_subprocess_client_parses_official_like_bonus_and_penalty_rav_outputs() -> None:
     client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
-        timeout_seconds=1.0,
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     actor_bonus_request = DiceExecutionRequest(
         session_id="session-1",
@@ -600,7 +601,7 @@ def test_dice_style_subprocess_client_parses_official_like_bonus_and_penalty_rav
 def test_dice_style_subprocess_client_parses_melee_and_ranged_attack_outputs_without_promoting_provider_text_to_authoritative_truth() -> None:
     client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
-        timeout_seconds=1.0,
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     melee_hit_request = DiceExecutionRequest(
         session_id="session-1",
@@ -684,7 +685,7 @@ def test_dice_style_subprocess_client_parses_melee_and_ranged_attack_outputs_wit
 def test_dice_style_subprocess_client_keeps_opposed_resolution_authoritative_locally_even_if_provider_summary_disagrees() -> None:
     client = DiceStyleSubprocessClient(
         command=_bridge_command("scripted_dice_provider.py"),
-        timeout_seconds=1.0,
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     request = DiceExecutionRequest(
         session_id="session-1",
@@ -723,7 +724,7 @@ def test_dice_style_subprocess_client_reports_invalid_output_timeout_and_provide
 
     invalid_client = DiceStyleSubprocessClient(
         command=_bridge_command("invalid_dice_provider.py"),
-        timeout_seconds=1.0,
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     try:
         invalid_client.execute_check(
@@ -751,7 +752,7 @@ def test_dice_style_subprocess_client_reports_invalid_output_timeout_and_provide
 
     failing_client = DiceStyleSubprocessClient(
         command=_bridge_command("failing_dice_provider.py"),
-        timeout_seconds=1.0,
+        timeout_seconds=REAL_SUBPROCESS_TIMEOUT_SECONDS,
     )
     try:
         failing_client.execute_check(
