@@ -11477,6 +11477,56 @@ def _render_public_scenario_resolution(payload: object) -> str:
     """
 
 
+def _render_public_campaign_continuity(snapshot: dict[str, Any]) -> str:
+    continuity = snapshot.get("continuity")
+    if not isinstance(continuity, dict):
+        return ""
+
+    previous_session_id = str(continuity.get("previous_session_id") or "").strip()
+    previous_scenario_title = str(
+        continuity.get("previous_scenario_title") or "上一场调查"
+    ).strip()
+    conclusion_title = str(
+        continuity.get("previous_conclusion_title") or "上一场已由 Keeper 收束"
+    ).strip()
+    outcome = str(continuity.get("previous_outcome") or "keeper_confirmed").strip()
+    public_epilogue = str(
+        continuity.get("previous_public_epilogue")
+        or "该旧快照没有保存可展示的公开结局正文。"
+    ).strip()
+    public_follow_up_hook = str(
+        continuity.get("previous_public_follow_up_hook") or ""
+    ).strip()
+    sequence_number = str(continuity.get("sequence_number") or "—")
+    source_recap_link = (
+        f'<a class="button-link ghost" href="/app/sessions/{escape(previous_session_id, quote=True)}/recap">'
+        "查看上一场公开回顾</a>"
+        if previous_session_id
+        else ""
+    )
+    return f"""
+      <section id="public-campaign-continuity" class="surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Campaign continuity · 玩家可见</p>
+            <h2>上一场公开回顾</h2>
+            <p>只承接 Keeper 已确认的公开结局，不公开任何调查员个人线索或 Keeper 私密备注。</p>
+          </div>
+          <span class="tag success">连续团第 {escape(sequence_number)} 场</span>
+        </div>
+        <article class="list-card">
+          <div class="list-head">
+            <h3>{escape(previous_scenario_title)} · {escape(conclusion_title)}</h3>
+            <span class="tag">{escape(outcome)}</span>
+          </div>
+          <p>{escape(public_epilogue)}</p>
+          {f'<p class="meta-line"><strong>公开后续：</strong>{escape(public_follow_up_hook)}</p>' if public_follow_up_hook else ''}
+          {source_recap_link}
+        </article>
+      </section>
+    """
+
+
 def _render_session_overview_human_surface(
     *,
     session_id: str,
@@ -18027,6 +18077,63 @@ def _render_keeper_first_turn_human_surface(
     """
 
 
+def _render_keeper_campaign_memory(snapshot: dict[str, Any]) -> str:
+    participants = [
+        participant
+        for participant in snapshot.get("participants") or []
+        if isinstance(participant, dict)
+    ]
+    participant_by_id = _participant_map(participants)
+    actor_cards: list[str] = []
+    for investigator in _human_investigators(
+        participants,
+        keeper_id=snapshot.get("keeper_id"),
+    ):
+        actor_id = str(investigator.get("actor_id") or "")
+        state = (snapshot.get("character_states") or {}).get(actor_id)
+        if not isinstance(state, dict):
+            continue
+        history = [
+            memory
+            for memory in state.get("case_memory_history") or []
+            if isinstance(memory, dict)
+        ]
+        if not history:
+            continue
+        display_name = str(
+            (participant_by_id.get(actor_id) or {}).get("display_name")
+            or actor_id
+            or "调查员"
+        )
+        actor_cards.append(
+            f"""
+            <article class="list-card keeper-case-memory-actor">
+              <div class="list-head">
+                <h3>{escape(display_name)} 的案件记忆</h3>
+                <span class="tag">{escape(str(len(history)))} 场</span>
+              </div>
+              <div class="card-list">{_render_case_memory_cards(history, limit=5, include_source_recap_link=True)}</div>
+            </article>
+            """
+        )
+    if not actor_cards:
+        return ""
+    return f"""
+      <section id="keeper-campaign-memory" class="surface">
+        <div class="surface-header">
+          <div>
+            <p class="eyebrow">Keeper-only campaign continuity</p>
+            <h2>跨场案件记忆</h2>
+            <p>按调查员分别查看结案时已知的安全摘要，便于下一场保持推理连续性。</p>
+          </div>
+          <span class="tag warn">不要跨角色公开个人记忆</span>
+        </div>
+        <div class="card-list">{''.join(actor_cards)}</div>
+        <p class="helper">这里只显示结构化归档摘要；不复制旧 clue ID、Keeper note、秘密引用或原始 provider 内容。</p>
+      </section>
+    """
+
+
 def _active_san_aftermath_payloads(
     actions: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -18333,6 +18440,7 @@ def _render_keeper_workspace_page(
             snapshot=snapshot,
             keeper_view=keeper_view,
         )
+        + _render_keeper_campaign_memory(snapshot)
         + (
             '<details class="surface collapsible-surface">'
             '<summary class="collapsible-summary"><div>'
@@ -21938,6 +22046,76 @@ def _render_investigator_inventory_summary(
     """
 
 
+def _render_case_memory_cards(
+    history: list[dict[str, Any]],
+    *,
+    limit: int,
+    include_source_recap_link: bool,
+) -> str:
+    cards: list[str] = []
+    for memory in reversed(history[-limit:]):
+        known_clues = [
+            clue
+            for clue in memory.get("known_clues") or []
+            if isinstance(clue, dict)
+        ]
+        clue_rows = "".join(
+            f"""
+            <li>
+              <span class="tag {'success' if clue.get('shared_with_party') else ''}">{'队伍共享' if clue.get('shared_with_party') else '个人记忆'}</span>
+              <strong>{escape(str(clue.get('title') or '未命名线索'))}</strong>
+              <span>{escape(_excerpt(clue.get('summary'), limit=420))}</span>
+            </li>
+            """
+            for clue in known_clues
+        )
+        follow_up = str(memory.get("public_follow_up_hook") or "").strip()
+        source_session_id = str(memory.get("source_session_id") or "").strip()
+        source_link = (
+            f'<a class="button-link ghost" href="/app/sessions/{escape(source_session_id, quote=True)}/recap">查看该场公开回顾</a>'
+            if source_session_id and include_source_recap_link
+            else ""
+        )
+        cards.append(
+            f"""
+            <article class="list-card case-memory-card">
+              <div class="list-head">
+                <h4>第 {escape(str(memory.get('campaign_sequence_number') or '—'))} 场 · {escape(str(memory.get('scenario_title') or '未命名案件'))}</h4>
+                <span class="tag">{escape(str(memory.get('outcome') or 'keeper_confirmed'))}</span>
+              </div>
+              <p><strong>{escape(str(memory.get('conclusion_title') or 'Keeper 已收束'))}</strong></p>
+              <p>{escape(str(memory.get('public_epilogue') or ''))}</p>
+              {f'<p class="meta-line"><strong>公开后续：</strong>{escape(follow_up)}</p>' if follow_up else ''}
+              <h5>该调查员在本场已知的线索</h5>
+              <ul class="meta-list case-memory-clues">{clue_rows or '<li>该场没有归档到此调查员名下的已知线索。</li>'}</ul>
+              {source_link}
+            </article>
+            """
+        )
+    return "".join(cards)
+
+
+def _render_investigator_case_memory(
+    own_character_state: dict[str, Any],
+) -> str:
+    history = [
+        memory
+        for memory in own_character_state.get("case_memory_history") or []
+        if isinstance(memory, dict)
+    ]
+    if not history:
+        return ""
+    return f"""
+      <article id="investigator-case-memory" class="investigator-first-turn-card">
+        <p class="eyebrow">仅你与 Keeper 可见</p>
+        <h3>往期案件记忆</h3>
+        <p>保留你在结案时实际知道的公开与个人线索；不会带入其他调查员的私密发现。</p>
+        <div class="card-list">{_render_case_memory_cards(history, limit=8, include_source_recap_link=False)}</div>
+        <p class="helper">这些记录不会把旧 clue ID 或旧场景状态写进新案件，也不会自动改变当前线索归属。</p>
+      </article>
+    """
+
+
 def _render_investigator_financial_summary(
     own_character_state: dict[str, Any],
 ) -> str:
@@ -22177,6 +22355,7 @@ def _render_investigator_first_turn_human_surface(
           {_render_investigator_turn_status(view, viewer_id=viewer_id)}
           {_render_investigator_financial_summary(own_character_state)}
           {_render_investigator_inventory_summary(own_character_state)}
+          {_render_investigator_case_memory(own_character_state)}
           <article id="investigator-known-information" class="investigator-first-turn-card">
             <p class="eyebrow">可见线索</p>
             <h3>你已知的信息</h3>
@@ -23285,6 +23464,7 @@ def _render_recap_page(
                 ("旧版回顾", f"/playtest/sessions/{session_id}/recap", ""),
             ],
         )
+        + _render_public_campaign_continuity(snapshot)
         + _render_public_recap_human_surface(snapshot=snapshot)
         + f"""
         <details id="session-keeper-private-notes" class="surface collapsible-surface">

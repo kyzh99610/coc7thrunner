@@ -10,7 +10,14 @@ from coc_runner.application.session_continuity import (
     FOLLOW_UP_RULE_REFERENCE,
     collect_follow_up_session_blockers,
 )
-from coc_runner.domain.models import SessionStatus, UpdateSessionLifecycleRequest, ViewerRole
+from coc_runner.domain.models import (
+    ClueProgressState,
+    SessionContinuityRecord,
+    SessionStatus,
+    UpdateSessionLifecycleRequest,
+    ViewerRole,
+    VisibilityScope,
+)
 from coc_runner.domain.scenario_examples import (
     blackout_clinic_payload,
     build_fog_harbor_bells_scenario,
@@ -21,6 +28,10 @@ from tests.helpers import make_participant
 
 KEEPER_ID = "keeper-follow-up"
 FULL_CONCLUSION_ID = "conclusion.fog_harbor_resolved"
+PRIVATE_CLUE_ID = "clue.fog_harbor_footprints"
+SHARED_CLUE_ID = "clue.fog_harbor_unsent_message"
+KEEPER_ONLY_CLUE_ID = "clue.fog_harbor_missing_ledger_page"
+UNDISCOVERED_CLUE_ID = "clue.fog_harbor_tide_mechanism"
 
 
 def _participants(*, include_ai: bool = True) -> list[dict]:
@@ -77,29 +88,56 @@ def _seed_authoritative_character_state(client: TestClient, session_id: str) -> 
     session = service.repository.get(session_id)
     assert session is not None
     expected_version = session.state_version
-    state = session.character_states["investigator-1"]
-    state.current_hit_points = 7
-    state.current_magic_points = 8
-    state.current_sanity = 44
-    state.current_luck = 31
-    state.skill_baseline["手枪"] = 67
-    state.skill_baseline["侦查"] = 66
-    state.inventory = ["黄铜钥匙", "折叠相机"]
-    state.status_effects = ["重伤"]
-    state.temporary_conditions = ["脚踝扭伤"]
-    state.heavy_wound_active = True
-    state.private_notes = ["跨场私密治疗备注"]
-    state.clue_ids = ["clue.fog_harbor.footprints"]
-    state.secret_state_refs = ["secret.fog_harbor.keeper-only"]
-    weapon = state.weapon_states["weapon.follow-up-pistol"]
+    first_state = session.character_states["investigator-1"]
+    second_state = session.character_states["investigator-2"]
+    first_state.current_hit_points = 7
+    first_state.current_magic_points = 8
+    first_state.current_sanity = 44
+    first_state.current_luck = 31
+    first_state.skill_baseline["手枪"] = 67
+    first_state.skill_baseline["侦查"] = 66
+    first_state.inventory = ["黄铜钥匙", "折叠相机"]
+    first_state.status_effects = ["重伤"]
+    first_state.temporary_conditions = ["脚踝扭伤"]
+    first_state.heavy_wound_active = True
+    first_state.private_notes = ["跨场私密治疗备注"]
+    first_state.clue_ids = [
+        PRIVATE_CLUE_ID,
+        SHARED_CLUE_ID,
+        KEEPER_ONLY_CLUE_ID,
+        UNDISCOVERED_CLUE_ID,
+    ]
+    second_state.clue_ids = [SHARED_CLUE_ID]
+    first_state.secret_state_refs = ["secret.fog_harbor.keeper-only"]
+    for clue in session.scenario.clues:
+        if clue.clue_id == PRIVATE_CLUE_ID:
+            clue.status = ClueProgressState.PRIVATE_TO_ACTOR
+            clue.visibility_scope = VisibilityScope.INVESTIGATOR_PRIVATE
+            clue.visible_to = ["investigator-1"]
+            clue.discovered_by = ["investigator-1"]
+            clue.owner_actor_ids = ["investigator-1"]
+        elif clue.clue_id == SHARED_CLUE_ID:
+            clue.status = ClueProgressState.SHARED_WITH_PARTY
+            clue.visibility_scope = VisibilityScope.SHARED_CLUE
+            clue.visible_to = ["investigator-1", "investigator-2"]
+            clue.discovered_by = ["investigator-1", "investigator-2"]
+            clue.owner_actor_ids = ["investigator-1", "investigator-2"]
+        elif clue.clue_id == KEEPER_ONLY_CLUE_ID:
+            clue.status = ClueProgressState.DISCOVERED
+            clue.visibility_scope = VisibilityScope.KP_ONLY
+            clue.visible_to = []
+            clue.discovered_by = [KEEPER_ID]
+            clue.owner_actor_ids = []
+    weapon = first_state.weapon_states["weapon.follow-up-pistol"]
     weapon.loaded_ammo = 3
     weapon.reserve_ammo = 9
     weapon.malfunctioned = True
     weapon.aimed_target_npc_id = "npc.fog_harbor.he"
-    assert state.financial_state is not None
-    state.financial_state.current_cash_cents = 1234
-    state.financial_state.other_assets_cents = 45600
-    state.last_updated_at = datetime.now(timezone.utc)
+    assert first_state.financial_state is not None
+    first_state.financial_state.current_cash_cents = 1234
+    first_state.financial_state.other_assets_cents = 45600
+    first_state.last_updated_at = datetime.now(timezone.utc)
+    second_state.last_updated_at = datetime.now(timezone.utc)
     session.state_version += 1
     session.updated_at = datetime.now(timezone.utc)
     service.repository.save(
@@ -138,6 +176,51 @@ def _follow_up_payload(source: dict, *, scenario: dict | None = None) -> dict:
     }
 
 
+def _second_case_scenario_payload() -> dict:
+    payload = build_fog_harbor_bells_scenario().model_dump(mode="json")
+    payload["scenario_id"] = "scenario.fog_harbor_return"
+    payload["title"] = "雾港余波"
+    for clue in payload["clues"]:
+        if clue["clue_id"] == PRIVATE_CLUE_ID:
+            clue["title"] = "封存室铜屑"
+            clue["text"] = "封存室门轴里卡着新鲜铜屑，纹路只与昨夜更换的锁芯吻合。"
+        elif clue["clue_id"] == SHARED_CLUE_ID:
+            clue["title"] = "雨夜值班簿"
+            clue["text"] = "两名调查员共同核对的值班簿记录了封存室断电前后的出入时间。"
+    return payload
+
+
+def _seed_second_case_clues(client: TestClient, session_id: str) -> None:
+    service = client.app.state.session_service
+    session = service.repository.get(session_id)
+    assert session is not None
+    expected_version = session.state_version
+    first_state = session.character_states["investigator-1"]
+    second_state = session.character_states["investigator-2"]
+    first_state.clue_ids = [SHARED_CLUE_ID]
+    second_state.clue_ids = [PRIVATE_CLUE_ID, SHARED_CLUE_ID]
+    for clue in session.scenario.clues:
+        if clue.clue_id == PRIVATE_CLUE_ID:
+            clue.status = ClueProgressState.PRIVATE_TO_ACTOR
+            clue.visibility_scope = VisibilityScope.INVESTIGATOR_PRIVATE
+            clue.visible_to = ["investigator-2"]
+            clue.discovered_by = ["investigator-2"]
+            clue.owner_actor_ids = ["investigator-2"]
+        elif clue.clue_id == SHARED_CLUE_ID:
+            clue.status = ClueProgressState.SHARED_WITH_PARTY
+            clue.visibility_scope = VisibilityScope.SHARED_CLUE
+            clue.visible_to = ["investigator-1", "investigator-2"]
+            clue.discovered_by = ["investigator-1", "investigator-2"]
+            clue.owner_actor_ids = ["investigator-1", "investigator-2"]
+    session.state_version += 1
+    session.updated_at = datetime.now(timezone.utc)
+    service.repository.save(
+        session,
+        reason="test_follow_up_second_case_clues",
+        expected_version=expected_version,
+    )
+
+
 def test_follow_up_carries_long_term_sheet_state_and_resets_scenario_state(
     client: TestClient,
 ) -> None:
@@ -172,6 +255,25 @@ def test_follow_up_carries_long_term_sheet_state_and_resets_scenario_state(
     assert continuity["confirmed_by_operator_id"] == KEEPER_ID
     assert continuity["rules_reference"] == FOLLOW_UP_RULE_REFERENCE
     assert continuity["character_sheet_reference"] == FOLLOW_UP_CHARACTER_SHEET_REFERENCE
+    assert continuity["previous_conclusion_title"] == "钟声止于退潮"
+    assert continuity["previous_outcome"] == "resolved"
+    assert (
+        continuity["previous_public_epilogue"]
+        == "调查员保住了已核验的证据，准备前往下一处调查地点。"
+    )
+    assert "外港仓库暗号" in continuity["previous_public_follow_up_hook"]
+    legacy_continuity = dict(continuity)
+    for field_name in (
+        "previous_conclusion_title",
+        "previous_outcome",
+        "previous_public_epilogue",
+        "previous_public_follow_up_hook",
+    ):
+        legacy_continuity.pop(field_name)
+    assert (
+        SessionContinuityRecord.model_validate(legacy_continuity).previous_session_id
+        == source_id
+    )
 
     state = child["character_states"]["investigator-1"]
     assert (
@@ -202,7 +304,44 @@ def test_follow_up_carries_long_term_sheet_state_and_resets_scenario_state(
     assert participant["character"]["skills"]["手枪"] == 67
     assert participant["character"]["starting_luck"] == 31
     assert participant["character"]["weapons"][0]["card_skill_value"] == 67
-    assert json.dumps(service.snapshot_session(source_id), ensure_ascii=False, sort_keys=True) == source_serialized
+
+    memory = state["case_memory_history"]
+    assert len(memory) == 1
+    assert memory[0]["source_session_id"] == source_id
+    assert memory[0]["campaign_sequence_number"] == 1
+    assert memory[0]["scenario_title"] == "雾港钟声"
+    assert memory[0]["conclusion_title"] == "钟声止于退潮"
+    assert memory[0]["outcome"] == "resolved"
+    assert [clue["title"] for clue in memory[0]["known_clues"]] == [
+        "半串潮湿脚印",
+        "未寄出的短信",
+    ]
+    assert [clue["shared_with_party"] for clue in memory[0]["known_clues"]] == [
+        False,
+        True,
+    ]
+    memory_serialized = json.dumps(memory, ensure_ascii=False)
+    assert PRIVATE_CLUE_ID not in memory_serialized
+    assert SHARED_CLUE_ID not in memory_serialized
+    assert KEEPER_ONLY_CLUE_ID not in memory_serialized
+    assert UNDISCOVERED_CLUE_ID not in memory_serialized
+    assert "第三夜账册缺页" not in memory_serialized
+    assert "钟锤下的退潮刻度" not in memory_serialized
+
+    second_memory = child["character_states"]["investigator-2"][
+        "case_memory_history"
+    ]
+    assert [clue["title"] for clue in second_memory[0]["known_clues"]] == [
+        "未寄出的短信"
+    ]
+    assert (
+        json.dumps(
+            service.snapshot_session(source_id),
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        == source_serialized
+    )
 
 
 def test_follow_up_is_idempotent_and_conflicting_scenario_is_rejected(
@@ -244,6 +383,93 @@ def test_follow_up_is_idempotent_and_conflicting_scenario_is_rejected(
     assert duplicate_branch.status_code == 409
     assert "follow_up_session_already_exists" in duplicate_branch.text
     assert len(service.list_sessions()) == 2
+
+
+def test_case_memory_accumulates_across_three_sessions_without_cross_actor_leaks(
+    client: TestClient,
+) -> None:
+    source_id = _create_source(client, include_ai=False)
+    _seed_authoritative_character_state(client, source_id)
+    source = _resolve_source(client, source_id)
+
+    second_response = client.post(
+        f"/sessions/{source_id}/keeper/follow-up",
+        json=_follow_up_payload(source, scenario=_second_case_scenario_payload()),
+    )
+    assert second_response.status_code == 201, second_response.text
+    second_id = second_response.json()["session_id"]
+    service = client.app.state.session_service
+    second_planned = service.snapshot_session(second_id)
+    service.update_keeper_session_lifecycle(
+        second_id,
+        UpdateSessionLifecycleRequest(
+            operator_id=KEEPER_ID,
+            target_status=SessionStatus.ACTIVE,
+            expected_state_version=second_planned["state_version"],
+        ),
+    )
+    _seed_second_case_clues(client, second_id)
+    second = _resolve_source(client, second_id)
+
+    third_payload = _follow_up_payload(second, scenario=midnight_archive_payload())
+    third_response = client.post(
+        f"/sessions/{second_id}/keeper/follow-up",
+        json=third_payload,
+    )
+    retry_response = client.post(
+        f"/sessions/{second_id}/keeper/follow-up",
+        json=third_payload,
+    )
+    assert third_response.status_code == retry_response.status_code == 201
+    assert third_response.json()["session_id"] == retry_response.json()["session_id"]
+
+    third_id = third_response.json()["session_id"]
+    third = service.snapshot_session(third_id)
+    assert third["continuity"]["sequence_number"] == 3
+    assert third["continuity"]["previous_session_id"] == second_id
+    first_history = third["character_states"]["investigator-1"][
+        "case_memory_history"
+    ]
+    second_history = third["character_states"]["investigator-2"][
+        "case_memory_history"
+    ]
+    for history in (first_history, second_history):
+        assert [item["source_session_id"] for item in history] == [
+            source_id,
+            second_id,
+        ]
+        assert [item["campaign_sequence_number"] for item in history] == [1, 2]
+        assert [item["scenario_title"] for item in history] == [
+            "雾港钟声",
+            "雾港余波",
+        ]
+
+    assert [
+        clue["title"] for clue in first_history[1]["known_clues"]
+    ] == ["雨夜值班簿"]
+    assert [
+        clue["title"] for clue in second_history[1]["known_clues"]
+    ] == ["封存室铜屑", "雨夜值班簿"]
+    assert third["character_states"]["investigator-1"]["clue_ids"] == []
+    assert third["character_states"]["investigator-2"]["clue_ids"] == []
+
+    first_view = service.get_session_view(
+        third_id,
+        viewer_id="investigator-1",
+        viewer_role=ViewerRole.INVESTIGATOR,
+    ).model_dump(mode="json")
+    second_view = service.get_session_view(
+        third_id,
+        viewer_id="investigator-2",
+        viewer_role=ViewerRole.INVESTIGATOR,
+    ).model_dump(mode="json")
+    first_serialized = json.dumps(first_view, ensure_ascii=False)
+    second_serialized = json.dumps(second_view, ensure_ascii=False)
+    assert "封存室铜屑" not in first_serialized
+    assert "封存室铜屑" in second_serialized
+    assert "雨夜值班簿" in first_serialized
+    assert "雨夜值班簿" in second_serialized
+    assert len(service.list_sessions()) == 3
 
 
 def test_follow_up_requires_completion_confirmation_authorization_and_fresh_version(
@@ -316,6 +542,7 @@ def test_follow_up_continuity_is_public_safe_and_investigator_secrets_stay_isola
     client: TestClient,
 ) -> None:
     source_id = _create_source(client, include_ai=False)
+    _seed_authoritative_character_state(client, source_id)
     source = _resolve_source(client, source_id)
     response = client.post(
         f"/sessions/{source_id}/keeper/follow-up",
@@ -328,13 +555,37 @@ def test_follow_up_continuity_is_public_safe_and_investigator_secrets_stay_isola
         viewer_id="investigator-1",
         viewer_role=ViewerRole.INVESTIGATOR,
     ).model_dump(mode="json")
+    teammate_view = service.get_session_view(
+        child_id,
+        viewer_id="investigator-2",
+        viewer_role=ViewerRole.INVESTIGATOR,
+    ).model_dump(mode="json")
+    keeper_view = service.get_session_view(
+        child_id,
+        viewer_id=KEEPER_ID,
+        viewer_role=ViewerRole.KEEPER,
+    ).model_dump(mode="json")
     serialized = json.dumps(own_view, ensure_ascii=False)
+    teammate_serialized = json.dumps(teammate_view, ensure_ascii=False)
+    keeper_serialized = json.dumps(keeper_view, ensure_ascii=False)
     assert own_view["continuity"]["previous_session_id"] == source_id
+    assert "半串潮湿脚印" in serialized
+    assert "未寄出的短信" in serialized
+    assert "半串潮湿脚印" not in teammate_serialized
+    assert "未寄出的短信" in teammate_serialized
+    assert "半串潮湿脚印" in keeper_serialized
+    assert "未寄出的短信" in keeper_serialized
+    assert "第三夜账册缺页" not in serialized
+    assert "第三夜账册缺页" not in teammate_serialized
     assert "林舟 的私人笔记" in serialized
     assert "许雾 的私人笔记" not in serialized
     assert "许雾 的私有线索" not in serialized
+    assert "跨场私密治疗备注" not in teammate_serialized
+    assert "investigator-1" not in teammate_view["visible_character_states_by_actor"]
     assert '\"keeper_note\":' not in serialized
+    assert '\"keeper_note\":' not in teammate_serialized
     assert "下一场仍需保留人物卡伤势与资源" not in serialized
+    assert "下一场仍需保留人物卡伤势与资源" not in teammate_serialized
 
 
 def test_keeper_workspace_renders_and_submits_explicit_follow_up_form(
@@ -367,7 +618,40 @@ def test_keeper_workspace_renders_and_submits_explicit_follow_up_form(
     assert "连续团第 2 场已创建" in created.text
     assert "雨夜档案馆" in created.text
     assert "计划中" in created.text
+    assert "跨场案件记忆" in created.text
+    assert "林舟 的案件记忆" in created.text
+    assert "半串潮湿脚印" in created.text
+    assert "未寄出的短信" in created.text
+    assert f'href="/app/sessions/{source_id}/recap"' in created.text
     assert len(client.app.state.session_service.list_sessions()) == 2
+
+    child_id = next(
+        item.session_id
+        for item in client.app.state.session_service.list_sessions()
+        if item.session_id != source_id
+    )
+    first_player_page = client.get(
+        f"/app/sessions/{child_id}/investigator/investigator-1"
+    )
+    second_player_page = client.get(
+        f"/app/sessions/{child_id}/investigator/investigator-2"
+    )
+    recap_page = client.get(f"/app/sessions/{child_id}/recap")
+    assert first_player_page.status_code == 200
+    assert second_player_page.status_code == 200
+    assert recap_page.status_code == 200
+    assert "往期案件记忆" in first_player_page.text
+    assert "半串潮湿脚印" in first_player_page.text
+    assert "未寄出的短信" in first_player_page.text
+    assert f'href="/app/sessions/{source_id}/recap"' not in first_player_page.text
+    assert "半串潮湿脚印" not in second_player_page.text
+    assert "未寄出的短信" in second_player_page.text
+    assert f'href="/app/sessions/{source_id}/recap"' not in second_player_page.text
+    assert "上一场公开回顾" in recap_page.text
+    assert "调查员保住了已核验的证据" in recap_page.text
+    assert "半串潮湿脚印" not in recap_page.text
+    assert "第三夜账册缺页" not in recap_page.text
+    assert "下一场仍需保留人物卡伤势与资源" not in recap_page.text
 
 
 def test_keeper_workspace_rejects_missing_confirmation_without_creating_child(

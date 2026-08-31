@@ -1457,6 +1457,48 @@ class SessionInvestigatorFinancialState(BaseModel):
     last_updated_at: datetime = Field(default_factory=utc_now)
 
 
+class ArchivedClueMemory(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    summary: str = Field(min_length=1, max_length=600)
+    shared_with_party: bool = False
+
+    @field_validator("title", "summary")
+    @classmethod
+    def normalize_archived_clue_text(cls, value: str) -> str:
+        normalized = " ".join(value.split())
+        if not normalized:
+            raise ValueError("archived clue memory text must not be blank")
+        return normalized
+
+
+class InvestigatorCaseMemory(BaseModel):
+    source_session_id: str = Field(
+        min_length=9,
+        max_length=80,
+        pattern=r"^session-[A-Za-z0-9._-]+$",
+    )
+    campaign_sequence_number: int = Field(ge=1)
+    scenario_id: str = Field(min_length=1, max_length=120)
+    scenario_title: str = Field(min_length=1, max_length=160)
+    conclusion_title: str = Field(min_length=1, max_length=120)
+    outcome: ScenarioConclusionOutcome
+    public_epilogue: str = Field(min_length=1, max_length=1200)
+    public_follow_up_hook: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=600,
+    )
+    known_clues: list[ArchivedClueMemory] = Field(default_factory=list, max_length=64)
+    resolved_at: datetime
+
+    @model_validator(mode="after")
+    def validate_known_clue_uniqueness(self) -> "InvestigatorCaseMemory":
+        clue_keys = [(clue.title, clue.summary) for clue in self.known_clues]
+        if len(clue_keys) != len(set(clue_keys)):
+            raise ValueError("case memory known clues must be unique")
+        return self
+
+
 class SessionCharacterState(BaseModel):
     actor_id: str
     current_hit_points: int = Field(ge=0)
@@ -1509,6 +1551,10 @@ class SessionCharacterState(BaseModel):
     skill_development_marks: list[SkillDevelopmentMark] = Field(default_factory=list, max_length=100)
     skill_development_history: list[SkillDevelopmentRecord] = Field(default_factory=list, max_length=100)
     luck_recovery_history: list[LuckRecoveryRecord] = Field(default_factory=list, max_length=50)
+    case_memory_history: list[InvestigatorCaseMemory] = Field(
+        default_factory=list,
+        max_length=100,
+    )
     last_updated_at: datetime = Field(default_factory=utc_now)
 
     @field_validator("weapon_states")
@@ -1523,6 +1569,22 @@ class SessionCharacterState(BaseModel):
         ):
             raise ValueError("weapon state keys must match their weapon ids")
         return weapon_states
+
+    @field_validator("case_memory_history")
+    @classmethod
+    def validate_case_memory_history(
+        cls,
+        history: list[InvestigatorCaseMemory],
+    ) -> list[InvestigatorCaseMemory]:
+        source_session_ids = [memory.source_session_id for memory in history]
+        if len(source_session_ids) != len(set(source_session_ids)):
+            raise ValueError("case memory history cannot repeat a source session")
+        sequence_numbers = [memory.campaign_sequence_number for memory in history]
+        if len(sequence_numbers) != len(set(sequence_numbers)):
+            raise ValueError("case memory history cannot repeat a campaign sequence")
+        if sequence_numbers != sorted(sequence_numbers):
+            raise ValueError("case memory history must follow campaign sequence order")
+        return history
 
     @model_validator(mode="after")
     def validate_fighting_maneuver_effect_ids(self) -> "SessionCharacterState":
@@ -3478,6 +3540,22 @@ class SessionContinuityRecord(BaseModel):
     previous_scenario_id: str = Field(min_length=1, max_length=120)
     previous_scenario_title: str = Field(min_length=1, max_length=160)
     previous_resolution_id: str = Field(min_length=1, max_length=120)
+    previous_conclusion_title: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+    )
+    previous_outcome: ScenarioConclusionOutcome | None = None
+    previous_public_epilogue: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=1200,
+    )
+    previous_public_follow_up_hook: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=600,
+    )
     carried_actor_ids: list[str] = Field(min_length=1, max_length=4)
     carryover_policy: str = Field(min_length=1, max_length=120)
     carried_fields: list[str] = Field(min_length=1, max_length=32)
