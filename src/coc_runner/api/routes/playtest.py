@@ -33,7 +33,11 @@ from coc_runner.application.knowledge_service import KnowledgeService
 from coc_runner.application.session_service import SessionService
 from coc_runner.domain.combat import CombatEndReason, CombatStatus
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.world_time import format_elapsed_minutes, format_world_time
+from coc_runner.domain.world_time import (
+    MINUTES_PER_DAY,
+    format_elapsed_minutes,
+    format_world_time,
+)
 from coc_runner.domain.models import (
     AuditActionType,
     CreateCheckpointRequest,
@@ -2287,6 +2291,9 @@ def _render_keeper_wound_follow_up_panel(
     ):
         recovery_blocked_reason = "仍有待结算伤害"
     character_states = keeper_view.get("visible_character_states_by_actor") or {}
+    world_time = (
+        (session_snapshot.get("canonical_state") or {}).get("world_time_state") or {}
+    )
     items: list[str] = []
     for actor_id, state in character_states.items():
         if not isinstance(state, dict):
@@ -2348,16 +2355,42 @@ def _render_keeper_wound_follow_up_panel(
             or state.get("rescue_window_open")
             or (state.get("is_unconscious") and not state.get("is_stable"))
         )
+        clock_configured = bool(world_time.get("clock_configured"))
+        accounted_through = state.get(
+            "wound_recovery_accounted_through_elapsed_minutes"
+        )
+        accounted_through = int(accounted_through) if accounted_through is not None else 0
+        available_minutes = max(
+            0,
+            int(world_time.get("elapsed_minutes_total") or 0) - accounted_through,
+        )
+        available_days = min(30, available_minutes // MINUTES_PER_DAY)
+        clock_field = (
+            '<input type="hidden" name="use_world_clock" value="true" />'
+            if clock_configured
+            else '<input type="hidden" name="use_world_clock" value="false" />'
+        )
+        interval_copy = (
+            f"时钟中有 {available_days} 个尚未结算的完整日"
+            if clock_configured
+            else "兼容旧会话：由 Keeper 手工确认经过时间"
+        )
         if recovery_blocked_reason is not None:
             recovery_actions = f'<p class="meta-line">恢复暂不可用：{escape(recovery_blocked_reason)}</p>'
         elif emergency_state:
             recovery_actions = '<p class="meta-line">请先完成急救与危急伤势裁定。</p>'
+        elif state.get("heavy_wound_active") and clock_configured and available_days < 7:
+            recovery_actions = (
+                '<p class="meta-line">重伤恢复需要 7 个尚未结算的完整日；'
+                f"当前只有 {available_days} 日。</p>"
+            )
         elif state.get("heavy_wound_active"):
             recovery_actions = f"""
               <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/wounds/{escape(str(actor_id))}/recover#wound-follow-up" data-submit-label="检定中...">
                 <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
                 <input type="hidden" name="expected_state_version" value="{escape(str(session_snapshot.get('state_version') or 0))}" />
                 <input type="hidden" name="elapsed_days" value="7" />
+                {clock_field}
                 <label>休养环境
                   <select name="rest_quality">
                     <option value="standard">一般休养</option>
@@ -2366,17 +2399,25 @@ def _render_keeper_wound_follow_up_panel(
                   </select>
                 </label>
                 <label>医学照护<select name="medical_caregiver_actor_id">{caregiver_options}</select></label>
+                <p class="meta-line">{escape(interval_copy)}</p>
                 <label><input type="checkbox" name="elapsed_interval_confirmed" value="true" required> Keeper 确认游戏内已完整经过 7 天</label>
                 <button type="submit">进行每周重伤恢复检定</button>
               </form>
             """
+        elif clock_configured and available_days < 1:
+            recovery_actions = (
+                '<p class="meta-line">时钟中尚无未结算的完整日；先由 Keeper 推进游戏时间。</p>'
+            )
         else:
+            max_days = available_days if clock_configured else 30
             recovery_actions = f"""
               <form method="post" action="/playtest/sessions/{escape(session_id)}/keeper/wounds/{escape(str(actor_id))}/recover#wound-follow-up" data-submit-label="记录中...">
                 <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
                 <input type="hidden" name="expected_state_version" value="{escape(str(session_snapshot.get('state_version') or 0))}" />
                 <input type="hidden" name="rest_quality" value="standard" />
-                <label>休养天数<input type="number" name="elapsed_days" value="1" min="1" max="30" required></label>
+                {clock_field}
+                <label>休养天数<input type="number" name="elapsed_days" value="1" min="1" max="{escape(str(max_days))}" required></label>
+                <p class="meta-line">{escape(interval_copy)}</p>
                 <label><input type="checkbox" name="elapsed_interval_confirmed" value="true" required> Keeper 确认上述游戏内时间已经经过</label>
                 <button type="submit">记录普通伤势恢复</button>
               </form>
@@ -2385,11 +2426,12 @@ def _render_keeper_wound_follow_up_panel(
         latest_recovery_html = ""
         if latest_recovery:
             recovery = latest_recovery[0]
+            clock_copy = " · 已绑定游戏时钟" if recovery.get("world_clock_bound") else ""
             latest_recovery_html = (
                 '<p class="meta-line">最近恢复：'
                 f'{escape(str(recovery.get("elapsed_days") or "—"))} 天 · '
                 f'+{escape(str(recovery.get("hp_recovered") or 0))} HP · '
-                f'{escape(str(recovery.get("hp_before") or 0))} → {escape(str(recovery.get("hp_after") or 0))}</p>'
+                f'{escape(str(recovery.get("hp_before") or 0))} → {escape(str(recovery.get("hp_after") or 0))}{clock_copy}</p>'
             )
         items.append(
             f"""
@@ -2403,7 +2445,7 @@ def _render_keeper_wound_follow_up_panel(
               {latest_recovery_html}
               {actions}
               <h4>Keeper 监督的伤势恢复</h4>
-              <p class="meta-line">规则锚点：COC7 核心规则书 v1.2.1 · p96；人物卡伤势与恢复栏。</p>
+              <p class="meta-line">规则锚点：COC7th核心规则书v1.2.1.pdf · p96（PDF p104）；COC七版规则空白卡.xlsx · 人物卡 B125:L129。</p>
               {recovery_actions}
             </article>
             """
@@ -5084,6 +5126,9 @@ async def record_keeper_wound_recovery_via_dashboard(
                 ),
                 elapsed_interval_confirmed=(
                     _normalize_form_text(form.get("elapsed_interval_confirmed")) == "true"
+                ),
+                use_world_clock=(
+                    _normalize_form_text(form.get("use_world_clock")) == "true"
                 ),
             ),
         )

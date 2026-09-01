@@ -460,7 +460,8 @@ def test_main_and_legacy_keeper_pages_record_regular_recovery_with_version_gate(
         assert page.status_code == 200
         assert "Keeper 监督的伤势恢复" in page.text
         assert "记录普通伤势恢复" in page.text
-        assert "COC7 核心规则书 v1.2.1 · p96" in page.text
+        assert "COC7th核心规则书v1.2.1.pdf · p96（PDF p104）" in page.text
+        assert "COC七版规则空白卡.xlsx · 人物卡 B125:L129" in page.text
         assert f'name="expected_state_version" value="{version}"' in page.text
 
     response = client.post(

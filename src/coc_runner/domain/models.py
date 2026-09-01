@@ -1368,6 +1368,9 @@ class WoundRecoveryRecord(BaseModel):
     max_hit_points: int = Field(ge=1)
     heavy_wound_before: bool = False
     heavy_wound_after: bool = False
+    world_clock_bound: bool = False
+    world_time_accounted_from_elapsed_minute: int | None = Field(default=None, ge=0)
+    world_time_accounted_through_elapsed_minute: int | None = Field(default=None, ge=0)
     recorded_by_operator_id: str = Field(min_length=1, max_length=80)
     rules_reference: str = Field(min_length=1, max_length=160)
     character_sheet_reference: str = Field(min_length=1, max_length=160)
@@ -1814,6 +1817,10 @@ class SessionCharacterState(BaseModel):
     last_import_sync_report: CharacterImportSyncReport | None = None
     pending_damage_context: "PendingDamageContext | None" = None
     wound_recovery_history: list[WoundRecoveryRecord] = Field(default_factory=list, max_length=50)
+    wound_recovery_accounted_through_elapsed_minutes: int | None = Field(
+        default=None,
+        ge=0,
+    )
     magic_point_recovery_history: list[MagicPointRecoveryRecord] = Field(
         default_factory=list,
         max_length=50,
@@ -6123,6 +6130,7 @@ class KeeperWoundRecoveryRequest(BaseModel):
     rest_quality: RecoveryRestQuality = RecoveryRestQuality.STANDARD
     medical_caregiver_actor_id: str | None = Field(default=None, min_length=1, max_length=80)
     elapsed_interval_confirmed: bool
+    use_world_clock: bool = False
     language_preference: LanguagePreference | None = None
 
     @field_validator("medical_caregiver_actor_id")

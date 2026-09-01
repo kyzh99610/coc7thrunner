@@ -155,6 +155,7 @@ from coc_runner.domain.magic_point_recovery import (
     resolve_magic_point_recovery,
 )
 from coc_runner.domain.world_time import (
+    MINUTES_PER_DAY,
     MINUTES_PER_HOUR,
     format_elapsed_minutes,
     format_world_time,
@@ -10709,6 +10710,11 @@ class SessionService:
                 max_hit_points=attacker.character.max_hit_points,
             )
             attacker_state.current_hit_points = hp_after
+            if hp_after != hp_before:
+                self._anchor_wound_recovery_to_current_world_time(
+                    session=session,
+                    character_state=attacker_state,
+                )
             self._apply_humane_wound_state(
                 attacker_state,
                 heavy_wound=wound.heavy_wound,
@@ -14381,6 +14387,11 @@ class SessionService:
                 max_hit_points=defender.character.max_hit_points,
             )
             defender_state.current_hit_points = hp_after
+            if hp_after != hp_before:
+                self._anchor_wound_recovery_to_current_world_time(
+                    session=session,
+                    character_state=defender_state,
+                )
             self._apply_humane_wound_state(
                 defender_state,
                 heavy_wound=wound.heavy_wound,
@@ -15129,6 +15140,11 @@ class SessionService:
                     max_hit_points=defender.character.max_hit_points,
                 )
                 defender_state.current_hit_points = shot_hp_after
+                if shot_hp_after != shot_hp_before:
+                    self._anchor_wound_recovery_to_current_world_time(
+                        session=session,
+                        character_state=defender_state,
+                    )
                 accumulated_heavy_wound = (
                     defender_state.heavy_wound_active or wound.heavy_wound
                 )
@@ -15559,6 +15575,11 @@ class SessionService:
                     max_hit_points=defender.character.max_hit_points,
                 )
                 defender_state.current_hit_points = volley_hp_after
+                if volley_hp_after != volley_hp_before:
+                    self._anchor_wound_recovery_to_current_world_time(
+                        session=session,
+                        character_state=defender_state,
+                    )
                 accumulated_heavy_wound = (
                     defender_state.heavy_wound_active or wound.heavy_wound
                 )
@@ -16242,6 +16263,11 @@ class SessionService:
                             max_hit_points=target_participant.character.max_hit_points,
                         )
                         target_state.current_hit_points = volley_hp_after
+                        if volley_hp_after != volley_hp_before:
+                            self._anchor_wound_recovery_to_current_world_time(
+                                session=session,
+                                character_state=target_state,
+                            )
                         accumulated_heavy_wound = (
                             target_state.heavy_wound_active or wound.heavy_wound
                         )
@@ -16933,6 +16959,11 @@ class SessionService:
                 max_hit_points=target.character.max_hit_points,
             )
             target_state.current_hit_points = hp_after
+            if hp_after != hp_before:
+                self._anchor_wound_recovery_to_current_world_time(
+                    session=session,
+                    character_state=target_state,
+                )
             self._apply_humane_wound_state(
                 target_state,
                 heavy_wound=wound_aftermath.heavy_wound,
@@ -17528,6 +17559,48 @@ class SessionService:
                 request.expected_state_version,
                 language=effective_language,
             )
+            self._ensure_session_canonical_state(session, current_time=current_time)
+            world_time = session.canonical_state.world_time_state
+            world_time_accounted_from_elapsed_minute: int | None = None
+            world_time_accounted_through_elapsed_minute: int | None = None
+            if world_time.clock_configured:
+                if not request.use_world_clock:
+                    raise ValueError(
+                        self._message(
+                            "keeper_wound_recovery_world_clock_required",
+                            effective_language,
+                        )
+                    )
+                world_time_accounted_from_elapsed_minute = (
+                    target_state.wound_recovery_accounted_through_elapsed_minutes
+                    if target_state.wound_recovery_accounted_through_elapsed_minutes
+                    is not None
+                    else 0
+                )
+                requested_minutes = request.elapsed_days * MINUTES_PER_DAY
+                available_minutes = (
+                    world_time.elapsed_minutes_total
+                    - world_time_accounted_from_elapsed_minute
+                )
+                if requested_minutes > available_minutes:
+                    raise ValueError(
+                        self._message(
+                            "keeper_wound_recovery_world_clock_insufficient",
+                            effective_language,
+                            requested_days=request.elapsed_days,
+                            available_days=max(0, available_minutes // MINUTES_PER_DAY),
+                        )
+                    )
+                world_time_accounted_through_elapsed_minute = (
+                    world_time_accounted_from_elapsed_minute + requested_minutes
+                )
+            elif request.use_world_clock:
+                raise ValueError(
+                    self._message(
+                        "keeper_wound_recovery_world_clock_unconfigured",
+                        effective_language,
+                    )
+                )
             caregiver = None
             medical_skill_roll = None
             if request.medical_caregiver_actor_id is not None:
@@ -17606,6 +17679,10 @@ class SessionService:
                 recovery_die_results=recovery_die_results,
             )
             target_state.current_hit_points = resolution.hp_after
+            if world_time_accounted_through_elapsed_minute is not None:
+                target_state.wound_recovery_accounted_through_elapsed_minutes = (
+                    world_time_accounted_through_elapsed_minute
+                )
             recovered_from_stable_unconsciousness = (
                 resolution.hp_recovered > 0 and target_state.is_stable
             )
@@ -17639,6 +17716,13 @@ class SessionService:
                 max_hit_points=resolution.max_hit_points,
                 heavy_wound_before=resolution.heavy_wound_before,
                 heavy_wound_after=resolution.heavy_wound_after,
+                world_clock_bound=world_time.clock_configured,
+                world_time_accounted_from_elapsed_minute=(
+                    world_time_accounted_from_elapsed_minute
+                ),
+                world_time_accounted_through_elapsed_minute=(
+                    world_time_accounted_through_elapsed_minute
+                ),
                 recorded_by_operator_id=request.operator_id,
                 rules_reference=WOUND_RECOVERY_RULE_REFERENCE,
                 character_sheet_reference=WOUND_RECOVERY_SHEET_REFERENCE,
@@ -17685,6 +17769,13 @@ class SessionService:
                     "hp_recovered": resolution.hp_recovered,
                     "hp_after": resolution.hp_after,
                     "heavy_wound_after": resolution.heavy_wound_after,
+                    "world_clock_bound": world_time.clock_configured,
+                    "world_time_accounted_from_elapsed_minute": (
+                        world_time_accounted_from_elapsed_minute
+                    ),
+                    "world_time_accounted_through_elapsed_minute": (
+                        world_time_accounted_through_elapsed_minute
+                    ),
                     "rules_reference": WOUND_RECOVERY_RULE_REFERENCE,
                 },
                 is_authoritative=True,
@@ -17721,6 +17812,10 @@ class SessionService:
                         "elapsed_days": request.elapsed_days,
                         "hp_recovered": resolution.hp_recovered,
                         "heavy_wound_after": resolution.heavy_wound_after,
+                        "world_clock_bound": world_time.clock_configured,
+                        "world_time_accounted_through_elapsed_minute": (
+                            world_time_accounted_through_elapsed_minute
+                        ),
                     },
                     created_at=current_time,
                 )
@@ -18109,6 +18204,7 @@ class SessionService:
         world_time.last_advance_reason = request.reason
         world_time.clock_last_changed_at = current_time
         for character_state in session.character_states.values():
+            character_state.wound_recovery_accounted_through_elapsed_minutes = 0
             character_state.magic_point_recovery_accounted_through_elapsed_minutes = 0
 
         clock_label = format_world_time(
@@ -18230,6 +18326,7 @@ class SessionService:
         world_time.last_advance_reason = request.reason
         world_time.clock_last_changed_at = current_time
         for character_state in session.character_states.values():
+            character_state.wound_recovery_accounted_through_elapsed_minutes = 0
             character_state.magic_point_recovery_accounted_through_elapsed_minutes = 0
 
         clock_label = format_world_time(
@@ -26437,6 +26534,11 @@ class SessionService:
                 max_hit_points=attacker.character.max_hit_points,
             )
             attacker_state.current_hit_points = hp_after
+            if hp_after != hp_before:
+                self._anchor_wound_recovery_to_current_world_time(
+                    session=session,
+                    character_state=attacker_state,
+                )
             self._apply_humane_wound_state(
                 attacker_state,
                 heavy_wound=wound.heavy_wound,
@@ -30007,6 +30109,7 @@ class SessionService:
             current_time=current_time,
             language=language,
         )
+        hit_points_before = character_state.current_hit_points
         character_state.current_hit_points = self._resolve_bounded_value(
             current_value=character_state.current_hit_points,
             absolute_value=effect.current_hit_points,
@@ -30014,6 +30117,11 @@ class SessionService:
             lower_bound=0,
             upper_bound=participant.character.max_hit_points,
         )
+        if character_state.current_hit_points != hit_points_before:
+            self._anchor_wound_recovery_to_current_world_time(
+                session=session,
+                character_state=character_state,
+            )
         magic_points_before = character_state.current_magic_points
         character_state.current_magic_points = self._resolve_bounded_value(
             current_value=character_state.current_magic_points,
@@ -30274,6 +30382,7 @@ class SessionService:
                 current_magic_points=participant.character.max_magic_points,
                 current_sanity=participant.character.starting_sanity,
                 current_luck=participant.character.starting_luck,
+                wound_recovery_accounted_through_elapsed_minutes=recovery_anchor,
                 magic_point_recovery_accounted_through_elapsed_minutes=(
                     recovery_anchor
                 ),
@@ -30383,6 +30492,7 @@ class SessionService:
             current_time=current_time,
             language=language,
         )
+        hit_points_before_sync = character_state.current_hit_points
         magic_points_before_sync = character_state.current_magic_points
         had_import_source = character_state.import_source_id is not None
         report = CharacterImportSyncReport(
@@ -30549,6 +30659,11 @@ class SessionService:
                     "character_state.current_luck",
                 ]
             )
+        if character_state.current_hit_points != hit_points_before_sync:
+            self._anchor_wound_recovery_to_current_world_time(
+                session=session,
+                character_state=character_state,
+            )
         if character_state.current_magic_points != magic_points_before_sync:
             self._anchor_magic_point_recovery_to_current_world_time(
                 session=session,
@@ -30707,6 +30822,19 @@ class SessionService:
             elif current != weapon:
                 conflicting_weapon_ids.append(weapon.weapon_id)
         return merged, applied, conflicting_weapon_ids
+
+    @staticmethod
+    def _anchor_wound_recovery_to_current_world_time(
+        *,
+        session: SessionState,
+        character_state: SessionCharacterState,
+    ) -> None:
+        canonical_state = session.canonical_state
+        if canonical_state is None or not canonical_state.world_time_state.clock_configured:
+            return
+        character_state.wound_recovery_accounted_through_elapsed_minutes = (
+            canonical_state.world_time_state.elapsed_minutes_total
+        )
 
     @staticmethod
     def _anchor_magic_point_recovery_to_current_world_time(
@@ -31332,6 +31460,9 @@ class SessionService:
             "keeper_wound_recovery_regular_options": "一般伤势按每天 1 HP 恢复，不使用休养环境或医学奖励骰。",
             "keeper_wound_recovery_major_requires_week": "重伤恢复必须由 Keeper 按完整 7 天为一个周期记录。",
             "keeper_wound_recovery_caregiver_unqualified": "{caregiver_name}没有可用于本次照护的医学技能。",
+            "keeper_wound_recovery_world_clock_required": "游戏内时钟已设置，伤势恢复必须使用尚未结算的时钟时间。",
+            "keeper_wound_recovery_world_clock_insufficient": "请求结算 {requested_days} 天伤势恢复，但时钟中只有 {available_days} 个尚未结算的完整日。",
+            "keeper_wound_recovery_world_clock_unconfigured": "游戏内时钟尚未设置，不能使用时钟约束的伤势恢复。",
             "keeper_mp_recovery_recorded": "Keeper 确认{actor_name}经过 {elapsed_hours} 个游戏内小时，按每小时 {recovery_rate} MP 自然恢复 {mp_recovered} MP（{mp_before} → {mp_after}）。",
             "keeper_mp_recovery_invalid": "魔法值恢复记录参数无效",
             "keeper_mp_recovery_session_unavailable": "只有进行中或已暂停的会话才能记录魔法值自然恢复。",
@@ -31883,6 +32014,9 @@ class SessionService:
             "keeper_wound_recovery_regular_options": "Regular damage recovers at 1 HP per day and does not use rest or Medicine modifiers.",
             "keeper_wound_recovery_major_requires_week": "Major wound recovery must be recorded one complete seven-day interval at a time.",
             "keeper_wound_recovery_caregiver_unqualified": "{caregiver_name} has no Medicine skill available for this care.",
+            "keeper_wound_recovery_world_clock_required": "The in-game clock is configured, so wound recovery must use unaccounted clock time.",
+            "keeper_wound_recovery_world_clock_insufficient": "The request needs {requested_days} recovery days, but only {available_days} complete unaccounted days are available on the clock.",
+            "keeper_wound_recovery_world_clock_unconfigured": "The in-game clock is not configured for clock-bound wound recovery.",
             "keeper_mp_recovery_recorded": "The Keeper confirmed {elapsed_hours} in-game hours for {actor_name}, naturally restoring {mp_recovered} MP at {recovery_rate} MP/hour ({mp_before} -> {mp_after}).",
             "keeper_mp_recovery_invalid": "Magic point recovery record is invalid",
             "keeper_mp_recovery_session_unavailable": "Magic point recovery can only be recorded for active or paused sessions.",

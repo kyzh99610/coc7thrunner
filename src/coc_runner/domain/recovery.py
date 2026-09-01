@@ -6,8 +6,12 @@ from coc_runner.compat import StrEnum
 from coc_runner.domain.dice import RollOutcome
 
 
-WOUND_RECOVERY_RULE_REFERENCE = "COC7 核心规则书 v1.2.1 · p96（伤势恢复）"
-WOUND_RECOVERY_SHEET_REFERENCE = "COC 七版空白卡 · 伤势与恢复栏"
+WOUND_RECOVERY_RULE_REFERENCE = (
+    "COC7th核心规则书v1.2.1.pdf · p96（PDF p104，伤势恢复）"
+)
+WOUND_RECOVERY_SHEET_REFERENCE = (
+    "COC七版规则空白卡.xlsx · 人物卡 B125:L129（重伤、昏迷、濒死与自然恢复）"
+)
 
 
 class WoundRecoveryTrack(StrEnum):

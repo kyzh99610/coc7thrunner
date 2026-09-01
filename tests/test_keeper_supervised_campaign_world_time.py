@@ -143,11 +143,15 @@ def _start_follow_up_with_scenario(
     return _snapshot(client, response.json()["session_id"])
 
 
-def _without_recovery_cursor(state: dict) -> dict:
+def _without_recovery_cursors(state: dict) -> dict:
     return {
         key: value
         for key, value in state.items()
-        if key != "magic_point_recovery_accounted_through_elapsed_minutes"
+        if key
+        not in {
+            "wound_recovery_accounted_through_elapsed_minutes",
+            "magic_point_recovery_accounted_through_elapsed_minutes",
+        }
     }
 
 
@@ -186,6 +190,10 @@ def test_configured_closing_time_requires_keeper_adoption_and_is_public_safe(
     assert "T10:AA11" in memory["character_sheet_reference"]
     assert child["canonical_state"]["world_time_state"]["clock_configured"] is False
     assert all(
+        state["wound_recovery_accounted_through_elapsed_minutes"] is None
+        for state in child["character_states"].values()
+    )
+    assert all(
         state["magic_point_recovery_accounted_through_elapsed_minutes"] is None
         for state in child["character_states"].values()
     )
@@ -200,7 +208,7 @@ def test_configured_closing_time_requires_keeper_adoption_and_is_public_safe(
     assert "/keeper/world-time/adopt-campaign" in keeper_page.text
 
     before_character_states = {
-        actor_id: _without_recovery_cursor(state)
+        actor_id: _without_recovery_cursors(state)
         for actor_id, state in active["character_states"].items()
     }
     before_non_time_canonical = _without_world_time(active["canonical_state"])
@@ -232,9 +240,13 @@ def test_configured_closing_time_requires_keeper_adoption_and_is_public_safe(
     after = _snapshot(client, child_id)
     assert _without_world_time(after["canonical_state"]) == before_non_time_canonical
     assert {
-        actor_id: _without_recovery_cursor(state)
+        actor_id: _without_recovery_cursors(state)
         for actor_id, state in after["character_states"].items()
     } == before_character_states
+    assert all(
+        state["wound_recovery_accounted_through_elapsed_minutes"] == 0
+        for state in after["character_states"].values()
+    )
     assert all(
         state["magic_point_recovery_accounted_through_elapsed_minutes"] == 0
         for state in after["character_states"].values()

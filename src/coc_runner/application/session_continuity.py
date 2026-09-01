@@ -602,6 +602,7 @@ def build_follow_up_character_states(
                     *source_state.case_memory_history,
                     case_memory,
                 ],
+                "wound_recovery_accounted_through_elapsed_minutes": None,
                 "magic_point_recovery_accounted_through_elapsed_minutes": None,
                 "last_updated_at": current_time,
             },

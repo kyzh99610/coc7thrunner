@@ -202,6 +202,7 @@ def test_keeper_initializes_and_advances_public_clock_without_implicit_effects(
     after_initialize = _get_snapshot(client, session_id)
     for actor_id, state in after_initialize["character_states"].items():
         assert _runtime_stats(state) == before_stats[actor_id]
+        assert state["wound_recovery_accounted_through_elapsed_minutes"] == 0
         assert state["magic_point_recovery_accounted_through_elapsed_minutes"] == 0
 
     advanced = _advance_clock(
@@ -227,6 +228,7 @@ def test_keeper_initializes_and_advances_public_clock_without_implicit_effects(
     assert after_advance["current_scene"] == after_initialize["current_scene"]
     for actor_id, state in after_advance["character_states"].items():
         assert _runtime_stats(state) == before_stats[actor_id]
+        assert state["wound_recovery_accounted_through_elapsed_minutes"] == 0
         assert state["magic_point_recovery_accounted_through_elapsed_minutes"] == 0
 
     for viewer_role, viewer_id in (
