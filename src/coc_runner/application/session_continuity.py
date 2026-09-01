@@ -47,11 +47,12 @@ FOLLOW_UP_CHARACTER_SHEET_REFERENCE = (
 )
 CAMPAIGN_WORLD_MEMORY_ARCHIVE_POLICY = "keeper-confirmed-world-memory-archive-v1"
 CAMPAIGN_WORLD_MEMORY_RULE_REFERENCE = (
-    "COC7th核心规则书v1.2.1.pdf · 1.1 游戏概览与第十章主持游戏"
-    "（PDF p9-10 / 印刷页1-2；PDF p160+ / 印刷页152+）"
+    "COC7th核心规则书v1.2.1.pdf · 1.1 游戏概览、第九章魔法值自然回复与第十章主持游戏"
+    "（PDF p9-10 / 印刷页1-2；PDF p154 / 印刷页146；PDF p160+ / 印刷页152+）"
 )
 CAMPAIGN_WORLD_MEMORY_CHARACTER_SHEET_REFERENCE = (
-    "COC七版规则空白卡.xlsx · 人物卡/简化卡的调查员伙伴、现时间与状态栏；"
+    "COC七版规则空白卡.xlsx · 人物卡 B8:N8 的现时间、T10:AA11 的 MP/每小时恢复、"
+    "人物卡/简化卡的调查员伙伴与状态栏；"
     "世界交接与调查员卡长期状态分离"
 )
 FOLLOW_UP_CARRIED_FIELDS = (
@@ -536,10 +537,18 @@ def build_campaign_world_memory(
         final_scene_title=(
             final_scene.title if final_scene is not None else source_session.current_scene.title
         ),
+        world_time_configured=bool(
+            world_time is not None and world_time.clock_configured
+        ),
         final_world_day=(world_time.game_day if world_time is not None else 1),
         final_minute_of_day=(world_time.minute_of_day if world_time is not None else 0),
         elapsed_minutes_total=(
             world_time.elapsed_minutes_total if world_time is not None else 0
+        ),
+        final_world_time_reason=(
+            world_time.last_advance_reason
+            if world_time is not None and world_time.clock_configured
+            else None
         ),
         npc_memories=npc_memories,
         location_memories=location_memories,

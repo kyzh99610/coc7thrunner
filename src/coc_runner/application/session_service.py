@@ -325,6 +325,7 @@ from coc_runner.domain.models import (
     KeeperCombinedSkillCheckPromptCancelResponse,
     KeeperCombinedSkillCheckPromptRequest,
     KeeperCombinedSkillCheckPromptResponse,
+    KeeperCampaignWorldTimeAdoptRequest,
     KeeperOpposedCheckPromptCancelRequest,
     KeeperOpposedCheckPromptCancelResponse,
     KeeperOpposedCheckPromptRequest,
@@ -18164,6 +18165,135 @@ class SessionService:
             authoritative_event=authoritative_event,
         )
 
+    def adopt_keeper_campaign_world_time(
+        self,
+        session_id: str,
+        request: KeeperCampaignWorldTimeAdoptRequest,
+    ) -> KeeperWorldTimeResponse:
+        error_language = self._resolve_language(request.language_preference)
+        session = self._load_session(session_id, language=error_language)
+        effective_language = self._resolve_language(
+            request.language_preference,
+            session.language_preference,
+        )
+        self._authorize_operator(
+            session,
+            operator_id=request.operator_id,
+            language=effective_language,
+            error_detail=build_session_action_error_detail(
+                code="keeper_world_time_operator_not_authorized",
+                message=self._message("operator_not_authorized", effective_language),
+                scope="keeper_world_time_operator",
+                session_id=session.session_id,
+                operator_id=request.operator_id,
+            ),
+        )
+        self._validate_keeper_world_time_mutation(
+            session,
+            language=effective_language,
+        )
+        if not request.adoption_confirmed:
+            raise ValueError(
+                self._message("keeper_campaign_world_time_unconfirmed", effective_language)
+            )
+        expected_version = self._resolve_mutation_expected_version(
+            session,
+            request.expected_state_version,
+            language=effective_language,
+        )
+        current_time = datetime.now(timezone.utc)
+        self._ensure_session_canonical_state(session, current_time=current_time)
+        world_time = session.canonical_state.world_time_state
+        if world_time.clock_configured:
+            raise ValueError(
+                self._message("keeper_world_time_already_configured", effective_language)
+            )
+        if not session.campaign_world_memory_history:
+            raise ValueError(
+                self._message("keeper_campaign_world_time_missing", effective_language)
+            )
+        latest_memory = session.campaign_world_memory_history[-1]
+        if latest_memory.source_session_id != request.source_session_id:
+            raise ConflictError(
+                self._message("keeper_campaign_world_time_stale_source", effective_language)
+            )
+        if not latest_memory.world_time_configured:
+            raise ValueError(
+                self._message("keeper_campaign_world_time_unconfigured", effective_language)
+            )
+
+        world_time.clock_configured = True
+        world_time.game_day = latest_memory.final_world_day
+        world_time.minute_of_day = latest_memory.final_minute_of_day
+        world_time.elapsed_minutes_total = 0
+        world_time.last_advance_minutes = 0
+        world_time.last_advance_reason = request.reason
+        world_time.clock_last_changed_at = current_time
+        for character_state in session.character_states.values():
+            character_state.magic_point_recovery_accounted_through_elapsed_minutes = 0
+
+        clock_label = format_world_time(
+            game_day=world_time.game_day,
+            minute_of_day=world_time.minute_of_day,
+            zh_cn=effective_language == LanguagePreference.ZH_CN,
+        )
+        event_text = self._message(
+            "keeper_campaign_world_time_adopted",
+            effective_language,
+            clock_label=clock_label,
+            reason=request.reason,
+        )
+        authoritative_event = self._append_keeper_world_time_event(
+            session=session,
+            operator_id=request.operator_id,
+            event_text=event_text,
+            control_type="keeper_campaign_world_time_adopted",
+            reason=request.reason,
+            current_time=current_time,
+            language=effective_language,
+            structured_payload={
+                "game_day": world_time.game_day,
+                "minute_of_day": world_time.minute_of_day,
+                "elapsed_minutes_total": world_time.elapsed_minutes_total,
+                "adopted_from_campaign_memory": True,
+            },
+        )
+        self._append_keeper_world_time_audit(
+            session=session,
+            operator_id=request.operator_id,
+            expected_version=expected_version,
+            control_type="keeper_campaign_world_time_adopted",
+            current_time=current_time,
+            details={
+                "source_session_id": latest_memory.source_session_id,
+                "source_campaign_sequence_number": (
+                    latest_memory.campaign_sequence_number
+                ),
+                "archived_elapsed_minutes_total": (
+                    latest_memory.elapsed_minutes_total
+                ),
+                "game_day": world_time.game_day,
+                "minute_of_day": world_time.minute_of_day,
+                "reason": request.reason,
+            },
+        )
+        session.state_version += 1
+        session.updated_at = current_time
+        self._save_session(
+            session,
+            expected_version=expected_version,
+            reason="keeper_campaign_world_time_adopted",
+            language=effective_language,
+        )
+        return KeeperWorldTimeResponse(
+            message=event_text,
+            session_id=session.session_id,
+            state_version=session.state_version,
+            language_preference=effective_language,
+            world_time_state=world_time.model_copy(deep=True),
+            authoritative_event=authoritative_event,
+        )
+
     def advance_keeper_world_time(
         self,
         session_id: str,
@@ -31226,6 +31356,11 @@ class SessionService:
             "keeper_world_time_interval_unconfirmed": "必须由 Keeper 明确确认该段游戏内时间已经经过。",
             "keeper_world_time_already_configured": "游戏内时钟已经设置；如需纠正，请回滚到设置前的版本。",
             "keeper_world_time_not_configured": "请先设置游戏内时钟，再推进时间。",
+            "keeper_campaign_world_time_adopted": "Keeper 采纳前案结案时间为{clock_label}（{reason}）。本场恢复计时从 0 重新开始。",
+            "keeper_campaign_world_time_unconfirmed": "必须由 Keeper 明确确认采纳最新前案的结案时间。",
+            "keeper_campaign_world_time_missing": "当前会话没有可采纳的前案世界时间归档。",
+            "keeper_campaign_world_time_stale_source": "请求的前案不是当前最新归档；请刷新 Keeper 工作区后重试。",
+            "keeper_campaign_world_time_unconfigured": "最新前案没有设置游戏内时钟，不能据此采纳时间。",
             "keeper_scene_transition_recorded": "Keeper 将当前场景从“{previous_title}”切换到“{current_title}”（{reason}）。",
             "keeper_scene_transition_session_unavailable": "只有进行中或已暂停的会话才能切换当前场景。",
             "keeper_scene_transition_combat_active": "当前战斗尚未结束，必须先结束战斗再切换场景。",
@@ -31772,6 +31907,11 @@ class SessionService:
             "keeper_world_time_interval_unconfirmed": "The Keeper must explicitly confirm that the in-game interval elapsed.",
             "keeper_world_time_already_configured": "The in-game clock is already configured; roll back to a version before initialization to correct it.",
             "keeper_world_time_not_configured": "Set the in-game clock before advancing it.",
+            "keeper_campaign_world_time_adopted": "The Keeper adopted the prior session's closing time as {clock_label} ({reason}). Recovery accounting restarts from zero for this session.",
+            "keeper_campaign_world_time_unconfirmed": "The Keeper must explicitly confirm adoption of the latest archived closing time.",
+            "keeper_campaign_world_time_missing": "This session has no archived campaign world time to adopt.",
+            "keeper_campaign_world_time_stale_source": "The requested source is not the latest archive; refresh the Keeper workspace and try again.",
+            "keeper_campaign_world_time_unconfigured": "The latest archived session did not configure an in-game clock, so its time cannot be adopted.",
             "keeper_scene_transition_recorded": "The Keeper changed the current scene from {previous_title} to {current_title} ({reason}).",
             "keeper_scene_transition_session_unavailable": "The current scene can only change while the session is active or paused.",
             "keeper_scene_transition_combat_active": "End the active combat before changing scenes.",

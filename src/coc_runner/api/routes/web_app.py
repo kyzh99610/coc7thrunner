@@ -322,6 +322,7 @@ from coc_runner.domain.models import (
     KeeperPromptStatus,
     KeeperMagicPointRecoveryRequest,
     KeeperNarrationRequest,
+    KeeperCampaignWorldTimeAdoptRequest,
     KeeperSceneTransitionRequest,
     KeeperWorldTimeAdvanceRequest,
     KeeperWorldTimeInitializeRequest,
@@ -12496,10 +12497,45 @@ def _render_keeper_world_time_controls(
     current_label = _world_time_label(world_time)
     total_elapsed = int(world_time.get("elapsed_minutes_total") or 0)
     last_reason = str(world_time.get("last_advance_reason") or "尚无推进说明")
+    campaign_history = [
+        memory
+        for memory in snapshot.get("campaign_world_memory_history") or []
+        if isinstance(memory, dict)
+    ]
+    latest_memory = campaign_history[-1] if campaign_history else None
     if blocked_reason is not None:
         form_html = f'<p class="meta-line">时钟暂不可操作：{escape(blocked_reason)}</p>'
     elif not configured:
-        form_html = f"""
+        adoption_html = ""
+        if latest_memory is not None and latest_memory.get("world_time_configured"):
+            archived_label = format_world_time(
+                game_day=int(latest_memory.get("final_world_day") or 1),
+                minute_of_day=int(latest_memory.get("final_minute_of_day") or 0),
+            )
+            adoption_html = f"""
+              <section class="subsection keeper-campaign-time-adoption">
+                <h4>沿用前案结案时间</h4>
+                <p class="meta-line">{escape(str(latest_memory.get('scenario_title') or '前案'))} · {escape(archived_label)} · 前案本场累计 {escape(format_elapsed_minutes(int(latest_memory.get('elapsed_minutes_total') or 0)))}</p>
+                <p class="helper">只采纳结案时钟位置；当前 session 的 MP 恢复记账从 0 重新开始，不重复结算前案累计时间。</p>
+                <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/adopt-campaign">
+                  <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
+                  <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
+                  <input type="hidden" name="source_session_id" value="{escape(str(latest_memory.get('source_session_id') or ''))}" />
+                  <label>公开场景说明（会展示给全桌）<input type="text" name="reason" value="沿用前案结案时间" maxlength="200" required /></label>
+                  <label class="checkbox-row"><input type="checkbox" name="adoption_confirmed" value="true" required /> Keeper 确认采纳这条最新前案时间</label>
+                  <button class="button-button secondary" type="submit">采纳前案结案时间</button>
+                </form>
+              </section>
+            """
+        elif latest_memory is not None:
+            adoption_html = (
+                '<p class="helper keeper-campaign-time-unavailable">'
+                "最新前案未设置游戏内时钟，不能自动推断；请由 Keeper 手动设置。"
+                "</p>"
+            )
+        manual_form = f"""
+          <section class="subsection">
+            <h4>手动设置当前时间</h4>
           <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/initialize">
             <input type="hidden" name="operator_id" value="{escape(operator_id)}" />
             <input type="hidden" name="expected_state_version" value="{escape(str(state_version))}" />
@@ -12512,7 +12548,9 @@ def _render_keeper_world_time_controls(
             <label class="checkbox-row"><input type="checkbox" name="time_position_confirmed" value="true" required /> Keeper 确认这是当前游戏内日期与时间</label>
             <button class="button-button secondary" type="submit">设置游戏内时钟</button>
           </form>
+          </section>
         """
+        form_html = adoption_html + manual_form
     else:
         form_html = f"""
           <form class="form-stack" method="post" action="/app/sessions/{escape(session_id)}/keeper/world-time/advance">
@@ -18406,6 +18444,22 @@ def _render_keeper_campaign_world_memory(snapshot: dict[str, Any]) -> str:
                 """
             )
 
+        if memory.get("world_time_configured"):
+            archived_world_time = format_world_time(
+                game_day=int(memory.get("final_world_day") or 1),
+                minute_of_day=int(memory.get("final_minute_of_day") or 0),
+            )
+            archived_time_reason = str(
+                memory.get("final_world_time_reason") or "未记录公开说明"
+            )
+            world_time_summary = (
+                f"世界时间：{escape(archived_world_time)} · 前案本场累计 "
+                f"{escape(format_elapsed_minutes(int(memory.get('elapsed_minutes_total') or 0)))}"
+                f" · {escape(archived_time_reason)}"
+            )
+        else:
+            world_time_summary = "世界时间：时钟未设置（未自动推断）"
+
         cards.append(
             f"""
             <article class="list-card keeper-world-memory-case">
@@ -18419,8 +18473,7 @@ def _render_keeper_campaign_world_memory(snapshot: dict[str, Any]) -> str:
               </div>
               <ul class="meta-list">
                 <li>结案地点：{escape(str(memory.get('final_scene_title') or '未记录'))}</li>
-                <li>世界时间：第 {escape(str(memory.get('final_world_day') or 1))} 日，
-                  累计 {escape(str(memory.get('elapsed_minutes_total') or 0))} 分钟</li>
+                <li>{world_time_summary}</li>
               </ul>
               <h4>NPC 最终状态</h4>
               <ul class="meta-list">{''.join(npc_rows) or '<li>没有归档到发生过变化的 NPC。</li>'}</ul>
@@ -29798,6 +29851,52 @@ async def web_app_keeper_world_time_initialize(
             notice=response.message,
             action_result={
                 "kind": "world_time_initialized",
+                "payload": response.model_dump(mode="json"),
+            },
+        )
+    except (ValidationError, LookupError, PermissionError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/world-time/adopt-campaign",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_campaign_world_time_adopt(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    form = await _read_form_payload(request)
+    try:
+        response = service.adopt_keeper_campaign_world_time(
+            session_id,
+            KeeperCampaignWorldTimeAdoptRequest(
+                operator_id=_normalize_form_text(form.get("operator_id")) or "",
+                expected_state_version=int(form.get("expected_state_version") or 0),
+                source_session_id=(
+                    _normalize_form_text(form.get("source_session_id")) or ""
+                ),
+                reason=_normalize_form_text(form.get("reason")) or "",
+                adoption_confirmed=(
+                    _normalize_form_text(form.get("adoption_confirmed")) == "true"
+                ),
+            ),
+        )
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            notice=response.message,
+            action_result={
+                "kind": "campaign_world_time_adopted",
                 "payload": response.model_dump(mode="json"),
             },
         )

@@ -40,6 +40,7 @@ from coc_runner.domain.models import (
     KPDraftRequest,
     KeeperCharacterStateAdjustmentRequest,
     KeeperCharacterStateAdjustmentResponse,
+    KeeperCampaignWorldTimeAdoptRequest,
     KeeperFollowUpSessionRequest,
     KeeperFollowUpSessionResponse,
     KeeperInventoryAdjustmentRequest,
@@ -653,6 +654,40 @@ def initialize_keeper_world_time(
 ) -> KeeperWorldTimeResponse:
     try:
         return service.initialize_keeper_world_time(session_id, request)
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=extract_error_detail(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=extract_error_detail(exc),
+        ) from exc
+
+
+@router.post(
+    "/{session_id}/keeper/world-time/adopt-campaign",
+    response_model=KeeperWorldTimeResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def adopt_keeper_campaign_world_time(
+    session_id: str,
+    request: KeeperCampaignWorldTimeAdoptRequest,
+    service: SessionService = Depends(get_session_service),
+) -> KeeperWorldTimeResponse:
+    try:
+        return service.adopt_keeper_campaign_world_time(session_id, request)
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -1716,9 +1716,16 @@ class CampaignWorldMemory(BaseModel):
     conclusion_title: str = Field(min_length=1, max_length=120)
     outcome: ScenarioConclusionOutcome
     final_scene_title: str = Field(min_length=1, max_length=120)
+    world_time_configured: bool = False
     final_world_day: int = Field(default=1, ge=1)
     final_minute_of_day: int = Field(default=0, ge=0, lt=1440)
     elapsed_minutes_total: int = Field(default=0, ge=0)
+    final_world_time_reason: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description="Public-safe final clock explanation supplied by the Keeper.",
+    )
     npc_memories: list[CampaignNpcMemory] = Field(default_factory=list, max_length=64)
     location_memories: list[CampaignLocationMemory] = Field(
         default_factory=list,
@@ -1744,6 +1751,7 @@ class CampaignWorldMemory(BaseModel):
         "scenario_title",
         "conclusion_title",
         "final_scene_title",
+        "final_world_time_reason",
         "public_follow_up_hook",
         mode="before",
     )
@@ -6190,6 +6198,31 @@ class KeeperWorldTimeAdvanceRequest(BaseModel):
         description="Public-safe table-facing explanation; do not include Keeper-only truth.",
     )
     elapsed_interval_confirmed: bool
+    language_preference: LanguagePreference | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("world time reason must not be blank")
+        return normalized
+
+
+class KeeperCampaignWorldTimeAdoptRequest(BaseModel):
+    operator_id: str = Field(min_length=1, max_length=80)
+    expected_state_version: int = Field(ge=1)
+    source_session_id: str = Field(
+        min_length=9,
+        max_length=80,
+        pattern=r"^session-[A-Za-z0-9._-]+$",
+    )
+    reason: str = Field(
+        min_length=1,
+        max_length=200,
+        description="Public-safe table-facing explanation; do not include Keeper-only truth.",
+    )
+    adoption_confirmed: bool
     language_preference: LanguagePreference | None = None
 
     @field_validator("reason")
