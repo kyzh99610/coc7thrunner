@@ -3417,7 +3417,7 @@ class SessionService:
 
         checkpoint = exported_checkpoint.checkpoint.model_copy(deep=True)
         try:
-            SessionState.model_validate(checkpoint.snapshot_payload)
+            snapshot = SessionState.model_validate(checkpoint.snapshot_payload)
         except ValidationError as exc:
             raise ValueError(
                 build_structured_error_detail(
@@ -3432,6 +3432,29 @@ class SessionService:
                     errors=shape_validation_error_items(exc.errors()),
                 )
             ) from exc
+
+        mismatched_fields: list[str] = []
+        if snapshot.session_id != checkpoint.source_session_id:
+            mismatched_fields.append("session_id")
+        if snapshot.state_version != checkpoint.source_session_version:
+            mismatched_fields.append("state_version")
+        if mismatched_fields:
+            raise ValueError(
+                build_structured_error_detail(
+                    code="session_checkpoint_import_invalid_payload",
+                    message=self._message(
+                        "checkpoint_import_invalid_payload",
+                        requested_language,
+                    ),
+                    scope="session_checkpoint_import_payload",
+                    source_session_id=checkpoint.source_session_id,
+                    original_checkpoint_id=checkpoint.checkpoint_id,
+                    snapshot_session_id=snapshot.session_id,
+                    source_session_version=checkpoint.source_session_version,
+                    snapshot_state_version=snapshot.state_version,
+                    mismatched_fields=mismatched_fields,
+                )
+            )
 
         original_checkpoint_id = checkpoint.checkpoint_id
         checkpoint.checkpoint_id = f"checkpoint-{uuid4().hex}"

@@ -1400,6 +1400,33 @@ def test_import_checkpoint_invalid_payload_returns_structured_400_without_creati
     assert _count_checkpoint_records(client) == checkpoint_count_before_request
 
 
+def test_import_checkpoint_rejects_tampered_snapshot_identity_without_creating_record(
+    client: TestClient,
+) -> None:
+    session_id = _start_snapshot_session(client)
+    checkpoint = _create_checkpoint(
+        client,
+        session_id,
+        label="待防篡改检查点",
+        operator_id=KEEPER_ID,
+    )["checkpoint"]
+    export_payload = _export_checkpoint(client, session_id, checkpoint["checkpoint_id"])
+    checkpoint_count_before_request = _count_checkpoint_records(client)
+    export_payload["checkpoint"]["snapshot_payload"]["session_id"] = "session-tampered"
+    export_payload["checkpoint"]["snapshot_payload"]["state_version"] += 1
+
+    response = client.post("/sessions/checkpoints/import", json=export_payload)
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert detail["code"] == "session_checkpoint_import_invalid_payload"
+    assert detail["scope"] == "session_checkpoint_import_payload"
+    assert detail["source_session_id"] == session_id
+    assert detail["snapshot_session_id"] == "session-tampered"
+    assert detail["mismatched_fields"] == ["session_id", "state_version"]
+    assert _count_checkpoint_records(client) == checkpoint_count_before_request
+
+
 def test_same_environment_import_with_existing_sources_keeps_warnings_empty(client: TestClient) -> None:
     source_id = "character-sheet-template-import-same-env"
     _import_character_sheet_source(client, source_id=source_id)
