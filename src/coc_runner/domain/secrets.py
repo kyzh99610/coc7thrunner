@@ -667,6 +667,14 @@ def filter_session_for_viewer(
         visible_draft_actions=visible_draft_actions,
         visible_reviewed_actions=visible_reviewed_actions,
         visible_authoritative_actions=visible_authoritative_actions,
+        keeper_rollback_invalidation_history=(
+            [
+                record.model_copy(deep=True)
+                for record in session.rollback_invalidation_history
+            ]
+            if viewer_role == ViewerRole.KEEPER
+            else []
+        ),
         own_private_state=own_private_state,
         own_character_state=own_character_state,
         visible_private_state_by_actor=visible_private_state_by_actor,

@@ -163,9 +163,6 @@ class ReviewStatus(StrEnum):
     REJECTED = "rejected"
     REGENERATED = "regenerated"
     INVALIDATED = "invalidated"
-    # TODO: Snapshot rollback currently restores an earlier session snapshot, so
-    # reviewed/authoritative actions created after the target version disappear
-    # instead of being retained and marked invalidated in-place.
 
 
 class ReviewDecisionType(StrEnum):
@@ -3672,6 +3669,11 @@ class DraftAction(BaseModel):
         default_factory=lambda: ["draft_text", "structured_action", "rationale_summary"]
     )
     review_status: ReviewStatus = ReviewStatus.PENDING
+    invalidated_by_rollback_version: int | None = Field(
+        default=None,
+        ge=1,
+        exclude_if=lambda value: value is None,
+    )
     language_preference: LanguagePreference = LanguagePreference.ZH_CN
     created_at: datetime = Field(default_factory=utc_now)
 
@@ -3743,6 +3745,52 @@ class AuthoritativeAction(BaseModel):
     invalidated_by_rollback_version: int | None = None
     language_preference: LanguagePreference = LanguagePreference.ZH_CN
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class RollbackInvalidationRecord(BaseModel):
+    rollback_version: int = Field(ge=1)
+    rolled_back_from_version: int = Field(ge=1)
+    rolled_back_to_version: int = Field(ge=1)
+    invalidated_draft_actions: list[DraftAction] = Field(
+        default_factory=list,
+    )
+    invalidated_reviewed_actions: list[ReviewedAction] = Field(
+        default_factory=list,
+    )
+    invalidated_authoritative_actions: list[AuthoritativeAction] = Field(
+        default_factory=list,
+    )
+    created_at: datetime = Field(default_factory=utc_now)
+
+    @model_validator(mode="after")
+    def validate_invalidated_actions(self) -> "RollbackInvalidationRecord":
+        collections = (
+            ("draft", self.invalidated_draft_actions, "draft_id"),
+            ("review", self.invalidated_reviewed_actions, "review_id"),
+            ("authoritative", self.invalidated_authoritative_actions, "action_id"),
+        )
+        if not any(items for _, items, _ in collections):
+            raise ValueError("rollback invalidation records require at least one action")
+        for label, items, id_field in collections:
+            ids = [str(getattr(item, id_field)) for item in items]
+            if len(ids) != len(set(ids)):
+                raise ValueError(f"rollback invalidated {label} action ids must be unique")
+            if any(
+                item.invalidated_by_rollback_version != self.rollback_version
+                for item in items
+            ):
+                raise ValueError(
+                    f"rollback invalidated {label} actions must reference rollback_version"
+                )
+        if any(
+            action.review_status != ReviewStatus.INVALIDATED
+            for action in (
+                *self.invalidated_draft_actions,
+                *self.invalidated_reviewed_actions,
+            )
+        ):
+            raise ValueError("rollback invalidated draft/review actions must be invalidated")
+        return self
 
 
 class AuditLogEntry(BaseModel):
@@ -3874,6 +3922,10 @@ class SessionState(BaseModel):
     draft_actions: list[DraftAction] = Field(default_factory=list)
     reviewed_actions: list[ReviewedAction] = Field(default_factory=list)
     authoritative_actions: list[AuthoritativeAction] = Field(default_factory=list)
+    rollback_invalidation_history: list[RollbackInvalidationRecord] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+    )
     character_states: dict[str, SessionCharacterState] = Field(default_factory=dict)
     combat_context: CombatContext | None = None
     chase_context: ChaseContext | None = None
@@ -3960,8 +4012,38 @@ class SessionState(BaseModel):
             raise ValueError("location state keys must match scene ids")
         return values
 
+    @field_validator("rollback_invalidation_history")
+    @classmethod
+    def validate_rollback_invalidation_history(
+        cls,
+        values: list[RollbackInvalidationRecord],
+    ) -> list[RollbackInvalidationRecord]:
+        versions = [value.rollback_version for value in values]
+        if len(versions) != len(set(versions)):
+            raise ValueError("rollback invalidation history versions must be unique")
+        if versions != sorted(versions):
+            raise ValueError("rollback invalidation history must be version ordered")
+        return values
+
     @model_validator(mode="after")
     def validate_participants(self) -> "SessionState":
+        if any(
+            action.review_status == ReviewStatus.INVALIDATED
+            or action.invalidated_by_rollback_version is not None
+            for action in self.draft_actions
+        ):
+            raise ValueError("invalidated draft actions belong in rollback history")
+        if any(
+            action.review_status == ReviewStatus.INVALIDATED
+            or action.invalidated_by_rollback_version is not None
+            for action in self.reviewed_actions
+        ):
+            raise ValueError("invalidated reviewed actions belong in rollback history")
+        if any(
+            action.invalidated_by_rollback_version is not None
+            for action in self.authoritative_actions
+        ):
+            raise ValueError("invalidated authoritative actions belong in rollback history")
         actor_ids = [participant.actor_id for participant in self.participants]
         human_actor_ids = {
             participant.actor_id
@@ -4028,6 +4110,10 @@ class InvestigatorView(BaseModel):
     visible_draft_actions: list[DraftAction]
     visible_reviewed_actions: list[ReviewedAction]
     visible_authoritative_actions: list[AuthoritativeAction] = Field(default_factory=list)
+    keeper_rollback_invalidation_history: list[RollbackInvalidationRecord] = Field(
+        default_factory=list,
+        exclude_if=lambda value: not value,
+    )
     own_private_state: CharacterSecrets | None = None
     own_character_state: SessionCharacterState | None = None
     visible_private_state_by_actor: dict[str, CharacterSecrets] = Field(default_factory=dict)

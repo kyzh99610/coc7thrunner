@@ -20,6 +20,11 @@ from coc_runner.domain.models import (
     SessionState,
     VisibilityScope,
 )
+from coc_runner.domain.rollback import (
+    append_rollback_invalidation_record,
+    build_rollback_invalidation_audit_details,
+    build_rollback_invalidation_record,
+)
 from coc_runner.infrastructure.models import (
     SessionCheckpointRecord,
     SessionRecord,
@@ -181,6 +186,23 @@ class SqlAlchemySessionRepository:
             restored.audit_log = list(current_session.audit_log)
             new_version = record.current_version + 1
             now = datetime.now(timezone.utc)
+            invalidation_record = build_rollback_invalidation_record(
+                current_session=current_session,
+                restored_session=restored,
+                rollback_version=new_version,
+                rolled_back_from_version=record.current_version,
+                rolled_back_to_version=target_version,
+                created_at=now,
+            )
+            restored.rollback_invalidation_history = (
+                append_rollback_invalidation_record(
+                    current_session.rollback_invalidation_history,
+                    invalidation_record,
+                )
+            )
+            invalidated_details = build_rollback_invalidation_audit_details(
+                invalidation_record
+            )
             restored.timeline.append(
                 SessionEvent(
                     event_type=EventType.ROLLBACK,
@@ -204,6 +226,7 @@ class SqlAlchemySessionRepository:
                     details={
                         "rolled_back_from_version": record.current_version,
                         "rolled_back_to_version": target_version,
+                        **invalidated_details,
                     },
                     created_at=now,
                 )

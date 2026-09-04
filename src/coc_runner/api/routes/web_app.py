@@ -19049,6 +19049,59 @@ def _render_keeper_san_aftermath_workspace(
     """
 
 
+def _render_rollback_invalidation_history(records: list[dict[str, Any]]) -> str:
+    normalized = [record for record in records if isinstance(record, dict)]
+    if not normalized:
+        return '<p class="empty">当前没有因回滚而失效的动作记录。</p>'
+
+    cards: list[str] = []
+    for record in reversed(normalized[-5:]):
+        action_lines: list[str] = []
+        action_groups = (
+            ("草稿", "draft_id", "draft_text", "invalidated_draft_actions"),
+            ("审查", "review_id", "final_text", "invalidated_reviewed_actions"),
+            (
+                "权威动作",
+                "action_id",
+                "text",
+                "invalidated_authoritative_actions",
+            ),
+        )
+        for label, id_field, text_field, collection_field in action_groups:
+            actions = [
+                action
+                for action in record.get(collection_field) or []
+                if isinstance(action, dict)
+            ]
+            visible_actions = actions[-8:]
+            for action in visible_actions:
+                action_lines.append(
+                    "<li>"
+                    f"{escape(label)} · {escape(str(action.get(id_field) or '未知 ID'))}"
+                    f"：{escape(_excerpt(action.get(text_field), limit=96))}"
+                    "</li>"
+                )
+            omitted_count = len(actions) - len(visible_actions)
+            if omitted_count > 0:
+                action_lines.append(
+                    f"<li>{escape(label)}另有 {escape(str(omitted_count))} 条；"
+                    "完整记录请查看 Keeper Export JSON。</li>"
+                )
+        cards.append(
+            f"""
+            <article class="list-card">
+              <div class="list-head">
+                <h3>回滚版本 {escape(str(record.get('rollback_version') or '—'))}</h3>
+                <span class="tag warn">已失效 · 仅审计</span>
+              </div>
+              <p class="meta-line">从版本 {escape(str(record.get('rolled_back_from_version') or '—'))} 恢复到版本 {escape(str(record.get('rolled_back_to_version') or '—'))}</p>
+              <ul class="meta-list">{''.join(action_lines) or '<li>没有动作明细。</li>'}</ul>
+            </article>
+            """
+        )
+    return "".join(cards)
+
+
 def _render_keeper_workspace_page(
     *,
     session_id: str,
@@ -19099,6 +19152,11 @@ def _render_keeper_workspace_page(
         draft
         for draft in keeper_view.get("visible_draft_actions") or []
         if isinstance(draft, dict) and draft.get("review_status") == "pending"
+    ]
+    rollback_invalidation_history = [
+        record
+        for record in keeper_view.get("keeper_rollback_invalidation_history") or []
+        if isinstance(record, dict)
     ]
     keeper_authoritative_actions = [
         action
@@ -19535,6 +19593,15 @@ def _render_keeper_workspace_page(
               </div>
               <div class="divider"></div>
               <div class="card-list">{warning_cards}</div>
+              <div class="divider"></div>
+              <div class="surface-header">
+                <div>
+                  <h3>回滚失效记录</h3>
+                  <p>仅供 Keeper 审计；这些记录不属于当前有效状态，不会再次执行，也不会进入行为记忆。</p>
+                </div>
+                <span class="tag">{escape(str(len(rollback_invalidation_history)))} 次含动作的回滚</span>
+              </div>
+              <div class="card-list">{_render_rollback_invalidation_history(rollback_invalidation_history)}</div>
             </section>
           </div>
         </section>

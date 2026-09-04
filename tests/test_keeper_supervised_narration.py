@@ -265,7 +265,9 @@ def test_keeper_narration_validation_and_stale_replay_are_atomic(
     assert _get_snapshot(client, session_id) == after_accepted
 
 
-def test_keeper_narration_rollback_removes_authoritative_text(client: TestClient) -> None:
+def test_keeper_narration_rollback_removes_active_text_and_preserves_keeper_audit(
+    client: TestClient,
+) -> None:
     session_id = _start_session(client, participant_count=1)
     before = _get_snapshot(client, session_id)
     target_version = before["state_version"]
@@ -278,6 +280,7 @@ def test_keeper_narration_rollback_removes_authoritative_text(client: TestClient
         narration_text=text,
     )
     assert narrated.status_code == 201
+    narrated_action_id = narrated.json()["authoritative_action"]["action_id"]
     assert text in json.dumps(_get_snapshot(client, session_id), ensure_ascii=False)
 
     rollback = client.post(
@@ -286,9 +289,32 @@ def test_keeper_narration_rollback_removes_authoritative_text(client: TestClient
     )
     assert rollback.status_code == 200, rollback.text
     restored = _get_snapshot(client, session_id)
-    assert text not in json.dumps(restored, ensure_ascii=False)
+    active_state = {
+        "timeline": restored["timeline"],
+        "authoritative_actions": restored["authoritative_actions"],
+    }
+    assert text not in json.dumps(active_state, ensure_ascii=False)
+    invalidation_record = restored["rollback_invalidation_history"][-1]
+    assert [
+        action["action_id"]
+        for action in invalidation_record["invalidated_authoritative_actions"]
+    ] == [narrated_action_id]
+    assert invalidation_record["invalidated_authoritative_actions"][0]["text"] == text
+    assert invalidation_record["invalidated_authoritative_actions"][0][
+        "invalidated_by_rollback_version"
+    ] == restored["state_version"]
     assert restored["current_scene"] == before["current_scene"]
     assert restored["character_states"] == before["character_states"]
+
+    investigator_view = client.get(
+        f"/sessions/{session_id}/state",
+        params={
+            "viewer_id": "investigator-1",
+            "viewer_role": "investigator",
+        },
+    ).json()
+    assert "keeper_rollback_invalidation_history" not in investigator_view
+    assert text not in json.dumps(investigator_view, ensure_ascii=False)
 
 
 def test_keeper_workspace_records_escaped_public_and_private_narration(
