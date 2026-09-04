@@ -7353,6 +7353,21 @@ class CreateCheckpointRequest(BaseModel):
     operator_id: str | None = Field(default=None, min_length=1, max_length=80)
     language_preference: LanguagePreference | None = None
 
+    @field_validator("label")
+    @classmethod
+    def _normalize_label(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("label must not be empty")
+        return normalized
+
+    @field_validator("note")
+    @classmethod
+    def _normalize_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip() or None
+
 
 class CreateCheckpointResponse(BaseModel):
     message: str

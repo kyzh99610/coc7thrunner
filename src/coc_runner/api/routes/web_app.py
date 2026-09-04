@@ -249,6 +249,7 @@ from coc_runner.domain.models import (
     CharacterMeleeWeaponProfile,
     CharacterWeaponProfile,
     CloseDevelopmentPhaseRequest,
+    CreateCheckpointRequest,
     DETERMINISTIC_PUSHED_RULE_CHECK_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_LUCK_SPEND_RECEIPT_ACTION_TYPE,
     DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE,
@@ -357,6 +358,7 @@ from coc_runner.domain.models import (
     ParticipantKind,
     PlayerActionRequest,
     ReviewDraftRequest,
+    RestoreCheckpointRequest,
     SessionState,
     SessionStatus,
     StartCombatContextRequest,
@@ -410,6 +412,18 @@ DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "group-skill-check-resolved": "Keeper 已按所选聚合方式记录多人技能检定；没有重掷或自动应用叙事后果。",
     "keeper-narration-recorded": "Keeper 已确认并记录这段正式叙事；没有调用 AI 或自动修改其他游戏状态。",
     "scenario-resolved": "本局结局已由 Keeper 明确确认；公开尾声已记录，接下来可以进入幕间成长。",
+}
+
+KEEPER_CHECKPOINT_NOTICE_COPY: dict[str, str] = {
+    "checkpoint-created": "命名存档已创建；当前会话状态没有被推进。",
+    "checkpoint-restored": (
+        "已从命名存档恢复为独立的新会话；原会话和原存档保持不变。"
+        "请在这个新会话中继续游戏，并按需创建新的命名存档。"
+    ),
+    "checkpoint-restored-with-warnings": (
+        "已从命名存档恢复为独立的新会话；原会话和原存档保持不变。"
+        "恢复结果包含外部引用提示，请先查看下方 Warnings。"
+    ),
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
@@ -19049,6 +19063,56 @@ def _render_keeper_san_aftermath_workspace(
     """
 
 
+def _render_keeper_checkpoint_cards(
+    checkpoints: list[dict[str, Any]],
+    *,
+    session_id: str,
+) -> str:
+    normalized = [checkpoint for checkpoint in checkpoints if isinstance(checkpoint, dict)]
+    if not normalized:
+        return (
+            '<p class="empty">当前还没有命名存档。建议在重要线索公开、切换场景或结束一次游戏聚会前创建一个。</p>'
+        )
+
+    cards: list[str] = []
+    for checkpoint in normalized[:6]:
+        checkpoint_id = str(checkpoint.get("checkpoint_id") or "")
+        checkpoint_path = quote(checkpoint_id, safe="")
+        label = str(checkpoint.get("label") or "未命名存档")
+        note = _normalize_form_text(checkpoint.get("note"))
+        created_by = str(checkpoint.get("created_by") or "未记录")
+        created_at = str(checkpoint.get("created_at") or "未记录")
+        source_version = str(checkpoint.get("source_session_version") or "—")
+        cards.append(
+            f"""
+            <article class="list-card" data-checkpoint-id="{escape(checkpoint_id, quote=True)}">
+              <div class="list-head">
+                <h3>{escape(label)}</h3>
+                <span class="tag">版本 {escape(source_version)}</span>
+              </div>
+              <p>{escape(_excerpt(note, limit=180)) if note else '未写备注。'}</p>
+              <p class="meta-line">创建者 {escape(created_by)} · {escape(created_at)}</p>
+              <div class="toolbar">
+                <a class="button-link ghost" download href="/sessions/{escape(session_id, quote=True)}/checkpoints/{escape(checkpoint_path, quote=True)}/export">导出备份 JSON</a>
+              </div>
+              <form method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/checkpoints/{escape(checkpoint_path, quote=True)}/restore">
+                <label class="checkbox-row">
+                  <input type="checkbox" name="restore_as_new_session_confirmed" value="true" required />
+                  我确认恢复会创建一个独立的新会话，不覆盖当前会话，也不会删除当前存档。
+                </label>
+                <button class="button-button secondary" type="submit">恢复为新会话</button>
+              </form>
+            </article>
+            """
+        )
+    omitted_count = len(normalized) - len(cards)
+    if omitted_count > 0:
+        cards.append(
+            f'<p class="meta-line">另有 {escape(str(omitted_count))} 个较早存档；可在高级存档管理中查看。</p>'
+        )
+    return "".join(cards)
+
+
 def _render_rollback_invalidation_history(records: list[dict[str, Any]]) -> str:
     normalized = [record for record in records if isinstance(record, dict)]
     if not normalized:
@@ -19570,15 +19634,15 @@ def _render_keeper_workspace_page(
             <section class="surface">
               <div class="surface-header">
                 <div>
-                  <h2>会话工具</h2>
-                  <p>checkpoint / export / warning 仍走现有服务层和旧页面。</p>
+                  <h2 id="keeper-checkpoints">命名存档与安全恢复</h2>
+                  <p>在关键节点保存当前完整会话。恢复永远创建独立副本，不会覆盖当前会话。</p>
                 </div>
               </div>
               <div class="metric-grid">
                 <article class="metric">
-                  <p class="metric-label">Checkpoints</p>
+                  <p class="metric-label">命名存档</p>
                   <strong>{escape(str(len(checkpoints)))}</strong>
-                  <span>当前分支点</span>
+                  <span>当前会话的可恢复节点</span>
                 </article>
                 <article class="metric">
                   <p class="metric-label">Warnings</p>
@@ -19586,11 +19650,26 @@ def _render_keeper_workspace_page(
                   <span>导入或引用告警</span>
                 </article>
               </div>
-              <div class="toolbar">
-                <a class="button-link ghost" href="/playtest/sessions/{escape(session_id)}">Checkpoint 页面</a>
-                <a class="button-link ghost" href="/sessions/{escape(session_id)}/snapshot">Snapshot JSON</a>
-                <a class="button-link ghost" href="/sessions/{escape(session_id)}/export">Keeper Export JSON</a>
-              </div>
+              <form method="post" action="/app/sessions/{escape(session_id, quote=True)}/keeper/checkpoints/create">
+                <label>存档名称
+                  <input type="text" name="label" maxlength="80" placeholder="例如：进入地下档案室前" required />
+                </label>
+                <label>Keeper 备注（可选）
+                  <textarea name="note" rows="3" maxlength="1000" placeholder="记录为什么保留这个节点；备注只在 Keeper 存档界面中显示。"></textarea>
+                </label>
+                <button class="button-button primary" type="submit">创建命名存档</button>
+              </form>
+              <p class="helper">创建存档不会推进版本、不会调用 AI，也不会向调查员公开 Keeper-only 内容。</p>
+              <div class="divider"></div>
+              <div class="card-list">{_render_keeper_checkpoint_cards(checkpoints, session_id=session_id)}</div>
+              <details class="web-shell-advanced">
+                <summary>高级存档与诊断</summary>
+                <div class="toolbar">
+                  <a class="button-link ghost" href="/playtest/sessions/{escape(session_id, quote=True)}">编辑、导入或删除存档</a>
+                  <a class="button-link ghost" href="/sessions/{escape(session_id, quote=True)}/snapshot">Snapshot JSON</a>
+                  <a class="button-link ghost" href="/sessions/{escape(session_id, quote=True)}/export">Keeper Export JSON</a>
+                </div>
+              </details>
               <div class="divider"></div>
               <div class="card-list">{warning_cards}</div>
               <div class="divider"></div>
@@ -26139,10 +26218,14 @@ def web_app_keeper_workspace(
     session_id: str,
     demo_result: str | None = None,
     demo_error: str | None = None,
+    save_result: str | None = None,
     service: SessionService = Depends(get_session_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
     notice, detail = _demo_loop_feedback(demo_result, demo_error)
+    checkpoint_notice = KEEPER_CHECKPOINT_NOTICE_COPY.get(save_result or "")
+    if checkpoint_notice:
+        notice = " ".join(value for value in (notice, checkpoint_notice) if value)
     return _render_app_keeper_from_service(
         service=service,
         session_id=session_id,
@@ -26150,6 +26233,99 @@ def web_app_keeper_workspace(
         notice=notice,
         detail=detail,
     )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/checkpoints/create",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_create_checkpoint(
+    session_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        session, _, _, _ = service.get_keeper_workspace(session_id)
+        service.create_checkpoint(
+            session_id,
+            CreateCheckpointRequest(
+                label=form.get("label", ""),
+                note=_normalize_form_text(form.get("note")),
+                operator_id=session.keeper_id,
+            ),
+        )
+        query = urlencode({"save_result": "checkpoint-created"})
+        return RedirectResponse(
+            url=(
+                f"/app/sessions/{quote(session_id, safe='')}/keeper?{query}"
+                "#keeper-checkpoints"
+            ),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    except (ValidationError, LookupError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/sessions/{session_id}/keeper/checkpoints/{checkpoint_id}/restore",
+    response_class=HTMLResponse,
+)
+async def web_app_keeper_restore_checkpoint(
+    session_id: str,
+    checkpoint_id: str,
+    request: Request,
+    service: SessionService = Depends(get_session_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> Response:
+    form = await _read_form_payload(request)
+    try:
+        if (
+            _normalize_form_text(form.get("restore_as_new_session_confirmed"))
+            != "true"
+        ):
+            raise ValueError(
+                build_structured_error_detail(
+                    code="keeper_checkpoint_restore_confirmation_required",
+                    message="请先确认恢复会创建独立新会话，且不会覆盖当前会话。",
+                    scope="keeper_checkpoint_restore",
+                    session_id=session_id,
+                    checkpoint_id=checkpoint_id,
+                )
+            )
+        response = service.restore_checkpoint(
+            session_id,
+            checkpoint_id,
+            RestoreCheckpointRequest(),
+        )
+        save_result = (
+            "checkpoint-restored-with-warnings"
+            if response.warnings
+            else "checkpoint-restored"
+        )
+        query = urlencode({"save_result": save_result})
+        return RedirectResponse(
+            url=(
+                f"/app/sessions/{quote(response.new_session_id, safe='')}/keeper?{query}"
+                "#keeper-checkpoints"
+            ),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    except (ValidationError, LookupError, ConflictError, ValueError) as exc:
+        return _render_app_keeper_from_service(
+            service=service,
+            session_id=session_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
 
 
 @router.get(
