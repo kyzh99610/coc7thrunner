@@ -83,7 +83,12 @@ from coc_runner.application.investigator_creation import (
     ManualInvestigatorDraft,
     ManualInvestigatorPreview,
     build_manual_investigator_preview,
+    format_manual_melee_weapon_lines,
     format_manual_skill_allocation_lines,
+    format_manual_weapon_lines,
+    manual_investigator_creation_fingerprint,
+    manual_investigator_draft_from_source,
+    manual_investigator_source_id,
     parse_manual_inventory_lines,
     parse_manual_melee_weapon_lines,
     parse_manual_skill_allocation_lines,
@@ -374,7 +379,7 @@ from coc_runner.domain.scenario_resolution import (
     SCENARIO_RESOLUTION_HOUSE_RULE_REFERENCE,
     assess_scenario_conclusion,
 )
-from knowledge.schemas import CharacterSheetImportRequest
+from knowledge.schemas import CharacterSheetImportRequest, KnowledgeSourceState
 from coc_runner.domain.scenario_examples import (
     midnight_archive_payload,
     whispering_guesthouse_payload,
@@ -9033,6 +9038,65 @@ def _default_manual_investigator_form_values(
     return values
 
 
+def _manual_investigator_form_values_from_source(
+    source: KnowledgeSourceState,
+) -> tuple[dict[str, str], str, bool]:
+    draft = manual_investigator_draft_from_source(source)
+    fingerprint = manual_investigator_creation_fingerprint(source)
+    values = {
+        "creation_request_id": draft.creation_request_id,
+        "preset_id": "",
+        "investigator_name": draft.investigator_name,
+        "player_name": draft.player_name or "",
+        "occupation": draft.occupation,
+        "era": draft.era.value,
+        "age": str(draft.age),
+        "sex": draft.sex or "",
+        "residence": draft.residence or "",
+        "hometown": draft.hometown or "",
+        "starting_luck": str(draft.starting_luck),
+        "occupation_point_formula": draft.occupation_point_formula.value,
+        "occupation_bonus_attribute": (
+            draft.occupation_bonus_attribute.value
+            if draft.occupation_bonus_attribute is not None
+            else ""
+        ),
+        "occupation_credit_rating_minimum": str(
+            draft.occupation_credit_rating_minimum
+        ),
+        "occupation_credit_rating_maximum": str(
+            draft.occupation_credit_rating_maximum
+        ),
+        "skills_text": format_manual_skill_allocation_lines(
+            draft.skill_allocations
+        ),
+        "inventory_text": "\n".join(draft.starting_inventory),
+        "weapons_text": format_manual_weapon_lines(draft.weapons),
+        "melee_weapons_text": format_manual_melee_weapon_lines(
+            draft.melee_weapons
+        ),
+        "personal_description": draft.personal_description or "",
+        "ideology_and_beliefs": draft.ideology_and_beliefs or "",
+        "significant_people": draft.significant_people or "",
+        "meaningful_locations": draft.meaningful_locations or "",
+        "treasured_possessions": draft.treasured_possessions or "",
+        "traits": draft.traits or "",
+        "player_private_notes": draft.player_private_notes or "",
+        "keeper_secret": draft.keeper_secret or "",
+        "keeper_skill_rule_override_confirmed": "",
+        "keeper_skill_rule_override_reason": "",
+        "keeper_review_confirmed": "",
+    }
+    for attribute_name, _ in _MANUAL_INVESTIGATOR_ATTRIBUTE_LABELS:
+        values[f"attribute_{attribute_name}"] = str(
+            getattr(draft.attributes, attribute_name)
+        )
+    previous_override_used = (
+        source.source_metadata.get("skill_rule_override_used") == "true"
+    )
+    return values, fingerprint, previous_override_used
+
+
 def _normalize_manual_investigator_form_values(
     form: Mapping[str, str],
 ) -> dict[str, str]:
@@ -9446,14 +9510,54 @@ def _render_manual_investigator_creation_page(
     form_values: Mapping[str, str] | None = None,
     preview: ManualInvestigatorPreview | None = None,
     detail: dict[str, Any] | str | None = None,
+    notice: str | None = None,
+    edit_source_id: str | None = None,
+    expected_fingerprint: str | None = None,
+    previous_skill_rule_override_used: bool = False,
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     values = dict(form_values or _default_manual_investigator_form_values())
+    is_edit = bool(edit_source_id)
+    page_title = "编辑原创调查员" if is_edit else "创建原创调查员"
+    form_action = (
+        f"/app/knowledge/{quote(edit_source_id or '')}/edit-investigator"
+        if is_edit
+        else "/app/investigators/new"
+    )
     preset_links = "".join(
         f'<a class="button-link {"secondary" if profile["profile_id"] == values.get("preset_id") else "ghost"}" '
         f'href="/app/investigators/new?preset={escape(str(profile["profile_id"]), quote=True)}">'
         f'{escape(str(profile["label"]))}</a>'
         for profile in _playtest_investigator_profiles()
+    )
+    preset_section = (
+        ""
+        if is_edit
+        else f"""
+        <section class="surface">
+          <div class="surface-header">
+            <div>
+              <h2>选择一个可编辑起点</h2>
+              <p>四个起点只预填原创属性、技能与装备；切换会开始一张新人物卡，不会覆盖已保存资料。</p>
+            </div>
+          </div>
+          <div class="toolbar">{preset_links}</div>
+        </section>
+        """
+    )
+    expected_fingerprint_input = (
+        f'<input type="hidden" name="expected_fingerprint" value="{escape(expected_fingerprint or "", quote=True)}" />'
+        if is_edit
+        else ""
+    )
+    previous_override_notice = (
+        """
+        <div class="feedback feedback-warning">
+          <p>上一版本使用过 Keeper 技能规则覆盖。旧理由只保存了 SHA-256 指纹；若新版仍需覆盖，请重新勾选并填写本次理由。</p>
+        </div>
+        """
+        if is_edit and previous_skill_rule_override_used
+        else ""
     )
     attribute_inputs = "".join(
         f"""
@@ -9501,39 +9605,54 @@ def _render_manual_investigator_creation_page(
     )
     body = (
         _page_head(
-            eyebrow="Investigator Creation / 人物创建",
-            title="创建原创调查员",
+            eyebrow=(
+                "Investigator Editing / 人物卡编辑"
+                if is_edit
+                else "Investigator Creation / 人物创建"
+            ),
+            title=page_title,
             summary=(
                 "按核心规则书第三章和仓库空白人物卡的字段顺序填写；"
                 "系统确定性计算派生值、技能点预算与财务数据，最终职业资格由 Keeper 复核。"
+                + (
+                    " 更新只影响这张本地人物卡来源，不会自动改写已经创建的 session。"
+                    if is_edit
+                    else ""
+                )
             ),
-            actions=[
-                ("返回新局设置", "/app/setup", "ghost"),
-                ("查看人物卡资料", "/app/knowledge", "secondary"),
-            ],
+            actions=(
+                [
+                    (
+                        "返回人物卡详情",
+                        f"/app/knowledge/{quote(edit_source_id or '')}",
+                        "ghost",
+                    ),
+                    ("返回资料库", "/app/knowledge", "secondary"),
+                ]
+                if is_edit
+                else [
+                    ("返回新局设置", "/app/setup", "ghost"),
+                    ("查看人物卡资料", "/app/knowledge", "secondary"),
+                ]
+            ),
         )
+        + _notice_block(notice)
         + _detail_block(detail)
         + ("" if preview is None else _render_manual_investigator_preview(preview))
+        + previous_override_notice
+        + preset_section
         + f"""
         <section class="surface">
           <div class="surface-header">
             <div>
-              <h2>选择一个可编辑起点</h2>
-              <p>四个起点只预填原创属性、技能与装备；切换会开始一张新人物卡，不会覆盖已保存资料。</p>
-            </div>
-          </div>
-          <div class="toolbar">{preset_links}</div>
-        </section>
-        <section class="surface">
-          <div class="surface-header">
-            <div>
               <h2>人物卡字段</h2>
-              <p>先预览，再确认保存。保存后会成为可在 1–4 人 setup 中选择的人物卡来源。</p>
+              <p>{'先预览，再确认更新。已建 session 保留原快照；未来建局使用新版人物卡。' if is_edit else '先预览，再确认保存。保存后会成为可在 1–4 人 setup 中选择的人物卡来源。'}</p>
             </div>
           </div>
-          <form method="post" action="/app/investigators/new" class="form-stack">
+          <form method="post" action="{escape(form_action, quote=True)}" class="form-stack">
             <input type="hidden" name="creation_request_id" value="{escape(str(values.get('creation_request_id') or ''), quote=True)}" />
             <input type="hidden" name="preset_id" value="{escape(str(values.get('preset_id') or ''), quote=True)}" />
+            {expected_fingerprint_input}
             <fieldset>
               <legend>身份与时代</legend>
               <div class="field-grid">
@@ -9670,18 +9789,18 @@ def _render_manual_investigator_creation_page(
             </details>
             <label class="checkbox-row">
               <input type="checkbox" name="keeper_review_confirmed" value="confirmed" {checked} />
-              我已作为 Keeper 复核职业公式、信用评级范围、技能预算、财务数据、最终属性、背景、装备和私密字段；确认保存为本地人物卡。
+              我已作为 Keeper 复核职业公式、信用评级范围、技能预算、财务数据、最终属性、背景、装备和私密字段；确认{'更新现有' if is_edit else '保存为'}本地人物卡。
             </label>
             <div class="toolbar">
               <button class="button-button secondary" type="submit" name="intent" value="preview">预览人物卡（不保存）</button>
-              <button class="button-button" type="submit" name="intent" value="save">确认并保存人物卡</button>
+              <button class="button-button" type="submit" name="intent" value="save">确认并{'更新' if is_edit else '保存'}人物卡</button>
             </div>
           </form>
         </section>
         """
     )
     return render_web_app_shell(
-        title="创建原创调查员",
+        title=page_title,
         sidebar_html=_render_sidebar(active_section="sessions"),
         body_html=body,
         status_code=status_code,
@@ -24194,6 +24313,11 @@ def _render_knowledge_detail_page(
                   <li>字段模板：{escape(str(source_metadata.get('template_reference') or MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE))}</li>
                 </ul>
             """
+        edit_action_html = (
+            f'<a class="button-link secondary" href="/app/knowledge/{quote(source_id)}/edit-investigator">编辑这张人物卡</a>'
+            if is_manual_character_sheet
+            else ""
+        )
         character_setup_html = f"""
             <section class="surface">
               <div class="surface-header">
@@ -24210,7 +24334,10 @@ def _render_knowledge_detail_page(
                 <p>职业：{escape(str(extraction.get('occupation') or '未标注职业'))}</p>
                 <p class="meta-line">已识别 {escape(str(len(extraction.get('skills') or {})))} 项技能</p>
                 {safe_private_presence_html}
-                <a class="button-link" href="/app/setup?{escape(setup_query, quote=True)}">用这张人物卡创建新局</a>
+                <div class="toolbar">
+                  <a class="button-link" href="/app/setup?{escape(setup_query, quote=True)}">用这张人物卡创建新局</a>
+                  {edit_action_html}
+                </div>
               </article>
             </section>
         """
@@ -32544,15 +32671,148 @@ def web_app_knowledge_index(
 def web_app_knowledge_detail(
     source_id: str,
     session_id: str | None = None,
+    edit_result: str | None = None,
     knowledge_service: KnowledgeService = Depends(get_knowledge_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
+    notice = {
+        "updated": (
+            "人物卡已更新；未来新建 session 会使用新版资料，"
+            "已有 session 的角色快照没有被自动修改。"
+        ),
+        "unchanged": "人物卡内容没有变化；没有写入新版本。",
+    }.get(_normalize_form_text(edit_result) or "")
     return _render_app_knowledge_detail_from_service(
         knowledge_service=knowledge_service,
         source_id=source_id,
         local_llm_service=local_llm_service,
         session_id=session_id,
+        notice=notice,
     )
+
+
+@router.get(
+    "/knowledge/{source_id}/edit-investigator",
+    response_class=HTMLResponse,
+)
+def web_app_edit_manual_investigator(
+    source_id: str,
+    knowledge_service: KnowledgeService = Depends(get_knowledge_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    try:
+        source = knowledge_service.get_source(source_id)
+        values, fingerprint, previous_override_used = (
+            _manual_investigator_form_values_from_source(source)
+        )
+        return _render_manual_investigator_creation_page(
+            form_values=values,
+            edit_source_id=source_id,
+            expected_fingerprint=fingerprint,
+            previous_skill_rule_override_used=previous_override_used,
+        )
+    except (ValidationError, LookupError, ValueError) as exc:
+        return _render_app_knowledge_detail_from_service(
+            knowledge_service=knowledge_service,
+            source_id=source_id,
+            local_llm_service=local_llm_service,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
+@router.post(
+    "/knowledge/{source_id}/edit-investigator",
+    response_class=HTMLResponse,
+)
+async def web_app_update_manual_investigator(
+    source_id: str,
+    request: Request,
+    knowledge_service: KnowledgeService = Depends(get_knowledge_service),
+    local_llm_service: LocalLLMService = Depends(get_local_llm_service),
+) -> HTMLResponse:
+    raw_form = await _read_form_payload(request)
+    values = _normalize_manual_investigator_form_values(raw_form)
+    expected_fingerprint = _normalize_form_text(
+        raw_form.get("expected_fingerprint")
+    ) or ""
+    intent = _normalize_form_text(raw_form.get("intent")) or "preview"
+    previous_override_used = False
+    try:
+        source = knowledge_service.get_source(source_id)
+        previous_override_used = (
+            source.source_metadata.get("skill_rule_override_used") == "true"
+        )
+        if (
+            expected_fingerprint
+            != manual_investigator_creation_fingerprint(source)
+        ):
+            raise ConflictError(
+                build_structured_error_detail(
+                    code="manual_character_edit_stale",
+                    message=(
+                        "这张人物卡已在另一个页面更新；当前表单没有覆盖较新的内容。"
+                        "请重新打开编辑页后再修改。"
+                    ),
+                    scope="manual_investigator_edit",
+                    source_id=source_id,
+                )
+            )
+        draft = _build_manual_investigator_draft_from_form(values)
+        if manual_investigator_source_id(draft.creation_request_id) != source_id:
+            raise ValueError(
+                _manual_investigator_error(
+                    code="manual_character_edit_source_mismatch",
+                    message="人物卡编辑请求与来源 ID 不一致，当前不会覆盖原记录。",
+                    field_name="creation_request_id",
+                )
+            )
+        preview = build_manual_investigator_preview(draft)
+        if intent == "preview":
+            return _render_manual_investigator_creation_page(
+                form_values=values,
+                preview=preview,
+                edit_source_id=source_id,
+                expected_fingerprint=expected_fingerprint,
+                previous_skill_rule_override_used=previous_override_used,
+            )
+        if intent != "save":
+            raise ValueError(
+                _manual_investigator_error(
+                    code="manual_character_intent_invalid",
+                    message="未知的人物编辑操作；没有更新人物卡。",
+                    field_name="intent",
+                )
+            )
+        result = knowledge_service.update_manual_investigator(
+            source_id,
+            draft,
+            expected_fingerprint=expected_fingerprint,
+        )
+        query = urlencode(
+            {"edit_result": "updated" if result.updated else "unchanged"}
+        )
+        return RedirectResponse(
+            url=f"/app/knowledge/{quote(source_id)}?{query}",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    except (ValidationError, LookupError, ConflictError, ValueError) as exc:
+        if isinstance(exc, LookupError):
+            return _render_app_knowledge_detail_from_service(
+                knowledge_service=knowledge_service,
+                source_id=source_id,
+                local_llm_service=local_llm_service,
+                detail=extract_error_detail(exc),
+                status_code=_exception_status_code(exc),
+            )
+        return _render_manual_investigator_creation_page(
+            form_values=values,
+            detail=extract_error_detail(exc),
+            edit_source_id=source_id,
+            expected_fingerprint=expected_fingerprint,
+            previous_skill_rule_override_used=previous_override_used,
+            status_code=_exception_status_code(exc),
+        )
 
 
 @router.post(

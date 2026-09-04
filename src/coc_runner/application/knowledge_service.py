@@ -4,7 +4,10 @@ from coc_runner.application.investigator_creation import (
     ManualInvestigatorCreationResult,
     ManualInvestigatorDraft,
     ManualInvestigatorPreview,
+    ManualInvestigatorUpdateResult,
     build_manual_investigator_source,
+    manual_investigator_creation_fingerprint,
+    manual_investigator_draft_from_source,
 )
 from coc_runner.application.scenario_card_registration import (
     build_scenario_card_source_registration,
@@ -250,6 +253,113 @@ class KnowledgeService:
             source=candidate,
             preview=preview,
             created=True,
+        )
+
+    def update_manual_investigator(
+        self,
+        source_id: str,
+        draft: ManualInvestigatorDraft,
+        *,
+        expected_fingerprint: str,
+    ) -> ManualInvestigatorUpdateResult:
+        existing = self._load_source(source_id)
+        manual_investigator_draft_from_source(existing)
+        current_fingerprint = manual_investigator_creation_fingerprint(existing)
+        if expected_fingerprint.strip().lower() != current_fingerprint:
+            raise ConflictError(
+                build_structured_error_detail(
+                    code="manual_character_edit_stale",
+                    message=(
+                        "这张人物卡已在另一个页面更新；当前表单没有覆盖较新的内容。"
+                        "请重新打开编辑页后再修改。"
+                    ),
+                    scope="manual_investigator_edit",
+                    source_id=source_id,
+                    expected_fingerprint=expected_fingerprint,
+                    current_fingerprint=current_fingerprint,
+                )
+            )
+        candidate, preview = build_manual_investigator_source(draft)
+        if candidate.source_id != source_id:
+            raise ValueError(
+                build_structured_error_detail(
+                    code="manual_character_edit_source_mismatch",
+                    message="人物卡编辑请求与来源 ID 不一致，当前不会覆盖原记录。",
+                    scope="manual_investigator_edit",
+                    source_id=source_id,
+                    candidate_source_id=candidate.source_id,
+                )
+            )
+        candidate_fingerprint = manual_investigator_creation_fingerprint(candidate)
+        if candidate_fingerprint == current_fingerprint:
+            return ManualInvestigatorUpdateResult(
+                source=existing,
+                preview=preview,
+                previous_fingerprint=current_fingerprint,
+                updated=False,
+            )
+        try:
+            current_revision = int(
+                existing.source_metadata.get("manual_revision") or "1"
+            )
+        except ValueError as exc:
+            raise ValueError(
+                build_structured_error_detail(
+                    code="manual_character_edit_revision_invalid",
+                    message="人物卡编辑版本无效，当前不会覆盖原记录。",
+                    scope="manual_investigator_edit",
+                    source_id=source_id,
+                )
+            ) from exc
+        next_revision = str(current_revision + 1)
+        candidate_extraction = candidate.character_sheet_extraction
+        assert candidate_extraction is not None
+        candidate_extraction = candidate_extraction.model_copy(
+            update={
+                "source_metadata": {
+                    **candidate_extraction.source_metadata,
+                    "manual_revision": next_revision,
+                    "previous_creation_fingerprint": current_fingerprint,
+                }
+            }
+        )
+        candidate = candidate.model_copy(
+            update={
+                "source_metadata": {
+                    **candidate.source_metadata,
+                    "manual_revision": next_revision,
+                    "previous_creation_fingerprint": current_fingerprint,
+                },
+                "character_sheet_extraction": candidate_extraction,
+                "registered_at": existing.registered_at,
+                "ingest_status": existing.ingest_status,
+                "chunk_ids": list(existing.chunk_ids),
+                "chunk_count": existing.chunk_count,
+                "raw_text": existing.raw_text,
+                "normalized_text": existing.normalized_text,
+                "last_ingested_at": existing.last_ingested_at,
+            }
+        )
+        if not self.repository.save_source_if_unchanged(
+            candidate,
+            expected_source=existing,
+        ):
+            raise ConflictError(
+                build_structured_error_detail(
+                    code="manual_character_edit_race",
+                    message=(
+                        "保存时检测到人物卡已发生变化；当前表单没有覆盖新版本。"
+                        "请重新打开编辑页后再修改。"
+                    ),
+                    scope="manual_investigator_edit",
+                    source_id=source_id,
+                )
+            )
+        return ManualInvestigatorUpdateResult(
+            source=candidate,
+            preview=preview,
+            previous_fingerprint=current_fingerprint,
+            updated=True,
         )
 
     @staticmethod

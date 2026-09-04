@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timezone
 from typing import Protocol
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from knowledge.schemas import KnowledgeSourceState, RuleChunk
 
@@ -16,6 +16,14 @@ class KnowledgeRepository(Protocol):
         ...
 
     def save_source(self, source: KnowledgeSourceState) -> None:
+        ...
+
+    def save_source_if_unchanged(
+        self,
+        source: KnowledgeSourceState,
+        *,
+        expected_source: KnowledgeSourceState,
+    ) -> bool:
         ...
 
     def list_sources(self) -> list[KnowledgeSourceState]:
@@ -68,6 +76,32 @@ class SqlAlchemyKnowledgeRepository:
             record.source_title_zh = source.source_title_zh
             record.source_json = self._serialize_model(source)
             record.updated_at = datetime.now(timezone.utc)
+
+    def save_source_if_unchanged(
+        self,
+        source: KnowledgeSourceState,
+        *,
+        expected_source: KnowledgeSourceState,
+    ) -> bool:
+        expected_serialized = self._serialize_model(expected_source)
+        serialized = self._serialize_model(source)
+        now = datetime.now(timezone.utc)
+        with self.session_factory.begin() as db:
+            result = db.execute(
+                update(KnowledgeSourceRecord)
+                .where(KnowledgeSourceRecord.source_id == source.source_id)
+                .where(KnowledgeSourceRecord.source_json == expected_serialized)
+                .values(
+                    source_kind=source.source_kind.value,
+                    source_format=source.source_format.value,
+                    ruleset=source.ruleset,
+                    document_identity=source.document_identity,
+                    source_title_zh=source.source_title_zh,
+                    source_json=serialized,
+                    updated_at=now,
+                )
+            )
+            return result.rowcount == 1
 
     def list_sources(self) -> list[KnowledgeSourceState]:
         with self.session_factory() as db:

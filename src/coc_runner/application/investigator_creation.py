@@ -5,7 +5,13 @@ import json
 import re
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from coc_runner.domain.character_creation import (
     InvestigatorCreditRatingReview,
@@ -65,6 +71,15 @@ MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE = "COC七版规则空白卡.xlsx"
 MANUAL_INVESTIGATOR_PROFILE = "manual_web_builder_v1"
 MANUAL_INVESTIGATOR_SOURCE_PREFIX = "manual-character-"
 _CREATION_REQUEST_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
+_CREATION_FINGERPRINT_PATTERN = re.compile(r"^[a-f0-9]{64}$")
+_MANUAL_BACKGROUND_FIELDS: tuple[tuple[str, str], ...] = (
+    ("personal_description", "个人描述"),
+    ("ideology_and_beliefs", "思想与信念"),
+    ("significant_people", "重要之人"),
+    ("meaningful_locations", "意义非凡之地"),
+    ("treasured_possessions", "宝贵之物"),
+    ("traits", "特质"),
+)
 
 
 def _creation_error(code: str, message: str, **extra: Any) -> dict[str, Any]:
@@ -246,6 +261,13 @@ class ManualInvestigatorCreationResult(BaseModel):
     source: KnowledgeSourceState
     preview: ManualInvestigatorPreview
     created: bool
+
+
+class ManualInvestigatorUpdateResult(BaseModel):
+    source: KnowledgeSourceState
+    preview: ManualInvestigatorPreview
+    previous_fingerprint: str
+    updated: bool
 
 
 def parse_manual_skill_lines(raw_value: str) -> dict[str, int]:
@@ -655,16 +677,187 @@ def format_manual_melee_weapon_lines(
 
 
 def compose_manual_public_background(draft: ManualInvestigatorDraft) -> str | None:
-    sections = (
-        ("个人描述", draft.personal_description),
-        ("思想与信念", draft.ideology_and_beliefs),
-        ("重要之人", draft.significant_people),
-        ("意义非凡之地", draft.meaningful_locations),
-        ("宝贵之物", draft.treasured_possessions),
-        ("特质", draft.traits),
-    )
-    lines = [f"{label}：{value}" for label, value in sections if value]
+    lines = [
+        f"{label}：{getattr(draft, field_name)}"
+        for field_name, label in _MANUAL_BACKGROUND_FIELDS
+        if getattr(draft, field_name)
+    ]
     return "\n".join(lines) if lines else None
+
+
+def manual_investigator_creation_fingerprint(
+    source: KnowledgeSourceState,
+) -> str:
+    fingerprint = str(source.source_metadata.get("creation_fingerprint") or "")
+    if not _CREATION_FINGERPRINT_PATTERN.fullmatch(fingerprint):
+        raise ValueError(
+            _creation_error(
+                "manual_character_edit_fingerprint_missing",
+                "这张人物卡缺少可验证的编辑版本，当前不会覆盖原记录。",
+                source_id=source.source_id,
+            )
+        )
+    return fingerprint
+
+
+def _manual_background_values(
+    extraction: CharacterSheetExtraction,
+) -> dict[str, str | None]:
+    serialized = extraction.source_metadata.get("background_sections_json")
+    if serialized:
+        try:
+            payload = json.loads(serialized)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                _creation_error(
+                    "manual_character_edit_background_invalid",
+                    "已保存人物卡的背景字段无法安全还原，当前不会覆盖原记录。",
+                )
+            ) from exc
+        if not isinstance(payload, dict):
+            raise ValueError(
+                _creation_error(
+                    "manual_character_edit_background_invalid",
+                    "已保存人物卡的背景字段无法安全还原，当前不会覆盖原记录。",
+                )
+            )
+        values: dict[str, str | None] = {}
+        for field_name, _ in _MANUAL_BACKGROUND_FIELDS:
+            raw_value = payload.get(field_name)
+            if raw_value is None or raw_value == "":
+                values[field_name] = None
+                continue
+            if not isinstance(raw_value, str):
+                raise ValueError(
+                    _creation_error(
+                        "manual_character_edit_background_invalid",
+                        "已保存人物卡的背景字段无法安全还原，当前不会覆盖原记录。",
+                    )
+                )
+            values[field_name] = raw_value.strip() or None
+        return values
+
+    background = extraction.background_traits or ""
+    if not background:
+        return {field_name: None for field_name, _ in _MANUAL_BACKGROUND_FIELDS}
+    marker_pattern = re.compile(
+        "|".join(
+            rf"^(?P<{field_name}>{re.escape(label)}：)"
+            for field_name, label in _MANUAL_BACKGROUND_FIELDS
+        ),
+        re.MULTILINE,
+    )
+    matches = list(marker_pattern.finditer(background))
+    if not matches:
+        return {
+            **{
+                field_name: None
+                for field_name, _ in _MANUAL_BACKGROUND_FIELDS
+            },
+            "personal_description": background,
+        }
+    values = {field_name: None for field_name, _ in _MANUAL_BACKGROUND_FIELDS}
+    for index, match in enumerate(matches):
+        field_name = next(
+            name for name, value in match.groupdict().items() if value is not None
+        )
+        start = match.end()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(background)
+        values[field_name] = background[start:end].strip() or None
+    return values
+
+
+def manual_investigator_draft_from_source(
+    source: KnowledgeSourceState,
+) -> ManualInvestigatorDraft:
+    extraction = source.character_sheet_extraction
+    if (
+        source.source_metadata.get("creation_origin") != "manual_web_builder"
+        or not source.source_id.startswith(MANUAL_INVESTIGATOR_SOURCE_PREFIX)
+        or extraction is None
+        or extraction.template_profile != MANUAL_INVESTIGATOR_PROFILE
+    ):
+        raise ValueError(
+            _creation_error(
+                "manual_character_edit_source_not_supported",
+                "只有由本地人物卡创建器保存的调查员卡可以在这里编辑。",
+                source_id=source.source_id,
+            )
+        )
+    creation_request_id = source.source_id.removeprefix(
+        MANUAL_INVESTIGATOR_SOURCE_PREFIX
+    )
+    if not _CREATION_REQUEST_ID_PATTERN.fullmatch(creation_request_id):
+        raise ValueError(
+            _creation_error(
+                "manual_character_edit_source_id_invalid",
+                "人物卡来源 ID 无法安全还原，当前不会覆盖原记录。",
+                source_id=source.source_id,
+            )
+        )
+    manual_investigator_creation_fingerprint(source)
+    raw_allocations = extraction.source_metadata.get("skill_allocations_json")
+    try:
+        allocation_payload = json.loads(raw_allocations or "")
+        allocations = [
+            InvestigatorSkillAllocation.model_validate(item)
+            for item in allocation_payload
+        ]
+    except (json.JSONDecodeError, TypeError, ValidationError) as exc:
+        raise ValueError(
+            _creation_error(
+                "manual_character_edit_allocations_invalid",
+                "已保存人物卡缺少可验证的技能点分配，当前不会覆盖原记录。",
+                source_id=source.source_id,
+            )
+        ) from exc
+    metadata = extraction.source_metadata
+    try:
+        formula = OccupationPointFormula(metadata["occupation_point_formula"])
+        raw_bonus_attribute = metadata.get("occupation_bonus_attribute") or ""
+        bonus_attribute = (
+            OccupationBonusAttribute(raw_bonus_attribute)
+            if raw_bonus_attribute
+            else None
+        )
+        starting_luck = int(extraction.derived_stats["luck"])
+        credit_minimum = int(metadata["credit_rating_occupation_minimum"])
+        credit_maximum = int(metadata["credit_rating_occupation_maximum"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(
+            _creation_error(
+                "manual_character_edit_metadata_invalid",
+                "已保存人物卡缺少创建规则元数据，当前不会覆盖原记录。",
+                source_id=source.source_id,
+            )
+        ) from exc
+    background_values = _manual_background_values(extraction)
+    return ManualInvestigatorDraft(
+        creation_request_id=creation_request_id,
+        investigator_name=extraction.investigator_name,
+        player_name=extraction.player_name,
+        occupation=extraction.occupation or "",
+        era=extraction.era,
+        age=extraction.age,
+        sex=extraction.sex,
+        residence=extraction.residence,
+        hometown=extraction.hometown,
+        attributes=CharacterAttributes.model_validate(extraction.core_stats),
+        starting_luck=starting_luck,
+        occupation_point_formula=formula,
+        occupation_bonus_attribute=bonus_attribute,
+        occupation_credit_rating_minimum=credit_minimum,
+        occupation_credit_rating_maximum=credit_maximum,
+        skill_allocations=allocations,
+        keeper_skill_rule_override=False,
+        starting_inventory=list(extraction.starting_inventory),
+        weapons=list(extraction.weapons),
+        melee_weapons=list(extraction.melee_weapons),
+        player_private_notes=extraction.campaign_notes,
+        keeper_secret=extraction.secrets,
+        keeper_review_confirmed=False,
+        **background_values,
+    )
 
 
 def manual_investigator_source_id(creation_request_id: str) -> str:
@@ -978,6 +1171,15 @@ def build_manual_investigator_source(
                 ensure_ascii=False,
                 separators=(",", ":"),
             ),
+            "background_sections_json": json.dumps(
+                {
+                    field_name: getattr(draft, field_name)
+                    for field_name, _ in _MANUAL_BACKGROUND_FIELDS
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
+            "manual_revision": "1",
             "weapon_count": str(len(draft.weapons)),
             "melee_weapon_count": str(len(draft.melee_weapons)),
         },
@@ -1082,6 +1284,7 @@ def build_manual_investigator_source(
             "skill_rule_override_reason_present": str(
                 bool(draft.keeper_skill_rule_override_reason)
             ).lower(),
+            "manual_revision": "1",
         },
         default_visibility=VisibilityScope.KP_ONLY,
         is_authoritative=True,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,8 @@ from coc_runner.application.investigator_creation import (
     ManualInvestigatorDraft,
     build_manual_investigator_preview,
     build_manual_investigator_source,
+    manual_investigator_creation_fingerprint,
+    manual_investigator_draft_from_source,
     parse_manual_inventory_lines,
     parse_manual_skill_allocation_lines,
     parse_manual_skill_lines,
@@ -35,7 +38,11 @@ from coc_runner.domain.models import (
     ViewerRole,
     VisibilityScope,
 )
-from knowledge.schemas import KnowledgeSourceFormat, KnowledgeSourceKind
+from knowledge.schemas import (
+    KnowledgeSourceFormat,
+    KnowledgeSourceKind,
+    KnowledgeSourceRegistration,
+)
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -248,6 +255,87 @@ def test_manual_draft_derives_coc7e_stats_and_builds_reviewed_safe_source() -> N
     assert source.source_metadata["keeper_secret_present"] == "true"
     assert "PLAYER-PRIVATE-INK-MARK" not in str(source.source_metadata)
     assert "KEEPER-ONLY-EDITOR-TRUTH" not in str(source.source_metadata)
+
+
+def test_saved_manual_source_round_trips_back_to_an_editable_draft() -> None:
+    original = _draft()
+    source, _ = build_manual_investigator_source(original)
+
+    rebuilt = manual_investigator_draft_from_source(source)
+
+    assert rebuilt.model_dump(
+        mode="json",
+        exclude={
+            "keeper_review_confirmed",
+            "keeper_skill_rule_override",
+            "keeper_skill_rule_override_reason",
+        },
+    ) == original.model_dump(
+        mode="json",
+        exclude={
+            "keeper_review_confirmed",
+            "keeper_skill_rule_override",
+            "keeper_skill_rule_override_reason",
+        },
+    )
+    assert rebuilt.keeper_review_confirmed is False
+    assert manual_investigator_creation_fingerprint(source) == (
+        source.source_metadata["creation_fingerprint"]
+    )
+    assert source.character_sheet_extraction is not None
+    assert "background_sections_json" in (
+        source.character_sheet_extraction.source_metadata
+    )
+    assert source.source_metadata["manual_revision"] == "1"
+
+
+def test_manual_source_edit_rebuild_supports_cards_saved_before_edit_metadata() -> None:
+    source, _ = build_manual_investigator_source(_draft())
+    extraction = source.character_sheet_extraction
+    assert extraction is not None
+    legacy_extraction_metadata = dict(extraction.source_metadata)
+    legacy_extraction_metadata.pop("background_sections_json")
+    legacy_extraction_metadata.pop("manual_revision")
+    legacy_source_metadata = dict(source.source_metadata)
+    legacy_source_metadata.pop("manual_revision")
+    legacy_source = source.model_copy(
+        update={
+            "source_metadata": legacy_source_metadata,
+            "character_sheet_extraction": extraction.model_copy(
+                update={"source_metadata": legacy_extraction_metadata}
+            ),
+        }
+    )
+
+    rebuilt = manual_investigator_draft_from_source(legacy_source)
+
+    assert rebuilt.personal_description == "总穿一件旧风衣。"
+    assert rebuilt.ideology_and_beliefs == "事实应当经得起交叉核对。"
+    assert rebuilt.significant_people == "失踪的编辑老师。"
+    assert rebuilt.meaningful_locations == "雾港旧报馆。"
+    assert rebuilt.treasured_possessions == "刻有日期的钢笔。"
+    assert rebuilt.traits == "追问时很有耐心。"
+
+
+def test_manual_source_edit_rejects_malformed_structured_background_metadata() -> None:
+    source, _ = build_manual_investigator_source(_draft())
+    extraction = source.character_sheet_extraction
+    assert extraction is not None
+    malformed_metadata = dict(extraction.source_metadata)
+    malformed_metadata["background_sections_json"] = json.dumps(
+        {"personal_description": ["不是可编辑文本"]},
+        ensure_ascii=False,
+    )
+    malformed_source = source.model_copy(
+        update={
+            "character_sheet_extraction": extraction.model_copy(
+                update={"source_metadata": malformed_metadata}
+            )
+        }
+    )
+
+    with pytest.raises(ValueError, match="背景字段无法安全还原"):
+        manual_investigator_draft_from_source(malformed_source)
 
 
 def test_manual_builder_requires_keeper_confirmation_before_source_creation() -> None:
@@ -801,6 +889,289 @@ def test_saved_manual_card_has_safe_detail_and_is_preselected_for_setup(
     assert "待人工复核" not in setup.text.split(f'value="{source_id}"', maxsplit=1)[1].split(
         "</option>", maxsplit=1
     )[0]
+
+
+def test_keeper_can_preview_and_update_saved_manual_card_without_mutating_existing_session(
+    client: TestClient,
+) -> None:
+    creation_request_id = "a1" * 16
+    source_id = _save_manual_card(
+        client,
+        creation_request_id=creation_request_id,
+    )
+    service = client.app.state.knowledge_service
+    original_source = service.get_source(source_id)
+    original_fingerprint = manual_investigator_creation_fingerprint(original_source)
+    original_session_id = _create_session(
+        client,
+        {
+            "keeper_name": "人物卡编辑测试 KP",
+            "scenario_template": "fog_harbor_bells",
+            "investigator_1_source_id": source_id,
+        },
+    )
+    original_session_snapshot = client.app.state.session_service.snapshot_session(
+        original_session_id
+    )
+
+    edit_page = client.get(f"/app/knowledge/{source_id}/edit-investigator")
+
+    assert edit_page.status_code == 200
+    assert "编辑原创调查员" in edit_page.text
+    assert f'action="/app/knowledge/{source_id}/edit-investigator"' in edit_page.text
+    assert f'value="{original_fingerprint}"' in edit_page.text
+    assert "PLAYER-PRIVATE-WEB-NOTE" in edit_page.text
+    assert "KEEPER-ONLY-WEB-SECRET" in edit_page.text
+    assert "选择一个可编辑起点" not in edit_page.text
+
+    changed = _form(
+        creation_request_id=creation_request_id,
+        investigator_name="沈砚（修订）",
+        confirmed=True,
+    )
+    changed["personal_description"] = "修订后的公开描述 <b>不执行</b>"
+    changed["player_private_notes"] = "PLAYER-PRIVATE-EDITED-NOTE"
+    changed["keeper_secret"] = "KEEPER-ONLY-EDITED-SECRET"
+    preview = client.post(
+        f"/app/knowledge/{source_id}/edit-investigator",
+        data={
+            **changed,
+            "expected_fingerprint": original_fingerprint,
+            "intent": "preview",
+        },
+    )
+
+    assert preview.status_code == 200
+    assert "人物卡预览" in preview.text
+    assert "沈砚（修订）" in preview.text
+    assert "<b>不执行</b>" not in preview.text
+    assert service.get_source(source_id) == original_source
+    assert (
+        client.app.state.session_service.snapshot_session(original_session_id)
+        == original_session_snapshot
+    )
+
+    saved = client.post(
+        f"/app/knowledge/{source_id}/edit-investigator",
+        data={
+            **changed,
+            "expected_fingerprint": original_fingerprint,
+            "intent": "save",
+        },
+        follow_redirects=False,
+    )
+
+    assert saved.status_code == 303, saved.text
+    assert saved.headers["location"].endswith("?edit_result=updated")
+    updated_source = service.get_source(source_id)
+    assert updated_source.source_id == source_id
+    assert updated_source.registered_at == original_source.registered_at
+    assert updated_source.source_title_zh == "沈砚（修订） 人物卡"
+    assert updated_source.source_metadata["manual_revision"] == "2"
+    assert updated_source.source_metadata["previous_creation_fingerprint"] == (
+        original_fingerprint
+    )
+    assert updated_source.character_sheet_extraction is not None
+    assert updated_source.character_sheet_extraction.campaign_notes == (
+        "PLAYER-PRIVATE-EDITED-NOTE"
+    )
+    assert updated_source.character_sheet_extraction.secrets == (
+        "KEEPER-ONLY-EDITED-SECRET"
+    )
+    assert (
+        client.app.state.session_service.snapshot_session(original_session_id)
+        == original_session_snapshot
+    )
+
+    detail = client.get(saved.headers["location"])
+    assert "人物卡已更新" in detail.text
+    assert "已有 session 的角色快照没有被自动修改" in detail.text
+    assert "沈砚（修订）" in detail.text
+    assert "编辑这张人物卡" in detail.text
+    assert "PLAYER-PRIVATE-EDITED-NOTE" not in detail.text
+    assert "KEEPER-ONLY-EDITED-SECRET" not in detail.text
+
+    new_session_id = _create_session(
+        client,
+        {
+            "keeper_name": "新版人物卡测试 KP",
+            "scenario_template": "fog_harbor_bells",
+            "investigator_1_source_id": source_id,
+            "investigator_2_name": "同伴",
+            "investigator_2_profile": "field_medic",
+        },
+    )
+    new_snapshot = client.app.state.session_service.snapshot_session(new_session_id)
+    assert new_snapshot["participants"][0]["display_name"] == "沈砚（修订）"
+    peer_page = client.get(
+        f"/app/sessions/{new_session_id}/investigator/investigator-2"
+    )
+    assert "PLAYER-PRIVATE-EDITED-NOTE" not in peer_page.text
+    assert "KEEPER-ONLY-EDITED-SECRET" not in peer_page.text
+
+
+def test_manual_card_edit_rejects_unconfirmed_mismatched_and_stale_forms(
+    client: TestClient,
+) -> None:
+    creation_request_id = "b1" * 16
+    source_id = _save_manual_card(
+        client,
+        creation_request_id=creation_request_id,
+    )
+    service = client.app.state.knowledge_service
+    original = service.get_source(source_id)
+    original_fingerprint = manual_investigator_creation_fingerprint(original)
+
+    unconfirmed = _form(
+        creation_request_id=creation_request_id,
+        investigator_name="未确认修改",
+    )
+    blocked = client.post(
+        f"/app/knowledge/{source_id}/edit-investigator",
+        data={
+            **unconfirmed,
+            "expected_fingerprint": original_fingerprint,
+            "intent": "save",
+        },
+    )
+    assert blocked.status_code == 400
+    assert "保存前必须由 Keeper 确认" in blocked.text
+    assert service.get_source(source_id) == original
+
+    mismatched = _form(
+        creation_request_id="c1" * 16,
+        investigator_name="错误来源",
+        confirmed=True,
+    )
+    blocked = client.post(
+        f"/app/knowledge/{source_id}/edit-investigator",
+        data={
+            **mismatched,
+            "expected_fingerprint": original_fingerprint,
+            "intent": "save",
+        },
+    )
+    assert blocked.status_code == 400
+    assert "人物卡编辑请求与来源 ID 不一致" in blocked.text
+    assert service.get_source(source_id) == original
+
+    first_edit = _form(
+        creation_request_id=creation_request_id,
+        investigator_name="先保存的版本",
+        confirmed=True,
+    )
+    first = client.post(
+        f"/app/knowledge/{source_id}/edit-investigator",
+        data={
+            **first_edit,
+            "expected_fingerprint": original_fingerprint,
+            "intent": "save",
+        },
+        follow_redirects=False,
+    )
+    assert first.status_code == 303
+
+    stale_edit = _form(
+        creation_request_id=creation_request_id,
+        investigator_name="旧标签页覆盖",
+        confirmed=True,
+    )
+    stale_edit["keeper_secret"] = "STALE-KEEPER-SECRET"
+    stale = client.post(
+        f"/app/knowledge/{source_id}/edit-investigator",
+        data={
+            **stale_edit,
+            "expected_fingerprint": original_fingerprint,
+            "intent": "save",
+        },
+    )
+
+    assert stale.status_code == 409
+    assert "另一个页面更新" in stale.text
+    persisted = service.get_source(source_id)
+    assert persisted.character_sheet_extraction is not None
+    assert persisted.character_sheet_extraction.investigator_name == "先保存的版本"
+    assert "STALE-KEEPER-SECRET" not in persisted.model_dump_json()
+
+
+def test_manual_card_unchanged_save_is_idempotent_and_imported_cards_are_not_editable(
+    client: TestClient,
+) -> None:
+    creation_request_id = "e1" * 16
+    source_id = _save_manual_card(
+        client,
+        creation_request_id=creation_request_id,
+    )
+    service = client.app.state.knowledge_service
+    original = service.get_source(source_id)
+    fingerprint = manual_investigator_creation_fingerprint(original)
+    unchanged = _form(
+        creation_request_id=creation_request_id,
+        confirmed=True,
+    )
+
+    response = client.post(
+        f"/app/knowledge/{source_id}/edit-investigator",
+        data={
+            **unchanged,
+            "expected_fingerprint": fingerprint,
+            "intent": "save",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"].endswith("?edit_result=unchanged")
+    assert service.get_source(source_id) == original
+
+    imported_id = "imported-xlsx-character-edit-block"
+    service.register_source(
+        KnowledgeSourceRegistration(
+            source_id=imported_id,
+            source_kind=KnowledgeSourceKind.CHARACTER_SHEET,
+            source_format=KnowledgeSourceFormat.XLSX,
+            document_identity="imported-xlsx-character-edit-block.xlsx",
+            source_title_zh="外部导入人物卡",
+        )
+    )
+    imported_detail = client.get(f"/app/knowledge/{imported_id}")
+    blocked_edit = client.get(
+        f"/app/knowledge/{imported_id}/edit-investigator"
+    )
+
+    assert "编辑这张人物卡" not in imported_detail.text
+    assert blocked_edit.status_code == 400
+    assert "只有由本地人物卡创建器保存的调查员卡可以在这里编辑" in (
+        blocked_edit.text
+    )
+
+
+def test_manual_card_service_fails_closed_when_atomic_replace_loses_race(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = client.app.state.knowledge_service
+    original = service.create_manual_investigator(
+        _draft(creation_request_id="d1" * 16)
+    ).source
+    expected_fingerprint = manual_investigator_creation_fingerprint(original)
+    monkeypatch.setattr(
+        service.repository,
+        "save_source_if_unchanged",
+        lambda *_args, **_kwargs: False,
+    )
+
+    with pytest.raises(ConflictError, match="保存时检测到人物卡已发生变化"):
+        service.update_manual_investigator(
+            original.source_id,
+            _draft(
+                creation_request_id="d1" * 16,
+                investigator_name="竞态候选",
+            ),
+            expected_fingerprint=expected_fingerprint,
+        )
+
+    assert service.get_source(original.source_id) == original
 
 
 def test_manual_card_initializes_session_and_isolates_private_character_fields(
