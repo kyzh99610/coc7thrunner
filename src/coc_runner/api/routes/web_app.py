@@ -20,6 +20,7 @@ from fastapi.responses import (
     Response,
 )
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from coc_runner.api.ai_provenance_panel import render_ai_provenance_compact
 from coc_runner.api.dependencies import (
@@ -28,6 +29,7 @@ from coc_runner.api.dependencies import (
     get_session_service,
 )
 from coc_runner.api.json_file_upload import read_json_file_upload
+from coc_runner.api.xlsx_file_upload import read_xlsx_file_upload
 from coc_runner.api.keeper_operator_snapshot_panel import (
     render_keeper_operator_turn_snapshot_panel,
 )
@@ -1650,13 +1652,17 @@ def _scene_and_beat(snapshot: dict[str, Any]) -> tuple[str, str | None, str | No
     )
 
 
-def _detail_block(detail: dict[str, Any] | str | None) -> str:
+def _detail_block(
+    detail: dict[str, Any] | str | None,
+    *,
+    heading: str = "加载失败",
+) -> str:
     if detail is None:
         return ""
     if isinstance(detail, str):
         return (
             '<section class="detail-error">'
-            "<h2>加载失败</h2>"
+            f"<h2>{escape(heading)}</h2>"
             f"<p>{escape(detail)}</p>"
             "</section>"
         )
@@ -1668,7 +1674,7 @@ def _detail_block(detail: dict[str, Any] | str | None) -> str:
     code = detail.get("code")
     return (
         '<section class="detail-error">'
-        "<h2>加载失败</h2>"
+        f"<h2>{escape(heading)}</h2>"
         f"<p>{escape(str(detail.get('message') or '请求未能完成'))}</p>"
         f'{f"<p class=\"meta-line\">code: {escape(str(code))}</p>" if code else ""}'
         f"{f'<ul>{errors}</ul>' if errors else ''}"
@@ -8807,7 +8813,7 @@ def _render_setup_page(
               <p class="helper">
                 快速人物定位按 {escape(PLAYTEST_CHARACTER_RULE_REFERENCE)} 的属性、职业与技能步骤制作；
                 它们是原创开局预设，不是完整点数计算器。可直接使用 Web 人物创建器逐项填写并复核，
-                也可填写 {escape(PLAYTEST_CHARACTER_TEMPLATE_REFERENCE)} 后在案件资料页扫描提取。
+                也可填写 {escape(PLAYTEST_CHARACTER_TEMPLATE_REFERENCE)} 后在案件资料页直接上传。
               </p>
               <p class="helper">
                 当前有 {escape(str(len(imported_character_options)))} 张已提取调查员卡可选；
@@ -8815,6 +8821,7 @@ def _render_setup_page(
               </p>
               <div class="toolbar">
                 <a class="button-link secondary" href="/app/investigators/new">创建并复核原创人物卡</a>
+                <a class="button-link secondary" href="/app/knowledge#knowledge-character-sheet-upload">导入本地 XLSX 人物卡</a>
                 <a class="button-link ghost" href="/app/knowledge">查看已有人物卡资料</a>
               </div>
               <div class="card-grid investigator-setup-grid">
@@ -24155,9 +24162,14 @@ def _render_knowledge_index_page(
     sources: list[dict[str, Any]],
     session_id: str | None = None,
     session_snapshot: dict[str, Any] | None = None,
+    detail: dict[str, Any] | str | None = None,
+    status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     ingested_count = sum(1 for source in sources if source.get("ingest_status") == "ingested")
     character_sheet_count = sum(1 for source in sources if source.get("source_kind") == "character_sheet")
+    upload_action = "/app/knowledge/import-character-sheet-file"
+    if session_id:
+        upload_action = f"{upload_action}?{urlencode({'session_id': session_id})}"
     body = (
         _page_head(
             eyebrow="资料 / Knowledge Workspace",
@@ -24165,11 +24177,36 @@ def _render_knowledge_index_page(
             summary="先查看当前会话中允许公开的线索与未解事项；资料源和 provenance 按需展开。",
             actions=[
                 ("创建原创调查员", "/app/investigators/new", ""),
+                ("导入本地人物卡", "#knowledge-character-sheet-upload", "secondary"),
                 ("登记或扫描资料", "/playtest/knowledge", ""),
                 ((f"返回当前 Session" if session_id else "返回 Sessions"), (f"/app/sessions/{session_id}" if session_id else "/app/sessions"), "ghost"),
                 ("旧版 Knowledge", "/playtest/knowledge", "ghost"),
             ],
         )
+        + _detail_block(detail, heading="人物卡未导入")
+        + f"""
+        <section id="knowledge-character-sheet-upload" class="surface">
+          <div class="surface-header">
+            <div>
+              <p class="eyebrow">Local character sheet</p>
+              <h2>直接导入本地人物卡</h2>
+              <p>填写项目随附的 <code>COC七版规则空白卡.xlsx</code> 后在这里选择文件，不需要登记路径或打开 PowerShell。</p>
+            </div>
+          </div>
+          <form method="post" enctype="multipart/form-data" action="{escape(upload_action, quote=True)}" class="form-stack">
+            <label>
+              XLSX 人物卡
+              <input name="character_sheet_file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
+            </label>
+            <button class="button-button" type="submit">导入待复核人物卡</button>
+          </form>
+          <ul class="meta-list">
+            <li>文件上限：4 MiB；只接受单个 <code>.xlsx</code> 工作簿。</li>
+            <li>应用只保存提取后的人物资料，请保留原始工作簿以便后续修改。</li>
+            <li>导入后仍需 Keeper 审阅。已有会话保留原角色资料。</li>
+          </ul>
+        </section>
+        """
         + _render_knowledge_clue_archive_surface(
             session_id=session_id,
             session_snapshot=session_snapshot,
@@ -24227,6 +24264,7 @@ def _render_knowledge_index_page(
         title="案件资料与线索库",
         sidebar_html=_render_sidebar(active_section="knowledge", session_snapshot=sidebar_snapshot),
         body_html=body,
+        status_code=status_code,
     )
 
 
@@ -24271,6 +24309,10 @@ def _render_knowledge_detail_page(
         is_character_sheet and source.get("source_format") == "xlsx"
     )
     source_metadata = source.get("source_metadata") or {}
+    is_uploaded_character_sheet = (
+        is_character_sheet
+        and source_metadata.get("creation_origin") == "xlsx_file_upload"
+    )
     is_manual_character_sheet = (
         is_character_sheet
         and source_metadata.get("creation_origin") == "manual_web_builder"
@@ -24313,6 +24355,18 @@ def _render_knowledge_detail_page(
                   <li>字段模板：{escape(str(source_metadata.get('template_reference') or MANUAL_INVESTIGATOR_TEMPLATE_REFERENCE))}</li>
                 </ul>
             """
+        upload_provenance_html = ""
+        if is_uploaded_character_sheet:
+            upload_hash = str(source_metadata.get("upload_sha256") or "")
+            upload_provenance_html = f"""
+                <ul class="meta-list">
+                  <li>导入方式：本地 XLSX 直接上传</li>
+                  <li>原始文件名：{escape(str(source_metadata.get('source_workbook_filename') or '未记录'))}</li>
+                  <li>文件大小：{escape(str(source_metadata.get('upload_size_bytes') or '—'))} bytes</li>
+                  <li>内容指纹：<code>{escape(upload_hash[:16])}…</code></li>
+                  <li>原始工作簿保存：否（<code>raw_workbook_persisted=false</code>）</li>
+                </ul>
+            """
         edit_action_html = (
             f'<a class="button-link secondary" href="/app/knowledge/{quote(source_id)}/edit-investigator">编辑这张人物卡</a>'
             if is_manual_character_sheet
@@ -24334,6 +24388,7 @@ def _render_knowledge_detail_page(
                 <p>职业：{escape(str(extraction.get('occupation') or '未标注职业'))}</p>
                 <p class="meta-line">已识别 {escape(str(len(extraction.get('skills') or {})))} 项技能</p>
                 {safe_private_presence_html}
+                {upload_provenance_html}
                 <div class="toolbar">
                   <a class="button-link" href="/app/setup?{escape(setup_query, quote=True)}">用这张人物卡创建新局</a>
                   {edit_action_html}
@@ -32667,27 +32722,88 @@ def web_app_knowledge_index(
     )
 
 
+@router.post(
+    "/knowledge/import-character-sheet-file",
+    response_class=HTMLResponse,
+)
+async def web_app_import_character_sheet_file(
+    request: Request,
+    session_id: str | None = None,
+    knowledge_service: KnowledgeService = Depends(get_knowledge_service),
+    session_service: SessionService = Depends(get_session_service),
+) -> Response:
+    try:
+        upload = await read_xlsx_file_upload(
+            request,
+            field_name="character_sheet_file",
+        )
+        result = await run_in_threadpool(
+            knowledge_service.import_uploaded_character_sheet,
+            filename=upload.filename,
+            workbook_bytes=upload.content,
+        )
+        query_values = {
+            "upload_result": "created" if result.created else "existing",
+        }
+        if session_id:
+            query_values["session_id"] = session_id
+        return RedirectResponse(
+            url=(
+                f"/app/knowledge/{quote(result.source.source_id)}?"
+                f"{urlencode(query_values)}"
+            ),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    except (ValidationError, ConflictError, ValueError) as exc:
+        session_snapshot: dict[str, Any] | None = None
+        if session_id:
+            try:
+                session_snapshot = session_service.snapshot_session(session_id)
+            except LookupError:
+                session_snapshot = None
+        return _render_knowledge_index_page(
+            sources=[
+                source.model_dump(mode="json")
+                for source in knowledge_service.list_sources()
+            ],
+            session_id=session_id,
+            session_snapshot=session_snapshot,
+            detail=extract_error_detail(exc),
+            status_code=_exception_status_code(exc),
+        )
+
+
 @router.get("/knowledge/{source_id}", response_class=HTMLResponse)
 def web_app_knowledge_detail(
     source_id: str,
     session_id: str | None = None,
     edit_result: str | None = None,
+    upload_result: str | None = None,
     knowledge_service: KnowledgeService = Depends(get_knowledge_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
-    notice = {
+    edit_notice = {
         "updated": (
             "人物卡已更新；未来新建 session 会使用新版资料，"
             "已有 session 的角色快照没有被自动修改。"
         ),
         "unchanged": "人物卡内容没有变化；没有写入新版本。",
     }.get(_normalize_form_text(edit_result) or "")
+    upload_notice = {
+        "created": (
+            "XLSX 人物卡已完成有界解析；只保存结构化提取，原始工作簿未落盘。"
+            "请由 Keeper 复核后再用于建局。"
+        ),
+        "existing": (
+            "这份 XLSX 人物卡已经导入；没有重复保存资料记录或原始工作簿。"
+        ),
+    }.get(_normalize_form_text(upload_result) or "")
     return _render_app_knowledge_detail_from_service(
         knowledge_service=knowledge_service,
         source_id=source_id,
         local_llm_service=local_llm_service,
         session_id=session_id,
-        notice=notice,
+        notice=upload_notice or edit_notice,
     )
 
 

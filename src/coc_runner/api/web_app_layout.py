@@ -8732,6 +8732,10 @@ a {
 .surface li {
   margin-bottom: 6px;
 }
+.meta-list {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .list-meta,
 .status-pill,
 .tag {

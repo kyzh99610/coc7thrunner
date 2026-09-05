@@ -736,27 +736,37 @@ class KnowledgeIngestor:
     def _parse_character_sheet_xlsx(source: KnowledgeSourceState) -> CharacterSheetExtraction:
         source_path = Path(source.source_path or "")
         with zipfile.ZipFile(source_path) as workbook:
-            shared_strings = KnowledgeIngestor._read_xlsx_shared_strings(workbook)
-            sheet_paths = KnowledgeIngestor._read_xlsx_sheet_paths(workbook)
-            template_profile = KnowledgeIngestor._detect_integrated_character_workbook_profile(
+            return KnowledgeIngestor._parse_character_sheet_xlsx_workbook(
+                source,
+                workbook,
+            )
+
+    @staticmethod
+    def _parse_character_sheet_xlsx_workbook(
+        source: KnowledgeSourceState,
+        workbook: zipfile.ZipFile,
+    ) -> CharacterSheetExtraction:
+        shared_strings = KnowledgeIngestor._read_xlsx_shared_strings(workbook)
+        sheet_paths = KnowledgeIngestor._read_xlsx_sheet_paths(workbook)
+        template_profile = KnowledgeIngestor._detect_integrated_character_workbook_profile(
+            workbook,
+            sheet_paths=sheet_paths,
+            shared_strings=shared_strings,
+        )
+        if template_profile is not None:
+            return KnowledgeIngestor._parse_integrated_character_workbook(
+                source,
                 workbook,
                 sheet_paths=sheet_paths,
                 shared_strings=shared_strings,
+                template_profile=template_profile,
             )
-            if template_profile is not None:
-                return KnowledgeIngestor._parse_integrated_character_workbook(
-                    source,
-                    workbook,
-                    sheet_paths=sheet_paths,
-                    shared_strings=shared_strings,
-                    template_profile=template_profile,
-                )
-            worksheet_path = KnowledgeIngestor._resolve_first_xlsx_worksheet_path(workbook)
-            rows = KnowledgeIngestor._read_xlsx_rows(
-                workbook,
-                worksheet_path=worksheet_path,
-                shared_strings=shared_strings,
-            )
+        worksheet_path = KnowledgeIngestor._resolve_first_xlsx_worksheet_path(workbook)
+        rows = KnowledgeIngestor._read_xlsx_rows(
+            workbook,
+            worksheet_path=worksheet_path,
+            shared_strings=shared_strings,
+        )
         return KnowledgeIngestor._build_character_sheet_extraction(rows)
 
     @staticmethod
@@ -908,7 +918,11 @@ class KnowledgeIngestor:
         normalized_derived_stats = {
             key: value for key, value in derived_stats.items() if value is not None
         }
-        source_path = Path(source.source_path or "")
+        source_path = Path(
+            source.source_path
+            or source.source_metadata.get("source_workbook_filename")
+            or ""
+        )
         skills, ambiguous_skill_fields, skill_provenance = (
             KnowledgeIngestor._extract_integrated_workbook_skills(
                 main_sheet,
@@ -1262,11 +1276,13 @@ class KnowledgeIngestor:
         occupation_sequence_id: str | None,
     ) -> tuple[str | None, str | None]:
         fallback_match: tuple[str | None, str | None] = (None, None)
-        max_row = max(
-            (KnowledgeIngestor._cell_row(reference) for reference in occupation_list_sheet.cells),
-            default=0,
-        )
-        for row_index in range(2, max_row + 1):
+        row_indices = sorted({
+            KnowledgeIngestor._cell_row(reference)
+            for reference in occupation_list_sheet.cells
+        })
+        for row_index in row_indices:
+            if row_index < 2:
+                continue
             sequence_id = KnowledgeIngestor._sheet_optional_text(
                 occupation_list_sheet,
                 f"A{row_index}",
@@ -1310,11 +1326,13 @@ class KnowledgeIngestor:
         occupation_column: str,
     ) -> list[str]:
         expectations: list[str] = []
-        max_row = max(
-            (KnowledgeIngestor._cell_row(reference) for reference in occupation_skills_sheet.cells),
-            default=0,
-        )
-        for row_index in range(3, max_row + 1):
+        row_indices = sorted({
+            KnowledgeIngestor._cell_row(reference)
+            for reference in occupation_skills_sheet.cells
+        })
+        for row_index in row_indices:
+            if row_index < 3:
+                continue
             row_label = KnowledgeIngestor._sheet_optional_text(
                 occupation_skills_sheet,
                 f"A{row_index}",
@@ -1380,6 +1398,7 @@ class KnowledgeIngestor:
                 cell_reference = cell.attrib.get("r", "")
                 if not cell_reference:
                     continue
+                KnowledgeIngestor._xlsx_column_index(cell_reference)
                 cells[cell_reference] = KnowledgeIngestor._read_xlsx_cell_snapshot(
                     cell,
                     namespace=namespace,
@@ -1965,7 +1984,7 @@ class KnowledgeIngestor:
         namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
         worksheet_root = ET.fromstring(workbook.read(worksheet_path))
         sheet_rows = worksheet_root.findall(".//main:sheetData/main:row", namespace)
-        headers: list[str] | None = None
+        headers: dict[int, str] | None = None
         rows: list[dict[str, str]] = []
         for row in sheet_rows:
             values_by_index: dict[int, str] = {}
@@ -1979,15 +1998,16 @@ class KnowledgeIngestor:
                 )
             if not values_by_index:
                 continue
-            max_index = max(values_by_index)
-            ordered_values = [values_by_index.get(index, "") for index in range(max_index + 1)]
             if headers is None:
-                headers = [value.strip() for value in ordered_values]
+                headers = {
+                    index: value.strip()
+                    for index, value in sorted(values_by_index.items())
+                    if value.strip()
+                }
                 continue
             row_payload = {
-                header: ordered_values[index].strip() if index < len(ordered_values) else ""
-                for index, header in enumerate(headers)
-                if header
+                header: values_by_index.get(index, "").strip()
+                for index, header in headers.items()
             }
             if any(value for value in row_payload.values()):
                 rows.append(row_payload)
@@ -2019,10 +2039,17 @@ class KnowledgeIngestor:
 
     @staticmethod
     def _xlsx_column_index(cell_reference: str) -> int:
-        column_reference = "".join(character for character in cell_reference if character.isalpha()).upper()
+        if not cell_reference:
+            return 0
+        match = re.fullmatch(r"([A-Za-z]{1,3})([1-9][0-9]{0,6})", cell_reference)
+        if match is None or int(match.group(2)) > 1_048_576:
+            raise ValueError("xlsx cell reference is outside worksheet bounds")
+        column_reference = match.group(1).upper()
         index = 0
         for character in column_reference:
             index = index * 26 + (ord(character) - ord("A") + 1)
+        if index > 16_384:
+            raise ValueError("xlsx cell reference is outside worksheet bounds")
         return max(index - 1, 0)
 
     @staticmethod

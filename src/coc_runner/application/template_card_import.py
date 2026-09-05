@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from io import BytesIO
 import re
 import zipfile
 from pathlib import Path
@@ -69,12 +70,40 @@ def parse_coc7th_template_card_source(source: KnowledgeSourceState) -> Character
     if source.source_format != KnowledgeSourceFormat.XLSX:
         raise ValueError("固定模板卡解析器只支持 xlsx 角色卡来源。")
 
-    extraction = KnowledgeIngestor._parse_character_sheet_xlsx(source)
-    if extraction.template_profile != COC7TH_TEMPLATE_CARD_PROFILE:
-        raise ValueError("当前知识源不是受支持的固定模板卡，不能走 COC七版规则空白卡 专用 parser。")
+    with zipfile.ZipFile(Path(source.source_path or "")) as workbook:
+        return _parse_coc7th_template_card_workbook(source, workbook)
 
-    luck_value = _extract_defined_stat_value(
-        Path(source.source_path or ""),
+
+def parse_character_sheet_xlsx_bytes(
+    source: KnowledgeSourceState,
+    workbook_bytes: bytes,
+) -> CharacterSheetExtraction:
+    if source.source_format != KnowledgeSourceFormat.XLSX:
+        raise ValueError("固定模板卡解析器只支持 xlsx 角色卡来源。")
+
+    with zipfile.ZipFile(BytesIO(workbook_bytes)) as workbook:
+        return _parse_coc7th_template_card_workbook(
+            source, workbook, require_template=False
+        )
+
+
+def _parse_coc7th_template_card_workbook(
+    source: KnowledgeSourceState,
+    workbook: zipfile.ZipFile,
+    *,
+    require_template: bool = True,
+) -> CharacterSheetExtraction:
+    extraction = KnowledgeIngestor._parse_character_sheet_xlsx_workbook(
+        source,
+        workbook,
+    )
+    if extraction.template_profile != COC7TH_TEMPLATE_CARD_PROFILE:
+        if require_template:
+            raise ValueError("当前知识源不是受支持的固定模板卡，不能走 COC七版规则空白卡 专用 parser。")
+        return extraction
+
+    luck_value = _extract_defined_stat_value_from_workbook(
+        workbook,
         defined_name="Luck",
         fallback_sheet=KnowledgeIngestor.INTEGRATED_CHARACTER_MAIN_SHEET,
         fallback_cell="AG7",
@@ -88,7 +117,11 @@ def parse_coc7th_template_card_source(source: KnowledgeSourceState) -> Character
     updated_field_provenance.setdefault(
         "derived_stats.luck",
         ImportFieldProvenance(
-            source_workbook=Path(source.source_path or "").name,
+            source_workbook=Path(
+                source.source_path
+                or source.source_metadata.get("source_workbook_filename")
+                or ""
+            ).name,
             source_sheet=KnowledgeIngestor.INTEGRATED_CHARACTER_MAIN_SHEET,
             source_anchor="AG7",
         ),
@@ -141,35 +174,34 @@ def _read_defined_names(workbook: zipfile.ZipFile) -> dict[str, str]:
     return defined_names
 
 
-def _extract_defined_stat_value(
-    source_path: Path,
+def _extract_defined_stat_value_from_workbook(
+    workbook: zipfile.ZipFile,
     *,
     defined_name: str,
     fallback_sheet: str,
     fallback_cell: str,
 ) -> int | None:
-    with zipfile.ZipFile(source_path) as workbook:
-        shared_strings = KnowledgeIngestor._read_xlsx_shared_strings(workbook)
-        sheet_paths = KnowledgeIngestor._read_xlsx_sheet_paths(workbook)
-        defined_names = _read_defined_names(workbook)
-        resolved_sheet_name = fallback_sheet
-        resolved_cell = fallback_cell
-        target = defined_names.get(defined_name)
-        if target is not None:
-            match = _DEFINED_NAME_TARGET_PATTERN.match(target.replace("$", ""))
-            if match is not None:
-                resolved_sheet_name = match.group(1)
-                resolved_cell = match.group(2)
-        worksheet_path = sheet_paths.get(resolved_sheet_name)
-        if worksheet_path is None:
-            return None
-        snapshot = KnowledgeIngestor._read_xlsx_sheet_snapshot(
-            workbook,
-            sheet_name=resolved_sheet_name,
-            worksheet_path=worksheet_path,
-            shared_strings=shared_strings,
-        )
-        value = KnowledgeIngestor._optional_sheet_scalar(snapshot, resolved_cell)
+    shared_strings = KnowledgeIngestor._read_xlsx_shared_strings(workbook)
+    sheet_paths = KnowledgeIngestor._read_xlsx_sheet_paths(workbook)
+    defined_names = _read_defined_names(workbook)
+    resolved_sheet_name = fallback_sheet
+    resolved_cell = fallback_cell
+    target = defined_names.get(defined_name)
+    if target is not None:
+        match = _DEFINED_NAME_TARGET_PATTERN.match(target.replace("$", ""))
+        if match is not None:
+            resolved_sheet_name = match.group(1)
+            resolved_cell = match.group(2)
+    worksheet_path = sheet_paths.get(resolved_sheet_name)
+    if worksheet_path is None:
+        return None
+    snapshot = KnowledgeIngestor._read_xlsx_sheet_snapshot(
+        workbook,
+        sheet_name=resolved_sheet_name,
+        worksheet_path=worksheet_path,
+        shared_strings=shared_strings,
+    )
+    value = KnowledgeIngestor._optional_sheet_scalar(snapshot, resolved_cell)
     return int(value) if isinstance(value, int) else None
 
 

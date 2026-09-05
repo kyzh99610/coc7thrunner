@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 
 from knowledge.schemas import KnowledgeSourceState, RuleChunk
 
@@ -44,25 +45,29 @@ class SqlAlchemyKnowledgeRepository:
         self.session_factory = session_factory
 
     def create_source(self, source: KnowledgeSourceState) -> None:
-        with self.session_factory.begin() as db:
-            existing = db.get(KnowledgeSourceRecord, source.source_id)
-            if existing is not None:
-                raise ValueError(f"knowledge source {source.source_id} already exists")
-            serialized = self._serialize_model(source)
-            now = datetime.now(timezone.utc)
-            db.add(
-                KnowledgeSourceRecord(
-                    source_id=source.source_id,
-                    source_kind=source.source_kind.value,
-                    source_format=source.source_format.value,
-                    ruleset=source.ruleset,
-                    document_identity=source.document_identity,
-                    source_title_zh=source.source_title_zh,
-                    source_json=serialized,
-                    created_at=now,
-                    updated_at=now,
+        serialized = self._serialize_model(source)
+        now = datetime.now(timezone.utc)
+        try:
+            with self.session_factory.begin() as db:
+                db.add(
+                    KnowledgeSourceRecord(
+                        source_id=source.source_id,
+                        source_kind=source.source_kind.value,
+                        source_format=source.source_format.value,
+                        ruleset=source.ruleset,
+                        document_identity=source.document_identity,
+                        source_title_zh=source.source_title_zh,
+                        source_json=serialized,
+                        created_at=now,
+                        updated_at=now,
+                    )
                 )
-            )
+        except IntegrityError as exc:
+            if self.get_source(source.source_id) is None:
+                raise
+            raise ValueError(
+                f"knowledge source {source.source_id} already exists"
+            ) from exc
 
     def save_source(self, source: KnowledgeSourceState) -> None:
         with self.session_factory.begin() as db:

@@ -1,5 +1,16 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import zipfile
+from xml.etree import ElementTree as ET
+
+from pydantic import ValidationError
+
+from coc_runner.application.character_sheet_upload import (
+    CharacterSheetUploadIdentity,
+    validate_character_sheet_upload,
+)
 from coc_runner.application.investigator_creation import (
     ManualInvestigatorCreationResult,
     ManualInvestigatorDraft,
@@ -14,7 +25,10 @@ from coc_runner.application.scenario_card_registration import (
     is_supported_scenario_template_card,
     scan_scenario_character_card_files,
 )
-from coc_runner.application.template_card_import import parse_coc7th_template_card_source
+from coc_runner.application.template_card_import import (
+    parse_character_sheet_xlsx_bytes,
+    parse_coc7th_template_card_source,
+)
 from knowledge.ingest import KnowledgeIngestor
 from knowledge.retrieval import KnowledgeRetriever
 from knowledge.schemas import (
@@ -28,6 +42,8 @@ from knowledge.schemas import (
     KnowledgeSourceResponse,
     KnowledgeSourceState,
     KnowledgeSourceFormat,
+    KnowledgeIngestStatus,
+    KnowledgeSourceKind,
     RuleChunk,
     RuleQueryRequest,
     RuleQueryResult,
@@ -40,9 +56,18 @@ from knowledge.schemas import (
 )
 
 from coc_runner.domain.errors import ConflictError
-from coc_runner.domain.models import LanguagePreference
+from coc_runner.domain.models import LanguagePreference, VisibilityScope
 from coc_runner.error_details import build_structured_error_detail
 from coc_runner.infrastructure.knowledge_repositories import KnowledgeRepository
+
+
+@dataclass(frozen=True)
+class UploadedCharacterSheetImportResult:
+    source: KnowledgeSourceState
+    extraction: CharacterSheetExtraction
+    review: CharacterImportReview
+    identity: CharacterSheetUploadIdentity
+    created: bool
 
 
 class KnowledgeService:
@@ -204,6 +229,15 @@ class KnowledgeService:
         request: CharacterSheetImportRequest,
     ) -> CharacterSheetImportResponse:
         source = self._load_source(request.source_id)
+        if source.source_metadata.get("creation_origin") == "xlsx_file_upload":
+            if source.character_sheet_extraction is None or source.character_sheet_review is None:
+                raise ValueError("上传人物卡的提取资料不完整，请重新上传原始 XLSX 文件。")
+            return CharacterSheetImportResponse(
+                message="已读取保存的人物卡提取结果；如需修改，请重新上传修改后的 XLSX。",
+                source=source,
+                extraction=source.character_sheet_extraction,
+                review=source.character_sheet_review,
+            )
         if source.source_format == KnowledgeSourceFormat.XLSX:
             try:
                 extraction = parse_coc7th_template_card_source(source)
@@ -224,6 +258,111 @@ class KnowledgeService:
             source=updated_source,
             extraction=extraction,
             review=review,
+        )
+
+    def import_uploaded_character_sheet(
+        self,
+        *,
+        filename: str,
+        workbook_bytes: bytes,
+    ) -> UploadedCharacterSheetImportResult:
+        identity = validate_character_sheet_upload(
+            filename=filename,
+            content=workbook_bytes,
+        )
+        source_id = f"uploaded-character-sheet-{identity.sha256}"
+        source = KnowledgeSourceState(
+            source_id=source_id,
+            source_kind=KnowledgeSourceKind.CHARACTER_SHEET,
+            source_format=KnowledgeSourceFormat.XLSX,
+            document_identity=f"xlsx-upload-sha256:{identity.sha256}",
+            source_title_zh=f"导入人物卡 · {identity.filename}",
+            source_metadata={
+                "card_category": "investigator",
+                "creation_origin": "xlsx_file_upload",
+                "creation_status": "keeper_review_pending",
+                "source_workbook_filename": identity.filename,
+                "upload_sha256": identity.sha256,
+                "upload_size_bytes": str(identity.size_bytes),
+                "archive_entry_count": str(identity.archive_entry_count),
+                "expanded_size_bytes": str(identity.expanded_size_bytes),
+                "raw_workbook_persisted": "false",
+                "upload_processing": "bounded_memory_only",
+                "template_reference": "COC七版规则空白卡.xlsx",
+            },
+            default_visibility=VisibilityScope.KP_ONLY,
+            is_authoritative=False,
+        )
+        existing = self.repository.get_source(source_id)
+        if existing is not None:
+            return self._resolve_existing_uploaded_character_sheet(
+                existing=existing,
+                identity=identity,
+            )
+
+        parse_errors = (
+            ET.ParseError,
+            KeyError,
+            OverflowError,
+            ValidationError,
+            ValueError,
+            zipfile.BadZipFile,
+        )
+        try:
+            extraction = parse_character_sheet_xlsx_bytes(source, workbook_bytes)
+        except parse_errors as exc:
+            raise ValueError(
+                build_structured_error_detail(
+                    code="character_sheet_upload_parse_failed",
+                    message=(
+                        "无法从这份 XLSX 中提取完整人物卡。请确认已使用项目随附的"
+                        " COC七版规则空白卡.xlsx，填写姓名与八项核心属性后再导入。"
+                    ),
+                    scope="character_sheet_upload",
+                    field_name="character_sheet_file",
+                )
+            ) from exc
+        review = self._build_character_import_review(extraction)
+        upload_warning = "本地 XLSX 上传只生成候选人物卡；Keeper 必须在建局前复核提取结果。"
+        if upload_warning not in review.warnings:
+            review = review.model_copy(
+                update={
+                    "manual_review_required": True,
+                    "warnings": [*review.warnings, upload_warning],
+                }
+            )
+        now = datetime.now(timezone.utc)
+        source = source.model_copy(
+            update={
+                "source_title_zh": f"{extraction.investigator_name} 人物卡",
+                "source_metadata": {
+                    **source.source_metadata,
+                    "template_profile": extraction.template_profile or "generic_xlsx",
+                    "keeper_review_required": "true",
+                },
+                "character_sheet_extraction": extraction,
+                "character_sheet_review": review,
+                "ingest_status": KnowledgeIngestStatus.INGESTED,
+                "updated_at": now,
+                "last_ingested_at": now,
+            }
+        )
+        try:
+            self.repository.create_source(source)
+        except ValueError:
+            existing = self.repository.get_source(source_id)
+            if existing is None:
+                raise
+            return self._resolve_existing_uploaded_character_sheet(
+                existing=existing,
+                identity=identity,
+            )
+        return UploadedCharacterSheetImportResult(
+            source=source,
+            extraction=extraction,
+            review=review,
+            identity=identity,
+            created=True,
         )
 
     def create_manual_investigator(
@@ -390,6 +529,36 @@ class KnowledgeService:
                 ),
                 scope="manual_investigator_creation",
                 source_id=candidate.source_id,
+            )
+        )
+
+    @staticmethod
+    def _resolve_existing_uploaded_character_sheet(
+        *,
+        existing: KnowledgeSourceState,
+        identity: CharacterSheetUploadIdentity,
+    ) -> UploadedCharacterSheetImportResult:
+        extraction = existing.character_sheet_extraction
+        review = existing.character_sheet_review
+        if (
+            existing.source_metadata.get("creation_origin") == "xlsx_file_upload"
+            and existing.source_metadata.get("upload_sha256") == identity.sha256
+            and extraction is not None
+            and review is not None
+        ):
+            return UploadedCharacterSheetImportResult(
+                source=existing,
+                extraction=extraction,
+                review=review,
+                identity=identity,
+                created=False,
+            )
+        raise ConflictError(
+            build_structured_error_detail(
+                code="character_sheet_upload_identity_conflict",
+                message="相同上传标识已被其他资料占用；当前没有覆盖现有记录。",
+                scope="character_sheet_upload",
+                source_id=existing.source_id,
             )
         )
 
