@@ -20,6 +20,10 @@ from coc_runner.application.investigator_creation import (
     manual_investigator_creation_fingerprint,
     manual_investigator_draft_from_source,
 )
+from coc_runner.application.imported_character_review import (
+    ImportedCharacterReviewDraft,
+    build_reviewed_imported_character,
+)
 from coc_runner.application.scenario_card_registration import (
     build_scenario_card_source_registration,
     is_supported_scenario_template_card,
@@ -229,11 +233,14 @@ class KnowledgeService:
         request: CharacterSheetImportRequest,
     ) -> CharacterSheetImportResponse:
         source = self._load_source(request.source_id)
-        if source.source_metadata.get("creation_origin") == "xlsx_file_upload":
+        if (
+            source.source_metadata.get("creation_origin") == "xlsx_file_upload"
+            or source.character_sheet_revisions
+        ):
             if source.character_sheet_extraction is None or source.character_sheet_review is None:
                 raise ValueError("上传人物卡的提取资料不完整，请重新上传原始 XLSX 文件。")
             return CharacterSheetImportResponse(
-                message="已读取保存的人物卡提取结果；如需修改，请重新上传修改后的 XLSX。",
+                message="已读取保存的人物卡；可由 Keeper 在复核页修订，或上传修改后的 XLSX 作为新来源。",
                 source=source,
                 extraction=source.character_sheet_extraction,
                 review=source.character_sheet_review,
@@ -245,14 +252,15 @@ class KnowledgeService:
                     update={"character_sheet_extraction": extraction}
                 )
             except ValueError:
-                updated_source, extraction = self.ingestor.import_character_sheet(source)
+                updated_source, extraction = self.ingestor.prepare_character_sheet_import(source)
         else:
-            updated_source, extraction = self.ingestor.import_character_sheet(source)
+            updated_source, extraction = self.ingestor.prepare_character_sheet_import(source)
         review = self._build_character_import_review(extraction)
         updated_source = updated_source.model_copy(
             update={"character_sheet_review": review}
         )
-        self.repository.save_source(updated_source)
+        if not self.repository.save_source_if_unchanged(updated_source, expected_source=source):
+            raise ConflictError("人物卡已在提取期间被更新；没有覆盖较新版本。请重新打开资料页。")
         return CharacterSheetImportResponse(
             message=self._message("character_sheet_imported"),
             source=updated_source,
@@ -364,6 +372,21 @@ class KnowledgeService:
             identity=identity,
             created=True,
         )
+
+    def review_imported_character(
+        self,
+        source_id: str,
+        draft: ImportedCharacterReviewDraft,
+        *,
+        expected_fingerprint: str,
+    ) -> KnowledgeSourceState:
+        existing = self._load_source(source_id)
+        candidate = build_reviewed_imported_character(
+            existing, draft, expected_fingerprint=expected_fingerprint,
+        )
+        if not self.repository.save_source_if_unchanged(candidate, expected_source=existing):
+            raise ConflictError("保存时人物卡发生变化；没有覆盖新版本。请重新打开复核页。")
+        return candidate
 
     def create_manual_investigator(
         self,

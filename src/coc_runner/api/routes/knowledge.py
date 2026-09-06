@@ -16,6 +16,7 @@ from knowledge.schemas import (
 
 from coc_runner.api.dependencies import get_knowledge_service
 from coc_runner.application.knowledge_service import KnowledgeService
+from coc_runner.domain.errors import ConflictError
 from coc_runner.error_details import build_knowledge_error_detail, extract_error_detail
 
 
@@ -150,6 +151,16 @@ def import_character_sheet(
 ) -> CharacterSheetImportResponse:
     try:
         return service.import_character_sheet(request)
+    except ConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=_knowledge_detail(
+                exc,
+                code="knowledge_character_import_conflict",
+                scope="knowledge_character_import",
+                source_id=request.source_id,
+            ),
+        ) from exc
     except LookupError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

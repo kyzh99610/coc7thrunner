@@ -330,11 +330,19 @@ class KnowledgeIngestor:
         self,
         source: KnowledgeSourceState,
     ) -> tuple[KnowledgeSourceState, CharacterSheetExtraction]:
-        """Import a structured character sheet from JSON, CSV, or XLSX.
+        """Import and persist a structured character sheet."""
 
-        TODO:
-        - Align imported fields with the domain Character model more tightly.
-        """
+        updated_source, extraction = self.prepare_character_sheet_import(source)
+        if self.storage is not None:
+            self.storage.save_source(updated_source)
+        self._registered_sources[updated_source.source_id] = updated_source
+        return updated_source, extraction
+
+    def prepare_character_sheet_import(
+        self,
+        source: KnowledgeSourceState,
+    ) -> tuple[KnowledgeSourceState, CharacterSheetExtraction]:
+        """Extract JSON, CSV, or XLSX without changing persisted or cached sources."""
 
         source_path = self._require_source_path(source)
         if source.source_format == KnowledgeSourceFormat.JSON:
@@ -355,9 +363,6 @@ class KnowledgeIngestor:
         updated_source.ingest_status = KnowledgeIngestStatus.INGESTED
         updated_source.last_ingested_at = current_time
         updated_source.updated_at = current_time
-        if self.storage is not None:
-            self.storage.save_source(updated_source)
-        self._registered_sources[updated_source.source_id] = updated_source
         return updated_source, extraction
 
     @staticmethod

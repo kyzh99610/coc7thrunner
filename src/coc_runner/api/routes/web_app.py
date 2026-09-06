@@ -47,6 +47,7 @@ from coc_runner.api.routes.playtest_setup import (
     _playtest_scenario_templates,
 )
 from coc_runner.api.routes.playtest_shared import _normalize_form_text, _read_form_payload
+from coc_runner.api.routes.character_sheet_review import router as character_sheet_review_router
 from coc_runner.api.web_app_layout import (
     build_bounded_sequence_keeper_review_fixture,
     build_original_scenario_scaffold_contract,
@@ -390,6 +391,7 @@ from coc_runner.error_details import build_structured_error_detail, extract_erro
 
 
 router = APIRouter(prefix="/app", tags=["web-app"])
+router.include_router(character_sheet_review_router)
 
 DEMO_LOOP_NOTICE_COPY: dict[str, str] = {
     "lifecycle-updated": "会话状态已更新。刷新当前页面不会重复执行该操作。",
@@ -24325,7 +24327,7 @@ def _render_knowledge_detail_page(
             }
         )
         review = source.get("character_sheet_review") or {}
-        if is_manual_character_sheet:
+        if is_manual_character_sheet or source.get("character_sheet_revisions"):
             review_label = "Keeper 已确认"
         else:
             review_label = (
@@ -24372,6 +24374,11 @@ def _render_knowledge_detail_page(
             if is_manual_character_sheet
             else ""
         )
+        if is_xlsx_character_sheet and not is_manual_character_sheet:
+            edit_action_html += (
+                f'<a class="button-link secondary" href="/app/knowledge/{quote(source_id)}/review-character-sheet">'
+                'Keeper 复核 / 修订人物卡</a>'
+            )
         character_setup_html = f"""
             <section class="surface">
               <div class="surface-header">
@@ -32779,6 +32786,7 @@ def web_app_knowledge_detail(
     session_id: str | None = None,
     edit_result: str | None = None,
     upload_result: str | None = None,
+    review_result: str | None = None,
     knowledge_service: KnowledgeService = Depends(get_knowledge_service),
     local_llm_service: LocalLLMService = Depends(get_local_llm_service),
 ) -> HTMLResponse:
@@ -32803,7 +32811,10 @@ def web_app_knowledge_detail(
         source_id=source_id,
         local_llm_service=local_llm_service,
         session_id=session_id,
-        notice=upload_notice or edit_notice,
+        notice=(
+            "Keeper 复核已保存；原始提取和修订记录已保留，仅影响未来建局，已有会话未改变。"
+            if review_result == "confirmed" else upload_notice or edit_notice
+        ),
     )
 
 
@@ -32963,7 +32974,7 @@ async def web_app_import_character_sheet(
                 f"识别 {len(extraction.skills)} 项技能{review_suffix}。"
             ),
         )
-    except (ValidationError, LookupError, ValueError) as exc:
+    except (ValidationError, LookupError, ValueError, ConflictError) as exc:
         return _render_app_knowledge_detail_from_service(
             knowledge_service=knowledge_service,
             source_id=source_id,

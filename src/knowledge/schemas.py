@@ -62,6 +62,9 @@ class KnowledgeSourceState(KnowledgeSourceRegistration):
     normalized_text: str | None = None
     character_sheet_extraction: CharacterSheetExtraction | None = None
     character_sheet_review: "CharacterImportReview | None" = None
+    character_sheet_revisions: list["CharacterSheetRevision"] = Field(
+        default_factory=list, exclude_if=lambda value: not value,
+    )
     registered_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
     last_ingested_at: datetime | None = None
@@ -238,6 +241,18 @@ class CharacterImportReview(BaseModel):
     ambiguous_fields: list[str] = Field(default_factory=list)
     manual_review_required: bool = False
     warnings: list[str] = Field(default_factory=list)
+
+
+class CharacterSheetRevision(BaseModel):
+    revision: int = Field(ge=1)
+    reviewer_name: str = Field(min_length=1, max_length=80)
+    review_note: str = Field(min_length=1, max_length=1200)
+    reviewed_at: datetime = Field(default_factory=utc_now)
+    previous_fingerprint: str
+    previous_extraction: CharacterSheetExtraction
+    approved_extraction: CharacterSheetExtraction
+    previous_review: CharacterImportReview
+    changed_fields: list[str] = Field(default_factory=list)
 
 
 class TextIngestRequest(BaseModel):
