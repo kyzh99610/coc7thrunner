@@ -18158,67 +18158,6 @@ def _render_investigator_chase_controls(
     """
 
 
-def _demo_outcome_source_ids(structured_action: dict[str, Any]) -> tuple[str, ...]:
-    raw_ids = structured_action.get("source_player_action_ids")
-    if isinstance(raw_ids, list):
-        normalized = tuple(
-            value.strip()
-            for item in raw_ids
-            if (value := str(item).strip())
-        )
-        if normalized:
-            return normalized
-    legacy_id = str(structured_action.get("source_player_action_id") or "").strip()
-    return (legacy_id,) if legacy_id else ()
-
-
-def _fog_harbor_snapshot_round_actions(
-    snapshot: dict[str, Any],
-) -> list[dict[str, Any]]:
-    resolved_source_ids = {
-        source_id
-        for reviewed in snapshot.get("reviewed_actions") or []
-        if isinstance(reviewed, dict)
-        and reviewed.get("review_status") in {"approved", "edited"}
-        and isinstance(reviewed.get("final_structured_action"), dict)
-        and (reviewed.get("final_structured_action") or {}).get("type")
-        == DEMO_DRAFT_ACTION_TYPE
-        for source_id in _demo_outcome_source_ids(
-            reviewed.get("final_structured_action") or {}
-        )
-    }
-    return [
-        action
-        for action in snapshot.get("authoritative_actions") or []
-        if isinstance(action, dict)
-        and action.get("source_type") == "human_player"
-        and isinstance(action.get("structured_action"), dict)
-        and (action.get("structured_action") or {}).get("type") == "free_text_action"
-        and str(action.get("action_id") or "") not in resolved_source_ids
-    ]
-
-
-def _fog_harbor_snapshot_round_rule_checks(
-    snapshot: dict[str, Any],
-    *,
-    source_actions: list[dict[str, Any]],
-) -> dict[str, dict[str, Any]]:
-    source_action_ids = {
-        str(action.get("action_id") or "") for action in source_actions
-    }
-    return {
-        str(structured.get("source_player_action_id") or ""): action
-        for action in snapshot.get("authoritative_actions") or []
-        if isinstance(action, dict)
-        and action.get("source_type") == "human_player"
-        and isinstance(action.get("structured_action"), dict)
-        and (structured := action.get("structured_action") or {}).get("type")
-        == RULE_CHECK_RECEIPT_ACTION_TYPE
-        and str(structured.get("source_player_action_id") or "")
-        in source_action_ids
-    }
-
-
 def _render_keeper_first_turn_human_surface(
     *,
     session_id: str,
@@ -18285,16 +18224,19 @@ def _render_keeper_first_turn_human_surface(
         for clue in (snapshot.get("scenario") or {}).get("clues") or []
         if isinstance(clue, dict) and clue.get("status") == "undiscovered"
     ]
-    current_round_actions = _fog_harbor_snapshot_round_actions(snapshot)
-    current_round_rule_checks = _fog_harbor_snapshot_round_rule_checks(
-        snapshot,
-        source_actions=current_round_actions,
-    )
-    generic_pending_actions = [
+    # Use the shared turn inspection for both manual and reviewed resolutions,
+    # including effective receipts after a pushed check or Luck expenditure.
+    current_round_actions = [
         action
         for action in (snapshot.get("player_turn_status") or {}).get("pending_actions") or []
         if isinstance(action, dict)
     ]
+    current_round_rule_checks = {
+        str(structured.get("source_player_action_id") or ""): receipt
+        for receipt in (snapshot.get("player_turn_status") or {}).get("rule_check_receipts") or []
+        if isinstance(receipt, dict)
+        and isinstance(structured := receipt.get("structured_action"), dict)
+    }
     submitted_actor_ids = {
         str(action.get("actor_id") or "") for action in current_round_actions
     }
@@ -18338,13 +18280,13 @@ def _render_keeper_first_turn_human_surface(
                 rule_check_copy = ""
                 if rule_check is not None:
                     structured = rule_check.get("structured_action") or {}
-                    roll = structured.get("roll") or {}
+                    effective_total, effective_outcome = _effective_rule_check_display(structured)
                     rule_check_copy = (
                         '<span class="helper">规则回执：'
                         f"{escape(str(structured.get('check_label') or '检定'))} "
-                        f"{escape(str(roll.get('total') or '—'))}/"
+                        f"{escape(str(effective_total))}/"
                         f"{escape(str(structured.get('target_value') or '—'))} · "
-                        f"{escape(_roll_outcome_label(roll.get('outcome')))}；"
+                        f"{escape(_roll_outcome_label(effective_outcome))}；"
                         "叙事后果待审。</span>"
                     )
                 action_item_parts.append(
@@ -18385,9 +18327,9 @@ def _render_keeper_first_turn_human_surface(
           </article>
         """
     else:
-        if generic_pending_actions:
+        if current_round_actions:
             generic_turn_copy = (
-                f"当前有 {len(generic_pending_actions)} 条调查员声明待裁定。"
+                f"当前有 {len(current_round_actions)} 条调查员声明待裁定。"
                 "可在下方 Keeper 正式叙事中勾选来源并记录公开或私密结果。"
             )
             generic_turn_heading = "裁定调查员本轮声明"
@@ -19545,13 +19487,13 @@ def _render_keeper_workspace_page(
           <div class="surface-header">
             <div>
               <h2>主操作区</h2>
-              <p>把 lifecycle、战斗、追逐与伤势 follow-up 直接收进 Keeper workspace，不再只给散链接。</p>
+              <p>开始或暂停本局，再按桌面需要处理调查、检定、战斗与恢复；每项操作仍需明确确认。</p>
             </div>
           </div>
-          <div class="surface-grid">
+          <div class="surface-grid keeper-operations-grid">
+            {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_scenario_resolution_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_follow_up_session_controls(session_id=session_id, snapshot=snapshot)}
-            {_render_keeper_lifecycle_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_participant_attendance_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_world_time_controls(session_id=session_id, snapshot=snapshot)}
             {_render_keeper_scene_transition_controls(session_id=session_id, snapshot=snapshot)}
@@ -22571,72 +22513,30 @@ def _is_fog_harbor_demo_outcome_event(event: dict[str, Any]) -> bool:
     )
 
 
-def _is_player_turn_resolution_event(event: dict[str, Any]) -> bool:
-    if _is_fog_harbor_demo_outcome_event(event):
-        return True
-    structured = event.get("structured_payload")
-    return (
-        event.get("event_type") == "manual_action"
-        and isinstance(structured, dict)
-        and structured.get("type")
-        in {
-            KEEPER_GROUP_SKILL_CHECK_RESOLUTION_ACTION_TYPE,
-            KEEPER_NARRATION_ACTION_TYPE,
-            KEEPER_SCENE_TRANSITION_ACTION_TYPE,
+def _pending_player_action_displays(
+    view: dict[str, Any],
+) -> list[dict[str, Any]]:
+    # This is a display projection, not a timeline scan: a manual resolution
+    # can close one player's source while leaving a teammate's earlier source open.
+    return [
+        {
+            "actor_id": action.get("actor_id"),
+            "text": action.get("text"),
+            "structured_payload": {"authoritative_action_id": action.get("action_id")},
         }
-        and structured.get("resolves_player_actions") is True
-        and bool(extract_source_player_action_ids(structured))
-    )
+        for action in (view.get("player_turn_status") or {}).get("pending_actions") or []
+        if isinstance(action, dict)
+    ]
 
 
-def _fog_harbor_current_round_player_events(
+def _pending_rule_check_displays(
     view: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    events = [
-        event
-        for event in view.get("visible_events") or []
-        if isinstance(event, dict)
-    ]
-    latest_outcome_index = max(
-        (
-            index
-            for index, event in enumerate(events)
-            if _is_player_turn_resolution_event(event)
-        ),
-        default=-1,
-    )
     return [
-        event
-        for event in events[latest_outcome_index + 1 :]
-        if event.get("event_type") == "player_action"
-        and isinstance(event.get("structured_payload"), dict)
-        and (event.get("structured_payload") or {}).get("type") == "free_text_action"
-    ]
-
-
-def _fog_harbor_current_round_rule_check_events(
-    view: dict[str, Any],
-) -> list[dict[str, Any]]:
-    events = [
-        event
-        for event in view.get("visible_events") or []
-        if isinstance(event, dict)
-    ]
-    latest_outcome_index = max(
-        (
-            index
-            for index, event in enumerate(events)
-            if _is_player_turn_resolution_event(event)
-        ),
-        default=-1,
-    )
-    return [
-        event
-        for event in events[latest_outcome_index + 1 :]
-        if event.get("event_type") == "player_action"
-        and isinstance(event.get("structured_payload"), dict)
-        and (event.get("structured_payload") or {}).get("type")
-        == RULE_CHECK_RECEIPT_ACTION_TYPE
+        {"actor_id": receipt.get("actor_id"), "structured_payload": structured}
+        for receipt in (view.get("player_turn_status") or {}).get("rule_check_receipts") or []
+        if isinstance(receipt, dict)
+        and isinstance(structured := receipt.get("structured_action"), dict)
     ]
 
 
@@ -22685,7 +22585,7 @@ def _fog_harbor_investigator_action_block_reason(
         return "Keeper 已收束本轮行动并开始审查；请等待公开结果。"
     if any(
         str(event.get("actor_id") or "") == viewer_id
-        for event in _fog_harbor_current_round_player_events(view)
+        for event in _pending_player_action_displays(view)
     ):
         return "上一条行动已经提交；你本轮已完成声明，请等待 Keeper 收束结果。"
     return None
@@ -22732,7 +22632,7 @@ def _fog_harbor_investigator_rule_check_block_reason(
     own_action = next(
         (
             event
-            for event in _fog_harbor_current_round_player_events(view)
+            for event in _pending_player_action_displays(view)
             if str(event.get("actor_id") or "") == viewer_id
         ),
         None,
@@ -22746,7 +22646,7 @@ def _fog_harbor_investigator_rule_check_block_reason(
     if any(
         str((event.get("structured_payload") or {}).get("source_player_action_id") or "")
         == source_action_id
-        for event in _fog_harbor_current_round_rule_check_events(view)
+        for event in _pending_rule_check_displays(view)
     ):
         return "本轮行动的规则检定已经记录；请等待 Keeper 审查叙事后果。"
     return None
@@ -22811,10 +22711,10 @@ def _render_investigator_turn_status(
         (view.get("scenario") or {}).get("scenario_id") == FOG_HARBOR_SCENARIO_ID
     )
     current_round_events = (
-        _fog_harbor_current_round_player_events(view) if is_fog_harbor else []
+        _pending_player_action_displays(view) if is_fog_harbor else []
     )
     current_round_rule_checks = (
-        _fog_harbor_current_round_rule_check_events(view) if is_fog_harbor else []
+        _pending_rule_check_displays(view) if is_fog_harbor else []
     )
     own_current_action = next(
         (

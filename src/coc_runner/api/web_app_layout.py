@@ -7907,7 +7907,11 @@ a {
   position: sticky;
   top: 0;
   align-self: start;
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 16px;
   padding: 24px 20px 32px;
   background:
     linear-gradient(180deg, rgba(255, 249, 241, 0.96) 0%, rgba(245, 235, 220, 0.92) 100%);
@@ -8622,6 +8626,10 @@ a {
 }
 .surface-grid {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.keeper-operations-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
 }
 .keeper-character-state-control {
   grid-column: 1 / -1;
@@ -9523,6 +9531,9 @@ code,
     position: static;
     min-width: 0;
     min-height: auto;
+    height: auto;
+    overflow-y: visible;
+    scrollbar-gutter: auto;
     padding: 12px 14px 10px;
     border-right: none;
     border-bottom: 1px solid var(--line);
@@ -9601,6 +9612,9 @@ code,
   }
   .content-grid {
     grid-template-columns: 1fr;
+  }
+  .keeper-operations-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
   .experimental-workspace-strip {
     position: static;

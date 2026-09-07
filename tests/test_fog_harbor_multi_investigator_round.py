@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from coc_runner.application.demo_play_loop import (
@@ -190,6 +191,180 @@ def _clue(snapshot: dict[str, Any], clue_id: str) -> dict[str, Any]:
     return next(
         clue for clue in snapshot["scenario"]["clues"] if clue["clue_id"] == clue_id
     )
+
+
+def _turn_card(page: str) -> str:
+    return page.split('<article id="keeper-demo-turn"', 1)[1].split('</article>', 1)[0]
+
+
+def test_manual_narration_and_demo_drafts_share_the_same_pending_batch(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, actors = _create_session(client, "林舟", "许墨")
+    _start(client, session_id, keeper_id)
+    for actor, text in zip(actors, ("核对靴印纹路。", "询问夜班证人。"), strict=True):
+        _submit(client, session_id, actor, text)
+    sources = inspect_fog_harbor_demo_round(_session(client, session_id)).source_actions
+
+    def narrate(source_ids: list[str]) -> Any:
+        return client.post(
+            f"/app/sessions/{session_id}/keeper/narration",
+            data={
+                "operator_id": keeper_id,
+                "expected_state_version": _snapshot(client, session_id)["state_version"],
+                "narration_text": "Keeper 记录眼前的雾气与证人回应。",
+                "visibility_scope": "public",
+                "narration_confirmed": "true",
+                **{f"resolve_player_action__{source_id}": "true" for source_id in source_ids},
+            },
+        )
+
+    independent = narrate([])
+    assert independent.status_code == 200
+    assert "2/2" in _turn_card(independent.text)
+    first = narrate([sources[0].action_id])
+    assert first.status_code == 200
+    card = _turn_card(first.text)
+    assert "1/2" in card
+    assert "核对靴印纹路" not in card
+    assert "询问夜班证人" in card
+    assert inspect_fog_harbor_demo_round(_session(client, session_id)).source_action_ids == (
+        sources[1].action_id,
+    )
+    resolved_player = client.get(f"/app/sessions/{session_id}/investigator/{actors[0]}").text
+    waiting_player = client.get(f"/app/sessions/{session_id}/investigator/{actors[1]}").text
+    assert 'name="action_text"' in resolved_player
+    assert "Keeper 已确认你的行动结果" in resolved_player
+    assert 'name="action_text"' not in waiting_player
+    assert "行动已提交，等待 Keeper" in waiting_player
+    final = narrate([sources[1].action_id])
+    assert final.status_code == 200
+    assert "0/2" in _turn_card(final.text)
+    assert "收束当前行动并准备待审草稿" not in _turn_card(final.text)
+    before = _snapshot(client, session_id)
+    assert "0/2" in _turn_card(client.get(f"/app/sessions/{session_id}/keeper").text)
+    assert _snapshot(client, session_id) == before
+    replay = _post(client, f"/app/sessions/{session_id}/keeper/demo-turn-draft", session_id=session_id)
+    assert "draft-prepared" not in replay.headers["location"]
+    assert _snapshot(client, session_id) == before
+    assert "action-submitted" in _submit(client, session_id, actors[0], "继续核对下一条线索。").headers["location"]
+    draft = _prepare(client, session_id)
+    assert not set(draft["structured_action"]["source_player_action_ids"]).intersection(
+        source.action_id for source in sources
+    )
+
+
+@pytest.mark.parametrize("resolution", ["clue", "scene"])
+def test_keeper_turn_card_removes_manually_resolved_fog_harbor_sources(
+    client: TestClient, resolution: str
+) -> None:
+    session_id, keeper_id, actors = _create_session(client, "林舟")
+    _start(client, session_id, keeper_id)
+    _submit(client, session_id, actors[0], "检查湿脚印，沿足迹前往旅店。")
+    source = inspect_fog_harbor_demo_round(_session(client, session_id)).source_actions[0]
+    if resolution == "clue":
+        _use_fixed_rolls(client, 30)
+        _submit_rule_check(client, session_id, actors[0], field_value="侦查")
+        receipt = inspect_fog_harbor_demo_round(_session(client, session_id)).rule_check_receipts[0]
+        response = client.post(
+            f"/sessions/{session_id}/keeper/clues/clue.fog_harbor_footprints/discovery-resolution",
+            json={
+                "operator_id": keeper_id,
+                "expected_state_version": _snapshot(client, session_id)["state_version"],
+                "source_player_action_id": source.action_id,
+                "rule_check_receipt_action_id": receipt.action_id,
+                "outcome": "shared_with_party",
+                "result_narration": "脚印指向旅店，却在干燥门槛前中断。",
+                "resolution_confirmed": True,
+            },
+        )
+    else:
+        response = client.post(
+            f"/app/sessions/{session_id}/keeper/scene-transition",
+            data={
+                "operator_id": keeper_id,
+                "expected_state_version": _snapshot(client, session_id)["state_version"],
+                "target_scene_id": "scene.fog_harbor_inn",
+                "reason": "Keeper 确认调查员沿公开路线抵达旅店。",
+                "transition_confirmed": "true",
+                "keeper_override_confirmed": "true",
+                f"resolve_player_action__{source.action_id}": "true",
+            },
+        )
+    assert response.status_code == (201 if resolution == "clue" else 200), response.text
+    assert not inspect_fog_harbor_demo_round(_session(client, session_id)).source_actions
+    before = _snapshot(client, session_id)
+    card = _turn_card(client.get(f"/app/sessions/{session_id}/keeper").text)
+    assert "0/1" in card
+    assert "收束当前行动并准备待审草稿" not in card
+    assert "叙事后果待审" not in card
+    player_page = client.get(f"/app/sessions/{session_id}/investigator/{actors[0]}").text
+    assert 'name="action_text"' in player_page
+    assert "行动已提交，等待 Keeper" not in player_page
+    assert _snapshot(client, session_id) == before
+
+
+def test_keeper_turn_card_uses_final_luck_receipt_not_discarded_failure(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, actors = _create_session(client, "林舟")
+    _start(client, session_id, keeper_id)
+    _submit(client, session_id, actors[0], "逐一比对石阶上的靴印。")
+    _use_fixed_rolls(client, 75)
+    _submit_rule_check(client, session_id, actors[0], field_value="侦查")
+    failed_card = _turn_card(client.get(f"/app/sessions/{session_id}/keeper").text)
+    assert "75/70" in failed_card
+    receipt = inspect_fog_harbor_demo_round(_session(client, session_id)).rule_check_receipts[0]
+    spent = _post(
+        client,
+        f"/app/sessions/{session_id}/investigator/{actors[0]}/luck-spends",
+        session_id=session_id,
+        data={"rule_check_receipt_action_id": receipt.action_id},
+    )
+    assert "demo_result=luck-spent" in spent.headers["location"]
+    final_card = _turn_card(client.get(f"/app/sessions/{session_id}/keeper").text)
+    assert "75/70" not in final_card
+    assert "70/70" in final_card
+    assert "1/1" in final_card
+    assert "收束当前行动并准备待审草稿" in final_card
+    player_page = client.get(f"/app/sessions/{session_id}/investigator/{actors[0]}").text
+    turn_status = player_page.split('<article id="investigator-turn-status"', 1)[1].split('</article>', 1)[0]
+    assert "70/70" in turn_status
+    assert "75/70" not in turn_status
+
+
+def test_private_manual_resolution_unblocks_only_its_owner_without_leaking_result(
+    client: TestClient,
+) -> None:
+    session_id, keeper_id, actors = _create_session(client, "林舟", "许墨")
+    _start(client, session_id, keeper_id)
+    for actor in actors:
+        _submit(client, session_id, actor, "分别核对自己手边的记录。")
+    source = inspect_fog_harbor_demo_round(_session(client, session_id)).source_actions[0]
+    private_result = "只有林舟认出了旧便签上的私人联络暗记。"
+    response = client.post(
+        f"/app/sessions/{session_id}/keeper/narration",
+        data={
+            "operator_id": keeper_id,
+            "expected_state_version": _snapshot(client, session_id)["state_version"],
+            "narration_text": private_result,
+            "visibility_scope": "investigator_private",
+            "recipient_actor_id": actors[0],
+            f"resolve_player_action__{source.action_id}": "true",
+            "narration_confirmed": "true",
+        },
+    )
+    assert response.status_code == 200
+    before = _snapshot(client, session_id)
+    owner = client.get(f"/app/sessions/{session_id}/investigator/{actors[0]}").text
+    peer = client.get(f"/app/sessions/{session_id}/investigator/{actors[1]}").text
+    assert private_result in owner
+    assert 'name="action_text"' in owner
+    assert private_result not in peer
+    assert 'name="action_text"' not in peer
+    assert "行动已提交，等待 Keeper" in peer
+    assert "1/2" in _turn_card(client.get(f"/app/sessions/{session_id}/keeper").text)
+    assert _snapshot(client, session_id) == before
 
 
 def test_two_investigators_submit_independently_and_share_one_reviewed_outcome(
