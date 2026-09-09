@@ -566,6 +566,7 @@ from coc_runner.application.player_turn_resolution import (
     KEEPER_NPC_SOCIAL_RESOLUTION_ACTION_TYPE,
     KEEPER_SCENE_TRANSITION_ACTION_TYPE,
     inspect_player_turn,
+    require_rule_check_adjustment_open,
 )
 from coc_runner.application.combined_skill_check_workflow import (
     pending_combined_skill_check_prompts,
@@ -5250,6 +5251,7 @@ class SessionService:
                 current_luck=previous_luck,
             )
             receipt = opportunity.receipt
+            require_rule_check_adjustment_open(session, receipt.action_id)
             receipt_payload = receipt.structured_action
             base_value = int(receipt_payload["target_value"])
             adjusted_outcome = evaluate_d100_roll(opportunity.target_value, base_value)
@@ -5385,6 +5387,8 @@ class SessionService:
                 if marker == "luck_spend_receipt_already_resolved"
                 else "luck_spend_state_conflict"
             )
+            if marker == "rule_check_consequence_already_finalized":
+                code = marker
             raise ConflictError(
                 build_session_action_error_detail(
                     code=code,
@@ -5446,6 +5450,7 @@ class SessionService:
                 actor_id=request.actor_id,
             )
             justification = request.justification.strip()
+            require_rule_check_adjustment_open(session, receipt.action_id)
             payload = receipt.structured_action
             current_time = datetime.now(timezone.utc)
             request_text = (
@@ -5531,6 +5536,8 @@ class SessionService:
                 if marker == "push_check_already_requested"
                 else "push_check_state_conflict"
             )
+            if marker == "rule_check_consequence_already_finalized":
+                code = marker
             raise ConflictError(
                 build_session_action_error_detail(
                     code=code,
@@ -31512,6 +31519,7 @@ class SessionService:
             "luck_spend_receipt_actor_mismatch": "这条失败检定回执不属于当前调查员。",
             "luck_spend_already_resolved": "这条失败检定已经选择过幸运或孤注一掷，不能重复结算。",
             "luck_spend_state_conflict": "幸运消费页面已过期，请刷新后重试。",
+            "rule_check_consequence_already_finalized": "Keeper 已正式裁定这条行动；不能再改写旧检定，请声明新的行动。",
             "luck_spend_receipt_not_found": "未找到原始失败检定回执。",
             "luck_spend_receipt_not_eligible": "只有尚未选择孤注一掷的普通失败技能或属性检定可以消耗幸运。",
             "luck_spend_insufficient_luck": "当前幸运不足以把这次失败调整为普通成功。",
@@ -32066,6 +32074,7 @@ class SessionService:
             "luck_spend_receipt_actor_mismatch": "This failed check receipt does not belong to the current investigator.",
             "luck_spend_already_resolved": "This failed check already chose Luck or a pushed check and cannot be resolved again.",
             "luck_spend_state_conflict": "The Luck-spend page is stale; reload and try again.",
+            "rule_check_consequence_already_finalized": "The Keeper has finalized this action. Its check cannot be adjusted; declare a new action instead.",
             "luck_spend_receipt_not_found": "The original failed check receipt was not found.",
             "luck_spend_receipt_not_eligible": "Only a regular failed skill or attribute check that has not entered a pushed-check flow may spend Luck.",
             "luck_spend_insufficient_luck": "The investigator does not have enough Luck to turn this failure into a regular success.",

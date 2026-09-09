@@ -164,6 +164,22 @@ def inspect_player_turn(session: SessionState) -> PlayerTurnBatch:
     )
 
 
+def finalized_rule_check_receipt_ids(session: SessionState) -> frozenset[str]:
+    """An approved consequence closes adjustment of its original rule evidence."""
+    resolved = resolved_player_action_ids(session)
+    return frozenset(
+        action.action_id
+        for action in session.authoritative_actions
+        if action.structured_action.get("type") == DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
+        and action.structured_action.get("source_player_action_id") in resolved
+    )
+
+
+def require_rule_check_adjustment_open(session: SessionState, receipt_id: str) -> None:
+    if receipt_id in finalized_rule_check_receipt_ids(session):
+        raise ConflictError("rule_check_consequence_already_finalized")
+
+
 def build_player_turn_token(session: SessionState) -> str:
     batch = inspect_player_turn(session)
     normalized_state_version = session.state_version - sum(
