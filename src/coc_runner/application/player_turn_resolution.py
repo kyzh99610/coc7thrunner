@@ -178,6 +178,22 @@ def finalized_rule_check_receipt_ids(session: SessionState) -> frozenset[str]:
 def require_rule_check_adjustment_open(session: SessionState, receipt_id: str) -> None:
     if receipt_id in finalized_rule_check_receipt_ids(session):
         raise ConflictError("rule_check_consequence_already_finalized")
+    if receipt_id in pending_draft_rule_check_receipt_ids(session):
+        raise ConflictError("rule_check_evidence_under_review")
+
+
+def pending_draft_rule_check_receipt_ids(session: SessionState) -> frozenset[str]:
+    sources = {
+        source_id
+        for draft in session.draft_actions
+        if draft.review_status == ReviewStatus.PENDING
+        for source_id in extract_source_player_action_ids(draft.structured_action)
+    }
+    return frozenset(
+        action.action_id for action in session.authoritative_actions
+        if action.structured_action.get("type") == DETERMINISTIC_RULE_CHECK_RECEIPT_ACTION_TYPE
+        and action.structured_action.get("source_player_action_id") in sources
+    )
 
 
 def build_player_turn_token(session: SessionState) -> str:

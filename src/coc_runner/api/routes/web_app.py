@@ -118,6 +118,7 @@ from coc_runner.application.player_turn_resolution import (
     build_player_turn_token,
     extract_source_player_action_ids,
     finalized_rule_check_receipt_ids,
+    pending_draft_rule_check_receipt_ids,
     inspect_player_turn,
     resolve_player_action_expected_version,
     resolve_player_rule_check_expected_version,
@@ -447,6 +448,7 @@ KEEPER_CHECKPOINT_NOTICE_COPY: dict[str, str] = {
 }
 DEMO_LOOP_ERROR_COPY: dict[str, str] = {
     "rule-check-finalized": "Keeper 已正式裁定这条行动；不能再消耗幸运或孤注一掷改写旧检定。请在下一轮声明新的行动。",
+    "rule-check-under-review": "检定已有待审草稿。请先由 Keeper 拒绝旧草稿，再消耗幸运或申请孤注一掷。",
     "stale-state": "这个页面已经过期，操作未执行。请刷新后根据最新状态重试。",
     "action-waiting": "你本轮的行动已提交，或 Keeper 已开始审查；未重复记录新行动。",
     "rule-check-action-required": "请先声明本轮行动，再记录与该行动关联的技能或属性检定。",
@@ -525,6 +527,8 @@ def _demo_loop_redirect(
 
 def _demo_loop_error_code(exc: BaseException) -> str:
     marker = str(exc)
+    if "rule_check_evidence_under_review" in marker:
+        return "rule-check-under-review"
     if "rule_check_consequence_already_finalized" in marker:
         return "rule-check-finalized"
     if "clue_share_state_conflict" in marker:
@@ -764,6 +768,7 @@ def _player_turn_status_payload(
 ) -> dict[str, Any]:
     batch = inspect_player_turn(session)
     finalized_receipts = finalized_rule_check_receipt_ids(session)
+    blocked_receipts = finalized_receipts | pending_draft_rule_check_receipt_ids(session)
 
     def visible_to_viewer(action: Any) -> bool:
         if viewer_id is None or action.actor_id == viewer_id:
@@ -794,6 +799,10 @@ def _player_turn_status_payload(
     )
     return {
         "turn_token": build_player_turn_token(session),
+        "blocked_rule_check_receipt_ids": [
+            action.action_id for action in session.authoritative_actions
+            if action.action_id in blocked_receipts and visible_to_viewer(action)
+        ],
         "finalized_rule_check_receipt_ids": [
             action.action_id for action in session.authoritative_actions
             if action.action_id in finalized_receipts
@@ -19359,7 +19368,7 @@ def _render_keeper_workspace_page(
     )
     push_check_workflow = _push_check_workflow_payloads(
         keeper_authoritative_actions,
-        finalized_receipt_ids=set((snapshot.get("player_turn_status") or {}).get("finalized_rule_check_receipt_ids") or []),
+        finalized_receipt_ids=set((snapshot.get("player_turn_status") or {}).get("blocked_rule_check_receipt_ids") or []),
     )
     clue_share_workflow = _clue_share_workflow_payloads(
         keeper_authoritative_actions
@@ -23546,7 +23555,7 @@ def _render_investigator_workspace_page(
     )
     push_check_workflow = _push_check_workflow_payloads(
         visible_authoritative_actions,
-        finalized_receipt_ids=set((view.get("player_turn_status") or {}).get("finalized_rule_check_receipt_ids") or []),
+        finalized_receipt_ids=set((view.get("player_turn_status") or {}).get("blocked_rule_check_receipt_ids") or []),
     )
     clue_share_workflow = _clue_share_workflow_payloads(
         visible_authoritative_actions
@@ -23555,7 +23564,7 @@ def _render_investigator_workspace_page(
     luck_spend_opportunities = _luck_spend_workflow_payloads(
         visible_authoritative_actions,
         current_luck=current_luck,
-        finalized_receipt_ids=set((view.get("player_turn_status") or {}).get("finalized_rule_check_receipt_ids") or []),
+        finalized_receipt_ids=set((view.get("player_turn_status") or {}).get("blocked_rule_check_receipt_ids") or []),
     )
     completed_notice = (
         """
